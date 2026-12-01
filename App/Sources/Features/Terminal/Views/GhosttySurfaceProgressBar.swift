@@ -1,3 +1,4 @@
+import AppKit
 import GhosttyKit
 import SwiftUI
 
@@ -41,20 +42,7 @@ struct GhosttySurfaceProgressBar: View {
           .fill(color)
           .scaleEffect(x: CGFloat(progress) / 100, y: 1, anchor: .leading)
       } else {
-        GeometryReader { geometry in
-          ZStack(alignment: .leading) {
-            Rectangle()
-              .fill(color.opacity(0.3))
-            Rectangle()
-              .fill(color)
-              .frame(width: geometry.size.width * 0.25, height: geometry.size.height)
-              .phaseAnimator([false, true]) { content, moved in
-                content.offset(x: moved ? geometry.size.width * 0.75 : 0)
-              } animation: { _ in
-                .easeInOut(duration: 1.2)
-              }
-          }
-        }
+        GhosttyIndeterminateProgressBar(color: NSColor(color))
       }
     }
     .frame(height: 2)
