@@ -140,6 +140,24 @@ struct CodexScreenProfileTests {
     #expect(detection.reason == .matched(CodexScreenProfile.RuleID.emptyComposer))
   }
 
+  @Test func wrappedStatusLineKeepsEmptyComposer() {
+    let detection = DetectedAgent.codex.detectScreen(
+      in: """
+        › Ask Codex to do anything
+
+          GPT-6.2-Astra medium · Context 0% used · weekly 100% left
+          · ~/Sync/github/Prowl · main · 872K window
+          ← for agents · ? for shortcuts
+        """
+    )
+    #expect(detection.state == .idle)
+    #expect(detection.reason == .matched(CodexScreenProfile.RuleID.emptyComposer))
+    // A draft of two paragraphs is not a wrapped status line.
+    #expect(
+      !CodexScreenProfile.composerIsEmpty(
+        in: .init(text: "› Ask Codex to do anything\n\n  a · ~/b\n\n  gpt-5.6 · ~/work")))
+  }
+
   @Test func composerRejectsUnknownOrInterruptibleRowBelowStatusLine() {
     for row in ["world", "esc to interrupt · ? for shortcuts", "? for shortcuts · [Image #1]"] {
       #expect(
