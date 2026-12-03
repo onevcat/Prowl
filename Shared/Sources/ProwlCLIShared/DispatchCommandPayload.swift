@@ -401,22 +401,38 @@ public struct AgentInputRefusalDetails: Codable, Equatable, Sendable {
 }
 
 /// The draft a delivery cleared under `on_draft: replace` or `discard`, with how it comes back
-/// on the Mac (nil: it does not).
+/// on the Mac (nil: it does not). `cleared` is false when the input box did not read empty after
+/// the clearing keys and the message was sent all the same: the screen can show a draft that is
+/// not there, and the sender already agreed to lose it.
 public struct AgentReplacedDraftPayload: Codable, Equatable, Sendable {
   public let text: String
   public let isComplete: Bool
   public let recovery: AgentDraftRecovery?
+  public let cleared: Bool
 
   enum CodingKeys: String, CodingKey {
-    case text, recovery
+    case text, recovery, cleared
     case isComplete = "is_complete"
   }
 
-  public init(text: String, isComplete: Bool, recovery: AgentDraftRecovery?) {
+  public init(text: String, isComplete: Bool, recovery: AgentDraftRecovery?, cleared: Bool = true) {
     self.text = text
     self.isComplete = isComplete
     self.recovery = recovery
+    self.cleared = cleared
   }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    text = try container.decode(String.self, forKey: .text)
+    isComplete = try container.decode(Bool.self, forKey: .isComplete)
+    recovery = try container.decodeIfPresent(AgentDraftRecovery.self, forKey: .recovery)
+    // Absent on a Host from before this field, which never delivered over a draft.
+    cleared = try container.decodeIfPresent(Bool.self, forKey: .cleared) ?? true
+  }
+
+  /// The same draft, marked as still shown after the clearing keys.
+  public var notCleared: Self { .init(text: text, isComplete: isComplete, recovery: recovery, cleared: false) }
 }
 
 /// Governed `error.details` for a refused `agents.dispatch` or `agents.input`: `record` carries

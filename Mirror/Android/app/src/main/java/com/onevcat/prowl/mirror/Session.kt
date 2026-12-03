@@ -929,8 +929,11 @@ class Session(
                     details.optionalFlag("discardable") == true,
                 )
             }
-        val recovery = data?.getAsJsonObject("input")?.getAsJsonObject("replaced_draft")?.takeUnless {
-            s.policy == "discard" && it.optionalString("text") == state.value.broughtDraftText
+        val replaced = data?.getAsJsonObject("input")?.getAsJsonObject("replaced_draft")
+        // False when the Host sent although the box still read as a draft after its clearing keys.
+        val notCleared = replaced?.optionalFlag("cleared") == false
+        val recovery = replaced?.takeUnless {
+            !notCleared && s.policy == "discard" && it.optionalString("text") == state.value.broughtDraftText
         }
         state.update {
             it.copy(
@@ -944,6 +947,7 @@ class Session(
                 draft = if (accepted && it.draftRevision == s.revision) "" else it.draft,
                 hint =
                     if (accepted) when {
+                        notCleared -> "Sent. The Host could not confirm that the Mac draft was cleared."
                         recovery?.optionalString("recovery") == "stash" -> "Sent. The Mac agent stashed its draft."
                         recovery != null -> "Sent. The Mac draft was replaced."
                         else -> "Sent"

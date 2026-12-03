@@ -63,7 +63,7 @@ final class DispatchSchemaTests: XCTestCase {
       + #","input":{"reason":"draft","draft":{"text":"git push","is_complete":true},"replaceable":true,"recovery":"stash"}}}}"#
     let replaced =
       #"{"ok":true,"command":"agents.dispatch","schema_version":"prowl.cli.agents.dispatch.v1","data":{"target":"# + target
-      + #","dispatch":{"id":"d2","state":"pending","created_at":"2026-08-29T02:00:00.000Z"},"replaced_draft":{"text":"git push","is_complete":true,"recovery":"stash"}}}"#
+      + #","dispatch":{"id":"d2","state":"pending","created_at":"2026-08-29T02:00:00.000Z"},"replaced_draft":{"text":"git push","is_complete":true,"recovery":"stash","cleared":false}}}"#
     let unknownReason =
       #"{"ok":false,"command":"agents.dispatch","schema_version":"prowl.cli.agents.dispatch.v1","error":{"code":"DISPATCH_TARGET_BUSY","message":"Draft.","details":{"target":"# + target
       + #","input":{"reason":"merged","replaceable":false}}}}"#

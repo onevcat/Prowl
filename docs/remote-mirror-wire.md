@@ -200,15 +200,18 @@ unverified), `recovery` (`stash` when the agent puts the draft back in its box b
 after the message is sent; the same key toggles it), and `discardable` (whether `discard` would
 remove it; absent on a Host from before `discard`, which rejects that value). Under `replace`, a replaceable draft is cleared the agent's own
 way first — Claude Code's ⌃S stash, Codex's ⌃U line kills — under the same key guard as
-`agentKeys`, and the box is re-read as empty before the text goes in; a dim hint is never a
-draft. Under `discard`, the draft is removed so that it does not come back, for a client that
+`agentKeys`, and the box is re-read before the text goes in; a dim hint is never a
+draft. When the box still reads as a draft after those keys, the Host sends the text all the
+same and the receipt's `replaced_draft` has `cleared: false` (absent or true otherwise): the
+client chose to lose that draft, and a draft that only the screen reading shows cannot be
+cleared by any key. Local typing on the Mac during the keys still refuses. Under `discard`, the draft is removed so that it does not come back, for a client that
 already took its text: Claude Code's ⌃E then ⌃U, only for a draft of one row (`is_complete`);
 Codex's ⌃U. The receipt's `replaced_draft` then has no `recovery`. A Host that does not know
 `on_draft` ignores it and refuses drafts as before.
 
 Success has `command: "agents.input"`, schema `prowl.cli.agents.input.v1`, and
 `data.input` containing UTF-8 `bytes`, `characters`, `source`, `trailing_enter_sent`, and,
-after a replacement, `replaced_draft` (`text`, `is_complete`, `recovery`). Clients verify the
+after a replacement, `replaced_draft` (`text`, `is_complete`, `recovery`, `cleared`). Clients verify the
 submitted byte count and Enter flag before clearing that draft revision. Failed/uncertain delivery retains the draft;
 `SEND_FAILED` is uncertain, not permission to replay. Existing request-ID deduplication
 and `commandReceipt` recovery apply. A missing `agent-input` capability requires a

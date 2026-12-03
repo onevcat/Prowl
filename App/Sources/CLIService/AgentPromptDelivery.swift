@@ -41,6 +41,10 @@ struct AgentPromptDelivery {
   /// Called when the inserted text may stay in the box without Enter, with the input state right
   /// after the insertion: the only state a later retry may resume.
   var onUnsent: (@MainActor (AgentUnsentLine) -> Void)?
+  /// The box still read as a draft after the clearing keys, and the sender chose to replace it
+  /// (docs-ai 090): insert all the same. The echo cannot be matched against such a reading, so
+  /// Enter follows the first change of the reading, or the end of the wait.
+  var toleratesDraft = false
 
   func deliver(_ text: String) async -> AgentLineSubmission {
     guard !Task.isCancelled, let before = observe(), !before.hasMarkedText else { return .notInserted }
@@ -51,7 +55,7 @@ struct AgentPromptDelivery {
     {
       return submit() ? .submitted : .notSubmitted
     }
-    guard before.composer == "", insert(text) else { return .notInserted }
+    guard toleratesDraft || before.composer == "", insert(text) else { return .notInserted }
     guard let pasted = observe() else { return .notSubmitted }
     // Taken before any wait, so an edit that ends this delivery can never become its provenance.
     let left = pasted.inputGeneration.map { AgentUnsentLine(text: text, inputGeneration: $0) }
@@ -70,7 +74,9 @@ struct AgentPromptDelivery {
       if let composer = current.composer, Self.confirmsPaste(composer, text: text, adapter: adapter) {
         return submit() ? .submitted : leftUnsent()
       }
+      if toleratesDraft, current.composer != before.composer { return submit() ? .submitted : leftUnsent() }
     }
+    if toleratesDraft { return submit() ? .submitted : leftUnsent() }
     return leftUnsent()
   }
 

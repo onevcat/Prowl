@@ -70,6 +70,58 @@ struct AgentPromptDeliveryTests {
     #expect(!entered)
   }
 
+  /// After clearing keys that did not empty the reading (docs-ai 090): the line goes in over
+  /// it, and Enter follows the first change of the reading or the end of the wait. A local edit
+  /// still stops it.
+  @Test func toleratedDraftGetsTheLineAndEnter() async {
+    let clock = TestClock()
+    var composer = "phantom"
+    var revision: TimeInterval? = 1
+    var inserted: [String] = []
+    var entered = 0
+    func delivery(onInsert: @escaping () -> Void = {}) -> AgentPromptDelivery {
+      var delivery = AgentPromptDelivery(
+        observe: { .init(composer: composer, editingRevision: revision, hasMarkedText: false) },
+        insert: {
+          inserted.append($0)
+          onInsert()
+          return true
+        },
+        submit: {
+          entered += 1
+          return true
+        }, clock: clock)
+      delivery.toleratesDraft = true
+      return delivery
+    }
+    // Without the flag a draft refuses before anything is typed.
+    var strict = delivery()
+    strict.toleratesDraft = false
+    #expect(await strict.deliver("hello") == .notInserted)
+    #expect(inserted.isEmpty)
+
+    // The reading changes after the insertion.
+    let changed = Task { await delivery { composer = "phantom hello" }.deliver("hello") }
+    await clock.advance(by: .milliseconds(100))
+    #expect(await changed.value == .submitted)
+    #expect(entered == 1)
+
+    // The reading never changes: Enter goes in when the wait ends.
+    composer = "phantom"
+    let unchanged = Task { await delivery().deliver("hello") }
+    await clock.advance(by: .seconds(2))
+    #expect(await unchanged.value == .submitted)
+    #expect(entered == 2)
+
+    // Someone edits on the Mac during the wait: no Enter.
+    let edited = Task { await delivery().deliver("hello") }
+    await clock.advance(by: .milliseconds(100))
+    revision = 9
+    await clock.advance(by: .milliseconds(100))
+    #expect(await edited.value == .notSubmitted)
+    #expect(entered == 2)
+  }
+
   @MainActor
   private final class RunFence {
     var isLive = true

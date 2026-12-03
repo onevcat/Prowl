@@ -130,6 +130,23 @@ final class DispatchOutputRendererTests: XCTestCase {
     )
   }
 
+  func testDispatchOverADraftThatDidNotClearSaysSo() throws {
+    let payload = AgentDispatchCommandPayload(
+      target: Self.target,
+      dispatch: DispatchPendingRecord(id: "d4", createdAt: "2026-12-03T02:00:00.000Z"),
+      replacedDraft: AgentReplacedDraftPayload(text: "Ask Codex", isComplete: false, recovery: nil, cleared: false)
+    )
+    XCTAssertEqual(
+      OutputRenderer.dispatchText(payload),
+      "Dispatched d4 (pending)\n  pane: pane\n  created: 2026-12-03T02:00:00.000Z\n"
+        + "  draft not cleared, sent anyway: “Ask Codex”"
+    )
+    // A Host from before `cleared` never delivered over a draft.
+    let old = try JSONDecoder().decode(
+      AgentReplacedDraftPayload.self, from: Data(#"{"text":"a","is_complete":true}"#.utf8))
+    XCTAssertTrue(old.cleared)
+  }
+
   func testWaitSuccessRendersModeProvenanceAndSummary() {
     let payload = AgentWaitCommandPayload.dispatch(
       AgentDispatchWaitPayload(

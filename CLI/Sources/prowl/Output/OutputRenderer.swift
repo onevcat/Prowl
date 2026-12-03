@@ -367,7 +367,10 @@ enum OutputRenderer {
       "  created: \(payload.dispatch.createdAt)",
     ]
     if let replaced = payload.replacedDraft {
-      lines.append("  replaced draft: \(draftExcerpt(replaced.text))" + recoveryNote(replaced.recovery))
+      lines.append(
+        replaced.cleared
+          ? "  replaced draft: \(draftExcerpt(replaced.text))" + recoveryNote(replaced.recovery)
+          : "  draft not cleared, sent anyway: \(draftExcerpt(replaced.text))")
     }
     return lines.joined(separator: "\n")
   }

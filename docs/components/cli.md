@@ -435,9 +435,12 @@ suggestion after a turn, Codex's placeholder. With `--on-draft replace`, a draft
 clear is cleared the agent's own way before the paste — Claude Code stashes it with ⌃S and puts
 it back in the box by itself after the message is sent (⌃S toggles it), Codex kills its lines
 with ⌃U — under the same guard as other
-keys Prowl presses, and the box is re-read as empty first; the receipt then carries
-`data.replaced_draft`. Devin drafts, attachments the agent cannot stash, and a box that does not
-read empty after clearing still refuse. One pending
+keys Prowl presses, and the box is re-read first; the receipt then carries
+`data.replaced_draft`. A box that still reads as a draft after those keys gets the prompt all
+the same, and the receipt has `replaced_draft.cleared: false`: the screen can show a draft that
+is not there, which no key removes, and `replace` already accepts the loss of the draft. Someone
+typing on the Mac during the keys still refuses. Devin drafts and attachments the agent cannot
+stash still refuse. One pending
 dispatch per pane: while a record is pending, a second `dispatch` fails with
 `DISPATCH_PENDING` and never overwrites it; complete, abandon, or lose the previous record
 first. Because a receipt can precede Codex's own `turn-ended` by a second or two, wait for
