@@ -112,8 +112,12 @@ struct MirrorProfileEditorView: View {
       } else {
         LabeledContent("Agent", value: model.runtime?.name ?? MirrorAgentIcon.displayName(for: model.runtimeID))
       }
-      TextField("Name", text: $model.name)
-        .accessibilityIdentifier("profile-editor-name")
+      HStack {
+        Text("Name")
+        TextField("Name", text: $model.name)
+          .multilineTextAlignment(.trailing)
+          .accessibilityIdentifier("profile-editor-name")
+      }
     } footer: {
       if let runtime = model.runtime, !runtime.isInstalled {
         Text(runtime.availability.reason ?? String(localized: "This agent is not installed on the Mac."))
