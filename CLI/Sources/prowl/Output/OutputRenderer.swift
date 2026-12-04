@@ -141,6 +141,30 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "projects.suggest",
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsSuggestCommandPayload.self)
+      {
+        print(renderProjectSuggestions(payload))
+        return
+      }
+
+      if response.command == "projects.resolve" || response.command == "projects.add",
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsCommandProject.self)
+      {
+        print(renderProject(payload, command: response.command))
+        return
+      }
+
+      if response.command == "folders.list",
+         let data = response.data,
+         let payload = try? data.decode(as: FoldersListCommandPayload.self)
+      {
+        print(renderFolders(payload))
+        return
+      }
+
       if response.command == "canvas",
          let data = response.data,
          let payload = try? data.decode(as: CanvasCommandPayload.self)
@@ -545,6 +569,58 @@ enum OutputRenderer {
     }
     if let revision = profile.revision {
       lines.append("  revision: \(revision)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// One line per repository, e.g. `Prowl  /Users/me/Projects/Prowl  2026-12-05T08:00:00Z`.
+  static func renderProjectSuggestions(_ payload: ProjectsSuggestCommandPayload) -> String {
+    guard !payload.suggestions.isEmpty else {
+      return "No repositories to suggest."
+    }
+    return payload.suggestions.map { suggestion in
+      let modified = suggestion.modifiedAt.map { "  \($0.dim)" } ?? ""
+      return "\(suggestion.name.bold)  \(suggestion.path)\(modified)"
+    }.joined(separator: "\n")
+  }
+
+  /// `resolve`: e.g. `Prowl  git  /Users/me/Projects/Prowl  already added`.
+  /// `add`: the same line after `added:` or `already present:`, and the worktree for `create`.
+  static func renderProject(_ project: ProjectsCommandProject, command: String) -> String {
+    var line = "\(project.name.bold)  \(project.kind)  \(project.root)"
+    if command == "projects.add" {
+      let verb = project.alreadyAdded ? "already present" : "added"
+      line = "\(verb): \(line)"
+    } else if project.alreadyAdded {
+      line += "  \("already added".dim)"
+    }
+    var lines = [line]
+    if let worktreeID = project.worktreeID {
+      lines.append("  worktree: \(worktreeID)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// The folder, then one line per subfolder, e.g. `  Prowl/  repository, added`.
+  static func renderFolders(_ payload: FoldersListCommandPayload) -> String {
+    var lines = [payload.path.bold]
+    if payload.entries.isEmpty {
+      lines.append("  No subfolders.".dim)
+    }
+    for entry in payload.entries {
+      var marks: [String] = []
+      if entry.needsMac {
+        marks.append("needs Mac".yellow)
+      } else if !entry.isAccessible {
+        marks.append("no access".yellow)
+      }
+      if entry.isRepository { marks.append("repository".green) }
+      if entry.alreadyAdded { marks.append("added".dim) }
+      let detail = marks.isEmpty ? "" : "  \(marks.joined(separator: ", "))"
+      lines.append("  \(entry.name)/\(detail)")
+    }
+    if payload.omittedCount > 0 {
+      lines.append("  \(payload.omittedCount) more not shown".dim)
     }
     return lines.joined(separator: "\n")
   }

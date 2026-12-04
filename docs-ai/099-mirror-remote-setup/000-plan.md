@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress |
 | **Anchor date** | 2026-12-05 |
-| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a), #1201 (D1), #1202 (D1 follow-up), #1203 (D3a), #1198 (A2) |
+| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a), #1201 (D1), #1202 (D1 follow-up), #1203 (D3a), #1198 (A2), B2 (this PR) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [067-remote-mirror](../067-remote-mirror/000-plan.md), [084-ssh-remote-folders](../084-ssh-remote-folders/000-plan.md), [089-mirror-ios-redesign](../089-mirror-ios-redesign/000-plan.md), [098-mirror-demo-mode](../098-mirror-demo-mode/000-plan.md), [CLI governance](../060-prowl-cli-targeting-and-contract-governance/000-plan.md), `docs/remote-mirror.md`, `docs/remote-mirror-wire.md` |
 
 ## Background
@@ -306,3 +306,4 @@ Decisions by onevcat (2026-12-05):
 - 2026-12-05: slice D1, iOS command queue and Profile editor — see [008-d1-ios-profile-editor.md](008-d1-ios-profile-editor.md)
 - 2026-12-05: slice D3 is delivered as D3a (Profile half) and D3b (project half) — see [011-d3a-ios-profile-management.md](011-d3a-ios-profile-management.md)
 - 2026-12-05: slice A2, a repository add with a result per folder — see [005-a2-repository-add.md](005-a2-repository-add.md)
+- 2026-12-05: slice B2, `projects suggest`, `projects resolve`, `projects add`, `folders list` — see [006-b2-projects-cli.md](006-b2-projects-cli.md)

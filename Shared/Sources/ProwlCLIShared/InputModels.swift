@@ -321,6 +321,52 @@ public struct ProfilesInput: Codable, Sendable {
   public init() {}
 }
 
+/// `projects suggest` (docs-ai 099).
+public struct ProjectsSuggestInput: Codable, Sendable, Equatable {
+  public init() {}
+}
+
+/// `folders list` (docs-ai 099). Without `path`, the home folder.
+public struct FoldersListInput: Codable, Sendable, Equatable {
+  /// An absolute path.
+  public let path: String?
+
+  public init(path: String? = nil) {
+    self.path = path
+  }
+}
+
+/// `projects resolve` (docs-ai 099): the project that a folder would make. It changes
+/// nothing.
+public struct ProjectsResolveInput: Codable, Sendable, Equatable {
+  /// An absolute path.
+  public let path: String
+
+  public init(path: String) {
+    self.path = path
+  }
+}
+
+/// `projects add` (docs-ai 099): adds a folder as a project in the background. The selection,
+/// the focus and the front window of the Mac stay as they are.
+public struct ProjectsAddInput: Codable, Sendable, Equatable {
+  /// An absolute path.
+  public let path: String
+  /// The `root` that `projects resolve` returned. When the folder makes another root now,
+  /// nothing is added and the error is `PROJECT_TARGET_CHANGED`.
+  public let expectedRoot: String?
+
+  public init(path: String, expectedRoot: String? = nil) {
+    self.path = path
+    self.expectedRoot = expectedRoot
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case path
+    case expectedRoot = "expected_root"
+  }
+}
+
 public struct ProfilesRuntimesInput: Codable, Sendable {
   public init() {}
 }

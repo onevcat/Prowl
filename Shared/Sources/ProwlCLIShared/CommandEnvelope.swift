@@ -29,6 +29,10 @@ public enum Command: Codable, Sendable {
   case profilesRuntimes(ProfilesRuntimesInput)
   case profilesAdd(ProfilesAddInput)
   case profilesUpdate(ProfilesUpdateInput)
+  case projectsSuggest(ProjectsSuggestInput)
+  case projectsResolve(ProjectsResolveInput)
+  case projectsAdd(ProjectsAddInput)
+  case foldersList(FoldersListInput)
   case focus(FocusInput)
   case send(SendInput)
   case key(KeyInput)
@@ -57,6 +61,10 @@ public enum Command: Codable, Sendable {
     case .profilesRuntimes: "profiles.runtimes"
     case .profilesAdd: "profiles.add"
     case .profilesUpdate: "profiles.update"
+    case .projectsSuggest: "projects.suggest"
+    case .projectsResolve: "projects.resolve"
+    case .projectsAdd: "projects.add"
+    case .foldersList: "folders.list"
     case .focus: "focus"
     case .send: "send"
     case .key: "key"

@@ -756,6 +756,7 @@ struct ProwlApp: App {
         probeResults: probeResults
       )
     }
+    let projectsHandler = Self.makeProjectsHandler(appStore: appStore)
     let agentsHandler = AgentsCommandHandler {
       var decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
       var screenDetectionsBySurfaceID: [UUID: AgentScreenDetection] = [:]
@@ -1204,6 +1205,7 @@ struct ProwlApp: App {
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
       profilesHandler: profilesHandler,
+      projectsHandler: projectsHandler,
       focusHandler: focusHandler,
       sendHandler: sendHandler,
       keyHandler: keyHandler,
@@ -1369,6 +1371,43 @@ struct ProwlApp: App {
       logger.warning("Failed to start CLI socket server: \(String(describing: error))")
     }
     return (cliServer, cliRouter)
+  }
+
+  // MARK: - Projects handler factory
+
+  private static func makeProjectsHandler(appStore: StoreOf<AppFeature>) -> ProjectsCommandHandler {
+    ProjectsCommandHandler(
+      environment: ProjectsCommandHandler.Environment(
+        projectRoots: {
+          appStore.state.repositories.repositoryRoots.compactMap { $0.localURL?.path(percentEncoded: false) }
+        },
+        isReady: {
+          appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
+        },
+        resolveAdd: { url in
+          await RepositoriesFeature().resolveRepositoryAdd(url)
+        },
+        startBackgroundAdd: { requestID, url in
+          appStore.send(
+            .repositories(.repositoryManagement(.addRepositoriesInBackground(requestID: requestID, [url]))))
+        },
+        backgroundAddOutcomes: { requestID in
+          appStore.state.repositories.backgroundRepositoryAddOutcomes[requestID]
+        },
+        consumeBackgroundAddOutcomes: { requestID in
+          appStore.send(.repositories(.repositoryManagement(.backgroundRepositoryAddOutcomesConsumed(requestID))))
+        },
+        worktreeID: { root in
+          guard let repository = appStore.state.repositories.repositories[id: root] else { return nil }
+          if let worktree = repository.terminalWorktree { return worktree.id }
+          return repository.worktrees.first { $0.localURL?.path(percentEncoded: false) == root }?.id
+            ?? repository.worktrees.first?.id
+        },
+        loadFailure: { root in
+          appStore.state.repositories.loadFailuresByID[root]
+        }
+      )
+    )
   }
 
   // MARK: - Open handler factory

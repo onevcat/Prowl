@@ -23,6 +23,8 @@ struct ProwlCommand: ParsableCommand {
       ListCommand.self,
       AgentsCommand.self,
       ProfilesCommand.self,
+      ProjectsCommand.self,
+      FoldersCommand.self,
       SkillsCommand.self,
       WorkflowCommand.self,
       FocusCommand.self,
