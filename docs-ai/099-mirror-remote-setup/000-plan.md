@@ -125,10 +125,16 @@ Rules:
   - The client repeats a write by itself only when the `hostRunID` of the new connection is
     the one it had when it sent the request. Then the same request ID gives the first
     result and no second write.
-  - When `hostRunID` differs, the client sends no write. It reads (`profiles`, `list` or
-    `projects resolve`) to find the item. If the item is there, the save is done. If it is
-    not there, or the read cannot tell, the draft stays on screen and the person decides to
-    submit again.
+  - When `hostRunID` differs, the client sends no write. It reads, and the save is done
+    only when the read shows the result of that request:
+    - `profiles add`: `profiles` has a Profile with the UUID the client made;
+    - `profiles update`: each field of the request has the requested value in `profiles`;
+    - `projects add`: `projects resolve` reports the expected root as already added.
+    In every other case (no match, a partial match, a failed read) the draft stays on
+    screen, with the present values of the Mac where they differ, and the person decides
+    to submit again.
+  - These rules are for the new setup writes. `create` of New Session keeps its present
+    behaviour: an uncertain result blocks another creation and is never repeated.
   - A request ID belongs to one request body. The submit after an Unrestricted confirmation
     has a different body, so it gets a new request ID and keeps the revisions.
   - A reload of the list alone is not proof that an add succeeded.
