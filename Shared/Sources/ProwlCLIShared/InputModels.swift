@@ -321,6 +321,122 @@ public struct ProfilesInput: Codable, Sendable {
   public init() {}
 }
 
+public struct ProfilesRuntimesInput: Codable, Sendable {
+  public init() {}
+}
+
+/// `profiles add` (docs-ai 099): a new Agent Profile from fields, or a duplicate of a stored
+/// one. The caller makes `id`, so a repeat of the request returns the stored Profile.
+public struct ProfilesAddInput: Codable, Sendable, Equatable {
+  public let id: String
+  public let name: String?
+  /// Required without `duplicateOf`. With it, absent or the runtime of the source.
+  public let runtime: String?
+  public let model: String?
+  public let reasoningEffort: String?
+  public let executionMode: String?
+  /// The UUID of the Profile to copy. The copy keeps the fields this input does not carry,
+  /// except Dedicated Home.
+  public let duplicateOf: String?
+  /// The `revision` of the source that the caller saw. Required with `duplicateOf`.
+  public let sourceRevision: String?
+  public let confirmUnrestricted: Bool
+
+  public init(
+    id: String,
+    name: String? = nil,
+    runtime: String? = nil,
+    model: String? = nil,
+    reasoningEffort: String? = nil,
+    executionMode: String? = nil,
+    duplicateOf: String? = nil,
+    sourceRevision: String? = nil,
+    confirmUnrestricted: Bool = false
+  ) {
+    self.id = id
+    self.name = name
+    self.runtime = runtime
+    self.model = model
+    self.reasoningEffort = reasoningEffort
+    self.executionMode = executionMode
+    self.duplicateOf = duplicateOf
+    self.sourceRevision = sourceRevision
+    self.confirmUnrestricted = confirmUnrestricted
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, runtime, model
+    case reasoningEffort = "reasoning_effort"
+    case executionMode = "execution_mode"
+    case duplicateOf = "duplicate_of"
+    case sourceRevision = "source_revision"
+    case confirmUnrestricted = "confirm_unrestricted"
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    runtime = try container.decodeIfPresent(String.self, forKey: .runtime)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
+    executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+    duplicateOf = try container.decodeIfPresent(String.self, forKey: .duplicateOf)
+    sourceRevision = try container.decodeIfPresent(String.self, forKey: .sourceRevision)
+    confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted) ?? false
+  }
+}
+
+/// `profiles update` (docs-ai 099): changes only the fields that are present. An empty
+/// `model` or `reasoningEffort` clears the field, which means the default of the runtime.
+public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
+  public let id: String
+  /// The `revision` of the Profile that the caller saw.
+  public let baseRevision: String
+  public let name: String?
+  public let model: String?
+  public let reasoningEffort: String?
+  public let executionMode: String?
+  public let confirmUnrestricted: Bool
+
+  public init(
+    id: String,
+    baseRevision: String,
+    name: String? = nil,
+    model: String? = nil,
+    reasoningEffort: String? = nil,
+    executionMode: String? = nil,
+    confirmUnrestricted: Bool = false
+  ) {
+    self.id = id
+    self.baseRevision = baseRevision
+    self.name = name
+    self.model = model
+    self.reasoningEffort = reasoningEffort
+    self.executionMode = executionMode
+    self.confirmUnrestricted = confirmUnrestricted
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, model
+    case baseRevision = "base_revision"
+    case reasoningEffort = "reasoning_effort"
+    case executionMode = "execution_mode"
+    case confirmUnrestricted = "confirm_unrestricted"
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    baseRevision = try container.decode(String.self, forKey: .baseRevision)
+    name = try container.decodeIfPresent(String.self, forKey: .name)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
+    executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+    confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted) ?? false
+  }
+}
+
 public struct AgentReadInput: Codable, Sendable {
   public static let defaultMaxBytes = 1_024 * 1_024
   public static let maximumMaxBytes = 4 * 1_024 * 1_024

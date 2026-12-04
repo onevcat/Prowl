@@ -99,6 +99,22 @@ struct CLICommandRouterTests {
   }
 
   @MainActor
+  @Test func routerDispatchesTheProfileSetupCommandsToTheProfilesHandler() async {
+    let router = CLICommandRouter(
+      profilesHandler: ProfilesCommandHandler { ProfilesRuntimeSnapshot(profiles: [], probeResults: [:]) })
+    let id = UUID().uuidString
+
+    let add = await router.route(CommandEnvelope(output: .json, command: .profilesAdd(ProfilesAddInput(id: id))))
+    #expect(add.command == "profiles.add")
+    #expect(add.error?.code == "INVALID_ARGUMENT")
+
+    let update = await router.route(
+      CommandEnvelope(output: .json, command: .profilesUpdate(ProfilesUpdateInput(id: id, baseRevision: "rev"))))
+    #expect(update.command == "profiles.update")
+    #expect(update.error?.code == "INVALID_ARGUMENT")
+  }
+
+  @MainActor
   @Test func routerDispatchesCanvasToCanvasHandler() async {
     let router = CLICommandRouter()
     let response = await router.route(CommandEnvelope(output: .json, command: .canvas(CanvasInput(action: .status))))

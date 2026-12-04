@@ -48,6 +48,11 @@ nonisolated public enum CLIErrorCode {
 
   // Profiles
   public static let profilesFailed = "PROFILES_FAILED"
+  /// `profiles update` or a duplicate: the Profile changed after the caller read it.
+  public static let profileConflict = "PROFILE_CONFLICT"
+  /// The Profile that a write would store runs unrestricted, and the request has no
+  /// `confirm_unrestricted`. Nothing is stored.
+  public static let unrestrictedNeedsConfirmation = "UNRESTRICTED_NEEDS_CONFIRMATION"
 
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"

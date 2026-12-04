@@ -1238,6 +1238,109 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(result.stdout.contains("Availability check has not completed"), result.stdout)
   }
 
+  func testProfilesRuntimesRoundTripsOverSocket() throws {
+    let runtime = ProfilesCommandRuntime(
+      runtime: "claude",
+      name: "Claude Code",
+      availability: ProfilesCommandAvailability(status: .available),
+      supportsModel: true,
+      supportsReasoningEffort: true,
+      executionModes: ["standard", "unrestricted"],
+      models: [ProfilesCommandModel(id: "opus", reasoningEfforts: ["high"])],
+      reasoningEfforts: ["low", "high"]
+    )
+    let response = try CommandResponse(
+      ok: true,
+      command: "profiles.runtimes",
+      schemaVersion: "prowl.cli.profiles.runtimes.v1",
+      data: RawJSON(encoding: ProfilesRuntimesCommandPayload(count: 1, runtimes: [runtime]))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-runtimes"),
+      response: response,
+      args: ["profiles", "runtimes", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesRuntimes = envelope.command else {
+      return XCTFail("Expected profiles.runtimes command envelope")
+    }
+    XCTAssertTrue(
+      result.stdout.contains("Claude Code  claude  available  model, effort, modes: standard unrestricted"),
+      result.stdout)
+  }
+
+  func testProfilesAddRoundTripsOverSocket() throws {
+    let id = UUID().uuidString
+    let profile = ProfilesCommandProfile(
+      id: id,
+      name: "Reviewer",
+      enabled: true,
+      runtime: "claude",
+      availability: ProfilesCommandAvailability(status: .available),
+      model: "opus",
+      revision: "cmV2",
+      executionMode: "standard",
+      effectiveExecutionMode: .standard,
+      hasAdvanced: false
+    )
+    let response = try CommandResponse(
+      ok: true,
+      command: "profiles.add",
+      schemaVersion: "prowl.cli.profiles.add.v1",
+      data: RawJSON(encoding: ProfilesWriteCommandPayload(profile: profile, created: true))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-add"),
+      response: response,
+      args: ["profiles", "add", "--runtime", "claude", "--name", "Reviewer", "--model", "opus", "--id", id, "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesAdd(let input) = envelope.command else {
+      return XCTFail("Expected profiles.add command envelope")
+    }
+    XCTAssertEqual(input, ProfilesAddInput(id: id, name: "Reviewer", runtime: "claude", model: "opus"))
+    XCTAssertTrue(result.stdout.contains("added: Reviewer  claude  \(id)"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("revision: cmV2"), result.stdout)
+  }
+
+  func testProfilesUpdateReportsTheUnrestrictedConfirmation() throws {
+    let id = UUID().uuidString
+    let response = try CommandResponse(
+      ok: false,
+      command: "profiles.update",
+      schemaVersion: "prowl.cli.profiles.update.v1",
+      error: CommandError(
+        code: CLIErrorCode.unrestrictedNeedsConfirmation,
+        message: "This Agent Profile runs unrestricted. Repeat the request with the confirmation.",
+        details: RawJSON(
+          encoding: ProfilesUnrestrictedDetails(effectiveExecutionMode: .unrestricted, cause: .executionMode))
+      )
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-update"),
+      response: response,
+      args: ["profiles", "update", id, "--base-revision", "cmV2", "--execution-mode", "unrestricted", "--json"]
+    )
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesUpdate(let input) = envelope.command else {
+      return XCTFail("Expected profiles.update command envelope")
+    }
+    XCTAssertEqual(input, ProfilesUpdateInput(id: id, baseRevision: "cmV2", executionMode: "unrestricted"))
+    let output = try jsonObject(from: result.stdout)
+    let error = try XCTUnwrap(output["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, "UNRESTRICTED_NEEDS_CONFIRMATION")
+    XCTAssertEqual((error["details"] as? [String: Any])?["cause"] as? String, "execution_mode")
+  }
+
   // MARK: - canvas
 
   func testCanvasLayoutRoundTripsOverSocket() throws {

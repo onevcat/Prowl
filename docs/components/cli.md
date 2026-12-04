@@ -543,6 +543,65 @@ Availability is advisory and never blocks launch. Disabled profiles remain visib
 cannot be passed to `create --profile`. Use the Profile UUID for stable automation; an
 exact enabled name also works when unique.
 
+Each item also has `execution_mode` (`standard` or `unrestricted`),
+`effective_execution_mode` (`standard`, `unrestricted` or `follows_extra_arguments`: Extra
+Arguments can make a `standard` Profile unrestricted), `has_advanced` (the Profile has
+environment variables, Extra Arguments or a Dedicated Home; no command returns their values)
+and `revision`, an opaque token that `profiles add` and `profiles update` take back.
+
+### `prowl profiles runtimes`
+
+Lists every agent runtime with what a Profile of it can set:
+
+```bash
+prowl profiles runtimes --json
+```
+
+Each `.data.runtimes[]` item has `runtime` (the ID for `--runtime`), `name`, `availability`,
+`supports_model`, `supports_reasoning_effort`, `execution_modes`, and the suggestions `models`
+(each with `id` and, when the agent's catalog lists them, `reasoning_efforts`) and
+`reasoning_efforts`. The suggestions are not a closed list. Unlike `profiles list`, this
+command runs the login-shell availability check and waits for it.
+
+### `prowl profiles add`
+
+Adds an Agent Profile in the background: the selection, the focus and the front window do not
+change.
+
+```bash
+# From fields
+prowl profiles add --runtime claude --name "Claude · Deep" --model claude-opus-5-5 --reasoning-effort high --json
+
+# As a duplicate: keeps the other settings of the source (Extra Arguments, environment
+# variables, icon, placement), but not its Dedicated Home
+revision="$(prowl profiles list --json | jq -r '.data.profiles[] | select(.name == "Reviewer") | .revision')"
+prowl profiles add --duplicate-of <profile-uuid> --source-revision "$revision" --name "Reviewer · Fast" --model claude-sonnet-5-5 --json
+```
+
+`.data.profile` is the stored Profile and `.data.created` is `true`. Pass `--id <uuid>` to
+choose the UUID: a repeat with the same UUID returns the stored Profile with
+`created: false` and stores nothing, so a lost response is safe to repeat.
+
+### `prowl profiles update`
+
+Changes only the given fields of one Profile:
+
+```bash
+prowl profiles update <profile-uuid> --base-revision "$revision" --model claude-opus-5-5 --json
+prowl profiles update <profile-uuid> --base-revision "$revision" --model "" --json   # back to the runtime default
+```
+
+`--base-revision` is the `revision` you read. When the Profile changed since (on the Mac, by
+another caller, or Prowl restarted), the command fails with `PROFILE_CONFLICT` and stores
+nothing: read the Profile again. The runtime cannot change; add a Profile for another
+runtime. Icon, placement, Dedicated Home, Extra Arguments and environment variables are
+edited in Settings on the Mac only.
+
+Both writes refuse to store a Profile that runs unrestricted unless `--confirm-unrestricted`
+is given: the error is `UNRESTRICTED_NEEDS_CONFIRMATION`, and `.error.details.cause` is
+`execution_mode` or `extra_arguments`. This also applies to a duplicate of a Profile whose
+Extra Arguments ask for the unrestricted mode, and to any later update of such a Profile.
+
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)
 into agent skill folders as directory symlinks, so every runtime reads the skill version
@@ -1065,6 +1124,8 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `TARGET_NOT_UNIQUE` | Selector matched several — be more specific (use `--pane`). |
 | `PROFILE_NOT_FOUND` | No enabled Profile matches the UUID or exact name — re-run `profiles list`; disabled Profiles cannot launch. |
 | `PROFILE_NOT_UNIQUE` | Several enabled Profiles have the exact name — use the Profile UUID from `profiles list`. |
+| `PROFILE_CONFLICT` | `profiles update`, or `profiles add --duplicate-of`: the Profile changed after you read its `revision` (or Prowl restarted). Nothing is stored; read the Profile again. |
+| `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
