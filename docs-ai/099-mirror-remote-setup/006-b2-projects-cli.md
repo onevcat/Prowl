@@ -16,24 +16,35 @@ project.
   `FOLDER_NEEDS_MAC`, `PROJECT_TARGET_CHANGED` and `PROJECTS_FAILED`; a missing folder and a
   file use the present `PATH_NOT_FOUND` and `PATH_NOT_DIRECTORY`.
 - **Folder policy** (`LocalFolderBrowser`): one policy for the four commands. A protected
-  location is `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*`, unless the
-  path is inside a project that the Mac has or on the way to one. The test ignores case (the
-  default APFS volume does) and reads `/System/Volumes/Data/...` as the same path without that
-  prefix. The policy holds before each read:
-  - `resolve` follows the requested path one component at a time with `lstat` and
-    `readlink`, and stops before the first protected path, so it does not read inside it,
-    also not to follow a link;
-  - a listing reads only the entries of the listed folder. A protected child, or a link that
-    leads into a protected location, gets its name and `needs_mac`, and nothing else is read;
-  - the repository root that `resolve` and `add` find is tested too.
+  location is `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*`. The test
+  ignores case (the default APFS volume does) and reads `/System/Volumes/Data/...` as the same
+  path without that prefix. The browser tells two rights apart:
+  - **read** (list a folder, test for `.git`, read a date): a folder that is not in a
+    protected location, or is inside a project that the Mac has;
+  - **pass** (one `lstat` of the entry): a folder that it can read, or one on the way to such a
+    project. It does not list a folder that it can only pass.
+
+  `resolve` follows the requested path one component at a time with `lstat` and `readlink`,
+  and stops before the first path that it may not pass, so it does not follow a link into a
+  protected location. A listing reads only the entries of the listed folder; a child that it
+  may not read gets its name and `needs_mac`. The repository root that `resolve` and `add`
+  find must be readable too. All reads go through `LocalFileSystem`, so a test records them.
 - **Handler** (`ProjectsCommandHandler`):
   - Each command waits until the project list has loaded after launch (before that, a folder
-    inside a project would count as protected). The reads of the disk run off the main
-    actor and give up after 10 seconds.
-  - `projects add` resolves the folder again, compares the root with `expected_root`, then
-    sends `addRepositoriesInBackground` with the root. It waits up to 30 seconds for the
-    outcome and for the project to load, and returns the worktree for `create`. It takes the
-    outcome from the app state on every path out, also on a timeout or a failure.
+    inside a project would count as protected).
+  - Each read of the disk, and the question to Git, has a deadline of 10 seconds. The
+    command answers at the deadline also when the read does not end; the read keeps running
+    on a Dispatch thread (not a thread of the Swift concurrency pool) and counts as overdue.
+    With 4 overdue reads, a new folder command fails at once and starts no read.
+  - `projects add` resolves the folder, compares the root with `expected_root` (as it is: a
+    volume can tell case apart), then sends `addRepositoryEntriesInBackground` with that
+    checked entry. The add saves it as it is and resolves nothing again, so the root that was
+    compared is the root that is saved. It waits up to 30 seconds for the outcome and for the
+    project to load, and returns the worktree for `create`.
+  - The app keeps an outcome only while the caller waits (`awaitedBackgroundRepositoryAddIDs`).
+    The command ends the wait on every way out (`backgroundRepositoryAddOutcomesConsumed`):
+    a result, a failure, a timeout, a cancellation. An outcome that arrives after that is not
+    kept.
 - **CLI** (`ProjectsCommand.swift`, `FoldersCommand.swift`, `OutputRenderer`): the four leaves
   and their text output. A relative path starts at the current directory
   (`PathArgument`, shared now with `create` and `tab`).
@@ -49,7 +60,6 @@ project.
   2000.
 - **`expected_root` is optional on the CLI.** A script that adds a folder it knows needs no
   second call. C1b makes it required for a remote request, as the plan says.
-- **A root differs from `expected_root` only when it differs other than by case.**
 - **`projects suggest` reads the `.git` modification time** for "newest first": a commit, a
   checkout or a fetch changes it.
 - **The browser resolves the links of the home folder and of the project roots** with
@@ -64,12 +74,15 @@ project.
 
 ## Verification
 
-- App: `LocalFolderBrowserTests` (protected paths, case, the data volume path, projects in a
-  protected location, links into a protected location, a listing of the home folder,
-  suggestions), `CLIProjectsCommandHandlerTests` (resolve, `FOLDER_NEEDS_MAC` with details for
-  the folder and for the root, missing and file paths, add with the worktree, a repeat, a
-  changed root, a failed add, the launch wait, a load timeout that still takes the outcome,
-  `folders list`, `projects suggest`).
+- App: `LocalFolderBrowserTests` (protected paths, case, the data volume path, read and pass,
+  links into a protected location, a listing of the home folder, suggestions, and a recorded
+  run that reads nothing inside a protected folder), `CLIProjectsCommandHandlerTests`
+  (resolve, `FOLDER_NEEDS_MAC` with details for the folder and for the root, missing and file
+  paths, add with the worktree and one resolution, a repeat, a root that changed after the
+  preview, a failed add, the launch wait, a load timeout and a cancellation that end the
+  wait, a read that does not end, the limit of overdue reads, `folders list`,
+  `projects suggest`), `RepositoriesBackgroundAddTests` (an outcome that nobody waits for,
+  a checked entry saved without another resolution).
 - CLI: `ProjectsCommandParsingTests`, `ProjectsSchemaTests`, four socket round trips in
   `ProwlCLIIntegrationTests`.
 

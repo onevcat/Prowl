@@ -1387,9 +1387,9 @@ struct ProwlApp: App {
         resolveAdd: { url in
           await RepositoriesFeature().resolveRepositoryAdd(url)
         },
-        startBackgroundAdd: { requestID, url in
+        startBackgroundAdd: { requestID, entry in
           appStore.send(
-            .repositories(.repositoryManagement(.addRepositoriesInBackground(requestID: requestID, [url]))))
+            .repositories(.repositoryManagement(.addRepositoryEntriesInBackground(requestID: requestID, [entry]))))
         },
         backgroundAddOutcomes: { requestID in
           appStore.state.repositories.backgroundRepositoryAddOutcomes[requestID]

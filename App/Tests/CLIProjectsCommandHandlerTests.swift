@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -25,15 +26,15 @@ struct CLIProjectsCommandHandlerTests {
   final class AppStub {
     var projectRoots: [String] = []
     var isReady = true
-    var started: [(UUID, URL)] = []
+    var started: [(UUID, PersistedRepositoryEntry)] = []
+    var resolveCount = 0
     var outcomes: [UUID: [RepositoryAddOutcome]] = [:]
     var consumed: [UUID] = []
     var worktreeIDs: [String: String] = [:]
     var loadFailures: [String: String] = [:]
     /// What the add does when it starts: by default it saves the folder and loads it.
-    var onStart: (AppStub, UUID, URL) -> Void = { stub, id, url in
-      let path = url.path(percentEncoded: false).trimmingTrailingSlash
-      let entry = PersistedRepositoryEntry(path: path, kind: .git)
+    var onStart: (AppStub, UUID, PersistedRepositoryEntry) -> Void = { stub, id, entry in
+      let path = entry.path
       let wasThere = stub.projectRoots.contains(path)
       stub.outcomes[id] = [
         RepositoryAddOutcome(requestedPath: path, status: wasThere ? .alreadyAdded(entry) : .added(entry))
@@ -43,21 +44,29 @@ struct CLIProjectsCommandHandlerTests {
     }
   }
 
-  private func makeHandler(_ stub: AppStub, root: String? = nil) -> ProjectsCommandHandler {
+  private func makeHandler(
+    _ stub: AppStub, root: String? = nil, roots: [String]? = nil, fileSystem: LocalFileSystem = .live,
+    folderTimeout: Duration = .seconds(10)
+  ) -> ProjectsCommandHandler {
+    // Each resolution of a folder takes the next root of `roots`, or else `root`.
+    let resolvedRoots = LockIsolated(roots ?? [])
     let resolvedRoot = root
     return ProjectsCommandHandler(
       environment: .init(
         home: home,
+        fileSystem: fileSystem,
         projectRoots: { stub.projectRoots },
         isReady: { stub.isReady },
         resolveAdd: { url in
+          await MainActor.run { stub.resolveCount += 1 }
           let path = url.path(percentEncoded: false).trimmingTrailingSlash
+          let next = resolvedRoots.withValue { $0.isEmpty ? nil : $0.removeFirst() }
           return RepositoryAddResolution(
-            requestedPath: path, entry: PersistedRepositoryEntry(path: resolvedRoot ?? path, kind: .git))
+            requestedPath: path, entry: PersistedRepositoryEntry(path: next ?? resolvedRoot ?? path, kind: .git))
         },
-        startBackgroundAdd: { id, url in
-          stub.started.append((id, url))
-          stub.onStart(stub, id, url)
+        startBackgroundAdd: { id, entry in
+          stub.started.append((id, entry))
+          stub.onStart(stub, id, entry)
         },
         backgroundAddOutcomes: { stub.outcomes[$0] },
         consumeBackgroundAddOutcomes: { stub.consumed.append($0) },
@@ -65,7 +74,7 @@ struct CLIProjectsCommandHandlerTests {
         loadFailure: { stub.loadFailures[$0] },
         sleep: { _ in await Task.yield() },
         pollInterval: .zero,
-        folderTimeout: .seconds(10),
+        folderTimeout: folderTimeout,
         addTimeout: .milliseconds(200)
       )
     )
@@ -142,7 +151,9 @@ struct CLIProjectsCommandHandlerTests {
     #expect(payload.root == project)
     #expect(payload.worktreeID == project)
     #expect(!payload.alreadyAdded)
-    #expect(stub.started.map { $0.1.path(percentEncoded: false).trimmingTrailingSlash } == [project])
+    #expect(stub.started.map(\.1) == [PersistedRepositoryEntry(path: project, kind: .git)])
+    // The add saves the entry that was checked: no other resolution after the check.
+    #expect(stub.resolveCount == 1)
     for _ in 0..<20 { await Task.yield() }
     #expect(stub.consumed == stub.started.map(\.0))
   }
@@ -175,11 +186,8 @@ struct CLIProjectsCommandHandlerTests {
 
   @Test func aFailedAddReportsItsMessageAndTakesTheOutcome() async {
     let stub = AppStub()
-    stub.onStart = { stub, id, url in
-      stub.outcomes[id] = [
-        RepositoryAddOutcome(
-          requestedPath: url.path(percentEncoded: false), status: .failed("app: The disk is full."))
-      ]
+    stub.onStart = { stub, id, entry in
+      stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .failed("app: The disk is full."))]
     }
     let handler = makeHandler(stub, root: project)
 
@@ -204,12 +212,8 @@ struct CLIProjectsCommandHandlerTests {
 
   @Test func addTakesTheOutcomeAlsoWhenTheLoadTimesOut() async {
     let stub = AppStub()
-    stub.onStart = { stub, id, url in
-      let path = url.path(percentEncoded: false).trimmingTrailingSlash
-      stub.outcomes[id] = [
-        RepositoryAddOutcome(
-          requestedPath: path, status: .added(PersistedRepositoryEntry(path: path, kind: .git)))
-      ]
+    stub.onStart = { stub, id, entry in
+      stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
     }
     let handler = makeHandler(stub, root: project)
 
@@ -218,6 +222,75 @@ struct CLIProjectsCommandHandlerTests {
     #expect(response.error?.code == CLIErrorCode.projectsFailed)
     for _ in 0..<20 { await Task.yield() }
     #expect(stub.consumed.count == 1)
+  }
+
+  /// The person confirmed the root that `resolve` showed. When the folder makes another root
+  /// at the add, nothing is saved.
+  @Test func addSavesNothingWhenTheRootChangedAfterThePreview() async throws {
+    let stub = AppStub()
+    let handler = makeHandler(stub, roots: [project, "\(project)/Sources"])
+
+    let preview = try decode(
+      ProjectsCommandProject.self,
+      await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(project)/Sources"))))
+    let response = await send(
+      handler, .projectsAdd(ProjectsAddInput(path: "\(project)/Sources", expectedRoot: preview.root)))
+
+    #expect(response.error?.code == CLIErrorCode.projectTargetChanged)
+    #expect(stub.started.isEmpty)
+  }
+
+  @Test func aCancelledAddTellsTheAppThatNobodyWaits() async {
+    let stub = AppStub()
+    stub.onStart = { _, _, _ in }
+    let handler = makeHandler(stub, root: project)
+
+    let task = Task { await send(handler, .projectsAdd(ProjectsAddInput(path: project))) }
+    while stub.started.isEmpty { await Task.yield() }
+    task.cancel()
+    let response = await task.value
+    for _ in 0..<20 { await Task.yield() }
+
+    #expect(response.ok == false)
+    #expect(stub.consumed == stub.started.map(\.0))
+  }
+
+  /// A read that does not end does not hold the command: it answers at the deadline, before
+  /// the read ends.
+  @Test func aReadThatDoesNotEndTimesOut() async {
+    let gate = DispatchSemaphore(value: 0)
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.contents = { path in
+      gate.wait()
+      return try live.contents(path)
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(100))
+
+    let response = await send(handler, .foldersList(FoldersListInput(path: home)))
+
+    #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    #expect(response.error?.message == "Timed out while reading folders on the Mac.")
+    gate.signal()
+  }
+
+  @Test func overdueReadsStopNewFolderCommands() async {
+    let gate = DispatchSemaphore(value: 0)
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.contents = { path in
+      gate.wait()
+      return try live.contents(path)
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(50))
+
+    for _ in 0..<ProjectsCommandHandler.maximumOverdueReads {
+      _ = await send(handler, .foldersList(FoldersListInput(path: home)))
+    }
+    let refused = await send(handler, .foldersList(FoldersListInput(path: home)))
+
+    #expect(refused.error?.message == "Earlier folder reads on the Mac have not ended. Try again later.")
+    for _ in 0..<ProjectsCommandHandler.maximumOverdueReads { gate.signal() }
   }
 
   @Test func foldersListMarksTheProjectsTheMacHas() async throws {

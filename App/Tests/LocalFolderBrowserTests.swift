@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import Testing
 
@@ -38,23 +39,54 @@ struct LocalFolderBrowserTests {
 
   @Test func protectedLocationsIgnoreCaseAndTheDataVolumePath() {
     let browser = browser()
-    #expect(browser.isProtected("\(homePath)/Documents"))
-    #expect(browser.isProtected("\(homePath)/documents/app"))
-    #expect(browser.isProtected("\(homePath)/Library/Mobile Documents/x"))
-    #expect(browser.isProtected("/System/Volumes/Data\(homePath)/Desktop"))
-    #expect(browser.isProtected("/Volumes/Backup"))
-    #expect(!browser.isProtected("/Volumes"))
-    #expect(!browser.isProtected(homePath))
-    #expect(!browser.isProtected("\(homePath)/Projects"))
-    #expect(!browser.isProtected("\(homePath)/DocumentsArchive"))
+    #expect(browser.isInProtectedLocation("\(homePath)/Documents"))
+    #expect(browser.isInProtectedLocation("\(homePath)/documents/app"))
+    #expect(browser.isInProtectedLocation("\(homePath)/Library/Mobile Documents/x"))
+    #expect(browser.isInProtectedLocation("/System/Volumes/Data\(homePath)/Desktop"))
+    #expect(browser.isInProtectedLocation("/Volumes/Backup"))
+    #expect(!browser.isInProtectedLocation("/Volumes"))
+    #expect(!browser.isInProtectedLocation(homePath))
+    #expect(!browser.isInProtectedLocation("\(homePath)/Projects"))
+    #expect(!browser.isInProtectedLocation("\(homePath)/DocumentsArchive"))
   }
 
-  @Test func aPathInsideAProjectAndThePathToItAreNotProtected() {
+  /// The browser reads inside a project in a protected location, and passes the folders on
+  /// the way to it, but does not read those folders.
+  @Test func aProjectInAProtectedLocationCanBeReadButNotItsParent() {
     let project = "\(homePath)/Documents/app"
     let browser = browser(projects: [project])
-    #expect(!browser.isProtected("\(homePath)/Documents"))
-    #expect(!browser.isProtected("\(project)/Sources"))
-    #expect(browser.isProtected("\(homePath)/Documents/other"))
+    #expect(browser.canRead("\(project)/Sources"))
+    #expect(browser.canPass("\(homePath)/Documents"))
+    #expect(!browser.canRead("\(homePath)/Documents"))
+    #expect(!browser.canPass("\(homePath)/Documents/other"))
+  }
+
+  /// No read of the inside of a protected folder: not to list it, not to test for `.git`,
+  /// not for a date. Only the folders on the way to a project get one `lstat`.
+  @Test func noCallReadsInsideAProtectedFolder() throws {
+    let project = try makeFolder("Documents/app", repository: true)
+    _ = try makeFolder("Documents/other", repository: true)
+    _ = try makeFolder("code/lib", repository: true)
+    let code = try makeFolder("code/tool", repository: true)
+    _ = try makeLink("code/docs-link", to: "\(homePath)/Documents/other")
+    let recorder = FileSystemRecorder()
+    let browser = LocalFolderBrowser(
+      home: homePath, projectRoots: [project, code], fileSystem: recorder.fileSystem)
+
+    _ = browser.resolve(project)
+    _ = try browser.list(homePath)
+    _ = try browser.list("\(homePath)/code")
+    _ = try? browser.list("\(homePath)/Documents")
+    _ = browser.resolve("\(homePath)/code/docs-link")
+    _ = browser.suggestions()
+
+    let documents = "\(homePath)/Documents"
+    let insideReads = recorder.reads.filter { call in
+      call.path.hasPrefix(documents + "/") && !call.path.hasPrefix(project + "/") && call.path != project
+        || call.path == documents && call.kind != "entryType"
+    }
+    #expect(insideReads.isEmpty, "\(insideReads)")
+    #expect(recorder.reads.contains { $0 == .init(kind: "entryType", path: documents) })
   }
 
   @Test func resolveStopsAtTheFirstProtectedPath() throws {
@@ -130,6 +162,56 @@ struct LocalFolderBrowserTests {
     #expect(suggestions.map(\.path) == [sibling])
     #expect(suggestions.first { $0.path == sibling }?.parentPath == "\(homePath)/code")
     #expect(suggestions.allSatisfy { $0.modifiedAt != nil })
+  }
+}
+
+/// A live file system that records each call.
+final class FileSystemRecorder: Sendable {
+  struct Call: Equatable, Sendable, CustomStringConvertible {
+    let kind: String
+    let path: String
+    var description: String { "\(kind) \(path)" }
+  }
+
+  private let calls = LockIsolated<[Call]>([])
+  var reads: [Call] { calls.value }
+
+  var fileSystem: LocalFileSystem {
+    let live = LocalFileSystem.live
+    let calls = calls
+    let record: @Sendable (String, String) -> Void = { kind, path in
+      calls.withValue { $0.append(Call(kind: kind, path: path)) }
+    }
+    return LocalFileSystem(
+      entryType: {
+        record("entryType", $0)
+        return live.entryType($0)
+      },
+      linkTarget: {
+        record("linkTarget", $0)
+        return live.linkTarget($0)
+      },
+      contents: {
+        record("contents", $0)
+        return try live.contents($0)
+      },
+      isAccessible: {
+        record("isAccessible", $0)
+        return live.isAccessible($0)
+      },
+      exists: {
+        record("exists", $0)
+        return live.exists($0)
+      },
+      modificationDate: {
+        record("modificationDate", $0)
+        return live.modificationDate($0)
+      },
+      realPath: {
+        record("realPath", $0)
+        return live.realPath($0)
+      }
+    )
   }
 }
 

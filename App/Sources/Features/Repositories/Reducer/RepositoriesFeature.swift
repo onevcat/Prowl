@@ -307,7 +307,11 @@ struct RepositoriesFeature {
     /// `backgroundRepositoryAddOutcomes[requestID]`. It shows no alert and keeps the
     /// selection (docs-ai 099 A2).
     case addRepositoriesInBackground(requestID: UUID, [URL])
+    /// As `addRepositoriesInBackground`, for entries that the caller already resolved and
+    /// checked (docs-ai 099 B2): the add saves them as they are and resolves nothing again.
+    case addRepositoryEntriesInBackground(requestID: UUID, [PersistedRepositoryEntry])
     case repositoriesAdded(RepositoryAddOrigin, [RepositoryAddOutcome])
+    /// The caller took the outcomes, or gave up. Later outcomes of the request are not kept.
     case backgroundRepositoryAddOutcomesConsumed(UUID)
     case openRepositoriesFinished(
       [Repository],
@@ -468,6 +472,8 @@ struct RepositoriesFeature {
     var repositoryIDsToSelectAfterAdd: [Repository.ID] = []
     /// What each background add did, by request, until its caller takes it.
     var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
+    /// The background adds whose caller still waits. An outcome is kept only for one of them.
+    var awaitedBackgroundRepositoryAddIDs: Set<UUID> = []
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }

@@ -27,7 +27,17 @@ extension RepositoriesFeature {
 
     case .addRepositoriesInBackground(let requestID, let urls):
       state.isOpeningRepositories = true
+      state.awaitedBackgroundRepositoryAddIDs.insert(requestID)
       return addRepositories(urls, origin: .background(requestID))
+
+    case .addRepositoryEntriesInBackground(let requestID, let entries):
+      state.isOpeningRepositories = true
+      state.awaitedBackgroundRepositoryAddIDs.insert(requestID)
+      let resolutions = entries.map { RepositoryAddResolution(requestedPath: $0.path, entry: $0) }
+      return .run { send in
+        let outcomes = await saveRepositoryAdds(resolutions)
+        await send(.repositoryManagement(.repositoriesAdded(.background(requestID), outcomes)))
+      }
 
     case .repositoriesAdded(let origin, let outcomes):
       // A removal can settle the add while it checks its folders; its load still follows.
@@ -49,11 +59,15 @@ extension RepositoriesFeature {
             return entry.location.id
           })
       case .background(let requestID):
-        state.backgroundRepositoryAddOutcomes[requestID] = outcomes
+        // A caller that gave up does not take the outcome, so it is not kept.
+        if state.awaitedBackgroundRepositoryAddIDs.contains(requestID) {
+          state.backgroundRepositoryAddOutcomes[requestID] = outcomes
+        }
       }
       return loadRepositoriesAfterAdd(knownRemoteRepositories: state.retainedRemoteRepositories)
 
     case .backgroundRepositoryAddOutcomesConsumed(let requestID):
+      state.awaitedBackgroundRepositoryAddIDs.remove(requestID)
       state.backgroundRepositoryAddOutcomes.removeValue(forKey: requestID)
       return .none
 

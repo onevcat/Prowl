@@ -1,19 +1,71 @@
 import Darwin
 import Foundation
 
+/// The reads of the disk that `LocalFolderBrowser` makes. A test can record them.
+nonisolated struct LocalFileSystem: Sendable {
+  enum EntryType: Equatable, Sendable {
+    case directory
+    case symbolicLink
+    case other
+  }
+
+  /// The type of the entry itself (`lstat`); nil when it does not exist. It reads the entry
+  /// in its parent folder, not the inside of a folder.
+  var entryType: @Sendable (String) -> EntryType?
+  /// The target of a symbolic link (`readlink`).
+  var linkTarget: @Sendable (String) -> String?
+  /// The names in a folder. It reads the inside of the folder.
+  var contents: @Sendable (String) throws -> [String]
+  /// Whether the folder can be opened and listed. It reads the folder itself.
+  var isAccessible: @Sendable (String) -> Bool
+  /// Whether a path exists, following links. Used inside a folder that can be read.
+  var exists: @Sendable (String) -> Bool
+  /// The modification date of a path. Used inside a folder that can be read.
+  var modificationDate: @Sendable (String) -> Date?
+  /// The path with every link resolved; nil when it does not exist.
+  var realPath: @Sendable (String) -> String?
+
+  static let live = LocalFileSystem(
+    entryType: { path in
+      var info = stat()
+      guard lstat(path, &info) == 0 else { return nil }
+      switch info.st_mode & S_IFMT {
+      case S_IFDIR: return .directory
+      case S_IFLNK: return .symbolicLink
+      default: return .other
+      }
+    },
+    linkTarget: { try? FileManager.default.destinationOfSymbolicLink(atPath: $0) },
+    contents: { try FileManager.default.contentsOfDirectory(atPath: $0) },
+    isAccessible: { access($0, R_OK | X_OK) == 0 },
+    exists: { FileManager.default.fileExists(atPath: $0) },
+    modificationDate: { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date },
+    realPath: { path in
+      guard let resolved = Darwin.realpath(path, nil) else { return nil }
+      defer { free(resolved) }
+      return String(cString: resolved)
+    }
+  )
+}
+
 /// Reads folders on the Mac for a caller that is not at the Mac (docs-ai 099 B2).
 ///
 /// macOS asks the person before an app reads Desktop, Documents, Downloads, Library (with
 /// iCloud Drive) or a volume. Nobody is at the Mac to answer, and a person who returns to an
-/// unexplained prompt can deny it, which macOS remembers. So the browser applies its policy
-/// before each read: it never reads inside a protected location, and it never follows a link
-/// into one. A protected folder only gets its name and `needsMac`.
+/// unexplained prompt can deny it, which macOS remembers. So the browser tests each path
+/// before it reads it:
+/// - It reads inside a folder (lists it, tests for `.git`) only when the folder is not in a
+///   protected location, or is inside a project that the Mac has.
+/// - It passes through a protected folder (one `lstat` of each component) only on the way to
+///   such a project. It does not list that folder.
+/// - It does not follow a link into a protected location. A protected folder gets only its
+///   name and `needsMac`.
 nonisolated struct LocalFolderBrowser: Sendable {
   /// The home folder, without a trailing slash.
   let home: String
-  /// The roots of the local projects that the Mac has. A path inside one of them is not
-  /// protected: the person already added it on the Mac.
+  /// The roots of the local projects that the Mac has.
   let projectRoots: [String]
+  let fileSystem: LocalFileSystem
 
   static let entryLimit = 2000
   static let suggestionLimit = 50
@@ -22,13 +74,14 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   /// Resolves the links of `home` and of each project root, so that they compare with the
   /// resolved paths that `resolve` makes.
-  init(home: String = NSHomeDirectory(), projectRoots: [String]) {
-    self.home = Self.trimmed(Self.realPath(home) ?? home)
-    self.projectRoots = projectRoots.map { Self.trimmed(Self.realPath($0) ?? $0) }
+  init(home: String = NSHomeDirectory(), projectRoots: [String], fileSystem: LocalFileSystem = .live) {
+    self.fileSystem = fileSystem
+    self.home = Self.trimmed(fileSystem.realPath(home) ?? home)
+    self.projectRoots = projectRoots.map { Self.trimmed(fileSystem.realPath($0) ?? $0) }
   }
 
   enum Resolution: Equatable, Sendable {
-    /// The folder, with links resolved.
+    /// The folder, with links resolved. The browser can read inside it.
     case folder(String)
     /// The path, or the folder a link points to, is protected. The value is the protected
     /// path that the browser stopped at.
@@ -45,56 +98,69 @@ nonisolated struct LocalFolderBrowser: Sendable {
     ["Desktop", "Documents", "Downloads", "Library"].map { "\(home)/\($0)" }
   }
 
-  /// Whether the browser must not read `path`. A path inside a project root, or on the way to
-  /// one, is not protected. The test ignores case, as the default APFS volume does.
-  func isProtected(_ path: String) -> Bool {
-    let path = Self.dataVolumeAlias(Self.trimmed(path)).lowercased()
-    for root in projectRoots.map({ $0.lowercased() })
-    where Self.isSameOrInside(path, root) || Self.isSameOrInside(root, path) {
-      return false
-    }
+  /// Whether `path` is in a location that macOS protects. The test ignores case, as the
+  /// default APFS volume does, so it errs to the protected side on a volume that does not.
+  func isInProtectedLocation(_ path: String) -> Bool {
+    let path = Self.comparable(path)
     if path.hasPrefix("/volumes/") { return true }
-    return protectedRoots.contains { Self.isSameOrInside(path, $0.lowercased()) }
+    return protectedRoots.contains { Self.isSameOrInside(path, Self.comparable($0)) }
+  }
+
+  /// Whether the browser may read inside `path`: list it, or test what it holds.
+  func canRead(_ path: String) -> Bool {
+    !isInProtectedLocation(path) || isInsideProject(path)
+  }
+
+  /// Whether the browser may pass `path` (one `lstat`) on the way to a deeper path: it can
+  /// read it, or it is on the way to a project.
+  func canPass(_ path: String) -> Bool {
+    canRead(path) || projectRoots.contains { Self.isSameOrInside(Self.comparable($0), Self.comparable(path)) }
+  }
+
+  private func isInsideProject(_ path: String) -> Bool {
+    let path = Self.comparable(path)
+    return projectRoots.contains { Self.isSameOrInside(path, Self.comparable($0)) }
   }
 
   // MARK: - Resolve
 
-  /// Resolves each link of `path` in turn. It stops before the first protected path, so it
-  /// does not read inside it, also not to resolve a link.
+  /// Resolves each link of `path` in turn. It stops before a path that it may not pass, so it
+  /// does not read inside a protected location, also not to resolve a link. The result is a
+  /// folder that the browser can read.
   func resolve(_ path: String) -> Resolution {
     guard path.hasPrefix("/") else { return .invalid }
     var pending = Self.components(path)
     var resolved: [String] = []
     var hops = 0
-    var lastType: mode_t = S_IFDIR
+    var lastType = LocalFileSystem.EntryType.directory
     while !pending.isEmpty {
       let component = pending.removeFirst()
       if component == "." { continue }
       if component == ".." {
         _ = resolved.popLast()
-        lastType = S_IFDIR
+        lastType = .directory
         continue
       }
       let candidate = "/" + (resolved + [component]).joined(separator: "/")
-      if isProtected(candidate) { return .needsMac(candidate) }
-      var info = stat()
-      guard lstat(candidate, &info) == 0 else { return .notFound(candidate) }
-      let type = info.st_mode & S_IFMT
-      if type == S_IFLNK {
+      if !canPass(candidate) { return .needsMac(candidate) }
+      guard let type = fileSystem.entryType(candidate) else { return .notFound(candidate) }
+      if type == .symbolicLink {
         hops += 1
-        guard hops <= Self.linkLimit, let target = Self.linkTarget(candidate) else { return .notFound(candidate) }
+        guard hops <= Self.linkLimit, let target = fileSystem.linkTarget(candidate) else {
+          return .notFound(candidate)
+        }
         if target.hasPrefix("/") { resolved = [] }
         pending = Self.components(target) + pending
         continue
       }
       // Only a folder can hold the next component.
-      if !pending.isEmpty, type != S_IFDIR { return .notDirectory(candidate) }
+      if !pending.isEmpty, type != .directory { return .notDirectory(candidate) }
       resolved.append(component)
       lastType = type
     }
     let folder = "/" + resolved.joined(separator: "/")
-    if isProtected(folder) { return .needsMac(folder) }
-    return lastType == S_IFDIR ? .folder(folder) : .notDirectory(folder)
+    if !canRead(folder) { return .needsMac(folder) }
+    return lastType == .directory ? .folder(folder) : .notDirectory(folder)
   }
 
   // MARK: - List
@@ -119,7 +185,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
     }
     let names: [String]
     do {
-      names = try FileManager.default.contentsOfDirectory(atPath: folder)
+      names = try fileSystem.contents(folder)
     } catch {
       throw .unreadable(folder)
     }
@@ -136,23 +202,20 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   /// One child of a listing, or nil when it is not a folder.
   private func entry(named name: String, at path: String) -> LocalFolderEntry? {
-    if isProtected(path) {
-      // Reads only the entry in the parent folder, not the folder itself.
-      var info = stat()
-      guard lstat(path, &info) == 0 else { return nil }
-      let type = info.st_mode & S_IFMT
-      guard type == S_IFDIR || type == S_IFLNK else { return nil }
+    guard canRead(path) else {
+      // Reads only the entry in the listed folder, not the folder itself.
+      guard let type = fileSystem.entryType(path), type != .other else { return nil }
       return LocalFolderEntry(
         name: name, path: path, resolvedPath: nil, isRepository: false, isAccessible: false, needsMac: true)
     }
     switch resolve(path) {
     case .folder(let resolved):
-      let isAccessible = access(resolved, R_OK | X_OK) == 0
+      let isAccessible = fileSystem.isAccessible(resolved)
       return LocalFolderEntry(
         name: name,
         path: path,
         resolvedPath: resolved,
-        isRepository: isAccessible && name != ".git" && Self.isRepository(resolved),
+        isRepository: isAccessible && name != ".git" && isRepository(resolved),
         isAccessible: isAccessible,
         needsMac: false
       )
@@ -174,26 +237,26 @@ nonisolated struct LocalFolderBrowser: Sendable {
   }
 
   /// Git repositories in the folders that hold the projects, one level, that are not
-  /// projects yet; newest first.
+  /// projects yet; newest first. A folder in a protected location is not listed, also when
+  /// it holds a project.
   func suggestions() -> [Suggestion] {
-    let addedRoots = Set(projectRoots.map { $0.lowercased() })
+    let addedRoots = Set(projectRoots)
     var parents: [String] = []
     for root in projectRoots {
       let parent = (root as NSString).deletingLastPathComponent
-      if !parent.isEmpty, !parents.contains(parent) { parents.append(parent) }
+      if !parent.isEmpty, canRead(parent), !parents.contains(parent) { parents.append(parent) }
     }
     var seen = Set<String>()
     var suggestions: [Suggestion] = []
     for parent in parents {
       guard let listing = try? list(parent) else { continue }
       for entry in listing.entries where entry.isRepository && !entry.needsMac {
-        guard let resolved = entry.resolvedPath, !addedRoots.contains(resolved.lowercased()),
-          seen.insert(resolved).inserted
+        guard let resolved = entry.resolvedPath, !addedRoots.contains(resolved), seen.insert(resolved).inserted
         else { continue }
-        let gitPath = "\(resolved)/.git"
-        let modifiedAt = (try? FileManager.default.attributesOfItem(atPath: gitPath))?[.modificationDate] as? Date
         suggestions.append(
-          Suggestion(path: resolved, name: entry.name, parentPath: listing.path, modifiedAt: modifiedAt))
+          Suggestion(
+            path: resolved, name: entry.name, parentPath: listing.path,
+            modifiedAt: fileSystem.modificationDate("\(resolved)/.git")))
       }
     }
     suggestions.sort { lhs, rhs in
@@ -209,24 +272,11 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   // MARK: - Helpers
 
-  /// A folder with `.git`, or a bare repository.
-  static func isRepository(_ path: String) -> Bool {
-    let fileManager = FileManager.default
-    if fileManager.fileExists(atPath: "\(path)/.git") { return true }
-    var isDirectory: ObjCBool = false
-    let hasHead = fileManager.fileExists(atPath: "\(path)/HEAD", isDirectory: &isDirectory) && !isDirectory.boolValue
-    return hasHead && fileManager.fileExists(atPath: "\(path)/objects")
-      && fileManager.fileExists(atPath: "\(path)/refs")
-  }
-
-  private static func realPath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
-    defer { free(resolved) }
-    return String(cString: resolved)
-  }
-
-  private static func linkTarget(_ path: String) -> String? {
-    try? FileManager.default.destinationOfSymbolicLink(atPath: path)
+  /// A folder with `.git`, or a bare repository. The caller tested that it can read `path`.
+  private func isRepository(_ path: String) -> Bool {
+    if fileSystem.exists("\(path)/.git") { return true }
+    return fileSystem.entryType("\(path)/HEAD") == .other && fileSystem.exists("\(path)/objects")
+      && fileSystem.exists("\(path)/refs")
   }
 
   private static func components(_ path: String) -> [String] {
@@ -239,13 +289,13 @@ nonisolated struct LocalFolderBrowser: Sendable {
     return path
   }
 
-  /// `/System/Volumes/Data` holds the same files as `/` (a firmlink), so a path through it
-  /// is tested as the same path without it.
-  private static func dataVolumeAlias(_ path: String) -> String {
+  /// The path to compare: lower case, and without `/System/Volumes/Data`, which holds the
+  /// same files as `/` (a firmlink).
+  private static func comparable(_ path: String) -> String {
+    let lowered = trimmed(path).lowercased()
     let prefix = "/system/volumes/data"
-    let lowered = path.lowercased()
-    guard lowered == prefix || lowered.hasPrefix(prefix + "/") else { return path }
-    let rest = String(path.dropFirst(prefix.count))
+    guard lowered == prefix || lowered.hasPrefix(prefix + "/") else { return lowered }
+    let rest = String(lowered.dropFirst(prefix.count))
     return rest.isEmpty ? "/" : rest
   }
 

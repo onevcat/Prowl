@@ -46,6 +46,40 @@ struct RepositoriesBackgroundAddTests {
     #expect(store.state.backgroundRepositoryAddOutcomes.isEmpty)
   }
 
+  /// The caller gives up before the add saves: the outcome that comes later is not kept, so
+  /// nothing stays in the state.
+  @Test func anOutcomeThatNobodyWaitsForIsNotKept() async {
+    let fixture = BackgroundAddFixture(savedFolders: [existingFolder], heldFolder: firstFolder)
+    let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder]))
+    let requestID = UUID()
+
+    await store.send(.repositoryManagement(.addRepositoriesInBackground(requestID: requestID, [firstFolder])))
+    await fixture.heldLookup.waitUntilEntered()
+    await store.send(.repositoryManagement(.backgroundRepositoryAddOutcomesConsumed(requestID)))
+    fixture.heldLookup.release()
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.finish()
+
+    #expect(store.state.backgroundRepositoryAddOutcomes.isEmpty)
+    #expect(store.state.awaitedBackgroundRepositoryAddIDs.isEmpty)
+    #expect(fixture.savedPaths == [existingFolder, firstFolder].map(Self.path))
+  }
+
+  /// The entry that a caller checked is saved as it is: the add resolves nothing again.
+  @Test func aCheckedEntryIsSavedWithoutAnotherResolution() async {
+    // The folder check of `blockedFolder` fails: an add that checked it again would fail.
+    let fixture = BackgroundAddFixture(savedFolders: [existingFolder], blockedFolder: blockedFolder)
+    let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder]))
+    let requestID = UUID()
+    let entry = PersistedRepositoryEntry(path: Self.path(blockedFolder), kind: .plain)
+
+    await store.send(.repositoryManagement(.addRepositoryEntriesInBackground(requestID: requestID, [entry])))
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.finish()
+
+    #expect(store.state.backgroundRepositoryAddOutcomes[requestID]?.map(\.status) == [.added(entry)])
+  }
+
   @Test func backgroundAddOfASavedFolderReportsItWasThere() async {
     let fixture = BackgroundAddFixture(savedFolders: [existingFolder])
     let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder]))
