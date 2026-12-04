@@ -172,7 +172,9 @@ struct MirrorProjectSetupTests {
     #expect(changes.items.isEmpty)
 
     stub.heldSave?()
-    while changes.items.isEmpty { await Task.yield() }
+    // The receiver runs on the main actor after the save: wait for it, within a deadline.
+    let deadline = ContinuousClock().now.advanced(by: .seconds(5))
+    while changes.items.isEmpty, ContinuousClock().now < deadline { await Task.yield() }
     for _ in 0..<20 { await Task.yield() }
     #expect(stub.adds.count == 1)
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])

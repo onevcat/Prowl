@@ -312,7 +312,9 @@ struct CLIProjectsCommandHandlerTests {
     #expect(changes.value.isEmpty)
 
     save.value?()
-    while changes.value.isEmpty { await Task.yield() }
+    // The receiver runs on the main actor after the save: wait for it, within a deadline.
+    let deadline = ContinuousClock().now.advanced(by: .seconds(5))
+    while changes.value.isEmpty, ContinuousClock().now < deadline { await Task.yield() }
     for _ in 0..<20 { await Task.yield() }
     #expect(changes.value == [.projectAdded(name: "app")])
   }
