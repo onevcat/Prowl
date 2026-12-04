@@ -17,7 +17,7 @@ but cannot change them. Two cases stop a person who is away from the Mac:
   or "Configure an Agent Profile in Prowl on the Mac, then refresh."
 - **Later.** The repository or the Profile variant that the person needs is not there.
 
-Three independent proposals (onevclaw, onevfur, onevpaw) agreed on the main path: add the
+Three independent proposals agreed on the main path: add the
 missing item where the person finds that it is missing, in New Session. onevcat's first idea
 was two management tabs. The decision is to keep the app agents-first and to put management
 on a secondary page (see Alternatives).
@@ -186,7 +186,7 @@ A1, A2 and A3 can run in parallel; so can B1 and B2, and D1 and D2.
 - **Allow `prowl open`** — not chosen (F4).
 - **Per-launch model and effort** — not chosen now: "Profile settings determine model and
   permissions" stays true.
-- **Write-only environment values from the phone** (onevfur) — not in this entry: duplicate
+- **Write-only environment values from the phone** — not in this entry: duplicate
   covers the frequent case without a secret on the wire.
 
 Decisions for onevcat, with the default this plan uses:
@@ -195,7 +195,7 @@ Decisions for onevcat, with the default this plan uses:
 | --- | --- | --- |
 | D1 | Can the phone create an Unrestricted Profile? | Yes, with a confirmation on the phone and a notification on the Mac |
 | D2 | Public CLI commands or private Mirror commands? | Public CLI |
-| D3 | A Mac switch "Let paired devices add projects and Profiles"? | No switch; visibility instead. onevfur proposes a switch that is on by default |
+| D3 | A Mac switch "Let paired devices add projects and Profiles"? | No switch; visibility instead. The alternative is a switch that is on by default |
 | D4 | Is clone in the first release? | No; E1 follows D2 |
 
 ## Open questions
