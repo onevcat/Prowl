@@ -110,6 +110,74 @@ struct MirrorHostSessionTests {
     #expect(try await queued.value == MirrorJSON.object(["n": .number(2)]))
   }
 
+  /// A write that timed out is repeated only on the Host run that got it. The timeout leaves
+  /// the old connection ready, and the next send opens a new one: the run must be tested
+  /// after that, on the connection that the repeat would go out on (docs-ai 099).
+  @Test(.timeLimit(.minutes(1))) func aWriteThatTimedOutIsNotRepeatedOnAHostThatStartedAgain() async throws {
+    let clock = HostTestClock()
+    let first = Channel()
+    first.runID = UUID()
+    let second = Channel()
+    second.runID = UUID()
+    var channels = [first, second]
+    let session = MirrorHostSession(
+      configuration: .init(address: "127.0.0.1", port: 7880, pairingKey: ""), clock: clock,
+      makeTransport: { _ in channels.removeFirst() }, push: PushCoordinatorWorld().coordinator(enabled: false))
+    defer { session.stop() }
+    session.start()
+    let add = MirrorCommandRequest.Command.profilesAdd(.init(id: UUID().uuidString, name: "Deep", runtime: "claude"))
+    let write = Task { await session.setupChannel.write(add, requestID: UUID()) }
+    await waitUntil { first.commandRequests.count == 1 }
+
+    // The 30 seconds end without an answer. The Host behind the next connection is new.
+    await clock.waitForSleep(of: .seconds(30))
+    await clock.advance()
+    let outcome = await write.value
+
+    guard case .hostRestarted = outcome else {
+      Issue.record("Expected hostRestarted, got \(outcome)")
+      return
+    }
+    #expect(first.closed)
+    // The new connection got no write; a read is still possible on it.
+    #expect(second.commandRequests.isEmpty)
+    let read = Task { try await session.command(.profiles(.init())) }
+    await waitUntil { second.commandRequests.count == 1 }
+    second.answer(second.commandRequests[0], 1)
+    _ = try await read.value
+  }
+
+  /// On the same Host run the repeat goes out with the same request ID.
+  @Test(.timeLimit(.minutes(1))) func aWriteThatTimedOutIsRepeatedOnTheSameHostRun() async throws {
+    let clock = HostTestClock()
+    let run = UUID()
+    let first = Channel()
+    first.runID = run
+    let second = Channel()
+    second.runID = run
+    var channels = [first, second]
+    let session = MirrorHostSession(
+      configuration: .init(address: "127.0.0.1", port: 7880, pairingKey: ""), clock: clock,
+      makeTransport: { _ in channels.removeFirst() }, push: PushCoordinatorWorld().coordinator(enabled: false))
+    defer { session.stop() }
+    session.start()
+    let id = UUID()
+    let add = MirrorCommandRequest.Command.profilesAdd(.init(id: UUID().uuidString, name: "Deep", runtime: "claude"))
+    let write = Task { await session.setupChannel.write(add, requestID: id) }
+    await waitUntil { first.commandRequests.count == 1 }
+
+    await clock.waitForSleep(of: .seconds(30))
+    await clock.advance()
+    await waitUntil { second.commandRequests.count == 1 }
+    #expect(second.commandRequests[0].requestID == id)
+    second.answer(second.commandRequests[0], 1)
+
+    guard case .answered = await write.value else {
+      Issue.record("Expected an answer")
+      return
+    }
+  }
+
   /// A setup write keeps its request ID for a repeat: the Host answers a repeated ID with
   /// its first result.
   @Test(.timeLimit(.minutes(1))) func aCommandCanCarryTheRequestIDThatItsCallerKeeps() async throws {
@@ -497,6 +565,8 @@ struct MirrorNotificationOpenerTests {
   /// The panes the Host lists; nil for one idle Claude pane.
   var listed: [MirrorPaneDescriptor]?
   var capabilities = ["text-v1", "conversation-v1", "launch-profile"]
+  /// The run of the Host behind this channel; nil sends a new one with each roster.
+  var runID: UUID?
   private(set) var closed = false
   private(set) var sent: [MirrorMessage] = []
   var commandRequests: [MirrorCommandRequest] { sent.compactMap(\.commandRequest) }
@@ -514,7 +584,7 @@ struct MirrorNotificationOpenerTests {
     onMessage?(
       .panes(
         .init(
-          panes: listed ?? [pane], capabilities: capabilities, hostRunID: UUID())))
+          panes: listed ?? [pane], capabilities: capabilities, hostRunID: runID ?? UUID())))
   }
 
   func close(_ reason: String?) { closed = true }
@@ -540,6 +610,10 @@ nonisolated struct HostTestClock: Clock {
     }
   }
   func nextSleep() async -> Duration? { await storage.nextSleep() }
+  /// Returns when a sleep of this length has started, so `advance` is sure to end it.
+  func waitForSleep(of duration: Duration) async {
+    while let next = await nextSleep(), next != duration {}
+  }
   func advance() async { await storage.advance() }
 
   private actor Storage {

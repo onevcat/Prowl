@@ -88,7 +88,7 @@ struct MirrorLaunchView: View {
       if !model.isLoading, !model.loadFailed {
         if model.worktrees.isEmpty || model.profiles.isEmpty {
           emptyHints
-        } else if let reason = noProfileCanStart {
+        } else if let reason = profileCannotStart {
           Label(reason, systemImage: "person.crop.circle.badge.exclamationmark")
             .font(.footnote).foregroundStyle(.secondary)
             .padding(.horizontal, 6)
@@ -141,8 +141,12 @@ struct MirrorLaunchView: View {
     }
   }
 
-  /// Why no session can start although the Mac has Profiles: none of them is available.
-  private var noProfileCanStart: String? {
+  /// Why no session can start although the Mac has Profiles: the selected one is not
+  /// available (a Profile that was just saved stays selected), or none of them is.
+  private var profileCannotStart: String? {
+    if let profile = selectedProfile, !profile.isAvailable {
+      return String(localized: "“\(profile.name)” cannot start a session: \(profileDetail(profile))")
+    }
     guard !model.profiles.isEmpty, !model.profiles.contains(where: \.isAvailable) else { return nil }
     let reasons = Set(model.profiles.map(profileDetail))
     let reason =

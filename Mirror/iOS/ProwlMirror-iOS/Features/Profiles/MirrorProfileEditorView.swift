@@ -31,7 +31,9 @@ struct MirrorProfileEditorView: View {
               .help("Ask the Mac again")
           }
         case .loaded:
-          fields
+          // The form is locked while a save waits for the Mac: the answer, and a
+          // confirmation that follows it, are about the draft that was sent.
+          fields.disabled(model.isSaving)
         }
       }
       .navigationTitle(model.isEditing ? "Edit Profile" : "New Profile")
@@ -46,7 +48,7 @@ struct MirrorProfileEditorView: View {
           if model.isSaving {
             ProgressView()
           } else {
-            Button("Save") { save(confirmingUnrestricted: false) }
+            Button("Save") { run { await model.save() } }
               .disabled(!model.canSave)
               .accessibilityIdentifier("profile-editor-save")
               .help("Save this Profile on the Mac")
@@ -62,7 +64,7 @@ struct MirrorProfileEditorView: View {
         titleVisibility: .visible,
         presenting: model.confirmation
       ) { _ in
-        Button("Save as Unrestricted", role: .destructive) { save(confirmingUnrestricted: true) }
+        Button("Save as Unrestricted", role: .destructive) { run { await model.confirmUnrestricted() } }
           .accessibilityIdentifier("profile-editor-confirm-unrestricted")
       } message: { confirmation in
         Text(
@@ -149,8 +151,21 @@ struct MirrorProfileEditorView: View {
       }
     }
     if let notice = model.notice {
-      Section { Label(notice, systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange) }
-        .accessibilityIdentifier("profile-editor-notice")
+      Section {
+        Label(notice, systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
+        if !model.macValues.isEmpty {
+          // The person edited these fields and the Mac changed them too.
+          VStack(alignment: .leading, spacing: 2) {
+            Text("On the Mac now").font(.footnote.weight(.semibold))
+            ForEach(model.macValues, id: \.self) { Text($0).font(.footnote) }
+          }
+          .foregroundStyle(.secondary)
+          .accessibilityIdentifier("profile-editor-mac-values")
+        }
+      } footer: {
+        if !model.macValues.isEmpty { Text("Save replaces these values with yours.") }
+      }
+      .accessibilityIdentifier("profile-editor-notice")
     }
     if let error = model.error {
       Section { MirrorFailureLabel(text: error).textSelection(.enabled) }
@@ -198,10 +213,10 @@ struct MirrorProfileEditorView: View {
     }
   }
 
-  private func save(confirmingUnrestricted: Bool) {
+  private func run(_ save: @escaping () async -> MirrorLaunchProfile?) {
     saving?.cancel()
     saving = Task {
-      guard let saved = await model.save(confirmingUnrestricted: confirmingUnrestricted) else { return }
+      guard let saved = await save() else { return }
       onSaved(saved)
     }
   }

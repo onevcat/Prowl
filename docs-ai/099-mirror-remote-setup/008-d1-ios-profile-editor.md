@@ -15,16 +15,24 @@ Add Project (D2) uses the queue and the repeat rules of this slice.
   again. `command(_:requestID:)` lets a write keep its request ID. The present `list`,
   `profiles` and `create` of New Session go through the same queue.
 - **Repeat rules** (`MirrorSetupChannel.write`, `MirrorProfileSetup.swift`): a write is
-  repeated with its request ID only when the new connection has the `hostRunID` that the
-  request was sent on (at most two repeats). When the Host started again, or cannot be
-  reached, nothing is repeated.
+  repeated with its request ID only on a connection of the Host run that the request was
+  first sent on (at most two repeats). When the Host started again, or cannot be reached,
+  nothing is repeated. The session tests the run inside `command`, at the moment of each send
+  (`MirrorHostSession.CommandRun`): after a timeout the old connection still looks ready and
+  the next send opens a new one, so a test by the caller would compare the old run.
 - **Editor** (`MirrorProfileEditorModel`, `MirrorProfileEditorView`): new from fields, new as
   a copy, and edit. It reads `profiles runtimes` for the fields of each agent. An edit sends
   only the changed fields; an empty model or effort clears the field. It handles:
   - `UNRESTRICTED_NEEDS_CONFIRMATION`: a confirmation, then the same request with
     `confirm_unrestricted`, a new request ID and the same revisions;
   - `PROFILE_CONFLICT`: it reads `profiles` again, keeps the fields that the person edited,
-    takes the Mac's values for the rest, and waits for another Save;
+    takes the Mac's values for the rest, and waits for another Save. For a field that both
+    sides changed, the sheet shows the value of the Mac ("On the Mac now"), which a Save
+    replaces. A copy whose source changed is merged the same way, by field;
+  - an `add` that the Mac answers with `created` false and a Profile that is not the draft
+    (an earlier save of this sheet arrived, its answer did not, and the person changed the
+    draft since): the sheet goes on as an edit of that Profile, and the next Save sends the
+    differences with its revision;
   - a lost response after a Host restart, or an unreachable Host: it reads `profiles` and
     reports the save as done only when the read shows it (an add: the Profile ID; an update:
     each requested field, compared with the stored form, which is trimmed and has no value
@@ -34,7 +42,8 @@ Add Project (D2) uses the queue and the repeat rules of this slice.
   model pins the saved Profile (`pinnedProfileID`), which has priority over the last Profile
   of this device and over the default choice, also after a reload (F7). The message stays
   because the model stays. `loadFailed` separates a failed load (Try Again) from a Mac with
-  no items; a Mac whose Profiles are all unavailable says why. `MirrorLaunchProfile` reads
+  no items; a selected Profile that cannot start, and a Mac whose Profiles are all
+  unavailable, say why next to Start. `MirrorLaunchProfile` reads
   `revision`, `execution_mode`, `effective_execution_mode` and `has_advanced`.
 - **Demo and fixture**: `MirrorDemoProfileStore` holds Profiles in memory and answers the four
   Profile commands with the revision test and the Unrestricted confirmation. The demo Host
@@ -49,6 +58,9 @@ Add Project (D2) uses the queue and the repeat rules of this slice.
 - **After an unconfirmed save the next Save is a new request.** An add keeps its Profile ID,
   so the Mac stores one Profile. An update carries the revision that the read returned, so a
   first write that did arrive gives a conflict or a match, not a second change.
+- **The form is locked while a save waits**, and the confirmation of the unrestricted mode
+  sends the refused request again with the flag only. A confirmation is for the request that
+  the Mac refused, not for what the form says later.
 - **A cancelled command also asks for a new connection.** The plan names the timeout. A
   caller that leaves while its command is in flight has the same effect on the Host.
 - **The shared launch model changes by additions only**, because the Mac client compiles it:

@@ -90,13 +90,25 @@ final class MirrorHostSession {
 
   enum CommandFailure: LocalizedError {
     case unavailable, disconnected, timedOut
+    /// The connection belongs to another run of the Host than the one the command is bound
+    /// to. The command was not sent.
+    case hostRestarted
     var errorDescription: String? {
       switch self {
       case .unavailable: String(localized: "The Host is not connected or another command is pending.")
       case .disconnected: String(localized: "Connection lost before the Host confirmed the command.")
       case .timedOut: String(localized: "The Host did not confirm the command in time.")
+      case .hostRestarted: String(localized: "Prowl on the Mac started again before it confirmed the command.")
       }
     }
+  }
+
+  /// Binds the sends of one request to one run of the Host (docs-ai 099). The first send
+  /// records the run of the connection it goes out on. A repeat goes out only on a connection
+  /// of that run: the Host keeps the first result of a request ID for one run, so on another
+  /// run the same ID would be a second write.
+  final class CommandRun {
+    var id: UUID?
   }
 
   init(
@@ -220,8 +232,11 @@ final class MirrorHostSession {
   /// work on that command. The next command then goes on a new connection.
   ///
   /// `requestID` is new for each call. A setup write passes the ID that it keeps for a
-  /// repeat: the Host answers a repeated ID with its first result.
-  func command(_ command: MirrorCommandRequest.Command, requestID: UUID = UUID()) async throws -> MirrorJSON {
+  /// repeat, and the `run` that binds its sends: the Host answers a repeated ID with its
+  /// first result, during one run.
+  func command(
+    _ command: MirrorCommandRequest.Command, requestID: UUID = UUID(), run: CommandRun? = nil
+  ) async throws -> MirrorJSON {
     try await waitForCommandTurn()
     defer { endCommandTurn() }
     if abandonedCommand {
@@ -230,6 +245,15 @@ final class MirrorHostSession {
       await settled()
     }
     guard status == .ready, transport != nil else { throw CommandFailure.unavailable }
+    // The run is read here, after the connection is the one that the command goes out on.
+    // A caller cannot do this test itself: this call can change the connection first.
+    if let run {
+      if let bound = run.id {
+        guard hostRunID == bound else { throw CommandFailure.hostRestarted }
+      } else {
+        run.id = hostRunID
+      }
+    }
     let request = MirrorCommandRequest(requestID: requestID, request: .init(command: command))
     try Task.checkCancellation()
     return try await withTaskCancellationHandler {

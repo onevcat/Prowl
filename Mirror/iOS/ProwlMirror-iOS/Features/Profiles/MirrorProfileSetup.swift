@@ -3,10 +3,10 @@ import Foundation
 /// What Profile setup needs from the connection to one Mac (docs-ai 099).
 struct MirrorSetupChannel {
   /// Sends one command with this request ID on the connection without a pane subscription,
-  /// and returns the CLI JSON of the Host.
-  var send: (MirrorCommandRequest.Command, UUID) async throws -> MirrorJSON
-  /// The run of the Host that the present connection belongs to.
-  var hostRunID: () -> UUID?
+  /// and returns the CLI JSON of the Host. With a `run`, the command goes out only on a
+  /// connection of the Host run that the first send with that `run` went to; on another run
+  /// it throws `MirrorHostSession.CommandFailure.hostRestarted` and sends nothing.
+  var send: (MirrorCommandRequest.Command, UUID, MirrorHostSession.CommandRun?) async throws -> MirrorJSON
   /// Opens the connection again when it is not ready. True when it is ready after that.
   var reconnect: () async -> Bool
 }
@@ -14,11 +14,10 @@ struct MirrorSetupChannel {
 extension MirrorHostSession {
   var setupChannel: MirrorSetupChannel {
     MirrorSetupChannel(
-      send: { [weak self] command, requestID in
+      send: { [weak self] command, requestID, run in
         guard let self else { throw CommandFailure.unavailable }
-        return try await self.command(command, requestID: requestID)
+        return try await self.command(command, requestID: requestID, run: run)
       },
-      hostRunID: { [weak self] in self?.hostRunID },
       reconnect: { [weak self] in
         guard let self else { return false }
         if self.status != .ready, self.status != .connecting { self.retry() }
@@ -123,17 +122,20 @@ extension MirrorSetupChannel {
   /// request. The Host keeps the first result of a request ID for one run, so the same ID
   /// gives that result and no second write.
   func write(_ command: MirrorCommandRequest.Command, requestID: UUID) async -> MirrorSetupWriteOutcome {
-    let sentRunID = hostRunID()
+    // The connection tests the run at the moment of each send. A test here would be too
+    // early: a send can open a new connection first, for example after a timeout.
+    let run = MirrorHostSession.CommandRun()
     // The first send, and two repeats after lost responses.
     for _ in 0..<3 {
       do {
-        return .answered(try await send(command, requestID))
+        return .answered(try await send(command, requestID, run))
       } catch is CancellationError {
         return .cancelled
+      } catch MirrorHostSession.CommandFailure.hostRestarted {
+        return .hostRestarted
       } catch {
         guard !Task.isCancelled else { return .cancelled }
         guard await reconnect() else { return .unreachable }
-        guard let sentRunID, hostRunID() == sentRunID else { return .hostRestarted }
       }
     }
     return .unreachable
@@ -143,7 +145,7 @@ extension MirrorSetupChannel {
   func read<Payload: Decodable>(
     _ command: MirrorCommandRequest.Command, as type: Payload.Type = Payload.self
   ) async throws -> Payload {
-    switch try MirrorSetupAnswer<Payload>(try await send(command, UUID())) {
+    switch try MirrorSetupAnswer<Payload>(try await send(command, UUID(), nil)) {
     case .success(let payload): return payload
     case .rejected(let rejection): throw MirrorSetupReadFailure(message: rejection.message)
     }

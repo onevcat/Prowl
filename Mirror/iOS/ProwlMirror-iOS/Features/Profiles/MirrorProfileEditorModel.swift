@@ -34,7 +34,8 @@ final class MirrorProfileEditorModel {
 
   /// The Profile to copy, for a new Profile. Nil starts from an empty Profile.
   var source: MirrorLaunchProfile? {
-    didSet { if source != oldValue { sourceChanged() } }
+    // A new version of the same Profile is not another choice: the draft stays.
+    didSet { if source?.id != oldValue?.id { sourceChanged() } }
   }
   var runtimeID: String {
     didSet { if runtimeID != oldValue { runtimeChanged() } }
@@ -57,11 +58,17 @@ final class MirrorProfileEditorModel {
   private(set) var error: String?
   /// What the person must know before the next save, such as a change made on the Mac.
   private(set) var notice: String?
+  /// The values that the Mac has now for fields that the person also edited, after a change
+  /// on the Mac. The draft keeps the person's values; a Save replaces these.
+  private(set) var macValues: [String] = []
   var confirmation: Confirmation?
+  /// The request that the Mac refused until the person confirms the unrestricted mode.
+  private var refusedWrite: Write?
 
-  let isEditing: Bool
+  /// False for a new Profile until the Mac has stored it.
+  private(set) var isEditing: Bool
   /// The Profiles that a new Profile can copy.
-  let sources: [MirrorLaunchProfile]
+  private(set) var sources: [MirrorLaunchProfile]
   /// The stored Profile that an edit starts from, as the person last saw it.
   private(set) var base: MirrorLaunchProfile?
   /// The name follows the agent and the model until the person types one.
@@ -141,21 +148,34 @@ final class MirrorProfileEditorModel {
   // MARK: Save
 
   /// Saves the draft on the Mac. Returns the stored Profile, or nil when the draft stays
-  /// open: `error`, `notice` or `confirmation` then says why.
-  func save(confirmingUnrestricted: Bool = false) async -> MirrorLaunchProfile? {
-    guard canSave else { return nil }
+  /// open: `error`, `notice` or `confirmation` then says why. The form does not change
+  /// while this runs (the view locks it), so the answer is about the draft on screen.
+  func save() async -> MirrorLaunchProfile? {
+    guard canSave, let write = isEditing ? updateCommand() : addCommand() else { return nil }
+    return await send(write)
+  }
+
+  /// The person confirmed the unrestricted mode. Sends the request that the Mac refused
+  /// again, with the confirmation and nothing else changed, so the confirmation is for the
+  /// version that the person saw.
+  func confirmUnrestricted() async -> MirrorLaunchProfile? {
+    guard let refusedWrite, !isSaving else { return nil }
+    return await send(refusedWrite.confirmed)
+  }
+
+  private func send(_ write: Write) async -> MirrorLaunchProfile? {
     isSaving = true
     error = nil
     notice = nil
+    macValues = []
     confirmation = nil
+    refusedWrite = nil
     defer { isSaving = false }
-    let write = isEditing ? updateCommand(confirmingUnrestricted) : addCommand(confirmingUnrestricted)
-    guard let write else { return nil }
     // A request ID belongs to one request body. Each save has a new one; a repeat after a
     // lost response keeps it (`MirrorSetupChannel.write`).
     switch await channel.write(write.command, requestID: UUID()) {
     case .answered(let json):
-      return await finish(json, expected: write.expected)
+      return await finish(json, write: write)
     case .hostRestarted, .unreachable:
       return await reconcile(expected: write.expected)
     case .cancelled:
@@ -166,6 +186,20 @@ final class MirrorProfileEditorModel {
   private struct Write {
     let command: MirrorCommandRequest.Command
     let expected: Expectation
+
+    /// The same request with the confirmation of the unrestricted mode.
+    var confirmed: Write {
+      switch command {
+      case .profilesAdd(var input):
+        input.confirmUnrestricted = true
+        return Write(command: .profilesAdd(input), expected: expected)
+      case .profilesUpdate(var input):
+        input.confirmUnrestricted = true
+        return Write(command: .profilesUpdate(input), expected: expected)
+      default:
+        return self
+      }
+    }
   }
 
   /// What a read of `profiles` must show for the save to be done.
@@ -185,22 +219,21 @@ final class MirrorProfileEditorModel {
     return (name, model, effort, mode, name == nil && model == nil && effort == nil && mode == nil)
   }
 
-  private func updateCommand(_ confirmed: Bool) -> Write? {
+  private func updateCommand() -> Write? {
     guard let base, let revision = base.revision else { return nil }
     let changes = changes
     return Write(
       command: .profilesUpdate(
         .init(
           id: base.id, baseRevision: revision, name: changes.name, model: changes.model,
-          reasoningEffort: changes.effort, executionMode: changes.executionMode,
-          confirmUnrestricted: confirmed ? true : nil)),
+          reasoningEffort: changes.effort, executionMode: changes.executionMode)),
       expected: .updated(
         id: base.id, name: changes.name, model: changes.model, effort: changes.effort,
         executionMode: changes.executionMode)
     )
   }
 
-  private func addCommand(_ confirmed: Bool) -> Write? {
+  private func addCommand() -> Write? {
     guard let runtime else { return nil }
     let id = newProfileID.uuidString
     let model = runtime.supportsModel ? trimmed(model) : ""
@@ -214,29 +247,38 @@ final class MirrorProfileEditorModel {
         model: model == (source.model ?? "") ? nil : model,
         reasoningEffort: effort == (source.effort ?? "") ? nil : effort,
         executionMode: mode == (source.executionMode ?? Self.standardMode) ? nil : mode,
-        duplicateOf: source.id, sourceRevision: source.revision,
-        confirmUnrestricted: confirmed ? true : nil)
+        duplicateOf: source.id, sourceRevision: source.revision)
     } else {
       add = .init(
         id: id, name: trimmed(name), runtime: runtime.runtime,
         model: model.isEmpty ? nil : model,
         reasoningEffort: effort.isEmpty ? nil : effort,
-        executionMode: mode,
-        confirmUnrestricted: confirmed ? true : nil)
+        executionMode: mode)
     }
     return Write(command: .profilesAdd(add), expected: .added(id: id))
   }
 
-  private struct Stored: Decodable { let profile: MirrorLaunchProfile }
+  private struct Stored: Decodable {
+    let profile: MirrorLaunchProfile
+    let created: Bool?
+  }
 
-  private func finish(_ json: MirrorJSON, expected: Expectation) async -> MirrorLaunchProfile? {
+  private func finish(_ json: MirrorJSON, write: Write) async -> MirrorLaunchProfile? {
     do {
       switch try MirrorSetupAnswer<Stored>(json) {
       case .success(let stored):
+        // `created` false: the Mac had this Profile from an earlier save of this sheet
+        // whose answer never arrived, and it stored nothing now. The save is done only when
+        // that Profile is what the draft says.
+        if stored.created == false, !draftMatches(stored.profile) {
+          continueAsEdit(of: stored.profile)
+          return nil
+        }
         return stored.profile
       case .rejected(let rejection):
         switch rejection.code {
         case "UNRESTRICTED_NEEDS_CONFIRMATION":
+          refusedWrite = write
           confirmation = Confirmation(fromMacSettings: rejection.details?.cause == "extra_arguments")
         case "PROFILE_CONFLICT":
           await takeChangesFromTheMac()
@@ -300,21 +342,63 @@ final class MirrorProfileEditorModel {
         error = String(localized: "The Profile to copy is no longer on the Mac.")
         return
       }
-      // The same Profile with a new revision; the draft stays as it is.
+      // The same Profile with a new revision. The draft keeps what the person set and
+      // follows the source for the rest; the name of a copy is the person's or automatic.
+      merge(from: source, to: stored, includingName: false)
+      sources = profiles.filter { $0.revision != nil }
       self.source = stored
+      fillAutomaticName()
       notice = String(localized: "The Profile to copy changed on the Mac. Check the values, then save again.")
     }
   }
 
   private func rebase(on stored: MirrorLaunchProfile) {
     guard let old = base else { return }
-    if trimmed(name) == old.name { name = stored.name }
-    if trimmed(model) == (old.model ?? "") { model = stored.model ?? "" }
-    if trimmed(effort) == (old.effort ?? "") { effort = stored.effort ?? "" }
-    if executionMode == (old.executionMode ?? Self.standardMode) {
-      executionMode = stored.executionMode ?? Self.standardMode
-    }
+    merge(from: old, to: stored, includingName: true)
     base = stored
+  }
+
+  /// Moves the draft from one version of a stored Profile to a newer one. A field that the
+  /// person did not edit takes the new value. A field that the person edited stays, and
+  /// when the Mac changed it too, `macValues` names the value that a Save would replace.
+  private func merge(from old: MirrorLaunchProfile, to new: MirrorLaunchProfile, includingName: Bool) {
+    var replaced: [String] = []
+    func move(_ draft: inout String, _ oldValue: String, _ newValue: String, label: String, empty: String) {
+      if trimmed(draft) == oldValue {
+        draft = newValue
+      } else if newValue != oldValue, trimmed(draft) != newValue {
+        replaced.append("\(label): \(newValue.isEmpty ? empty : newValue)")
+      }
+    }
+    let agentDefault = String(localized: "Agent default")
+    if includingName {
+      move(&name, old.name, new.name, label: String(localized: "Name"), empty: "")
+    }
+    move(&model, old.model ?? "", new.model ?? "", label: String(localized: "Model"), empty: agentDefault)
+    move(
+      &effort, old.effort ?? "", new.effort ?? "", label: String(localized: "Reasoning Effort"), empty: agentDefault)
+    move(
+      &executionMode, old.executionMode ?? Self.standardMode, new.executionMode ?? Self.standardMode,
+      label: String(localized: "Mode"), empty: "")
+    macValues = replaced
+  }
+
+  /// The stored Profile is what the draft says, in the stored form of each field.
+  private func draftMatches(_ stored: MirrorLaunchProfile) -> Bool {
+    trimmed(name) == stored.name
+      && (runtime?.supportsModel != true || trimmed(model) == (stored.model ?? ""))
+      && (runtime?.supportsReasoningEffort != true || trimmed(effort) == (stored.effort ?? ""))
+      && (executionModes.isEmpty || executionMode == (stored.executionMode ?? Self.standardMode))
+  }
+
+  /// The Mac has the new Profile already, and the draft differs from it. The sheet goes on
+  /// as an edit of that Profile, so the next Save sends the differences with its revision.
+  private func continueAsEdit(of stored: MirrorLaunchProfile) {
+    isEditing = true
+    base = stored
+    source = nil
+    notice = String(
+      localized: "The Mac already saved this Profile from your earlier try. Save again to apply your latest changes.")
   }
 
   private func readProfiles() async throws -> [MirrorLaunchProfile] {

@@ -183,7 +183,11 @@ struct MirrorProfileEditorTests {
     #expect(mac.store.profiles.first?.executionMode == "standard")
     let first = try #require(mac.sent.last)
 
-    let saved = try #require(await editor.save(confirmingUnrestricted: true))
+    // The form cannot change while a save runs, and the confirmation sends the refused
+    // request again with the flag only, whatever the form says now.
+    editor.name = "Changed after the refusal"
+    let saved = try #require(await editor.confirmUnrestricted())
+    #expect(saved.name == "Codex")
 
     #expect(saved.executionMode == "unrestricted")
     #expect(editor.confirmation == nil)
@@ -219,6 +223,87 @@ struct MirrorProfileEditorTests {
     #expect(saved.name == "Night Shift")
     #expect(saved.model == "gpt-6-luna")
     #expect(editor.notice == nil)
+  }
+
+  @Test func aChangedSourceKeepsWhatThePersonSetForTheCopy() async throws {
+    let mac = FakeMac()
+    let source = try mac.profile("fixture-profile")
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: source), profiles: [source], channel: mac.channel)
+    await editor.load()
+    editor.model = "gpt-6-luna"
+    editor.executionMode = MirrorProfileEditorModel.standardMode
+    // The Mac changes the effort of the source while the sheet is open.
+    _ = mac.store.run(.profilesUpdate(.init(id: "fixture-profile", baseRevision: "demo-1", reasoningEffort: "high")))
+
+    #expect(await editor.save() == nil)
+
+    #expect(editor.notice == "The Profile to copy changed on the Mac. Check the values, then save again.")
+    // The person's model stays; the field that the person did not touch follows the source.
+    #expect(editor.model == "gpt-6-luna")
+    #expect(editor.effort == "high")
+    #expect(editor.source?.revision == "demo-2")
+    #expect(editor.sources.first?.revision == "demo-2")
+    #expect(editor.name == "Codex Copy")
+
+    let saved = try #require(await editor.save())
+    #expect(saved.model == "gpt-6-luna")
+    #expect(saved.effort == "high")
+  }
+
+  @Test func aFieldThatBothSidesChangedKeepsTheDraftAndShowsTheValueOfTheMac() async throws {
+    let mac = FakeMac()
+    let stored = try mac.profile("fixture-profile")
+    let editor = MirrorProfileEditorModel(start: .edit(stored), profiles: [stored], channel: mac.channel)
+    await editor.load()
+    editor.model = "gpt-6-luna"
+    _ = mac.store.run(.profilesUpdate(.init(id: "fixture-profile", baseRevision: "demo-1", model: "gpt-5.6-sol")))
+
+    #expect(await editor.save() == nil)
+
+    #expect(editor.model == "gpt-6-luna")
+    #expect(editor.macValues == ["Model: gpt-5.6-sol"])
+    #expect(try mac.profile("fixture-profile").model == "gpt-5.6-sol")
+
+    // The person saw the value of the Mac and saves: the draft replaces it.
+    let saved = try #require(await editor.save())
+    #expect(saved.model == "gpt-6-luna")
+    #expect(editor.macValues.isEmpty)
+  }
+
+  @Test func aRepeatedAddThatFindsAnOlderDraftKeepsTheNewDraftOpen() async throws {
+    let mac = FakeMac()
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: nil), profiles: [], channel: mac.channel)
+    await editor.load()
+    editor.name = "Deep"
+    // The Mac stores the Profile, and no answer and no read reaches the phone.
+    mac.loseResponses = 1
+    mac.goesOfflineAfterALostResponse = true
+    #expect(await editor.save() == nil)
+    #expect(editor.error != nil)
+    #expect(!editor.isEditing)
+    #expect(mac.store.profiles.last?.name == "Deep")
+
+    // The person changes the draft and saves again. The Mac answers with the Profile of the
+    // first try and `created` false: that is not the draft.
+    mac.reachable = true
+    editor.model = "claude-opus-5-5"
+    #expect(await editor.save() == nil)
+
+    #expect(editor.isEditing)
+    #expect(editor.model == "claude-opus-5-5")
+    #expect(editor.notice?.contains("already saved this Profile") == true)
+    #expect(try mac.profile(#require(mac.store.profiles.last?.id)).model == nil)
+
+    // The next Save is an update of that Profile with its revision.
+    let saved = try #require(await editor.save())
+    #expect(saved.name == "Deep")
+    #expect(saved.model == "claude-opus-5-5")
+    guard case .profilesUpdate(let input) = try #require(mac.sent.last?.command) else {
+      Issue.record("Expected profilesUpdate")
+      return
+    }
+    #expect(input == .init(id: saved.id, baseRevision: "demo-1", model: "claude-opus-5-5"))
+    #expect(mac.store.profiles.filter { $0.name == "Deep" }.count == 1)
   }
 
   // MARK: - A lost response and a Host that started again
@@ -327,6 +412,7 @@ private final class FakeMac {
   /// The next sends do not reach the Mac.
   var dropRequests = 0
   var reachable = true
+  var goesOfflineAfterALostResponse = false
   /// The next reconnect finds a Host that started again: a new run, and no retained results.
   var restartsOnReconnect = false
   private var runID = UUID()
@@ -334,8 +420,17 @@ private final class FakeMac {
 
   var channel: MirrorSetupChannel {
     MirrorSetupChannel(
-      send: { [self] command, requestID in
+      send: { [self] command, requestID, run in
+        // As the session does: the run is tested when the command is about to go out.
+        if let run {
+          if let bound = run.id {
+            guard bound == runID else { throw MirrorHostSession.CommandFailure.hostRestarted }
+          } else {
+            run.id = runID
+          }
+        }
         sent.append(Sent(command: command, requestID: requestID))
+        guard reachable else { throw Lost() }
         if dropRequests > 0 {
           dropRequests -= 1
           throw Lost()
@@ -350,11 +445,11 @@ private final class FakeMac {
         results[requestID] = result
         if loseResponses > 0 {
           loseResponses -= 1
+          if goesOfflineAfterALostResponse { reachable = false }
           throw Lost()
         }
         return result
       },
-      hostRunID: { [self] in runID },
       reconnect: { [self] in
         reconnects += 1
         guard reachable else { return false }

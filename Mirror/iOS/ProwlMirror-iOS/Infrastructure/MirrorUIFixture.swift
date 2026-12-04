@@ -16,8 +16,7 @@
 
     /// Profile setup for the launch fixture, which has no connection.
     static let setupChannel = MirrorSetupChannel(
-      send: { command, _ in try await launchCommand(command) },
-      hostRunID: { nil },
+      send: { command, _, _ in try await launchCommand(command) },
       reconnect: { true }
     )
 
