@@ -19,7 +19,8 @@ struct MirrorLaunchView: View {
   private let projectSetup: MirrorSetupChannel?
   @State private var profileEditor: ProfileEditorRequest?
   @State private var addsProject = false
-  /// The Mac stored a project that this device added, and could not load it.
+  /// The Mac stored a project that this device added, and could not load it. Shown while
+  /// New Session looks for the project (`pinnedProjectRoot`).
   @State private var addedProjectProblem: String?
   /// The name of the project that this device added last.
   @State private var addedProjectName: String?
@@ -94,7 +95,8 @@ struct MirrorLaunchView: View {
           .font(.footnote).foregroundStyle(.secondary)
           .padding(.horizontal, 6)
       }
-      if let addedProjectProblem = addedProjectProblem ?? addedProjectNotListed {
+      // The note ends when a load finds the added project or the person chooses one.
+      if model.pinnedProjectRoot != nil, let addedProjectProblem = addedProjectProblem ?? addedProjectNotListed {
         MirrorFailureLabel(text: addedProjectProblem).font(.footnote)
           .accessibilityIdentifier("launch-added-project-problem")
       }
