@@ -88,4 +88,4 @@ It uses the command queue and the repeat rules of D1 ([008](008-d1-ios-profile-e
 
 ## Refs
 
-PR: (this PR).
+PR: #1205 (stacked on #1204, with #1201 and #1202 merged in).
