@@ -81,6 +81,36 @@ struct AgentProfileEditorFeatureTests {
     #expect(store.state.profile.name == "Renamed")
   }
 
+  @Test(.dependencies) func aNameFromAnotherWriterReplacesAClearedNameField() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    await store.send(.binding(.set(\.profile.name, ""))) {
+      $0.profile.name = ""
+    }
+    #expect(store.state.profile.name.isEmpty)
+
+    // The phone renames the Profile while the field on the Mac is empty.
+    $settings.withLock { settings in
+      _ = settings.updateAgentProfile(profile.id) { $0.name = "Renamed" }
+    }
+    #expect(store.state.profile.name == "Renamed")
+
+    // An edit of another field on the Mac keeps the new name, in the field and on disk.
+    await store.send(.binding(.set(\.profile.model, "gpt-5.6-sol"))) {
+      $0.profile.model = "gpt-5.6-sol"
+    }
+    #expect(store.state.profile.name == "Renamed")
+    var expected = profile
+    expected.name = "Renamed"
+    expected.model = "gpt-5.6-sol"
+    #expect(settings.agentProfiles == [expected])
+  }
+
   @Test(.dependencies) func changingRuntimeClearsRuntimeSpecificConfiguration() async {
     var profile = AgentProfile(name: "Codex", runtime: .codex)
     profile.model = "gpt-5.6-sol"
@@ -208,7 +238,7 @@ struct AgentProfileEditorFeatureTests {
 
     await store.send(.alert(.presented(.confirmUnrestricted))) {
       $0.alert = nil
-      $0.profile.executionMode = .unrestricted
+      $0.confirmUnrestricted()
     }
     #expect(settings.agentProfiles.first?.executionMode == .unrestricted)
 
@@ -219,6 +249,25 @@ struct AgentProfileEditorFeatureTests {
     await store.send(.executionModeChanged(.unrestricted)) {
       $0.alert = AgentProfileEditorFeature.unrestrictedAlert()
     }
+  }
+
+  @Test(.dependencies) func aBindingCannotStoreUnrestrictedWithoutTheConfirmation() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    // A whole-Profile write that carries unrestricted stores its other fields only.
+    var edited = profile
+    edited.executionMode = .unrestricted
+    edited.model = "gpt-5.6-sol"
+    await store.send(.binding(.set(\.profile, edited))) {
+      $0.profile = edited
+    }
+    #expect(settings.agentProfiles.first?.executionMode == .standard)
+    #expect(settings.agentProfiles.first?.model == "gpt-5.6-sol")
   }
 
   @Test(.dependencies) func removingBoundProfileConfirmsAndDelegatesTrash() async {

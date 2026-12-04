@@ -21,11 +21,12 @@ struct AgentProfileEditorFeature {
     /// The Profile as it was when the page opened. `profile` falls back to it when the
     /// stored Profile is gone, which happens only while a removal dismisses the page.
     private let opened: AgentProfile
-    /// The text of the name field after the last edit on this page. The stored name is
-    /// trimmed and never blank, so the field shows this text while it stands for the stored
-    /// name: the person can clear the field or type a space without the text changing
-    /// under the cursor.
-    private var nameDraft: String?
+    /// The text of the name field after the last edit on this page, with the name that was
+    /// stored for it. The stored name is trimmed and never blank, so the field shows this
+    /// text while that name is still the stored one: the person can clear the field or type
+    /// a space without the text changing under the cursor. A name from another writer
+    /// replaces it.
+    private var nameDraft: AgentProfileNameDraft?
     /// Passive filesystem check for the bound profile's home; never invokes a
     /// CLI (docs-ai 053: no login-status probing).
     var homeInitialized = false
@@ -37,27 +38,39 @@ struct AgentProfileEditorFeature {
     }
 
     /// The stored Profile. A write goes through the write layer in the same synchronous
-    /// step as the read, so it replaces only what the caller changed. Execution mode has
-    /// its own action (`executionModeChanged`), which asks before it stores unrestricted.
+    /// step as the read, so it replaces only what the caller changed. The setter never
+    /// stores a new unrestricted mode: `executionModeChanged` asks first, and
+    /// `confirmUnrestricted()` stores it.
     var profile: AgentProfile {
       get {
-        var profile = settings.agentProfiles.first { $0.id == profileID } ?? opened
-        if let nameDraft, Self.name(nameDraft, standsFor: profile.name) {
-          profile.name = nameDraft
+        var profile = storedProfile ?? opened
+        if let nameDraft, nameDraft.storedName == profile.name {
+          profile.name = nameDraft.text
         }
         return profile
       }
       set {
-        nameDraft = newValue.name
-        $settings.withLock { settings in
-          _ = settings.updateAgentProfile(profileID) { $0 = newValue }
+        let stored = $settings.withLock { settings in
+          settings.updateAgentProfile(profileID) { profile in
+            let storedMode = profile.executionMode
+            profile = newValue
+            if newValue.executionMode == .unrestricted, storedMode != .unrestricted {
+              profile.executionMode = storedMode
+            }
+          }
         }
+        nameDraft = stored.map { AgentProfileNameDraft(text: newValue.name, storedName: $0.name) }
       }
     }
 
-    private static func name(_ draft: String, standsFor stored: String) -> Bool {
-      let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty || trimmed == stored
+    mutating func confirmUnrestricted() {
+      $settings.withLock { settings in
+        _ = settings.updateAgentProfile(profileID) { $0.executionMode = .unrestricted }
+      }
+    }
+
+    private var storedProfile: AgentProfile? {
+      settings.agentProfiles.first { $0.id == profileID }
     }
   }
 
@@ -155,7 +168,7 @@ struct AgentProfileEditorFeature {
         return .none
 
       case .alert(.presented(.confirmUnrestricted)):
-        state.profile.executionMode = .unrestricted
+        state.confirmUnrestricted()
         return .none
 
       case .alert(.presented(.removeKeepingFiles)):
@@ -229,4 +242,9 @@ struct AgentProfileEditorFeature {
       )
     }
   }
+}
+
+private struct AgentProfileNameDraft: Equatable {
+  var text: String
+  var storedName: String
 }
