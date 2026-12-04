@@ -162,23 +162,44 @@ struct CLIProfilesWriteCommandHandlerTests {
     #expect(payload.profile.revision == (try signer.revision(of: expected)))
   }
 
-  @Test(.dependencies) func addWithAKnownIDReturnsTheStoredProfileAndTestsNothingElse() async throws {
-    let stored = AgentProfile(name: "Reviewer", runtime: .claude, model: "opus")
-    @Shared(.userGlobalSettings) var settings
-    $settings.withLock { $0.agentProfiles = [stored] }
-
-    // A repeat after a restart of Prowl: the revision of the source is from the old run.
-    let response = await send(
-      .profilesAdd(
-        ProfilesAddInput(
-          id: stored.id.uuidString, name: "Other", duplicateOf: UUID().uuidString, sourceRevision: "old-run")),
-      to: makeHandler()
+  @Test func addWithAKnownIDReturnsTheStoredProfileAndTestsAndWritesNothing() async throws {
+    let disk = SettingsTestStorage()
+    let saves = LockIsolated(0)
+    let storage = SettingsFileStorage(
+      load: disk.storage.load,
+      save: { data, url in
+        saves.withValue { $0 += 1 }
+        try disk.storage.save(data, url)
+      }
     )
+    try await withDependencies {
+      $0.settingsFileStorage = storage
+    } operation: {
+      let stored = AgentProfile(name: "Reviewer", runtime: .claude, model: "opus")
+      @Shared(.userGlobalSettings) var settings
+      $settings.withLock { $0.agentProfiles = [stored] }
+      let savesBefore = saves.value
+      let handler = makeHandler()
 
-    let payload = try written(response)
-    #expect(payload.created == false)
-    #expect(payload.profile.name == "Reviewer")
-    #expect(settings.agentProfiles == [stored])
+      // A repeat after a restart of Prowl: the revision of the source is from the old run.
+      let response = await send(
+        .profilesAdd(
+          ProfilesAddInput(
+            id: stored.id.uuidString, name: "Other", duplicateOf: UUID().uuidString, sourceRevision: "old-run")),
+        to: handler
+      )
+
+      let payload = try written(response)
+      #expect(payload.created == false)
+      #expect(payload.profile.name == "Reviewer")
+      #expect(settings.agentProfiles == [stored])
+      // The repeat does not write the settings file: it would replace an edit made to the
+      // file after the first add. A refused request does not write it either.
+      let refused = await send(
+        .profilesAdd(ProfilesAddInput(id: UUID().uuidString, name: "A", runtime: "no-such-runtime")), to: handler)
+      #expect(refused.error?.code == "INVALID_ARGUMENT")
+      #expect(saves.value == savesBefore)
+    }
   }
 
   @Test(.dependencies) func duplicateKeepsTheMacOnlySettingsButNotTheDedicatedHome() async throws {

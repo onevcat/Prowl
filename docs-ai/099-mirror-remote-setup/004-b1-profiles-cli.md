@@ -56,6 +56,10 @@ write layer of A1 ([003](003-a1-profile-write-layer.md)) stores the result.
   change out of the shared value again and answers `PROFILES_FAILED`. Without this the caller
   would get a success that is gone after a restart, and a repeat of an `add` would find its
   ID in memory and report the Profile as stored.
+- **A repeat and a refused request write no file** (from review). `withLock` of Swift Sharing
+  saves the whole value when its body returns, also when the body changed nothing. The known
+  ID is therefore read before the `withLock`, and every refusal throws out of it. A repeat
+  must not replace an edit that the person made to the settings file after the first add.
 
 ## Verification
 

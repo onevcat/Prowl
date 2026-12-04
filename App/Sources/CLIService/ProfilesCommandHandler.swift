@@ -12,7 +12,7 @@ struct ProfilesRuntimeSnapshot {
 /// The two writes (docs-ai 099) change `@Shared(.userGlobalSettings)` through the write layer
 /// of `AgentProfileWrites.swift`. Each one tests the revision, builds the Profile and stores
 /// it inside one `withLock`, so no other writer can change the Profile between the test and
-/// the write.
+/// the write. A request that fails throws out of the `withLock`, which then writes no file.
 final class ProfilesCommandHandler: CommandHandler {
   typealias SnapshotProvider = @MainActor () throws -> ProfilesRuntimeSnapshot
 
@@ -110,12 +110,16 @@ final class ProfilesCommandHandler: CommandHandler {
       throw Failure.invalidArgument("id must be a UUID.")
     }
     @Shared(.userGlobalSettings) var settings
-    let (profile, created) = try $settings.withLock { settings -> (AgentProfile, Bool) in
-      // A repeat of the request returns the stored Profile, before any other test: after a
-      // restart of Prowl the revision of the source is new, and the repeat must not conflict.
-      if let existing = settings.agentProfiles.first(where: { $0.id == id }) {
-        return (existing, false)
-      }
+    // A repeat of the request returns the stored Profile, before any other test: after a
+    // restart of Prowl the revision of the source is new, and the repeat must not conflict.
+    // This is a read outside `withLock`: a `withLock` that returns writes the whole settings
+    // file again, also when its body changed nothing, and a repeat must not replace an edit
+    // that the person made to the file in the meantime. `addAgentProfile` below still
+    // refuses a known ID.
+    if let existing = settings.agentProfiles.first(where: { $0.id == id }) {
+      return ProfilesWriteCommandPayload(profile: try item(for: existing), created: false)
+    }
+    let profile = try $settings.withLock { settings -> AgentProfile in
       var candidate = try newProfile(id: id, input: input, in: settings)
       try apply(
         Fields(
@@ -128,12 +132,10 @@ final class ProfilesCommandHandler: CommandHandler {
       guard let stored = settings.agentProfiles.first(where: { $0.id == id }) else {
         throw Failure.failed("Failed to add the Agent Profile.")
       }
-      return (stored, true)
+      return stored
     }
-    if created {
-      try requireSaved($settings) { $0.removeAgentProfile(id) }
-    }
-    return ProfilesWriteCommandPayload(profile: try item(for: profile), created: created)
+    try requireSaved($settings) { $0.removeAgentProfile(id) }
+    return ProfilesWriteCommandPayload(profile: try item(for: profile), created: true)
   }
 
   private func newProfile(
