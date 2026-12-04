@@ -34,10 +34,14 @@ project.
   that `resolve` and `add` find must be readable too. All reads go through
   `LocalFileSystem`, so a test records them.
 - **Resolution of the project** (`resolve`, `add`):
-  - Outside a protected location, the folders above the folder are not protected either. The
-    command uses the app's own resolution (`resolveRepositoryAdd`: `wt root`, and the check
-    of a plain folder). So the add and each later load agree on the root and the kind, also
-    for a linked worktree, whose root is the main worktree.
+  - Outside a protected location, the folders above the folder are not protected either. `git`
+    can still read a Git folder elsewhere: the `.git` file of a linked worktree or a submodule
+    names it, and its `commondir` can name another. The browser reads these files and needs
+    each named folder to be readable; else the folder answers `FOLDER_NEEDS_MAC` and Git is
+    not asked. Then the command uses the app's own resolution (`resolveRepositoryAdd`:
+    `wt root`, and the check of a plain folder), and stores the root in the form of the saved
+    list (`RepositoryEntryNormalizer`). So the preview, the add and each later load agree on
+    the root and the kind, also for a linked worktree, whose root is the main worktree.
   - In a protected location, `git` and the check of a plain folder would read the folders
     above. Only the root of a project that the Mac has resolves there, with the kind from the
     app state. Any other folder there answers `FOLDER_NEEDS_MAC`.
@@ -53,7 +57,8 @@ project.
     volume can tell case apart), then sends `addRepositoryEntriesInBackground` with that
     checked entry. The add saves it as it is and resolves nothing again, so the root that was
     compared is the root that is saved. A caller that was cancelled, or a deadline that
-    passed, while the folder resolved starts no add. It waits up to 30 seconds for the outcome and for the
+    passed, while the folder resolved starts no add. A project that the Mac has and shows is
+    returned at once, with no add and no load. It waits up to 30 seconds for the outcome and for the
     project to load, and returns the worktree for `create`.
   - The app keeps an outcome only while the caller waits (`awaitedBackgroundRepositoryAddIDs`).
     The command ends the wait on every way out (`backgroundRepositoryAddOutcomesConsumed`):
@@ -81,6 +86,10 @@ project.
 
 ## Left open
 
+- **The load after an add** reads every saved project again, with Git, as each reload of the
+  app does (on activation, on a refresh). A remote add causes one such reload and reads no
+  folder that the app does not read anyway.
+
 - **The prompt measurements on a Mac** (Open questions of the plan) are not done. They need
   a person at the Mac to answer the macOS prompts, and `tccutil reset` changes the grants of
   the Debug app on that Mac. The policy stays the strict one of the plan until they are done;
@@ -98,6 +107,9 @@ project.
   end, the limit of reads at the same time, `folders list`,
   `projects suggest`), `RepositoriesBackgroundAddTests` (an outcome that nobody waits for,
   a checked entry saved without another resolution).
+- `ProjectsAddIntegrationTests`: the real repositories reducer and real Git in temporary
+  folders: a plain folder and a linked worktree go through preview, add and reload with the
+  same root and kind, and the root of a project in a protected location resolves without Git.
 - CLI: `ProjectsCommandParsingTests`, `ProjectsSchemaTests`, four socket round trips in
   `ProwlCLIIntegrationTests`.
 

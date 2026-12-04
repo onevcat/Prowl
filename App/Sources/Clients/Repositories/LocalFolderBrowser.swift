@@ -23,6 +23,8 @@ nonisolated struct LocalFileSystem: Sendable {
   var modificationDate: @Sendable (String) -> Date?
   /// The path with every link resolved; nil when it does not exist.
   var realPath: @Sendable (String) -> String?
+  /// The text of a small file, such as a `.git` file. Used inside a folder that can be read.
+  var readText: @Sendable (String) -> String?
 
   static let live = LocalFileSystem(
     entryType: { path in
@@ -42,6 +44,13 @@ nonisolated struct LocalFileSystem: Sendable {
       guard let resolved = Darwin.realpath(path, nil) else { return nil }
       defer { free(resolved) }
       return String(cString: resolved)
+    },
+    readText: { path in
+      guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+      defer { try? handle.close() }
+      // A `.git` file or a `commondir` file holds one path.
+      guard let data = try? handle.read(upToCount: 4096) else { return nil }
+      return String(data: data, encoding: .utf8)
     }
   )
 }
@@ -129,6 +138,57 @@ nonisolated struct LocalFolderBrowser: Sendable {
   /// root of a project that the Mac has.
   func registeredRoot(_ folder: String) -> String? {
     originalRootByResolved[Self.trimmed(folder)]
+  }
+
+  // MARK: - Git metadata
+
+  /// The Git metadata that `git` reads for `folder`, outside the folders above it: a `.git`
+  /// file or link in the folder or above points to the Git folder of a linked worktree or a
+  /// submodule, and that folder can point to a common Git folder. Returns the first of these
+  /// that the browser may not read, or nil when it may read all of them.
+  func unreadableGitMetadata(for folder: String) -> String? {
+    var current = Self.trimmed(folder)
+    while canRead(current) {
+      let marker = current == "/" ? "/.git" : "\(current)/.git"
+      switch fileSystem.entryType(marker) {
+      case .directory?:
+        return nil
+      case .symbolicLink?:
+        guard let target = fileSystem.linkTarget(marker) else { return marker }
+        return unreadableGitFolder(Self.absolute(target, base: current))
+      case .other?:
+        guard let text = fileSystem.readText(marker), let gitDir = Self.gitDirectory(in: text) else { return marker }
+        return unreadableGitFolder(Self.absolute(gitDir, base: current))
+      case nil:
+        if isRepository(current) { return nil }
+      }
+      let parent = (current as NSString).deletingLastPathComponent
+      if parent.isEmpty || parent == current { return nil }
+      current = parent
+    }
+    return nil
+  }
+
+  /// `gitDir` and the common Git folder that its `commondir` names, when the browser cannot
+  /// read one of them.
+  private func unreadableGitFolder(_ gitDir: String) -> String? {
+    guard case .folder(let resolved) = resolve(gitDir) else { return gitDir }
+    guard let text = fileSystem.readText("\(resolved)/commondir") else { return nil }
+    let commonDir = Self.absolute(text.trimmingCharacters(in: .whitespacesAndNewlines), base: resolved)
+    guard case .folder = resolve(commonDir) else { return commonDir }
+    return nil
+  }
+
+  /// The path after `gitdir: ` in the text of a `.git` file.
+  private static func gitDirectory(in text: String) -> String? {
+    let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    guard line.hasPrefix("gitdir:") else { return nil }
+    let path = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+    return path.isEmpty ? nil : path
+  }
+
+  private static func absolute(_ path: String, base: String) -> String {
+    path.hasPrefix("/") ? path : (base as NSString).appendingPathComponent(path)
   }
 
   // MARK: - Resolve

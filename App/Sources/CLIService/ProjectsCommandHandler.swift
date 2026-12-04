@@ -132,7 +132,11 @@ final class ProjectsCommandHandler: CommandHandler {
   /// holds for the folder and for its repository root.
   private func resolve(path: String) async throws -> ResolvedProject {
     guard path.hasPrefix("/") else { throw Failure.invalidArgument("The path must be absolute: \(path)") }
-    let (browser, resolution) = try await withBrowser { ($0, $0.resolve(path)) }
+    let (browser, resolution, unreadableGitMetadata) = try await withBrowser { browser in
+      let resolution = browser.resolve(path)
+      guard case .folder(let folder) = resolution else { return (browser, resolution, String?.none) }
+      return (browser, resolution, browser.unreadableGitMetadata(for: folder))
+    }
     guard case .folder(let folder) = resolution else {
       throw Failure(resolution: resolution, requestedPath: path)
     }
@@ -147,21 +151,29 @@ final class ProjectsCommandHandler: CommandHandler {
       entry = PersistedRepositoryEntry(path: root, kind: kind)
       alreadyAdded = true
     } else {
-      // Outside a protected location the folders above are not protected either, so the
-      // app's own resolution reads nothing that it must not, and the add and each later
-      // load agree on the root (`wt root` gives the main root for a linked worktree).
+      // Outside a protected location the folders above are not protected either. `git` can
+      // still read a Git folder elsewhere (a linked worktree, a submodule): that one must be
+      // readable too. Then the app's own resolution reads nothing that it must not, and the
+      // add and each later load agree on the root (`wt root` gives the main root for a linked
+      // worktree).
+      if let unreadableGitMetadata { throw Failure.needsMac(unreadableGitMetadata) }
       let resolveAdd = environment.resolveAdd
       let addResolution = try await withDeadline {
         await resolveAdd(URL(fileURLWithPath: folder, isDirectory: true))
       }
-      guard let resolved = addResolution.entry else {
+      // The entry as the saved list stores it, so the root that the caller confirms is the
+      // root that the add saves and the app shows.
+      guard let resolved = addResolution.entry.flatMap({ RepositoryEntryNormalizer.normalize([$0]).first }) else {
         throw Failure.failed(
           RepositoryAddOutcome(requestedPath: path, status: addResolution.failure ?? .invalid).failureMessage
             ?? "The folder cannot be added.")
       }
-      if !browser.canRead(resolved.path) { throw Failure.needsMac(resolved.path) }
+      // The stored form can differ from the resolved form (`/var` for `/private/var`).
+      let resolvedRoot = browser.fileSystem.realPath(resolved.path) ?? resolved.path
+      if !browser.canRead(resolvedRoot) { throw Failure.needsMac(resolved.path) }
       entry = resolved
-      alreadyAdded = browser.registeredRoot(resolved.path) != nil
+      let savedRoots = await MainActor.run { environment.projectRoots() }
+      alreadyAdded = browser.registeredRoot(resolvedRoot) != nil || savedRoots.contains(resolved.path)
     }
     let project = ProjectsCommandProject(
       requestedPath: path,
@@ -188,6 +200,14 @@ final class ProjectsCommandHandler: CommandHandler {
     // tells case apart, two roots that differ only in case are two folders.
     if let expectedRoot = input.expectedRoot, expectedRoot != project.root {
       throw Failure.targetChanged(ProjectsTargetChangedDetails(expectedRoot: expectedRoot, root: project.root))
+    }
+    // A project that the Mac has and shows needs no add, and no load of every project.
+    if project.alreadyAdded,
+      let worktreeID = await MainActor.run(body: { environment.worktreeID(project.root) })
+    {
+      return ProjectsCommandProject(
+        requestedPath: input.path, root: project.root, name: project.name, kind: project.kind,
+        alreadyAdded: true, worktreeID: worktreeID)
     }
     // The caller can have given up while the folder resolved: then nothing starts.
     try Task.checkCancellation()

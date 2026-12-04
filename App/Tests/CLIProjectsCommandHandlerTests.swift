@@ -82,6 +82,12 @@ struct CLIProjectsCommandHandlerTests {
     )
   }
 
+  /// The path as the saved list stores it: `RepositoryEntryNormalizer` gives `/var` for
+  /// `/private/var`, and a trailing slash for a folder.
+  private func stored(_ path: String) -> String {
+    RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
+  }
+
   private func send(_ handler: ProjectsCommandHandler, _ command: Command) async -> CommandResponse {
     await handler.handle(envelope: CommandEnvelope(output: .json, command: command))
   }
@@ -99,7 +105,7 @@ struct CLIProjectsCommandHandlerTests {
     #expect(response.ok)
     #expect(response.schemaVersion == "prowl.cli.projects.resolve.v1")
     let payload = try decode(ProjectsCommandProject.self, response)
-    #expect(payload.root == project)
+    #expect(payload.root == stored(project))
     #expect(payload.name == "app")
     #expect(payload.kind == "git")
     #expect(!payload.alreadyAdded)
@@ -146,24 +152,58 @@ struct CLIProjectsCommandHandlerTests {
     let handler = makeHandler(stub, root: project)
 
     let response = await send(
-      handler, .projectsAdd(ProjectsAddInput(path: "\(project)/Sources", expectedRoot: project)))
+      handler, .projectsAdd(ProjectsAddInput(path: "\(project)/Sources", expectedRoot: stored(project))))
 
     #expect(response.ok, "\(String(describing: response.error))")
     let payload = try decode(ProjectsCommandProject.self, response)
-    #expect(payload.root == project)
-    #expect(payload.worktreeID == project)
+    #expect(payload.root == stored(project))
+    #expect(payload.worktreeID == stored(project))
     #expect(!payload.alreadyAdded)
-    #expect(stub.started.map(\.1) == [PersistedRepositoryEntry(path: project, kind: .git)])
+    #expect(stub.started.map(\.1) == [PersistedRepositoryEntry(path: stored(project), kind: .git)])
     // The add saves the entry that was checked: no other resolution after the check.
     #expect(stub.resolveCount == 1)
     for _ in 0..<20 { await Task.yield() }
     #expect(stub.consumed == stub.started.map(\.0))
   }
 
+  /// The Git folder of a linked worktree in a protected location: `git` would read it, so the
+  /// folder needs the Mac and Git is not asked.
+  @Test func aLinkedWorktreeWithItsGitFolderInAProtectedLocationNeedsTheMac() async throws {
+    let worktree = "\(home)/code/wt"
+    try fileManager.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+    try "gitdir: \(home)/Documents/secret/.git/worktrees/wt\n"
+      .write(toFile: "\(worktree)/.git", atomically: true, encoding: .utf8)
+    let stub = AppStub()
+    let handler = makeHandler(stub)
+
+    let response = await send(handler, .projectsAdd(ProjectsAddInput(path: worktree)))
+
+    #expect(response.error?.code == CLIErrorCode.folderNeedsMac)
+    #expect(stub.resolveCount == 0)
+    #expect(stub.started.isEmpty)
+  }
+
+  /// A project that the Mac has and shows is returned as it is: no add, and no load of
+  /// every project.
+  @Test func aLoadedProjectIsReturnedWithoutAnAdd() async throws {
+    let stub = AppStub()
+    stub.projectRoots = [stored(project)]
+    stub.worktreeIDs[stored(project)] = stored(project)
+    let handler = makeHandler(stub, root: project)
+
+    let response = await send(
+      handler, .projectsAdd(ProjectsAddInput(path: project, expectedRoot: stored(project))))
+
+    let payload = try decode(ProjectsCommandProject.self, response)
+    #expect(payload.alreadyAdded)
+    #expect(payload.worktreeID == stored(project))
+    #expect(stub.started.isEmpty)
+  }
+
   @Test func aRepeatedAddReportsThatTheMacHadIt() async throws {
     let stub = AppStub()
-    stub.projectRoots = [project]
-    stub.worktreeIDs[project] = project
+    stub.projectRoots = [stored(project)]
+    stub.worktreeIDs[stored(project)] = stored(project)
     let handler = makeHandler(stub, root: project)
 
     let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
@@ -182,7 +222,7 @@ struct CLIProjectsCommandHandlerTests {
     #expect(response.error?.code == CLIErrorCode.projectTargetChanged)
     let details = try JSONDecoder().decode(
       ProjectsTargetChangedDetails.self, from: try #require(response.error?.details).bytes)
-    #expect(details.root == project)
+    #expect(details.root == stored(project))
     #expect(stub.started.isEmpty)
   }
 

@@ -149,6 +149,33 @@ struct LocalFolderBrowserTests {
     }
   }
 
+  /// `git` reads the Git folder of a linked worktree where its `.git` file points, and the
+  /// common Git folder after it. Each one must be readable.
+  @Test func gitMetadataOfALinkedWorktreeMustBeReadable() throws {
+    let main = try makeFolder("code/main", repository: true)
+    let readableGitDir = try makeFolder("code/main/.git/worktrees/wt")
+    try "../..\n".write(toFile: "\(readableGitDir)/commondir", atomically: true, encoding: .utf8)
+    let worktree = try makeFolder("code/wt")
+    try "gitdir: \(readableGitDir)\n".write(toFile: "\(worktree)/.git", atomically: true, encoding: .utf8)
+    let hiddenWorktree = try makeFolder("code/hidden-wt")
+    try "gitdir: \(homePath)/Documents/main/.git/worktrees/wt\n"
+      .write(toFile: "\(hiddenWorktree)/.git", atomically: true, encoding: .utf8)
+    let hiddenCommonGitDir = try makeFolder("code/other/.git/worktrees/wt")
+    try "\(homePath)/Documents/main/.git\n".write(
+      toFile: "\(hiddenCommonGitDir)/commondir", atomically: true, encoding: .utf8)
+    let hiddenCommon = try makeFolder("code/common-wt")
+    try "gitdir: \(hiddenCommonGitDir)\n".write(toFile: "\(hiddenCommon)/.git", atomically: true, encoding: .utf8)
+    let plain = try makeFolder("code/plain")
+    let browser = browser()
+
+    #expect(browser.unreadableGitMetadata(for: main) == nil)
+    #expect(browser.unreadableGitMetadata(for: "\(main)") == nil)
+    #expect(browser.unreadableGitMetadata(for: worktree) == nil)
+    #expect(browser.unreadableGitMetadata(for: plain) == nil)
+    #expect(browser.unreadableGitMetadata(for: hiddenWorktree) == "\(homePath)/Documents/main/.git/worktrees/wt")
+    #expect(browser.unreadableGitMetadata(for: hiddenCommon) == "\(homePath)/Documents/main/.git")
+  }
+
   @Test func suggestionsAreRepositoriesNextToProjectsAndNotProjects() throws {
     let project = try makeFolder("code/app", repository: true)
     let sibling = try makeFolder("code/lib", repository: true)
@@ -206,6 +233,10 @@ final class FileSystemRecorder: Sendable {
       realPath: {
         record("realPath", $0)
         return live.realPath($0)
+      },
+      readText: {
+        record("readText", $0)
+        return live.readText($0)
       }
     )
   }
