@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress |
 | **Anchor date** | 2026-12-05 |
-| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a) |
+| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a), #1201 (D1) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [067-remote-mirror](../067-remote-mirror/000-plan.md), [084-ssh-remote-folders](../084-ssh-remote-folders/000-plan.md), [089-mirror-ios-redesign](../089-mirror-ios-redesign/000-plan.md), [098-mirror-demo-mode](../098-mirror-demo-mode/000-plan.md), [CLI governance](../060-prowl-cli-targeting-and-contract-governance/000-plan.md), `docs/remote-mirror.md`, `docs/remote-mirror-wire.md` |
 
 ## Background
@@ -303,3 +303,4 @@ Decisions by onevcat (2026-12-05):
 - 2026-12-05: slice A1, Profile write layer and an editor without a copy — see [003-a1-profile-write-layer.md](003-a1-profile-write-layer.md)
 - 2026-12-05: slice B1, `profiles runtimes`, `profiles add`, `profiles update` — see [004-b1-profiles-cli.md](004-b1-profiles-cli.md)
 - 2026-12-05: slice C1 is delivered as C1a (Profile half and the shared parts) and C1b (project half) — see [007-c1a-host-profile-setup.md](007-c1a-host-profile-setup.md)
+- 2026-12-05: slice D1, iOS command queue and Profile editor — see [008-d1-ios-profile-editor.md](008-d1-ios-profile-editor.md)
