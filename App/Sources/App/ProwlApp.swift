@@ -1381,6 +1381,9 @@ struct ProwlApp: App {
         projectRoots: {
           appStore.state.repositories.repositoryRoots.compactMap { $0.localURL?.path(percentEncoded: false) }
         },
+        projectKind: { root in
+          appStore.state.repositories.repositories[id: root]?.kind
+        },
         isReady: {
           appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
         },

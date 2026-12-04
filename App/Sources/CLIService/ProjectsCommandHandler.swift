@@ -14,6 +14,8 @@ final class ProjectsCommandHandler: CommandHandler {
     var fileSystem: LocalFileSystem = .live
     /// The roots of the local projects that the Mac has.
     var projectRoots: @MainActor () -> [String]
+    /// The kind of the loaded project with this root.
+    var projectKind: @MainActor (String) -> Repository.Kind? = { _ in nil }
     /// True once the saved project list has loaded after launch.
     var isReady: @MainActor () -> Bool
     /// The entry that an add of the folder would save (`RepositoriesFeature.resolveRepositoryAdd`).
@@ -36,12 +38,12 @@ final class ProjectsCommandHandler: CommandHandler {
     var addTimeout: Duration = .seconds(30)
   }
 
-  /// Reads that passed their deadline and still run, for example on a volume that does not
-  /// answer. Past this number a new folder command fails at once and starts no read.
-  static let maximumOverdueReads = 4
+  /// Reads of the disk that run at the same time, also the ones past their deadline (for
+  /// example on a volume that does not answer).
+  nonisolated static let maximumReads = 4
 
   private let environment: Environment
-  private let overdueReads = LockIsolated(0)
+  private let reads = LockIsolated(0)
 
   init(environment: Environment) {
     self.environment = environment
@@ -134,21 +136,39 @@ final class ProjectsCommandHandler: CommandHandler {
     guard case .folder(let folder) = resolution else {
       throw Failure(resolution: resolution, requestedPath: path)
     }
-    let resolveAdd = environment.resolveAdd
-    let addResolution = try await withDeadline { await resolveAdd(URL(fileURLWithPath: folder, isDirectory: true)) }
-    guard let entry = addResolution.entry else {
-      throw Failure.failed(
-        RepositoryAddOutcome(requestedPath: path, status: addResolution.failure ?? .invalid).failureMessage
-          ?? "The folder cannot be added.")
+    let entry: PersistedRepositoryEntry
+    let alreadyAdded: Bool
+    if browser.isInProtectedLocation(folder) {
+      // `git` and the app's check of a plain folder read the folders above, which macOS
+      // protects here. Only the root of a project that the Mac has resolves without them.
+      guard let root = browser.registeredRoot(folder),
+        let kind = await MainActor.run(body: { environment.projectKind(root) })
+      else { throw Failure.needsMac(folder) }
+      entry = PersistedRepositoryEntry(path: root, kind: kind)
+      alreadyAdded = true
+    } else {
+      // Outside a protected location the folders above are not protected either, so the
+      // app's own resolution reads nothing that it must not, and the add and each later
+      // load agree on the root (`wt root` gives the main root for a linked worktree).
+      let resolveAdd = environment.resolveAdd
+      let addResolution = try await withDeadline {
+        await resolveAdd(URL(fileURLWithPath: folder, isDirectory: true))
+      }
+      guard let resolved = addResolution.entry else {
+        throw Failure.failed(
+          RepositoryAddOutcome(requestedPath: path, status: addResolution.failure ?? .invalid).failureMessage
+            ?? "The folder cannot be added.")
+      }
+      if !browser.canRead(resolved.path) { throw Failure.needsMac(resolved.path) }
+      entry = resolved
+      alreadyAdded = browser.registeredRoot(resolved.path) != nil
     }
-    // The repository root can be above the folder; the policy holds for it too.
-    if !browser.canRead(entry.path) { throw Failure.needsMac(entry.path) }
     let project = ProjectsCommandProject(
       requestedPath: path,
       root: entry.path,
       name: Repository.name(for: URL(fileURLWithPath: entry.path, isDirectory: true)),
       kind: entry.kind.rawValue,
-      alreadyAdded: browser.projectRoots.contains(entry.path)
+      alreadyAdded: alreadyAdded
     )
     return ResolvedProject(project: project, entry: entry)
   }
@@ -169,6 +189,9 @@ final class ProjectsCommandHandler: CommandHandler {
     if let expectedRoot = input.expectedRoot, expectedRoot != project.root {
       throw Failure.targetChanged(ProjectsTargetChangedDetails(expectedRoot: expectedRoot, root: project.root))
     }
+    // The caller can have given up while the folder resolved: then nothing starts.
+    try Task.checkCancellation()
+    guard ContinuousClock().now < deadline else { throw Failure.failed("Timed out while waiting for the add.") }
     let requestID = UUID()
     // The add saves this entry as it is: the root that was compared is the root that is saved.
     await MainActor.run { environment.startBackgroundAdd(requestID, entry) }
@@ -253,38 +276,38 @@ final class ProjectsCommandHandler: CommandHandler {
   }
 
   /// Runs a read of the disk, or a question to Git, away from the main actor. The command
-  /// answers at `folderTimeout` also when the read does not end: the read keeps running, and
-  /// counts as overdue until it ends.
+  /// answers at `folderTimeout` also when the read does not end; the read keeps running. Each
+  /// read holds one of `maximumReads` places until it ends, so reads that do not end cannot
+  /// pile up: when no place is free, the command fails at once and starts no read.
   private func withDeadline<Value: Sendable>(_ body: @escaping @Sendable () async -> Value) async throws -> Value {
-    let overdueReads = overdueReads
-    guard overdueReads.value < Self.maximumOverdueReads else {
+    let reads = reads
+    let reserved = reads.withValue { count -> Bool in
+      guard count < Self.maximumReads else { return false }
+      count += 1
+      return true
+    }
+    guard reserved else {
       throw Failure.failed("Earlier folder reads on the Mac have not ended. Try again later.")
     }
     let timeout = environment.folderTimeout
     return try await withCheckedThrowingContinuation { continuation in
-      let state = LockIsolated((finished: false, overdue: false))
+      let finished = LockIsolated(false)
+      let finish: @Sendable () -> Bool = {
+        finished.withValue { finished in
+          defer { finished = true }
+          return !finished
+        }
+      }
       let timer = Task {
         try? await Task.sleep(for: timeout)
-        guard !Task.isCancelled else { return }
-        let first = state.withValue { state -> Bool in
-          guard !state.finished else { return false }
-          state = (finished: true, overdue: true)
-          return true
-        }
-        guard first else { return }
-        overdueReads.withValue { $0 += 1 }
+        guard !Task.isCancelled, finish() else { return }
         continuation.resume(throwing: Failure.failed("Timed out while reading folders on the Mac."))
       }
       Task.detached {
         let value = await body()
+        reads.withValue { $0 -= 1 }
         timer.cancel()
-        let (first, wasOverdue) = state.withValue { state -> (Bool, Bool) in
-          let result = (!state.finished, state.overdue)
-          state.finished = true
-          return result
-        }
-        if wasOverdue { overdueReads.withValue { $0 -= 1 } }
-        if first { continuation.resume(returning: value) }
+        if finish() { continuation.resume(returning: value) }
       }
     }
   }

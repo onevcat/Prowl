@@ -18,7 +18,9 @@ project.
 - **Folder policy** (`LocalFolderBrowser`): one policy for the four commands. A protected
   location is `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*`. The test
   ignores case (the default APFS volume does) and reads `/System/Volumes/Data/...` as the same
-  path without that prefix. The browser tells two rights apart:
+  path without that prefix; it errs to the protected side on a volume that tells case apart.
+  The exceptions for a project compare the resolved path as it is, with its case. The browser
+  tells two rights apart:
   - **read** (list a folder, test for `.git`, read a date): a folder that is not in a
     protected location, or is inside a project that the Mac has;
   - **pass** (one `lstat` of the entry): a folder that it can read, or one on the way to such a
@@ -27,19 +29,31 @@ project.
   `resolve` follows the requested path one component at a time with `lstat` and `readlink`,
   and stops before the first path that it may not pass, so it does not follow a link into a
   protected location. A listing reads only the entries of the listed folder; a child that it
-  may not read gets its name and `needs_mac`. The repository root that `resolve` and `add`
-  find must be readable too. All reads go through `LocalFileSystem`, so a test records them.
+  may not read gets its name and `needs_mac`. The repository marks (`.git`, or `HEAD`,
+  `objects` and `refs`) are tested with `lstat`, which follows no link. The repository root
+  that `resolve` and `add` find must be readable too. All reads go through
+  `LocalFileSystem`, so a test records them.
+- **Resolution of the project** (`resolve`, `add`):
+  - Outside a protected location, the folders above the folder are not protected either. The
+    command uses the app's own resolution (`resolveRepositoryAdd`: `wt root`, and the check
+    of a plain folder). So the add and each later load agree on the root and the kind, also
+    for a linked worktree, whose root is the main worktree.
+  - In a protected location, `git` and the check of a plain folder would read the folders
+    above. Only the root of a project that the Mac has resolves there, with the kind from the
+    app state. Any other folder there answers `FOLDER_NEEDS_MAC`.
 - **Handler** (`ProjectsCommandHandler`):
   - Each command waits until the project list has loaded after launch (before that, a folder
     inside a project would count as protected).
   - Each read of the disk, and the question to Git, has a deadline of 10 seconds. The
     command answers at the deadline also when the read does not end; the read keeps running
-    on a Dispatch thread (not a thread of the Swift concurrency pool) and counts as overdue.
-    With 4 overdue reads, a new folder command fails at once and starts no read.
+    on a Dispatch thread (not a thread of the Swift concurrency pool). Each read holds one of
+    4 places until it ends, also after its deadline, so reads that do not end cannot pile up:
+    with no free place, a folder command fails at once and starts no read.
   - `projects add` resolves the folder, compares the root with `expected_root` (as it is: a
     volume can tell case apart), then sends `addRepositoryEntriesInBackground` with that
     checked entry. The add saves it as it is and resolves nothing again, so the root that was
-    compared is the root that is saved. It waits up to 30 seconds for the outcome and for the
+    compared is the root that is saved. A caller that was cancelled, or a deadline that
+    passed, while the folder resolved starts no add. It waits up to 30 seconds for the outcome and for the
     project to load, and returns the worktree for `create`.
   - The app keeps an outcome only while the caller waits (`awaitedBackgroundRepositoryAddIDs`).
     The command ends the wait on every way out (`backgroundRepositoryAddOutcomesConsumed`):
@@ -78,9 +92,10 @@ project.
   links into a protected location, a listing of the home folder, suggestions, and a recorded
   run that reads nothing inside a protected folder), `CLIProjectsCommandHandlerTests`
   (resolve, `FOLDER_NEEDS_MAC` with details for the folder and for the root, missing and file
-  paths, add with the worktree and one resolution, a repeat, a root that changed after the
-  preview, a failed add, the launch wait, a load timeout and a cancellation that end the
-  wait, a read that does not end, the limit of overdue reads, `folders list`,
+  paths, a protected folder that resolves only as a project the Mac has, add with the
+  worktree and one resolution, a repeat, a root that changed after the preview, a failed add,
+  the launch wait, a load timeout and a cancellation that end the wait, a read that does not
+  end, the limit of reads at the same time, `folders list`,
   `projects suggest`), `RepositoriesBackgroundAddTests` (an outcome that nobody waits for,
   a checked entry saved without another resolution).
 - CLI: `ProjectsCommandParsingTests`, `ProjectsSchemaTests`, four socket round trips in

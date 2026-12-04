@@ -199,10 +199,6 @@ final class FileSystemRecorder: Sendable {
         record("isAccessible", $0)
         return live.isAccessible($0)
       },
-      exists: {
-        record("exists", $0)
-        return live.exists($0)
-      },
       modificationDate: {
         record("modificationDate", $0)
         return live.modificationDate($0)

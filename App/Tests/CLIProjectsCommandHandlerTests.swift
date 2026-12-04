@@ -25,6 +25,7 @@ struct CLIProjectsCommandHandlerTests {
   @MainActor
   final class AppStub {
     var projectRoots: [String] = []
+    var projectKinds: [String: Repository.Kind] = [:]
     var isReady = true
     var started: [(UUID, PersistedRepositoryEntry)] = []
     var resolveCount = 0
@@ -56,6 +57,7 @@ struct CLIProjectsCommandHandlerTests {
         home: home,
         fileSystem: fileSystem,
         projectRoots: { stub.projectRoots },
+        projectKind: { stub.projectKinds[$0] },
         isReady: { stub.isReady },
         resolveAdd: { url in
           await MainActor.run { stub.resolveCount += 1 }
@@ -274,23 +276,51 @@ struct CLIProjectsCommandHandlerTests {
     gate.signal()
   }
 
-  @Test func overdueReadsStopNewFolderCommands() async {
+  /// Reads that run at the same time hold a place each, also before any of them passes its
+  /// deadline: the next command fails at once and starts no read.
+  @Test func readsThatRunAtTheSameTimeAreLimited() async {
     let gate = DispatchSemaphore(value: 0)
+    let started = LockIsolated(0)
     var fileSystem = LocalFileSystem.live
     let live = LocalFileSystem.live
     fileSystem.contents = { path in
+      started.withValue { $0 += 1 }
       gate.wait()
       return try live.contents(path)
     }
-    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(50))
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(30))
 
-    for _ in 0..<ProjectsCommandHandler.maximumOverdueReads {
-      _ = await send(handler, .foldersList(FoldersListInput(path: home)))
+    let waiting = (0..<ProjectsCommandHandler.maximumReads).map { _ in
+      Task { await send(handler, .foldersList(FoldersListInput(path: home))) }
     }
+    while started.value < ProjectsCommandHandler.maximumReads { await Task.yield() }
     let refused = await send(handler, .foldersList(FoldersListInput(path: home)))
 
     #expect(refused.error?.message == "Earlier folder reads on the Mac have not ended. Try again later.")
-    for _ in 0..<ProjectsCommandHandler.maximumOverdueReads { gate.signal() }
+    #expect(started.value == ProjectsCommandHandler.maximumReads)
+    for _ in waiting { gate.signal() }
+    for task in waiting { #expect(await task.value.ok) }
+  }
+
+  /// In a protected location, `git` would read the folders above. Only the root of a project
+  /// that the Mac has resolves there, from the app state.
+  @Test func aProtectedFolderResolvesOnlyAsAProjectTheMacHas() async throws {
+    let registered = "\(home)/Documents/secret"
+    let stub = AppStub()
+    stub.projectRoots = [registered]
+    stub.projectKinds[registered] = .plain
+    try fileManager.createDirectory(atPath: "\(registered)/Sources", withIntermediateDirectories: true)
+    let handler = makeHandler(stub, root: "\(home)/Documents")
+
+    let root = await send(handler, .projectsResolve(ProjectsResolveInput(path: registered)))
+    let inside = await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(registered)/Sources")))
+
+    let project = try decode(ProjectsCommandProject.self, root)
+    #expect(project.root == registered)
+    #expect(project.kind == "plain")
+    #expect(project.alreadyAdded)
+    #expect(inside.error?.code == CLIErrorCode.folderNeedsMac)
+    #expect(stub.resolveCount == 0)
   }
 
   @Test func foldersListMarksTheProjectsTheMacHas() async throws {

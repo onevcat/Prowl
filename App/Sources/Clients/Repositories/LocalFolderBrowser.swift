@@ -18,9 +18,8 @@ nonisolated struct LocalFileSystem: Sendable {
   var contents: @Sendable (String) throws -> [String]
   /// Whether the folder can be opened and listed. It reads the folder itself.
   var isAccessible: @Sendable (String) -> Bool
-  /// Whether a path exists, following links. Used inside a folder that can be read.
-  var exists: @Sendable (String) -> Bool
-  /// The modification date of a path. Used inside a folder that can be read.
+  /// The modification date of an entry, without following a link. Used inside a folder that
+  /// can be read.
   var modificationDate: @Sendable (String) -> Date?
   /// The path with every link resolved; nil when it does not exist.
   var realPath: @Sendable (String) -> String?
@@ -38,7 +37,6 @@ nonisolated struct LocalFileSystem: Sendable {
     linkTarget: { try? FileManager.default.destinationOfSymbolicLink(atPath: $0) },
     contents: { try FileManager.default.contentsOfDirectory(atPath: $0) },
     isAccessible: { access($0, R_OK | X_OK) == 0 },
-    exists: { FileManager.default.fileExists(atPath: $0) },
     modificationDate: { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date },
     realPath: { path in
       guard let resolved = Darwin.realpath(path, nil) else { return nil }
@@ -63,9 +61,11 @@ nonisolated struct LocalFileSystem: Sendable {
 nonisolated struct LocalFolderBrowser: Sendable {
   /// The home folder, without a trailing slash.
   let home: String
-  /// The roots of the local projects that the Mac has.
+  /// The roots of the local projects that the Mac has, with links resolved.
   let projectRoots: [String]
   let fileSystem: LocalFileSystem
+  /// Each resolved project root, to the root as the app stores it.
+  private let originalRootByResolved: [String: String]
 
   static let entryLimit = 2000
   static let suggestionLimit = 50
@@ -77,7 +77,9 @@ nonisolated struct LocalFolderBrowser: Sendable {
   init(home: String = NSHomeDirectory(), projectRoots: [String], fileSystem: LocalFileSystem = .live) {
     self.fileSystem = fileSystem
     self.home = Self.trimmed(fileSystem.realPath(home) ?? home)
-    self.projectRoots = projectRoots.map { Self.trimmed(fileSystem.realPath($0) ?? $0) }
+    let resolvedRoots = projectRoots.map { (Self.trimmed(fileSystem.realPath($0) ?? $0), $0) }
+    self.projectRoots = resolvedRoots.map(\.0)
+    self.originalRootByResolved = Dictionary(resolvedRoots, uniquingKeysWith: { first, _ in first })
   }
 
   enum Resolution: Equatable, Sendable {
@@ -100,6 +102,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   /// Whether `path` is in a location that macOS protects. The test ignores case, as the
   /// default APFS volume does, so it errs to the protected side on a volume that does not.
+  /// The exceptions for a project compare the path as it is, with its case.
   func isInProtectedLocation(_ path: String) -> Bool {
     let path = Self.comparable(path)
     if path.hasPrefix("/volumes/") { return true }
@@ -114,12 +117,18 @@ nonisolated struct LocalFolderBrowser: Sendable {
   /// Whether the browser may pass `path` (one `lstat`) on the way to a deeper path: it can
   /// read it, or it is on the way to a project.
   func canPass(_ path: String) -> Bool {
-    canRead(path) || projectRoots.contains { Self.isSameOrInside(Self.comparable($0), Self.comparable(path)) }
+    canRead(path) || projectRoots.contains { Self.isSameOrInside($0, Self.trimmed(path)) }
   }
 
   private func isInsideProject(_ path: String) -> Bool {
-    let path = Self.comparable(path)
-    return projectRoots.contains { Self.isSameOrInside(path, Self.comparable($0)) }
+    let path = Self.trimmed(path)
+    return projectRoots.contains { Self.isSameOrInside(path, $0) }
+  }
+
+  /// The project root that `folder` is, as the app stores it; nil when `folder` is not the
+  /// root of a project that the Mac has.
+  func registeredRoot(_ folder: String) -> String? {
+    originalRootByResolved[Self.trimmed(folder)]
   }
 
   // MARK: - Resolve
@@ -273,10 +282,12 @@ nonisolated struct LocalFolderBrowser: Sendable {
   // MARK: - Helpers
 
   /// A folder with `.git`, or a bare repository. The caller tested that it can read `path`.
+  /// It tests the entries with `lstat` and follows no link, as a link can lead into a
+  /// protected location.
   private func isRepository(_ path: String) -> Bool {
-    if fileSystem.exists("\(path)/.git") { return true }
-    return fileSystem.entryType("\(path)/HEAD") == .other && fileSystem.exists("\(path)/objects")
-      && fileSystem.exists("\(path)/refs")
+    if fileSystem.entryType("\(path)/.git") != nil { return true }
+    return fileSystem.entryType("\(path)/HEAD") == .other && fileSystem.entryType("\(path)/objects") == .directory
+      && fileSystem.entryType("\(path)/refs") == .directory
   }
 
   private static func components(_ path: String) -> [String] {
