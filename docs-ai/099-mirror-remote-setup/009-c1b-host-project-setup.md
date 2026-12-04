@@ -45,4 +45,4 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
 
 ## Refs
 
-PR: (this PR).
+PR: #1204 (stacked on #1200, with #1199 merged in).
