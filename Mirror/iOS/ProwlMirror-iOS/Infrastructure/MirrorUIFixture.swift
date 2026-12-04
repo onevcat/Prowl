@@ -34,6 +34,7 @@
       let payload: String
       switch command {
       case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
+      case .projectsSuggest, .foldersList, .projectsResolve, .projectsAdd: throw CancellationError()
       case .list where CommandLine.arguments.contains("--mirror-ui-roster-fixture"):
         // The roster fixture's projects, with the pane IDs of `rosterPanes`.
         payload =

@@ -401,6 +401,32 @@ command.
 
 The setup commands change nothing on screen: no selection, focus or window change.
 
+## Add projects from a paired device
+
+A Host that advertises `project-add-v1` lets a paired device add a folder on the Mac as a
+project, so a person who is away from the Mac can start a session in a repository that Prowl
+does not have yet. The Host runs the public `prowl projects suggest`, `prowl folders list`,
+`prowl projects resolve` and `prowl projects add` commands (see `docs/components/cli.md`).
+
+- **What a device can do.** See the Git repositories next to the projects the Mac has, browse
+  the folders of the Mac one level at a time, see the project that a folder makes (a folder
+  inside a repository makes the repository root), and add it. Remove, clone and new folders
+  stay on the Mac.
+- **Protected folders.** Nobody is at the Mac to answer a macOS privacy prompt. So the Mac
+  does not read inside Desktop, Documents, Downloads, Library (with iCloud Drive) or a volume
+  for a device, and does not follow a link into them, unless the folder is inside a project
+  that the Mac already has. Such a folder shows its name only and answers `FOLDER_NEEDS_MAC`:
+  add it on the Mac once.
+- **Confirmed target.** An add carries the root that the person saw. When the folder makes
+  another project now, the Host adds nothing and answers `PROJECT_TARGET_CHANGED`.
+- **Visible on the Mac.** Each added project shows a toast in Prowl on the Mac, for example
+  "iPhone added the project “FengNiao”", and writes one line to the unified log. A folder that
+  the Mac already had shows no toast.
+- **Repeats.** A device that lost a response repeats the request with the same request ID and
+  gets the first result; an add of a project that the Mac has returns it as already added.
+
+The add changes nothing on screen: no selection, focus or window change.
+
 ## Conversation view
 
 A Host advertising `conversation-v1` can serve a pane as the agent's conversation instead

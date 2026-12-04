@@ -67,6 +67,27 @@ Fixed vector, sorted keys:
 `{"profilesUpdate":{"_0":{"base_revision":"rev","id":"03F5535A-D08C-498C-B70B-C665AC8D02CB","reasoning_effort":""}}}`
 is an update that clears the reasoning effort.
 
+The `project-add-v1` capability (docs-ai 099) permits four more commands, with the JSON of
+the public CLI inputs: `{"projectsSuggest":{"_0":{}}}`, `{"foldersList":{"_0":{…}}}`,
+`{"projectsResolve":{"_0":{…}}}` and `{"projectsAdd":{"_0":{…}}}`.
+
+- `foldersList` key: `path` (an absolute path on the Mac; absent means the home folder).
+  `projectsResolve` key: `path` (required). `projectsAdd` keys: `path` and `expected_root`
+  (both required: `expected_root` is the `root` that `projectsResolve` returned, so the
+  person confirmed the project that is added).
+- A path that is not absolute is refused before the command runs. Any other key is an
+  invalid payload and closes the connection.
+- The same roster-connection rules hold as for `profile-edit-v1`. `projectsSuggest`,
+  `foldersList` and `projectsResolve` keep no receipt; `projectsAdd` keeps one for the App
+  lifetime, bound to the device that sent it.
+- Results and errors are the ones of the CLI contract (`docs-ai/013-prowl-cli/contracts/projects.md`):
+  `FOLDER_NEEDS_MAC` (with `error.details.path`) for a folder in a location that macOS
+  protects, `PROJECT_TARGET_CHANGED` (with `expected_root` and `root`), `PATH_NOT_FOUND`,
+  `PATH_NOT_DIRECTORY`, `PROJECTS_FAILED`. The `projectsAdd` result has `worktree_id` for
+  `create`.
+
+Fixed vector, sorted keys: `{"projectsAdd":{"_0":{"expected_root":"\/a","path":"\/a\/b"}}}`.
+
 ## Compression (`deflate-v1`)
 
 A Host that lists `deflate-v1` in `panes` compresses what it sends on a connection once the

@@ -31,6 +31,15 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
     case profilesAdd(ProfileAdd)
     /// Changes the given fields of one Agent Profile on the Mac (`profile-edit-v1`).
     case profilesUpdate(ProfileUpdate)
+    /// Git repositories next to the Mac's projects, not yet added (docs-ai 099, capability
+    /// `project-add-v1`).
+    case projectsSuggest(Empty)
+    /// The subfolders of one folder on the Mac (`project-add-v1`).
+    case foldersList(FolderList)
+    /// The project that a folder on the Mac would make; it changes nothing (`project-add-v1`).
+    case projectsResolve(ProjectPath)
+    /// Adds a folder on the Mac as a project, in the background (`project-add-v1`).
+    case projectsAdd(ProjectAdd)
 
     var targetPaneID: UUID? {
       switch self {
@@ -198,6 +207,73 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
       reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
       executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
       confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted)
+    }
+  }
+
+  /// The body of `folders list`. Without `path`, the home folder of the Mac. A body with any
+  /// other key does not decode.
+  struct FolderList: Codable, Equatable, Sendable {
+    /// An absolute path on the Mac.
+    var path: String?
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case path
+    }
+
+    init(path: String? = nil) {
+      self.path = path
+    }
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly(CodingKeys.allCases.map(\.rawValue), in: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      path = try container.decodeIfPresent(String.self, forKey: .path)
+    }
+  }
+
+  /// The body of `projects resolve`. A body with any other key does not decode.
+  struct ProjectPath: Codable, Equatable, Sendable {
+    /// An absolute path on the Mac.
+    let path: String
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case path
+    }
+
+    init(path: String) {
+      self.path = path
+    }
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly(CodingKeys.allCases.map(\.rawValue), in: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      path = try container.decode(String.self, forKey: .path)
+    }
+  }
+
+  /// The body of `projects add`. A remote add always carries the `root` that
+  /// `projects resolve` returned, so the person confirmed the project that is added. A body
+  /// with any other key does not decode.
+  struct ProjectAdd: Codable, Equatable, Sendable {
+    /// An absolute path on the Mac.
+    let path: String
+    let expectedRoot: String
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case path
+      case expectedRoot = "expected_root"
+    }
+
+    init(path: String, expectedRoot: String) {
+      self.path = path
+      self.expectedRoot = expectedRoot
+    }
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly(CodingKeys.allCases.map(\.rawValue), in: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      path = try container.decode(String.self, forKey: .path)
+      expectedRoot = try container.decode(String.self, forKey: .expectedRoot)
     }
   }
 

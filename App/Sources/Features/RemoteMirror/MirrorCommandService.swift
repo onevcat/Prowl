@@ -13,6 +13,7 @@ nonisolated struct MirrorCommandDevice: Equatable, Sendable {
 nonisolated enum MirrorRemoteChange: Equatable, Sendable {
   case profileAdded(name: String, unrestricted: Bool)
   case profileUpdated(name: String, unrestricted: Bool)
+  case projectAdded(name: String)
 
   /// The toast on the Mac. It names the unrestricted mode, so a Profile that can run without
   /// prompts never appears on the Mac unannounced.
@@ -27,6 +28,8 @@ nonisolated enum MirrorRemoteChange: Equatable, Sendable {
       return String(localized: "\(device) changed the Agent Profile “\(name)”")
     case .profileUpdated(let name, unrestricted: true):
       return String(localized: "\(device) changed the Unrestricted Agent Profile “\(name)”")
+    case .projectAdded(let name):
+      return String(localized: "\(device) added the project “\(name)”")
     }
   }
 
@@ -34,6 +37,7 @@ nonisolated enum MirrorRemoteChange: Equatable, Sendable {
     switch self {
     case .profileAdded(_, let unrestricted): "profile added, unrestricted \(unrestricted)"
     case .profileUpdated(_, let unrestricted): "profile updated, unrestricted \(unrestricted)"
+    case .projectAdded: "project added"
     }
   }
 }
@@ -98,7 +102,8 @@ final class MirrorCommandService {
     if let refusal = validate(message.request.command) { return refusal }
     let retainsReceipt: Bool
     switch message.request.command {
-    case .list, .profiles, .profilesRuntimes: retainsReceipt = false
+    case .list, .profiles, .profilesRuntimes, .projectsSuggest, .foldersList, .projectsResolve:
+      retainsReceipt = false
     default: retainsReceipt = true
     }
     guard !retainsReceipt || executions.count < maximumRequests else {
@@ -143,7 +148,15 @@ final class MirrorCommandService {
 
   private func validate(_ command: MirrorCommandRequest.Command) -> MirrorJSON? {
     switch command {
-    case .list, .profiles, .profilesRuntimes: break
+    case .list, .profiles, .profilesRuntimes, .projectsSuggest: break
+    case .foldersList(let input):
+      if let path = input.path, let refusal = Self.refusal(path: path) { return refusal }
+    case .projectsResolve(let input):
+      if let refusal = Self.refusal(path: input.path) { return refusal }
+    case .projectsAdd(let input):
+      if let refusal = Self.refusal(path: input.path) ?? Self.refusal(path: input.expectedRoot) {
+        return refusal
+      }
     case .profilesAdd(let input):
       // The command checks every field and answers with its own errors. The Host checks what
       // must hold before the request is retained for the App lifetime: an ID that makes a
@@ -196,6 +209,16 @@ final class MirrorCommandService {
           background: input.background)))
   }
 
+  /// A remote path names a folder on the Mac in full: no path relative to an unknown
+  /// directory, and a bounded size.
+  private static func refusal(path: String) -> MirrorJSON? {
+    guard path.hasPrefix("/") else { return failure("The path must be absolute.") }
+    guard path.utf8.count <= MirrorWire.maximumInput, !path.contains("\0") else {
+      return failure("The path is not valid.")
+    }
+    return nil
+  }
+
   private static func isBounded(_ fields: [String?]) -> Bool {
     fields.reduce(0) { $0 + ($1?.utf8.count ?? 0) } <= MirrorWire.maximumInput
   }
@@ -205,6 +228,13 @@ final class MirrorCommandService {
   static func remoteChange(
     for command: MirrorCommandRequest.Command, response: CommandResponse
   ) -> MirrorRemoteChange? {
+    // A project that this request added; a repeat or a folder the Mac had stored nothing.
+    if case .projectsAdd = command {
+      guard response.ok, let project = try? response.data?.decode(as: ProjectsCommandProject.self),
+        !project.alreadyAdded
+      else { return nil }
+      return .projectAdded(name: project.name)
+    }
     guard response.ok, let payload = try? response.data?.decode(as: ProfilesWriteCommandPayload.self) else {
       return nil
     }

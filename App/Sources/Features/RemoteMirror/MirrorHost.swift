@@ -715,7 +715,7 @@ final class MirrorHost {
                 + (commandService != nil
                   ? [
                     "launch-profile", "launch-shell", "agents-dispatch", "agent-input", "prompt-respond", "agent-keys",
-                    "shell-send", "shell-keys", "profile-edit-v1",
+                    "shell-send", "shell-keys", "profile-edit-v1", "project-add-v1",
                   ] : [])
                 + (source.supportsBoundedHistory ? ["history"] : [])
                 + (source.supportsRemoteScroll ? ["remote-scroll"] : [])

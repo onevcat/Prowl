@@ -75,6 +75,8 @@ final class MirrorDemoHost {
     case .agentKeys(let input): return keys(input)
     case .agentsDispatch:
       return Self.failure("agents.dispatch", code: "UNSUPPORTED", "The demo starts agents with New Session.")
+    case .projectsSuggest, .foldersList, .projectsResolve, .projectsAdd:
+      return Self.failure("projects", code: "UNSUPPORTED", "The demo has no project setup.")
     }
   }
 
