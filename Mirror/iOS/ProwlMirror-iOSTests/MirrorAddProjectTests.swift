@@ -243,6 +243,58 @@ struct MirrorAddProjectTests {
     #expect(mac.sent.map(\.name) == ["resolve", "add", "resolve", "list"])
   }
 
+  /// An SSH project can have the path of the project on the Mac. After a lost response, the
+  /// read-back takes only the worktree on the Mac.
+  @Test func theReadBackTakesTheWorktreeOnTheMacAndNotAnSSHProjectAtTheSamePath() async throws {
+    let mac = FakeProjectMac()
+    mac.remoteWorktrees = [FakeProjectMac.sshWorktree(root: "/Projects/Kingfisher")]
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+    await model.resolve("/Projects/Kingfisher")
+    mac.loseResponses = 1
+    mac.restartsOnReconnect = true
+
+    let added = try #require(await model.add())
+
+    #expect(added.worktreeID == "/Projects/Kingfisher")
+  }
+
+  @Test func theReadBackFindsNoWorktreeWhenOnlyAnSSHProjectHasThePath() async throws {
+    let mac = FakeProjectMac()
+    mac.remoteWorktrees = [FakeProjectMac.sshWorktree(root: "/Projects/Kingfisher")]
+    mac.listsTheStore = false
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+    await model.resolve("/Projects/Kingfisher")
+    mac.loseResponses = 1
+    mac.restartsOnReconnect = true
+
+    let added = try #require(await model.add())
+
+    // New Session finds the worktree by the root on its next load (MirrorLaunchModel).
+    #expect(added == .init(worktreeID: nil, root: "/Projects/Kingfisher", name: "Kingfisher"))
+  }
+
+  /// The person goes back from Confirm and picks another folder. The late answer for the first
+  /// folder, or its cancellation, does not change Confirm.
+  @Test func aLateAnswerForAnEarlierFolderDoesNotChangeConfirm() async throws {
+    for cancels in [false, true] {
+      let mac = FakeProjectMac()
+      let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+      mac.holds = ["/Projects/Notes"]
+      mac.cancelsHeld = cancels
+      let first = Task { await model.resolve("/Projects/Notes") }
+      while !mac.isHolding("/Projects/Notes") { await Task.yield() }
+
+      await model.resolve("/Projects/Kingfisher")
+      #expect(model.resolvedProject?.root == "/Projects/Kingfisher")
+
+      mac.release("/Projects/Notes")
+      await first.value
+      #expect(model.confirmedPath == "/Projects/Kingfisher")
+      #expect(model.resolvedProject?.root == "/Projects/Kingfisher")
+      #expect(model.canAdd)
+    }
+  }
+
   @Test func afterAHostRestartAnAddThatDidNotArriveStaysOnScreen() async throws {
     let mac = FakeProjectMac()
     let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
@@ -312,7 +364,30 @@ private final class FakeProjectMac {
       projects: ["/Projects/Prowl"])
   }
 
+  static func sshWorktree(root: String) -> MirrorJSON {
+    .object([
+      "id": .string("ssh:\(root)"), "name": .string("main"), "path": .string(root), "root_path": .string(root),
+      "host": .object(["profile_id": .string("b1"), "label": .string("server")]),
+    ])
+  }
+
   var store = FakeProjectMac.store()
+  /// Worktrees on other hosts that `list` reports before the projects of the store.
+  var remoteWorktrees: [MirrorJSON] = []
+  /// `list` reports the projects of the store.
+  var listsTheStore = true
+  /// `projects resolve` for these paths waits until the test releases it.
+  var holds: Set<String> = []
+  /// A released hold ends as if the person left the screen.
+  var cancelsHeld = false
+  private var held: [String: CheckedContinuation<Void, Never>] = [:]
+
+  func isHolding(_ path: String) -> Bool { held[path] != nil }
+
+  func release(_ path: String) {
+    holds.remove(path)
+    held.removeValue(forKey: path)?.resume()
+  }
   private(set) var sent: [Sent] = []
   /// The next sends reach the Mac, and their answers do not arrive.
   var loseResponses = 0
@@ -332,6 +407,10 @@ private final class FakeProjectMac {
     MirrorSetupChannel(
       send: { [self] command, requestID, run in
         if cancelsReads, run == nil { throw CancellationError() }
+        if case .projectsResolve(let input) = command, holds.contains(input.path) {
+          await withCheckedContinuation { held[input.path] = $0 }
+          if cancelsHeld { throw CancellationError() }
+        }
         if let run {
           if let bound = run.id {
             guard bound == runID else { throw MirrorHostSession.CommandFailure.hostRestarted }
@@ -373,7 +452,10 @@ private final class FakeProjectMac {
     if case .list = command {
       return .object([
         "ok": .bool(true),
-        "data": .object(["items": .array([]), "worktrees": .array(store.worktrees.map(\.json))]),
+        "data": .object([
+          "items": .array([]),
+          "worktrees": .array(remoteWorktrees + (listsTheStore ? store.worktrees.map(\.json) : [])),
+        ]),
       ])
     }
     let answer = store.run(command)

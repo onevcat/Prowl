@@ -21,6 +21,8 @@ struct MirrorLaunchView: View {
   @State private var addsProject = false
   /// The Mac stored a project that this device added, and could not load it.
   @State private var addedProjectProblem: String?
+  /// The name of the project that this device added last.
+  @State private var addedProjectName: String?
 
   private struct ProfileEditorRequest: Identifiable {
     let id = UUID()
@@ -92,7 +94,7 @@ struct MirrorLaunchView: View {
           .font(.footnote).foregroundStyle(.secondary)
           .padding(.horizontal, 6)
       }
-      if let addedProjectProblem {
+      if let addedProjectProblem = addedProjectProblem ?? addedProjectNotListed {
         MirrorFailureLabel(text: addedProjectProblem).font(.footnote)
           .accessibilityIdentifier("launch-added-project-problem")
       }
@@ -143,12 +145,16 @@ struct MirrorLaunchView: View {
     .sheet(isPresented: $addsProject) {
       if let projectSetup {
         MirrorAddProjectView(
-          model: MirrorAddProjectModel(knownRoots: model.worktrees.map(\.rootPath), channel: projectSetup)
+          model: MirrorAddProjectModel(
+            knownRoots: model.worktrees.filter(\.isOnTheMac).map(\.rootPath), channel: projectSetup)
         ) { added in
           addsProject = false
           // The new project is the selection, before the project the person started from,
-          // and the typed message stays in the model.
-          if let worktreeID = added.worktreeID { model.pinnedWorktreeID = worktreeID }
+          // and the typed message stays in the model. Without its worktree, the next load
+          // finds it by the root, or selects nothing.
+          model.pinnedWorktreeID = added.worktreeID
+          model.pinnedProjectRoot = added.worktreeID == nil ? added.root : nil
+          addedProjectName = added.name
           addedProjectProblem = added.problem.map {
             String(localized: "Prowl on the Mac added “\(added.name)”, but could not open it: \($0)")
           }
@@ -156,6 +162,15 @@ struct MirrorLaunchView: View {
         }
       }
     }
+  }
+
+  /// The project that this device added is not in the list that the last load got.
+  private var addedProjectNotListed: String? {
+    guard model.pinnedProjectRoot != nil, let addedProjectName, !model.isLoading, !model.loadFailed else {
+      return nil
+    }
+    return String(
+      localized: "Prowl on the Mac added “\(addedProjectName)”, but it is not in the list yet. Refresh, or choose a project.")
   }
 
   private func load() async {
@@ -232,6 +247,7 @@ struct MirrorLaunchView: View {
       model.worktreeID = worktree.id
       // A choice of the person replaces the project that was just added.
       model.pinnedWorktreeID = nil
+      model.pinnedProjectRoot = nil
     } label: {
       if worktree.id == model.worktreeID {
         Label(label, systemImage: "checkmark")

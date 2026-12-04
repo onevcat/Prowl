@@ -6,11 +6,29 @@ nonisolated struct MirrorLaunchWorktree: Decodable, Identifiable, Equatable {
   let name: String
   let path: String
   let rootPath: String
+  /// The host of a remote folder (SSH); nil for a folder on the Mac.
+  var host: Host?
+  struct Host: Decodable, Equatable {
+    let label: String
+  }
   enum CodingKeys: String, CodingKey {
-    case id, name, path
+    case id, name, path, host
     case rootPath = "root_path"
   }
   var label: String { "\(URL(fileURLWithPath: rootPath).lastPathComponent) · \(name)" }
+  var isOnTheMac: Bool { host == nil }
+
+  /// The worktree for a new session in the project at `root` on the Mac: its main worktree,
+  /// else the first. A remote project at the same path does not count.
+  static func onTheMac(root: String, in worktrees: [MirrorLaunchWorktree]) -> MirrorLaunchWorktree? {
+    func trimmed(_ path: String) -> String {
+      var path = path
+      while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+      return path
+    }
+    let matches = worktrees.filter { $0.isOnTheMac && trimmed($0.rootPath) == trimmed(root) }
+    return matches.first { trimmed($0.path) == trimmed($0.rootPath) } ?? matches.first
+  }
 }
 
 nonisolated struct MirrorLaunchProfile: Decodable, Identifiable, Equatable {
@@ -74,6 +92,11 @@ final class MirrorLaunchModel {
   /// While it is in the list it is the selection, also after a reload, and before the project
   /// the person started from.
   var pinnedWorktreeID: String?
+  /// The root of a project on the Mac that the person just added, while no worktree of it is
+  /// known (the add or the list after it did not say one). A load that lists the project pins
+  /// its worktree. A load that does not selects nothing, so that the next session does not
+  /// start in the project the person started from.
+  var pinnedProjectRoot: String?
   private let execute: (MirrorCommandRequest.Command) async throws -> MirrorJSON
 
   init(
@@ -117,8 +140,14 @@ final class MirrorLaunchModel {
       } else if !worktrees.contains(where: { $0.id == worktreeID }) {
         worktreeID = worktrees.first?.id
       }
+      if let pinnedProjectRoot, let added = MirrorLaunchWorktree.onTheMac(root: pinnedProjectRoot, in: worktrees) {
+        pinnedWorktreeID = added.id
+        self.pinnedProjectRoot = nil
+      }
       if let pinnedWorktreeID, worktrees.contains(where: { $0.id == pinnedWorktreeID }) {
         worktreeID = pinnedWorktreeID
+      } else if pinnedProjectRoot != nil {
+        worktreeID = nil
       }
       if supportsProfiles {
         let catalog: Catalog = try await response(.profiles(.init()))

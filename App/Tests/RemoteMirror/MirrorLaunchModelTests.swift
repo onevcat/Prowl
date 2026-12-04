@@ -226,6 +226,47 @@ struct MirrorLaunchModelTests {
     #expect(model.worktreeID == "/New/")
   }
 
+  /// The Mac has the added project B, and the add did not say its worktree. A load finds B by
+  /// its root on the Mac; until one does, nothing is selected, not the project A the person
+  /// started from (docs-ai 099).
+  @Test func anAddedProjectWithoutItsWorktreeIsFoundByItsRoot() async {
+    let projectA = #"{"id":"/A/","name":"main","path":"/A/","root_path":"/A/"}"#
+    let sshB =
+      #"{"id":"ssh:/B/","name":"main","path":"/B/","root_path":"/B/","host":{"profile_id":"b1","label":"srv"}}"#
+    let bFeature = #"{"id":"/B-x/","name":"x","path":"/B-x/","root_path":"/B/"}"#
+    let projectB = #"{"id":"/B/","name":"main","path":"/B/","root_path":"/B/"}"#
+    var worktrees: [String]? = [projectA]
+    let model = MirrorLaunchModel { command in
+      if case .profiles = command { return try json(Self.profiles) }
+      guard let worktrees else { throw CancellationError() }
+      return try json(#"{"ok":true,"data":{"items":[],"worktrees":["# + worktrees.joined(separator: ",") + "]}}")
+    }
+    await model.load()
+    #expect(model.worktreeID == "/A/")
+
+    // The list after the add fails.
+    model.pinnedProjectRoot = "/B"
+    worktrees = nil
+    await model.load()
+    #expect(model.loadFailed)
+    #expect(!model.canCreate)
+
+    // B is not in the list yet: no selection.
+    worktrees = [projectA, sshB]
+    await model.load()
+    #expect(model.worktreeID == nil)
+    #expect(!model.canCreate)
+    #expect(model.pinnedProjectRoot == "/B")
+
+    // B is in the list: its main worktree on the Mac, not the SSH project at the same path.
+    worktrees = [projectA, sshB, bFeature, projectB]
+    await model.load()
+    #expect(model.worktreeID == "/B/")
+    #expect(model.pinnedWorktreeID == "/B/")
+    #expect(model.pinnedProjectRoot == nil)
+    #expect(model.worktrees.first { $0.id == "ssh:/B/" }?.isOnTheMac == false)
+  }
+
   @Test func aFailedLoadIsNotAnEmptyHost() async {
     var fails = true
     let model = MirrorLaunchModel { command in

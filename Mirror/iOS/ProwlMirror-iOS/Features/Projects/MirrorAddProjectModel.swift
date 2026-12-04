@@ -119,9 +119,13 @@ final class MirrorAddProjectModel {
   /// What the person must know before the next add, such as a root that changed on the Mac.
   private(set) var notice: String?
 
-  /// The project roots that New Session lists.
+  /// The roots of the projects on the Mac that New Session lists. Remote (SSH) projects are
+  /// not start points: browsing lists the folders of the Mac.
   let knownRoots: [String]
   private let channel: MirrorSetupChannel
+  /// Counts the confirmations. Only the newest one writes `confirmation`: the person can go
+  /// back and pick another folder while the Mac still answers for the last one.
+  private var confirmationCount = 0
 
   init(knownRoots: [String], channel: MirrorSetupChannel) {
     var seen: Set<String> = []
@@ -195,22 +199,27 @@ final class MirrorAddProjectModel {
 
   /// Asks the Mac which project `path` makes. It changes nothing on the Mac.
   func resolve(_ path: String) async {
+    confirmationCount += 1
+    let count = confirmationCount
     confirmedPath = path
     confirmation = .resolving
     error = nil
     notice = nil
+    let answer: Confirmation?
     do {
       switch try await ask(.projectsResolve(.init(path: path)), as: Project.self) {
       case .success(let project):
-        confirmation = .resolved(project)
+        answer = .resolved(project)
       case .rejected(let rejection):
-        confirmation =
+        answer =
           rejection.code == "FOLDER_NEEDS_MAC"
           ? .needsMac(path: rejection.details?.path ?? path) : .failed(rejection.message)
       }
     } catch {
-      confirmation = Self.isCancellation(error) ? nil : .failed(error.localizedDescription)
+      answer = Self.isCancellation(error) ? nil : .failed(error.localizedDescription)
     }
+    guard count == confirmationCount else { return }
+    confirmation = answer
   }
 
   // MARK: Add
@@ -276,6 +285,7 @@ final class MirrorAddProjectModel {
       return nil
     }
     if now.alreadyAdded, now.root == expected.root {
+      // When `list` fails here, New Session finds the worktree by the root on its next load.
       return Added(worktreeID: await worktreeID(root: now.root), root: now.root, name: now.name)
     }
     if now.root != expected.root {
@@ -286,7 +296,8 @@ final class MirrorAddProjectModel {
     return nil
   }
 
-  /// The worktree of a project in `list`: the main worktree, else the first.
+  /// The worktree of the project at `root` on the Mac in `list`: the main worktree, else the
+  /// first. An SSH project at the same path is another project.
   private func worktreeID(root: String) async -> String? {
     struct Listing: Decodable {
       struct Item: Decodable { let worktree: MirrorLaunchWorktree }
@@ -294,8 +305,7 @@ final class MirrorAddProjectModel {
       let worktrees: [MirrorLaunchWorktree]?
     }
     guard let listing = try? await channel.read(.list(.init()), as: Listing.self) else { return nil }
-    let matches = (listing.worktrees ?? listing.items.map(\.worktree)).filter { Self.samePath($0.rootPath, root) }
-    return (matches.first { Self.samePath($0.path, $0.rootPath) } ?? matches.first)?.id
+    return MirrorLaunchWorktree.onTheMac(root: root, in: listing.worktrees ?? listing.items.map(\.worktree))?.id
   }
 
   private static let targetChanged = String(
