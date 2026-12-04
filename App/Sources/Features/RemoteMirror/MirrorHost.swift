@@ -869,8 +869,8 @@ final class MirrorHost {
     commandPeers[peer.id] = request
     commandDevices[peer.id] = devicePeers[peer.id]
     let peerID = peer.id
-    let device = devicePeers[peer.id].flatMap { deviceID in
-      devices.first { $0.id == deviceID }.map { MirrorCommandDevice(id: deviceID, name: $0.name) }
+    let device = devicePeers[peer.id].map { deviceID in
+      MirrorCommandDevice(id: deviceID, name: devices.first { $0.id == deviceID }?.name)
     }
     Task { @MainActor [weak self, weak peer] in
       let response = await service.execute(request, device: device) { [weak self, weak peer] in

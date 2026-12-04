@@ -41,38 +41,9 @@ struct ToolbarStatusView: View {
       // Display-only content does not take hits, so a double-click on it reaches the titlebar
       // and runs the system zoom action. Interactive status buttons must keep hit testing.
       switch selection {
-      case .toast(.inProgress(let message)):
-        HStack(spacing: 6) {
-          ProgressView()
-            .controlSize(.small)
-          Text(message)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
-      case .toast(.success(let message)):
-        HStack(spacing: 6) {
-          Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(.green)
-            .accessibilityHidden(true)
-          Text(message)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
-      case .toast(.warning(let message)):
-        HStack(spacing: 6) {
-          Image(systemName: "exclamationmark.triangle.fill")
-            .foregroundStyle(.orange)
-            .accessibilityHidden(true)
-          Text(message)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
+      case .toast(let toast):
+        ToolbarToastView(toast: toast)
+          .transition(.opacity)
       case .workflow:
         EmptyView()
       case .remoteAgentConsent(let prompt):
@@ -98,6 +69,40 @@ struct ToolbarStatusView: View {
     }
     .animation(.easeInOut(duration: 0.2), value: toast)
     .animation(.easeInOut(duration: 0.2), value: workflow.runs.map(\.id))
+  }
+}
+
+/// One toast of the toolbar status. Display only: it takes no hits, so a double-click on it
+/// reaches the titlebar and runs the system zoom action.
+struct ToolbarToastView: View {
+  let toast: RepositoriesFeature.StatusToast
+
+  var body: some View {
+    HStack(spacing: 6) {
+      switch toast {
+      case .inProgress:
+        ProgressView()
+          .controlSize(.small)
+      case .success:
+        Image(systemName: "checkmark.circle.fill")
+          .foregroundStyle(.green)
+          .accessibilityHidden(true)
+      case .warning:
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(.orange)
+          .accessibilityHidden(true)
+      }
+      Text(message)
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+    .allowsHitTesting(false)
+  }
+
+  private var message: String {
+    switch toast {
+    case .inProgress(let message), .success(let message), .warning(let message): message
+    }
   }
 }
 

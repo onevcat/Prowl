@@ -157,6 +157,14 @@ struct WorktreeDetailView: View {
       if mirrors.isEnabled {
         ToolbarItem(placement: .navigation) { MirrorHostButton() }
       }
+      // A window without a terminal target has no status view. A toast must show there too
+      // (docs-ai 099): a paired device adds the first Profile when the Mac has no project.
+      if let toast = state.repositories.statusToast {
+        ToolbarItem(placement: .principal) {
+          ToolbarToastView(toast: toast)
+            .padding(.horizontal)
+        }
+      }
     }
   }
 

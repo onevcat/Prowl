@@ -1,10 +1,11 @@
 import Foundation
 import ProwlCLIShared
 
-/// The paired device that sent a remote command.
+/// The paired device that sent a remote command: the ID of the authenticated connection,
+/// and the name the person gave the device, when the Host still lists it.
 nonisolated struct MirrorCommandDevice: Equatable, Sendable {
   let id: UUID
-  let name: String
+  let name: String?
 }
 
 /// A change that a paired device made to the Mac's setup (docs-ai 099). The Mac shows it, so
@@ -85,9 +86,10 @@ final class MirrorCommandService {
     // Code security: remote requests expose only catalog reads and ordinary Shell or Profile-backed tabs.
     guard message.request.output == "json" else { return failure("Command is not allowed.") }
     if let existing = executions[message.requestID] {
-      // Code security: a retained result answers only the device that made the request. A
-      // client repeats a setup write with its request ID after a lost response (docs-ai 099),
-      // and another device must not read that result with the same ID.
+      // Code security: a repeated `command` gets the retained result only on a connection of
+      // the device that made the request. A client repeats a setup write with its request ID
+      // after a lost response (docs-ai 099), and another device must not read that result
+      // with the same ID. `receipt(_:paneID:)` keeps its own rule, the pane lease.
       guard existing.request == message.request, existing.deviceID == device?.id else {
         return failure("Request ID was reused with different parameters.")
       }
@@ -143,11 +145,23 @@ final class MirrorCommandService {
     switch command {
     case .list, .profiles, .profilesRuntimes: break
     case .profilesAdd(let input):
-      // The command checks every field. The Host checks only what keeps the request bounded
-      // before it is retained: the ID that makes a repeat safe.
+      // The command checks every field and answers with its own errors. The Host checks what
+      // must hold before the request is retained for the App lifetime: an ID that makes a
+      // repeat safe, and a bounded size.
       guard UUID(uuidString: input.id) != nil else { return failure("Invalid Profile ID.") }
+      guard
+        Self.isBounded([
+          input.name, input.runtime, input.model, input.reasoningEffort, input.executionMode,
+          input.duplicateOf, input.sourceRevision,
+        ])
+      else { return failure("The Profile request is too large.") }
     case .profilesUpdate(let input):
       guard UUID(uuidString: input.id) != nil else { return failure("Invalid Profile ID.") }
+      guard
+        Self.isBounded([
+          input.baseRevision, input.name, input.model, input.reasoningEffort, input.executionMode,
+        ])
+      else { return failure("The Profile request is too large.") }
     case .agentsInput(let input), .agentsDispatch(let input):
       guard UUID(uuidString: input.pane) != nil, input.prompt.utf8.count <= MirrorWire.maximumInput
       else {
@@ -180,6 +194,10 @@ final class MirrorCommandService {
           resource: input.resource, selector: input.selector, path: input.path, direction: input.direction,
           launch: CreateLaunchInput(profile: launch.profile, prompt: launch.prompt, interactive: true),
           background: input.background)))
+  }
+
+  private static func isBounded(_ fields: [String?]) -> Bool {
+    fields.reduce(0) { $0 + ($1?.utf8.count ?? 0) } <= MirrorWire.maximumInput
   }
 
   /// The change to show on the Mac: a Profile that this request stored. A repeat that found

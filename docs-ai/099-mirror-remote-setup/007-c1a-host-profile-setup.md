@@ -17,17 +17,27 @@ change.
   a field outside the list is rejected, and a dropped key would let a client believe that it
   set Extra Arguments.
 - `MirrorCommandService`:
-  - the allow-list and `validate` take the three commands; `validate` checks that the ID is a
-    UUID before a receipt is kept, and the command checks every field;
+  - the allow-list and `validate` take the three commands. Before a receipt is kept,
+    `validate` checks that the ID is a UUID and that the text of the request is at most
+    `MirrorWire.maximumInput` bytes: a kept request stays in memory for the App lifetime, also
+    one that the command then refuses. The command checks every field and answers with its
+    own errors;
   - `profilesRuntimes` is a read and keeps no receipt; the writes keep one;
-  - **device-bound receipts** (shared with C1b): `execute` takes the sending device, and a
-    retained result answers only that device. The rule covers every retained command, also
-    `create`: a request ID is random, so no correct client meets it;
+  - **device-bound repeats** (shared with C1b): `execute` takes the device of the
+    authenticated connection, and a repeated `command` gets the retained result only on a
+    connection of the device that made the request. The rule covers every command that is
+    repeated this way, also `create`: a request ID is random, so no correct client meets it.
+    The `commandReceipt` query of a pane keeps its rule, the pane lease;
   - `onRemoteChange` (shared with C1b): called once for each stored change, with the device.
     A repeat that finds the Profile there (`created` false) and every failure call nothing.
 - `MirrorHost`: passes the device of the connection, and lists `profile-edit-v1`.
 - `ProwlApp`: the change shows as a `RepositoriesFeature.StatusToast` and writes one line to
   the unified log. The log line has the kind of change and the device ID, no names.
+- `WorktreeDetailView`, `ToolbarStatusView`: a window without a terminal target had no
+  status view, so it showed no toast. This is the state of a Mac with no project, where the
+  first remote Profile arrives. The toast drawing is now `ToolbarToastView`, and that window
+  shows it as one display-only `.principal` item while a toast is set. The window with a
+  terminal target does not change.
 - iOS: `MirrorDemoHost` and `MirrorUIFixture` answer the new cases as unsupported, so the
   client compiles. D1 gives them the in-memory behaviour.
 - Docs: `docs/remote-mirror.md` (new section "Set up Agent Profiles from a paired device"),
@@ -40,15 +50,14 @@ change.
   the service.
 - **The toast text** is "<device> added the Agent Profile “<name>”" and "… changed …", with
   "Unrestricted Agent Profile" when the stored Profile runs unrestricted.
-- **No size check in `validate`.** The command limits `name`, `model` and `reasoning_effort`
-  to 256 bytes, and the packet limit of the wire bounds the rest.
 
 ## Verification
 
 - `MirrorProfileSetupTests`: add through the service with the real handler, a repeat, a
   second device, Unrestricted with and without the confirmation, update and conflict, the
-  read without a receipt, a refused ID, the wire form, and a body with a key that stays on the
-  Mac.
+  read without a receipt, a refused ID, a request over the size limit, the wire form, and a
+  body with a key that stays on the Mac.
+- Not done in this slice: the toast in a running Debug app, with and without a project.
 - The existing `MirrorCommandServiceTests`, `MirrorCommandChannelTests` and
   `MirrorLaunchModelTests` (Mac and iOS) pass. The launch model tests now use `default` for
   commands that the model never sends, so a new command does not touch them.

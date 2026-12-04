@@ -180,6 +180,32 @@ struct MirrorProfileSetupTests {
     #expect(settings.agentProfiles.count == 1)
   }
 
+  @Test(.dependencies) func aRequestOverTheSizeLimitIsRefusedBeforeItIsRetained() async throws {
+    @Shared(.userGlobalSettings) var settings
+    let service = makeService(maximumRequests: 1)
+    let large = String(repeating: "a", count: MirrorWire.maximumInput + 1)
+
+    let add = try await service.execute(
+      request(.profilesAdd(.init(id: UUID().uuidString, name: large, runtime: "claude"))), device: phone
+    ).response.decode(CommandResponse.self)
+    let update = try await service.execute(
+      request(.profilesUpdate(.init(id: UUID().uuidString, baseRevision: "rev", model: large))), device: phone
+    ).response.decode(CommandResponse.self)
+
+    #expect(add.error?.code == "REMOTE_COMMAND_REJECTED")
+    #expect(update.error?.code == "REMOTE_COMMAND_REJECTED")
+    // Neither used the one receipt. A field over the limit of the command keeps the error
+    // of the command, and that request is retained.
+    let long = try await service.execute(
+      request(
+        .profilesAdd(.init(id: UUID().uuidString, name: String(repeating: "a", count: 300), runtime: "claude"))),
+      device: phone
+    ).response.decode(CommandResponse.self)
+    #expect(long.command == "profiles.add")
+    #expect(long.error?.code == "INVALID_ARGUMENT")
+    #expect(settings.agentProfiles.isEmpty)
+  }
+
   @Test func theWireFormHasTheKeysOfTheCLIInputAndOmitsAbsentFields() throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
