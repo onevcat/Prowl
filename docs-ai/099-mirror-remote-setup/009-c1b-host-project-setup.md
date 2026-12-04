@@ -20,13 +20,16 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
   - The three reads keep no receipt; `projectsAdd` keeps one, bound to the device (C1a).
   - `validate` refuses a path that is not absolute, that holds a NUL, or that is longer than
     the input limit, for `path` and `expected_root`, before the command runs.
-  - `remoteChange` makes `projectAdded(name:)` for an add that stored a project. An add of a
-    project that the Mac had (`already_added`) and a repeat show no toast. An add that stored
-    the project but whose load failed or was late answers `PROJECTS_FAILED` with
-    `details.added` (a change to `projects add` of B2), and still shows the toast once: the
-    list of the Mac changed. To know it in each case, `projects add` waits for the outcome of
-    the save also past its deadline and past a cancellation (the save is one lane write that
-    ends soon; a safety limit of 5 minutes holds when the app runs no effects).
+  - A project add reports its change when its save ends, not when the command answers: the
+    command can time out first, and the list of the Mac changes all the same. The service
+    runs each command with a `RemoteChangeReceiver` for the device that sent it.
+    `projects add` hands that receiver to `BackgroundRepositoryAddEvents` under the request
+    ID of the add, and the add calls it once when it has saved. A save that stored the
+    project shows the toast; an add of a project that the Mac had, an add that stored
+    nothing, a repeat with the same request ID (it returns the retained answer and starts no
+    add) and the local CLI (no receiver) show none. An add that stored the project but whose
+    load failed or was late answers `PROJECTS_FAILED` with `details.added` (a change to
+    `projects add` of B2), so the device knows that the list changed.
   - Capability `project-add-v1` (`MirrorHost`).
 - **iOS**: the demo Host answers the four commands `UNSUPPORTED`, and the UI fixture throws, as
   for the Profile commands, so the client compiles before D2.
@@ -44,7 +47,8 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
 ## Verification
 
 - `MirrorProjectSetupTests`: an add that stored the project but did not load shows the toast
-  once, also for a repeat; a save that ends after the deadline of the command shows it once; an add that stored nothing shows none; an add stores once, a repeat returns the retained result and
+  once, also for a repeat; a save that ends after the command answered and after a repeat
+  shows it once, when it ends; an add that stored nothing shows none; an add stores once, a repeat returns the retained result and
   shows no second toast; a project that the Mac had shows no toast; a retained add answers
   only the device that sent it; the reads keep no receipt and a protected folder answers
   `FOLDER_NEEDS_MAC`; a path that is not absolute is refused; the wire form decodes as the CLI

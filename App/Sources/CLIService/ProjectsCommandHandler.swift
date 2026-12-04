@@ -36,9 +36,6 @@ final class ProjectsCommandHandler: CommandHandler {
     var folderTimeout: Duration = .seconds(10)
     /// How long `projects add` waits for the add and its load.
     var addTimeout: Duration = .seconds(30)
-    /// How long `projects add` waits for the outcome of the save, which ends soon unless the
-    /// app does not run its effects any more.
-    var outcomeTimeout: Duration = .seconds(300)
   }
 
   /// Reads of the disk that run at the same time, also the ones past their deadline (for
@@ -220,19 +217,22 @@ final class ProjectsCommandHandler: CommandHandler {
     try Task.checkCancellation()
     guard ContinuousClock().now < deadline else { throw Failure.failed("Timed out while waiting for the add.") }
     let requestID = UUID()
+    // A remote caller learns of the save when it ends, also after this command answered.
+    if let receiver = RemoteChangeReceiver.current {
+      let name = project.name
+      BackgroundRepositoryAddEvents.listen(to: requestID) { outcomes in
+        if outcomes.contains(where: { if case .added = $0.status { true } else { false } }) {
+          receiver(.projectAdded(name: name))
+        }
+      }
+    }
     // The add saves this entry as it is: the root that was compared is the root that is saved.
     await MainActor.run { environment.startBackgroundAdd(requestID, entry) }
     // The app keeps an outcome only while somebody waits for it, so each way out ends the wait.
     defer {
       Task { @MainActor [environment] in environment.consumeBackgroundAddOutcomes(requestID) }
     }
-    // The add saves one entry through the lane: it ends soon, also when the caller left. So
-    // the command waits for its outcome past the deadline and past a cancellation, and
-    // always knows whether the list of the Mac changed (the Mirror Host shows each change).
-    let outcomes = try await poll(
-      until: ContinuousClock().now.advanced(by: environment.outcomeTimeout), what: "the add",
-      stopsOnCancellation: false
-    ) {
+    let outcomes = try await poll(until: deadline, what: "the add") {
       environment.backgroundAddOutcomes(requestID)
     }
     guard let outcome = outcomes.first else { throw Failure.failed("The add returned no result.") }
@@ -306,22 +306,14 @@ final class ProjectsCommandHandler: CommandHandler {
   private func poll<Value: Sendable>(
     until deadline: ContinuousClock.Instant,
     what: String,
-    stopsOnCancellation: Bool = true,
     _ read: @MainActor () -> Value?
   ) async throws -> Value {
     let clock = ContinuousClock()
     while true {
-      if stopsOnCancellation { try Task.checkCancellation() }
+      try Task.checkCancellation()
       if let value = await MainActor.run(body: read) { return value }
       guard clock.now < deadline else { throw Failure.failed("Timed out while waiting for \(what).") }
-      if Task.isCancelled {
-        // A cancelled task does not sleep: wait in a task that is not cancelled.
-        let sleep = environment.sleep
-        let interval = environment.pollInterval
-        await Task.detached { await sleep(interval) }.value
-      } else {
-        await environment.sleep(environment.pollInterval)
-      }
+      await environment.sleep(environment.pollInterval)
     }
   }
 

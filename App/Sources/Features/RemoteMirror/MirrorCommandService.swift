@@ -118,7 +118,14 @@ final class MirrorCommandService {
         guard authorize(), !Task.isCancelled else {
           return Self.failure("The mirror no longer owns this pane.")
         }
-        let response = await router.route(envelope)
+        // A command can report a change after it answered (a project add whose save ends
+        // late), so it gets a receiver for the device that sent it.
+        let receiver: @Sendable (MirrorRemoteChange) -> Void = { [weak self] change in
+          Task { @MainActor in self?.onRemoteChange?(change, device) }
+        }
+        let response = await RemoteChangeReceiver.$current.withValue(receiver) {
+          await router.route(envelope)
+        }
         if let change = Self.remoteChange(for: message.request.command, response: response) {
           self?.onRemoteChange?(change, device)
         }
@@ -234,17 +241,8 @@ final class MirrorCommandService {
   static func remoteChange(
     for command: MirrorCommandRequest.Command, response: CommandResponse
   ) -> MirrorRemoteChange? {
-    // A project that this request added; a repeat or a folder the Mac had stored nothing.
-    if case .projectsAdd = command {
-      if response.ok, let project = try? response.data?.decode(as: ProjectsCommandProject.self) {
-        return project.alreadyAdded ? nil : .projectAdded(name: project.name)
-      }
-      // The project was stored, but did not load in time: the list of the Mac changed all the same.
-      if let added = try? response.error?.details?.decode(as: ProjectsAddedDetails.self), added.added {
-        return .projectAdded(name: added.name)
-      }
-      return nil
-    }
+    // A project add reports its change itself, when its save ends (`RemoteChangeReceiver`).
+    if case .projectsAdd = command { return nil }
     guard response.ok, let payload = try? response.data?.decode(as: ProfilesWriteCommandPayload.self) else {
       return nil
     }

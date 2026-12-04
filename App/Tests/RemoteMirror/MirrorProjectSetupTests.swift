@@ -36,8 +36,9 @@ struct MirrorProjectSetupTests {
     var loadFailure: String?
     /// The add fails before it stores anything, with this message.
     var addFailure: String?
-    /// The save ends this long after the add starts.
-    var saveDelay: Duration?
+    /// Holds the save until the test calls it.
+    var holdsSave = false
+    var heldSave: (() -> Void)?
   }
 
   /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
@@ -56,23 +57,25 @@ struct MirrorProjectSetupTests {
           return RepositoryAddResolution(requestedPath: path, entry: PersistedRepositoryEntry(path: path, kind: .git))
         },
         startBackgroundAdd: { id, entry in
+          // The app tells `BackgroundRepositoryAddEvents` when the save ends, as the add does.
           if let failure = stub.addFailure {
-            stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .failed(failure))]
+            let outcomes = [RepositoryAddOutcome(requestedPath: entry.path, status: .failed(failure))]
+            stub.outcomes[id] = outcomes
+            BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
             return
           }
           let save = {
             stub.adds.append(entry)
             let wasThere = stub.projectRoots.contains(entry.path)
-            stub.outcomes[id] = [
+            let outcomes = [
               RepositoryAddOutcome(requestedPath: entry.path, status: wasThere ? .alreadyAdded(entry) : .added(entry))
             ]
+            stub.outcomes[id] = outcomes
             if !wasThere { stub.projectRoots.append(entry.path) }
+            BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
           }
-          if let delay = stub.saveDelay {
-            Task { @MainActor in
-              try? await Task.sleep(for: delay)
-              save()
-            }
+          if stub.holdsSave {
+            stub.heldSave = save
           } else {
             save()
           }
@@ -153,26 +156,27 @@ struct MirrorProjectSetupTests {
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
   }
 
-  /// The save ends after the deadline of the command. The Mac still shows the change once,
-  /// also when the device repeats the request.
-  @Test func aSaveThatEndsLateShowsTheToastOnce() async throws {
+  /// The command answers before the save ends, and the device repeats the request. The
+  /// project is written once, and the Mac shows the change once, when the save ends.
+  @Test func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
     let stub = AppStub()
-    stub.saveDelay = .milliseconds(300)
+    stub.holdsSave = true
     let service = makeService(stub, addTimeout: .milliseconds(100))
     let changes = record(service)
     let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
 
     let first = try await send(service, add)
     let repeated = try await send(service, add)
+    #expect(first.ok == false)
+    #expect(repeated.error?.message == first.error?.message)
+    #expect(changes.items.isEmpty)
 
-    // The device learns that the project was added: as a result, or, when the deadline also
-    // ended the wait for its load, as an error with `details.added`.
-    let added =
-      first.ok || (try? first.error?.details?.decode(as: ProjectsAddedDetails.self))?.added == true
-    #expect(added, "\(String(describing: first.error))")
-    #expect(repeated.ok == first.ok)
+    stub.heldSave?()
+    while changes.items.isEmpty { await Task.yield() }
+    for _ in 0..<20 { await Task.yield() }
     #expect(stub.adds.count == 1)
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
+    #expect(changes.items.first?.1 == phone)
   }
 
   @Test func anAddThatStoredNothingShowsNoToast() async throws {

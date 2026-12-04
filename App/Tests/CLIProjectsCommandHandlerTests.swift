@@ -78,8 +78,7 @@ struct CLIProjectsCommandHandlerTests {
         sleep: { _ in await Task.yield() },
         pollInterval: .zero,
         folderTimeout: folderTimeout,
-        addTimeout: addTimeout,
-        outcomeTimeout: .seconds(3)
+        addTimeout: addTimeout
       )
     )
   }
@@ -286,24 +285,34 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.isEmpty)
   }
 
-  /// The save ends after the deadline of the command: the command still waits for it, and
-  /// reports the project as added.
-  @Test func aSaveThatEndsAfterTheDeadlineIsStillReported() async throws {
+  /// The save ends after the command answered. A remote caller still learns of the added
+  /// project, once, when the save ends; a local caller has no receiver.
+  @Test func aSaveThatEndsAfterTheAnswerReachesTheRemoteReceiverOnce() async throws {
     let stub = AppStub()
+    let save = LockIsolated<(@Sendable () -> Void)?>(nil)
     stub.onStart = { stub, id, entry in
-      Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(300))
-        stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
+      save.setValue {
+        Task { @MainActor in
+          let outcomes = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
+          stub.outcomes[id] = outcomes
+          BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
+        }
       }
     }
     let handler = makeHandler(stub, root: project)
+    let changes = LockIsolated<[MirrorRemoteChange]>([])
 
-    let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
+    let response = await RemoteChangeReceiver.$current.withValue({ change in changes.withValue { $0.append(change) } })
+    {
+      await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
+    }
+    #expect(response.error?.message == "Timed out while waiting for the add.")
+    #expect(changes.value.isEmpty)
 
-    #expect(response.error?.code == CLIErrorCode.projectsFailed)
-    let details = try JSONDecoder().decode(
-      ProjectsAddedDetails.self, from: try #require(response.error?.details).bytes)
-    #expect(details.root == stored(project))
+    save.value?()
+    while changes.value.isEmpty { await Task.yield() }
+    for _ in 0..<20 { await Task.yield() }
+    #expect(changes.value == [.projectAdded(name: "app")])
   }
 
   @Test func aCancelledAddTellsTheAppThatNobodyWaits() async {

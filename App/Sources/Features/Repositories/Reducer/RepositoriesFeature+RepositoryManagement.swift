@@ -36,6 +36,7 @@ extension RepositoriesFeature {
       let resolutions = entries.map { RepositoryAddResolution(requestedPath: $0.path, entry: $0) }
       return .run { send in
         let outcomes = await saveRepositoryAdds(resolutions)
+        BackgroundRepositoryAddEvents.saved(requestID, outcomes: outcomes)
         await send(.repositoryManagement(.repositoriesAdded(.background(requestID), outcomes)))
       }
 
@@ -468,6 +469,9 @@ extension RepositoriesFeature {
   func addRepositories(_ urls: [URL], origin: RepositoryAddOrigin) -> Effect<Action> {
     .run { send in
       let outcomes = await addRepositoryEntries(urls)
+      if case .background(let requestID) = origin {
+        BackgroundRepositoryAddEvents.saved(requestID, outcomes: outcomes)
+      }
       await send(.repositoryManagement(.repositoriesAdded(origin, outcomes)))
     }
   }
