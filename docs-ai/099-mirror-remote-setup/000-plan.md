@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress |
 | **Anchor date** | 2026-12-05 |
-| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a), #1201 (D1), #1202 (D1 follow-up), #1203 (D3a), A2 (this PR) |
+| **Primary PRs** | #1193 (plan), #1194 (A3), #1195 (A1), #1197 (B1), #1199 (C1a), #1201 (D1), #1202 (D1 follow-up), #1203 (D3a), #1198 (A2) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [067-remote-mirror](../067-remote-mirror/000-plan.md), [084-ssh-remote-folders](../084-ssh-remote-folders/000-plan.md), [089-mirror-ios-redesign](../089-mirror-ios-redesign/000-plan.md), [098-mirror-demo-mode](../098-mirror-demo-mode/000-plan.md), [CLI governance](../060-prowl-cli-targeting-and-contract-governance/000-plan.md), `docs/remote-mirror.md`, `docs/remote-mirror-wire.md` |
 
 ## Background

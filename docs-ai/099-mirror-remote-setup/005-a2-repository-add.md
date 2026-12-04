@@ -82,4 +82,4 @@ behaviour.
 
 ## Refs
 
-PR: (this PR).
+PR: #1198.
