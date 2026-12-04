@@ -303,11 +303,15 @@ struct RepositoriesFeature {
     case openSystemFolders([URL])
     /// Adds a remote folder that the Add Remote Folder sheet checked (docs-ai 084 C1).
     case openRemoteRepository(RepositoryLocation, kind: Repository.Kind)
+    /// Adds folders for a caller that waits for the outcomes, which go to
+    /// `backgroundRepositoryAddOutcomes[requestID]`. It shows no alert and keeps the
+    /// selection (docs-ai 099 A2).
+    case addRepositoriesInBackground(requestID: UUID, [URL])
+    case repositoriesAdded(RepositoryAddOrigin, [RepositoryAddOutcome])
+    case backgroundRepositoryAddOutcomesConsumed(UUID)
     case openRepositoriesFinished(
       [Repository],
       failures: [LoadFailure],
-      invalidRoots: [String],
-      openFailures: [String],
       roots: [RepositoryLocation],
       /// Remote repositories that the load kept as they were (docs-ai 084 B3f).
       reusedRemoteRepositoryIDs: Set<Repository.ID> = []
@@ -458,6 +462,11 @@ struct RepositoriesFeature {
     var needsReloadAfterOpen = false
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
+    /// Projects that an add from the Mac asked for. The load after the add selects the first
+    /// new one.
+    var repositoryIDsToSelectAfterAdd: [Repository.ID] = []
+    /// What each background add did, by request, until its caller takes it.
+    var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }

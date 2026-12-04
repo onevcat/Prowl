@@ -266,7 +266,7 @@ struct AddRemoteFolderFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
-      $0.repositoryPersistence.loadRepositoryEntries = { [] }
+      $0.repositoryPersistence.loadRepositoryEntries = { saved.value }
       $0.repositoryPersistence.saveRepositoryEntries = { entries in saved.setValue(entries) }
       $0.continuousClock = TestClock()
     }

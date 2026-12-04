@@ -203,6 +203,53 @@ extension RepositoryPersistenceClient: DependencyKey {
   )
 }
 
+extension RepositoryPersistenceClient {
+  /// Reads the saved repository entries, changes them and saves the result as one step.
+  /// Each change of the saved list goes through here. Without it, two changes that overlap
+  /// read the same list, and the later save drops the other change (docs-ai 099 A2).
+  /// `change` returns nil to keep the list as it is.
+  func updateRepositoryEntries(
+    _ change: @escaping @Sendable ([PersistedRepositoryEntry]) -> [PersistedRepositoryEntry]?
+  ) async -> RepositoryEntriesUpdate {
+    let load = loadRepositoryEntries
+    let save = saveRepositoryEntries
+    return await RepositoryEntriesLane.shared.run {
+      let previous = await load()
+      guard let entries = change(previous), entries != previous else {
+        return RepositoryEntriesUpdate(previous: previous, entries: previous)
+      }
+      await save(entries)
+      return RepositoryEntriesUpdate(previous: previous, entries: entries)
+    }
+  }
+}
+
+nonisolated struct RepositoryEntriesUpdate: Equatable, Sendable {
+  /// The saved list before the change.
+  let previous: [PersistedRepositoryEntry]
+  /// The saved list after the change.
+  let entries: [PersistedRepositoryEntry]
+}
+
+/// Runs one change of the saved repository list at a time, in the order the changes arrive.
+/// A change runs to its end also when its caller is cancelled, so that no save stops
+/// halfway.
+actor RepositoryEntriesLane {
+  static let shared = RepositoryEntriesLane()
+
+  private var tail: Task<Void, Never>?
+
+  func run<Value: Sendable>(_ operation: @escaping @Sendable () async -> Value) async -> Value {
+    let previous = tail
+    let task = Task<Value, Never> {
+      await previous?.value
+      return await operation()
+    }
+    tail = Task { _ = await task.value }
+    return await task.value
+  }
+}
+
 extension DependencyValues {
   var repositoryPersistence: RepositoryPersistenceClient {
     get { self[RepositoryPersistenceClient.self] }

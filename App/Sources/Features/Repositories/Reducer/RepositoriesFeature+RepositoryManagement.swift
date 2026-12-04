@@ -12,72 +12,44 @@ extension RepositoriesFeature {
       state.isOpeningRepositories = true
       analyticsClient.capture("remote_folder_added", [String: Any]?.none)
       state.alert = nil
-      let knownRemoteRepositories = state.retainedRemoteRepositories
+      let resolution = RepositoryAddResolution(
+        requestedPath: location.id, entry: PersistedRepositoryEntry(path: location.id, kind: kind))
       return .run { send in
-        let existingEntries = await loadPersistedRepositoryEntries()
-        await send(
-          await openEntries(
-            [PersistedRepositoryEntry(path: location.id, kind: kind)], existingEntries: existingEntries,
-            invalidRoots: [], openFailures: [], knownRemoteRepositories: knownRemoteRepositories))
+        let outcomes = await saveRepositoryAdds([resolution])
+        await send(.repositoryManagement(.repositoriesAdded(.interactive, outcomes)))
       }
-      .cancellable(id: CancelID.load, cancelInFlight: true)
 
     case .openRepositories(let urls):
       state.isOpeningRepositories = true
       analyticsClient.capture("repository_added", ["count": urls.count])
       state.alert = nil
-      let knownRemoteRepositories = state.retainedRemoteRepositories
-      return .run { send in
-        let existingEntries = await loadPersistedRepositoryEntries()
-        var resolvedEntries: [PersistedRepositoryEntry] = []
-        var invalidRoots: [String] = []
-        var openFailures: [String] = []
-        for url in urls {
-          let normalizedURL = url.standardizedFileURL
-          if ProjectWorkspace.load(from: normalizedURL) != nil {
-            resolvedEntries.append(
-              PersistedRepositoryEntry(
-                path: normalizedURL.path(percentEncoded: false),
-                kind: .plain
-              )
-            )
-            continue
-          }
-          do {
-            let root = try await gitClient.repoRoot(url)
-            resolvedEntries.append(
-              PersistedRepositoryEntry(
-                path: root.path(percentEncoded: false),
-                kind: .git
-              )
-            )
-          } catch {
-            let normalizedPath = url.standardizedFileURL.path(percentEncoded: false)
-            if normalizedPath.isEmpty {
-              invalidRoots.append(url.path(percentEncoded: false))
-            } else if Self.isNotGitRepositoryError(error) {
-              resolvedEntries.append(
-                PersistedRepositoryEntry(
-                  path: normalizedPath,
-                  kind: .plain
-                )
-              )
-            } else {
-              openFailures.append(
-                Self.openRepositoryFailureMessage(
-                  path: normalizedPath,
-                  error: error
-                )
-              )
-            }
-          }
+      return addRepositories(urls, origin: .interactive)
+
+    case .addRepositoriesInBackground(let requestID, let urls):
+      state.isOpeningRepositories = true
+      return addRepositories(urls, origin: .background(requestID))
+
+    case .repositoriesAdded(let origin, let outcomes):
+      // A removal can settle the add while it checks its folders; its load still follows.
+      state.isOpeningRepositories = true
+      switch origin {
+      case .interactive:
+        let failureMessages = outcomes.compactMap(\.failureMessage)
+        if !failureMessages.isEmpty {
+          state.alert = messageAlert(
+            title: String(localized: "Some folders couldn't be opened"),
+            message: failureMessages.joined(separator: "\n")
+          )
         }
-        await send(
-          await openEntries(
-            resolvedEntries, existingEntries: existingEntries, invalidRoots: invalidRoots,
-            openFailures: openFailures, knownRemoteRepositories: knownRemoteRepositories))
+        state.repositoryIDsToSelectAfterAdd.append(contentsOf: outcomes.compactMap { $0.entry?.location.id })
+      case .background(let requestID):
+        state.backgroundRepositoryAddOutcomes[requestID] = outcomes
       }
-      .cancellable(id: CancelID.load, cancelInFlight: true)
+      return loadRepositoriesAfterAdd(knownRemoteRepositories: state.retainedRemoteRepositories)
+
+    case .backgroundRepositoryAddOutcomesConsumed(let requestID):
+      state.backgroundRepositoryAddOutcomes.removeValue(forKey: requestID)
+      return .none
 
     case .openSystemFolders(let urls):
       state.pendingSystemFolderURLs.append(contentsOf: urls)
@@ -86,8 +58,6 @@ extension RepositoriesFeature {
     case .openRepositoriesFinished(
       let loadedRepositories,
       let failures,
-      let invalidRoots,
-      let openFailures,
       let roots,
       let reusedIDs
     ):
@@ -111,14 +81,6 @@ extension RepositoriesFeature {
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
       let rebindChange = recordLoadFailures(failures, state: &state)
-      let invalidRootMessages = invalidRoots.map { String(localized: "\($0) is not a Git repository.") }
-      let openFailureMessages = invalidRootMessages + openFailures
-      if !openFailureMessages.isEmpty {
-        state.alert = messageAlert(
-          title: String(localized: "Some folders couldn't be opened"),
-          message: openFailureMessages.joined(separator: "\n")
-        )
-      }
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(
         previousSelectionID: previousSelection,
@@ -174,9 +136,13 @@ extension RepositoriesFeature {
         allEffects.append(effect)
       }
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
+      // Only a project that the person on the Mac added takes the selection. A background add
+      // keeps the selection, the focus and the front window (docs-ai 099 A2).
+      let selectableRepositoryIDs = Set(state.repositoryIDsToSelectAfterAdd)
+      state.repositoryIDsToSelectAfterAdd = []
       if wasAlreadyLoaded, !wasRestoringSnapshot {
         let newRepos = state.repositories.filter { !previousRepoIDs.contains($0.id) }
-        if let firstNew = newRepos.first {
+        if let firstNew = newRepos.first(where: { selectableRepositoryIDs.contains($0.id) }) {
           if let worktreeID = firstNew.worktrees.first?.id {
             allEffects.append(.send(.selectWorktree(worktreeID, focusTerminal: true)))
           } else if firstNew.capabilities.supportsRunnableFolderActions {
@@ -371,32 +337,14 @@ extension RepositoriesFeature {
         rootURL: state.repositories[id: repositoryID]?.localURL
       )
       let remainingRoots = state.repositoryRoots
-      let knownRemoteRepositories = state.retainedRemoteRepositories
       return .merge(
         failedIconCleanup,
         // A failed repository has no terminal state to prune: its saved layout goes here.
         .run { _ in await terminalClient.send(.discardSavedLayout(repositoryID: repositoryID)) },
         // Failed roots are absent from the loaded models, so a reload may not emit this delegate.
         .send(.delegate(.repositoriesChanged(state.repositories))),
-        .run { send in
-          let loadedEntries = await loadPersistedRepositoryEntries(fallbackRoots: remainingRoots)
-          let remainingEntries = loadedEntries.filter { !isSameRepositoryPath($0.path, repositoryID) }
-          await repositoryPersistence.saveRepositoryEntries(remainingEntries)
-          let shownEntries = await shownEntries(remainingEntries)
-          let roots = shownEntries.map(\.location)
-          let (repositories, failures) = await loadRepositoriesData(
-            shownEntries, knownRemoteRepositories: knownRemoteRepositories)
-          await send(
-            .repositoriesLoaded(
-              repositories,
-              failures: failures,
-              roots: roots,
-              animated: true,
-              reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
-            )
-          )
-        }
-        .cancellable(id: CancelID.load, cancelInFlight: true)
+        removeRepositoryEntry(
+          repositoryID, fallbackRoots: remainingRoots, knownRemoteRepositories: state.retainedRemoteRepositories)
       )
 
     case .repositoryRemoved(let repositoryID, let selectionWasRemoved):
@@ -413,29 +361,11 @@ extension RepositoriesFeature {
       )
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let remainingRoots = state.repositoryRoots
-      let knownRemoteRepositories = state.retainedRemoteRepositories
       return .merge(
         iconCleanup,
         .send(.delegate(.selectedWorktreeChanged(selectedWorktree))),
-        .run { send in
-          let loadedEntries = await loadPersistedRepositoryEntries(fallbackRoots: remainingRoots)
-          let remainingEntries = loadedEntries.filter { !isSameRepositoryPath($0.path, repositoryID) }
-          await repositoryPersistence.saveRepositoryEntries(remainingEntries)
-          let shownEntries = await shownEntries(remainingEntries)
-          let roots = shownEntries.map(\.location)
-          let (repositories, failures) = await loadRepositoriesData(
-            shownEntries, knownRemoteRepositories: knownRemoteRepositories)
-          await send(
-            .repositoriesLoaded(
-              repositories,
-              failures: failures,
-              roots: roots,
-              animated: true,
-              reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
-            )
-          )
-        }
-        .cancellable(id: CancelID.load, cancelInFlight: true)
+        removeRepositoryEntry(
+          repositoryID, fallbackRoots: remainingRoots, knownRemoteRepositories: state.retainedRemoteRepositories)
       )
 
     case .openRepositorySettings(let repositoryID):
@@ -519,28 +449,142 @@ nonisolated private func comparableRepositoryPath(_ path: String) -> String {
 }
 
 extension RepositoriesFeature {
-  /// Adds `resolvedEntries` to the stored entries, saves them, and loads every repository,
-  /// for the local and the remote add flows.
-  func openEntries(
-    _ resolvedEntries: [PersistedRepositoryEntry], existingEntries: [PersistedRepositoryEntry],
-    invalidRoots: [String], openFailures: [String], knownRemoteRepositories: [Repository]
-  ) async -> Action {
-    let mergedEntries = RepositoryEntryNormalizer.normalize(existingEntries + resolvedEntries)
-    await repositoryPersistence.saveRepositoryEntries(mergedEntries)
-    let shownEntries = shownEntries(mergedEntries)
-    let mergedRoots = shownEntries.map(\.location)
-    let (repositories, failures) = await loadRepositoriesData(
-      shownEntries, knownRemoteRepositories: knownRemoteRepositories)
-    return .repositoryManagement(
-      .openRepositoriesFinished(
-        repositories,
-        failures: failures,
-        invalidRoots: invalidRoots,
-        openFailures: openFailures,
-        roots: mergedRoots,
-        reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+  /// Adds folders to the saved project list. The add is not part of `CancelID.load`, so no
+  /// reload or removal cancels it, and it cancels no other add (docs-ai 099 A2).
+  func addRepositories(_ urls: [URL], origin: RepositoryAddOrigin) -> Effect<Action> {
+    .run { send in
+      let outcomes = await addRepositoryEntries(urls)
+      await send(.repositoryManagement(.repositoriesAdded(origin, outcomes)))
+    }
+  }
+
+  /// Adds folders to the saved project list and tells what happened to each one. It shows
+  /// nothing and selects nothing: the caller decides (docs-ai 099 A2).
+  func addRepositoryEntries(_ urls: [URL]) async -> [RepositoryAddOutcome] {
+    var resolutions: [RepositoryAddResolution] = []
+    for url in urls {
+      resolutions.append(await resolveRepositoryAdd(url))
+    }
+    return await saveRepositoryAdds(resolutions)
+  }
+
+  /// The entry that an add of `url` saves: a workspace or a folder that is not a Git
+  /// repository is plain, and a folder in a Git repository adds the repository root.
+  func resolveRepositoryAdd(_ url: URL) async -> RepositoryAddResolution {
+    let requestedPath = url.path(percentEncoded: false)
+    let normalizedURL = url.standardizedFileURL
+    let normalizedPath = normalizedURL.path(percentEncoded: false)
+    if ProjectWorkspace.load(from: normalizedURL) != nil {
+      return RepositoryAddResolution(
+        requestedPath: requestedPath, entry: PersistedRepositoryEntry(path: normalizedPath, kind: .plain))
+    }
+    do {
+      let root = try await gitClient.repoRoot(url)
+      return RepositoryAddResolution(
+        requestedPath: requestedPath,
+        entry: PersistedRepositoryEntry(path: root.path(percentEncoded: false), kind: .git))
+    } catch {
+      if normalizedPath.isEmpty {
+        return RepositoryAddResolution(requestedPath: requestedPath, failure: .invalid)
+      }
+      if Self.isNotGitRepositoryError(error) {
+        return RepositoryAddResolution(
+          requestedPath: requestedPath, entry: PersistedRepositoryEntry(path: normalizedPath, kind: .plain))
+      }
+      return RepositoryAddResolution(
+        requestedPath: requestedPath,
+        failure: .failed(Self.openRepositoryFailureMessage(path: normalizedPath, error: error)))
+    }
+  }
+
+  /// Saves the resolved entries in one change of the saved list.
+  func saveRepositoryAdds(_ resolutions: [RepositoryAddResolution]) async -> [RepositoryAddOutcome] {
+    let entries = resolutions.compactMap(\.entry)
+    let update = await repositoryPersistence.updateRepositoryEntries { savedEntries in
+      entries.isEmpty ? nil : RepositoryEntryNormalizer.normalize(savedEntries + entries)
+    }
+    return resolutions.map { resolution in
+      guard let entry = resolution.entry else {
+        return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: resolution.failure ?? .invalid)
+      }
+      guard let path = RepositoryEntryNormalizer.normalize([entry]).first?.path,
+        let saved = update.entries.first(where: { $0.path == path })
+      else {
+        return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: .invalid)
+      }
+      let wasSaved = update.previous.contains { RepositoryIDNormalizer.normalizeRoot($0.path) == path }
+      return RepositoryAddOutcome(
+        requestedPath: resolution.requestedPath,
+        status: wasSaved ? .alreadyAdded(saved) : .added(saved))
+    }
+  }
+
+  /// Loads every repository after an add. It reads the saved list when it starts, so it also
+  /// shows each change that was saved before, and a later load that replaces it shows this
+  /// add too.
+  func loadRepositoriesAfterAdd(knownRemoteRepositories: [Repository]) -> Effect<Action> {
+    .run { send in
+      let shownEntries = await shownEntries(await repositoryPersistence.loadRepositoryEntries())
+      let roots = shownEntries.map(\.location)
+      let (repositories, failures) = await loadRepositoriesData(
+        shownEntries, knownRemoteRepositories: knownRemoteRepositories)
+      await send(
+        .repositoryManagement(
+          .openRepositoriesFinished(
+            repositories,
+            failures: failures,
+            roots: roots,
+            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+          )
+        ))
+    }
+    .cancellable(id: CancelID.load, cancelInFlight: true)
+  }
+
+  /// Removes a project from the saved list, then loads every repository that stays.
+  func removeRepositoryEntry(
+    _ repositoryID: Repository.ID, fallbackRoots: [RepositoryLocation], knownRemoteRepositories: [Repository]
+  ) -> Effect<Action> {
+    .run { send in
+      let loadedEntries = await loadPersistedRepositoryEntries(fallbackRoots: fallbackRoots)
+      let update = await repositoryPersistence.updateRepositoryEntries { savedEntries in
+        let entries = savedEntries.isEmpty ? loadedEntries : savedEntries
+        return entries.filter { !isSameRepositoryPath($0.path, repositoryID) }
+      }
+      let shownEntries = await shownEntries(update.entries)
+      let roots = shownEntries.map(\.location)
+      let (repositories, failures) = await loadRepositoriesData(
+        shownEntries, knownRemoteRepositories: knownRemoteRepositories)
+      await send(
+        .repositoriesLoaded(
+          repositories,
+          failures: failures,
+          roots: roots,
+          animated: true,
+          reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+        )
       )
-    )
+    }
+    .cancellable(id: CancelID.load, cancelInFlight: true)
+  }
+}
+
+/// One requested folder of an add, before the saved list changes.
+nonisolated struct RepositoryAddResolution: Equatable, Sendable {
+  let requestedPath: String
+  let entry: PersistedRepositoryEntry?
+  let failure: RepositoryAddOutcome.Status?
+
+  init(requestedPath: String, entry: PersistedRepositoryEntry) {
+    self.requestedPath = requestedPath
+    self.entry = entry
+    self.failure = nil
+  }
+
+  init(requestedPath: String, failure: RepositoryAddOutcome.Status) {
+    self.requestedPath = requestedPath
+    self.entry = nil
+    self.failure = failure
   }
 }
 

@@ -67,14 +67,15 @@ struct RepositoriesOpenReloadRaceTests {
     await store.receive(\.repositoriesLoaded)
     await store.finish()
 
-    // One load for the add, one for the deferred reload.
-    #expect(fixture.entryLoadCount == 2)
+    // The add reads the saved list to change it and again to load it; the deferred reload
+    // reads it once.
+    #expect(fixture.entryLoadCount == 3)
     #expect(fixture.savedPaths == [existingFolder, newFolder].map(Self.path))
   }
 
-  /// A removal replaces the add with its own load. That load settles the add, so a later
-  /// refresh is not swallowed by a stale in-flight flag.
-  @Test func removalThatReplacesAnAddLetsLaterReloadsRun() async {
+  /// A removal during an add replaces the add's load, but not the add: the add saves its
+  /// folder after the removal and loads again, so both changes stay (docs-ai 099 A2).
+  @Test func removalDuringAnAddKeepsBothChanges() async {
     let fixture = OpenRaceFixture(savedFolders: [existingFolder, otherFolder], heldFolder: newFolder)
     let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder, otherFolder]))
 
@@ -99,10 +100,16 @@ struct RepositoriesOpenReloadRaceTests {
     await store.receive(\.repositoriesLoaded)
     #expect(fixture.entryLoadCount == loadsBeforeReload + 1)
 
-    // The cancelled add resumes only now; its result must not reach the store.
     fixture.heldLookup.release()
+    await store.receive(\.repositoryManagement.repositoriesAdded) {
+      $0.isOpeningRepositories = true
+    }
+    await store.receive(\.repositoryManagement.openRepositoriesFinished) {
+      $0.isOpeningRepositories = false
+      $0.repositoryRoots = [.local(otherFolder), .local(newFolder)]
+    }
     await store.finish()
-    #expect(store.state.repositoryRoots == [.local(otherFolder)])
+    #expect(fixture.savedPaths == [otherFolder, newFolder].map(Self.path))
   }
 
   private func loadedState(folders: [URL]) -> RepositoriesFeature.State {

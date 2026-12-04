@@ -227,6 +227,7 @@ extension RepositoriesFeature {
       // covers a reload that the open deferred.
       state.isOpeningRepositories = false
       state.needsReloadAfterOpen = false
+      state.repositoryIDsToSelectAfterAdd = []
       let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
