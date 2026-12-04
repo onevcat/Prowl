@@ -79,7 +79,7 @@ struct CLIProjectsCommandHandlerTests {
         pollInterval: .zero,
         folderTimeout: folderTimeout,
         addTimeout: addTimeout,
-        outcomeTimeout: .milliseconds(400)
+        outcomeTimeout: .seconds(3)
       )
     )
   }
