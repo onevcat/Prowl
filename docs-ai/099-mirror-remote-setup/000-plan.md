@@ -116,23 +116,30 @@ Rules:
   Arguments). The phone asks the person and repeats the request with the flag and the same
   revisions, so the confirmation is for the version the person saw. The Mac notification
   names the mode. D1 decides if the Host accepts the flag at all.
-- **Idempotency.** A repeated `profiles add` with the same UUID and the same fields returns
-  the stored Profile. `projects add` is idempotent by resolved path. A client repeats an
-  uncertain request with the same request ID; `MirrorCommandService` already returns the
-  first result for it, during one run of the Host. Today the iOS client makes a new ID for
-  each call and `commandReceipt` needs a pane subscription, so D1 and D2 keep the request
-  and its ID until a result arrives, and C1 binds a retained setup receipt to the device
-  that sent it. After a restart of the Host the receipt is gone: a repeated `profiles add`
-  still returns the stored Profile, a repeated `update` gets `PROFILE_CONFLICT`, and a
-  repeated `projects add` reports "already there". The client then reads the item again and
-  shows its state; it never writes again without the person. A reload of the list is not
-  proof that an add succeeded.
+- **Idempotency and repeats.** A repeated `profiles add` with the same UUID returns the
+  stored Profile. `projects add` is idempotent by resolved path. `MirrorCommandService`
+  returns the first result for a repeated request ID, during one run of the app. Today the
+  iOS client makes a new ID for each call and `commandReceipt` needs a pane subscription,
+  so D1 and D2 keep a write request and its ID until a result arrives, and C1 binds a
+  retained setup receipt to the device that sent it.
+  - The client repeats a write by itself only when the `hostRunID` of the new connection is
+    the one it had when it sent the request. Then the same request ID gives the first
+    result and no second write.
+  - When `hostRunID` differs, the client sends no write. It reads (`profiles`, `list` or
+    `projects resolve`) to find the item. If the item is there, the save is done. If it is
+    not there, or the read cannot tell, the draft stays on screen and the person decides to
+    submit again.
+  - A request ID belongs to one request body. The submit after an Unrestricted confirmation
+    has a different body, so it gets a new request ID and keeps the revisions.
+  - A reload of the list alone is not proof that an add succeeded.
 - **Background.** No command changes the selection, the focus or the front window.
 - **One command at a time (F12).** The Host rule does not change, so every Host version
-  behaves the same. The client sends setup commands on the roster connection through a
-  queue with one command in flight. A read that the person no longer needs (they left the
-  screen) leaves the queue; a read in flight finishes or times out before the next command
-  goes out.
+  behaves the same. One queue serves every `command` on the roster connection, with one in
+  flight: the present `list`, `profiles` and `create` of New Session and the new commands.
+  A read that the person no longer needs (they left the screen) leaves the queue. A client
+  timeout ends only the wait on the phone; the Host can still be at work on that command.
+  So after a timeout the client closes the roster connection and opens a new one before it
+  sends the next command, and a write that timed out follows the repeat rules above.
 - **Duplicate and Dedicated Home.** A duplicate does not copy Dedicated Home: the new UUID
   would get an empty home without a login. The result has Dedicated Home off, and the phone
   says before the save that the copy uses the default account.
@@ -205,13 +212,14 @@ One PR for each slice. `main` stays releasable after each.
 | B1 | CLI `profiles runtimes / add / update`, `revision` on `profiles`; contracts, `docs/components/cli.md`, prowl-cli skill | A1 | new CLI commands |
 | B2 | CLI `projects suggest / resolve / add`, `folders list`; the path policy; same four layers | A2 | new CLI commands |
 | C1 | Mirror Host: allow-list, validation, capabilities, device-bound setup receipts, the Unrestricted rule for remote requests, Mac notification and device record; wire and security docs | A3, B1, B2 | Host accepts remote setup |
-| D1 | iOS: Profile editor, New Session entries, selection priority, three load states, kept request IDs; demo and fixture | C1 | iOS UI |
-| D2 | iOS: Add Project (suggested, browse, paste, confirm), kept request IDs; demo and fixture | C1 | iOS UI |
+| D1 | iOS: the command queue of the roster connection and the repeat rules; Profile editor, New Session entries, selection priority, three load states; demo and fixture | C1 | iOS UI |
+| D2 | iOS: Add Project (suggested, browse, paste, confirm) on the queue and repeat rules; demo and fixture | C1 | iOS UI |
 | D3 | iOS: management page and the after-pairing steps | D1, D2 | iOS UI |
 | E1 | Clone: Mac clone client (no prompt, timeout, stages), `projects clone`, pending state in `list`, iOS screen | A2, C1 | clone from the phone |
 | F1 | Android: the same contract in `LaunchDialog.kt` and Settings | D1, D2 | Android UI |
 
-A1, A2 and A3 can run in parallel; so can B1 and B2, and D1 and D2. iOS is the first
+A1, A2 and A3 can run in parallel; so can B1 and B2. D1 and D2 can run in parallel after
+the queue of D1 is agreed; the first of them to merge carries it. iOS is the first
 client: the first release is complete at D2 (D3 follows). E1 and F1 do not depend on each
 other.
 
@@ -230,6 +238,8 @@ other.
   change, and no field of either side is lost without a visible conflict.
 - Fast taps (Suggested, then Browse, then a save while `profiles runtimes` runs): the
   connection stays open and each command gets its result.
+- A slow command reaches the client timeout and the person sends the next command at once:
+  the next command gets its result, and a write that timed out is not stored twice.
 - A protected folder, a lost response during a save, a Host restart before the retry, and
   an old Host with a new client: no silent overwrite, no duplicate, and existing sessions
   keep working.
