@@ -194,7 +194,7 @@ All four commands use the common error envelope in
 
 | Code | Commands | Meaning |
 | --- | --- | --- |
-| `PROFILES_FAILED` | all | The Profiles or runtimes could not be read or stored |
+| `PROFILES_FAILED` | all | The Profiles or runtimes could not be read, or the settings file could not be written. A failed write stores nothing, so the same request can be repeated |
 | `INVALID_ARGUMENT` | `add`, `update` | A missing, malformed or unsupported field |
 | `PROFILE_NOT_FOUND` | `add`, `update` | No Profile has the ID of `duplicate_of` or of the update |
 | `PROFILE_CONFLICT` | `add`, `update` | The Profile changed after the caller read it, or Prowl restarted |

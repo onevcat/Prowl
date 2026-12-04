@@ -1,3 +1,4 @@
+import Dependencies
 import DependenciesTestSupport
 import Foundation
 import ProwlCLIShared
@@ -400,6 +401,61 @@ struct CLIProfilesWriteCommandHandlerTests {
       to: handler)
     #expect(missing.error?.code == "PROFILE_NOT_FOUND")
     #expect(settings.agentProfiles == [stored])
+  }
+
+  @Test func aWriteThatCannotBeSavedFailsAndLeavesNothingBehind() async throws {
+    let disk = SettingsTestStorage()
+    let diskFails = LockIsolated(false)
+    struct DiskFull: Error {}
+    let storage = SettingsFileStorage(
+      load: disk.storage.load,
+      save: { data, url in
+        if diskFails.value { throw DiskFull() }
+        try disk.storage.save(data, url)
+      }
+    )
+    try await withDependencies {
+      $0.settingsFileStorage = storage
+    } operation: {
+      let stored = AgentProfile(name: "Reviewer", runtime: .claude)
+      @Shared(.userGlobalSettings) var settings
+      $settings.withLock {
+        $0.agentProfiles = [stored]
+        $0.disabledWorkflowIDs = ["user/review"]
+      }
+      let handler = makeHandler()
+      let id = UUID()
+      let add = ProfilesAddInput(id: id.uuidString, name: "Deep", runtime: "claude", model: "opus")
+      let update = ProfilesUpdateInput(
+        id: stored.id.uuidString, baseRevision: try signer.revision(of: stored), model: "opus")
+
+      diskFails.setValue(true)
+      let failedAdd = await send(.profilesAdd(add), to: handler)
+      let failedUpdate = await send(.profilesUpdate(update), to: handler)
+
+      #expect(failedAdd.error?.code == "PROFILES_FAILED")
+      #expect(failedUpdate.error?.code == "PROFILES_FAILED")
+      // Nothing stays in memory that a later read or a repeat would take as stored.
+      #expect(settings.agentProfiles == [stored])
+      #expect(settings.disabledWorkflowIDs == ["user/review"])
+
+      // The disk works again: the same requests are stored, and the add is a real add.
+      diskFails.setValue(false)
+      let retriedAdd = try written(await send(.profilesAdd(add), to: handler))
+      let retriedUpdate = try written(await send(.profilesUpdate(update), to: handler))
+
+      #expect(retriedAdd.created == true)
+      #expect(retriedUpdate.profile.model == "opus")
+      var expected = stored
+      expected.model = "opus"
+      #expect(
+        settings.agentProfiles
+          == [expected, AgentProfile(id: id, name: "Deep", runtime: .claude, model: "opus")])
+      #expect(settings.disabledWorkflowIDs == ["user/review"])
+      let saved = try JSONDecoder().decode(
+        UserGlobalSettings.self, from: disk.storage.load(ProwlPaths.userGlobalSettingsURL))
+      #expect(saved == settings)
+    }
   }
 
   @Test(.dependencies) func aWriteShowsInAnOpenEditorAndKeepsItsLaterEdit() async throws {

@@ -36,6 +36,8 @@ final class ProfilesCommandHandler: CommandHandler {
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     switch envelope.command {
+    case .profiles:
+      return list()
     case .profilesRuntimes:
       return await runtimes()
     case .profilesAdd(let input):
@@ -43,7 +45,7 @@ final class ProfilesCommandHandler: CommandHandler {
     case .profilesUpdate(let input):
       return write(command: envelope.command.name) { try update(input) }
     default:
-      return list()
+      return failure(command: envelope.command.name, .failed("This is not a profiles command."))
     }
   }
 
@@ -128,6 +130,9 @@ final class ProfilesCommandHandler: CommandHandler {
       }
       return (stored, true)
     }
+    if created {
+      try requireSaved($settings) { $0.removeAgentProfile(id) }
+    }
     return ProfilesWriteCommandPayload(profile: try item(for: profile), created: created)
   }
 
@@ -180,7 +185,7 @@ final class ProfilesCommandHandler: CommandHandler {
       throw Failure.invalidArgument("Give at least one field to change.")
     }
     @Shared(.userGlobalSettings) var settings
-    let profile = try $settings.withLock { settings -> AgentProfile in
+    let (previous, profile) = try $settings.withLock { settings -> (AgentProfile, AgentProfile) in
       guard let stored = settings.agentProfiles.first(where: { $0.id == id }) else {
         throw Failure.notFound("No Agent Profile has this ID.")
       }
@@ -193,9 +198,26 @@ final class ProfilesCommandHandler: CommandHandler {
       guard let updated = settings.updateAgentProfile(id, { $0 = candidate }) else {
         throw Failure.failed("Failed to update the Agent Profile.")
       }
-      return updated
+      return (stored, updated)
+    }
+    try requireSaved($settings) { settings in
+      _ = settings.updateAgentProfile(id) { $0 = previous }
     }
     return ProfilesWriteCommandPayload(profile: try item(for: profile))
+  }
+
+  /// A write changes the shared value first and the settings file next. When the file cannot
+  /// be written, the change would be gone after a restart, and a repeat of an `add` would find
+  /// its ID and report the Profile as stored. So `undo` takes the change out of the shared
+  /// value again, and the command fails. Every step runs on the main actor with no suspension,
+  /// so no other writer sees the change in between.
+  private func requireSaved(
+    _ settings: Shared<UserGlobalSettings>,
+    undo: (inout UserGlobalSettings) -> Void
+  ) throws {
+    guard settings.saveError != nil else { return }
+    settings.withLock(undo)
+    throw Failure.failed("Prowl could not write its settings file. The Agent Profile was not stored.")
   }
 
   /// The fields that a caller can set. Nil means "not given".

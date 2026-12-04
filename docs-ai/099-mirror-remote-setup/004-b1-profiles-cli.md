@@ -51,12 +51,17 @@ write layer of A1 ([003](003-a1-profile-write-layer.md)) stores the result.
   newer client need no change.
 - **`profiles runtimes` returns every runtime in a fixed order.** "Installed first" is a
   display rule of the client.
+- **A write that cannot be saved fails** (from review). A write changes the shared value
+  first and the settings file next. When the file cannot be written, the handler takes the
+  change out of the shared value again and answers `PROFILES_FAILED`. Without this the caller
+  would get a success that is gone after a restart, and a repeat of an `add` would find its
+  ID in memory and report the Profile as stored.
 
 ## Verification
 
 - App: `CLIProfilesWriteCommandHandlerTests` (list fields, revision, runtimes, add, repeat,
-  duplicate, conflict, Unrestricted for both causes, refused input, update, and a write that
-  shows in an open editor), `CLICommandRouterTests`.
+  duplicate, conflict, Unrestricted for both causes, refused input, update, a write that
+  shows in an open editor, and a settings file that cannot be written), `CLICommandRouterTests`.
 - CLI: `ProfilesCommandParsingTests` (leaves, inputs, wire form), `ProfilesSchemaTests`,
   three socket round trips in `ProwlCLIIntegrationTests`.
 
