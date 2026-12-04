@@ -279,15 +279,16 @@ Decisions by onevcat (2026-12-05):
   listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
   the protected list.
 - The owner accepts the prompt risk: the worst case equals the present state, where the
-  folder is added on the Mac once. B2 also measures whether the policy can be narrower than
-  the rule above, in this order:
-  - whether macOS grants per folder class (all of `~/Documents` after one consent) and to
-    Prowl as the responsible process, so that a `cd` in a Prowl terminal or one project
-    already in that class opens the whole class without a prompt;
-  - whether a read that has no consent yet blocks or fails, and whether a probe in a child
-    process with a timeout turns it into `FOLDER_NEEDS_MAC` while the prompt stays on the
-    Mac for later.
-  Until B2 has the measurements, the rule above stays.
+  folder is added on the Mac once. A remote request must still never cause the first prompt
+  for a folder class: a person who returns to an unexplained prompt can deny it, macOS
+  remembers the denial, and Prowl on the Mac then loses that class until System Settings
+  is changed. So there is no probe of a class without consent.
+- B2 measures whether macOS grants per folder class (all of `~/Documents` after one
+  consent) and to Prowl as the responsible process. If it does, B2 narrows the policy: a
+  class is open when a project the Mac already has is in it, or when Prowl has read it in
+  this run; only a class never used in Prowl answers `FOLDER_NEEDS_MAC`, and that message
+  can name Full Disk Access as the permanent option. Until the measurement, the rule above
+  stays.
 - The names of the commands and capabilities.
 
 ## Amendments
