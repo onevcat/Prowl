@@ -288,7 +288,13 @@ Decisions by onevcat (2026-12-05):
   class is open when a project the Mac already has is in it, or when Prowl has read it in
   this run; only a class never used in Prowl answers `FOLDER_NEEDS_MAC`, and that message
   can name Full Disk Access as the permanent option. Until the measurement, the rule above
-  stays.
+  stays. B2 also measures two cases in which a registered project may not prove access:
+  - the project was added with the open panel or by a drag, and macOS recorded consent for
+    that folder only;
+  - the app was signed again after the project was added (an ad-hoc Debug build asks for
+    Desktop, Documents and Downloads again; see `AGENTS.md`).
+  If either holds, a registered project is only a start point for browsing, and a class is
+  open only on evidence from the present run: Prowl has read it successfully.
 - The names of the commands and capabilities.
 
 ## Amendments
