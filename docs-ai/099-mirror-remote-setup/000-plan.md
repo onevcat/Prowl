@@ -27,8 +27,9 @@ Facts from `main` (`6a63d800`) that shape the design:
 | # | Fact | Effect |
 | --- | --- | --- |
 | F1 | Remote commands go through `MirrorCommandService` to `CLICommandRouter`. The allow-list has `list`, `profiles`, `create` and pane input | A new remote ability is a CLI command plus an allow-list entry |
-| F2 | `AgentProfilesFeature` loads the whole `UserGlobalSettings` once and writes the whole value back on each edit. `UserGlobalSettingsKey.subscribe` does nothing | A Profile written from the phone is lost when the Settings pane saves next |
-| F3 | `openRepositories` reports failures only in an alert on the Mac, and runs with `cancelInFlight: true` | A remote add gets no result, and a second add cancels the first |
+| F2 | `AgentProfilesFeature` and `AgentProfileEditorFeature` keep a copy of the whole `UserGlobalSettings` and write the whole value back on each edit | A Profile written from the phone is lost when the Settings pane saves next. The same write also replaces other settings changed elsewhere in that time (custom commands, workflow settings), which is a defect today |
+| F3 | `openRepositories` reports failures only in an alert on the Mac. It shares `CancelID.load` with every repository reload, with `cancelInFlight: true` | A remote add gets no result. Any reload cancels it, and it cancels a reload in progress |
+| F12 | `MirrorHost` allows one command in progress per connection: a second, different command closes the connection. On a connection with a pane subscription, the only command without a pane that it accepts is `list` | Setup commands go on the roster connection, one at a time |
 | F4 | `prowl open <path>` adds a new root, but it also brings the window to the front, changes the selection and opens a tab | It cannot serve a background add |
 | F5 | The first launch seeds one Profile for each installed runtime | An empty Profile list is rare; the frequent need is a variant of a Profile |
 | F6 | The Agents screen shows only projects that have a pane | A new project shows only in the New Session project menu |
@@ -124,9 +125,18 @@ Rules:
   shows its state; it never writes again without the person. A reload of the list is not
   proof that an add succeeded.
 - **Background.** No command changes the selection, the focus or the front window.
+- **One command at a time (F12).** The Host rule does not change, so every Host version
+  behaves the same. The client sends setup commands on the roster connection through a
+  queue with one command in flight. A read that the person no longer needs (they left the
+  screen) leaves the queue; a read in flight finishes or times out before the next command
+  goes out.
+- **Duplicate and Dedicated Home.** A duplicate does not copy Dedicated Home: the new UUID
+  would get an empty home without a login. The result has Dedicated Home off, and the phone
+  says before the save that the copy uses the default account.
 - **Folders that can prompt.** One path policy on the Mac serves `folders list`,
   `projects suggest`, `projects resolve` and `projects add`. A protected location is
-  `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*`, unless the path is
+  `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` (which holds iCloud Drive in
+  `~/Library/Mobile Documents`) or `/Volumes/*`, unless the path is
   inside a project the Mac already has. The list is provisional (see Open questions). The
   policy is applied before any read, and to every path a command would read:
   - the requested path, after symbolic links are resolved;
@@ -186,8 +196,8 @@ One PR for each slice. `main` stays releasable after each.
 | Slice | Content | Needs | Behaviour change |
 | --- | --- | --- | --- |
 | P0 | This plan | — | none |
-| A1 | Mac: one Profile write layer (normalize, sanitize, runtime reset, environment policy) used by the Settings reducers; the Settings pane follows the shared settings (F2) | — | none |
-| A2 | Mac: a repository-add function with a result per path, no alert, no selection change, serialized (F3). The present UI calls it | — | none |
+| A1 | Mac: one Profile write layer (normalize, sanitize, runtime reset, environment policy). The Settings reducers hold `@Shared(.userGlobalSettings)` with no copy, and each write changes only the one Profile by ID (F2). An open editor follows the shared value: a change from another writer shows in it, and the next edit on the Mac applies to the new value | — | fixes the lost-write defect of F2 |
+| A2 | Mac: a repository-add function with a result per path, no alert and no selection change. Adds, reloads and the read-change-write of `repository-entries.json` run in one serial lane, so none cancels another (F3). The present UI calls it | — | none intended |
 | A3 | Move `MirrorCommand.swift` to `Mirror/Shared` (F10) | — | none |
 | B1 | CLI `profiles runtimes / add / update`, `revision` on `profiles`; contracts, `docs/components/cli.md`, prowl-cli skill | A1 | new CLI commands |
 | B2 | CLI `projects suggest / resolve / add`, `folders list`; the path policy; same four layers | A2 | new CLI commands |
@@ -213,6 +223,10 @@ other.
 - With a typed message, add a project that has no pane and a new Profile. The session
   starts in that folder with that Profile; the message and the Mac's selection are kept.
 - The Settings pane is open on the Mac during a remote Profile add: both edits survive.
+  The Mac editor is open on the Profile that the phone edits: the editor shows the phone's
+  change, and no field of either side is lost without a visible conflict.
+- Fast taps (Suggested, then Browse, then a save while `profiles runtimes` runs): the
+  connection stays open and each command gets its result.
 - A protected folder, a lost response during a save, a Host restart before the retry, and
   an old Host with a new client: no silent overwrite, no duplicate, and existing sessions
   keep working.
@@ -246,6 +260,8 @@ Decisions for onevcat, with the default this plan uses:
 - F11 is read from code and documents. Which folders prompt, and which reads prompt (a
   listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
   the protected list.
+- A1 must check whether the Mac editor can hold an edit that is not yet saved. If it can,
+  the editor needs a rule for a remote change that arrives in that time.
 - The names of the commands and capabilities.
 - Where the device record of remote changes is stored, and how long it is kept.
 
