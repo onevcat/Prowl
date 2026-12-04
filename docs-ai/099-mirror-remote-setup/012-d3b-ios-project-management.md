@@ -59,4 +59,4 @@ plan's rules do not change.
 
 ## Refs
 
-PR: (pending). Base: D2 (#1205), with D3a (#1203) merged in.
+PR: #1206 (stacked on #1205, with #1203 merged in).
