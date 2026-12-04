@@ -25,6 +25,12 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
     /// Presses keys in an agent pane: the Terminal key bar and Stop (docs-ai 089 S5,
     /// capability `agent-keys`). Only `AgentKeys.allowed` keys pass.
     case agentKeys(AgentKeys)
+    /// What a Profile of each runtime can set (docs-ai 099, capability `profile-edit-v1`).
+    case profilesRuntimes(Empty)
+    /// Creates an Agent Profile on the Mac, from fields or as a duplicate (`profile-edit-v1`).
+    case profilesAdd(ProfileAdd)
+    /// Changes the given fields of one Agent Profile on the Mac (`profile-edit-v1`).
+    case profilesUpdate(ProfileUpdate)
 
     var targetPaneID: UUID? {
       switch self {
@@ -92,6 +98,109 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
     }
   }
 
+  /// The body of `profiles add`. The keys are the ones of the Mac's `ProfilesAddInput`; a body
+  /// with any other key does not decode, so a client cannot believe that it set a field that
+  /// stays on the Mac (Extra Arguments, environment values, Dedicated Home, icon, placement).
+  struct ProfileAdd: Codable, Equatable, Sendable {
+    /// A UUID the client makes. A repeat with the same ID returns the stored Profile.
+    let id: String
+    var name: String?
+    var runtime: String?
+    var model: String?
+    var reasoningEffort: String?
+    var executionMode: String?
+    /// The UUID of the Profile to copy, with the `revision` the person saw.
+    var duplicateOf: String?
+    var sourceRevision: String?
+    /// True after the person confirmed that the Profile runs unrestricted.
+    var confirmUnrestricted: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case id, name, runtime, model
+      case reasoningEffort = "reasoning_effort"
+      case executionMode = "execution_mode"
+      case duplicateOf = "duplicate_of"
+      case sourceRevision = "source_revision"
+      case confirmUnrestricted = "confirm_unrestricted"
+    }
+
+    init(
+      id: String, name: String? = nil, runtime: String? = nil, model: String? = nil,
+      reasoningEffort: String? = nil, executionMode: String? = nil, duplicateOf: String? = nil,
+      sourceRevision: String? = nil, confirmUnrestricted: Bool? = nil
+    ) {
+      self.id = id
+      self.name = name
+      self.runtime = runtime
+      self.model = model
+      self.reasoningEffort = reasoningEffort
+      self.executionMode = executionMode
+      self.duplicateOf = duplicateOf
+      self.sourceRevision = sourceRevision
+      self.confirmUnrestricted = confirmUnrestricted
+    }
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly(CodingKeys.allCases.map(\.rawValue), in: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      id = try container.decode(String.self, forKey: .id)
+      name = try container.decodeIfPresent(String.self, forKey: .name)
+      runtime = try container.decodeIfPresent(String.self, forKey: .runtime)
+      model = try container.decodeIfPresent(String.self, forKey: .model)
+      reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
+      executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+      duplicateOf = try container.decodeIfPresent(String.self, forKey: .duplicateOf)
+      sourceRevision = try container.decodeIfPresent(String.self, forKey: .sourceRevision)
+      confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted)
+    }
+  }
+
+  /// The body of `profiles update`: only the fields that are present change. An empty `model`
+  /// or `reasoningEffort` clears the field. A body with any other key does not decode.
+  struct ProfileUpdate: Codable, Equatable, Sendable {
+    let id: String
+    /// The `revision` of the Profile the person saw.
+    let baseRevision: String
+    var name: String?
+    var model: String?
+    var reasoningEffort: String?
+    var executionMode: String?
+    var confirmUnrestricted: Bool?
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+      case id, name, model
+      case baseRevision = "base_revision"
+      case reasoningEffort = "reasoning_effort"
+      case executionMode = "execution_mode"
+      case confirmUnrestricted = "confirm_unrestricted"
+    }
+
+    init(
+      id: String, baseRevision: String, name: String? = nil, model: String? = nil,
+      reasoningEffort: String? = nil, executionMode: String? = nil, confirmUnrestricted: Bool? = nil
+    ) {
+      self.id = id
+      self.baseRevision = baseRevision
+      self.name = name
+      self.model = model
+      self.reasoningEffort = reasoningEffort
+      self.executionMode = executionMode
+      self.confirmUnrestricted = confirmUnrestricted
+    }
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly(CodingKeys.allCases.map(\.rawValue), in: decoder)
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      id = try container.decode(String.self, forKey: .id)
+      baseRevision = try container.decode(String.self, forKey: .baseRevision)
+      name = try container.decodeIfPresent(String.self, forKey: .name)
+      model = try container.decodeIfPresent(String.self, forKey: .model)
+      reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
+      executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+      confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted)
+    }
+  }
+
   struct Empty: Codable, Equatable, Sendable {}
   struct Create: Codable, Equatable, Sendable {
     let resource: String
@@ -121,6 +230,25 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
 private enum MirrorDispatchCodingKeys: String, CodingKey {
   case pane, prompt
   case onDraft = "on_draft"
+}
+
+/// A setup body (docs-ai 099) names every key it accepts. A key outside that list is an
+/// invalid payload, as the wire contract says for a missing required field.
+nonisolated enum MirrorSetupKeys {
+  private struct AnyKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+  }
+
+  static func requireOnly(_ allowed: [String], in decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: AnyKey.self)
+    if let unknown = container.allKeys.first(where: { !allowed.contains($0.stringValue) }) {
+      throw DecodingError.dataCorruptedError(
+        forKey: unknown, in: container, debugDescription: "Key is not part of this setup command.")
+    }
+  }
 }
 
 nonisolated struct MirrorCommandResponse: Codable, Sendable {

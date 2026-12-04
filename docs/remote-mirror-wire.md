@@ -41,6 +41,32 @@ The remote `list` command result adds optional `data.worktrees`, using the same
 worktree fields as `data.items[].worktree`, to include known worktrees without
 terminal panes. Clients without that field can still use worktrees from `items`.
 
+The `profile-edit-v1` capability (docs-ai 099) permits three more commands, with the JSON of
+the public CLI inputs: `{"profilesRuntimes":{"_0":{}}}`, `{"profilesAdd":{"_0":{…}}}` and
+`{"profilesUpdate":{"_0":{…}}}`.
+
+- `profilesAdd` keys: `id` (required, a UUID that the client makes), `name`, `runtime`,
+  `model`, `reasoning_effort`, `execution_mode`, `duplicate_of`, `source_revision`,
+  `confirm_unrestricted`.
+- `profilesUpdate` keys: `id`, `base_revision` (both required), `name`, `model`,
+  `reasoning_effort`, `execution_mode`, `confirm_unrestricted`.
+- Absent keys are omitted, not `null`. Any other key is an invalid payload and closes the
+  connection, as a missing required field does.
+- A client sends these on a connection without a subscription (the roster connection), one
+  command at a time: a Host allows one command in progress for each connection, and on a
+  connection with a subscription the only command without a pane that it accepts is `list`.
+- `profilesRuntimes` keeps no receipt. `profilesAdd` and `profilesUpdate` keep one for the
+  App lifetime: the same request ID with the same body from the same device returns the first
+  result, also a failure. A changed body needs a new request ID; the submit after an
+  Unrestricted confirmation is such a body.
+- The `profiles` result items gain `revision`, `execution_mode`, `effective_execution_mode`
+  and `has_advanced`. Older clients ignore them. Results and errors are the ones of the CLI
+  contract (`PROFILE_CONFLICT`, `UNRESTRICTED_NEEDS_CONFIRMATION` with `error.details`).
+
+Fixed vector, sorted keys:
+`{"profilesUpdate":{"_0":{"base_revision":"rev","id":"03F5535A-D08C-498C-B70B-C665AC8D02CB","reasoning_effort":""}}}`
+is an update that clears the reasoning effort.
+
 ## Compression (`deflate-v1`)
 
 A Host that lists `deflate-v1` in `panes` compresses what it sends on a connection once the

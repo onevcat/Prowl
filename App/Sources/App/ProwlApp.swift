@@ -317,11 +317,7 @@ struct ProwlApp: App {
       workflowCoordinatorBox: workflowRuntime.coordinatorBox,
       workflowReservations: workflowRuntime.reservations
     )
-    mirrors.host.commandService = MirrorCommandService(router: cliRouter) {
-      // A remote folder cannot launch until C3 (docs-ai 084), so the picker lists none.
-      ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
-        .filter { $0.host == nil }.map(\.listWorktree)
-    }
+    mirrors.host.commandService = Self.makeMirrorCommandService(router: cliRouter, appStore: appStore)
     mirrors.openSettings = { appStore.send(.openRemoteMirrorSettings) }
     mirrors.showSelectedMirror = { _ = NSApplication.shared.surfaceMainWindow() }
     mirrors.startHostOnLaunchIfNeeded()
@@ -1326,6 +1322,25 @@ struct ProwlApp: App {
     manager: WorktreeTerminalManager, runtime: GhosttyRuntime
   ) -> RemoteMirrorStore {
     return RemoteMirrorStore(manager: manager, runtime: runtime)
+  }
+
+  private static func makeMirrorCommandService(
+    router: CLICommandRouter,
+    appStore: StoreOf<AppFeature>
+  ) -> MirrorCommandService {
+    let service = MirrorCommandService(router: router) {
+      // A remote folder cannot launch until C3 (docs-ai 084), so the picker lists none.
+      ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
+        .filter { $0.host == nil }.map(\.listWorktree)
+    }
+    // A change from a paired device is visible on the Mac (docs-ai 099): a toast, and one
+    // log line. The log line has no name in it, only the kind of change and the device ID.
+    service.onRemoteChange = { change, device in
+      ProwlLogger("RemoteMirror").info(
+        "Remote setup change: \(change.logLabel), device \(device?.id.uuidString ?? "unknown")")
+      appStore.send(.repositories(.showToast(.success(change.message(deviceName: device?.name)))))
+    }
+    return service
   }
 
   private static func makeCLISocketServer(

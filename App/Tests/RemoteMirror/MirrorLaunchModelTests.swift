@@ -8,10 +8,10 @@ struct MirrorLaunchModelTests {
   @Test func deduplicatesWorktreesAndUsesOnlyAvailableHostProfiles() async {
     let model = MirrorLaunchModel { command in
       switch command {
-      case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
       case .list: return try json(Self.listing)
       case .profiles: return try json(Self.profiles)
       case .create: throw CancellationError()
+      default: throw CancellationError()
       }
     }
     await model.load()
@@ -27,12 +27,12 @@ struct MirrorLaunchModelTests {
     var requests: [MirrorCommandRequest.Create] = []
     let model = MirrorLaunchModel { command in
       switch command {
-      case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
       case .list: return try json(Self.listing)
       case .profiles: return try json(Self.profiles)
       case .create(let create):
         requests.append(create)
         return try json(Self.created)
+      default: throw CancellationError()
       }
     }
     await model.load()
@@ -50,12 +50,12 @@ struct MirrorLaunchModelTests {
     var calls = 0
     let model = MirrorLaunchModel { command in
       switch command {
-      case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
       case .list: return try json(Self.listing)
       case .profiles: return try json(Self.profiles)
       case .create:
         calls += 1
         throw URLError(.networkConnectionLost)
+      default: throw CancellationError()
       }
     }
     await model.load()
@@ -72,7 +72,6 @@ struct MirrorLaunchModelTests {
   @Test func unconfirmedHostResultBlocksAnotherCreation() async {
     let model = MirrorLaunchModel { command in
       switch command {
-      case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
       case .list: return try json(Self.listing)
       case .profiles: return try json(Self.profiles)
       case .create:
@@ -87,6 +86,7 @@ struct MirrorLaunchModelTests {
           }
           """#
         )
+      default: throw CancellationError()
       }
     }
     await model.load()
@@ -98,10 +98,10 @@ struct MirrorLaunchModelTests {
   @Test func explicitRejectionKeepsTheFormEditable() async {
     let model = MirrorLaunchModel { command in
       switch command {
-      case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
       case .list: return try json(Self.listing)
       case .profiles: return try json(Self.profiles)
       case .create: return try json(#"{"ok":false,"error":{"message":"Profile removed"}}"#)
+      default: throw CancellationError()
       }
     }
     await model.load()

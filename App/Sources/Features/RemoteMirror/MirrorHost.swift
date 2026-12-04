@@ -715,7 +715,7 @@ final class MirrorHost {
                 + (commandService != nil
                   ? [
                     "launch-profile", "launch-shell", "agents-dispatch", "agent-input", "prompt-respond", "agent-keys",
-                    "shell-send", "shell-keys",
+                    "shell-send", "shell-keys", "profile-edit-v1",
                   ] : [])
                 + (source.supportsBoundedHistory ? ["history"] : [])
                 + (source.supportsRemoteScroll ? ["remote-scroll"] : [])
@@ -869,8 +869,11 @@ final class MirrorHost {
     commandPeers[peer.id] = request
     commandDevices[peer.id] = devicePeers[peer.id]
     let peerID = peer.id
+    let device = devicePeers[peer.id].flatMap { deviceID in
+      devices.first { $0.id == deviceID }.map { MirrorCommandDevice(id: deviceID, name: $0.name) }
+    }
     Task { @MainActor [weak self, weak peer] in
-      let response = await service.execute(request) { [weak self, weak peer] in
+      let response = await service.execute(request, device: device) { [weak self, weak peer] in
         guard let self, let peer, self.peers[peer.id] === peer else { return false }
         return lease == nil || self.subscriptions[peer.id]?.id == lease
       }

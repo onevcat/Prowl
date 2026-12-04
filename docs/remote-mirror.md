@@ -321,10 +321,41 @@ check it before retrying.
 
 Host retains up to 1024 mutation receipts per App lifetime, and rejects further mutations
 when full. Catalog reads do not consume this budget. A retained mutation ID reused with
-different parameters is rejected. Takeover/disconnect cancels input still waiting for readiness. Explicit device revocation or Host stop
+different parameters, or sent by another paired device, is rejected. Takeover/disconnect cancels input still waiting for readiness. Explicit device revocation or Host stop
 also cancels pending Profile preparation, including requests whose connection was
 already lost. A plain disconnect alone does not cancel accepted Profile creation;
 check Host before retrying an uncertain result. Existing terminal programs continue.
+
+## Set up Agent Profiles from a paired device
+
+A Host that advertises `profile-edit-v1` lets a paired device create an Agent Profile and
+change its basic fields, so a person who is away from the Mac can make the Profile that is
+missing. The Host runs the public `prowl profiles runtimes`, `prowl profiles add` and
+`prowl profiles update` commands (see `docs/components/cli.md`); there is no private setup
+command.
+
+- **What a device can set.** Name, agent (only at creation), model, reasoning effort and
+  execution mode. A device can also duplicate a Profile: the copy keeps the Extra Arguments,
+  environment variables, icon and placement of its source on the Mac, and drops the
+  Dedicated Home. Delete, reorder, enable and disable stay on the Mac.
+- **What stays on the Mac.** No command returns an environment value or the Extra Arguments,
+  and a request that tries to set one of them is an invalid message. A Profile that has such
+  settings is marked `has_advanced`.
+- **Unrestricted needs a confirmation.** The Host stores a Profile that runs unrestricted
+  only when the request says that the person confirmed it. This applies to the mode that
+  takes effect: a duplicate can show Standard and run unrestricted through the Extra
+  Arguments that it keeps.
+- **Two editors.** A change carries the `revision` of the Profile that the person saw. When
+  the Profile changed since, on the Mac or from another device, the Host stores nothing and
+  answers `PROFILE_CONFLICT`. Settings on the Mac shows a remote change at once, also in an
+  open Profile editor.
+- **Visible on the Mac.** Each stored change shows a toast in Prowl on the Mac, for example
+  "iPhone added the Agent Profile “Reviewer”", and writes one line to the unified log. The
+  toast names the Unrestricted mode. There is no stored history.
+- **Repeats.** A device that lost a response repeats the request with the same request ID
+  and gets the first result; `profiles add` is also safe to repeat by its Profile UUID.
+
+The setup commands change nothing on screen: no selection, focus or window change.
 
 ## Conversation view
 
