@@ -321,6 +321,10 @@ final class MirrorProfileEditorModel {
       if let stored = profiles.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) {
         return adopt(stored)
       }
+      // The read worked and the Mac has no Profile with this ID. This read follows a Host
+      // restart or a lost connection, so no add of this sheet is still on its way: the
+      // result is known now, and the next add is the first one that can store the ID.
+      unconfirmedAdd = nil
       error = unconfirmed
     case .updated(let id, let name, let model, let effort, let mode):
       guard let stored = profiles.first(where: { $0.id == id }) else {

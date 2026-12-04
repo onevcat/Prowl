@@ -392,6 +392,39 @@ struct MirrorProfileEditorTests {
     #expect(editor.notice == nil)
   }
 
+  /// A read that proves the Mac has no Profile under the ID ends the doubt about the add
+  /// that was lost. A later add from another source is then the first one for that ID.
+  @Test func aReadThatFindsNoProfileClearsTheOriginOfTheLostAdd() async throws {
+    let mac = FakeMac()
+    mac.store = MirrorDemoProfileStore(
+      profiles: [
+        .init(id: "a", name: "Alpha", runtime: "codex"),
+        .init(id: "b", name: "Beta", runtime: "codex"),
+      ])
+    let alpha = try mac.profile("a")
+    let beta = try mac.profile("b")
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: alpha), profiles: [alpha, beta], channel: mac.channel)
+    await editor.load()
+    // The copy of Alpha does not reach the Mac, which started again. The read works and
+    // shows no Profile with the new ID.
+    mac.dropRequests = 1
+    mac.restartsOnReconnect = true
+    #expect(await editor.save() == nil)
+    #expect(editor.error != nil)
+    #expect(mac.store.profiles.count == 2)
+
+    // The person copies Beta instead. The Mac stores it; the answer is lost and the Host
+    // started again, so the app reads and finds the Profile that this request stored.
+    editor.source = beta
+    mac.loseResponses = 1
+    mac.restartsOnReconnect = true
+    let saved = try #require(await editor.save())
+
+    #expect(saved.name == "Beta Copy")
+    #expect(editor.notice == nil)
+    #expect(mac.store.profiles.map(\.name) == ["Alpha", "Beta", "Beta Copy"])
+  }
+
   @Test func anAgentChangeOnTheMacShowsTheAgentAndItsValuesAndKeepsTheName() async throws {
     let mac = FakeMac()
     mac.store = MirrorDemoProfileStore(
