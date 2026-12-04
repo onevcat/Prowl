@@ -234,11 +234,18 @@ final class ProjectsCommandHandler: CommandHandler {
     case .invalid, .failed: throw Failure.failed(outcome.failureMessage ?? "The folder could not be added.")
     }
     let root = outcome.entry?.path ?? project.root
-    let worktreeID = try await poll(until: deadline, what: "the project to load") { () -> Result<String, Failure>? in
-      if let worktreeID = environment.worktreeID(root) { return .success(worktreeID) }
-      if let message = environment.loadFailure(root) { return .failure(.failed(message)) }
-      return nil
-    }.get()
+    let worktreeID: String
+    do {
+      worktreeID = try await poll(until: deadline, what: "the project to load") { () -> Result<String, Failure>? in
+        if let worktreeID = environment.worktreeID(root) { return .success(worktreeID) }
+        if let message = environment.loadFailure(root) { return .failure(.failed(message)) }
+        return nil
+      }.get()
+    } catch Failure.failed(let message) where !alreadyAdded {
+      // The Mac stored the project; only its load failed or is late. The error says that it
+      // was added, so the caller and the Mac know that the list changed.
+      throw Failure.addedButNotLoaded(ProjectsAddedDetails(root: root, name: project.name), message)
+    }
     return ProjectsCommandProject(
       requestedPath: input.path,
       root: root,
@@ -342,6 +349,7 @@ final class ProjectsCommandHandler: CommandHandler {
     case notDirectory(String)
     case needsMac(String)
     case targetChanged(ProjectsTargetChangedDetails)
+    case addedButNotLoaded(ProjectsAddedDetails, String)
     case failed(String)
 
     init(resolution: LocalFolderBrowser.Resolution, requestedPath: String) {
@@ -383,6 +391,12 @@ final class ProjectsCommandHandler: CommandHandler {
         CommandError(
           code: CLIErrorCode.projectTargetChanged,
           message: "The folder now makes the project \(details.root), not \(details.expectedRoot). Check it again.",
+          details: try? RawJSON(encoding: details)
+        )
+      case .addedButNotLoaded(let details, let message):
+        CommandError(
+          code: CLIErrorCode.projectsFailed,
+          message: "The project \(details.name) was added on the Mac, but it did not load: \(message)",
           details: try? RawJSON(encoding: details)
         )
       case .failed(let message):

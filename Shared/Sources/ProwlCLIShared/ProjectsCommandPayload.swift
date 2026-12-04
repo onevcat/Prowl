@@ -172,3 +172,18 @@ public struct ProjectsTargetChangedDetails: Codable, Sendable, Equatable {
     case expectedRoot = "expected_root"
   }
 }
+
+/// The `details` of a `PROJECTS_FAILED` error of `projects add` after the Mac stored the
+/// project: its load failed, or did not end in time. The project is in the list.
+public struct ProjectsAddedDetails: Codable, Sendable, Equatable {
+  public let root: String
+  public let name: String
+  /// Always true; it tells these details from other details.
+  public let added: Bool
+
+  public init(root: String, name: String) {
+    self.root = root
+    self.name = name
+    self.added = true
+  }
+}

@@ -12,7 +12,8 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
 - **Wire** (`Mirror/Shared/MirrorCommand.swift`): four `MirrorCommandRequest.Command` cases with
   the case names of the CLI: `projectsSuggest(Empty)`, `foldersList(FolderList)`,
   `projectsResolve(ProjectPath)` and `projectsAdd(ProjectAdd)`. Each body names every key it
-  accepts (`MirrorSetupKeys`); another key is an invalid payload. `ProjectAdd.expectedRoot` is
+  accepts (`MirrorSetupKeys`); another key is an invalid payload. `projectsSuggest` takes a
+  `SetupEmpty` body for that reason; the older commands keep `Empty`, which ignores keys. `ProjectAdd.expectedRoot` is
   required: a remote add always carries the root that the person confirmed, as the plan says
   (the CLI keeps it optional).
 - **Host** (`MirrorCommandService`):
@@ -20,7 +21,10 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
   - `validate` refuses a path that is not absolute, that holds a NUL, or that is longer than
     the input limit, for `path` and `expected_root`, before the command runs.
   - `remoteChange` makes `projectAdded(name:)` for an add that stored a project. An add of a
-    project that the Mac had (`already_added`) and a repeat show no toast.
+    project that the Mac had (`already_added`) and a repeat show no toast. An add that stored
+    the project but whose load failed or was late answers `PROJECTS_FAILED` with
+    `details.added` (a change to `projects add` of B2), and still shows the toast once: the
+    list of the Mac changed.
   - Capability `project-add-v1` (`MirrorHost`).
 - **iOS**: the demo Host answers the four commands `UNSUPPORTED`, and the UI fixture throws, as
   for the Profile commands, so the client compiles before D2.
@@ -37,7 +41,8 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
 
 ## Verification
 
-- `MirrorProjectSetupTests`: an add stores once, a repeat returns the retained result and
+- `MirrorProjectSetupTests`: an add that stored the project but did not load shows the toast
+  once, also for a repeat; an add that stored nothing shows none; an add stores once, a repeat returns the retained result and
   shows no second toast; a project that the Mac had shows no toast; a retained add answers
   only the device that sent it; the reads keep no receipt and a protected folder answers
   `FOLDER_NEEDS_MAC`; a path that is not absolute is refused; the wire form decodes as the CLI

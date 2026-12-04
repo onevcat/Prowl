@@ -204,4 +204,4 @@ All four commands use the common error envelope in
 | `PATH_NOT_DIRECTORY` | `resolve`, `add`, `folders list` | The path is not a folder |
 | `FOLDER_NEEDS_MAC` | `resolve`, `add`, `folders list` | The path or the repository root is in a protected location. `details.path` is the protected path |
 | `PROJECT_TARGET_CHANGED` | `add` | The folder makes another root than `expected_root`. `details` has `expected_root` and `root` |
-| `PROJECTS_FAILED` | all | The folder cannot be read or added, the project failed to load, or the command timed out |
+| `PROJECTS_FAILED` | all | The folder cannot be read or added, the project failed to load, or the command timed out. When `projects add` stored the project and only its load failed or was late, `error.details` is `{"root", "name", "added": true}`: the project is in the list |

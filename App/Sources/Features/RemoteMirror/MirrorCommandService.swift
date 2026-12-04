@@ -236,10 +236,14 @@ final class MirrorCommandService {
   ) -> MirrorRemoteChange? {
     // A project that this request added; a repeat or a folder the Mac had stored nothing.
     if case .projectsAdd = command {
-      guard response.ok, let project = try? response.data?.decode(as: ProjectsCommandProject.self),
-        !project.alreadyAdded
-      else { return nil }
-      return .projectAdded(name: project.name)
+      if response.ok, let project = try? response.data?.decode(as: ProjectsCommandProject.self) {
+        return project.alreadyAdded ? nil : .projectAdded(name: project.name)
+      }
+      // The project was stored, but did not load in time: the list of the Mac changed all the same.
+      if let added = try? response.error?.details?.decode(as: ProjectsAddedDetails.self), added.added {
+        return .projectAdded(name: added.name)
+      }
+      return nil
     }
     guard response.ok, let payload = try? response.data?.decode(as: ProfilesWriteCommandPayload.self) else {
       return nil

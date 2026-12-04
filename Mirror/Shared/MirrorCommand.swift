@@ -33,7 +33,7 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
     case profilesUpdate(ProfileUpdate)
     /// Git repositories next to the Mac's projects, not yet added (docs-ai 099, capability
     /// `project-add-v1`).
-    case projectsSuggest(Empty)
+    case projectsSuggest(SetupEmpty)
     /// The subfolders of one folder on the Mac (`project-add-v1`).
     case foldersList(FolderList)
     /// The project that a folder on the Mac would make; it changes nothing (`project-add-v1`).
@@ -278,6 +278,16 @@ nonisolated struct MirrorCommandRequest: Codable, Equatable, Sendable {
   }
 
   struct Empty: Codable, Equatable, Sendable {}
+  /// The empty body of a setup command (docs-ai 099): unlike `Empty`, which older commands
+  /// keep, a key in it does not decode.
+  struct SetupEmpty: Codable, Equatable, Sendable {
+    init() {}
+
+    init(from decoder: Decoder) throws {
+      try MirrorSetupKeys.requireOnly([], in: decoder)
+    }
+  }
+
   struct Create: Codable, Equatable, Sendable {
     let resource: String
     let selector: Selector

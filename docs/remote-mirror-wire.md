@@ -83,7 +83,8 @@ the public CLI inputs: `{"projectsSuggest":{"_0":{}}}`, `{"foldersList":{"_0":{â
 - Results and errors are the ones of the CLI contract (`docs-ai/013-prowl-cli/contracts/projects.md`):
   `FOLDER_NEEDS_MAC` (with `error.details.path`) for a folder in a location that macOS
   protects, `PROJECT_TARGET_CHANGED` (with `expected_root` and `root`), `PATH_NOT_FOUND`,
-  `PATH_NOT_DIRECTORY`, `PROJECTS_FAILED`. The `projectsAdd` result has `worktree_id` for
+  `PATH_NOT_DIRECTORY`, `PROJECTS_FAILED` (with `error.details.added` when the project was
+  stored but did not load). The `projectsAdd` result has `worktree_id` for
   `create`.
 
 Fixed vector, sorted keys: `{"projectsAdd":{"_0":{"expected_root":"\/a","path":"\/a\/b"}}}`.

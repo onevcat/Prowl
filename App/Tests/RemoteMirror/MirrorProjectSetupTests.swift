@@ -32,6 +32,10 @@ struct MirrorProjectSetupTests {
     var projectRoots: [String] = []
     var adds: [PersistedRepositoryEntry] = []
     var outcomes: [UUID: [RepositoryAddOutcome]] = [:]
+    /// The load of an added project fails with this message.
+    var loadFailure: String?
+    /// The add fails before it stores anything, with this message.
+    var addFailure: String?
   }
 
   /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
@@ -50,6 +54,10 @@ struct MirrorProjectSetupTests {
           return RepositoryAddResolution(requestedPath: path, entry: PersistedRepositoryEntry(path: path, kind: .git))
         },
         startBackgroundAdd: { id, entry in
+          if let failure = stub.addFailure {
+            stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .failed(failure))]
+            return
+          }
           stub.adds.append(entry)
           let wasThere = stub.projectRoots.contains(entry.path)
           stub.outcomes[id] = [
@@ -59,8 +67,8 @@ struct MirrorProjectSetupTests {
         },
         backgroundAddOutcomes: { stub.outcomes[$0] },
         consumeBackgroundAddOutcomes: { stub.outcomes[$0] = nil },
-        worktreeID: { stub.projectRoots.contains($0) ? $0 : nil },
-        loadFailure: { _ in nil },
+        worktreeID: { stub.loadFailure == nil && stub.projectRoots.contains($0) ? $0 : nil },
+        loadFailure: { stub.projectRoots.contains($0) ? stub.loadFailure : nil },
         sleep: { _ in await Task.yield() },
         pollInterval: .zero
       )
@@ -108,6 +116,42 @@ struct MirrorProjectSetupTests {
     #expect(changes.items.count == 1)
     #expect(changes.items.first?.0 == .projectAdded(name: "app"))
     #expect(changes.items.first?.1 == phone)
+  }
+
+  /// The Mac stored the project, but it did not load: the add fails for the device, and the
+  /// Mac still shows the change once.
+  @Test func aProjectThatWasStoredButDidNotLoadShowsTheToastOnce() async throws {
+    let stub = AppStub()
+    stub.loadFailure = "Git is unavailable."
+    let service = makeService(stub)
+    let changes = record(service)
+    let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
+
+    let first = try await send(service, add)
+    let repeated = try await send(service, add)
+
+    #expect(first.ok == false)
+    #expect(first.error?.code == CLIErrorCode.projectsFailed)
+    let details = try #require(first.error?.details).decode(as: ProjectsAddedDetails.self)
+    #expect(details.root == stored(project))
+    #expect(details.added)
+    #expect(repeated.error?.message == first.error?.message)
+    #expect(stub.adds.count == 1)
+    #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
+  }
+
+  @Test func anAddThatStoredNothingShowsNoToast() async throws {
+    let stub = AppStub()
+    stub.addFailure = "The disk is full."
+    let service = makeService(stub)
+    let changes = record(service)
+
+    let response = try await send(
+      service, request(.projectsAdd(.init(path: project, expectedRoot: stored(project)))))
+
+    #expect(response.ok == false)
+    #expect(response.error?.details == nil)
+    #expect(changes.items.isEmpty)
   }
 
   @Test func aProjectTheMacHadAddsNothingAndShowsNoToast() async throws {
@@ -195,6 +239,7 @@ struct MirrorProjectSetupTests {
       #"{"projectsAdd":{"_0":{"path":"/a/b","expected_root":"/a","clone":"https://x"}}}"#,
       #"{"foldersList":{"_0":{"path":"/a","show_files":true}}}"#,
       #"{"projectsResolve":{"_0":{"path":"/a","follow":false}}}"#,
+      #"{"projectsSuggest":{"_0":{"limit":10}}}"#,
     ] {
       #expect(throws: (any Error).self) {
         try JSONDecoder().decode(MirrorCommandRequest.Command.self, from: Data(body.utf8))
