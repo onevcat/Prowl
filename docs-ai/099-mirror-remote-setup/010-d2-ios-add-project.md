@@ -45,7 +45,10 @@ It uses the command queue and the repeat rules of D1 ([008](008-d1-ios-profile-e
   "To add one from this device, update Prowl on the Mac." After an add the model pins the
   worktree (`pinnedWorktreeID`), which has priority over the project the person started from
   and over the present choice, also after a reload (F7). The message stays because the model
-  stays. A choice in the menu ends the pin. The menu now groups projects by root, not by name,
+  stays. When the add has no worktree, the model pins the root (`pinnedProjectRoot`): a load
+  that lists the project on the Mac pins its worktree; a load that does not selects nothing,
+  and the screen says that the project is not in the list yet. A choice in the menu ends both
+  pins. The menu now groups projects by root, not by name,
   because two projects can have the same name.
 - **Demo and fixture**: `MirrorDemoProjectStore` holds folders and project roots in memory and
   answers the four commands with the cases that a client must handle: a protected folder, a
@@ -61,8 +64,14 @@ It uses the command queue and the repeat rules of D1 ([008](008-d1-ios-profile-e
   otherwise come back for the same run.
 - **The read-back gets the worktree from `list`.** `projects resolve` has no worktree ID, and
   the plan allows only reads after a restart. The model selects the main worktree of the root
-  (the root and the path compared without a trailing slash). When none is listed, the sheet
-  still closes and nothing is pinned.
+  on the Mac (the root and the path compared without a trailing slash). A worktree with a
+  `host` (SSH) is another project, also at the same path. When none is listed, the sheet
+  still closes and New Session looks for the root on its next load.
+- **Only the newest Confirm writes.** The person can go back and pick another folder while
+  the Mac answers for the last one. Each `resolve` has a number; an older answer, or its
+  cancellation, changes nothing.
+- **Quick links come from the projects on the Mac only.** The browser lists folders of the
+  Mac, so the parent of an SSH project is not a start point.
 - **A repository row opens Confirm, not its subfolders.** A subfolder of a repository makes the
   same project. A plain folder can still be added with **Use Folder**.
 - **Hidden folders are not listed.** They are rarely projects, and the home folder has many. A
