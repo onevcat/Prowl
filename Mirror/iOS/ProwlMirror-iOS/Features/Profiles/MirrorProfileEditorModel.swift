@@ -73,9 +73,12 @@ final class MirrorProfileEditorModel {
   private(set) var base: MirrorLaunchProfile?
   /// The name follows the agent and the model until the person types one.
   private var nameIsAutomatic: Bool
-  /// The ID of a new Profile. It stays the same for every send of this editor, so the Mac
-  /// stores one Profile however often the request is repeated.
-  private let newProfileID = UUID()
+  /// The ID of a new Profile. It stays the same for the sends of one draft origin (an agent
+  /// and a source), so the Mac stores one Profile however often the request is repeated.
+  private var newProfileID = UUID()
+  /// The agent and the source of the first add that went out with `newProfileID`. A Profile
+  /// that the Mac has under that ID came from this origin.
+  private var firstAdd: (runtime: String, sourceID: String?)?
   private let channel: MirrorSetupChannel
 
   init(start: Start, profiles: [MirrorLaunchProfile], channel: MirrorSetupChannel) {
@@ -255,6 +258,7 @@ final class MirrorProfileEditorModel {
         reasoningEffort: effort.isEmpty ? nil : effort,
         executionMode: mode)
     }
+    if firstAdd == nil { firstAdd = (runtime.runtime, source?.id) }
     return Write(command: .profilesAdd(add), expected: .added(id: id))
   }
 
@@ -268,12 +272,8 @@ final class MirrorProfileEditorModel {
       switch try MirrorSetupAnswer<Stored>(json) {
       case .success(let stored):
         // `created` false: the Mac had this Profile from an earlier save of this sheet
-        // whose answer never arrived, and it stored nothing now. The save is done only when
-        // that Profile is what the draft says.
-        if stored.created == false, !draftMatches(stored.profile) {
-          continueAsEdit(of: stored.profile)
-          return nil
-        }
+        // whose answer never arrived, and it stored nothing now.
+        if stored.created == false { return adopt(stored.profile) }
         return stored.profile
       case .rejected(let rejection):
         switch rejection.code {
@@ -303,7 +303,11 @@ final class MirrorProfileEditorModel {
     }
     switch expected {
     case .added(let id):
-      if let stored = profiles.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) { return stored }
+      // The ID proves that an add of this sheet arrived. It can be an earlier one, sent
+      // before the person changed the draft, so the stored Profile is compared too.
+      if let stored = profiles.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) {
+        return adopt(stored)
+      }
       error = unconfirmed
     case .updated(let id, let name, let model, let effort, let mode):
       guard let stored = profiles.first(where: { $0.id == id }) else {
@@ -335,8 +339,12 @@ final class MirrorProfileEditorModel {
         error = String(localized: "This Profile is no longer on the Mac.")
         return
       }
+      let agentChanged = stored.runtime != base.runtime
       rebase(on: stored)
-      notice = String(localized: "This Profile changed on the Mac. Check the values, then save again.")
+      notice =
+        agentChanged
+        ? Self.agentChangedNotice(stored)
+        : String(localized: "This Profile changed on the Mac. Check the values, then save again.")
     } else if let source {
       guard let stored = profiles.first(where: { $0.id == source.id }), stored.revision != nil else {
         error = String(localized: "The Profile to copy is no longer on the Mac.")
@@ -348,8 +356,19 @@ final class MirrorProfileEditorModel {
       sources = profiles.filter { $0.revision != nil }
       self.source = stored
       fillAutomaticName()
-      notice = String(localized: "The Profile to copy changed on the Mac. Check the values, then save again.")
+      notice =
+        stored.runtime != source.runtime
+        ? Self.agentChangedNotice(stored)
+        : String(localized: "The Profile to copy changed on the Mac. Check the values, then save again.")
     }
+  }
+
+  private static func agentChangedNotice(_ stored: MirrorLaunchProfile) -> String {
+    String(
+      localized: """
+        The agent of “\(stored.name)” changed on the Mac to \(MirrorAgentIcon.displayName(for: stored.runtime)). \
+        Model, effort and mode now show the values of the Mac. Check them, then save again.
+        """)
   }
 
   private func rebase(on stored: MirrorLaunchProfile) {
@@ -361,7 +380,20 @@ final class MirrorProfileEditorModel {
   /// Moves the draft from one version of a stored Profile to a newer one. A field that the
   /// person did not edit takes the new value. A field that the person edited stays, and
   /// when the Mac changed it too, `macValues` names the value that a Save would replace.
+  ///
+  /// When the Mac changed the agent of the Profile, model, effort and mode of the draft
+  /// belonged to the other agent: the draft shows the agent and these values of the Mac, and
+  /// keeps only the name that the person typed.
   private func merge(from old: MirrorLaunchProfile, to new: MirrorLaunchProfile, includingName: Bool) {
+    guard new.runtime == old.runtime else {
+      if includingName, trimmed(name) == old.name { name = new.name }
+      runtimeID = new.runtime
+      model = new.model ?? ""
+      effort = new.effort ?? ""
+      executionMode = new.executionMode ?? Self.standardMode
+      macValues = []
+      return
+    }
     var replaced: [String] = []
     func move(_ draft: inout String, _ oldValue: String, _ newValue: String, label: String, empty: String) {
       if trimmed(draft) == oldValue {
@@ -381,6 +413,29 @@ final class MirrorProfileEditorModel {
       &executionMode, old.executionMode ?? Self.standardMode, new.executionMode ?? Self.standardMode,
       label: String(localized: "Mode"), empty: "")
     macValues = replaced
+  }
+
+  /// The Mac has a Profile under the ID of this sheet's new Profile. The save is done only
+  /// when that Profile is what the draft says now. Otherwise the draft stays:
+  /// - same agent and same source as the add that made it: the sheet goes on as an edit of
+  ///   that Profile, and the next Save sends the differences with its revision;
+  /// - another agent or another source: an update cannot make that Profile what the draft
+  ///   says, so the draft gets a new ID and the next Save adds it as another Profile.
+  private func adopt(_ stored: MirrorLaunchProfile) -> MirrorLaunchProfile? {
+    let sameOrigin = stored.runtime == runtimeID && firstAdd?.sourceID == source?.id
+    if sameOrigin, draftMatches(stored) { return stored }
+    if sameOrigin {
+      continueAsEdit(of: stored)
+    } else {
+      newProfileID = UUID()
+      firstAdd = nil
+      notice = String(
+        localized: """
+          The Mac already saved “\(stored.name)” from your earlier try, and it stays as it is. \
+          Save again to add this draft as another Profile.
+          """)
+    }
+    return nil
   }
 
   /// The stored Profile is what the draft says, in the stored form of each field.

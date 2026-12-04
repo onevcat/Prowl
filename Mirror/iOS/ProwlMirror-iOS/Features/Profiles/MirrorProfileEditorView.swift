@@ -151,21 +151,22 @@ struct MirrorProfileEditorView: View {
       }
     }
     if let notice = model.notice {
+      Section { Label(notice, systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange) }
+        .accessibilityIdentifier("profile-editor-notice")
+    }
+    if !model.macValues.isEmpty {
+      // The person edited these fields and the Mac changed them too. Shown after a conflict
+      // and after a save that the Mac did not confirm.
       Section {
-        Label(notice, systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.orange)
-        if !model.macValues.isEmpty {
-          // The person edited these fields and the Mac changed them too.
-          VStack(alignment: .leading, spacing: 2) {
-            Text("On the Mac now").font(.footnote.weight(.semibold))
-            ForEach(model.macValues, id: \.self) { Text($0).font(.footnote) }
-          }
-          .foregroundStyle(.secondary)
-          .accessibilityIdentifier("profile-editor-mac-values")
+        VStack(alignment: .leading, spacing: 2) {
+          Text("On the Mac now").font(.footnote.weight(.semibold))
+          ForEach(model.macValues, id: \.self) { Text($0).font(.footnote) }
         }
+        .foregroundStyle(.secondary)
       } footer: {
-        if !model.macValues.isEmpty { Text("Save replaces these values with yours.") }
+        Text("Save replaces these values with yours.")
       }
-      .accessibilityIdentifier("profile-editor-notice")
+      .accessibilityIdentifier("profile-editor-mac-values")
     }
     if let error = model.error {
       Section { MirrorFailureLabel(text: error).textSelection(.enabled) }

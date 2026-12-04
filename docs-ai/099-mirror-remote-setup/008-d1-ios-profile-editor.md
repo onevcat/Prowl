@@ -29,10 +29,16 @@ Add Project (D2) uses the queue and the repeat rules of this slice.
     takes the Mac's values for the rest, and waits for another Save. For a field that both
     sides changed, the sheet shows the value of the Mac ("On the Mac now"), which a Save
     replaces. A copy whose source changed is merged the same way, by field;
-  - an `add` that the Mac answers with `created` false and a Profile that is not the draft
-    (an earlier save of this sheet arrived, its answer did not, and the person changed the
-    draft since): the sheet goes on as an edit of that Profile, and the next Save sends the
-    differences with its revision;
+  - a Profile that the Mac already has under the ID of this sheet's new Profile (an earlier
+    save of the sheet arrived, its answer did not). Both ways to learn it, an answer with
+    `created` false and the read after a lost response, go through one step (`adopt`). The
+    save is done only when that Profile is what the draft says now. With the same agent and
+    the same source, the sheet goes on as an edit of that Profile, and the next Save sends
+    the differences with its revision. With another agent or another source, an update
+    cannot make that Profile what the draft says: the draft gets a new ID, the sheet says
+    that the earlier Profile stays, and the next Save adds the draft as another Profile;
+  - an agent change on the Mac while the sheet is open: the draft shows the agent, model,
+    effort and mode of the Mac, keeps the name that the person typed, and says so;
   - a lost response after a Host restart, or an unreachable Host: it reads `profiles` and
     reports the save as done only when the read shows it (an add: the Profile ID; an update:
     each requested field, compared with the stored form, which is trimmed and has no value

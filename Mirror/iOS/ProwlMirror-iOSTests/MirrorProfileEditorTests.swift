@@ -306,6 +306,92 @@ struct MirrorProfileEditorTests {
     #expect(mac.store.profiles.filter { $0.name == "Deep" }.count == 1)
   }
 
+  @Test func aSecondLostAnswerDoesNotPassAnOlderDraftOffAsSaved() async throws {
+    let mac = FakeMac()
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: nil), profiles: [], channel: mac.channel)
+    await editor.load()
+    editor.name = "Deep"
+    // The first add is stored; its answer and the read after it are lost.
+    mac.loseResponses = 1
+    mac.goesOfflineAfterALostResponse = true
+    #expect(await editor.save() == nil)
+
+    // The person renames the draft. The answer is lost again, and the Host started again,
+    // so the app reads: the Profile ID is there, with the old name.
+    mac.reachable = true
+    mac.goesOfflineAfterALostResponse = false
+    editor.name = "Deeper"
+    mac.loseResponses = 1
+    mac.restartsOnReconnect = true
+    #expect(await editor.save() == nil)
+
+    #expect(editor.name == "Deeper")
+    #expect(editor.isEditing)
+    #expect(mac.store.profiles.last?.name == "Deep")
+
+    let saved = try #require(await editor.save())
+    #expect(saved.name == "Deeper")
+    #expect(mac.store.profiles.map(\.name) == ["Codex", "Deeper"])
+  }
+
+  @Test func aDraftForAnotherAgentIsNotWrittenIntoTheProfileOfTheEarlierTry() async throws {
+    let mac = FakeMac()
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: nil), profiles: [], channel: mac.channel)
+    await editor.load()
+    #expect(editor.runtimeID == "claude")
+    editor.name = "Deep"
+    mac.loseResponses = 1
+    mac.goesOfflineAfterALostResponse = true
+    #expect(await editor.save() == nil)
+
+    // The person switches the agent and saves. The Mac answers with the Claude Profile of
+    // the first try (`created` false). An update cannot turn it into a Codex Profile.
+    mac.reachable = true
+    editor.runtimeID = "codex"
+    editor.name = "Deep"
+    #expect(await editor.save() == nil)
+
+    #expect(!editor.isEditing)
+    #expect(editor.runtimeID == "codex")
+    #expect(editor.notice?.contains("stays as it is") == true)
+
+    // The next Save adds the draft as another Profile, with another ID.
+    let saved = try #require(await editor.save())
+    #expect(saved.runtime == "codex")
+    #expect(mac.store.profiles.map(\.runtime) == ["codex", "claude", "codex"])
+    #expect(Set(mac.store.profiles.map(\.id)).count == 3)
+  }
+
+  @Test func anAgentChangeOnTheMacShowsTheAgentAndItsValuesAndKeepsTheName() async throws {
+    let mac = FakeMac()
+    mac.store = MirrorDemoProfileStore(
+      profiles: [.init(id: "p", name: "Reviewer", runtime: "claude", model: "claude-opus-5-5", effort: "high")])
+    let stored = try mac.profile("p")
+    let editor = MirrorProfileEditorModel(start: .edit(stored), profiles: [stored], channel: mac.channel)
+    await editor.load()
+    editor.name = "Night Shift"
+    editor.model = "claude-sonnet-5-5"
+    // On the Mac the person changes the agent of this Profile, which resets its fields.
+    mac.store = MirrorDemoProfileStore(
+      profiles: [.init(id: "p", name: "Reviewer", runtime: "codex", model: "gpt-6-luna", version: 2)])
+
+    #expect(await editor.save() == nil)
+
+    #expect(editor.runtimeID == "codex")
+    #expect(editor.runtime?.name == "Codex")
+    // The model of the draft was a Claude model: the draft shows the values of the Mac.
+    #expect(editor.model == "gpt-6-luna")
+    #expect(editor.effort.isEmpty)
+    #expect(editor.name == "Night Shift")
+    #expect(editor.notice?.contains("changed on the Mac to Codex") == true)
+    #expect(try mac.profile("p").name == "Reviewer")
+
+    let saved = try #require(await editor.save())
+    #expect(saved.name == "Night Shift")
+    #expect(saved.runtime == "codex")
+    #expect(saved.model == "gpt-6-luna")
+  }
+
   // MARK: - A lost response and a Host that started again
 
   @Test func afterAHostRestartAnAddIsDoneOnlyWhenTheMacHasItsID() async throws {
@@ -375,6 +461,19 @@ struct MirrorProfileEditorTests {
     #expect(lost.effort == "low")
     #expect(lost.name == "Renamed")
     #expect(try mac.profile("p").effort == "high")
+
+    // The Mac changed a field that the person also edited: its value shows next to the error.
+    let both = MirrorProfileEditorModel(start: .edit(try mac.profile("p")), profiles: [], channel: mac.channel)
+    await both.load()
+    both.effort = "low"
+    mac.dropRequests = 1
+    mac.restartsOnReconnect = true
+    _ = mac.store.run(
+      .profilesUpdate(.init(id: "p", baseRevision: try mac.profile("p").revision ?? "", reasoningEffort: "max")))
+    #expect(await both.save() == nil)
+    #expect(both.error != nil)
+    #expect(both.effort == "low")
+    #expect(both.macValues == ["Reasoning Effort: max"])
   }
 
   @Test func aRuntimeListThatCannotBeReadOffersARetry() async throws {
