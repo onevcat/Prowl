@@ -365,8 +365,8 @@ extension RepositoriesFeature {
         removeRepositoryEntry(repositoryID, fallbackRoots: remainingRoots)
       )
 
-    case .repositoryEntryRemoved(let entries):
-      return loadRepositoriesAfterRemoval(entries, knownRemoteRepositories: state.retainedRemoteRepositories)
+    case .repositoryEntryRemoved:
+      return loadRepositoriesAfterRemoval(knownRemoteRepositories: state.retainedRemoteRepositories)
 
     case .openRepositorySettings(let repositoryID):
       return .send(.delegate(.openRepositorySettings(repositoryID)))
@@ -554,22 +554,22 @@ extension RepositoriesFeature {
     .run { send in
       let storedEntries = await repositoryPersistence.loadRepositoryEntries()
       let loadedEntries = await loadPersistedRepositoryEntries(fallbackRoots: fallbackRoots)
-      let update = await repositoryPersistence.updateRepositoryEntries { savedEntries in
+      _ = await repositoryPersistence.updateRepositoryEntries { savedEntries in
         // The fallback list counts only while nothing was saved: an empty list after other
         // changes is a list that they emptied.
         let entries = savedEntries.isEmpty && storedEntries.isEmpty ? loadedEntries : savedEntries
         return entries.filter { !isSameRepositoryPath($0.path, repositoryID) }
       }
-      await send(.repositoryManagement(.repositoryEntryRemoved(update.entries)))
+      await send(.repositoryManagement(.repositoryEntryRemoved))
     }
   }
 
-  /// Loads every repository that stays after a removal.
-  func loadRepositoriesAfterRemoval(
-    _ entries: [PersistedRepositoryEntry], knownRemoteRepositories: [Repository]
-  ) -> Effect<Action> {
+  /// Loads every repository after a removal. Like the load after an add, it reads the saved
+  /// list when it starts: another change can report before this removal does, and a list
+  /// that this removal saved would not have that change.
+  func loadRepositoriesAfterRemoval(knownRemoteRepositories: [Repository]) -> Effect<Action> {
     .run { send in
-      let shownEntries = await shownEntries(entries)
+      let shownEntries = await shownEntries(await repositoryPersistence.loadRepositoryEntries())
       let roots = shownEntries.map(\.location)
       let (repositories, failures) = await loadRepositoriesData(
         shownEntries, knownRemoteRepositories: knownRemoteRepositories)

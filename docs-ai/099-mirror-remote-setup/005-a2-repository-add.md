@@ -32,12 +32,10 @@ behaviour.
   `openRepositoriesFinished`. That load reads the saved list when it starts (with the entry
   upgrade of every load), so a newer load that replaces it still shows the add.
 - A removal works the same way: it saves outside `CancelID.load`, then sends
-  `repositoryEntryRemoved`, which starts the load of the list that it saved. A load that
-  replaces the removal's work no longer leaves the removed project on screen. The removal
-  loads the list that it saved and does not read it again: any change saved after it reports
-  later and starts a newer load. The fallback to
-  the roots on screen applies only when the saved list was empty also when the removal read
-  it.
+  `repositoryEntryRemoved`, which starts a load that reads the saved list when it starts. A
+  load that replaces the removal's work no longer leaves the removed project on screen, and a
+  removal that reports after a later add still shows that add. The fallback to the roots on
+  screen applies only when the saved list was empty also when the removal read it.
 - `addRepositoriesInBackground(requestID:_:)` is the add for B2. Its outcomes go to
   `backgroundRepositoryAddOutcomes[requestID]` until `backgroundRepositoryAddOutcomesConsumed`.
   It shows no alert and does not change the selection.
@@ -82,8 +80,9 @@ behaviour.
   two overlapping adds keep both folders and get their own outcomes; only the project that
   the Mac added takes the selection, also when another load showed it first; an entry upgrade
   during an add keeps the add; two list changes that overlap run one after the other.
-- New race tests `addThatEndsDuringARemovalKeepsTheProjectRemoved` and
-  `removalThatReplacesTheLoadOfAnAddSelectsTheAddedProject`; `aFailedSaveReportsTheFolderAsFailed`;
+- New race tests `addThatEndsDuringARemovalKeepsTheProjectRemoved`,
+  `removalThatReplacesTheLoadOfAnAddSelectsTheAddedProject` and
+  `aRemovalThatReportsLateShowsTheLaterAdd`; `aFailedSaveReportsTheFolderAsFailed`;
   `RepositoryPersistenceClientTests.aFailedSaveOfRepositoryEntriesThrowsAndKeepsTheList`.
 - Updated tests for the new action order: the open tests in `RepositoriesFeatureTests`, the
   folder-open, remote-add and race tests.

@@ -330,8 +330,8 @@ struct RepositoriesFeature {
       selectionWasRemoved: Bool
     )
     case repositoryRemoved(Repository.ID, selectionWasRemoved: Bool)
-    /// The saved list after a removal saved it.
-    case repositoryEntryRemoved([PersistedRepositoryEntry])
+    /// A removal saved the list without the project.
+    case repositoryEntryRemoved
     case openRepositorySettings(Repository.ID)
     /// `filename` is the already-imported icon asset; scans that find
     /// no valid candidate end silently. Commit guards run in the

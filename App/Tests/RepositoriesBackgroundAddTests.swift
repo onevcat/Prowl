@@ -165,6 +165,27 @@ struct RepositoriesBackgroundAddTests {
     #expect(store.state.selection == .repository(Self.path(firstFolder)))
   }
 
+  /// A removal can report after an add that saved later. The load that the removal starts
+  /// reads the saved list, so it shows the add and selects it.
+  @Test func aRemovalThatReportsLateShowsTheLaterAdd() async {
+    let fixture = BackgroundAddFixture(savedFolders: [firstFolder])
+    var state = loadedState(folders: [existingFolder])
+    state.selection = .repository(Self.path(existingFolder))
+    let store = fixture.makeStore(initialState: state)
+    let entry = PersistedRepositoryEntry(path: Self.path(firstFolder), kind: .plain)
+
+    await store.send(
+      .repositoryManagement(
+        .repositoriesAdded(
+          .interactive, [RepositoryAddOutcome(requestedPath: Self.path(firstFolder), status: .added(entry))])))
+    await store.send(.repositoryManagement(.repositoryEntryRemoved))
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+
+    #expect(store.state.repositoryRoots == [.local(firstFolder)])
+    #expect(store.state.selection == .repository(Self.path(firstFolder)))
+  }
+
   /// A load upgrades a saved entry while an add saves: the upgrade applies to the list with
   /// the add, and does not drop it.
   @Test func entryUpgradeDuringAnAddKeepsTheAdd() async throws {
