@@ -47,15 +47,16 @@ final class MirrorHostProfilesModel {
     struct Runtimes: Decodable { let runtimes: [MirrorProfileRuntime] }
     do {
       profiles = try await channel.read(.profiles(.init()), as: Catalog.self).profiles
-      if alwaysLoadsRuntimes || !profiles.contains(where: \.isAvailable) {
-        runtimes = try await channel.read(.profilesRuntimes(.init()), as: Runtimes.self).runtimes
-      }
-      loadState = .loaded
-      // This list has the Profile of an add that got no answer: the add is confirmed now.
+      // This list has the Profile of an add that got no answer: the add is confirmed now,
+      // whatever the read of the runtimes below does.
       if let unconfirmedAddID, profiles.contains(where: { $0.id == unconfirmedAddID }) {
         self.unconfirmedAddID = nil
         error = nil
       }
+      if alwaysLoadsRuntimes || !profiles.contains(where: \.isAvailable) {
+        runtimes = try await channel.read(.profilesRuntimes(.init()), as: Runtimes.self).runtimes
+      }
+      loadState = .loaded
     } catch is CancellationError {
       return
     } catch {

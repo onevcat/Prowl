@@ -596,6 +596,8 @@ final class FakeMac {
   var dropRequests = 0
   /// The next adds and updates do not reach the Mac; reads do.
   var dropWrites = 0
+  /// The next `profiles runtimes` reads do not reach the Mac.
+  var dropRuntimeReads = 0
   /// The next adds and updates reach the Mac, and their answers do not arrive; reads work.
   var loseWriteResponses = 0
   var reachable = true
@@ -625,6 +627,10 @@ final class FakeMac {
           }
         if isWrite, dropWrites > 0 {
           dropWrites -= 1
+          throw Lost()
+        }
+        if case .profilesRuntimes = command, dropRuntimeReads > 0 {
+          dropRuntimeReads -= 1
           throw Lost()
         }
         if dropRequests > 0 {

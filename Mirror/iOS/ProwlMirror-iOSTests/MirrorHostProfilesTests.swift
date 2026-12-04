@@ -98,6 +98,27 @@ struct MirrorHostProfilesTests {
     #expect(mac.store.profiles.count == 1)
   }
 
+  /// The list of Profiles proves the add. A read of the runtimes that fails after it has
+  /// its own failure and does not bring the "not confirmed" message back.
+  @Test func theProfileListConfirmsAnAddAlsoWhenTheRuntimeReadFails() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel)
+    await model.load()
+    let claude = try #require(model.runtimesWithoutProfile.first)
+    mac.loseWriteResponses = 1
+    mac.restartsOnReconnect = true
+    mac.dropRuntimeReads = 1
+
+    let added = try #require(await model.addDefaultProfile(for: claude))
+
+    #expect(added.name == "Claude Code")
+    #expect(model.error == nil)
+    guard case .failed = model.loadState else {
+      Issue.record("Expected the load to report the failed runtime read")
+      return
+    }
+  }
+
   /// The same, when the read after the lost answer fails too: the message stays until a
   /// later load shows the Profile.
   @Test func aLaterLoadThatFindsTheProfileRemovesTheUnconfirmedMessage() async throws {
