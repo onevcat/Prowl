@@ -594,6 +594,8 @@ final class FakeMac {
   var loseResponses = 0
   /// The next sends do not reach the Mac.
   var dropRequests = 0
+  /// The next adds and updates do not reach the Mac; reads do.
+  var dropWrites = 0
   var reachable = true
   var goesOfflineAfterALostResponse = false
   /// The next reconnect finds a Host that started again: a new run, and no retained results.
@@ -614,6 +616,15 @@ final class FakeMac {
         }
         sent.append(Sent(command: command, requestID: requestID))
         guard reachable else { throw Lost() }
+        let isWrite: Bool =
+          switch command {
+          case .profilesAdd, .profilesUpdate: true
+          default: false
+          }
+        if isWrite, dropWrites > 0 {
+          dropWrites -= 1
+          throw Lost()
+        }
         if dropRequests > 0 {
           dropRequests -= 1
           throw Lost()

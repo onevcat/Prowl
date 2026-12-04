@@ -67,8 +67,8 @@ struct MirrorHostProfilesTests {
     let model = MirrorHostProfilesModel(channel: mac.channel)
     await model.load()
     let claude = try #require(model.runtimesWithoutProfile.first)
-    // The request does not reach the Mac, and the Mac started again since.
-    mac.dropRequests = 1
+    // The add does not reach the Mac, and the Mac started again since.
+    mac.dropWrites = 1
     mac.restartsOnReconnect = true
 
     #expect(await model.addDefaultProfile(for: claude) == nil)
@@ -77,5 +77,54 @@ struct MirrorHostProfilesTests {
     #expect(model.profiles.map(\.name) == ["Codex"])
     #expect(model.runtimesWithoutProfile.map(\.runtime) == ["claude"])
     #expect(mac.store.profiles.count == 1)
+  }
+
+  /// The button comes from a list that can be old. A Profile that another screen made for
+  /// the agent since then must not get a second one.
+  @Test func anAddFromAnOldListMakesNoSecondProfileForTheAgent() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel)
+    await model.load()
+    let claude = try #require(model.runtimesWithoutProfile.first)
+    // New Session, on the same Mac, saves a Claude Code Profile. This model hears nothing.
+    _ = mac.store.run(.profilesAdd(.init(id: UUID().uuidString, name: "Claude · Deep", runtime: "claude")))
+    #expect(model.runtimesWithoutProfile.map(\.runtime) == ["claude"])
+
+    #expect(await model.addDefaultProfile(for: claude) == nil)
+
+    #expect(!mac.sent.contains { if case .profilesAdd = $0.command { true } else { false } })
+    #expect(model.profiles.map(\.name) == ["Codex", "Claude · Deep"])
+    #expect(model.runtimesWithoutProfile.isEmpty)
+    #expect(model.error == nil)
+  }
+
+  @Test func anAddWhoseCheckCannotReadTheMacSendsNothingAndSaysWhy() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel)
+    await model.load()
+    let claude = try #require(model.runtimesWithoutProfile.first)
+    mac.dropRequests = 1
+
+    #expect(await model.addDefaultProfile(for: claude) == nil)
+
+    #expect(model.error != nil)
+    #expect(mac.store.profiles.count == 1)
+  }
+
+  /// The first steps ask for the agents of the Mac only when no Profile can start a session.
+  @Test func theFirstStepsSkipTheRuntimeReadWhenAProfileCanStart() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel, alwaysLoadsRuntimes: false)
+    await model.load()
+    #expect(model.loadState == .loaded)
+    #expect(!model.hasNoUsableProfile)
+    #expect(!mac.sent.contains { $0.command == .profilesRuntimes(.init()) })
+
+    let empty = FakeMac()
+    empty.store = MirrorDemoProfileStore(profiles: [])
+    let step = MirrorHostProfilesModel(channel: empty.channel, alwaysLoadsRuntimes: false)
+    await step.load()
+    #expect(step.hasNoUsableProfile)
+    #expect(step.runtimesWithoutProfile.map(\.runtime) == ["claude", "codex"])
   }
 }

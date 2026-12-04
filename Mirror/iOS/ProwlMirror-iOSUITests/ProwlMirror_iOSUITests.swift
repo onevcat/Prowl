@@ -790,6 +790,38 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     attach("After one-tap Add")
   }
 
+  /// After pairing (docs-ai 099): a Mac with no pane and no Agent Profile shows the Profile
+  /// step on the empty Agents screen. A failed read stays visible with a retry, and one tap
+  /// adds a Profile for an installed agent.
+  @MainActor
+  func testANewMacOffersTheFirstProfileOnTheEmptyAgentsScreen() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "--mirror-ui-connection-fixture", "--mirror-ui-new-mac-fixture", "--mirror-ui-profiles-fail-first-fixture",
+    ]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let retry = app.buttons["missing-profile-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts["Failed to list Agent Profiles."].exists)
+    attach("First steps after a failed read")
+    // The fixture Mac fails its `profiles` reads for the first 8 seconds after launch.
+    Thread.sleep(forTimeInterval: 9)
+    retry.tap()
+
+    let add = app.buttons["add-profile-claude"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["missing-profile-step"].exists)
+    XCTAssertTrue(app.buttons["add-profile-codex"].exists)
+    attach("First steps on a Mac without a Profile")
+    add.tap()
+
+    // The Mac has a Profile that can start a session now: the step goes away.
+    XCTAssertFalse(add.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["missing-profile-step"].exists)
+    attach("After the first Profile")
+  }
+
   /// The demo (docs-ai 098): onboarding offers it, it runs the real app on sample panes, and
   /// leaving it returns to onboarding with nothing paired.
   @MainActor

@@ -19,7 +19,14 @@ the project half follows D2. The plan's rules do not change.
   notification page. A row opens the page when the entry is connected and the Host lists
   `profile-edit-v1`; otherwise it says "Not connected" or "Update Prowl on the Mac".
 - `MirrorMissingProfileStep` on the empty Agents screen: when the Mac has no Profile that
-  can start a session, the same add buttons show under "New Session".
+  can start a session, the same add buttons show under "New Session". A read that fails
+  shows its reason and "Try Again" in the step, because nothing else on that screen starts
+  the read again. This step asks for `profiles runtimes` only when no Profile can start: that
+  command makes the Mac look for every agent, and a New Session that opens meanwhile waits
+  behind it in the queue.
+- One-tap Add reads `profiles` first (from review). The button comes from a list that can be
+  old: New Session on the same screen, the Mac or another device can have made a Profile for
+  the agent since. An agent that has a Profile now gets no second one.
 
 ## Decisions in this slice
 
@@ -38,8 +45,10 @@ the project half follows D2. The plan's rules do not change.
 - UI (iPad simulator): `testSettingsListsTheProfilesOfAMacAndAddsOneForAnInstalledAgent`
   opens Settings → Agent Profiles → the Mac, taps "Add Claude Code" and sees the new row. It
   attaches three screenshots.
-- Not done: the empty Agents screen with the buttons has no UI test (the fixture Mac always
-  has a pane), and no run against a real Host.
+- UI: `testANewMacOffersTheFirstProfileOnTheEmptyAgentsScreen` uses a fixture Mac with no
+  pane and no Profile whose first reads fail: the step shows the failure, "Try Again" loads
+  it, and one tap adds the first Profile.
+- Not done: a run against a real Host.
 
 ## Refs
 

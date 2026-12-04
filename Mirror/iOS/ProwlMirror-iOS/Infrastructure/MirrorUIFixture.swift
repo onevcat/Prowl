@@ -11,8 +11,18 @@
         makeTransport: { _ in channel })
     }
 
+    /// `--mirror-ui-new-mac-fixture`: a Mac right after pairing, with no pane and no Agent
+    /// Profile (docs-ai 099). With `--mirror-ui-profiles-fail-first-fixture` every `profiles`
+    /// read fails for the first seconds after launch. A count of reads would not do: the
+    /// screen can load more than once while it settles.
+    static var isNewMac: Bool { CommandLine.arguments.contains("--mirror-ui-new-mac-fixture") }
+    static let profilesFailSeconds: TimeInterval = 8
+    private static let profilesFailUntil: Date? =
+      CommandLine.arguments.contains("--mirror-ui-profiles-fail-first-fixture")
+      ? Date().addingTimeInterval(profilesFailSeconds) : nil
+
     private static var profileStore = MirrorDemoProfileStore(
-      profiles: [.init(id: "fixture-profile", name: "Codex", runtime: "codex")])
+      profiles: isNewMac ? [] : [.init(id: "fixture-profile", name: "Codex", runtime: "codex")])
 
     /// Profile setup for the launch fixture, which has no connection.
     static let setupChannel = MirrorSetupChannel(
@@ -37,6 +47,13 @@
       case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate:
         // The Profiles of the fixture Mac live in memory, so New Profile and Edit work as
         // against a Host (docs-ai 099).
+        if case .profiles = command, let profilesFailUntil, Date() < profilesFailUntil {
+          return try JSONDecoder().decode(
+            MirrorJSON.self,
+            from: Data(
+              #"{"ok":false,"command":"profiles","error":{"code":"PROFILES_FAILED","message":"Failed to list Agent Profiles."}}"#
+                .utf8))
+        }
         guard let answer = profileStore.run(command) else { throw CancellationError() }
         return answer
       case .create:
@@ -274,7 +291,7 @@
           onMessage?(
             .panes(
               .init(
-                panes: [pane] + MirrorUIFixture.rosterPanes,
+                panes: MirrorUIFixture.isNewMac ? [] : [pane] + MirrorUIFixture.rosterPanes,
                 capabilities: [
                   "text-v1", "history", "refresh", "launch-profile", "agents-dispatch", "agent-input",
                   "shell-send", "agent-keys", "shell-keys", "profile-edit-v1",

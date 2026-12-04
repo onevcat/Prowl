@@ -19,9 +19,14 @@ final class MirrorHostProfilesModel {
   private(set) var adding: String?
   private(set) var error: String?
   let channel: MirrorSetupChannel
+  /// False for the first steps after pairing: they need the agents of the Mac only when no
+  /// Profile can start a session. `profiles runtimes` makes the Mac look for every agent,
+  /// and a New Session that opens meanwhile waits behind it in the command queue.
+  private let alwaysLoadsRuntimes: Bool
 
-  init(channel: MirrorSetupChannel) {
+  init(channel: MirrorSetupChannel, alwaysLoadsRuntimes: Bool = true) {
     self.channel = channel
+    self.alwaysLoadsRuntimes = alwaysLoadsRuntimes
   }
 
   /// No Profile of this Mac can start a session.
@@ -39,7 +44,9 @@ final class MirrorHostProfilesModel {
     struct Runtimes: Decodable { let runtimes: [MirrorProfileRuntime] }
     do {
       profiles = try await channel.read(.profiles(.init()), as: Catalog.self).profiles
-      runtimes = try await channel.read(.profilesRuntimes(.init()), as: Runtimes.self).runtimes
+      if alwaysLoadsRuntimes || !profiles.contains(where: \.isAvailable) {
+        runtimes = try await channel.read(.profilesRuntimes(.init()), as: Runtimes.self).runtimes
+      }
       loadState = .loaded
     } catch is CancellationError {
       return
@@ -55,6 +62,17 @@ final class MirrorHostProfilesModel {
     adding = runtime.runtime
     error = nil
     defer { adding = nil }
+    // The button comes from a list that can be old: another screen of this app, the Mac or
+    // another device can have made a Profile for this agent since. The Mac is asked first,
+    // and an agent that has a Profile now gets no second one.
+    struct Catalog: Decodable { let profiles: [MirrorLaunchProfile] }
+    do {
+      profiles = try await channel.read(.profiles(.init()), as: Catalog.self).profiles
+    } catch {
+      self.error = error.localizedDescription
+      return nil
+    }
+    guard !profiles.contains(where: { $0.runtime == runtime.runtime }) else { return nil }
     struct Stored: Decodable { let profile: MirrorLaunchProfile }
     let add = MirrorCommandRequest.Command.profilesAdd(
       .init(id: UUID().uuidString, name: runtime.name, runtime: runtime.runtime))

@@ -176,20 +176,29 @@ struct MirrorMissingProfileStep: View {
   @State private var showsEditor = false
 
   init(channel: MirrorSetupChannel) {
-    _model = State(initialValue: MirrorHostProfilesModel(channel: channel))
+    _model = State(initialValue: MirrorHostProfilesModel(channel: channel, alwaysLoadsRuntimes: false))
   }
 
   var body: some View {
     VStack(spacing: 8) {
-      if model.hasNoUsableProfile {
+      if case .failed(let reason) = model.loadState {
+        // The Profiles are not known. The step stays, with the reason and a way to ask again:
+        // nothing else on this screen starts this read again.
+        MirrorFailureLabel(text: reason).font(.footnote)
+        Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.load() } }
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("missing-profile-retry")
+          .help("Load the Agent Profiles of the Mac again")
+      } else if model.hasNoUsableProfile {
         Text("This Mac has no Agent Profile that can start a session.")
           .font(.footnote).foregroundStyle(.secondary)
           .accessibilityIdentifier("missing-profile-step")
         MirrorAddProfileButtons(model: model) { showsEditor = true }
           .buttonStyle(.bordered)
-        if let error = model.error {
-          MirrorFailureLabel(text: error).font(.footnote)
-        }
+      }
+      if let error = model.error {
+        MirrorFailureLabel(text: error).font(.footnote)
+          .accessibilityIdentifier("missing-profile-error")
       }
     }
     .task { await model.load() }
