@@ -27,7 +27,7 @@ Facts from `main` (`6a63d800`) that shape the design:
 | # | Fact | Effect |
 | --- | --- | --- |
 | F1 | Remote commands go through `MirrorCommandService` to `CLICommandRouter`. The allow-list has `list`, `profiles`, `create` and pane input | A new remote ability is a CLI command plus an allow-list entry |
-| F2 | `AgentProfilesFeature` and `AgentProfileEditorFeature` keep a copy of the whole `UserGlobalSettings` and write the whole value back on each edit | A Profile written from the phone is lost when the Settings pane saves next. The same write also replaces other settings changed elsewhere in that time (custom commands, workflow settings), which is a defect today |
+| F2 | `AgentProfilesFeature` keeps a copy of the whole `UserGlobalSettings` and writes the whole value back on each edit. `AgentProfileEditorFeature` keeps a copy of the whole Profile and sends the whole Profile on each change (`profileEdited`) | A Profile written from the phone is lost when the Settings pane saves next. The same write also replaces other settings changed elsewhere in that time (custom commands, workflow settings), which is a defect today |
 | F3 | `openRepositories` reports failures only in an alert on the Mac. It shares `CancelID.load` with every repository reload, with `cancelInFlight: true` | A remote add gets no result. Any reload cancels it, and it cancels a reload in progress |
 | F12 | `MirrorHost` allows one command in progress per connection: a second, different command closes the connection. On a connection with a pane subscription, the only command without a pane that it accepts is `list` | Setup commands go on the roster connection, one at a time |
 | F4 | `prowl open <path>` adds a new root, but it also brings the window to the front, changes the selection and opens a tab | It cannot serve a background add |
@@ -105,7 +105,10 @@ Rules:
   a runtime change resets most fields, so the phone creates a new Profile.
 - **Conflicts.** `update` with an old `base_revision` fails with `PROFILE_CONFLICT`. The
   phone reads the Profile again and keeps the person's edit on screen. `add` with
-  `duplicate_of` carries the `source_revision` of the Profile the person saw.
+  `duplicate_of` carries the `source_revision` of the Profile the person saw. `add` looks
+  for the UUID first: when a Profile with it exists, the Host returns that Profile and does
+  not test `source_revision`. A repeat after a restart of the Host therefore returns the
+  stored Profile and not a conflict.
 - **Unrestricted.** The Host computes the effective mode of the Profile that a request
   would store (create, duplicate or update). When it is unrestricted and the request has no
   `confirm_unrestricted: true`, the Host stores nothing and answers
@@ -196,7 +199,7 @@ One PR for each slice. `main` stays releasable after each.
 | Slice | Content | Needs | Behaviour change |
 | --- | --- | --- | --- |
 | P0 | This plan | — | none |
-| A1 | Mac: one Profile write layer (normalize, sanitize, runtime reset, environment policy). The Settings reducers hold `@Shared(.userGlobalSettings)` with no copy, and each write changes only the one Profile by ID (F2). An open editor follows the shared value: a change from another writer shows in it, and the next edit on the Mac applies to the new value | — | fixes the lost-write defect of F2 |
+| A1 | Mac: one Profile write layer (normalize, sanitize, runtime reset, environment policy). The Settings reducers hold `@Shared(.userGlobalSettings)` with no copy. The editor writes by field: each change is merged into the shared Profile by ID, and the values it shows come from the shared Profile, so a change from another writer shows in an open editor and an edit on the Mac replaces only the field the person changed (F2). The one draft that stays local is a name that is empty while the person types; `sanitizedForPersistence` handles it as today | — | fixes the lost-write defect of F2 |
 | A2 | Mac: a repository-add function with a result per path, no alert and no selection change. Adds, reloads and the read-change-write of `repository-entries.json` run in one serial lane, so none cancels another (F3). The present UI calls it | — | none intended |
 | A3 | Move `MirrorCommand.swift` to `Mirror/Shared` (F10) | — | none |
 | B1 | CLI `profiles runtimes / add / update`, `revision` on `profiles`; contracts, `docs/components/cli.md`, prowl-cli skill | A1 | new CLI commands |
@@ -260,8 +263,6 @@ Decisions for onevcat, with the default this plan uses:
 - F11 is read from code and documents. Which folders prompt, and which reads prompt (a
   listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
   the protected list.
-- A1 must check whether the Mac editor can hold an edit that is not yet saved. If it can,
-  the editor needs a rule for a remote change that arrives in that time.
 - The names of the commands and capabilities.
 - Where the device record of remote changes is stored, and how long it is kept.
 
