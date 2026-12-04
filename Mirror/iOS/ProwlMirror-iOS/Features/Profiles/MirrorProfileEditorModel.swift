@@ -76,9 +76,15 @@ final class MirrorProfileEditorModel {
   /// The ID of a new Profile. It stays the same for the sends of one draft origin (an agent
   /// and a source), so the Mac stores one Profile however often the request is repeated.
   private var newProfileID = UUID()
-  /// The agent and the source of the first add that went out with `newProfileID`. A Profile
-  /// that the Mac has under that ID came from this origin.
-  private var firstAdd: (runtime: String, sourceID: String?)?
+  /// The agent and the source of the first add with `newProfileID` whose result is not
+  /// known: its answer was lost. A Profile that the Mac has under that ID came from this
+  /// origin. An add that the Mac refused stored nothing and leaves no record.
+  private var unconfirmedAdd: AddOrigin?
+
+  private struct AddOrigin: Equatable {
+    let runtime: String
+    let sourceID: String?
+  }
   private let channel: MirrorSetupChannel
 
   init(start: Start, profiles: [MirrorLaunchProfile], channel: MirrorSetupChannel) {
@@ -180,8 +186,12 @@ final class MirrorProfileEditorModel {
     case .answered(let json):
       return await finish(json, write: write)
     case .hostRestarted, .unreachable:
+      // The add may be stored. Only the first such add counts: a later one with the same
+      // ID cannot replace what the Mac has.
+      if unconfirmedAdd == nil { unconfirmedAdd = write.addOrigin }
       return await reconcile(expected: write.expected)
     case .cancelled:
+      if unconfirmedAdd == nil { unconfirmedAdd = write.addOrigin }
       return nil
     }
   }
@@ -189,13 +199,15 @@ final class MirrorProfileEditorModel {
   private struct Write {
     let command: MirrorCommandRequest.Command
     let expected: Expectation
+    /// For an add: the agent and the source of the draft that this request carries.
+    var addOrigin: AddOrigin?
 
     /// The same request with the confirmation of the unrestricted mode.
     var confirmed: Write {
       switch command {
       case .profilesAdd(var input):
         input.confirmUnrestricted = true
-        return Write(command: .profilesAdd(input), expected: expected)
+        return Write(command: .profilesAdd(input), expected: expected, addOrigin: addOrigin)
       case .profilesUpdate(var input):
         input.confirmUnrestricted = true
         return Write(command: .profilesUpdate(input), expected: expected)
@@ -258,8 +270,9 @@ final class MirrorProfileEditorModel {
         reasoningEffort: effort.isEmpty ? nil : effort,
         executionMode: mode)
     }
-    if firstAdd == nil { firstAdd = (runtime.runtime, source?.id) }
-    return Write(command: .profilesAdd(add), expected: .added(id: id))
+    return Write(
+      command: .profilesAdd(add), expected: .added(id: id),
+      addOrigin: AddOrigin(runtime: runtime.runtime, sourceID: source?.id))
   }
 
   private struct Stored: Decodable {
@@ -321,7 +334,9 @@ final class MirrorProfileEditorModel {
         && (effort == nil || effort == (stored.effort ?? ""))
         && (mode == nil || mode == (stored.executionMode ?? Self.standardMode))
       if matches { return stored }
+      let agentChanged = stored.runtime != base?.runtime
       rebase(on: stored)
+      if agentChanged { notice = Self.agentChangedNotice(stored) }
       error = unconfirmed
     }
     return nil
@@ -421,14 +436,18 @@ final class MirrorProfileEditorModel {
   ///   that Profile, and the next Save sends the differences with its revision;
   /// - another agent or another source: an update cannot make that Profile what the draft
   ///   says, so the draft gets a new ID and the next Save adds it as another Profile.
+  ///
+  /// The origin of the stored Profile is the one of the first add whose answer was lost.
   private func adopt(_ stored: MirrorLaunchProfile) -> MirrorLaunchProfile? {
-    let sameOrigin = stored.runtime == runtimeID && firstAdd?.sourceID == source?.id
+    // Without a record the Profile is from the request that was just answered or read.
+    let made = unconfirmedAdd ?? AddOrigin(runtime: stored.runtime, sourceID: source?.id)
+    let sameOrigin = stored.runtime == runtimeID && made.sourceID == source?.id
     if sameOrigin, draftMatches(stored) { return stored }
     if sameOrigin {
       continueAsEdit(of: stored)
     } else {
       newProfileID = UUID()
-      firstAdd = nil
+      unconfirmedAdd = nil
       notice = String(
         localized: """
           The Mac already saved “\(stored.name)” from your earlier try, and it stays as it is. \

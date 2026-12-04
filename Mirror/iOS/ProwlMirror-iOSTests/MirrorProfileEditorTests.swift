@@ -362,6 +362,36 @@ struct MirrorProfileEditorTests {
     #expect(Set(mac.store.profiles.map(\.id)).count == 3)
   }
 
+  /// An add that the Mac refused stored nothing, so it says nothing about a Profile that a
+  /// later add of this sheet stored.
+  @Test func aRefusedAddDoesNotMarkALaterStoredCopyAsAnEarlierOne() async throws {
+    let mac = FakeMac()
+    mac.store = MirrorDemoProfileStore(
+      profiles: [
+        .init(id: "a", name: "Alpha", runtime: "codex"),
+        .init(id: "b", name: "Beta", runtime: "codex"),
+      ])
+    let alpha = try mac.profile("a")
+    let beta = try mac.profile("b")
+    let editor = MirrorProfileEditorModel(start: .new(duplicating: alpha), profiles: [alpha, beta], channel: mac.channel)
+    await editor.load()
+    editor.executionMode = MirrorProfileEditorModel.unrestrictedMode
+    #expect(await editor.save() == nil)
+    #expect(editor.confirmation != nil)
+
+    // The person does not confirm, and copies the other Profile instead. The Mac stores
+    // that copy; the answer is lost and the Host started again.
+    editor.confirmation = nil
+    editor.source = beta
+    mac.loseResponses = 1
+    mac.restartsOnReconnect = true
+    let saved = try #require(await editor.save())
+
+    #expect(saved.name == "Beta Copy")
+    #expect(mac.store.profiles.map(\.name) == ["Alpha", "Beta", "Beta Copy"])
+    #expect(editor.notice == nil)
+  }
+
   @Test func anAgentChangeOnTheMacShowsTheAgentAndItsValuesAndKeepsTheName() async throws {
     let mac = FakeMac()
     mac.store = MirrorDemoProfileStore(
@@ -390,6 +420,27 @@ struct MirrorProfileEditorTests {
     #expect(saved.name == "Night Shift")
     #expect(saved.runtime == "codex")
     #expect(saved.model == "gpt-6-luna")
+  }
+
+  @Test func anAgentChangeFoundAfterALostAnswerIsNamedToo() async throws {
+    let mac = FakeMac()
+    mac.store = MirrorDemoProfileStore(
+      profiles: [.init(id: "p", name: "Reviewer", runtime: "claude", model: "claude-opus-5-5")])
+    let stored = try mac.profile("p")
+    let editor = MirrorProfileEditorModel(start: .edit(stored), profiles: [stored], channel: mac.channel)
+    await editor.load()
+    editor.model = "claude-sonnet-5-5"
+    mac.store = MirrorDemoProfileStore(
+      profiles: [.init(id: "p", name: "Reviewer", runtime: "codex", model: "gpt-6-luna", version: 2)])
+    mac.dropRequests = 1
+    mac.restartsOnReconnect = true
+
+    #expect(await editor.save() == nil)
+
+    #expect(editor.error == "The Mac did not confirm the save. Check the connection, then save again.")
+    #expect(editor.notice?.contains("changed on the Mac to Codex") == true)
+    #expect(editor.runtimeID == "codex")
+    #expect(editor.model == "gpt-6-luna")
   }
 
   // MARK: - A lost response and a Host that started again

@@ -37,6 +37,8 @@ Add Project (D2) uses the queue and the repeat rules of this slice.
     the differences with its revision. With another agent or another source, an update
     cannot make that Profile what the draft says: the draft gets a new ID, the sheet says
     that the earlier Profile stays, and the next Save adds the draft as another Profile;
+    The origin that the stored Profile is compared with is the one of the first add whose
+    answer was lost. An add that the Mac refused stored nothing and leaves no record;
   - an agent change on the Mac while the sheet is open: the draft shows the agent, model,
     effort and mode of the Mac, keeps the name that the person typed, and says so;
   - a lost response after a Host restart, or an unreachable Host: it reads `profiles` and
