@@ -169,7 +169,11 @@ final class ProjectsCommandHandler: CommandHandler {
             ?? "The folder cannot be added.")
       }
       // The stored form can differ from the resolved form (`/var` for `/private/var`).
-      let resolvedRoot = browser.fileSystem.realPath(resolved.path) ?? resolved.path
+      let fileSystem = browser.fileSystem
+      let storedPath = resolved.path
+      let resolvedRoot = try await withDeadline {
+        await Self.offConcurrencyPool { fileSystem.realPath(storedPath) ?? storedPath }
+      }
       if !browser.canRead(resolvedRoot) { throw Failure.needsMac(resolved.path) }
       entry = resolved
       let savedRoots = await MainActor.run { environment.projectRoots() }

@@ -173,10 +173,21 @@ nonisolated struct LocalFolderBrowser: Sendable {
   /// read one of them.
   private func unreadableGitFolder(_ gitDir: String) -> String? {
     guard case .folder(let resolved) = resolve(gitDir) else { return gitDir }
-    guard let text = fileSystem.readText("\(resolved)/commondir") else { return nil }
-    let commonDir = Self.absolute(text.trimmingCharacters(in: .whitespacesAndNewlines), base: resolved)
-    guard case .folder = resolve(commonDir) else { return commonDir }
-    return nil
+    // `commondir` is a file in the Git folder, which the browser can read. A Git folder
+    // without it is its own common folder. A `commondir` that is not a plain file, or that
+    // cannot be read, leaves the common folder unknown, so it counts as unreadable.
+    let commonDirFile = "\(resolved)/commondir"
+    switch fileSystem.entryType(commonDirFile) {
+    case nil:
+      return nil
+    case .other?:
+      guard let text = fileSystem.readText(commonDirFile) else { return commonDirFile }
+      let commonDir = Self.absolute(text.trimmingCharacters(in: .whitespacesAndNewlines), base: resolved)
+      guard case .folder = resolve(commonDir) else { return commonDir }
+      return nil
+    case .directory?, .symbolicLink?:
+      return commonDirFile
+    }
   }
 
   /// The path after `gitdir: ` in the text of a `.git` file.

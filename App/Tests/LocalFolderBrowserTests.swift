@@ -174,6 +174,17 @@ struct LocalFolderBrowserTests {
     #expect(browser.unreadableGitMetadata(for: plain) == nil)
     #expect(browser.unreadableGitMetadata(for: hiddenWorktree) == "\(homePath)/Documents/main/.git/worktrees/wt")
     #expect(browser.unreadableGitMetadata(for: hiddenCommon) == "\(homePath)/Documents/main/.git")
+
+    // A `commondir` that cannot be read leaves the common folder unknown.
+    let unreadableGitDir = try makeFolder("code/third/.git/worktrees/wt")
+    try fileManager.createDirectory(atPath: "\(unreadableGitDir)/commondir", withIntermediateDirectories: true)
+    let unreadable = try makeFolder("code/unreadable-wt")
+    try "gitdir: \(unreadableGitDir)\n".write(toFile: "\(unreadable)/.git", atomically: true, encoding: .utf8)
+    #expect(browser.unreadableGitMetadata(for: unreadable) == "\(unreadableGitDir)/commondir")
+    var failingFileSystem = LocalFileSystem.live
+    failingFileSystem.readText = { _ in nil }
+    let failing = LocalFolderBrowser(home: homePath, projectRoots: [], fileSystem: failingFileSystem)
+    #expect(failing.unreadableGitMetadata(for: worktree) == "\(worktree)/.git")
   }
 
   @Test func suggestionsAreRepositoriesNextToProjectsAndNotProjects() throws {
