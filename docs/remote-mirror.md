@@ -319,7 +319,8 @@ reorder and the other settings stay in Prowl on the Mac.
 
 **Settings → Projects** has the same rows. A Mac shows its projects (the name, the folder,
 and the number of worktrees when there are more than one) and **Add Project…**, which opens
-the sheet of New Session. Removing a project and its worktrees stay in Prowl on the Mac.
+the sheet of New Session. For a project that the Mac already has, the sheet says so and
+offers **Done**. Removing a project and its worktrees stay in Prowl on the Mac.
 
 After pairing, the empty Agents screen shows what the Mac lacks for a first session: a Mac
 without a project shows **Add Project…**, and a Mac without an Agent Profile that can start

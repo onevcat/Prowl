@@ -916,6 +916,61 @@ final class ProwlMirror_iOSUITests: XCTestCase {
       app.descendants(matching: .any).matching(identifier: "host-project-Kingfisher").firstMatch
         .waitForExistence(timeout: 10))
     attach("After Add Project")
+
+    // A project that the Mac has: nothing is selected from here, so Confirm says that the
+    // Mac has it and offers Done.
+    addProject.tap()
+    openPastedProject(app, path: "/Projects/Prowl")
+    let done = app.buttons["add-project-add"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10))
+    XCTAssertEqual(done.label, "Done")
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(identifier: "add-project-already-added").firstMatch.exists)
+    attach("A project that the Mac has, from Settings")
+    done.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(addProject.waitForExistence(timeout: 5))
+  }
+
+  /// New Session keeps "Select" for a project that the Mac has: the project becomes its
+  /// selection (docs-ai 099).
+  @MainActor
+  func testNewSessionSelectsAProjectThatTheMacHas() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-launch-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let project = app.descendants(matching: .any).matching(identifier: "launch-project").firstMatch
+    XCTAssertTrue(project.waitForExistence(timeout: 15))
+    project.tap()
+    let addProject = app.buttons["Add Project…"]
+    XCTAssertTrue(addProject.waitForExistence(timeout: 5))
+    addProject.tap()
+    openPastedProject(app, path: "/Projects/Prowl")
+    let select = app.buttons["add-project-add"]
+    XCTAssertTrue(select.waitForExistence(timeout: 10))
+    XCTAssertEqual(select.label, "Select")
+    XCTAssertFalse(
+      app.descendants(matching: .any).matching(identifier: "add-project-already-added").firstMatch.exists)
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: select)
+    waitForExpectations(timeout: 10)
+    select.tap()
+    XCTAssertTrue(select.waitForNonExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "label CONTAINS 'Prowl'"), evaluatedWith: project)
+    waitForExpectations(timeout: 10)
+  }
+
+  /// From the first screen of Add Project: Browse, a typed path, Open.
+  @MainActor
+  private func openPastedProject(_ app: XCUIApplication, path: String) {
+    let browse = app.buttons["add-project-browse"]
+    XCTAssertTrue(browse.waitForExistence(timeout: 10))
+    browse.tap()
+    let field = app.textFields["add-project-path"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    field.typeText(path)
+    app.buttons["add-project-open-path"].tap()
   }
 
   /// After pairing (docs-ai 099): a Mac with no pane and no project shows the project step on
@@ -937,12 +992,7 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(
       app.descendants(matching: .any).matching(identifier: "add-project-no-suggestions").firstMatch
         .waitForExistence(timeout: 10))
-    app.buttons["add-project-browse"].tap()
-    let path = app.textFields["add-project-path"]
-    XCTAssertTrue(path.waitForExistence(timeout: 10))
-    path.tap()
-    path.typeText("/Projects/Kingfisher")
-    app.buttons["add-project-open-path"].tap()
+    openPastedProject(app, path: "/Projects/Kingfisher")
     let add = app.buttons["add-project-add"]
     XCTAssertTrue(add.waitForExistence(timeout: 10))
     expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: add)

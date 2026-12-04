@@ -58,7 +58,9 @@ struct MirrorHostProjectsView: View {
     .refreshable { await model.load() }
     .task { await model.load() }
     .sheet(isPresented: $addsProject) {
-      MirrorAddProjectView(model: MirrorAddProjectModel(knownRoots: model.rootsOnTheMac, channel: model.channel)) { added in
+      MirrorAddProjectView(
+        model: MirrorAddProjectModel(knownRoots: model.rootsOnTheMac, channel: model.channel), use: .setup
+      ) { added in
         addsProject = false
         Task { await model.finish(added) }
       }
@@ -74,7 +76,7 @@ struct MirrorHostProjectsView: View {
         VStack(alignment: .leading, spacing: 2) {
           Text(project.name)
           // Two projects can have the same name in different folders.
-          Text(project.host.map { "\($0) · \(project.root)" } ?? project.root)
+          Text(project.host.map { "\($0.label) · \(project.root)" } ?? project.root)
             .font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
         }
         Spacer(minLength: 4)
@@ -157,7 +159,9 @@ struct MirrorMissingProjectStep: View {
     }
     .task { await model.load() }
     .sheet(isPresented: $addsProject) {
-      MirrorAddProjectView(model: MirrorAddProjectModel(knownRoots: model.rootsOnTheMac, channel: model.channel)) { added in
+      MirrorAddProjectView(
+        model: MirrorAddProjectModel(knownRoots: model.rootsOnTheMac, channel: model.channel), use: .setup
+      ) { added in
         addsProject = false
         Task { await model.finish(added) }
       }

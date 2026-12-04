@@ -9,7 +9,16 @@ nonisolated struct MirrorLaunchWorktree: Decodable, Identifiable, Equatable {
   /// The host of a remote folder (SSH); nil for a folder on the Mac.
   var host: Host?
   struct Host: Decodable, Equatable {
+    /// The alias of the host profile, as the sidebar shows it. Two profiles can have the
+    /// same one.
     let label: String
+    /// The ID of the host profile: what tells two hosts apart.
+    var profileID: String?
+
+    enum CodingKeys: String, CodingKey {
+      case label
+      case profileID = "profile_id"
+    }
   }
   enum CodingKeys: String, CodingKey {
     case id, name, path, host

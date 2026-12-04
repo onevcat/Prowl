@@ -9,7 +9,18 @@ struct MirrorAddProjectView: View {
   @State private var adding: Task<Void, Never>?
   @State private var pastedText = ""
   @State private var pasteRefused = false
+  private let use: Use
   let onAdded: (MirrorAddProjectModel.Added) -> Void
+
+  /// Where the sheet is open. It decides what Confirm offers for a project that the Mac
+  /// already has.
+  enum Use {
+    /// New Session: the project becomes its selection.
+    case newSession
+    /// The management page and the first steps after pairing: nothing is selected, so
+    /// Confirm only says that the Mac has the project.
+    case setup
+  }
 
   private enum Route: Hashable {
     /// A folder listing; nil is the home folder.
@@ -17,8 +28,12 @@ struct MirrorAddProjectView: View {
     case confirm(String)
   }
 
-  init(model: MirrorAddProjectModel, onAdded: @escaping (MirrorAddProjectModel.Added) -> Void) {
+  init(
+    model: MirrorAddProjectModel, use: Use = .newSession,
+    onAdded: @escaping (MirrorAddProjectModel.Added) -> Void
+  ) {
     _model = State(initialValue: model)
+    self.use = use
     self.onAdded = onAdded
   }
 
@@ -256,11 +271,19 @@ struct MirrorAddProjectView: View {
       ToolbarItem(placement: .confirmationAction) {
         if model.isAdding {
           ProgressView()
+        } else if alreadyAdded, use == .setup {
+          // Nothing to add and nothing to select: the sheet closes, and the Mac is not asked.
+          Button("Done") { dismiss() }
+            .disabled(model.confirmedPath != path)
+            .accessibilityIdentifier("add-project-add")
+            .help("Close; the Mac already has this project")
         } else {
           Button(alreadyAdded ? "Select" : "Add") { add() }
             .disabled(!model.canAdd || model.confirmedPath != path)
             .accessibilityIdentifier("add-project-add")
-            .help("Add this project on the Mac and select it in New Session")
+            .help(
+              use == .newSession
+                ? "Add this project on the Mac and select it in New Session" : "Add this project on the Mac")
         }
       }
     }
@@ -292,10 +315,13 @@ struct MirrorAddProjectView: View {
         if project.isRepository, !MirrorAddProjectModel.samePath(path, project.root) {
           Text("This folder is in a Git repository. Prowl adds the whole repository.")
         }
-        Text(
-          project.alreadyAdded
-            ? "The Mac already has this project. Select it to start a session there."
-            : "Prowl on the Mac adds the project in the background and shows that this device added it.")
+        if !project.alreadyAdded {
+          Text("Prowl on the Mac adds the project in the background and shows that this device added it.")
+        } else if use == .newSession {
+          Text("The Mac already has this project. Select it to start a session there.")
+        } else {
+          Text("The Mac already has this project.").accessibilityIdentifier("add-project-already-added")
+        }
       }
     }
   }

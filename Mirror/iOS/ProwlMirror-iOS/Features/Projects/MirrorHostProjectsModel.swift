@@ -17,10 +17,19 @@ final class MirrorHostProjectsModel {
     let root: String
     let name: String
     /// The host of a remote folder (SSH); nil for a folder on the Mac. A remote project at
-    /// the path of a project on the Mac is another project.
-    var host: String?
+    /// the path of a project on the Mac is another project, and so are the projects of two
+    /// hosts at one path.
+    var host: Host?
     let worktreeCount: Int
-    var id: String { "\(host ?? "")\n\(root)" }
+    var id: String { "\(host?.id ?? "")\n\(root)" }
+    var isOnTheMac: Bool { host == nil }
+  }
+
+  struct Host: Equatable {
+    /// The ID of the host profile on the Mac. Two profiles can have the same label, so the
+    /// label is only what the row shows. An older Host sends no ID; the label is then the ID.
+    let id: String
+    let label: String
   }
 
   private(set) var loadState = LoadState.loading
@@ -29,6 +38,9 @@ final class MirrorHostProjectsModel {
   /// The Mac stored a project that this device added, and could not open it. Such a project
   /// is not in `projects`, so the screen says what happened.
   private(set) var problem: String?
+  /// The root of the project that `problem` is about. A list that has this project on the
+  /// Mac ends the message: the Mac opened it since.
+  private var problemRoot: String?
   let channel: MirrorSetupChannel
 
   init(channel: MirrorSetupChannel) {
@@ -40,7 +52,7 @@ final class MirrorHostProjectsModel {
 
   /// The roots of the projects on the Mac, as Add Project needs them for its links and name
   /// checks. It browses the folders of the Mac, so remote projects are left out.
-  var rootsOnTheMac: [String] { projects.filter { $0.host == nil }.map(\.root) }
+  var rootsOnTheMac: [String] { projects.filter(\.isOnTheMac).map(\.root) }
 
   func load() async {
     if projects.isEmpty { loadState = .loading }
@@ -56,7 +68,7 @@ final class MirrorHostProjectsModel {
       var projects: [Project] = []
       for worktree in listing.worktrees ?? listing.items.map(\.worktree) where seen.insert(worktree.id).inserted {
         let root = MirrorAddProjectModel.trimmed(worktree.rootPath)
-        let host = worktree.host?.label
+        let host = worktree.host.map { Host(id: $0.profileID ?? $0.label, label: $0.label) }
         if let index = projects.firstIndex(where: { $0.root == root && $0.host == host }) {
           let project = projects[index]
           projects[index] = Project(
@@ -67,6 +79,10 @@ final class MirrorHostProjectsModel {
         }
       }
       self.projects = projects
+      if let problemRoot, projects.contains(where: { $0.isOnTheMac && $0.root == problemRoot }) {
+        problem = nil
+        self.problemRoot = nil
+      }
       loadState = .loaded
     } catch is CancellationError {
       return
@@ -80,6 +96,7 @@ final class MirrorHostProjectsModel {
     problem = added.problem.map {
       String(localized: "Prowl on the Mac added “\(added.name)”, but could not open it: \($0)")
     }
+    problemRoot = problem == nil ? nil : MirrorAddProjectModel.trimmed(added.root)
     await load()
   }
 }
