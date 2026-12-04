@@ -301,11 +301,13 @@ struct CLIProjectsCommandHandlerTests {
     }
     let handler = makeHandler(stub, root: project)
     let changes = LockIsolated<[MirrorRemoteChange]>([])
+    let receiver: @Sendable (MirrorRemoteChange) -> Void = { change in changes.withValue { $0.append(change) } }
 
-    let response = await RemoteChangeReceiver.$current.withValue({ change in changes.withValue { $0.append(change) } })
-    {
-      await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
-    }
+    let response = await RemoteChangeReceiver.$current.withValue(
+      receiver,
+      operation: {
+        await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
+      })
     #expect(response.error?.message == "Timed out while waiting for the add.")
     #expect(changes.value.isEmpty)
 
