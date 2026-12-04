@@ -18,6 +18,9 @@ final class MirrorHostProfilesModel {
   /// The runtime that a one-tap add is storing now.
   private(set) var adding: String?
   private(set) var error: String?
+  /// The ID of a one-tap add whose answer was lost. A list that has a Profile with this ID
+  /// shows that the add was stored.
+  private var unconfirmedAddID: String?
   let channel: MirrorSetupChannel
   /// False for the first steps after pairing: they need the agents of the Mac only when no
   /// Profile can start a session. `profiles runtimes` makes the Mac look for every agent,
@@ -48,6 +51,11 @@ final class MirrorHostProfilesModel {
         runtimes = try await channel.read(.profilesRuntimes(.init()), as: Runtimes.self).runtimes
       }
       loadState = .loaded
+      // This list has the Profile of an add that got no answer: the add is confirmed now.
+      if let unconfirmedAddID, profiles.contains(where: { $0.id == unconfirmedAddID }) {
+        self.unconfirmedAddID = nil
+        error = nil
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -74,13 +82,16 @@ final class MirrorHostProfilesModel {
     }
     guard !profiles.contains(where: { $0.runtime == runtime.runtime }) else { return nil }
     struct Stored: Decodable { let profile: MirrorLaunchProfile }
-    let add = MirrorCommandRequest.Command.profilesAdd(
-      .init(id: UUID().uuidString, name: runtime.name, runtime: runtime.runtime))
+    let id = UUID().uuidString
+    let add = MirrorCommandRequest.Command.profilesAdd(.init(id: id, name: runtime.name, runtime: runtime.runtime))
     guard case .answered(let json) = await channel.write(add, requestID: UUID()) else {
-      // Not confirmed. The list shows what the Mac has; the person can tap again.
+      // No answer. The add is stored only when a read shows a Profile with its ID. Until
+      // then the screen says that it is not confirmed; a later load that finds the ID
+      // removes the message.
+      unconfirmedAddID = id
       error = String(localized: "The Mac did not confirm the new Profile. Check the connection, then try again.")
       await load()
-      return nil
+      return profiles.first { $0.id == id }
     }
     do {
       switch try MirrorSetupAnswer<Stored>(json) {

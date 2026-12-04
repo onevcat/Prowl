@@ -79,6 +79,47 @@ struct MirrorHostProfilesTests {
     #expect(mac.store.profiles.count == 1)
   }
 
+  /// The add is stored and its answer is lost. The read that follows shows the Profile with
+  /// the ID of this add: that is a success, with no message left behind.
+  @Test func anAddWhoseAnswerIsLostIsDoneWhenTheListHasItsProfile() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel, alwaysLoadsRuntimes: false)
+    mac.store = MirrorDemoProfileStore(profiles: [])
+    await model.load()
+    let claude = try #require(model.runtimesWithoutProfile.first { $0.runtime == "claude" })
+    mac.loseWriteResponses = 1
+    mac.restartsOnReconnect = true
+
+    let added = try #require(await model.addDefaultProfile(for: claude))
+
+    #expect(added.name == "Claude Code")
+    #expect(model.error == nil)
+    #expect(!model.hasNoUsableProfile)
+    #expect(mac.store.profiles.count == 1)
+  }
+
+  /// The same, when the read after the lost answer fails too: the message stays until a
+  /// later load shows the Profile.
+  @Test func aLaterLoadThatFindsTheProfileRemovesTheUnconfirmedMessage() async throws {
+    let mac = FakeMac()
+    let model = MirrorHostProfilesModel(channel: mac.channel)
+    await model.load()
+    let claude = try #require(model.runtimesWithoutProfile.first)
+    mac.loseWriteResponses = 1
+    mac.goesOfflineAfterALostResponse = true
+
+    #expect(await model.addDefaultProfile(for: claude) == nil)
+    #expect(model.error != nil)
+
+    // "Try Again" when the Mac is back.
+    mac.reachable = true
+    await model.load()
+
+    #expect(model.error == nil)
+    #expect(model.profiles.map(\.name) == ["Codex", "Claude Code"])
+    #expect(model.runtimesWithoutProfile.isEmpty)
+  }
+
   /// The button comes from a list that can be old. A Profile that another screen made for
   /// the agent since then must not get a second one.
   @Test func anAddFromAnOldListMakesNoSecondProfileForTheAgent() async throws {

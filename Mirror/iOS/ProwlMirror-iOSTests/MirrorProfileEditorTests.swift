@@ -596,6 +596,8 @@ final class FakeMac {
   var dropRequests = 0
   /// The next adds and updates do not reach the Mac; reads do.
   var dropWrites = 0
+  /// The next adds and updates reach the Mac, and their answers do not arrive; reads work.
+  var loseWriteResponses = 0
   var reachable = true
   var goesOfflineAfterALostResponse = false
   /// The next reconnect finds a Host that started again: a new run, and no retained results.
@@ -637,8 +639,8 @@ final class FakeMac {
           result = try #require(answer)
         }
         results[requestID] = result
-        if loseResponses > 0 {
-          loseResponses -= 1
+        if loseResponses > 0 || (isWrite && loseWriteResponses > 0) {
+          if loseResponses > 0 { loseResponses -= 1 } else { loseWriteResponses -= 1 }
           if goesOfflineAfterALostResponse { reachable = false }
           throw Lost()
         }
