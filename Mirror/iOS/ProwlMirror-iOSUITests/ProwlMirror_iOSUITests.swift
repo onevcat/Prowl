@@ -761,6 +761,35 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(menu.waitForExistence(timeout: 5))
   }
 
+  /// Settings → Agent Profiles → a Mac (docs-ai 099): the Profiles of the Mac, and one tap
+  /// that adds a Profile for an installed agent that has none.
+  @MainActor
+  func testSettingsListsTheProfilesOfAMacAndAddsOneForAnInstalledAgent() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-connection-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let menu = app.descendants(matching: .any).matching(identifier: "settings-menu").firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    app.buttons["Settings…"].tap()
+    let link = app.descendants(matching: .any).matching(identifier: "host-profiles").firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 10))
+    attach("Settings with Agent Profiles")
+    link.tap()
+
+    let add = app.buttons["add-profile-claude"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Codex"].exists)
+    XCTAssertTrue(app.buttons["host-new-profile"].exists)
+    attach("Agent Profiles of a Mac")
+    add.tap()
+
+    XCTAssertTrue(app.staticTexts["Claude Code"].waitForExistence(timeout: 10))
+    XCTAssertFalse(add.waitForExistence(timeout: 2))
+    attach("After one-tap Add")
+  }
+
   /// The demo (docs-ai 098): onboarding offers it, it runs the real app on sample panes, and
   /// leaving it returns to onboarding with nothing paired.
   @MainActor

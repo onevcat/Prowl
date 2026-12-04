@@ -580,7 +580,7 @@ struct MirrorProfileEditorTests {
 /// A Mac behind a `MirrorSetupChannel`: the in-memory Profile store, the first result for a
 /// repeated request ID, and the two ways a response gets lost.
 @MainActor
-private final class FakeMac {
+final class FakeMac {
   struct Sent {
     let command: MirrorCommandRequest.Command
     let requestID: UUID

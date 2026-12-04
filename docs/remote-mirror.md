@@ -284,6 +284,16 @@ Session:
   every other case the sheet stays open with your values and says that the save is not
   confirmed.
 
+The same sheets are in **Settings → Agent Profiles**, one row for each Host entry: the
+Profiles of that Mac, **New Profile…**, and for each agent that is installed on the Mac and
+has no Profile an **Add <agent>** button that makes a Profile with the defaults of the agent
+in one tap. An entry that is not connected, or whose Mac is too old, says so. Delete,
+reorder and the other settings stay in Prowl on the Mac.
+
+After pairing, a Mac without an Agent Profile that can start a session shows the same
+**Add <agent>** and **New Profile…** buttons on the empty Agents screen, so the first
+session needs no visit to the Mac.
+
 New Session also separates three states: loading, a failed load with **Try Again**, and a
 Mac that has no project or no Profile. When the Mac has Profiles and none can start, the
 screen says why.
