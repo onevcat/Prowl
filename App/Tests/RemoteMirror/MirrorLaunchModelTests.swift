@@ -180,6 +180,64 @@ struct MirrorLaunchModelTests {
     #expect(!model.canCreate)
   }
 
+  /// A Profile that the person just saved stays selected over a reload (docs-ai 099, F7),
+  /// also when it cannot start, and the typed message stays.
+  @Test func aPinnedProfileHasPriorityOverTheDefaultChoice() async {
+    let model = MirrorLaunchModel { command in
+      if case .profiles = command { return try json(Self.profiles) }
+      return try json(Self.listing)
+    }
+    await model.load()
+    #expect(model.profileID == "available-profile")
+    model.prompt = "fix it"
+
+    model.pinnedProfileID = "disabled-profile"
+    await model.load()
+    #expect(model.profileID == "disabled-profile")
+    #expect(model.prompt == "fix it")
+    #expect(!model.canCreate)
+
+    // A pinned Profile that the Host no longer lists gives way to the default choice.
+    model.pinnedProfileID = "gone"
+    await model.load()
+    #expect(model.profileID == "available-profile")
+  }
+
+  @Test func aFailedLoadIsNotAnEmptyHost() async {
+    var fails = true
+    let model = MirrorLaunchModel { command in
+      if fails { throw CancellationError() }
+      if case .profiles = command { return try json(Self.profiles) }
+      return try json(Self.listing)
+    }
+    await model.load()
+    #expect(model.loadFailed)
+    #expect(model.profiles.isEmpty && model.worktrees.isEmpty)
+
+    fails = false
+    await model.load()
+    #expect(!model.loadFailed)
+    #expect(model.error == nil)
+    #expect(!model.profiles.isEmpty)
+  }
+
+  @Test func profilesCarryTheFieldsThatAnEditNeeds() async {
+    let catalog =
+      #"{"ok":true,"data":{"profiles":[{"id":"p","name":"Yolo","enabled":true,"runtime":"codex","#
+      + #""availability":{"status":"available"},"revision":"rev","execution_mode":"standard","#
+      + #""effective_execution_mode":"unrestricted","has_advanced":true}]}}"#
+    let model = MirrorLaunchModel { command in
+      if case .profiles = command { return try json(catalog) }
+      return try json(Self.listing)
+    }
+    await model.load()
+    let profile = model.profiles.first
+    #expect(profile?.revision == "rev")
+    #expect(profile?.executionMode == "standard")
+    #expect(profile?.effectiveExecutionMode == "unrestricted")
+    #expect(profile?.hasAdvanced == true)
+  }
+
   private static let listing =
     #"""
     {

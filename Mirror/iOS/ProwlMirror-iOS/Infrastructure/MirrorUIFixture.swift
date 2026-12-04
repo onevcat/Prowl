@@ -11,11 +11,20 @@
         makeTransport: { _ in channel })
     }
 
+    private static var profileStore = MirrorDemoProfileStore(
+      profiles: [.init(id: "fixture-profile", name: "Codex", runtime: "codex")])
+
+    /// Profile setup for the launch fixture, which has no connection.
+    static let setupChannel = MirrorSetupChannel(
+      send: { command, _ in try await launchCommand(command) },
+      hostRunID: { nil },
+      reconnect: { true }
+    )
+
     static func launchCommand(_ command: MirrorCommandRequest.Command) async throws -> MirrorJSON {
       let payload: String
       switch command {
       case .agentsInput, .agentsDispatch, .send, .promptRespond, .agentKeys: throw CancellationError()
-      case .profilesRuntimes, .profilesAdd, .profilesUpdate: throw CancellationError()
       case .list where CommandLine.arguments.contains("--mirror-ui-roster-fixture"):
         // The roster fixture's projects, with the pane IDs of `rosterPanes`.
         payload =
@@ -26,9 +35,11 @@
       case .profiles where CommandLine.arguments.contains("--mirror-ui-roster-fixture"):
         payload =
           #"{"ok":true,"data":{"profiles":[{"id":"opus","name":"Claude Code Opus","enabled":true,"runtime":"claude","availability":{"status":"available"},"model":"claude-opus-5-5","reasoning_effort":"high"},{"id":"luna","name":"Luna","enabled":true,"runtime":"codex","availability":{"status":"available"},"model":"gpt-6-luna","reasoning_effort":"xhigh","icon":"paperplane.fill"},{"id":"pi","name":"Pi Reviewer","enabled":true,"runtime":"pi","availability":{"status":"unavailable","reason":"pi is not on your shell's PATH"}}]}}"#
-      case .profiles:
-        payload =
-          #"{"ok":true,"data":{"profiles":[{"id":"fixture-profile","name":"Codex","enabled":true,"runtime":"codex","availability":{"status":"available"}}]}}"#
+      case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate:
+        // The Profiles of the fixture Mac live in memory, so New Profile and Edit work as
+        // against a Host (docs-ai 099).
+        guard let answer = profileStore.run(command) else { throw CancellationError() }
+        return answer
       case .create:
         payload =
           #"{"ok":true,"data":{"target":{"worktree":{"id":"fixture-worktree","name":"main","path":"/Projects/Prowl","root_path":"/Projects/Prowl"},"pane":{"id":"03F5535A-D08C-498C-B70B-C665AC8D02CB","title":"Codex"}}}}"#
@@ -267,11 +278,11 @@
                 panes: [pane] + MirrorUIFixture.rosterPanes,
                 capabilities: [
                   "text-v1", "history", "refresh", "launch-profile", "agents-dispatch", "agent-input",
-                  "shell-send", "agent-keys", "shell-keys",
+                  "shell-send", "agent-keys", "shell-keys", "profile-edit-v1",
                 ] + (conversation.isEmpty ? [] : ["conversation-v1"])
                   + (CommandLine.arguments.contains("--mirror-ui-no-scroll-fixture") ? [] : ["remote-scroll"])
                   + (CommandLine.arguments.contains("--mirror-ui-scroll-boundary-fixture") ? ["scroll-state-v1"] : []),
-                hostRunID: UUID(), hostName: "onevcat’s MacBook Pro")))
+                hostRunID: run, hostName: "onevcat’s MacBook Pro")))
         case .subscribe:
           if case .subscribe(let payload) = message { includesScrollState = payload.includeScrollState == true }
           onMessage?(

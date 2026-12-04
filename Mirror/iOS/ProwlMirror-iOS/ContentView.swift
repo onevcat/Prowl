@@ -86,7 +86,9 @@ struct MirrorAppRoot: View {
       if let pane = created {
         Text("Created mirror: \(pane.title)").accessibilityIdentifier("created-mirror")
       } else {
-        MirrorLaunchView(execute: MirrorUIFixture.launchCommand) { pane, _ in created = pane }
+        MirrorLaunchView(execute: MirrorUIFixture.launchCommand, setup: MirrorUIFixture.setupChannel) { pane, _ in
+          created = pane
+        }
       }
     }
   }

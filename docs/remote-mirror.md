@@ -258,6 +258,40 @@ and permissions. The first message goes in as typed: unlike `prowl create --prom
 session started from the phone has no dispatch receipt and no completion instruction, because
 you read the reply yourself.
 
+When the Host offers it (`profile-edit-v1`; update Prowl on the Mac when it does not), the
+Profile menu ends with **New Profile…** and **Edit “<name>”…**. Each opens a sheet over New
+Session:
+
+- **New Profile** starts as a copy of the selected Profile when there is one ("Start From"),
+  or from an empty Profile. Choose the agent (installed agents first), the name, and what
+  the agent supports of model, reasoning effort and mode. The name follows the agent and
+  the model until you type one. The Mac suggests models and efforts; you can type another
+  value, and an empty field means the default of the agent.
+- **Edit** changes the name, model, reasoning effort and mode of a Profile. The agent of a
+  Profile does not change; make a new Profile for another agent. A Profile that has more
+  settings on the Mac (Extra Arguments, environment variables, Dedicated Home) says so; the
+  phone does not show or change them.
+- **Save** stores the Profile on the Mac and closes the sheet. The Profile is selected in
+  New Session and the message you typed is still there. An edit applies to sessions that
+  start later.
+- A Profile that would run unrestricted asks first: **Save as Unrestricted**. A copy can run
+  unrestricted through settings that it keeps on the Mac, also when its mode says Standard.
+- When the Profile changed on the Mac while the sheet was open, nothing is saved: the sheet
+  keeps what you edited, shows the Mac's new values for the rest, and you save again.
+- When the Mac does not confirm a save (the connection dropped or timed out), the app
+  repeats the request only when it can prove that the same run of Prowl receives it;
+  otherwise it reads the Profiles and reports the save as done only when they show it. In
+  every other case the sheet stays open with your values and says that the save is not
+  confirmed.
+
+New Session also separates three states: loading, a failed load with **Try Again**, and a
+Mac that has no project or no Profile. When the Mac has Profiles and none can start, the
+screen says why.
+
+The app sends the commands of this connection one at a time: a Host accepts one command in
+progress for each connection. After a command timed out, the app opens the connection again
+before it sends the next one.
+
 A Claude Code or Codex session started with a first message opens in **Chat** at once: your
 message shows as the first bubble, with a playful line under it while the agent starts. The
 real conversation replaces it when the Host finds the agent's transcript, usually within a

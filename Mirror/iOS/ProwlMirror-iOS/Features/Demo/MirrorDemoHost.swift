@@ -10,7 +10,7 @@ final class MirrorDemoHost {
   /// What the demo Host offers. No `push-v1`: the demo never registers for notifications.
   static let capabilities = [
     "text-v1", "conversation-v1", "history", "refresh", "launch-profile", "agent-input", "shell-send",
-    "agent-keys", "shell-keys", "prompt-respond", "remote-scroll", "scroll-state-v1",
+    "agent-keys", "shell-keys", "prompt-respond", "remote-scroll", "scroll-state-v1", "profile-edit-v1",
   ]
   /// Lines one remote scroll moves the demo screen.
   static let scrollPage = 24
@@ -18,7 +18,9 @@ final class MirrorDemoHost {
   let hostName: String
   let runID = UUID()
   private(set) var panes: [MirrorDemoContent.Pane]
-  private let profiles: [MirrorDemoContent.Profile]
+  /// The Profiles of the demo Mac. New Profile and Edit change them, in memory only.
+  private var profileStore: MirrorDemoProfileStore
+  private var profiles: [MirrorDemoContent.Profile] { profileStore.profiles }
   private let clock: any Clock<Duration>
   private var connections: [WeakConnection] = []
   /// The scripted work of each pane that is running now.
@@ -30,7 +32,7 @@ final class MirrorDemoHost {
   init(content: MirrorDemoContent = .standard(), clock: any Clock<Duration> = ContinuousClock()) {
     hostName = content.hostName
     panes = content.panes
-    profiles = content.profiles
+    profileStore = MirrorDemoProfileStore(profiles: content.profiles)
     self.clock = clock
   }
 
@@ -64,8 +66,8 @@ final class MirrorDemoHost {
   func run(_ command: MirrorCommandRequest.Command) -> MirrorJSON {
     switch command {
     case .list: return listing()
-    case .profiles:
-      return Self.ok(data: .object(["profiles": .array(profiles.map(\.json))]))
+    case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate:
+      return profileStore.run(command) ?? Self.failure("profiles", code: "UNSUPPORTED", "Not a Profile command.")
     case .create(let request): return create(request)
     case .agentsInput(let input): return deliver(input)
     case .send(let input): return shell(input)
@@ -73,8 +75,6 @@ final class MirrorDemoHost {
     case .agentKeys(let input): return keys(input)
     case .agentsDispatch:
       return Self.failure("agents.dispatch", code: "UNSUPPORTED", "The demo starts agents with New Session.")
-    case .profilesRuntimes, .profilesAdd, .profilesUpdate:
-      return Self.failure("profiles", code: "UNSUPPORTED", "The demo has no Profile setup.")
     }
   }
 

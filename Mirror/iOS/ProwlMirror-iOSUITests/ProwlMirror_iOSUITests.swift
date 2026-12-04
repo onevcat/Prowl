@@ -689,6 +689,50 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["created-mirror"].waitForExistence(timeout: 5))
   }
 
+  /// New Profile from New Session (docs-ai 099): after the save the new Profile is the
+  /// selection, and the typed message is still there.
+  @MainActor
+  func testNewProfileFromNewSessionIsSelectedAndKeepsTheMessage() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-launch-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let create = app.buttons["create-and-mirror"]
+    XCTAssertTrue(create.waitForExistence(timeout: 15))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: create)
+    waitForExpectations(timeout: 15)
+    let prompt = app.descendants(matching: .any).matching(identifier: "launch-prompt").firstMatch
+    prompt.tap()
+    prompt.typeText("Update the README.")
+    app.buttons["launch-prompt-done"].tap()
+
+    app.descendants(matching: .any).matching(identifier: "launch-profile").firstMatch.tap()
+    // A menu item is found by its title; menus do not pass identifiers on.
+    let newProfile = app.buttons["New Profile…"]
+    XCTAssertTrue(newProfile.waitForExistence(timeout: 5))
+    attach("Profile menu with New Profile and Edit")
+    newProfile.tap()
+
+    let save = app.buttons["profile-editor-save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 10)
+    // The first choice is a copy of the selected Profile.
+    let name = app.textFields["profile-editor-name"]
+    XCTAssertEqual(name.value as? String, "Codex Copy")
+    attach("New Profile sheet")
+    save.tap()
+
+    XCTAssertFalse(save.waitForExistence(timeout: 3))
+    let profile = app.descendants(matching: .any).matching(identifier: "launch-profile").firstMatch
+    expectation(for: NSPredicate(format: "label CONTAINS 'Codex Copy'"), evaluatedWith: profile)
+    waitForExpectations(timeout: 10)
+    XCTAssertEqual(prompt.value as? String, "Update the README.")
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: create)
+    waitForExpectations(timeout: 10)
+    attach("New Session with the new Profile selected")
+  }
+
   /// Settings (docs-ai 098): the gear menu opens one sheet with Hosts, Notifications and About.
   @MainActor
   func testSettingsMenuOpensHostsNotificationsAndAbout() {

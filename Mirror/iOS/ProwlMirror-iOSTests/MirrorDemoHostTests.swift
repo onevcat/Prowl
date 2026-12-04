@@ -122,6 +122,30 @@ struct MirrorDemoHostTests {
       events.contains { if case .turn(let turn) = $0.payload { return turn.status == .aborted } else { return false } })
   }
 
+  /// New Profile and Edit work in the demo as against a Mac (docs-ai 099), in memory only.
+  @Test func aProfileMadeInTheDemoCanBeEditedAndStartsASession() throws {
+    let host = MirrorDemoHost(clock: DemoImmediateClock())
+    #expect(MirrorDemoHost.capabilities.contains("profile-edit-v1"))
+    #expect(host.run(.profilesRuntimes(.init())).object?["ok"] == .bool(true))
+    let id = UUID().uuidString
+
+    let added = host.run(.profilesAdd(.init(id: id, name: "Night Shift", runtime: "codex", model: "gpt-6-luna")))
+    #expect(added.object?["ok"] == .bool(true))
+    // An unrestricted Profile needs the confirmation, as on a Mac.
+    let refused = host.run(.profilesUpdate(.init(id: id, baseRevision: "demo-1", executionMode: "unrestricted")))
+    #expect(refused.object?["error"]?.object?["code"] == .string("UNRESTRICTED_NEEDS_CONFIRMATION"))
+    let updated = host.run(.profilesUpdate(.init(id: id, baseRevision: "demo-1", reasoningEffort: "high")))
+    #expect(updated.object?["ok"] == .bool(true))
+    // The revision of the first read is old now.
+    let conflict = host.run(.profilesUpdate(.init(id: id, baseRevision: "demo-1", name: "Other")))
+    #expect(conflict.object?["error"]?.object?["code"] == .string("PROFILE_CONFLICT"))
+
+    let worktree = try #require(host.pane(PaneID.idle)?.worktree)
+    let created = host.run(.create(.init(worktreeID: worktree.id, profileID: id, prompt: nil)))
+    #expect(created.object?["ok"] == .bool(true))
+    #expect(host.panes.last?.descriptor.agent == "codex")
+  }
+
   @Test(.timeLimit(.minutes(1))) func newSessionStartsTheAgentWithTheFirstMessage() async throws {
     let host = MirrorDemoHost(clock: DemoImmediateClock())
     let worktree = try #require(host.pane(PaneID.idle)?.worktree)
