@@ -35,7 +35,7 @@ Facts from `main` (`6a63d800`) that shape the design:
 | F6 | The Agents screen shows only projects that have a pane | A new project shows only in the New Session project menu |
 | F7 | `MirrorLaunchModel` restores the selection from the panes of the project it came from, and the iOS view restores the last Profile | After a save, a reload can replace the new item with an old one |
 | F8 | `RemoteFolderListing` lists one folder level with a POSIX `sh` script (name, repository, accessible, hidden; 2000 entries) | The same script can list local folders |
-| F9 | Clone lives in `CloneRepositoryView`: no client, no progress, no cancel, no `GIT_TERMINAL_PROMPT=0` | Clone needs its own slice |
+| F9 | Clone lives in `CloneRepositoryView`: no client, no progress, no cancel, no `GIT_TERMINAL_PROMPT=0` | Clone is out of scope (D4) |
 | F10 | `MirrorCommand.swift` exists twice (`App/Sources/Features/RemoteMirror/`, `Mirror/iOS/ProwlMirror-iOS/Infrastructure/`) and the copies differ | Each new command would be added twice |
 | F11 | The app is not sandboxed. Git on `~/Documents` and similar folders can fail with "Operation not permitted" or cause a macOS permission prompt | Nobody is at the Mac to answer a prompt |
 
@@ -51,7 +51,9 @@ Facts from `main` (`6a63d800`) that shape the design:
 
 - Delete, reorder or disable from the phone. Icon, placement, Dedicated Home, Extra
   Arguments and environment values stay on the Mac.
-- New folders on disk, SSH remote projects, workspaces, worktree creation.
+- Clone from a URL (D4): it is the one long operation, and it needs its own progress,
+  credentials and recovery rules. New folders on disk, SSH remote projects, workspaces,
+  worktree creation.
 - Per-launch overrides without a Profile. A share extension. Mac-as-client UI (the Mac
   client keeps New Pane as it is).
 - A tab bar.
@@ -70,10 +72,11 @@ limits:
   mode that takes effect (`effectiveExecutionMode` of the stored result), not to the picker
   value: a duplicate keeps Extra Arguments, so a Profile that shows Standard can run
   unrestricted. See "Unrestricted" under Rules.
-- **Changes are visible on the Mac.** Each remote change shows a notification on the Mac and
-  is kept on the device's row in **Paired Devices** (device, time, what changed).
+- **Changes are visible on the Mac.** Each remote change shows a toast in Prowl on the Mac
+  ("iPhone added the project FengNiao") and writes one line to the unified log. There is
+  no stored history.
 
-There is no new switch on the Mac in this plan (see D3).
+There is no new switch on the Mac (D3).
 
 ### Mac commands
 
@@ -89,7 +92,6 @@ change in review of slice B1/B2.
 | `folders list` | One folder level through the `RemoteFolderListing` script: name, repository, accessible, already added. No files | no |
 | `projects resolve` | Read only. For one path: final name, kind, resolved root, already added or not, or `FOLDER_NEEDS_MAC` | no |
 | `projects add` | Add one existing folder in the background, with the `expected_root` that `resolve` returned. Returns the worktree ID, kind, resolved root and whether it was already there | yes |
-| `projects clone` | Start a clone job (slice E1) | yes |
 
 Rules:
 
@@ -114,8 +116,8 @@ Rules:
   `confirm_unrestricted: true`, the Host stores nothing and answers
   `UNRESTRICTED_NEEDS_CONFIRMATION` with the effective mode and its cause (picker or Extra
   Arguments). The phone asks the person and repeats the request with the flag and the same
-  revisions, so the confirmation is for the version the person saw. The Mac notification
-  names the mode. D1 decides if the Host accepts the flag at all.
+  revisions, so the confirmation is for the version the person saw. The toast on the Mac
+  names the mode.
 - **Idempotency and repeats.** A repeated `profiles add` with the same UUID returns the
   stored Profile. `projects add` is idempotent by resolved path. `MirrorCommandService`
   returns the first result for a repeated request ID, during one run of the app. Today the
@@ -167,7 +169,7 @@ Rules:
 - **Mirror validation.** `MirrorCommandService.validate` rejects a Profile request that
   carries a field outside the list above, and paths that are not absolute.
 
-Capabilities: `profile-edit-v1`, `project-add-v1`, later `project-clone-v1`. A client shows
+Capabilities: `profile-edit-v1` and `project-add-v1`. A client shows
 an entry only when the Host lists the capability. On an older Host the present texts stay,
 with "Update Prowl on the Mac".
 
@@ -187,7 +189,6 @@ Retry), and no items. When every Profile is unavailable, the screen says why.
 | Suggested | The `projects suggest` rows, one tap to add. This is the first screen |
 | Browse | Folders from the home folder and from the parents of known projects; one level per screen; marks for repository, already added and no access. A field takes a pasted path |
 | Confirm | Before the add, from `projects resolve`: final name, kind and full path. A subfolder of a repository shows the repository root. A name the Mac already has shows its parent path |
-| Clone from URL | Slice E1 |
 
 **Profile editor.** Agent (installed runtimes first), Name (filled from agent and model),
 Model, Reasoning Effort and Mode. Fields follow `profiles runtimes`. **Duplicate** is the
@@ -217,17 +218,15 @@ One PR for each slice. `main` stays releasable after each.
 | A3 | Move `MirrorCommand.swift` to `Mirror/Shared` (F10) | — | none |
 | B1 | CLI `profiles runtimes / add / update`, `revision` on `profiles`; contracts, `docs/components/cli.md`, prowl-cli skill | A1 | new CLI commands |
 | B2 | CLI `projects suggest / resolve / add`, `folders list`; the path policy; same four layers | A2 | new CLI commands |
-| C1 | Mirror Host: allow-list, validation, capabilities, device-bound setup receipts, the Unrestricted rule for remote requests, Mac notification and device record; wire and security docs | A3, B1, B2 | Host accepts remote setup |
+| C1 | Mirror Host: allow-list, validation, capabilities, device-bound setup receipts, the Unrestricted rule for remote requests, the toast and log line on the Mac; wire and security docs | A3, B1, B2 | Host accepts remote setup |
 | D1 | iOS: the command queue of the roster connection and the repeat rules; Profile editor, New Session entries, selection priority, three load states; demo and fixture | C1 | iOS UI |
 | D2 | iOS: Add Project (suggested, browse, paste, confirm) on the queue and repeat rules; demo and fixture | C1 | iOS UI |
 | D3 | iOS: management page and the after-pairing steps | D1, D2 | iOS UI |
-| E1 | Clone: Mac clone client (no prompt, timeout, stages), `projects clone`, pending state in `list`, iOS screen | A2, C1 | clone from the phone |
 | F1 | Android: the same contract in `LaunchDialog.kt` and Settings | D1, D2 | Android UI |
 
 A1, A2 and A3 can run in parallel; so can B1 and B2. D1 and D2 can run in parallel after
 the queue of D1 is agreed; the first of them to merge carries it. iOS is the first
-client: the first release is complete at D2 (D3 follows). E1 and F1 do not depend on each
-other.
+client: the first release is complete at D2 (D3 follows). F1 follows iOS.
 
 ### Acceptance
 
@@ -265,14 +264,14 @@ other.
 - **Write-only environment values from the phone** — not in this entry: duplicate
   covers the frequent case without a secret on the wire.
 
-Decisions for onevcat, with the default this plan uses:
+Decisions by onevcat (2026-12-05):
 
-| # | Question | Default |
+| # | Question | Decision |
 | --- | --- | --- |
-| D1 | Can the phone create an Unrestricted Profile? | Yes, with a confirmation on the phone and a notification on the Mac |
+| D1 | Can the phone create an Unrestricted Profile? | Yes, with a confirmation on the phone |
 | D2 | Public CLI commands or private Mirror commands? | Public CLI |
-| D3 | A Mac switch "Let paired devices add projects and Profiles"? | No switch; visibility instead. The alternative is a switch that is on by default |
-| D4 | Is clone in the first release? | No; E1 follows D2 |
+| D3 | A Mac switch "Let paired devices add projects and Profiles"? | No switch |
+| D4 | Clone from the phone? | Not in this entry, to keep it simple |
 
 ## Open questions
 
@@ -280,6 +279,5 @@ Decisions for onevcat, with the default this plan uses:
   listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
   the protected list.
 - The names of the commands and capabilities.
-- Where the device record of remote changes is stored, and how long it is kept.
 
 ## Amendments
