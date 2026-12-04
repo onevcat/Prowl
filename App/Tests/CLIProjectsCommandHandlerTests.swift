@@ -78,7 +78,8 @@ struct CLIProjectsCommandHandlerTests {
         sleep: { _ in await Task.yield() },
         pollInterval: .zero,
         folderTimeout: folderTimeout,
-        addTimeout: addTimeout
+        addTimeout: addTimeout,
+        outcomeTimeout: .milliseconds(400)
       )
     )
   }
@@ -283,6 +284,26 @@ struct CLIProjectsCommandHandlerTests {
 
     #expect(response.error?.code == CLIErrorCode.projectTargetChanged)
     #expect(stub.started.isEmpty)
+  }
+
+  /// The save ends after the deadline of the command: the command still waits for it, and
+  /// reports the project as added.
+  @Test func aSaveThatEndsAfterTheDeadlineIsStillReported() async throws {
+    let stub = AppStub()
+    stub.onStart = { stub, id, entry in
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(300))
+        stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
+      }
+    }
+    let handler = makeHandler(stub, root: project)
+
+    let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
+
+    #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    let details = try JSONDecoder().decode(
+      ProjectsAddedDetails.self, from: try #require(response.error?.details).bytes)
+    #expect(details.root == stored(project))
   }
 
   @Test func aCancelledAddTellsTheAppThatNobodyWaits() async {

@@ -36,6 +36,9 @@ final class ProjectsCommandHandler: CommandHandler {
     var folderTimeout: Duration = .seconds(10)
     /// How long `projects add` waits for the add and its load.
     var addTimeout: Duration = .seconds(30)
+    /// How long `projects add` waits for the outcome of the save, which ends soon unless the
+    /// app does not run its effects any more.
+    var outcomeTimeout: Duration = .seconds(300)
   }
 
   /// Reads of the disk that run at the same time, also the ones past their deadline (for
@@ -223,7 +226,13 @@ final class ProjectsCommandHandler: CommandHandler {
     defer {
       Task { @MainActor [environment] in environment.consumeBackgroundAddOutcomes(requestID) }
     }
-    let outcomes = try await poll(until: deadline, what: "the add") {
+    // The add saves one entry through the lane: it ends soon, also when the caller left. So
+    // the command waits for its outcome past the deadline and past a cancellation, and
+    // always knows whether the list of the Mac changed (the Mirror Host shows each change).
+    let outcomes = try await poll(
+      until: ContinuousClock().now.advanced(by: environment.outcomeTimeout), what: "the add",
+      stopsOnCancellation: false
+    ) {
       environment.backgroundAddOutcomes(requestID)
     }
     guard let outcome = outcomes.first else { throw Failure.failed("The add returned no result.") }
@@ -241,9 +250,11 @@ final class ProjectsCommandHandler: CommandHandler {
         if let message = environment.loadFailure(root) { return .failure(.failed(message)) }
         return nil
       }.get()
-    } catch Failure.failed(let message) where !alreadyAdded {
-      // The Mac stored the project; only its load failed or is late. The error says that it
-      // was added, so the caller and the Mac know that the list changed.
+    } catch  where !alreadyAdded {
+      // The Mac stored the project; only its load failed, is late, or the caller left. The
+      // error says that it was added, so the caller and the Mac know that the list changed.
+      let message =
+        if case Failure.failed(let message) = error { message } else { "The command was cancelled." }
       throw Failure.addedButNotLoaded(ProjectsAddedDetails(root: root, name: project.name), message)
     }
     return ProjectsCommandProject(
@@ -295,14 +306,22 @@ final class ProjectsCommandHandler: CommandHandler {
   private func poll<Value: Sendable>(
     until deadline: ContinuousClock.Instant,
     what: String,
+    stopsOnCancellation: Bool = true,
     _ read: @MainActor () -> Value?
   ) async throws -> Value {
     let clock = ContinuousClock()
     while true {
-      try Task.checkCancellation()
+      if stopsOnCancellation { try Task.checkCancellation() }
       if let value = await MainActor.run(body: read) { return value }
       guard clock.now < deadline else { throw Failure.failed("Timed out while waiting for \(what).") }
-      await environment.sleep(environment.pollInterval)
+      if Task.isCancelled {
+        // A cancelled task does not sleep: wait in a task that is not cancelled.
+        let sleep = environment.sleep
+        let interval = environment.pollInterval
+        await Task.detached { await sleep(interval) }.value
+      } else {
+        await environment.sleep(environment.pollInterval)
+      }
     }
   }
 

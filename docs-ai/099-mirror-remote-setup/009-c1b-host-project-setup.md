@@ -24,7 +24,9 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
     project that the Mac had (`already_added`) and a repeat show no toast. An add that stored
     the project but whose load failed or was late answers `PROJECTS_FAILED` with
     `details.added` (a change to `projects add` of B2), and still shows the toast once: the
-    list of the Mac changed.
+    list of the Mac changed. To know it in each case, `projects add` waits for the outcome of
+    the save also past its deadline and past a cancellation (the save is one lane write that
+    ends soon; a safety limit of 5 minutes holds when the app runs no effects).
   - Capability `project-add-v1` (`MirrorHost`).
 - **iOS**: the demo Host answers the four commands `UNSUPPORTED`, and the UI fixture throws, as
   for the Profile commands, so the client compiles before D2.
@@ -42,7 +44,7 @@ the Host lets a paired device run the commands of B2 ([006](006-b2-projects-cli.
 ## Verification
 
 - `MirrorProjectSetupTests`: an add that stored the project but did not load shows the toast
-  once, also for a repeat; an add that stored nothing shows none; an add stores once, a repeat returns the retained result and
+  once, also for a repeat; a save that ends after the deadline of the command shows it once; an add that stored nothing shows none; an add stores once, a repeat returns the retained result and
   shows no second toast; a project that the Mac had shows no toast; a retained add answers
   only the device that sent it; the reads keep no receipt and a protected folder answers
   `FOLDER_NEEDS_MAC`; a path that is not absolute is refused; the wire form decodes as the CLI

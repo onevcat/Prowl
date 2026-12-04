@@ -36,6 +36,8 @@ struct MirrorProjectSetupTests {
     var loadFailure: String?
     /// The add fails before it stores anything, with this message.
     var addFailure: String?
+    /// The save ends this long after the add starts.
+    var saveDelay: Duration?
   }
 
   /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
@@ -43,7 +45,7 @@ struct MirrorProjectSetupTests {
     RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
   }
 
-  private func makeService(_ stub: AppStub) -> MirrorCommandService {
+  private func makeService(_ stub: AppStub, addTimeout: Duration = .seconds(30)) -> MirrorCommandService {
     let handler = ProjectsCommandHandler(
       environment: .init(
         home: home,
@@ -58,19 +60,30 @@ struct MirrorProjectSetupTests {
             stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .failed(failure))]
             return
           }
-          stub.adds.append(entry)
-          let wasThere = stub.projectRoots.contains(entry.path)
-          stub.outcomes[id] = [
-            RepositoryAddOutcome(requestedPath: entry.path, status: wasThere ? .alreadyAdded(entry) : .added(entry))
-          ]
-          if !wasThere { stub.projectRoots.append(entry.path) }
+          let save = {
+            stub.adds.append(entry)
+            let wasThere = stub.projectRoots.contains(entry.path)
+            stub.outcomes[id] = [
+              RepositoryAddOutcome(requestedPath: entry.path, status: wasThere ? .alreadyAdded(entry) : .added(entry))
+            ]
+            if !wasThere { stub.projectRoots.append(entry.path) }
+          }
+          if let delay = stub.saveDelay {
+            Task { @MainActor in
+              try? await Task.sleep(for: delay)
+              save()
+            }
+          } else {
+            save()
+          }
         },
         backgroundAddOutcomes: { stub.outcomes[$0] },
         consumeBackgroundAddOutcomes: { stub.outcomes[$0] = nil },
         worktreeID: { stub.loadFailure == nil && stub.projectRoots.contains($0) ? $0 : nil },
         loadFailure: { stub.projectRoots.contains($0) ? stub.loadFailure : nil },
         sleep: { _ in await Task.yield() },
-        pollInterval: .zero
+        pollInterval: .zero,
+        addTimeout: addTimeout
       )
     )
     return MirrorCommandService(router: CLICommandRouter(projectsHandler: handler))
@@ -136,6 +149,25 @@ struct MirrorProjectSetupTests {
     #expect(details.root == stored(project))
     #expect(details.added)
     #expect(repeated.error?.message == first.error?.message)
+    #expect(stub.adds.count == 1)
+    #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
+  }
+
+  /// The save ends after the deadline of the command. The Mac still shows the change once,
+  /// also when the device repeats the request.
+  @Test func aSaveThatEndsLateShowsTheToastOnce() async throws {
+    let stub = AppStub()
+    stub.saveDelay = .milliseconds(300)
+    let service = makeService(stub, addTimeout: .milliseconds(100))
+    let changes = record(service)
+    let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
+
+    let first = try await send(service, add)
+    let repeated = try await send(service, add)
+
+    // The project loads at once after the save, so the add succeeds although it was late.
+    #expect(first.ok)
+    #expect(try #require(repeated.data).decode(as: ProjectsCommandProject.self).root == stored(project))
     #expect(stub.adds.count == 1)
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
   }

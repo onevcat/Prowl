@@ -189,8 +189,9 @@ window do not change.
 - The command waits until the project has loaded and returns `worktree_id`, the worktree to
   give `create tab` for a new session in the project. A failed load fails with
   `PROJECTS_FAILED`.
-- The whole command stops after 30 seconds with `PROJECTS_FAILED`. The add can still finish
-  after that: `projects resolve` reports `already_added: true` when it did.
+- The whole command stops after 30 seconds with `PROJECTS_FAILED`. It waits for the outcome of
+  the save also past that time (the save ends soon), so when the project was stored the error
+  has `details.added`.
 
 ## Errors
 
