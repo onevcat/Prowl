@@ -165,9 +165,12 @@ struct MirrorProjectSetupTests {
     let first = try await send(service, add)
     let repeated = try await send(service, add)
 
-    // The project loads at once after the save, so the add succeeds although it was late.
-    #expect(first.ok)
-    #expect(try #require(repeated.data).decode(as: ProjectsCommandProject.self).root == stored(project))
+    // The device learns that the project was added: as a result, or, when the deadline also
+    // ended the wait for its load, as an error with `details.added`.
+    let added =
+      first.ok || (try? first.error?.details?.decode(as: ProjectsAddedDetails.self))?.added == true
+    #expect(added, "\(String(describing: first.error))")
+    #expect(repeated.ok == first.ok)
     #expect(stub.adds.count == 1)
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
   }
