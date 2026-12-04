@@ -304,7 +304,7 @@ Decisions by onevcat (2026-12-05):
 - 2026-12-05: slice B1, `profiles runtimes`, `profiles add`, `profiles update` — see [004-b1-profiles-cli.md](004-b1-profiles-cli.md)
 - 2026-12-05: slice C1 is delivered as C1a (Profile half and the shared parts) and C1b (project half) — see [007-c1a-host-profile-setup.md](007-c1a-host-profile-setup.md)
 - 2026-12-05: slice D1, iOS command queue and Profile editor — see [008-d1-ios-profile-editor.md](008-d1-ios-profile-editor.md)
-- 2026-12-05: slice D3 is delivered as D3a (Profile half) and D3b (project half) — see [011-d3a-ios-profile-management.md](011-d3a-ios-profile-management.md)
+- 2026-12-05: slice D3 is delivered as D3a (Profile half) and D3b (project half) — see [011-d3a-ios-profile-management.md](011-d3a-ios-profile-management.md) and [012-d3b-ios-project-management.md](012-d3b-ios-project-management.md)
 - 2026-12-05: slice A2, a repository add with a result per folder — see [005-a2-repository-add.md](005-a2-repository-add.md)
 - 2026-12-05: slice B2, `projects suggest`, `projects resolve`, `projects add`, `folders list` — see [006-b2-projects-cli.md](006-b2-projects-cli.md)
 - 2026-12-05: slice C1b, the Mirror Host accepts project setup — see [009-c1b-host-project-setup.md](009-c1b-host-project-setup.md)

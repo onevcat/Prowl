@@ -317,9 +317,14 @@ has no Profile an **Add <agent>** button that makes a Profile with the defaults 
 in one tap. An entry that is not connected, or whose Mac is too old, says so. Delete,
 reorder and the other settings stay in Prowl on the Mac.
 
-After pairing, a Mac without an Agent Profile that can start a session shows the same
-**Add <agent>** and **New Profile…** buttons on the empty Agents screen, so the first
-session needs no visit to the Mac.
+**Settings → Projects** has the same rows. A Mac shows its projects (the name, the folder,
+and the number of worktrees when there are more than one) and **Add Project…**, which opens
+the sheet of New Session. Removing a project and its worktrees stay in Prowl on the Mac.
+
+After pairing, the empty Agents screen shows what the Mac lacks for a first session: a Mac
+without a project shows **Add Project…**, and a Mac without an Agent Profile that can start
+a session shows the same **Add <agent>** and **New Profile…** buttons. The first session
+needs no visit to the Mac.
 
 New Session also separates three states: loading, a failed load with **Try Again**, and a
 Mac that has no project or no Profile. When the Mac has Profiles and none can start, the

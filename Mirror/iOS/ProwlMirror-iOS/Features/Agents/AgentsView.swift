@@ -145,6 +145,10 @@ struct AgentsView: View {
           Button("New Session", systemImage: "plus") { launchRequest = .init(paneIDs: []) }
             .buttonStyle(.glassProminent)
         }
+        // Where, then who: the order of New Session.
+        if session.supportsProjectAdd {
+          MirrorMissingProjectStep(channel: session.setupChannel)
+        }
         if session.supportsProfileEdit {
           MirrorMissingProfileStep(channel: session.setupChannel)
         }

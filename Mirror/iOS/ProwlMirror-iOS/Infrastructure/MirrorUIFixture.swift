@@ -11,10 +11,10 @@
         makeTransport: { _ in channel })
     }
 
-    /// `--mirror-ui-new-mac-fixture`: a Mac right after pairing, with no pane and no Agent
-    /// Profile (docs-ai 099). With `--mirror-ui-profiles-fail-first-fixture` every `profiles`
-    /// read fails for the first seconds after launch. A count of reads would not do: the
-    /// screen can load more than once while it settles.
+    /// `--mirror-ui-new-mac-fixture`: a Mac right after pairing, with no pane, no project and
+    /// no Agent Profile (docs-ai 099). With `--mirror-ui-profiles-fail-first-fixture` every
+    /// `profiles` read fails for the first seconds after launch. A count of reads would not
+    /// do: the screen can load more than once while it settles.
     static var isNewMac: Bool { CommandLine.arguments.contains("--mirror-ui-new-mac-fixture") }
     static let profilesFailSeconds: TimeInterval = 8
     private static let profilesFailUntil: Date? =
@@ -35,7 +35,7 @@
         .init(path: "/Projects/Kingfisher/Sources"),
         .init(path: "/Projects/Notes"),
       ],
-      projects: ["/Projects/Prowl"])
+      projects: isNewMac ? [] : ["/Projects/Prowl"])
 
     /// Profile and project setup for the launch fixture, which has no connection.
     static let setupChannel = MirrorSetupChannel(
@@ -54,6 +54,12 @@
         // The roster fixture's projects, with the pane IDs of `rosterPanes`.
         payload =
           #"{"ok":true,"data":{"items":[{"pane":{"id":"A1000000-0000-0000-0000-000000000004"},"worktree":{"id":"/demo/Prowl/","name":"main","path":"/demo/Prowl/","root_path":"/demo/Prowl/"}},{"pane":{"id":"A1000000-0000-0000-0000-000000000003"},"worktree":{"id":"/demo/Prowl-mirror/","name":"feat/mirror-ios","path":"/demo/Prowl-mirror/","root_path":"/demo/Prowl/"}},{"pane":{"id":"A1000000-0000-0000-0000-000000000001"},"worktree":{"id":"/demo/Kingfisher/","name":"main","path":"/demo/Kingfisher/","root_path":"/demo/Kingfisher/"}},{"pane":{"id":"A1000000-0000-0000-0000-000000000002"},"worktree":{"id":"/demo/Kingfisher-8.4/","name":"release/8.4","path":"/demo/Kingfisher-8.4/","root_path":"/demo/Kingfisher/"}},{"pane":{"id":"A1000000-0000-0000-0000-000000000007"},"worktree":{"id":"/demo/FengNiao/","name":"main","path":"/demo/FengNiao/","root_path":"/demo/FengNiao/"}}]}}"#
+      case .list where isNewMac:
+        // A Mac without a project: only what Add Project added.
+        return .object([
+          "ok": .bool(true),
+          "data": .object(["items": .array([]), "worktrees": .array(projectStore.worktrees.map(\.json))]),
+        ])
       case .list:
         // The projects that Add Project added follow the fixture project, as `list` reports
         // projects without a pane in `worktrees`.

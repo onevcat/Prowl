@@ -880,6 +880,82 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     attach("After the first Profile")
   }
 
+  /// Settings → Projects → a Mac (docs-ai 099): the projects of the Mac, and the Add Project
+  /// sheet of New Session.
+  @MainActor
+  func testSettingsListsTheProjectsOfAMacAndAddsOne() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-connection-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let menu = app.descendants(matching: .any).matching(identifier: "settings-menu").firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    app.buttons["Settings…"].tap()
+    let link = app.descendants(matching: .any).matching(identifier: "host-projects").firstMatch
+    XCTAssertTrue(link.waitForExistence(timeout: 10))
+    attach("Settings with Projects")
+    link.tap()
+
+    let addProject = app.buttons["host-add-project"]
+    XCTAssertTrue(addProject.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "host-project-Prowl").firstMatch.exists)
+    attach("Projects of a Mac")
+    addProject.tap()
+
+    let suggestion = app.buttons["add-project-suggestion-Kingfisher"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+    suggestion.tap()
+    let add = app.buttons["add-project-add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: add)
+    waitForExpectations(timeout: 10)
+    add.tap()
+
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(identifier: "host-project-Kingfisher").firstMatch
+        .waitForExistence(timeout: 10))
+    attach("After Add Project")
+  }
+
+  /// After pairing (docs-ai 099): a Mac with no pane and no project shows the project step on
+  /// the empty Agents screen, above the Profile step. A pasted path adds the first project.
+  @MainActor
+  func testANewMacOffersTheFirstProjectOnTheEmptyAgentsScreen() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-connection-fixture", "--mirror-ui-new-mac-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let addProject = app.buttons["missing-project-add"]
+    XCTAssertTrue(addProject.waitForExistence(timeout: 20))
+    XCTAssertTrue(app.staticTexts["missing-project-step"].exists)
+    XCTAssertTrue(app.buttons["add-profile-claude"].waitForExistence(timeout: 10))
+    attach("First steps on a Mac without a project and a Profile")
+    addProject.tap()
+
+    // A Mac without a project has no folder to suggest from.
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(identifier: "add-project-no-suggestions").firstMatch
+        .waitForExistence(timeout: 10))
+    app.buttons["add-project-browse"].tap()
+    let path = app.textFields["add-project-path"]
+    XCTAssertTrue(path.waitForExistence(timeout: 10))
+    path.tap()
+    path.typeText("/Projects/Kingfisher")
+    app.buttons["add-project-open-path"].tap()
+    let add = app.buttons["add-project-add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: add)
+    waitForExpectations(timeout: 10)
+    add.tap()
+
+    // The Mac has a project now: the step goes away, and the Profile step stays.
+    XCTAssertTrue(addProject.waitForNonExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["missing-project-step"].exists)
+    XCTAssertTrue(app.buttons["add-profile-claude"].exists)
+    attach("After the first project")
+  }
+
   /// The demo (docs-ai 098): onboarding offers it, it runs the real app on sample panes, and
   /// leaving it returns to onboarding with nothing paired.
   @MainActor

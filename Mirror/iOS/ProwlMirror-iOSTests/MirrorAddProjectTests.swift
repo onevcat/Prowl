@@ -333,7 +333,7 @@ extension MirrorAddProjectModel {
 
 /// A Mac with projects in memory, whose answers can be lost or whose run can change.
 @MainActor
-private final class FakeProjectMac {
+final class FakeProjectMac {
   struct Sent {
     let command: MirrorCommandRequest.Command
     let requestID: UUID
