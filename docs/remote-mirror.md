@@ -284,6 +284,33 @@ Session:
   every other case the sheet stays open with your values and says that the save is not
   confirmed.
 
+When the Host offers it (`project-add-v1`; update Prowl on the Mac when it does not), the
+project menu ends with **Add Project…**, and a Mac without a project offers it in place of
+the hint. It opens a sheet over New Session:
+
+- **Suggested** is the first screen: the Git repositories in the folders that hold the
+  projects of the Mac, newest first. Tap one to confirm it.
+- **Browse Folders on the Mac** starts at the home folder, with links to the folders of your
+  projects, and shows one folder level on each screen. A repository opens the confirmation;
+  **Use Folder** takes the folder on screen. A folder that macOS protects (Desktop, Documents,
+  Downloads, Library, a volume) shows **Add on the Mac** and does not open: Prowl does not
+  look inside it for a device, so that macOS does not ask on the Mac while nobody is there.
+  Add such a folder in Prowl on the Mac once. A field takes a pasted path (`~/` is the home
+  folder of the Mac).
+- **Confirm Project** shows what the Mac would add: the name, the kind (Git repository or
+  Folder) and the full path. A folder inside a repository adds the whole repository. When New
+  Session already lists a project with the same name, the screen also shows the folder that
+  holds this one. **Add** stores the project on the Mac (**Select** when the Mac has it
+  already); the sheet closes, the project is selected in New Session, and the message you
+  typed is still there.
+- When the folder makes another project on the Mac by the time you add it, nothing is added:
+  the screen shows the new project and you add again.
+- When the Mac stored the project and could not open it, the add is done: the sheet closes
+  and New Session says why.
+- When the Mac does not confirm the add, the app follows the same rules as for a Profile: it
+  repeats the request only for the same run of Prowl, otherwise it asks the Mac whether it
+  has the project, and reports the add as done only when it does.
+
 The same sheets are in **Settings → Agent Profiles**, one row for each Host entry: the
 Profiles of that Mac, **New Profile…**, and for each agent that is installed on the Mac and
 has no Profile an **Add <agent>** button that makes a Profile with the defaults of the agent
