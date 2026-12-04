@@ -733,6 +733,64 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     attach("New Session with the new Profile selected")
   }
 
+  /// Add Project (docs-ai 099 D2): a suggested repository is added from New Session, selected,
+  /// and the typed message stays.
+  @MainActor
+  func testAddProjectFromNewSessionIsSelectedAndKeepsTheMessage() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-launch-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let create = app.buttons["create-and-mirror"]
+    XCTAssertTrue(create.waitForExistence(timeout: 15))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: create)
+    waitForExpectations(timeout: 15)
+    let prompt = app.descendants(matching: .any).matching(identifier: "launch-prompt").firstMatch
+    prompt.tap()
+    prompt.typeText("Fix the flaky test.")
+    app.buttons["launch-prompt-done"].tap()
+
+    app.descendants(matching: .any).matching(identifier: "launch-project").firstMatch.tap()
+    // A menu item is found by its title; menus do not pass identifiers on.
+    let addProject = app.buttons["Add Project…"]
+    XCTAssertTrue(addProject.waitForExistence(timeout: 5))
+    attach("Project menu with Add Project")
+    addProject.tap()
+
+    let suggestion = app.buttons["add-project-suggestion-Kingfisher"]
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+    attach("Suggested projects")
+
+    // Browse starts at the home folder; a protected folder says to add it on the Mac.
+    app.buttons["add-project-browse"].tap()
+    let documents = app.descendants(matching: .any).matching(identifier: "add-project-needs-mac-Documents").firstMatch
+    XCTAssertTrue(documents.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textFields["add-project-path"].exists)
+    attach("Browse the home folder")
+    // The back button of the sheet, before "Use Folder".
+    app.navigationBars["Home"].buttons.element(boundBy: 0).tap()
+
+    XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+    suggestion.tap()
+
+    let add = app.buttons["add-project-add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: add)
+    waitForExpectations(timeout: 10)
+    XCTAssertTrue(app.staticTexts["/Projects/Kingfisher"].exists)
+    attach("Confirm the project")
+    add.tap()
+
+    XCTAssertTrue(add.waitForNonExistence(timeout: 10))
+    let project = app.descendants(matching: .any).matching(identifier: "launch-project").firstMatch
+    expectation(for: NSPredicate(format: "label CONTAINS 'Kingfisher'"), evaluatedWith: project)
+    waitForExpectations(timeout: 10)
+    XCTAssertEqual(prompt.value as? String, "Fix the flaky test.")
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: create)
+    waitForExpectations(timeout: 10)
+    attach("New Session with the new project selected")
+  }
+
   /// Settings (docs-ai 098): the gear menu opens one sheet with Hosts, Notifications and About.
   @MainActor
   func testSettingsMenuOpensHostsNotificationsAndAbout() {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What Profile setup needs from the connection to one Mac (docs-ai 099).
+/// What Profile and project setup need from the connection to one Mac (docs-ai 099).
 struct MirrorSetupChannel {
   /// Sends one command with this request ID on the connection without a pane subscription,
   /// and returns the CLI JSON of the Host. With a `run`, the command goes out only on a
@@ -73,7 +73,22 @@ nonisolated enum MirrorSetupAnswer<Payload: Decodable> {
   struct Rejection: Decodable, Equatable {
     struct Details: Decodable, Equatable {
       /// `execution_mode` or `extra_arguments`, for `UNRESTRICTED_NEEDS_CONFIRMATION`.
-      let cause: String?
+      var cause: String?
+      /// The protected folder, for `FOLDER_NEEDS_MAC`.
+      var path: String?
+      /// The root that the person confirmed and the root that the folder makes now, for
+      /// `PROJECT_TARGET_CHANGED`.
+      var expectedRoot: String?
+      var root: String?
+      /// For `PROJECTS_FAILED` of `projects add`: the Mac stored the project, and its load
+      /// failed or timed out. `name` is the name of that project.
+      var added: Bool?
+      var name: String?
+
+      enum CodingKeys: String, CodingKey {
+        case cause, path, root, added, name
+        case expectedRoot = "expected_root"
+      }
     }
     let code: String?
     let message: String

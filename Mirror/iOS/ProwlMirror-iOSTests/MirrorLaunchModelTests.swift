@@ -185,6 +185,36 @@ struct MirrorLaunchModelTests {
     #expect(model.profileID == "available-profile")
   }
 
+  /// A project that the person just added stays selected over a reload (docs-ai 099, F7),
+  /// before the project the person started from, and the typed message stays.
+  @Test func aPinnedWorktreeHasPriorityOverTheRestoredSelection() async {
+    let listing =
+      #"{"ok":true,"data":{"items":[{"pane":{"id":"AAAAAAAA-0000-0000-0000-000000000001"},"#
+      + #""worktree":{"id":"/A/","name":"main","path":"/A/","root_path":"/A/"}}],"#
+      + #""worktrees":[{"id":"/A/","name":"main","path":"/A/","root_path":"/A/"},"#
+      + #"{"id":"/New/","name":"main","path":"/New/","root_path":"/New/"}]}}"#
+    let model = MirrorLaunchModel { command in
+      if case .profiles = command { return try json(Self.profiles) }
+      return try json(listing)
+    }
+    model.focusProject(paneIDs: ["AAAAAAAA-0000-0000-0000-000000000001"])
+    await model.load()
+    #expect(model.worktreeID == "/A/")
+    model.prompt = "fix it"
+
+    model.pinnedWorktreeID = "/New/"
+    model.focusProject(paneIDs: ["AAAAAAAA-0000-0000-0000-000000000001"])
+    await model.load()
+    #expect(model.worktreeID == "/New/")
+    #expect(model.prompt == "fix it")
+    #expect(model.canCreate)
+
+    // A pinned worktree that the Host no longer lists gives way to the restored selection.
+    model.pinnedWorktreeID = "gone"
+    await model.load()
+    #expect(model.worktreeID == "/A/")
+  }
+
   @Test func aFailedLoadIsNotAnEmptyHost() async {
     var fails = true
     let model = MirrorLaunchModel { command in

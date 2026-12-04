@@ -45,6 +45,8 @@ final class MirrorHostSession {
   var supportsLaunch: Bool { capabilities.contains("launch-profile") }
   /// The Host can create and change Agent Profiles for this device (docs-ai 099).
   var supportsProfileEdit: Bool { capabilities.contains("profile-edit-v1") }
+  /// The Host can add a folder on the Mac as a project for this device (docs-ai 099).
+  var supportsProjectAdd: Bool { capabilities.contains("project-add-v1") }
   var supportsShellLaunch: Bool { capabilities.contains("launch-shell") }
   /// `nil` until the Host listed its capabilities on this connection.
   var supportsPush: Bool? { status == .ready ? capabilities.contains(MirrorPushContract.capability) : nil }

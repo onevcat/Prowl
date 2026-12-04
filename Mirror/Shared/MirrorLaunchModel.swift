@@ -70,6 +70,10 @@ final class MirrorLaunchModel {
   /// the list it is the selection, also after a reload, and also when it cannot start yet:
   /// the screen then says why.
   var pinnedProfileID: String?
+  /// The worktree of the project that the person just added from this client (docs-ai 099).
+  /// While it is in the list it is the selection, also after a reload, and before the project
+  /// the person started from.
+  var pinnedWorktreeID: String?
   private let execute: (MirrorCommandRequest.Command) async throws -> MirrorJSON
 
   init(
@@ -112,6 +116,9 @@ final class MirrorLaunchModel {
         applyProjectSelection()
       } else if !worktrees.contains(where: { $0.id == worktreeID }) {
         worktreeID = worktrees.first?.id
+      }
+      if let pinnedWorktreeID, worktrees.contains(where: { $0.id == pinnedWorktreeID }) {
+        worktreeID = pinnedWorktreeID
       }
       if supportsProfiles {
         let catalog: Catalog = try await response(.profiles(.init()))

@@ -15,7 +15,12 @@ struct MirrorLaunchView: View {
   /// The way to create and edit Agent Profiles on the Mac (docs-ai 099). Nil when the Host
   /// does not offer it; the screen then keeps its hints for the Mac.
   private let setup: MirrorSetupChannel?
+  /// The way to add projects on the Mac (docs-ai 099). Nil when the Host does not offer it.
+  private let projectSetup: MirrorSetupChannel?
   @State private var profileEditor: ProfileEditorRequest?
+  @State private var addsProject = false
+  /// The Mac stored a project that this device added, and could not load it.
+  @State private var addedProjectProblem: String?
 
   private struct ProfileEditorRequest: Identifiable {
     let id = UUID()
@@ -29,11 +34,13 @@ struct MirrorLaunchView: View {
   init(
     execute: @escaping (MirrorCommandRequest.Command) async throws -> MirrorJSON,
     setup: MirrorSetupChannel? = nil,
+    projectSetup: MirrorSetupChannel? = nil,
     paneIDs: [String] = [],
     onCreated: @escaping (MirrorPaneDescriptor, String?) -> Void
   ) {
     _model = State(initialValue: MirrorLaunchModel(execute: execute))
     self.setup = setup
+    self.projectSetup = projectSetup
     self.paneIDs = paneIDs
     self.onCreated = onCreated
   }
@@ -85,6 +92,10 @@ struct MirrorLaunchView: View {
           .font(.footnote).foregroundStyle(.secondary)
           .padding(.horizontal, 6)
       }
+      if let addedProjectProblem {
+        MirrorFailureLabel(text: addedProjectProblem).font(.footnote)
+          .accessibilityIdentifier("launch-added-project-problem")
+      }
       if !model.isLoading, !model.loadFailed {
         if model.worktrees.isEmpty || model.profiles.isEmpty {
           emptyHints
@@ -129,6 +140,22 @@ struct MirrorLaunchView: View {
         }
       }
     }
+    .sheet(isPresented: $addsProject) {
+      if let projectSetup {
+        MirrorAddProjectView(
+          model: MirrorAddProjectModel(knownRoots: model.worktrees.map(\.rootPath), channel: projectSetup)
+        ) { added in
+          addsProject = false
+          // The new project is the selection, before the project the person started from,
+          // and the typed message stays in the model.
+          if let worktreeID = added.worktreeID { model.pinnedWorktreeID = worktreeID }
+          addedProjectProblem = added.problem.map {
+            String(localized: "Prowl on the Mac added “\(added.name)”, but could not open it: \($0)")
+          }
+          Task { await load() }
+        }
+      }
+    }
   }
 
   private func load() async {
@@ -162,19 +189,22 @@ struct MirrorLaunchView: View {
   }
 
   /// Worktrees grouped by repository, in the Host's order.
-  private var projects: [(name: String, worktrees: [MirrorLaunchWorktree])] {
+  private var projects: [(root: String, name: String, worktrees: [MirrorLaunchWorktree])] {
     var order: [String] = []
     var byRoot: [String: [MirrorLaunchWorktree]] = [:]
     for worktree in model.worktrees {
       if byRoot[worktree.rootPath] == nil { order.append(worktree.rootPath) }
       byRoot[worktree.rootPath, default: []].append(worktree)
     }
-    return order.map { root in (name: URL(fileURLWithPath: root).lastPathComponent, worktrees: byRoot[root] ?? []) }
+    return order.map { root in
+      (root: root, name: URL(fileURLWithPath: root).lastPathComponent, worktrees: byRoot[root] ?? [])
+    }
   }
 
   private var projectMenu: some View {
     Menu {
-      ForEach(projects, id: \.name) { project in
+      // Two projects can have the same name in different folders.
+      ForEach(projects, id: \.root) { project in
         if project.worktrees.count == 1, let only = project.worktrees.first {
           worktreeButton(only, label: project.name)
         } else {
@@ -183,10 +213,16 @@ struct MirrorLaunchView: View {
           }
         }
       }
+      if projectSetup != nil {
+        Section {
+          Button("Add Project…", systemImage: "plus") { addsProject = true }
+            .accessibilityIdentifier("launch-add-project")
+        }
+      }
     } label: {
       chip(systemImage: "folder", text: selectedWorktree.map(\.label) ?? String(localized: "Choose a project"))
     }
-    .disabled(model.worktrees.isEmpty)
+    .disabled(model.worktrees.isEmpty && projectSetup == nil)
     .accessibilityIdentifier("launch-project")
     .help("The Host project and worktree the agent runs in")
   }
@@ -194,6 +230,8 @@ struct MirrorLaunchView: View {
   private func worktreeButton(_ worktree: MirrorLaunchWorktree, label: String) -> some View {
     Button {
       model.worktreeID = worktree.id
+      // A choice of the person replaces the project that was just added.
+      model.pinnedWorktreeID = nil
     } label: {
       if worktree.id == model.worktreeID {
         Label(label, systemImage: "checkmark")
@@ -314,7 +352,18 @@ struct MirrorLaunchView: View {
   @ViewBuilder private var emptyHints: some View {
     VStack(alignment: .leading, spacing: 6) {
       if model.worktrees.isEmpty {
-        Label("Open a project in Prowl on the Mac, then refresh.", systemImage: "folder.badge.questionmark")
+        if projectSetup != nil {
+          Button("This Mac has no project. Add one…", systemImage: "folder.badge.plus") { addsProject = true }
+            .accessibilityIdentifier("launch-add-first-project")
+            .help("Add a folder on the Mac as a project from this device")
+        } else {
+          Label(
+            """
+            Open a project in Prowl on the Mac, then refresh. \
+            To add one from this device, update Prowl on the Mac.
+            """,
+            systemImage: "folder.badge.questionmark")
+        }
       }
       if model.profiles.isEmpty {
         if setup != nil {

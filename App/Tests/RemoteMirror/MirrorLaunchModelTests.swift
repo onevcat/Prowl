@@ -203,6 +203,29 @@ struct MirrorLaunchModelTests {
     #expect(model.profileID == "available-profile")
   }
 
+  /// A project that the person just added stays selected over a reload (docs-ai 099, F7).
+  @Test func aPinnedWorktreeHasPriorityOverTheRestoredSelection() async {
+    let listing =
+      #"{"ok":true,"data":{"items":[{"worktree":{"id":"/A/","name":"main","path":"/A/","root_path":"/A/"}}],"#
+      + #""worktrees":[{"id":"/A/","name":"main","path":"/A/","root_path":"/A/"},"#
+      + #"{"id":"/New/","name":"main","path":"/New/","root_path":"/New/"}]}}"#
+    let model = MirrorLaunchModel { command in
+      if case .profiles = command { return try json(Self.profiles) }
+      return try json(listing)
+    }
+    await model.load()
+    #expect(model.worktreeID == "/A/")
+
+    model.pinnedWorktreeID = "/New/"
+    model.worktreeID = "/A/"
+    await model.load()
+    #expect(model.worktreeID == "/New/")
+
+    model.pinnedWorktreeID = "gone"
+    await model.load()
+    #expect(model.worktreeID == "/New/")
+  }
+
   @Test func aFailedLoadIsNotAnEmptyHost() async {
     var fails = true
     let model = MirrorLaunchModel { command in

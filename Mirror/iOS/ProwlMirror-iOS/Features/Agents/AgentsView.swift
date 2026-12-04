@@ -84,6 +84,7 @@ struct AgentsView: View {
         MirrorLaunchView(
           execute: { try await session.command($0) },
           setup: session.supportsProfileEdit ? session.setupChannel : nil,
+          projectSetup: session.supportsProjectAdd ? session.setupChannel : nil,
           paneIDs: request.paneIDs
         ) { pane, kickoff in
           launchRequest = nil
