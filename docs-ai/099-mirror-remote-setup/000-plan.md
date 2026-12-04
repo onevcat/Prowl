@@ -278,6 +278,16 @@ Decisions by onevcat (2026-12-05):
 - F11 is read from code and documents. Which folders prompt, and which reads prompt (a
   listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
   the protected list.
+- The owner accepts the prompt risk: the worst case equals the present state, where the
+  folder is added on the Mac once. B2 also measures whether the policy can be narrower than
+  the rule above, in this order:
+  - whether macOS grants per folder class (all of `~/Documents` after one consent) and to
+    Prowl as the responsible process, so that a `cd` in a Prowl terminal or one project
+    already in that class opens the whole class without a prompt;
+  - whether a read that has no consent yet blocks or fails, and whether a probe in a child
+    process with a timeout turns it into `FOLDER_NEEDS_MAC` while the prompt stays on the
+    Mac for later.
+  Until B2 has the measurements, the rule above stays.
 - The names of the commands and capabilities.
 
 ## Amendments
