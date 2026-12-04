@@ -34,6 +34,11 @@ struct MirrorProjectSetupTests {
     var outcomes: [UUID: [RepositoryAddOutcome]] = [:]
   }
 
+  /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
+  private func stored(_ path: String) -> String {
+    RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
+  }
+
   private func makeService(_ stub: AppStub) -> MirrorCommandService {
     let handler = ProjectsCommandHandler(
       environment: .init(
@@ -87,7 +92,7 @@ struct MirrorProjectSetupTests {
     let stub = AppStub()
     let service = makeService(stub)
     let changes = record(service)
-    let add = request(.projectsAdd(.init(path: project, expectedRoot: project)))
+    let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
 
     let first = try await send(service, add)
     // The response was lost: the client repeats the request with its ID.
@@ -95,8 +100,8 @@ struct MirrorProjectSetupTests {
 
     #expect(first.command == "projects.add")
     let payload = try #require(first.data).decode(as: ProjectsCommandProject.self)
-    #expect(payload.root == project)
-    #expect(payload.worktreeID == project)
+    #expect(payload.root == stored(project))
+    #expect(payload.worktreeID == stored(project))
     #expect(!payload.alreadyAdded)
     #expect(try #require(repeated.data).decode(as: ProjectsCommandProject.self) == payload)
     #expect(stub.adds.count == 1)
@@ -107,11 +112,12 @@ struct MirrorProjectSetupTests {
 
   @Test func aProjectTheMacHadAddsNothingAndShowsNoToast() async throws {
     let stub = AppStub()
-    stub.projectRoots = [project]
+    stub.projectRoots = [stored(project)]
     let service = makeService(stub)
     let changes = record(service)
 
-    let response = try await send(service, request(.projectsAdd(.init(path: project, expectedRoot: project))))
+    let response = try await send(
+      service, request(.projectsAdd(.init(path: project, expectedRoot: stored(project)))))
 
     #expect(try #require(response.data).decode(as: ProjectsCommandProject.self).alreadyAdded)
     #expect(changes.items.isEmpty)
@@ -120,7 +126,7 @@ struct MirrorProjectSetupTests {
   @Test func aRetainedAddAnswersOnlyTheDeviceThatSentIt() async throws {
     let stub = AppStub()
     let service = makeService(stub)
-    let add = request(.projectsAdd(.init(path: project, expectedRoot: project)))
+    let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
     _ = try await send(service, add)
 
     let stolen = try await send(service, add, device: MirrorCommandDevice(id: UUID(), name: "iPad"))
