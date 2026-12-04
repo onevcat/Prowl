@@ -148,15 +148,9 @@ final class MirrorCommandService {
 
   private func validate(_ command: MirrorCommandRequest.Command) -> MirrorJSON? {
     switch command {
-    case .list, .profiles, .profilesRuntimes, .projectsSuggest: break
-    case .foldersList(let input):
-      if let path = input.path, let refusal = Self.refusal(path: path) { return refusal }
-    case .projectsResolve(let input):
-      if let refusal = Self.refusal(path: input.path) { return refusal }
-    case .projectsAdd(let input):
-      if let refusal = Self.refusal(path: input.path) ?? Self.refusal(path: input.expectedRoot) {
-        return refusal
-      }
+    case .list, .profiles, .profilesRuntimes: break
+    case .projectsSuggest, .foldersList, .projectsResolve, .projectsAdd:
+      return Self.projectRefusal(command)
     case .profilesAdd(let input):
       // The command checks every field and answers with its own errors. The Host checks what
       // must hold before the request is retained for the App lifetime: an ID that makes a
@@ -207,6 +201,18 @@ final class MirrorCommandService {
           resource: input.resource, selector: input.selector, path: input.path, direction: input.direction,
           launch: CreateLaunchInput(profile: launch.profile, prompt: launch.prompt, interactive: true),
           background: input.background)))
+  }
+
+  /// The paths of a project command, before the command runs (docs-ai 099 C1b).
+  private static func projectRefusal(_ command: MirrorCommandRequest.Command) -> MirrorJSON? {
+    let paths: [String] =
+      switch command {
+      case .foldersList(let input): input.path.map { [$0] } ?? []
+      case .projectsResolve(let input): [input.path]
+      case .projectsAdd(let input): [input.path, input.expectedRoot]
+      default: []
+      }
+    return paths.lazy.compactMap(refusal(path:)).first
   }
 
   /// A remote path names a folder on the Mac in full: no path relative to an unknown
