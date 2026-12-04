@@ -12,12 +12,15 @@ final class MirrorHostProjectsModel {
     case loaded
   }
 
-  /// A project root of the Mac, with the number of its worktrees.
+  /// A project of the Mac, with the number of its worktrees.
   struct Project: Equatable, Identifiable {
     let root: String
     let name: String
+    /// The host of a remote folder (SSH); nil for a folder on the Mac. A remote project at
+    /// the path of a project on the Mac is another project.
+    var host: String?
     let worktreeCount: Int
-    var id: String { root }
+    var id: String { "\(host ?? "")\n\(root)" }
   }
 
   private(set) var loadState = LoadState.loading
@@ -35,8 +38,9 @@ final class MirrorHostProjectsModel {
   /// The Mac has no project that a session can start in.
   var hasNoProject: Bool { loadState == .loaded && projects.isEmpty }
 
-  /// The project roots, as Add Project needs them for its links and name checks.
-  var roots: [String] { projects.map(\.root) }
+  /// The roots of the projects on the Mac, as Add Project needs them for its links and name
+  /// checks. It browses the folders of the Mac, so remote projects are left out.
+  var rootsOnTheMac: [String] { projects.filter { $0.host == nil }.map(\.root) }
 
   func load() async {
     if projects.isEmpty { loadState = .loading }
@@ -49,16 +53,20 @@ final class MirrorHostProjectsModel {
     do {
       let listing = try await channel.read(.list(.init()), as: Listing.self)
       var seen: Set<String> = []
-      var order: [String] = []
-      var counts: [String: Int] = [:]
+      var projects: [Project] = []
       for worktree in listing.worktrees ?? listing.items.map(\.worktree) where seen.insert(worktree.id).inserted {
         let root = MirrorAddProjectModel.trimmed(worktree.rootPath)
-        if counts[root] == nil { order.append(root) }
-        counts[root, default: 0] += 1
+        let host = worktree.host?.label
+        if let index = projects.firstIndex(where: { $0.root == root && $0.host == host }) {
+          let project = projects[index]
+          projects[index] = Project(
+            root: root, name: project.name, host: host, worktreeCount: project.worktreeCount + 1)
+        } else {
+          projects.append(
+            Project(root: root, name: MirrorAddProjectModel.name(of: root), host: host, worktreeCount: 1))
+        }
       }
-      projects = order.map {
-        Project(root: $0, name: MirrorAddProjectModel.name(of: $0), worktreeCount: counts[$0] ?? 1)
-      }
+      self.projects = projects
       loadState = .loaded
     } catch is CancellationError {
       return

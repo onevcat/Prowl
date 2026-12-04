@@ -7,14 +7,17 @@ import Testing
 @MainActor
 struct MirrorHostProjectsTests {
   @Test func theListHasOneRowForEachProjectRoot() async throws {
-    // An older Host sends `items` only. Two worktrees of one repository are one project, and
-    // a worktree with two panes counts once.
+    // An older Host sends `items` only. Two worktrees of one repository are one project, a
+    // worktree with two panes counts once, and a remote (SSH) project at the path of a
+    // project on the Mac is another project.
     let listing = #"""
       {"ok":true,"data":{"items":[
         {"pane":{"id":"A1"},"worktree":{"id":"/p/Prowl/","name":"main","path":"/p/Prowl/","root_path":"/p/Prowl/"}},
         {"pane":{"id":"A2"},"worktree":{"id":"/p/Prowl/","name":"main","path":"/p/Prowl/","root_path":"/p/Prowl/"}},
         {"pane":{"id":"A3"},"worktree":{"id":"/p/Prowl-m/","name":"mirror","path":"/p/Prowl-m/","root_path":"/p/Prowl/"}},
-        {"pane":{"id":"A4"},"worktree":{"id":"/q/Notes","name":"Notes","path":"/q/Notes","root_path":"/q/Notes"}}
+        {"pane":{"id":"A4"},"worktree":{"id":"/q/Notes","name":"Notes","path":"/q/Notes","root_path":"/q/Notes"}},
+        {"pane":{"id":"A5"},"worktree":{"id":"ssh:/p/Prowl","name":"main","path":"/p/Prowl","root_path":"/p/Prowl",
+          "host":{"label":"build-box"}}}
       ]}}
       """#
     let json = try JSONDecoder().decode(MirrorJSON.self, from: Data(listing.utf8))
@@ -29,8 +32,10 @@ struct MirrorHostProjectsTests {
       model.projects == [
         .init(root: "/p/Prowl", name: "Prowl", worktreeCount: 2),
         .init(root: "/q/Notes", name: "Notes", worktreeCount: 1),
+        .init(root: "/p/Prowl", name: "Prowl", host: "build-box", worktreeCount: 1),
       ])
-    #expect(model.roots == ["/p/Prowl", "/q/Notes"])
+    // Add Project browses the Mac: the remote project is not a start point.
+    #expect(model.rootsOnTheMac == ["/p/Prowl", "/q/Notes"])
   }
 
   @Test func aMacWithoutAProjectSaysSoOnlyAfterALoad() async throws {
@@ -67,7 +72,7 @@ struct MirrorHostProjectsTests {
     let model = MirrorHostProjectsModel(channel: mac.channel)
     await model.load()
     #expect(model.projects.map(\.name) == ["Prowl"])
-    let sheet = MirrorAddProjectModel(knownRoots: model.roots, channel: model.channel)
+    let sheet = MirrorAddProjectModel(knownRoots: model.rootsOnTheMac, channel: model.channel)
     await sheet.resolve("/Projects/Kingfisher")
     let added = try #require(await sheet.add())
 

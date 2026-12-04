@@ -10,12 +10,13 @@ plan's rules do not change.
 ## Change
 
 - `MirrorHostProjectsModel`: reads `list` of one Mac and makes one row for each project
-  root, in the order of the Mac, with the number of its worktrees. It reads
+  root and host, in the order of the Mac, with the number of its worktrees. It reads
   `list.worktrees` when the Host sends it (projects without a pane are there), else the
-  worktrees of `items`. No new command.
+  worktrees of `items`. A remote (SSH) project is a row of its own with the label of its
+  host, also at the path of a project on the Mac. No new command.
 - `MirrorHostProjectsView`: the management page. The projects of the Mac (name, folder,
   worktree count) and "Add Project…", which opens `MirrorAddProjectView` with the roots of
-  the list as `knownRoots`. When the sheet closes with a project, the page reads the list
+  the projects on the Mac as `knownRoots` (D2's rule: the sheet browses the Mac). When the sheet closes with a project, the page reads the list
   again.
 - `MirrorProjectsSection` in Settings: one row for each Host entry, under Agent Profiles and
   with the same rules. A row opens the page when the entry is connected and the Host lists
