@@ -65,7 +65,10 @@ limits:
 
 - **Secrets stay on the Mac.** No command returns an environment value. The phone cannot
   set environment values or Extra Arguments. A duplicate copies them on the Mac.
-- **Unrestricted needs a confirmation** on the phone, as the Mac editor needs one.
+- **Unrestricted needs a confirmation, and the Host enforces it.** The rule applies to the
+  mode that takes effect (`effectiveExecutionMode` of the stored result), not to the picker
+  value: a duplicate keeps Extra Arguments, so a Profile that shows Standard can run
+  unrestricted. See "Unrestricted" under Rules.
 - **Changes are visible on the Mac.** Each remote change shows a notification on the Mac and
   is kept on the device's row in **Paired Devices** (device, time, what changed).
 
@@ -83,27 +86,58 @@ change in review of slice B1/B2.
 | `profiles update` | Change only the supplied fields of one Profile. Carries `base_revision` | yes |
 | `projects suggest` | Git repositories next to the projects the Mac has (their parent folders, one level), not yet added; newest first, at most 50 | no |
 | `folders list` | One folder level through the `RemoteFolderListing` script: name, repository, accessible, already added. No files | no |
-| `projects add` | Add one existing folder in the background. Returns the worktree ID, kind, resolved root and whether it was already there | yes |
+| `projects resolve` | Read only. For one path: final name, kind, resolved root, already added or not, or `FOLDER_NEEDS_MAC` | no |
+| `projects add` | Add one existing folder in the background, with the `expected_root` that `resolve` returned. Returns the worktree ID, kind, resolved root and whether it was already there | yes |
 | `projects clone` | Start a clone job (slice E1) | yes |
 
 Rules:
 
 - **Profile fields.** The phone reads and writes `name`, `runtime`, `model`,
-  `reasoning_effort` and `execution_mode`. `profiles` also returns `revision` (a hash of
-  the stored Profile), `execution_mode` and `has_advanced` (true when the Profile has
-  environment rows, Extra Arguments or a Dedicated Home). `update` cannot change `runtime`:
+  `reasoning_effort` and `execution_mode`. `profiles` also returns `revision`,
+  `execution_mode`, `effective_execution_mode` and `has_advanced` (true when the Profile has
+  environment rows, Extra Arguments or a Dedicated Home).
+- **Revision.** `revision` is an opaque token: an HMAC of the whole stored Profile with a
+  random key that the app makes at launch and never stores or sends. It changes when any
+  field changes, also an advanced field edited on the Mac, and it does not let a client
+  test guesses of a secret. After a restart of Prowl every token is new, so an old token
+  gives a conflict and never a write. `update` cannot change `runtime`:
   a runtime change resets most fields, so the phone creates a new Profile.
 - **Conflicts.** `update` with an old `base_revision` fails with `PROFILE_CONFLICT`. The
-  phone reads the Profile again and keeps the person's edit on screen.
+  phone reads the Profile again and keeps the person's edit on screen. `add` with
+  `duplicate_of` carries the `source_revision` of the Profile the person saw.
+- **Unrestricted.** The Host computes the effective mode of the Profile that a request
+  would store (create, duplicate or update). When it is unrestricted and the request has no
+  `confirm_unrestricted: true`, the Host stores nothing and answers
+  `UNRESTRICTED_NEEDS_CONFIRMATION` with the effective mode and its cause (picker or Extra
+  Arguments). The phone asks the person and repeats the request with the flag and the same
+  revisions, so the confirmation is for the version the person saw. The Mac notification
+  names the mode. D1 decides if the Host accepts the flag at all.
 - **Idempotency.** A repeated `profiles add` with the same UUID and the same fields returns
   the stored Profile. `projects add` is idempotent by resolved path. A client repeats an
   uncertain request with the same request ID; `MirrorCommandService` already returns the
-  first result for it. A reload of the list is not proof that an add succeeded.
+  first result for it, during one run of the Host. Today the iOS client makes a new ID for
+  each call and `commandReceipt` needs a pane subscription, so D1 and D2 keep the request
+  and its ID until a result arrives, and C1 binds a retained setup receipt to the device
+  that sent it. After a restart of the Host the receipt is gone: a repeated `profiles add`
+  still returns the stored Profile, a repeated `update` gets `PROFILE_CONFLICT`, and a
+  repeated `projects add` reports "already there". The client then reads the item again and
+  shows its state; it never writes again without the person. A reload of the list is not
+  proof that an add succeeded.
 - **Background.** No command changes the selection, the focus or the front window.
-- **Folders that can prompt.** `folders list`, `projects suggest` and `projects add` do
-  not touch `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*` unless the
-  path is inside a project the Mac already has. They answer `FOLDER_NEEDS_MAC`. Every folder
-  command has a timeout. The list is provisional (see Open questions).
+- **Folders that can prompt.** One path policy on the Mac serves `folders list`,
+  `projects suggest`, `projects resolve` and `projects add`. A protected location is
+  `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` or `/Volumes/*`, unless the path is
+  inside a project the Mac already has. The list is provisional (see Open questions). The
+  policy is applied before any read, and to every path a command would read:
+  - the requested path, after symbolic links are resolved;
+  - each child that a listing would probe. The present `RemoteFolderListing` script tests
+    every child and its `.git`, so a listing of the home folder would read inside
+    `~/Documents`. The local listing does not probe a protected child or a child that is a
+    symbolic link into a protected location; it returns the name with `needs_mac`;
+  - the Git root that `resolve` or `add` finds. A root in a protected location is refused.
+  A refused path answers `FOLDER_NEEDS_MAC`. `projects add` runs the policy again and fails
+  with `PROJECT_TARGET_CHANGED` when the root differs from `expected_root`; the phone then
+  shows the confirmation again. Every folder command has a timeout.
 - **Mirror validation.** `MirrorCommandService.validate` rejects a Profile request that
   carries a field outside the list above, and paths that are not absolute.
 
@@ -126,7 +160,7 @@ Retry), and no items. When every Profile is unavailable, the screen says why.
 | --- | --- |
 | Suggested | The `projects suggest` rows, one tap to add. This is the first screen |
 | Browse | Folders from the home folder and from the parents of known projects; one level per screen; marks for repository, already added and no access. A field takes a pasted path |
-| Confirm | Before the add: final name, kind and full path. A subfolder of a repository shows the repository root. A name the Mac already has shows its parent path |
+| Confirm | Before the add, from `projects resolve`: final name, kind and full path. A subfolder of a repository shows the repository root. A name the Mac already has shows its parent path |
 | Clone from URL | Slice E1 |
 
 **Profile editor.** Agent (installed runtimes first), Name (filled from agent and model),
@@ -156,25 +190,34 @@ One PR for each slice. `main` stays releasable after each.
 | A2 | Mac: a repository-add function with a result per path, no alert, no selection change, serialized (F3). The present UI calls it | — | none |
 | A3 | Move `MirrorCommand.swift` to `Mirror/Shared` (F10) | — | none |
 | B1 | CLI `profiles runtimes / add / update`, `revision` on `profiles`; contracts, `docs/components/cli.md`, prowl-cli skill | A1 | new CLI commands |
-| B2 | CLI `projects suggest / add`, `folders list`; protected-folder rule; same four layers | A2 | new CLI commands |
-| C1 | Mirror Host: allow-list, validation, capabilities, Mac notification and device record; wire and security docs | A3, B1, B2 | Host accepts remote setup |
-| D1 | iOS: Profile editor, New Session entries, selection priority, three load states; demo and fixture | C1 | iOS UI |
-| D2 | iOS: Add Project (suggested, browse, paste, confirm); demo and fixture | C1 | iOS UI |
+| B2 | CLI `projects suggest / resolve / add`, `folders list`; the path policy; same four layers | A2 | new CLI commands |
+| C1 | Mirror Host: allow-list, validation, capabilities, device-bound setup receipts, the Unrestricted rule for remote requests, Mac notification and device record; wire and security docs | A3, B1, B2 | Host accepts remote setup |
+| D1 | iOS: Profile editor, New Session entries, selection priority, three load states, kept request IDs; demo and fixture | C1 | iOS UI |
+| D2 | iOS: Add Project (suggested, browse, paste, confirm), kept request IDs; demo and fixture | C1 | iOS UI |
 | D3 | iOS: management page and the after-pairing steps | D1, D2 | iOS UI |
 | E1 | Clone: Mac clone client (no prompt, timeout, stages), `projects clone`, pending state in `list`, iOS screen | A2, C1 | clone from the phone |
 | F1 | Android: the same contract in `LaunchDialog.kt` and Settings | D1, D2 | Android UI |
 
-A1, A2 and A3 can run in parallel; so can B1 and B2, and D1 and D2.
+A1, A2 and A3 can run in parallel; so can B1 and B2, and D1 and D2. iOS is the first
+client: the first release is complete at D2 (D3 follows). E1 and F1 do not depend on each
+other.
 
 ### Acceptance
 
-- A Mac with an installed runtime and no project: pair, then start the first session with
-  only the phone. A Mac without any runtime says so.
+- A Mac with an installed runtime, no project, and a repository in a folder that is not
+  protected: pair, then start the first session with only the iPhone. A Mac without any
+  runtime says so. A Mac whose only repositories are in protected folders says that the
+  folder must be added on the Mac once, and causes no prompt on the Mac.
+- A duplicate of a Profile whose Extra Arguments make it unrestricted is not stored until
+  the person confirms the effective mode.
 - With a typed message, add a project that has no pane and a new Profile. The session
   starts in that folder with that Profile; the message and the Mac's selection are kept.
 - The Settings pane is open on the Mac during a remote Profile add: both edits survive.
-- A protected folder, a lost response during a save, and an old Host with a new client:
-  no silent overwrite, no duplicate, and existing sessions keep working.
+- A protected folder, a lost response during a save, a Host restart before the retry, and
+  an old Host with a new client: no silent overwrite, no duplicate, and existing sessions
+  keep working.
+- Released iOS, Android and Mac clients with a new Host: `list`, `profiles` and `create`
+  work as before, and the clients ignore the new capabilities and fields.
 
 ## Alternatives & decisions
 
@@ -200,8 +243,9 @@ Decisions for onevcat, with the default this plan uses:
 
 ## Open questions
 
-- F11 is read from code and documents. Which folders prompt, and whether a listing alone
-  prompts, must be measured on a Mac before B2 fixes the protected list.
+- F11 is read from code and documents. Which folders prompt, and which reads prompt (a
+  listing, a test for `.git`, a symbolic link), must be measured on a Mac before B2 fixes
+  the protected list.
 - The names of the commands and capabilities.
 - Where the device record of remote changes is stored, and how long it is kept.
 
