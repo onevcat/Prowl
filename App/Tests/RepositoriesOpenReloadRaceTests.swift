@@ -140,6 +140,31 @@ struct RepositoriesOpenReloadRaceTests {
     #expect(fixture.savedPaths == [otherFolder, newFolder].map(Self.path))
   }
 
+  /// A removal's load replaces the load of an add on the Mac that already saved its folder.
+  /// That load still selects the added project.
+  @Test func removalThatReplacesTheLoadOfAnAddSelectsTheAddedProject() async {
+    let fixture = OpenRaceFixture(
+      savedFolders: [existingFolder, otherFolder], heldFolder: otherFolder, holdsFirstLookupOnly: true)
+    let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder, otherFolder]))
+
+    await store.send(.repositoryManagement(.openRepositories([newFolder])))
+    await store.receive(\.repositoryManagement.repositoriesAdded) {
+      $0.repositoryIDsToSelectAfterAdd = [Self.path(newFolder)]
+    }
+    await fixture.heldLookup.waitUntilEntered()
+    await store.send(
+      .repositoryManagement(.repositoryRemoved(Self.path(existingFolder), selectionWasRemoved: false)))
+    await store.receive(\.repositoriesLoaded) {
+      $0.repositoryRoots = [.local(otherFolder), .local(newFolder)]
+      $0.repositoryIDsToSelectAfterAdd = []
+    }
+    await store.receive(\.selectRepository)
+    fixture.heldLookup.release()
+    await store.finish()
+
+    #expect(store.state.selection == .repository(Self.path(newFolder)))
+  }
+
   private func loadedState(folders: [URL]) -> RepositoriesFeature.State {
     var state = RepositoriesFeature.State()
     state.repositories = IdentifiedArray(

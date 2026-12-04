@@ -17,6 +17,9 @@ behaviour.
   list as one step. `RepositoryEntriesLane` runs these steps one at a time, in the order they
   arrive, and a step runs to its end also when its caller is cancelled. Every writer of the
   list uses it: an add, a removal, and the entry upgrade of a load.
+- `saveRepositoryEntries` now throws when the file cannot be written, and the live client then
+  puts the previous list back in memory. An add whose save fails reports each folder as
+  `failed`, and a retry saves it (it does not see an `alreadyAdded` that only memory had).
 - The entry upgrade of `loadPersistedRepositoryEntries` (kind and root from the disk) still
   runs its Git checks outside the lane. It then applies the upgrades to the list as it is
   at save time, so an add or a removal that saved meanwhile stays.
@@ -30,7 +33,9 @@ behaviour.
   upgrade of every load), so a newer load that replaces it still shows the add.
 - A removal works the same way: it saves outside `CancelID.load`, then sends
   `repositoryEntryRemoved`, which starts the load of the list that it saved. A load that
-  replaces the removal's work no longer leaves the removed project on screen. The fallback to
+  replaces the removal's work no longer leaves the removed project on screen. The removal
+  loads the list that it saved and does not read it again: any change saved after it reports
+  later and starts a newer load. The fallback to
   the roots on screen applies only when the saved list was empty also when the removal read
   it.
 - `addRepositoriesInBackground(requestID:_:)` is the add for B2. Its outcomes go to
@@ -38,17 +43,18 @@ behaviour.
   It shows no alert and does not change the selection.
 - An add from the Mac shows its failures when it has saved (the same alert text) and puts the
   projects that it saved (`added`) in `repositoryIDsToSelectAfterAdd`.
-  `openRepositoriesFinished` selects the first project from that list by ID, also when an
-  earlier load already showed it. A project that a background add saved at the same time does
-  not take the selection. `repositoriesLoaded` clears the list.
+  The first load that shows one of them selects it, by ID, also when an earlier load already
+  showed it: the add's own load, or a removal's load that replaced it. A project that a
+  background add saved at the same time does not take the selection.
 - `openRepositoriesFinished` loses `invalidRoots` and `openFailures`: the alert comes from
   `repositoriesAdded`.
 
 ## Deviations
 
 - The plan puts adds, reloads and the list changes in one serial lane. Only the list changes
-  are serial. A load still replaces an older load (`cancelInFlight`), because each load
-  reads the list when it starts and the newest load shows every saved change. A serial lane
+  are serial. A load still replaces an older load (`cancelInFlight`): a load starts only after
+  the change that it shows is saved, and reads a list at least that new, so the newest load
+  shows every saved change. A serial lane
   for loads would make an add wait for a slow remote host (up to `remoteLoadDeadline`) with
   no gain.
 - A removal also saves through the lane, so it cannot drop an add, and it no longer
@@ -76,7 +82,9 @@ behaviour.
   two overlapping adds keep both folders and get their own outcomes; only the project that
   the Mac added takes the selection, also when another load showed it first; an entry upgrade
   during an add keeps the add; two list changes that overlap run one after the other.
-- New race test `addThatEndsDuringARemovalKeepsTheProjectRemoved`.
+- New race tests `addThatEndsDuringARemovalKeepsTheProjectRemoved` and
+  `removalThatReplacesTheLoadOfAnAddSelectsTheAddedProject`; `aFailedSaveReportsTheFolderAsFailed`;
+  `RepositoryPersistenceClientTests.aFailedSaveOfRepositoryEntriesThrowsAndKeepsTheList`.
 - Updated tests for the new action order: the open tests in `RepositoriesFeatureTests`, the
   folder-open, remote-add and race tests.
 

@@ -4,7 +4,8 @@ import Sharing
 
 struct RepositoryPersistenceClient {
   var loadRepositoryEntries: @Sendable () async -> [PersistedRepositoryEntry]
-  var saveRepositoryEntries: @Sendable ([PersistedRepositoryEntry]) async -> Void
+  /// Throws when the file cannot be written. The saved list then stays as it was.
+  var saveRepositoryEntries: @Sendable ([PersistedRepositoryEntry]) async throws -> Void
   var loadRoots: @Sendable () async -> [String]
   var saveRoots: @Sendable ([String]) async -> Void
   var loadPinnedWorktreeIDs: @Sendable () async -> [Worktree.ID]
@@ -30,8 +31,18 @@ extension RepositoryPersistenceClient: DependencyKey {
       },
       saveRepositoryEntries: { entries in
         @Shared(.repositoryEntries) var sharedEntries: [PersistedRepositoryEntry]
+        let previous = sharedEntries
         $sharedEntries.withLock {
           $0 = entries
+        }
+        do {
+          try await $sharedEntries.save()
+        } catch {
+          // A later read must not show a change that the file does not have.
+          $sharedEntries.withLock {
+            $0 = previous
+          }
+          throw error
         }
       },
       loadRoots: {
@@ -208,7 +219,8 @@ extension RepositoryPersistenceClient {
   /// Each change of the saved list goes through here. Without it, two changes that overlap
   /// read the same list, and the later save drops the other change (docs-ai 099 A2).
   /// `change` returns nil to keep the list as it is. The app has one saved list, so it has one
-  /// lane; a test can give its own.
+  /// lane; a test can give its own. When the save fails, the update has the list as it was
+  /// and the error.
   func updateRepositoryEntries(
     lane: RepositoryEntriesLane = .shared,
     _ change: @escaping @Sendable ([PersistedRepositoryEntry]) -> [PersistedRepositoryEntry]?
@@ -220,7 +232,11 @@ extension RepositoryPersistenceClient {
       guard let entries = change(previous), entries != previous else {
         return RepositoryEntriesUpdate(previous: previous, entries: previous)
       }
-      await save(entries)
+      do {
+        try await save(entries)
+      } catch {
+        return RepositoryEntriesUpdate(previous: previous, entries: previous, saveError: error.localizedDescription)
+      }
       return RepositoryEntriesUpdate(previous: previous, entries: entries)
     }
   }
@@ -231,6 +247,8 @@ nonisolated struct RepositoryEntriesUpdate: Equatable, Sendable {
   let previous: [PersistedRepositoryEntry]
   /// The saved list after the change.
   let entries: [PersistedRepositoryEntry]
+  /// Why the save failed, when it failed.
+  var saveError: String?
 }
 
 /// Runs one change of the saved repository list at a time, in the order the changes arrive.

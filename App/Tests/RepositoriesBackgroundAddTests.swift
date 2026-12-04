@@ -64,6 +64,33 @@ struct RepositoriesBackgroundAddTests {
     #expect(fixture.saveCount == 0)
   }
 
+  /// A save that fails reports the folder as failed and leaves the saved list as it was, so a
+  /// later add saves it.
+  @Test func aFailedSaveReportsTheFolderAsFailed() async {
+    let fixture = BackgroundAddFixture(savedFolders: [existingFolder])
+    let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder]))
+    let failedID = UUID()
+    let retryID = UUID()
+    fixture.failsSaves.setValue(true)
+
+    await store.send(.repositoryManagement(.addRepositoriesInBackground(requestID: failedID, [firstFolder])))
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    #expect(
+      store.state.backgroundRepositoryAddOutcomes[failedID]?.map(\.status) == [
+        .failed("\(Self.path(firstFolder)): \(BackgroundAddFixture.SaveFailure().localizedDescription)")
+      ])
+    #expect(fixture.savedPaths == [Self.path(existingFolder)])
+
+    fixture.failsSaves.setValue(false)
+    await store.send(.repositoryManagement(.addRepositoriesInBackground(requestID: retryID, [firstFolder])))
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.finish()
+    #expect(
+      store.state.backgroundRepositoryAddOutcomes[retryID]?.map(\.status) == [
+        .added(PersistedRepositoryEntry(path: Self.path(firstFolder), kind: .plain))
+      ])
+  }
+
   /// The first add waits in its folder check while the second add saves. Each add keeps its
   /// folder and gets its own outcome.
   @Test func overlappingAddsKeepBothFolders() async {
@@ -229,7 +256,11 @@ struct RepositoriesBackgroundAddTests {
 /// Saved plain-folder entries kept in memory. The folder check of `heldFolder` waits until the
 /// test releases it, and the check of `blockedFolder` fails.
 final class BackgroundAddFixture: Sendable {
+  struct SaveFailure: Error {}
+
   let heldLookup = HeldLookup()
+  /// Each save throws while this is true, and the saved list stays as it was.
+  let failsSaves = LockIsolated(false)
   private let entries: LockIsolated<[PersistedRepositoryEntry]>
   private let saves = LockIsolated(0)
   private let heldPath: String?
@@ -252,11 +283,13 @@ final class BackgroundAddFixture: Sendable {
     let heldPath = heldPath
     let blockedPath = blockedPath
     let heldLookup = heldLookup
+    let failsSaves = failsSaves
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
       $0.repositoryPersistence.loadRepositoryEntries = { entries.value }
       $0.repositoryPersistence.saveRepositoryEntries = { newEntries in
+        if failsSaves.value { throw SaveFailure() }
         saves.withValue { $0 += 1 }
         entries.setValue(newEntries)
       }

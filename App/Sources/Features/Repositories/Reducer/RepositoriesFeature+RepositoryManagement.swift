@@ -142,20 +142,13 @@ extension RepositoriesFeature {
         allEffects.append(effect)
       }
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
-      // Only a project that the person on the Mac added takes the selection. A background add
-      // keeps the selection, the focus and the front window (docs-ai 099 A2).
-      let selectableRepositoryIDs = Set(state.repositoryIDsToSelectAfterAdd)
-      state.repositoryIDsToSelectAfterAdd = []
+      if let effect = selectRepositoryAddedOnTheMac(
+        state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
+      {
+        allEffects.append(effect)
+      }
       if wasAlreadyLoaded, !wasRestoringSnapshot {
         let newRepos = state.repositories.filter { !previousRepoIDs.contains($0.id) }
-        if let addedRepository = state.repositories.first(where: { selectableRepositoryIDs.contains($0.id) }) {
-          if let worktreeID = addedRepository.worktrees.first?.id {
-            allEffects.append(.send(.selectWorktree(worktreeID, focusTerminal: true)))
-          } else if addedRepository.capabilities.supportsRunnableFolderActions {
-            state.pendingTerminalFocusWorktreeIDs.insert(addedRepository.id)
-            allEffects.append(.send(.selectRepository(addedRepository.id)))
-          }
-        }
         allEffects.append(contentsOf: iconDetectionEffects(for: Array(newRepos)))
       }
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
@@ -514,6 +507,11 @@ extension RepositoriesFeature {
       guard let entry = resolution.entry else {
         return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: resolution.failure ?? .invalid)
       }
+      if let saveError = update.saveError {
+        return RepositoryAddOutcome(
+          requestedPath: resolution.requestedPath,
+          status: .failed("\(resolution.requestedPath): \(saveError)"))
+      }
       guard let path = RepositoryEntryNormalizer.normalize([entry]).first?.path,
         let saved = update.entries.first(where: { $0.path == path })
       else {
@@ -586,6 +584,26 @@ extension RepositoriesFeature {
       )
     }
     .cancellable(id: CancelID.load, cancelInFlight: true)
+  }
+}
+
+extension RepositoriesFeature {
+  /// Selects the first project that an add on the Mac saved, once a load shows it. Any load
+  /// can be the one that shows it: the add's own load, or a removal's load that replaced it.
+  /// Only a project that the person on the Mac added takes the selection. A background add
+  /// keeps the selection, the focus and the front window (docs-ai 099 A2).
+  func selectRepositoryAddedOnTheMac(state: inout State, canSelect: Bool) -> Effect<Action>? {
+    let selectableRepositoryIDs = Set(state.repositoryIDsToSelectAfterAdd)
+    state.repositoryIDsToSelectAfterAdd = []
+    guard canSelect,
+      let addedRepository = state.repositories.first(where: { selectableRepositoryIDs.contains($0.id) })
+    else { return nil }
+    if let worktreeID = addedRepository.worktrees.first?.id {
+      return .send(.selectWorktree(worktreeID, focusTerminal: true))
+    }
+    guard addedRepository.capabilities.supportsRunnableFolderActions else { return nil }
+    state.pendingTerminalFocusWorktreeIDs.insert(addedRepository.id)
+    return .send(.selectRepository(addedRepository.id))
   }
 }
 
