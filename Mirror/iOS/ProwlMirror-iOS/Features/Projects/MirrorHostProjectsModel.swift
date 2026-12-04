@@ -69,7 +69,7 @@ final class MirrorHostProjectsModel {
       for worktree in listing.worktrees ?? listing.items.map(\.worktree) where seen.insert(worktree.id).inserted {
         let root = MirrorAddProjectModel.trimmed(worktree.rootPath)
         let host = worktree.host.map { Host(id: $0.profileID ?? $0.label, label: $0.label) }
-        if let index = projects.firstIndex(where: { $0.root == root && $0.host == host }) {
+        if let index = projects.firstIndex(where: { $0.root == root && $0.host?.id == host?.id }) {
           let project = projects[index]
           projects[index] = Project(
             root: root, name: project.name, host: host, worktreeCount: project.worktreeCount + 1)
