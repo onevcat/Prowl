@@ -57,6 +57,9 @@ change.
   second device, Unrestricted with and without the confirmation, update and conflict, the
   read without a receipt, a refused ID, a request over the size limit, the wire form, and a
   body with a key that stays on the Mac.
+- `MirrorHostTests`: two tests wait for a retained `create` or dispatch by a second
+  `execute` of the same request. They now pass the device of the connection, as the Host
+  does. Without it the device rule refuses the repeat, which CI found.
 - Not done in this slice: the toast in a running Debug app, with and without a project.
 - The existing `MirrorCommandServiceTests`, `MirrorCommandChannelTests` and
   `MirrorLaunchModelTests` (Mac and iOS) pass. The launch model tests now use `default` for
