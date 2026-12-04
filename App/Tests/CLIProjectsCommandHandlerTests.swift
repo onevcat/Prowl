@@ -289,14 +289,12 @@ struct CLIProjectsCommandHandlerTests {
   /// project, once, when the save ends; a local caller has no receiver.
   @Test func aSaveThatEndsAfterTheAnswerReachesTheRemoteReceiverOnce() async throws {
     let stub = AppStub()
-    let save = LockIsolated<(@Sendable () -> Void)?>(nil)
+    let save = LockIsolated<(@MainActor @Sendable () -> Void)?>(nil)
     stub.onStart = { stub, id, entry in
-      save.setValue {
-        Task { @MainActor in
-          let outcomes = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
-          stub.outcomes[id] = outcomes
-          BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
-        }
+      save.setValue { @MainActor in
+        let outcomes = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
+        stub.outcomes[id] = outcomes
+        BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
       }
     }
     let handler = makeHandler(stub, root: project)
@@ -311,11 +309,9 @@ struct CLIProjectsCommandHandlerTests {
     #expect(response.error?.message == "Timed out while waiting for the add.")
     #expect(changes.value.isEmpty)
 
-    save.value?()
-    // The receiver runs on the main actor after the save: wait for it, within a deadline.
-    let deadline = ContinuousClock().now.advanced(by: .seconds(5))
-    while changes.value.isEmpty, ContinuousClock().now < deadline { await Task.yield() }
-    for _ in 0..<20 { await Task.yield() }
+    // The save calls the receiver before it returns: no wait.
+    let finishSave = try #require(save.value)
+    finishSave()
     #expect(changes.value == [.projectAdded(name: "app")])
   }
 

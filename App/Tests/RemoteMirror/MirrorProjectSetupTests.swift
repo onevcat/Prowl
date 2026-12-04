@@ -97,7 +97,21 @@ struct MirrorProjectSetupTests {
   }
 
   private final class Changes {
-    var items: [(MirrorRemoteChange, MirrorCommandDevice?)] = []
+    var items: [(MirrorRemoteChange, MirrorCommandDevice?)] = [] {
+      didSet {
+        if !items.isEmpty, let waiter {
+          self.waiter = nil
+          waiter.resume()
+        }
+      }
+    }
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    /// Returns when there is a change. The service reports a change in a task of its own.
+    func first() async {
+      guard items.isEmpty else { return }
+      await withCheckedContinuation { waiter = $0 }
+    }
   }
 
   private func record(_ service: MirrorCommandService) -> Changes {
@@ -158,7 +172,7 @@ struct MirrorProjectSetupTests {
 
   /// The command answers before the save ends, and the device repeats the request. The
   /// project is written once, and the Mac shows the change once, when the save ends.
-  @Test func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
+  @Test(.timeLimit(.minutes(1))) func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
     let stub = AppStub()
     stub.holdsSave = true
     let service = makeService(stub, addTimeout: .milliseconds(100))
@@ -171,10 +185,9 @@ struct MirrorProjectSetupTests {
     #expect(repeated.error?.message == first.error?.message)
     #expect(changes.items.isEmpty)
 
-    stub.heldSave?()
-    // The receiver runs on the main actor after the save: wait for it, within a deadline.
-    let deadline = ContinuousClock().now.advanced(by: .seconds(5))
-    while changes.items.isEmpty, ContinuousClock().now < deadline { await Task.yield() }
+    let finishSave = try #require(stub.heldSave)
+    finishSave()
+    await changes.first()
     for _ in 0..<20 { await Task.yield() }
     #expect(stub.adds.count == 1)
     #expect(changes.items.map(\.0) == [.projectAdded(name: "app")])
