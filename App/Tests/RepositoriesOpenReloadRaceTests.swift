@@ -112,6 +112,34 @@ struct RepositoriesOpenReloadRaceTests {
     #expect(fixture.savedPaths == [otherFolder, newFolder].map(Self.path))
   }
 
+  /// An add that ends while a removal still checks the saved entries shows the project that
+  /// the removal takes out. The removal saves outside the load that replaced it and loads
+  /// after it, so the project does not stay.
+  @Test func addThatEndsDuringARemovalKeepsTheProjectRemoved() async {
+    let fixture = OpenRaceFixture(
+      savedFolders: [existingFolder, otherFolder], heldFolder: otherFolder, holdsFirstLookupOnly: true)
+    let store = fixture.makeStore(initialState: loadedState(folders: [existingFolder, otherFolder]))
+
+    await store.send(
+      .repositoryManagement(.repositoryRemoved(Self.path(existingFolder), selectionWasRemoved: false)))
+    await fixture.heldLookup.waitUntilEntered()
+    await store.send(.repositoryManagement(.openRepositories([newFolder]))) {
+      $0.isOpeningRepositories = true
+    }
+    await store.receive(\.repositoryManagement.openRepositoriesFinished) {
+      $0.isOpeningRepositories = false
+      $0.repositoryRoots = [.local(existingFolder), .local(otherFolder), .local(newFolder)]
+    }
+
+    fixture.heldLookup.release()
+    await store.receive(\.repositoryManagement.repositoryEntryRemoved)
+    await store.receive(\.repositoriesLoaded) {
+      $0.repositoryRoots = [.local(otherFolder), .local(newFolder)]
+    }
+    await store.finish()
+    #expect(fixture.savedPaths == [otherFolder, newFolder].map(Self.path))
+  }
+
   private func loadedState(folders: [URL]) -> RepositoriesFeature.State {
     var state = RepositoriesFeature.State()
     state.repositories = IdentifiedArray(
@@ -142,8 +170,12 @@ final class OpenRaceFixture: Sendable {
   private let entries: LockIsolated<[PersistedRepositoryEntry]>
   private let entryLoads = LockIsolated(0)
   private let heldPath: String
+  /// Holds only the first lookup of `heldFolder` when set; later lookups pass.
+  private let holdsFirstLookupOnly: Bool
+  private let heldLookups = LockIsolated(0)
 
-  init(savedFolders: [URL], heldFolder: URL) {
+  init(savedFolders: [URL], heldFolder: URL, holdsFirstLookupOnly: Bool = false) {
+    self.holdsFirstLookupOnly = holdsFirstLookupOnly
     entries = LockIsolated(
       savedFolders.map { PersistedRepositoryEntry(path: RepositoriesOpenReloadRaceTests.path($0), kind: .plain) })
     heldPath = RepositoriesOpenReloadRaceTests.path(heldFolder)
@@ -168,6 +200,8 @@ final class OpenRaceFixture: Sendable {
     let entries = entries
     let entryLoads = entryLoads
     let heldPath = heldPath
+    let holdsFirstLookupOnly = holdsFirstLookupOnly
+    let heldLookups = heldLookups
     let heldLookup = heldLookup
     dependencies.repositoryPersistence.loadRepositoryEntries = {
       entryLoads.withValue { $0 += 1 }
@@ -177,7 +211,13 @@ final class OpenRaceFixture: Sendable {
     dependencies.repositoryPersistence.saveRepositorySnapshot = { _ in }
     dependencies.gitClient.repoRoot = { url in
       if RepositoriesOpenReloadRaceTests.path(url) == heldPath {
-        await heldLookup.hold()
+        let count = heldLookups.withValue {
+          $0 += 1
+          return $0
+        }
+        if !holdsFirstLookupOnly || count == 1 {
+          await heldLookup.hold()
+        }
       }
       throw GitClientError.notRepository
     }

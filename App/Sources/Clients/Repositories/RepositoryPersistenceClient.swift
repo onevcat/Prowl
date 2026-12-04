@@ -207,13 +207,15 @@ extension RepositoryPersistenceClient {
   /// Reads the saved repository entries, changes them and saves the result as one step.
   /// Each change of the saved list goes through here. Without it, two changes that overlap
   /// read the same list, and the later save drops the other change (docs-ai 099 A2).
-  /// `change` returns nil to keep the list as it is.
+  /// `change` returns nil to keep the list as it is. The app has one saved list, so it has one
+  /// lane; a test can give its own.
   func updateRepositoryEntries(
+    lane: RepositoryEntriesLane = .shared,
     _ change: @escaping @Sendable ([PersistedRepositoryEntry]) -> [PersistedRepositoryEntry]?
   ) async -> RepositoryEntriesUpdate {
     let load = loadRepositoryEntries
     let save = saveRepositoryEntries
-    return await RepositoryEntriesLane.shared.run {
+    return await lane.run {
       let previous = await load()
       guard let entries = change(previous), entries != previous else {
         return RepositoryEntriesUpdate(previous: previous, entries: previous)
@@ -236,6 +238,8 @@ nonisolated struct RepositoryEntriesUpdate: Equatable, Sendable {
 /// halfway.
 actor RepositoryEntriesLane {
   static let shared = RepositoryEntriesLane()
+
+  init() {}
 
   private var tail: Task<Void, Never>?
 

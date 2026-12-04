@@ -118,6 +118,26 @@ struct RepositoriesBackgroundAddTests {
     #expect(store.state.repositoryIDsToSelectAfterAdd.isEmpty)
   }
 
+  /// Another load can show the project of an add from the Mac before the add's own load. The
+  /// add's load still selects it.
+  @Test func anAddFromTheMacSelectsItsProjectThatAnotherLoadShowedFirst() async {
+    let fixture = BackgroundAddFixture(savedFolders: [existingFolder, firstFolder])
+    var state = loadedState(folders: [existingFolder, firstFolder])
+    state.selection = .repository(Self.path(existingFolder))
+    let store = fixture.makeStore(initialState: state)
+    let entry = PersistedRepositoryEntry(path: Self.path(firstFolder), kind: .plain)
+
+    await store.send(
+      .repositoryManagement(
+        .repositoriesAdded(
+          .interactive, [RepositoryAddOutcome(requestedPath: Self.path(firstFolder), status: .added(entry))])))
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.receive(\.selectRepository)
+    await store.finish()
+
+    #expect(store.state.selection == .repository(Self.path(firstFolder)))
+  }
+
   /// A load upgrades a saved entry while an add saves: the upgrade applies to the list with
   /// the add, and does not drop it.
   @Test func entryUpgradeDuringAnAddKeepsTheAdd() async throws {
@@ -175,9 +195,10 @@ struct RepositoriesBackgroundAddTests {
     let first = PersistedRepositoryEntry(path: "/tmp/prowl-lane/first", kind: .plain)
     let second = PersistedRepositoryEntry(path: "/tmp/prowl-lane/second", kind: .plain)
 
-    async let firstUpdate = client.updateRepositoryEntries { $0 + [first] }
+    let lane = RepositoryEntriesLane()
+    async let firstUpdate = client.updateRepositoryEntries(lane: lane) { $0 + [first] }
     await gate.waitUntilEntered()
-    async let secondUpdate = client.updateRepositoryEntries { $0 + [second] }
+    async let secondUpdate = client.updateRepositoryEntries(lane: lane) { $0 + [second] }
     for _ in 0..<100 { await Task.yield() }
     #expect(loads.value == 1)
 

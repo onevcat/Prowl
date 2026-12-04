@@ -41,7 +41,13 @@ extension RepositoriesFeature {
             message: failureMessages.joined(separator: "\n")
           )
         }
-        state.repositoryIDsToSelectAfterAdd.append(contentsOf: outcomes.compactMap { $0.entry?.location.id })
+        // Only a folder that this add saved: another load can show it before this add's load
+        // does, so it is selected by ID and not because it is new to that load.
+        state.repositoryIDsToSelectAfterAdd.append(
+          contentsOf: outcomes.compactMap { outcome in
+            guard case .added(let entry) = outcome.status else { return nil }
+            return entry.location.id
+          })
       case .background(let requestID):
         state.backgroundRepositoryAddOutcomes[requestID] = outcomes
       }
@@ -142,12 +148,12 @@ extension RepositoriesFeature {
       state.repositoryIDsToSelectAfterAdd = []
       if wasAlreadyLoaded, !wasRestoringSnapshot {
         let newRepos = state.repositories.filter { !previousRepoIDs.contains($0.id) }
-        if let firstNew = newRepos.first(where: { selectableRepositoryIDs.contains($0.id) }) {
-          if let worktreeID = firstNew.worktrees.first?.id {
+        if let addedRepository = state.repositories.first(where: { selectableRepositoryIDs.contains($0.id) }) {
+          if let worktreeID = addedRepository.worktrees.first?.id {
             allEffects.append(.send(.selectWorktree(worktreeID, focusTerminal: true)))
-          } else if firstNew.capabilities.supportsRunnableFolderActions {
-            state.pendingTerminalFocusWorktreeIDs.insert(firstNew.id)
-            allEffects.append(.send(.selectRepository(firstNew.id)))
+          } else if addedRepository.capabilities.supportsRunnableFolderActions {
+            state.pendingTerminalFocusWorktreeIDs.insert(addedRepository.id)
+            allEffects.append(.send(.selectRepository(addedRepository.id)))
           }
         }
         allEffects.append(contentsOf: iconDetectionEffects(for: Array(newRepos)))
@@ -343,8 +349,7 @@ extension RepositoriesFeature {
         .run { _ in await terminalClient.send(.discardSavedLayout(repositoryID: repositoryID)) },
         // Failed roots are absent from the loaded models, so a reload may not emit this delegate.
         .send(.delegate(.repositoriesChanged(state.repositories))),
-        removeRepositoryEntry(
-          repositoryID, fallbackRoots: remainingRoots, knownRemoteRepositories: state.retainedRemoteRepositories)
+        removeRepositoryEntry(repositoryID, fallbackRoots: remainingRoots)
       )
 
     case .repositoryRemoved(let repositoryID, let selectionWasRemoved):
@@ -364,9 +369,11 @@ extension RepositoriesFeature {
       return .merge(
         iconCleanup,
         .send(.delegate(.selectedWorktreeChanged(selectedWorktree))),
-        removeRepositoryEntry(
-          repositoryID, fallbackRoots: remainingRoots, knownRemoteRepositories: state.retainedRemoteRepositories)
+        removeRepositoryEntry(repositoryID, fallbackRoots: remainingRoots)
       )
+
+    case .repositoryEntryRemoved(let entries):
+      return loadRepositoriesAfterRemoval(entries, knownRemoteRepositories: state.retainedRemoteRepositories)
 
     case .openRepositorySettings(let repositoryID):
       return .send(.delegate(.openRepositorySettings(repositoryID)))
@@ -510,7 +517,9 @@ extension RepositoriesFeature {
       guard let path = RepositoryEntryNormalizer.normalize([entry]).first?.path,
         let saved = update.entries.first(where: { $0.path == path })
       else {
-        return RepositoryAddOutcome(requestedPath: resolution.requestedPath, status: .invalid)
+        return RepositoryAddOutcome(
+          requestedPath: resolution.requestedPath,
+          status: .failed(String(localized: "\(resolution.requestedPath): The folder could not be saved.")))
       }
       let wasSaved = update.previous.contains { RepositoryIDNormalizer.normalizeRoot($0.path) == path }
       return RepositoryAddOutcome(
@@ -521,10 +530,10 @@ extension RepositoriesFeature {
 
   /// Loads every repository after an add. It reads the saved list when it starts, so it also
   /// shows each change that was saved before, and a later load that replaces it shows this
-  /// add too.
+  /// add too. Like every load, it upgrades the saved entries first.
   func loadRepositoriesAfterAdd(knownRemoteRepositories: [Repository]) -> Effect<Action> {
     .run { send in
-      let shownEntries = await shownEntries(await repositoryPersistence.loadRepositoryEntries())
+      let shownEntries = await shownEntries(await loadPersistedRepositoryEntries())
       let roots = shownEntries.map(\.location)
       let (repositories, failures) = await loadRepositoriesData(
         shownEntries, knownRemoteRepositories: knownRemoteRepositories)
@@ -541,17 +550,28 @@ extension RepositoriesFeature {
     .cancellable(id: CancelID.load, cancelInFlight: true)
   }
 
-  /// Removes a project from the saved list, then loads every repository that stays.
-  func removeRepositoryEntry(
-    _ repositoryID: Repository.ID, fallbackRoots: [RepositoryLocation], knownRemoteRepositories: [Repository]
-  ) -> Effect<Action> {
+  /// Removes a project from the saved list. Like an add, the removal saves outside
+  /// `CancelID.load`, so no load cancels it, and the load that shows it starts after it saved.
+  func removeRepositoryEntry(_ repositoryID: Repository.ID, fallbackRoots: [RepositoryLocation]) -> Effect<Action> {
     .run { send in
+      let storedEntries = await repositoryPersistence.loadRepositoryEntries()
       let loadedEntries = await loadPersistedRepositoryEntries(fallbackRoots: fallbackRoots)
       let update = await repositoryPersistence.updateRepositoryEntries { savedEntries in
-        let entries = savedEntries.isEmpty ? loadedEntries : savedEntries
+        // The fallback list counts only while nothing was saved: an empty list after other
+        // changes is a list that they emptied.
+        let entries = savedEntries.isEmpty && storedEntries.isEmpty ? loadedEntries : savedEntries
         return entries.filter { !isSameRepositoryPath($0.path, repositoryID) }
       }
-      let shownEntries = await shownEntries(update.entries)
+      await send(.repositoryManagement(.repositoryEntryRemoved(update.entries)))
+    }
+  }
+
+  /// Loads every repository that stays after a removal.
+  func loadRepositoriesAfterRemoval(
+    _ entries: [PersistedRepositoryEntry], knownRemoteRepositories: [Repository]
+  ) -> Effect<Action> {
+    .run { send in
+      let shownEntries = await shownEntries(entries)
       let roots = shownEntries.map(\.location)
       let (repositories, failures) = await loadRepositoriesData(
         shownEntries, knownRemoteRepositories: knownRemoteRepositories)

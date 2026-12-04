@@ -330,6 +330,8 @@ struct RepositoriesFeature {
       selectionWasRemoved: Bool
     )
     case repositoryRemoved(Repository.ID, selectionWasRemoved: Bool)
+    /// The saved list after a removal saved it.
+    case repositoryEntryRemoved([PersistedRepositoryEntry])
     case openRepositorySettings(Repository.ID)
     /// `filename` is the already-imported icon asset; scans that find
     /// no valid candidate end silently. Commit guards run in the
@@ -462,8 +464,7 @@ struct RepositoriesFeature {
     var needsReloadAfterOpen = false
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
-    /// Projects that an add from the Mac asked for. The load after the add selects the first
-    /// new one.
+    /// Projects that an add from the Mac saved. The load after the add selects the first one.
     var repositoryIDsToSelectAfterAdd: [Repository.ID] = []
     /// What each background add did, by request, until its caller takes it.
     var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]

@@ -1647,7 +1647,8 @@ struct RepositoriesFeatureTests {
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.gitClient.repoRoot = { url in
         let path = url.path(percentEncoded: false)
-        if path == repoSelection {
+        // The load after the add checks the saved root again.
+        if path == repoSelection || path == repoRoot {
           return URL(fileURLWithPath: repoRoot)
         }
         if path == plainRoot {
@@ -1936,7 +1937,8 @@ struct RepositoriesFeatureTests {
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.gitClient.repoRoot = { url in
         let path = url.path(percentEncoded: false)
-        if path == repoSelection {
+        // The load after the add checks the saved root again.
+        if path == repoSelection || path == repoRoot {
           return URL(fileURLWithPath: repoRoot)
         }
         if path == blockedRoot {

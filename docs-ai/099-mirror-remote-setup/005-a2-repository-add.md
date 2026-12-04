@@ -26,15 +26,21 @@ behaviour.
 - An add is no longer part of `CancelID.load`. The add (`openRepositories`,
   `openRemoteRepository`, `addRepositoriesInBackground`) saves first and sends
   `repositoriesAdded`. Then a load on `CancelID.load` runs and ends in
-  `openRepositoriesFinished`. That load reads the saved list when it starts, so a newer load
-  that replaces it still shows the add.
+  `openRepositoriesFinished`. That load reads the saved list when it starts (with the entry
+  upgrade of every load), so a newer load that replaces it still shows the add.
+- A removal works the same way: it saves outside `CancelID.load`, then sends
+  `repositoryEntryRemoved`, which starts the load of the list that it saved. A load that
+  replaces the removal's work no longer leaves the removed project on screen. The fallback to
+  the roots on screen applies only when the saved list was empty also when the removal read
+  it.
 - `addRepositoriesInBackground(requestID:_:)` is the add for B2. Its outcomes go to
   `backgroundRepositoryAddOutcomes[requestID]` until `backgroundRepositoryAddOutcomesConsumed`.
   It shows no alert and does not change the selection.
 - An add from the Mac shows its failures when it has saved (the same alert text) and puts the
-  projects it asked for in `repositoryIDsToSelectAfterAdd`. `openRepositoriesFinished` selects
-  the first new project from that list only, so a project that a background add saved at the
-  same time does not take the selection. `repositoriesLoaded` clears the list.
+  projects that it saved (`added`) in `repositoryIDsToSelectAfterAdd`.
+  `openRepositoriesFinished` selects the first project from that list by ID, also when an
+  earlier load already showed it. A project that a background add saved at the same time does
+  not take the selection. `repositoriesLoaded` clears the list.
 - `openRepositoriesFinished` loses `invalidRoots` and `openFailures`: the alert comes from
   `repositoriesAdded`.
 
@@ -51,14 +57,26 @@ behaviour.
   `removalDuringAnAddKeepsBothChanges`.
 - An add no longer upgrades the saved entries before it saves. The load after it does, as
   every load does.
+- Re-adding a folder that is saved but did not load no longer selects it. Only a folder that
+  the add saved takes the selection.
+
+## Left for B2
+
+- A background add can arrive before the first live load. Its load then replaces the launch
+  load and ends in `openRepositoriesFinished`, which skips the work that only
+  `repositoriesLoaded` does. B2 holds a remote add until the launch load is done.
+- `backgroundRepositoryAddOutcomes` keeps an outcome until its caller sends
+  `backgroundRepositoryAddOutcomesConsumed`. The B2 command sends it also when it times out
+  or is cancelled.
 
 ## Verification
 
 - New `RepositoriesBackgroundAddTests`: a background add keeps the selection and shows no
   alert, with an outcome per folder; a saved folder reports `alreadyAdded` and saves nothing;
   two overlapping adds keep both folders and get their own outcomes; only the project that
-  the Mac added takes the selection; an entry upgrade during an add keeps the add; two list
-  changes that overlap run one after the other.
+  the Mac added takes the selection, also when another load showed it first; an entry upgrade
+  during an add keeps the add; two list changes that overlap run one after the other.
+- New race test `addThatEndsDuringARemovalKeepsTheProjectRemoved`.
 - Updated tests for the new action order: the open tests in `RepositoriesFeatureTests`, the
   folder-open, remote-add and race tests.
 
