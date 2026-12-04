@@ -8,24 +8,63 @@ import SwiftUI
 /// confirmation) and its own alert: the presentation state lives inside the
 /// pushed page's state, so an alert can only ever fire while the page that
 /// hosts its modifier is mounted.
+///
+/// The page keeps no copy of the Profile (docs-ai 099 A1). `State.profile` reads the stored
+/// Profile and writes to it, so each edit changes one field of the value that is stored at
+/// that moment, and a change from another writer shows on the open page.
 @Reducer
 struct AgentProfileEditorFeature {
   @ObservableState
   struct State: Equatable {
-    var profile: AgentProfile
+    @Shared(.userGlobalSettings) var settings
+    let profileID: AgentProfile.ID
+    /// The Profile as it was when the page opened. `profile` falls back to it when the
+    /// stored Profile is gone, which happens only while a removal dismisses the page.
+    private let opened: AgentProfile
+    /// The text of the name field after the last edit on this page. The stored name is
+    /// trimmed and never blank, so the field shows this text while it stands for the stored
+    /// name: the person can clear the field or type a space without the text changing
+    /// under the cursor.
+    private var nameDraft: String?
     /// Passive filesystem check for the bound profile's home; never invokes a
     /// CLI (docs-ai 053: no login-status probing).
     var homeInitialized = false
     @Presents var alert: AlertState<Alert>?
 
     init(profile: AgentProfile) {
-      self.profile = profile
+      profileID = profile.id
+      opened = profile
+    }
+
+    /// The stored Profile. A write goes through the write layer in the same synchronous
+    /// step as the read, so it replaces only what the caller changed. Execution mode has
+    /// its own action (`executionModeChanged`), which asks before it stores unrestricted.
+    var profile: AgentProfile {
+      get {
+        var profile = settings.agentProfiles.first { $0.id == profileID } ?? opened
+        if let nameDraft, Self.name(nameDraft, standsFor: profile.name) {
+          profile.name = nameDraft
+        }
+        return profile
+      }
+      set {
+        nameDraft = newValue.name
+        $settings.withLock { settings in
+          _ = settings.updateAgentProfile(profileID) { $0 = newValue }
+        }
+      }
+    }
+
+    private static func name(_ draft: String, standsFor stored: String) -> Bool {
+      let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty || trimmed == stored
     }
   }
 
   enum Action: BindableAction {
     case task
     case runtimeChanged(AgentProfileRuntime)
+    case executionModeChanged(AgentExecutionMode)
     case setIcon(String?)
     case addEnvironmentOverride
     case removeEnvironmentOverride(AgentProfileEnvironmentOverride.ID)
@@ -45,7 +84,6 @@ struct AgentProfileEditorFeature {
 
   @CasePathable
   enum Delegate: Equatable {
-    case profileEdited(AgentProfile)
     /// Removal is delegated to the parent: it survives this page's dismissal,
     /// so the trash effect cannot be cancelled mid-flight.
     case removeProfile(AgentProfile.ID, trashFiles: Bool)
@@ -63,45 +101,36 @@ struct AgentProfileEditorFeature {
         return .none
 
       case .runtimeChanged(let runtime):
-        guard state.profile.runtime != runtime else { return .none }
-        // Model, effort, literal CLI arguments, environment overrides, and
-        // unrestricted approval belong to the selected runtime. The target CLI
-        // requires its own explicit confirmation before it can bypass
-        // safeguards.
-        state.profile.runtime = runtime
-        state.profile.model = nil
-        state.profile.reasoningEffort = nil
-        state.profile.extraArguments = ""
-        state.profile.environmentOverrides = []
-        state.profile.executionMode = .standard
-        if AgentRuntimeAdapterRegistry.profileAdapter(for: runtime)?.supportsAccountIsolation != true {
-          state.profile.bindsDedicatedHome = false
-        }
+        state.profile.changeRuntime(to: runtime)
         refreshHomeStatus(&state)
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
+
+      case .executionModeChanged(let mode):
+        // `.unrestricted` is never applied silently: nothing is stored until
+        // the user explicitly confirms it (docs-ai 053).
+        if mode == .unrestricted, state.profile.executionMode != .unrestricted {
+          state.alert = Self.unrestrictedAlert()
+          return .none
+        }
+        state.profile.executionMode = mode
+        return .none
 
       case .setIcon(let icon):
         guard state.profile.icon != icon else { return .none }
         state.profile.icon = icon
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
 
       case .addEnvironmentOverride:
         state.profile.environmentOverrides.append(AgentProfileEnvironmentOverride(id: uuid()))
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
 
       case .removeEnvironmentOverride(let id):
         state.profile.environmentOverrides.removeAll { $0.id == id }
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
+
       case .binding:
-        // `.unrestricted` is never applied silently: the change reverts until
-        // the user explicitly confirms it (docs-ai 053).
-        if newlyUnrestricted(state.profile) {
-          state.profile.executionMode = persistedExecutionMode(for: state.profile.id)
-          state.alert = Self.unrestrictedAlert()
-          return .none
-        }
         refreshHomeStatus(&state)
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
 
       case .removeTapped:
         // A previously bound profile can still own credentials on disk after
@@ -127,7 +156,7 @@ struct AgentProfileEditorFeature {
 
       case .alert(.presented(.confirmUnrestricted)):
         state.profile.executionMode = .unrestricted
-        return .send(.delegate(.profileEdited(state.profile)))
+        return .none
 
       case .alert(.presented(.removeKeepingFiles)):
         return .send(.delegate(.removeProfile(state.profile.id, trashFiles: false)))
@@ -143,19 +172,6 @@ struct AgentProfileEditorFeature {
       }
     }
     .ifLet(\.$alert, action: \.alert)
-  }
-
-  /// "Newly" is judged against the persisted settings, exactly like the
-  /// pre-split reducer did: confirming once persists `.unrestricted`, so
-  /// re-toggling after an intermediate `.standard` asks again.
-  private func newlyUnrestricted(_ profile: AgentProfile) -> Bool {
-    guard profile.executionMode == .unrestricted else { return false }
-    return persistedExecutionMode(for: profile.id) != .unrestricted
-  }
-
-  private func persistedExecutionMode(for id: AgentProfile.ID) -> AgentExecutionMode {
-    @Shared(.userGlobalSettings) var persisted
-    return persisted.agentProfiles.first { $0.id == id }?.executionMode ?? .standard
   }
 
   private func refreshHomeStatus(_ state: inout State) {

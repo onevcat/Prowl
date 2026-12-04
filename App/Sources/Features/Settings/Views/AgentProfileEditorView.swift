@@ -83,7 +83,13 @@ struct AgentProfileEditorView: View {
       if let executionModeOptions = runtimeAdapter?.executionModeOptions,
         !executionModeOptions.isEmpty
       {
-        Picker("Execution Mode", selection: $store.profile.executionMode) {
+        Picker(
+          "Execution Mode",
+          selection: Binding(
+            get: { store.profile.executionMode },
+            set: { store.send(.executionModeChanged($0)) }
+          )
+        ) {
           ForEach(executionModeOptions) { mode in
             Text(mode.title).tag(mode)
           }

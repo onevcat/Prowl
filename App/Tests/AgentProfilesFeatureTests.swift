@@ -8,37 +8,53 @@ import Testing
 
 @MainActor
 struct AgentProfilesFeatureTests {
-  @Test(.dependencies) func taskLoadsSettingsWithoutPushingAnEditor() async {
-    let profile = AgentProfile(name: "Codex", runtime: .codex)
-    let storage = SettingsTestStorage()
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [profile] }
-      return TestStore(initialState: AgentProfilesFeature.State()) {
-        AgentProfilesFeature()
-      }
+  @Test(.dependencies) func theListShowsAProfileThatAnotherWriterAdds() {
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
     }
+    #expect(store.state.settings.agentProfiles.isEmpty)
 
-    // The root page is the list; a non-empty path would push the drill-in.
-    await store.send(.task)
-    await store.receive(\.settingsLoaded) {
-      $0.settings.agentProfiles = [profile]
-    }
+    // Another writer (a CLI command, docs-ai 099) adds a Profile while the pane is open.
+    let added = AgentProfile(name: "Codex · Phone", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.addAgentProfile(added) }
+
+    #expect(store.state.settings.agentProfiles == [added])
     #expect(store.state.path.isEmpty)
   }
 
+  @Test(.dependencies) func aWriteFromTheListKeepsWhatOtherWritersChanged() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
+    }
+    store.exhaustivity = .off
+
+    // While the pane is open, other writers add a Profile, change a field of the listed
+    // Profile, and change another setting.
+    let added = AgentProfile(name: "Claude · Phone", runtime: .claude)
+    $settings.withLock {
+      $0.addAgentProfile(added)
+      $0.updateAgentProfile(profile.id) { $0.model = "gpt-5.6-sol" }
+      $0.disabledWorkflowIDs = ["user/review"]
+    }
+
+    await store.send(.setProfileEnabled(profile.id, false))
+
+    var expected = profile
+    expected.model = "gpt-5.6-sol"
+    expected.isEnabled = false
+    #expect(settings.agentProfiles == [expected, added])
+    #expect(settings.disabledWorkflowIDs == ["user/review"])
+  }
+
   @Test(.dependencies) func addProfileAppendsOpensEditorAndPersists() async {
-    let storage = SettingsTestStorage()
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      TestStore(initialState: AgentProfilesFeature.State()) {
-        AgentProfilesFeature()
-      } withDependencies: {
-        $0.uuid = .incrementing
-      }
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
     }
 
     let expected = AgentProfile(
@@ -47,25 +63,17 @@ struct AgentProfilesFeatureTests {
       runtime: .claude
     )
     await store.send(.addProfile(.claude)) {
-      $0.settings.agentProfiles = [expected]
+      $0.$settings.withLock { $0.agentProfiles = [expected] }
       $0.path.append(AgentProfileEditorFeature.State(profile: expected))
     }
-    await store.receive(\.delegate.settingsChanged)
   }
 
   @Test(.dependencies) func systemBackPopsTheEditorPath() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
-    let storage = SettingsTestStorage()
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [profile] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      return TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      }
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
     }
 
     await store.send(
@@ -78,66 +86,36 @@ struct AgentProfilesFeatureTests {
     }
   }
 
-  @Test(.dependencies) func profileEditedDelegateUpdatesTheListAndSanitizesPersistence() async {
+  @Test(.dependencies) func anEditInTheEditorChangesTheStoredProfile() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
-    let storage = SettingsTestStorage()
-    let (store, persisted) = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [profile] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      initial.path.append(AgentProfileEditorFeature.State(profile: profile))
-      let store = TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      }
-      return (store, $settings)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    var initial = AgentProfilesFeature.State()
+    initial.path.append(AgentProfileEditorFeature.State(profile: profile))
+    let store = TestStore(initialState: initial) {
+      AgentProfilesFeature()
     }
 
-    // A blank in-progress name reaches the list state but never the disk —
-    // the persisted profile keeps its last non-blank name.
-    var edited = profile
-    edited.name = "   "
-    await store.send(
-      .path(.element(id: 0, action: .delegate(.profileEdited(edited))))
-    ) {
-      $0.settings.agentProfiles[0].name = "   "
+    await store.send(.path(.element(id: 0, action: .binding(.set(\.profile.model, "gpt-5.6-sol"))))) {
+      $0.path[id: 0]?.profile.model = "gpt-5.6-sol"
     }
-    await store.receive(\.delegate.settingsChanged)
-    #expect(persisted.wrappedValue.agentProfiles.count == 1)
-    #expect(persisted.wrappedValue.agentProfiles.first?.name == "Codex")
-
-    // Typing the new name persists it normally.
-    edited.name = "Codex · Deep"
-    await store.send(
-      .path(.element(id: 0, action: .delegate(.profileEdited(edited))))
-    ) {
-      $0.settings.agentProfiles[0].name = "Codex · Deep"
-    }
-    await store.receive(\.delegate.settingsChanged)
-    #expect(persisted.wrappedValue.agentProfiles.first?.name == "Codex · Deep")
+    #expect(settings.agentProfiles.first?.model == "gpt-5.6-sol")
+    #expect(store.state.settings.agentProfiles.first?.model == "gpt-5.6-sol")
   }
 
   @Test(.dependencies) func editorRemovalDelegatePopsAndTrashesTheHome() async {
     var bound = AgentProfile(name: "Codex · Work", runtime: .codex)
     bound.bindsDedicatedHome = true
-    let storage = SettingsTestStorage()
     let trashed = LockIsolated<[AgentProfile.ID]>([])
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [bound] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      initial.path.append(AgentProfileEditorFeature.State(profile: bound))
-      return TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      } withDependencies: {
-        $0[AgentProfileHomeClient.self].trashHome = { id in
-          trashed.withValue { $0.append(id) }
-        }
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [bound] }
+    var initial = AgentProfilesFeature.State()
+    initial.path.append(AgentProfileEditorFeature.State(profile: bound))
+    let store = TestStore(initialState: initial) {
+      AgentProfilesFeature()
+    } withDependencies: {
+      $0[AgentProfileHomeClient.self].trashHome = { id in
+        trashed.withValue { $0.append(id) }
       }
     }
 
@@ -146,69 +124,50 @@ struct AgentProfilesFeatureTests {
     await store.send(
       .path(.element(id: 0, action: .delegate(.removeProfile(bound.id, trashFiles: true))))
     ) {
-      $0.settings.agentProfiles = []
+      $0.$settings.withLock { $0.agentProfiles = [] }
       $0.path.removeAll()
     }
-    await store.receive(\.delegate.settingsChanged)
     await store.finish()
     #expect(trashed.value == [bound.id])
   }
 
   @Test(.dependencies) func editorRemovalDelegateCanKeepFilesOnDisk() async {
     let preset = AgentProfile(name: "Claude", runtime: .claude)
-    let storage = SettingsTestStorage()
     let trashed = LockIsolated<[AgentProfile.ID]>([])
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [preset] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      initial.path.append(AgentProfileEditorFeature.State(profile: preset))
-      return TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      } withDependencies: {
-        $0[AgentProfileHomeClient.self].trashHome = { id in
-          trashed.withValue { $0.append(id) }
-        }
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [preset] }
+    var initial = AgentProfilesFeature.State()
+    initial.path.append(AgentProfileEditorFeature.State(profile: preset))
+    let store = TestStore(initialState: initial) {
+      AgentProfilesFeature()
+    } withDependencies: {
+      $0[AgentProfileHomeClient.self].trashHome = { id in
+        trashed.withValue { $0.append(id) }
       }
     }
 
     await store.send(
       .path(.element(id: 0, action: .delegate(.removeProfile(preset.id, trashFiles: false))))
     ) {
-      $0.settings.agentProfiles = []
+      $0.$settings.withLock { $0.agentProfiles = [] }
       $0.path.removeAll()
     }
-    await store.receive(\.delegate.settingsChanged)
     await store.finish()
     #expect(trashed.value.isEmpty)
   }
 
   @Test(.dependencies) func togglingEnabledPersistsFromTheList() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
-    let storage = SettingsTestStorage()
-    let (store, persisted) = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [profile] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      let store = TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      }
-      return (store, $settings)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
     }
 
-    var edited = store.state.settings
-    edited.agentProfiles[0].isEnabled = false
-    await store.send(.binding(.set(\.settings, edited))) {
-      $0.settings.agentProfiles[0].isEnabled = false
+    await store.send(.setProfileEnabled(profile.id, false)) {
+      $0.$settings.withLock { $0.agentProfiles[0].isEnabled = false }
     }
-    await store.receive(\.delegate.settingsChanged)
-    #expect(persisted.wrappedValue.agentProfiles.first?.isEnabled == false)
+    #expect(settings.agentProfiles.first?.isEnabled == false)
   }
 
   @Test func launchConfigRootOnlyAppliesToTheLaunchedRuntime() {
@@ -238,23 +197,15 @@ struct AgentProfilesFeatureTests {
   @Test(.dependencies) func moveReordersFallbackPriority() async {
     let first = AgentProfile(name: "First", runtime: .codex)
     let second = AgentProfile(name: "Second", runtime: .claude)
-    let storage = SettingsTestStorage()
-    let store = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [first, second] }
-      var initial = AgentProfilesFeature.State()
-      initial.settings = settings
-      return TestStore(initialState: initial) {
-        AgentProfilesFeature()
-      }
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [first, second] }
+    let store = TestStore(initialState: AgentProfilesFeature.State()) {
+      AgentProfilesFeature()
     }
 
     await store.send(.moveProfiles(IndexSet(integer: 1), 0)) {
-      $0.settings.agentProfiles = [second, first]
+      $0.$settings.withLock { $0.agentProfiles = [second, first] }
     }
-    await store.receive(\.delegate.settingsChanged)
   }
 
   @Test(.dependencies) func repositoryDefaultAgentProfilePersistsThroughDedicatedAction() async throws {
