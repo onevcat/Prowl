@@ -44,20 +44,22 @@ struct ProgramStatusRecordStoreTests {
     #expect(store.record(id: "build")?.revision == 2)
   }
 
-  @Test func rootKeepsTheArrivalOfTheRootItReplaced() {
+  @Test func rootKeepsTheRootItReplaced() {
     var store = ProgramStatusRecordStore()
-    store.apply(report(.idle), arrivedAt: epoch)
-    #expect(store.previousRootArrivedAt == nil)
+    store.apply(report(.idle, app: "copilot"), arrivedAt: epoch)
+    #expect(store.previousRoot == nil)
 
     store.apply(report(.working, id: "child"), arrivedAt: epoch.addingTimeInterval(1))
-    #expect(store.previousRootArrivedAt == nil)
+    #expect(store.previousRoot == nil)
 
     store.apply(report(.working), arrivedAt: epoch.addingTimeInterval(2))
-    #expect(store.previousRootArrivedAt == epoch)
+    #expect(store.previousRoot?.state == .idle)
+    #expect(store.previousRoot?.app == "copilot")
+    #expect(store.previousRoot?.arrivedAt == epoch)
 
     store.apply(report(.clear), arrivedAt: epoch.addingTimeInterval(3))
     store.apply(report(.idle), arrivedAt: epoch.addingTimeInterval(4))
-    #expect(store.previousRootArrivedAt == nil)
+    #expect(store.previousRoot == nil)
   }
 
   @Test func reportWithoutAPrecedingQueryIsStored() {

@@ -110,9 +110,10 @@ nonisolated struct ProgramStatusEvidence: Equatable, Sendable {
     // turn's `working`, so it says nothing about the pane: the screen rules decide.
     if root.state == .idle, app == DetectedAgent.amp.programStatusApp { return nil }
     // Copilot reports `idle` as it mounts, also while its folder trust dialog waits for
-    // an answer. Its first root of the process leaves the screen rules to decide.
+    // an answer. Its first root of the process leaves the screen rules to decide: an
+    // earlier root counts only when it is also eligible (this producer, this process).
     if root.state == .idle, app == DetectedAgent.copilot.programStatusApp,
-      store.previousRootArrivedAt.map { $0 < notBefore } ?? true
+      !(store.previousRoot.map(eligible) ?? false)
     {
       return nil
     }

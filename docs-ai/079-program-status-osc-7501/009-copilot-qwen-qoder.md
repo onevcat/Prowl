@@ -12,7 +12,7 @@ the producer flip for them. The survey and every observation are in
 | Layer | Files | What |
 | --- | --- | --- |
 | Support table | `App/Sources/Domain/AgentDetection/ProgramStatusEvidence.swift` | `level(for:)` returns `.verified` for `.copilot`, `.qwen`, `.qoder`; `programStatusApp` maps them to `copilot`, `qwen-code`, `qodercli` |
-| Copilot launch | `ProgramStatusEvidence.swift`, `App/Sources/Domain/AgentDetection/ProgramStatusRecordStore.swift` | the first Copilot `idle` root of a process is ignored; the store keeps the arrival of the root it replaced (`previousRootArrivedAt`) to tell the first root report from a later one |
+| Copilot launch | `ProgramStatusEvidence.swift`, `App/Sources/Domain/AgentDetection/ProgramStatusRecordStore.swift` | the first Copilot `idle` root of a process is ignored; the store keeps the root it replaced (`previousRoot`); only an earlier root that is also eligible (Copilot's `app`, after the process started) makes a later `idle` count |
 | Tests | `App/Tests/AgentCoordinatorProgramStatusTests.swift`, `App/Tests/WorktreeTerminalStateProgramStatusTests.swift`, `App/Tests/ProgramStatusRecordStoreTests.swift` | table, attribution fence, terminal publication, the Copilot launch rule, and the store field |
 | Docs | `docs/components/agent-detection.md`, `docs/components/terminal.md`, `docs-ai/068-agent-state-providers/architecture.md`, [producer-baseline.md](producer-baseline.md) | producer list and replay tables |
 
@@ -30,7 +30,8 @@ are unchanged. Screen rules stay as the fallback for versions that do not report
   Idle, so `agents wait --until idle` resolved and a dispatch was admitted into the dialog.
   The rule is narrower than Amp's: only the first root of the process is ignored, because
   Copilot also sends `idle` when a turn is interrupted, and that one must decide. A root
-  that a predecessor left behind (killed without `clear`) does not count as earlier.
+  that a predecessor left behind (killed without `clear`) or another program's root in the
+  same pane does not count as earlier.
 - **Qwen Code and Qoder need no rule.** Qoder reports its trust dialog as
   `blocked:kind=permission` and sends `idle` only when the composer is ready. Qwen Code
   showed no trust dialog in the replay and sent `idle` when the composer was ready.

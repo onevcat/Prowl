@@ -217,6 +217,20 @@ struct AgentCoordinatorProgramStatusTests {
     #expect(coordinator.decision?.reason.identifier == "osc.idle")
   }
 
+  @Test func copilotIdleRootAfterAnotherProgramsRootIsStillTheFirst() async {
+    let coordinator = AgentDetectionCoordinator(sample: { _, _ in [.unavailable] })
+    let blockedScreen = AgentScreenDetection(state: .blocked, reason: .legacyDetector)
+
+    // Another program reported in this pane after the process started; its root says
+    // nothing about Copilot, so Copilot's mount `idle` is still the first of its own.
+    let decision = await coordinator.observe(
+      agent: .copilot, process: generation, screen: blockedScreen, configRoot: nil,
+      programStatus: store([(report(.working, app: "foreign"), 1), (report(.idle, app: "copilot"), 2)]))
+    #expect(decision?.state == .blocked)
+    #expect(decision?.reason.isProgramStatus == false)
+    #expect(coordinator.isDelegated == false)
+  }
+
   @Test func copilotIdleRootAfterAnEarlierProcessIsStillTheFirst() async {
     let coordinator = AgentDetectionCoordinator(sample: { _, _ in [.unavailable] })
 
