@@ -172,7 +172,7 @@ struct LocalFolderBrowserTests {
     #expect(listing.entries.map(\.name) == ["app"])
     #expect(listing.entries.first?.isRepository == true)
     #expect(listing.entries.first?.needsMac == false)
-    #expect(browser.attempt?.triedPath == documents)
+    #expect(browser.attempt?.waitingPath == nil)
     #expect(browser.canRead("\(documents)/app"))
     // The try is for the folder that was named, not for the other protected folders.
     #expect(!browser.canRead("\(homePath)/Downloads"))
@@ -207,7 +207,48 @@ struct LocalFolderBrowserTests {
     #expect(listing.entries.map(\.name) == ["Documents", "secret-link"])
     #expect(listing.entries.map(\.needsMac) == [true, true])
     #expect(opened.value.isEmpty)
-    #expect(browser.attempt?.triedPath == nil)
+  }
+
+  /// Library opens, and iCloud Drive inside it has a protection of its own: the listing of
+  /// Library gives its name only and reads nothing in it. Naming it tries it.
+  @Test func anOpenedFolderDoesNotOpenAProtectedFolderInsideIt() throws {
+    _ = try makeFolder("Library/Application Support/app", repository: true)
+    let cloud = try makeFolder("Library/Mobile Documents")
+    _ = try makeFolder("Library/Mobile Documents/notes", repository: true)
+    let recorder = FileSystemRecorder()
+    let browser = LocalFolderBrowser(
+      home: homePath, projectRoots: [], fileSystem: recorder.fileSystem,
+      attempt: LocalFolderAttempt(LocalFolderAttempts()))
+
+    let listing = try browser.list("\(homePath)/Library")
+
+    let byName = Dictionary(listing.entries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+    #expect(byName["Application Support"]?.needsMac == false)
+    #expect(byName["Mobile Documents"]?.needsMac == true)
+    #expect(byName["Mobile Documents"]?.isAccessible == false)
+    #expect(!browser.canRead(cloud))
+    // Only the entry itself was read (`lstat` in Library), nothing of or in the folder.
+    let cloudReads = recorder.reads.filter { $0.path == cloud || $0.path.hasPrefix(cloud + "/") }
+    #expect(cloudReads == [.init(kind: "entryType", path: cloud)], "\(cloudReads)")
+
+    // Naming it tries it, with one open: the path passes Library and opens only iCloud Drive.
+    let named = FileSystemRecorder()
+    let fresh = LocalFolderBrowser(
+      home: homePath, projectRoots: [], fileSystem: named.fileSystem,
+      attempt: LocalFolderAttempt(LocalFolderAttempts()))
+    #expect(try fresh.list(cloud).entries.map(\.name) == ["notes"])
+    #expect(named.reads.filter { $0.kind == "open" } == [.init(kind: "open", path: cloud)])
+  }
+
+  /// An open that fails for another reason than privacy opens nothing.
+  @Test func aFolderWhoseOpenFailsIsNotRead() throws {
+    _ = try makeFolder("Documents/app")
+    let documents = "\(homePath)/Documents"
+    let browser = tryingBrowser(open: { _ in .failed })
+
+    #expect(browser.resolve("\(documents)/app", attempting: true) == .unreadable(documents))
+    #expect(!browser.canRead(documents))
+    #expect(throws: LocalFolderBrowser.ListError.unreadable(documents)) { try browser.list(documents) }
   }
 
   /// A link that the caller named is followed, and the protected folder behind it is tried.
@@ -226,7 +267,7 @@ struct LocalFolderBrowserTests {
   @Test func aFolderThatWaitsForItsAnswerIsNotOpenedAgain() async throws {
     _ = try makeFolder("Documents")
     let documents = "\(homePath)/Documents"
-    let attempts = LocalFolderAttempts()
+    let attempts = LocalFolderAttempts(promptDelay: .milliseconds(20))
     let gate = DispatchSemaphore(value: 0)
     let opens = LockIsolated(0)
     let open: @Sendable (String) -> LocalFileSystem.OpenResult = { _ in
@@ -235,14 +276,27 @@ struct LocalFolderBrowserTests {
       return .opened
     }
     let first = tryingBrowser(open: open, attempts: attempts)
-    let waiting = Task.detached { first.resolve(documents, attempting: true) }
-    while opens.value == 0 { await Task.yield() }
+    // The open blocks its thread until the gate opens, so it runs on a Dispatch thread: a
+    // task could run it on the main thread, which the rest of the test needs.
+    let waiting = LockIsolated<LocalFolderBrowser.Resolution?>(nil)
+    DispatchQueue.global().async { waiting.setValue(first.resolve(documents, attempting: true)) }
+    while opens.value == 0 { try await Task.sleep(for: .milliseconds(5)) }
 
     #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .noAnswer(documents))
     #expect(opens.value == 1)
 
+    // macOS shows one prompt at a time: once that open has waited, an open of another
+    // protected folder would only wait behind it, so it does not start.
+    _ = try makeFolder("Downloads")
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(
+      tryingBrowser(open: open, attempts: attempts).resolve("\(homePath)/Downloads", attempting: true)
+        == .noAnswer("\(homePath)/Downloads"))
+    #expect(opens.value == 1)
+
     gate.signal()
-    #expect(await waiting.value == .folder(documents))
+    while waiting.value == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(waiting.value == .folder(documents))
     gate.signal()
     #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .folder(documents))
   }

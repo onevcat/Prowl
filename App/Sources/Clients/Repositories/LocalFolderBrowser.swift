@@ -76,31 +76,55 @@ nonisolated struct LocalFileSystem: Sendable {
 ///
 /// macOS can ask the person before an app reads a protected folder, and the read waits for
 /// the answer. One instance lives as long as the app: while a folder waits for its answer,
-/// a later command does not start another read of it.
+/// a later command does not start another read of it. macOS shows one prompt at a time, so
+/// an open of another protected folder would wait behind that prompt and hold a read place
+/// of its own: once an open has waited for `promptDelay`, no other open starts either.
 nonisolated final class LocalFolderAttempts: Sendable {
-  private let unanswered = LockIsolated<Set<String>>([])
+  /// The folders whose open has not returned, with the time each started.
+  private let unanswered = LockIsolated<[String: ContinuousClock.Instant]>([:])
+  /// An open that takes longer than this waits for the person, not for the disk.
+  private let promptDelay: Duration
+
+  init(promptDelay: Duration = .seconds(1)) {
+    self.promptDelay = promptDelay
+  }
 
   enum Outcome: Equatable, Sendable {
     case opened
     case denied
+    /// The open failed for another reason than macOS privacy.
+    case failed
     /// An earlier open of this folder has not returned: macOS is probably asking on the Mac.
     case noAnswer
   }
 
   fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> Outcome {
-    guard unanswered.withValue({ $0.insert(path).inserted }) else { return .noAnswer }
-    defer { unanswered.withValue { _ = $0.remove(path) } }
-    return fileSystem.open(path) == .denied ? .denied : .opened
+    let now = ContinuousClock.now
+    let delay = promptDelay
+    let starts = unanswered.withValue { unanswered -> Bool in
+      guard unanswered[path] == nil, !unanswered.values.contains(where: { now - $0 > delay }) else { return false }
+      unanswered[path] = now
+      return true
+    }
+    guard starts else { return .noAnswer }
+    defer { unanswered.withValue { _ = $0.removeValue(forKey: path) } }
+    switch fileSystem.open(path) {
+    case .opened: return .opened
+    case .denied: return .denied
+    case .failed: return .failed
+    }
   }
 }
 
-/// The attempts of one command: the protected folders that it opened, and the first one that
-/// it tried. The command reads the latter when its deadline passes, to tell a folder that
-/// waits for an answer on the Mac from a read that is only slow.
+/// The attempts of one command: the protected folders that it opened, and the one whose open
+/// has not returned. The command reads the latter when its deadline passes: an open that
+/// still waits then is a folder that waits for an answer on the Mac. A read that is slow
+/// after its folder opened is not, as macOS had allowed that folder. This is the same range
+/// as `LocalFolderAttempts` uses to refuse a second open.
 nonisolated final class LocalFolderAttempt: Sendable {
   private struct State {
     var opened: [String] = []
-    var tried: String?
+    var opening: String?
   }
 
   private let attempts: LocalFolderAttempts
@@ -110,15 +134,18 @@ nonisolated final class LocalFolderAttempt: Sendable {
     self.attempts = attempts
   }
 
-  /// The first protected folder that this command tried to open.
-  var triedPath: String? { state.withValue(\.tried) }
+  /// The protected folder whose open has not returned.
+  var waitingPath: String? { state.withValue(\.opening) }
 
   fileprivate var opened: [String] { state.withValue(\.opened) }
 
   fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> LocalFolderAttempts.Outcome {
-    state.withValue { if $0.tried == nil { $0.tried = path } }
+    state.withValue { $0.opening = path }
     let outcome = attempts.open(path, with: fileSystem)
-    if outcome == .opened { state.withValue { $0.opened.append(path) } }
+    state.withValue {
+      $0.opening = nil
+      if outcome == .opened { $0.opened.append(path) }
+    }
     return outcome
   }
 }
@@ -131,7 +158,9 @@ nonisolated final class LocalFolderAttempt: Sendable {
 /// the one that the caller named:
 /// - It reads inside a folder (lists it, tests for `.git`) when the folder is not in a
 ///   protected location, is inside a project that the Mac has, or is inside a protected
-///   folder that this command opened.
+///   folder that this command opened. A folder with a protection of its own inside the
+///   opened one (iCloud Drive and the cloud providers in Library) stays closed until the
+///   caller names it.
 /// - A command with an `attempt` opens the first protected folder on the requested path. The
 ///   open tells whether macOS allows the folder: it works, it is denied, or it does not
 ///   return while macOS asks on the Mac.
@@ -180,6 +209,8 @@ nonisolated struct LocalFolderBrowser: Sendable {
     /// An open of this protected folder has not returned: macOS is probably asking on the
     /// Mac.
     case noAnswer(String)
+    /// The folder exists and cannot be opened, for another reason than macOS privacy.
+    case unreadable(String)
     case notFound(String)
     case notDirectory(String)
     case invalid
@@ -187,18 +218,31 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   // MARK: - Policy
 
-  /// The locations that macOS protects, below the home folder.
+  /// The locations that macOS protects, below the home folder. Each is a boundary of its
+  /// own: macOS decides about it apart from the others, also when one is inside another.
   var protectedRoots: [String] {
-    ["Desktop", "Documents", "Downloads", "Library"].map { "\(home)/\($0)" }
+    ["Desktop", "Documents", "Downloads", "Library", "Library/Mobile Documents", "Library/CloudStorage"]
+      .map { "\(home)/\($0)" }
+  }
+
+  /// The protected location that macOS decides about for `path`: the deepest protected root
+  /// that holds it, or its volume. Nil outside every protected location. The value compares
+  /// with other boundaries only.
+  func protectionBoundary(of path: String) -> String? {
+    let path = Self.comparable(path)
+    if path.hasPrefix("/volumes/") {
+      return "/volumes/" + (path.dropFirst("/volumes/".count).split(separator: "/").first ?? "")
+    }
+    return protectedRoots.map(Self.comparable)
+      .filter { Self.isSameOrInside(path, $0) }
+      .max { $0.count < $1.count }
   }
 
   /// Whether `path` is in a location that macOS protects. The test ignores case, as the
   /// default APFS volume does, so it errs to the protected side on a volume that does not.
   /// The exceptions for a project compare the path as it is, with its case.
   func isInProtectedLocation(_ path: String) -> Bool {
-    let path = Self.comparable(path)
-    if path.hasPrefix("/volumes/") { return true }
-    return protectedRoots.contains { Self.isSameOrInside(path, Self.comparable($0)) }
+    protectionBoundary(of: path) != nil
   }
 
   /// Whether the browser may read inside `path`: list it, or test what it holds.
@@ -206,11 +250,13 @@ nonisolated struct LocalFolderBrowser: Sendable {
     !isInProtectedLocation(path) || isInsideProject(path) || isInsideOpenedFolder(path)
   }
 
-  /// Whether `path` is in a protected folder that this command opened.
+  /// Whether `path` is in a protected folder that this command opened, and macOS decides
+  /// about both as one: an open of Library says nothing about iCloud Drive inside it.
   private func isInsideOpenedFolder(_ path: String) -> Bool {
     guard let attempt else { return false }
     let path = Self.trimmed(path)
-    return attempt.opened.contains { Self.isSameOrInside(path, $0) }
+    let boundary = protectionBoundary(of: path)
+    return attempt.opened.contains { Self.isSameOrInside(path, $0) && protectionBoundary(of: $0) == boundary }
   }
 
   /// Whether the browser may pass `path` (one `lstat`) on the way to a deeper path: it can
@@ -318,13 +364,9 @@ nonisolated struct LocalFolderBrowser: Sendable {
       if !passes, !attempting || attempt == nil { return .needsMac(candidate) }
       // The entry is in a folder that the walk passed, so `lstat` reads nothing protected.
       guard let type = fileSystem.entryType(candidate) else { return .notFound(candidate) }
-      // A link is not opened: its target is walked next and tried there.
-      if !passes, type == .directory, let attempt {
-        switch attempt.open(candidate, with: fileSystem) {
-        case .opened: break
-        case .denied: return .denied(candidate)
-        case .noAnswer: return .noAnswer(candidate)
-        }
+      if !passes, type == .directory {
+        let requested = "/" + (resolved + [component] + pending).joined(separator: "/")
+        if let stopped = tryToOpen(candidate, onTheWayTo: requested) { return stopped }
       }
       if type == .symbolicLink {
         hops += 1
@@ -343,6 +385,21 @@ nonisolated struct LocalFolderBrowser: Sendable {
     let folder = "/" + resolved.joined(separator: "/")
     if !canRead(folder) { return .needsMac(folder) }
     return lastType == .directory ? .folder(folder) : .notDirectory(folder)
+  }
+
+  /// Opens a protected folder on a path that the caller named. Nil when the walk goes on;
+  /// else why it stops. A link is not opened: its target is walked and tried there. A folder
+  /// on the way to a protected folder with a protection of its own (Library, for iCloud
+  /// Drive) is not opened either: the caller named the inner one, and one request makes one
+  /// try.
+  private func tryToOpen(_ folder: String, onTheWayTo requested: String) -> Resolution? {
+    guard let attempt, protectionBoundary(of: requested) == protectionBoundary(of: folder) else { return nil }
+    switch attempt.open(folder, with: fileSystem) {
+    case .opened: return nil
+    case .denied: return .denied(folder)
+    case .noAnswer: return .noAnswer(folder)
+    case .failed: return .unreadable(folder)
+    }
   }
 
   // MARK: - List
@@ -364,6 +421,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
     let folder: String
     switch resolve(path, attempting: true) {
     case .folder(let resolved): folder = resolved
+    case .unreadable(let path): throw .unreadable(path)
     case let other: throw .resolution(other)
     }
     let names: [String]
@@ -404,7 +462,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
         isAccessible: isAccessible,
         needsMac: false
       )
-    case .needsMac, .denied, .noAnswer:
+    case .needsMac, .denied, .noAnswer, .unreadable:
       return LocalFolderEntry(
         name: name, path: path, resolvedPath: nil, isRepository: false, isAccessible: false, needsMac: true)
     case .notFound, .notDirectory, .invalid:

@@ -161,6 +161,25 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.isEmpty)
   }
 
+  /// macOS allowed the folder (its open works), and a later read of it is slow. That is a
+  /// plain timeout, not a folder that waits for an answer on the Mac.
+  @Test func aSlowReadOfAnAllowedProtectedFolderIsAPlainTimeout() async {
+    let gate = DispatchSemaphore(value: 0)
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.contents = { path in
+      gate.wait()
+      return try live.contents(path)
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(100))
+
+    let response = await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents")))
+
+    #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    #expect(response.error?.message == "Timed out while reading folders on the Mac.")
+    gate.signal()
+  }
+
   /// A listing does not open the protected folders that it shows: the home folder would
   /// else make macOS ask for each of them.
   @Test func aListingOpensNoProtectedSubfolder() async throws {

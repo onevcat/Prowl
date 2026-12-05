@@ -147,7 +147,6 @@ final class ProjectsCommandHandler: CommandHandler {
     do {
       return try await resolve(path: path, attempt: attempt)
     } catch Failure.readTimedOut {
-      // `git` reads the folder too, so it can also be the read that waits for the answer.
       throw Failure(timedOutAfter: attempt)
     }
   }
@@ -391,6 +390,7 @@ final class ProjectsCommandHandler: CommandHandler {
       case .needsMac(let path): self = .needsMac(path, .notTried)
       case .denied(let path): self = .needsMac(path, .denied)
       case .noAnswer(let path): self = .needsMac(path, .noAnswer)
+      case .unreadable(let path): self = .failed("The folder cannot be read: \(path)")
       case .notFound(let path): self = .notFound(path)
       case .notDirectory(let path): self = .notDirectory(path)
       case .invalid: self = .invalidArgument("The path must be absolute: \(requestedPath)")
@@ -398,10 +398,11 @@ final class ProjectsCommandHandler: CommandHandler {
       }
     }
 
-    /// The deadline passed. After a try of a protected folder, the read most likely waits
-    /// for the person to answer macOS on the Mac.
+    /// The deadline passed. When the open of a protected folder has not returned, it most
+    /// likely waits for the person to answer macOS on the Mac. A read that is slow after its
+    /// folder opened is a plain timeout: macOS had allowed that folder.
     init(timedOutAfter attempt: LocalFolderAttempt) {
-      self = attempt.triedPath.map { .needsMac($0, .noAnswer) } ?? .readTimedOut
+      self = attempt.waitingPath.map { .needsMac($0, .noAnswer) } ?? .readTimedOut
     }
   }
 
@@ -409,8 +410,8 @@ final class ProjectsCommandHandler: CommandHandler {
     switch reason {
     case .denied:
       """
-      macOS does not let Prowl read \(path). Allow Prowl in System Settings > Privacy & Security > \
-      Files and Folders on the Mac, or add the folder in Prowl on the Mac.
+      macOS does not let Prowl read \(path). Allow Prowl in System Settings > Privacy & Security on \
+      the Mac (Files and Folders, or Full Disk Access for a folder of another app).
       """
     case .noAnswer:
       """
