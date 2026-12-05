@@ -75,16 +75,36 @@ enum CodexScreenProfile {
       ].contains(contents)
   }
 
-  /// The prompt row of the live composer: the last `›` row, followed only by the status line
+  /// The prompt row of the live composer: the last `›` row, followed only by the status footer
   /// and the optional shortcut hint row. A wrapped draft or a menu puts other rows there.
   nonisolated private static func liveComposerPromptIndex(in lines: [String]) -> Int? {
-    guard let prompt = lines.lastIndex(where: isCodexPromptLine) else { return nil }
-    let suffix = lines.dropFirst(prompt + 1).filter { !$0.isEmpty }
-    // Codex 0.158 adds a shortcut hint row below the status line.
-    guard suffix.count == 1 || (suffix.count == 2 && isShortcutHintRow(suffix[1])),
-      let footer = suffix.first, isStatusFooterRow(footer)
+    guard let prompt = lines.lastIndex(where: isCodexPromptLine),
+      let footer = statusFooterStart(in: lines, after: prompt),
+      lines[(prompt + 1)..<footer].allSatisfy(\.isEmpty)
     else { return nil }
-    return prompt
+    var rows = lines[footer...].filter { !$0.isEmpty }
+    // Codex 0.158 adds a shortcut hint row below the status line.
+    if rows.count > 1, let last = rows.last, isShortcutHintRow(last) { rows.removeLast() }
+    return rows.allSatisfy(isStatusFooterPiece) ? prompt : nil
+  }
+
+  /// The first row of the status footer below the prompt row. Codex 0.171 wraps a status line
+  /// that does not fit the pane (0.167 cut it with `…`), so the footer is the block of rows
+  /// around the last row that looks like a status line: a wrapped piece need not look like one.
+  /// A blank row separates the box from the footer. Rows that reach the prompt row without one
+  /// cannot be told from a wrapped draft, so there the footer starts at the status-like row.
+  nonisolated private static func statusFooterStart(in lines: [String], after prompt: Int) -> Int? {
+    guard let last = lines.indices.dropFirst(prompt + 1).last(where: { isStatusFooterRow(lines[$0]) })
+    else { return nil }
+    var start = last
+    while start - 1 > prompt, !lines[start - 1].isEmpty { start -= 1 }
+    return start - 1 > prompt ? start : last
+  }
+
+  /// A row of a status line, whole or wrapped: its items sit around ` · `.
+  nonisolated private static func isStatusFooterPiece(_ line: String) -> Bool {
+    (line.contains(" · ") || line.hasPrefix("· ") || line.hasSuffix(" ·"))
+      && !isShortcutHintRow(line) && !line.contains("esc to interrupt") && !line.contains("[Image #")
   }
 
   nonisolated private static func isShortcutHintRow(_ line: String) -> Bool {
@@ -99,15 +119,16 @@ enum CodexScreenProfile {
   /// input (a parent-owned sub-agent view) is unrecognized. Rows between the prompt and the footer continue a
   /// draft: their text is kept as shown, past the box's two-column margin, with interior blank
   /// rows, but a soft wrap and a newline look the same, so only a one-row draft is complete. The
-  /// status footer is the last row that looks like one, so a draft row that mentions a path
-  /// does not end the box early. Astra's dim braille stars around the text are dropped; a row
-  /// that showed them is not complete either, since a star next to a word cannot be told from
-  /// a space. No footer, or an unreadable snapshot, is an unrecognized box.
+  /// status footer is the block around the last row that looks like one (`statusFooterStart`),
+  /// so a draft row that mentions a path does not end the box early. Astra's dim braille stars
+  /// around the text are dropped; a row that showed them is not complete either, since a star
+  /// next to a word cannot be told from a space. No footer, or an unreadable snapshot, is an
+  /// unrecognized box.
   nonisolated static func composerReading(styledSnapshot: String) -> AgentComposerReading {
     guard let styled = StyledScreenSnapshot(styledSnapshot: styledSnapshot) else { return .unrecognized }
     let lines = styled.rows.map { codexLineWithoutStarfield($0.text).trimmingCharacters(in: .whitespaces) }
     guard let prompt = lines.lastIndex(where: isCodexPromptLine),
-      let footer = lines.indices.dropFirst(prompt + 1).last(where: { isStatusFooterRow(lines[$0]) })
+      let footer = statusFooterStart(in: lines, after: prompt)
     else { return .unrecognized }
     let row = styled.rows[prompt]
     guard !isDirectInputDisabled(row.text) else { return .unrecognized }

@@ -318,6 +318,8 @@ not an issue there.
    starfield background, so a workflow can send its first task before any turn has completed.
    The shortcut hint row that Codex 0.158 shows below the status line
    (`← for agents · ? for shortcuts`) does not change this.
+   Codex 0.171 wraps a status line that does not fit the pane over several rows; all of them
+   are the status line, not a draft.
    Draft text and attachments do not qualify as an empty composer.
    Its confirmation detector requires a numbered selected row such as `› 1. Yes`
    paired with a live bottom footer or an explicit Yes/No choice structure. It also recognizes

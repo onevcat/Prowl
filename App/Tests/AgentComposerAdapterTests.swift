@@ -134,6 +134,44 @@ struct AgentComposerAdapterTests {
       CodexScreenProfile.composerHasNoDraft(styledSnapshot: "› \u{1B}[2mhint\u{1B}[0m" + footer))
   }
 
+  /// Codex 0.171 wraps a status line that does not fit the pane; before, it cut the line with
+  /// `…`. Captured at 60 and 38 columns with a colored status line on 2026-12-03.
+  @Test func codexReadsThePlaceholderAboveAWrappedStatusLine() {
+    let adapter = CodexComposerAdapter()
+    let esc = "\u{1B}"
+    let wide = """
+        \(esc)[38;2;133;178;197mGPT-6.2-Astra medium\(esc)[39m · Context 0% used · weekly 100% left
+        · \(esc)[38;2;154;184;117m~/Sync/github/Prowl\(esc)[39m · \(esc)[38;2;130;156;207mmain\(esc)[39m · 872K window
+        \(esc)[1m←\(esc)[0m for agents · \(esc)[1m?\(esc)[0m for shortcuts
+      """
+    let narrow = """
+        GPT-6.2-Astra medium · Context 0%
+        used · weekly 100% left · ~/Sync/
+        github/Prowl · main · 872K window
+      """
+    // The shape of the report: the path is the wrapped part, and the last row is cut.
+    let reported = """
+        \(esc)[2mGPT-6.2-Sol xhigh · ~/Source/Repos/\(esc)[0m
+        \(esc)[2mCoreBridgeKit · CoreBridgeKit · main\(esc)[0m
+        \(esc)[2m· Context 41% used\(esc)[0m
+      """
+    for footer in [wide, narrow, reported] {
+      func read(_ composer: String) -> AgentComposerReading {
+        adapter.read(.init(text: "")) { "• Worked for 8s\n\n" + composer + "\n\n" + footer }
+      }
+      #expect(read("› \(esc)[2mAsk Codex to do anything\(esc)[0m") == .empty)
+      #expect(read("› ") == .empty)
+      #expect(read("› hello ~/a · b world") == .draft(.init(text: "hello ~/a · b world", isComplete: true)))
+      // A draft of several paragraphs stays above the blank row that precedes the footer.
+      #expect(
+        read("› hello ~/a · b world\n  second row\n\n  third row is a rather long line\n  that wraps · ~/x")
+          == .draft(
+            .init(
+              text: "hello ~/a · b world\nsecond row\n\nthird row is a rather long line\nthat wraps · ~/x",
+              isComplete: false)))
+    }
+  }
+
   @Test func devinReadsThePlainScreenOnly() {
     let adapter = DevinComposerAdapter()
     var styledReads = 0
