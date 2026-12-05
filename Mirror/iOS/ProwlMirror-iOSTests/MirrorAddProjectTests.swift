@@ -154,8 +154,8 @@ struct MirrorAddProjectTests {
         == .failed(.init(title: "The Folder Did Not Open", message: "No folder is at this path.")))
   }
 
-  /// A pasted path in a protected folder that the Mac cannot read fails before Confirm, so
-  /// the person stays where they typed it. Any other path goes on to Confirm.
+  /// Only a pasted path that makes a project goes on to Confirm. A protected folder that the
+  /// Mac cannot read, and every other failure, stays where the person typed the path.
   @Test func aPastedPathInADeniedFolderFailsBeforeConfirm() async throws {
     let mac = FakeProjectMac()
     let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
@@ -169,8 +169,10 @@ struct MirrorAddProjectTests {
 
     #expect(await model.openPasted("/Projects/Kingfisher/Sources") == .listed)
     #expect(model.resolvedProject?.root == "/Projects/Kingfisher")
-    // A path that is not there is for Confirm to show.
-    #expect(await model.openPasted("/Projects/Gone") == .listed)
+    // Any other failure stays here too, with the message of the Mac.
+    #expect(
+      await model.openPasted("/Projects/Gone")
+        == .failed(.init(title: "The Folder Did Not Open", message: "No folder is at this path.")))
   }
 
   /// The person left the screen while the Mac still answered: the answer is dropped, also

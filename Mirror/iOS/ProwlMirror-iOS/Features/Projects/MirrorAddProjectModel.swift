@@ -305,15 +305,19 @@ final class MirrorAddProjectModel {
     }
   }
 
-  /// Resolves a pasted path before the screen goes to Confirm. A protected folder that the
-  /// Mac could not read is a failure here, so the person stays where they typed the path;
-  /// every other answer is for Confirm to show.
+  /// Resolves a pasted path before the screen goes to Confirm. Only a project goes on: a
+  /// protected folder that the Mac could not read, a path that is not a folder and a
+  /// timeout are failures here, so the person stays where they typed the path.
   func openPasted(_ path: String) async -> Opening {
     await opening(path) {
       await self.resolve(path)
       guard self.confirmedPath == path else { return .abandoned }
-      if case .needsMac(let protected)? = self.confirmation { return .failed(OpenFailure(protected)) }
-      return .listed
+      switch self.confirmation {
+      case .resolved?: return .listed
+      case .needsMac(let protected)?: return .failed(OpenFailure(protected))
+      case .failed(let reason)?: return .failed(OpenFailure(title: Self.didNotOpen, message: reason))
+      case .resolving?, nil: return .abandoned
+      }
     }
   }
 
