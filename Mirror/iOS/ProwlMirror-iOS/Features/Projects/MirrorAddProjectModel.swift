@@ -50,7 +50,8 @@ final class MirrorAddProjectModel {
     let isAccessible: Bool
     let isHidden: Bool
     let alreadyAdded: Bool
-    /// macOS protects the folder. The Mac does not look inside it for this device.
+    /// macOS protects the folder, and the listing did not look inside it. The Mac tries the
+    /// folder when the person opens it (`open`).
     let needsMac: Bool
     var id: String { path }
 
@@ -89,10 +90,73 @@ final class MirrorAddProjectModel {
   enum Confirmation: Equatable {
     case resolving
     case failed(String)
-    /// The folder, or its repository, is in a location that macOS protects. The person adds
-    /// it in Prowl on the Mac once.
-    case needsMac(path: String)
+    /// The folder, or its repository, is in a location that macOS protects, and the Mac
+    /// could not read it.
+    case needsMac(Protected)
     case resolved(Project)
+  }
+
+  /// A folder that macOS protects and that the Mac could not read (`FOLDER_NEEDS_MAC`).
+  struct Protected: Equatable {
+    enum Reason: String, Equatable {
+      /// macOS refused the read: Prowl is not allowed this folder.
+      case denied
+      /// The read did not return in time: macOS is probably asking on the Mac.
+      case noAnswer = "no_answer"
+      /// The Mac did not try the folder. A Mac before the tries answers this for every
+      /// protected folder.
+      case notTried = "not_tried"
+    }
+
+    let path: String
+    let reason: Reason
+
+    init(path: String, reason: Reason = .notTried) {
+      self.path = path
+      self.reason = reason
+    }
+
+    fileprivate init(_ rejection: MirrorSetupAnswer<some Decodable>.Rejection, requested: String) {
+      path = rejection.details?.path ?? requested
+      reason = rejection.details?.reason.flatMap(Reason.init(rawValue:)) ?? .notTried
+    }
+
+    var title: String {
+      switch reason {
+      case .denied: String(localized: "macOS Does Not Allow This Folder")
+      case .noAnswer: String(localized: "The Mac Did Not Answer")
+      case .notTried: String(localized: "Add This Folder on the Mac")
+      }
+    }
+
+    var message: String {
+      switch reason {
+      case .denied:
+        String(
+          localized: """
+            Prowl on the Mac may not read “\(path)”. Allow Prowl in System Settings › Privacy & \
+            Security › Files and Folders on the Mac, or add the folder in Prowl there.
+            """)
+      case .noAnswer:
+        String(
+          localized: """
+            macOS is probably asking on the Mac whether Prowl may read “\(path)”. Answer there, \
+            then try again.
+            """)
+      case .notTried:
+        String(
+          localized: """
+            “\(path)” is in a location that macOS protects, such as Documents or Desktop. Add \
+            the folder in Prowl on the Mac once.
+            """)
+      }
+    }
+  }
+
+  /// Why a folder did not open (`open`). The folder list stays on screen and shows this.
+  struct OpenFailure: Equatable {
+    let title: String
+    let message: String
   }
 
   /// A project that the Mac has now.
@@ -110,6 +174,10 @@ final class MirrorAddProjectModel {
   private(set) var suggestions: Load<[Suggestion]>?
   /// The listings by folder; the key nil is the home folder.
   private(set) var folders: [String?: Load<Folder>] = [:]
+  /// The protected folder that the Mac tries now (`open`).
+  private(set) var openingPath: String?
+  /// Why the last `open` did not list its folder, until the person has seen it.
+  var openFailure: OpenFailure?
   /// The folder that Confirm is about.
   private(set) var confirmedPath: String?
   private(set) var confirmation: Confirmation?
@@ -197,6 +265,34 @@ final class MirrorAddProjectModel {
     }
   }
 
+  /// Opens a folder that macOS protects: the Mac tries to list it. True when the listing is
+  /// in `folders`; else `openFailure` says why, and the person stays where they are. Most
+  /// people have allowed Prowl these folders on the Mac, so the try usually works.
+  func open(_ path: String) async -> Bool {
+    guard openingPath == nil else { return false }
+    openingPath = path
+    defer { openingPath = nil }
+    do {
+      switch try await ask(.foldersList(.init(path: path)), as: Folder.self) {
+      case .success(let folder):
+        folders[path] = .loaded(folder)
+        return true
+      case .rejected(let rejection) where rejection.code == "FOLDER_NEEDS_MAC":
+        let protected = Protected(rejection, requested: path)
+        openFailure = OpenFailure(title: protected.title, message: protected.message)
+      case .rejected(let rejection):
+        openFailure = OpenFailure(title: Self.didNotOpen, message: rejection.message)
+      }
+    } catch {
+      if !Self.isCancellation(error) {
+        openFailure = OpenFailure(title: Self.didNotOpen, message: error.localizedDescription)
+      }
+    }
+    return false
+  }
+
+  private static let didNotOpen = String(localized: "The Folder Did Not Open")
+
   /// Asks the Mac which project `path` makes. It changes nothing on the Mac.
   func resolve(_ path: String) async {
     confirmationCount += 1
@@ -213,7 +309,7 @@ final class MirrorAddProjectModel {
       case .rejected(let rejection):
         answer =
           rejection.code == "FOLDER_NEEDS_MAC"
-          ? .needsMac(path: rejection.details?.path ?? path) : .failed(rejection.message)
+          ? .needsMac(Protected(rejection, requested: path)) : .failed(rejection.message)
       }
     } catch {
       answer = Self.isCancellation(error) ? nil : .failed(error.localizedDescription)
@@ -253,7 +349,7 @@ final class MirrorAddProjectModel {
       case .rejected(let rejection):
         switch rejection.code {
         case "FOLDER_NEEDS_MAC":
-          confirmation = .needsMac(path: rejection.details?.path ?? path)
+          confirmation = .needsMac(Protected(rejection, requested: path))
         case "PROJECTS_FAILED" where rejection.details?.added == true:
           // The Mac stored the project and could not load it. The add is done: another add
           // would change nothing, so the sheet closes and New Session shows the message.

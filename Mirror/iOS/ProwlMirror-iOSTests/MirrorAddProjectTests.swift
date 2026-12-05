@@ -80,6 +80,78 @@ struct MirrorAddProjectTests {
     #expect(model.pastedPath("Projects/Notes") == nil)
   }
 
+  // MARK: - Protected folders
+
+  /// A listing does not look inside a protected folder. Opening it makes the Mac try: a
+  /// folder that macOS allows is listed, and the screen can go there.
+  @Test func aProtectedFolderThatTheMacCanReadOpens() async throws {
+    let mac = FakeProjectMac()
+    mac.store = FakeProjectMac.store(desktop: nil)
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+    await model.loadFolder(nil)
+    guard case .loaded(let home)? = model.folders[nil] else {
+      Issue.record("Expected the home folder")
+      return
+    }
+    #expect(try #require(home.entries.first { $0.name == "Desktop" }).needsMac)
+
+    #expect(await model.open("/Users/me/Desktop"))
+
+    #expect(model.openFailure == nil)
+    #expect(model.openingPath == nil)
+    guard case .loaded(let desktop)? = model.folders["/Users/me/Desktop"] else {
+      Issue.record("Expected the Desktop folder")
+      return
+    }
+    let sketches = try #require(desktop.entries.first)
+    #expect(sketches.name == "Sketches" && sketches.isRepository && !sketches.needsMac)
+  }
+
+  /// macOS denies the folder, or still asks on the Mac: the folder does not open, nothing
+  /// is listed for it, and the reason is ready for the alert.
+  @Test(arguments: [
+    ("denied", "macOS Does Not Allow This Folder"), ("no_answer", "The Mac Did Not Answer"),
+  ])
+  func aProtectedFolderThatTheMacCannotReadSaysWhy(reason: String, title: String) async throws {
+    let mac = FakeProjectMac()
+    mac.store = FakeProjectMac.store(desktop: reason)
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+
+    #expect(!(await model.open("/Users/me/Desktop")))
+
+    let failure = try #require(model.openFailure)
+    #expect(failure.title == title)
+    #expect(failure.message.contains("/Users/me/Desktop"))
+    #expect(model.folders["/Users/me/Desktop"] == nil)
+    #expect(model.openingPath == nil)
+  }
+
+  /// A Mac before the tries refuses every protected folder and gives no reason.
+  @Test func aRefusalWithoutAReasonSaysToAddTheFolderOnTheMac() async throws {
+    let refusal = MirrorJSON.object([
+      "ok": .bool(false),
+      "error": .object([
+        "code": .string("FOLDER_NEEDS_MAC"), "message": .string("protected"),
+        "details": .object(["path": .string("/Users/me/Documents")]),
+      ]),
+    ])
+    let channel = MirrorSetupChannel(send: { _, _, _ in refusal }, reconnect: { true })
+    let model = MirrorAddProjectModel(knownRoots: [], channel: channel)
+
+    #expect(!(await model.open("/Users/me/Documents")))
+
+    #expect(model.openFailure?.title == "Add This Folder on the Mac")
+  }
+
+  @Test func aFolderThatDoesNotOpenForAnotherReasonShowsTheMessageOfTheMac() async throws {
+    let mac = FakeProjectMac()
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+
+    #expect(!(await model.open("/Users/me/Gone")))
+
+    #expect(model.openFailure == .init(title: "The Folder Did Not Open", message: "No folder is at this path."))
+  }
+
   // MARK: - Confirm
 
   @Test func aSubfolderOfARepositoryConfirmsTheRepositoryRoot() async throws {
@@ -113,7 +185,7 @@ struct MirrorAddProjectTests {
 
     await model.resolve("/Users/me/Documents/App")
 
-    #expect(model.confirmation == .needsMac(path: "/Users/me/Documents"))
+    #expect(model.confirmation == .needsMac(.init(path: "/Users/me/Documents", reason: .denied)))
     #expect(!model.canAdd)
     #expect(await model.add() == nil)
     #expect(!mac.sent.contains { if case .projectsAdd = $0.command { true } else { false } })
@@ -171,7 +243,7 @@ struct MirrorAddProjectTests {
 
     #expect(await model.add() == nil)
 
-    #expect(model.confirmation == .needsMac(path: "/Projects/Notes"))
+    #expect(model.confirmation == .needsMac(.init(path: "/Projects/Notes", reason: .denied)))
     #expect(mac.store.projects == ["/Projects/Prowl"])
   }
 
@@ -351,11 +423,16 @@ final class FakeProjectMac {
   }
   struct Lost: Error {}
 
-  static func store(sourcesIsARepository: Bool = false, protects: String? = nil) -> MirrorDemoProjectStore {
+  /// `desktop` is why the Mac cannot read the Desktop folder; nil when macOS allows it.
+  static func store(
+    sourcesIsARepository: Bool = false, protects: String? = nil, desktop: String? = "denied"
+  ) -> MirrorDemoProjectStore {
     MirrorDemoProjectStore(
       home: "/Users/me",
       folders: [
         .init(path: "/Users/me/Documents", needsMac: true),
+        .init(path: "/Users/me/Desktop", needsMac: true, refusal: desktop),
+        .init(path: "/Users/me/Desktop/Sketches", isRepository: true),
         .init(path: "/Projects/Prowl", isRepository: true),
         .init(path: "/Projects/Kingfisher", isRepository: true),
         .init(path: "/Projects/Kingfisher/Sources", isRepository: sourcesIsARepository),

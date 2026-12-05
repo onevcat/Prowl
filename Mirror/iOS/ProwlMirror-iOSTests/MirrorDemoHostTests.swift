@@ -156,8 +156,9 @@ struct MirrorDemoHostTests {
     let home = host.run(.foldersList(.init())).object?["data"]?.object?["entries"]?.array ?? []
     let documents = home.first { $0.object?["name"] == .string("Documents") }
     #expect(documents?.object?["needs_mac"] == .bool(true))
-    let protected = host.run(.projectsResolve(.init(path: "/Users/demo/Documents/Notes")))
-    #expect(protected.object?["error"]?.object?["code"] == .string("FOLDER_NEEDS_MAC"))
+    // The demo Mac allows its protected folders, as most Macs do: naming one opens it.
+    let protected = host.run(.foldersList(.init(path: "/Users/demo/Documents")))
+    #expect(protected.object?["ok"] == .bool(true))
 
     let resolved = host.run(.projectsResolve(.init(path: "/Users/demo/Projects/Rainbow/Sources")))
     #expect(resolved.object?["data"]?.object?["root"] == .string("/Users/demo/Projects/Rainbow"))

@@ -7,6 +7,7 @@ struct MirrorAddProjectView: View {
   @State private var model: MirrorAddProjectModel
   @State private var route: [Route] = []
   @State private var adding: Task<Void, Never>?
+  @State private var opening: Task<Void, Never>?
   @State private var pastedText = ""
   @State private var pasteRefused = false
   private let use: Use
@@ -58,7 +59,24 @@ struct MirrorAddProjectView: View {
     }
     // An add that waits for the Mac finishes or fails on this screen.
     .interactiveDismissDisabled(model.isAdding)
-    .onDisappear { adding?.cancel() }
+    .onDisappear {
+      adding?.cancel()
+      opening?.cancel()
+    }
+    // A protected folder that the Mac could not read: the person stays in the list.
+    .alert(
+      model.openFailure?.title ?? "",
+      isPresented: Binding(
+        get: { model.openFailure != nil },
+        set: { if !$0 { model.openFailure = nil } }
+      ),
+      presenting: model.openFailure
+    ) { _ in
+      Button("OK") {}
+        .accessibilityIdentifier("add-project-open-failure-ok")
+    } message: { failure in
+      Text(failure.message)
+    }
   }
 
   // MARK: - Suggested
@@ -188,10 +206,31 @@ struct MirrorAddProjectView: View {
 
   @ViewBuilder private func entryRow(_ entry: MirrorAddProjectModel.Entry) -> some View {
     if entry.needsMac {
-      // The Mac does not look inside a protected folder for this device.
-      entryLabel(entry, systemImage: "lock", detail: String(localized: "Add on the Mac"))
-        .foregroundStyle(.secondary)
-        .accessibilityIdentifier("add-project-needs-mac-\(entry.name)")
+      // macOS protects the folder, and the listing did not look inside. The Mac tries it
+      // now: the next screen opens only when the Mac could list the folder.
+      Button {
+        opening?.cancel()
+        opening = Task {
+          if await model.open(entry.path) { route.append(.folder(entry.path)) }
+        }
+      } label: {
+        HStack {
+          Label(entry.name, systemImage: "folder")
+          Spacer()
+          if model.openingPath == entry.path {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+              .foregroundStyle(Color(.tertiaryLabel))
+          }
+        }
+        // The row reads as the folders next to it, not as an action in the tint.
+        .foregroundStyle(Color.primary)
+        .contentShape(Rectangle())
+      }
+      .disabled(model.openingPath != nil)
+      .accessibilityIdentifier("add-project-protected-\(entry.name)")
+      .help("Ask the Mac to open this folder")
     } else if !entry.isAccessible {
       entryLabel(entry, systemImage: "folder.badge.minus", detail: String(localized: "No access"))
         .foregroundStyle(.secondary)
@@ -241,15 +280,15 @@ struct MirrorAddProjectView: View {
         failure(reason, retry: { await model.resolve(path) })
       case .needsMac(let protected)?:
         Section {
-          Label("Add this folder in Prowl on the Mac once.", systemImage: "lock")
+          Label(protected.title, systemImage: "lock")
             .accessibilityIdentifier("add-project-needs-mac")
+          if protected.reason != .notTried {
+            Button("Try Again") { Task { await model.resolve(path) } }
+              .accessibilityIdentifier("add-project-retry")
+              .help("Ask the Mac again")
+          }
         } footer: {
-          Text(
-            """
-            “\(protected)” is in a location that macOS protects, such as Documents or Desktop. Prowl \
-            does not open it for this device, so that macOS does not ask on the Mac while nobody is \
-            there. After you add the folder on the Mac, its projects can be added from here.
-            """)
+          Text(protected.message)
         }
       case .resolved(let project)?:
         projectSection(project, path: path)

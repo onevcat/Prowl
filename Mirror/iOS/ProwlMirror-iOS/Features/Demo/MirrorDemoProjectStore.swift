@@ -2,15 +2,19 @@ import Foundation
 
 /// The folders and projects of a Mac that exists only in memory: the demo Host and the UI
 /// fixture (docs-ai 099). It answers the project commands in the JSON shape of the Mac's
-/// `prowl` command, with the cases that a client must handle: a protected folder, a
-/// subfolder of a repository, a project that the Mac has, and a root that changed.
+/// `prowl` command, with the cases that a client must handle: a protected folder that the
+/// Mac can or cannot read, a subfolder of a repository, a project that the Mac has, and a
+/// root that changed.
 struct MirrorDemoProjectStore {
   struct Folder {
     var path: String
     var isRepository = false
-    /// macOS protects the folder, as Documents or Desktop: the Mac does not look inside it
-    /// for a device.
+    /// macOS protects the folder, as Documents or Desktop: a listing does not look inside
+    /// it, and a command that names it tries it.
     var needsMac = false
+    /// Why the Mac cannot read the protected folder (`denied`, `no_answer`); nil when macOS
+    /// allows it.
+    var refusal: String? = "denied"
   }
 
   let home: String
@@ -33,10 +37,11 @@ struct MirrorDemoProjectStore {
     return MirrorDemoProjectStore(
       home: home,
       folders: [
-        Folder(path: "\(home)/Desktop", needsMac: true),
-        Folder(path: "\(home)/Documents", needsMac: true),
-        Folder(path: "\(home)/Downloads", needsMac: true),
-        Folder(path: "\(home)/Library", needsMac: true),
+        // As on most Macs, Prowl is allowed the protected folders.
+        Folder(path: "\(home)/Desktop", needsMac: true, refusal: nil),
+        Folder(path: "\(home)/Documents", needsMac: true, refusal: nil),
+        Folder(path: "\(home)/Downloads", needsMac: true, refusal: nil),
+        Folder(path: "\(home)/Library", needsMac: true, refusal: nil),
         Folder(path: "\(home)/.config"),
         // Suggestions come newest first: the order of this list.
         Folder(path: "\(projectsFolder)/Rainbow", isRepository: true),
@@ -94,7 +99,7 @@ struct MirrorDemoProjectStore {
     let entries = children.sorted { Self.name($0).localizedStandardCompare(Self.name($1)) == .orderedAscending }
       .map { child -> MirrorJSON in
         let folder = folders.first { $0.path == child }
-        let needsMac = folder?.needsMac == true
+        let needsMac = folder?.needsMac == true && !projects.contains { Self.isInside(child, $0) }
         return .object([
           "name": .string(Self.name(child)), "path": .string(child),
           "is_repository": .bool(folder?.isRepository == true), "is_accessible": .bool(!needsMac),
@@ -156,15 +161,16 @@ struct MirrorDemoProjectStore {
     return .root(Root(path: repository?.path ?? path, isRepository: repository != nil))
   }
 
-  /// The refusal for a path that is not absolute, not a folder, or in a protected folder.
+  /// The refusal for a path that is not absolute, not a folder, or in a protected folder
+  /// that the Mac cannot read.
   private func refusal(_ command: String, _ path: String) -> MirrorJSON? {
     guard path.hasPrefix("/") else { return Self.failure(command, "INVALID_ARGUMENT", "The path is not absolute.") }
     if let protected = folders.first(where: { $0.needsMac && Self.isInside(path, $0.path) }),
-      !projects.contains(where: { Self.isInside(path, $0) })
+      let reason = protected.refusal, !projects.contains(where: { Self.isInside(path, $0) })
     {
       return Self.failure(
-        command, "FOLDER_NEEDS_MAC", "macOS protects this folder. Add it in Prowl on the Mac once.",
-        details: ["path": .string(protected.path)])
+        command, "FOLDER_NEEDS_MAC", "macOS does not let Prowl read this folder.",
+        details: ["path": .string(protected.path), "reason": .string(reason)])
     }
     guard allPaths.contains(path) else { return Self.failure(command, "PATH_NOT_FOUND", "No folder is at this path.") }
     return nil
