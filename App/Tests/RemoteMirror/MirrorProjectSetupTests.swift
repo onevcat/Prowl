@@ -46,7 +46,12 @@ struct MirrorProjectSetupTests {
     RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
   }
 
-  private func makeService(_ stub: AppStub, addTimeout: Duration = .seconds(30)) -> MirrorCommandService {
+  private func makeService(
+    _ stub: AppStub,
+    addTimeout: Duration = .seconds(30),
+    sleep: @escaping @Sendable (Duration) async -> Void = { _ in await Task.yield() },
+    pollInterval: Duration = .zero
+  ) -> MirrorCommandService {
     let handler = ProjectsCommandHandler(
       environment: .init(
         home: home,
@@ -84,8 +89,8 @@ struct MirrorProjectSetupTests {
         consumeBackgroundAddOutcomes: { stub.outcomes[$0] = nil },
         worktreeID: { stub.loadFailure == nil && stub.projectRoots.contains($0) ? $0 : nil },
         loadFailure: { stub.projectRoots.contains($0) ? stub.loadFailure : nil },
-        sleep: { _ in await Task.yield() },
-        pollInterval: .zero,
+        sleep: sleep,
+        pollInterval: pollInterval,
         addTimeout: addTimeout
       )
     )
@@ -175,7 +180,12 @@ struct MirrorProjectSetupTests {
   @Test(.timeLimit(.minutes(1))) func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
     let stub = AppStub()
     stub.holdsSave = true
-    let service = makeService(stub, addTimeout: .milliseconds(100))
+    // The add reads the disk before it starts the save, and that read counts against the
+    // timeout. On a busy CI runner it took more than 100 ms, so the add timed out before the
+    // save started. The time-out must come after the save starts, so give it a wide margin
+    // and sleep between polls instead of a busy loop.
+    let service = makeService(
+      stub, addTimeout: .seconds(2), sleep: { try? await Task.sleep(for: $0) }, pollInterval: .milliseconds(10))
     let changes = record(service)
     let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
 
