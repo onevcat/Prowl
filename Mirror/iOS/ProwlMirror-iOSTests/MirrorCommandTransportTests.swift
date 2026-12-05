@@ -197,6 +197,21 @@ struct MirrorCommandTransportTests {
     channel.respondDiscarded(await channel.nextInput().requestID, text: "something else")
     #expect(session.submission?.outcome.replacedDraft?.text == "something else")
     #expect(session.submission?.outcome.detail.contains("something else") == true)
+
+    // The Host sent although the box still read as a draft after its keys: the note says so,
+    // also for the draft that was brought here.
+    session.draft = "again"
+    session.submitDraft()
+    let again = await channel.nextInput()
+    channel.refuseForDraft(again.requestID, discardable: true)
+    session.bringHostDraftHere()
+    session.submitDraft()
+    channel.respondDiscarded(await channel.nextInput().requestID, text: "review the tests", cleared: false)
+    #expect(session.submission?.outcome.status == .accepted)
+    #expect(session.submission?.outcome.replacedDraft?.cleared == false)
+    #expect(
+      session.submission?.outcome.detail
+        == "Sent. The Host could not confirm that the draft on the Mac was cleared.")
   }
 
   /// A Host from before `discard` does not say `discardable`; the merged message replaces.
@@ -542,7 +557,7 @@ struct MirrorCommandTransportTests {
               ])))))
     }
     /// Delivered after the Host removed the Mac's draft for good (`on_draft: discard`).
-    func respondDiscarded(_ id: UUID, text: String) {
+    func respondDiscarded(_ id: UUID, text: String, cleared: Bool? = nil) {
       let bytes =
         commands.first(where: { $0.requestID == id }).map {
           if case .agentsInput(let input) = $0.request.command { return input.prompt.utf8.count }
@@ -558,7 +573,9 @@ struct MirrorCommandTransportTests {
                 "data": .object([
                   "input": .object([
                     "bytes": .number(Double(bytes)), "trailing_enter_sent": .bool(true),
-                    "replaced_draft": .object(["text": .string(text), "is_complete": .bool(true)]),
+                    "replaced_draft": .object(
+                      ["text": .string(text), "is_complete": .bool(true)]
+                        .merging(cleared.map { ["cleared": .bool($0)] } ?? [:]) { $1 }),
                   ])
                 ]),
               ])))))

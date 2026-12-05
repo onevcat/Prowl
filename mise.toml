@@ -5,3 +5,9 @@ tuist = "4.210.0"
 swiftlint = "latest"
 "github:ldomaradzki/xcsift" = "latest"
 "npm:create-dmg" = "latest"
+
+[settings]
+# Attestation checks fetch Sigstore's TUF root, and its CDN now rejects the TLS handshake
+# that mise makes on macOS ("bad protocol version"), so installing github: tools fails.
+# Re-enable once that works again.
+github.github_attestations = false

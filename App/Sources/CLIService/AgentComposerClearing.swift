@@ -3,9 +3,12 @@ import ProwlCLIShared
 
 /// Empties an agent's input box the agent's own way before a delivery replaces its draft
 /// (docs-ai 090). This presses the adapter's clear plan under `AgentKeySequenceGuard`, re-reads
-/// the box after every key, and stops as soon as it reads empty; the box is never typed into
-/// unless that re-read confirms it. Like `AgentPromptDelivery`, it observes the screen through
-/// closures so the sequencing is testable with a `TestClock`.
+/// the box after every key, and stops as soon as it reads empty. A box that still reads as a
+/// draft after the keys is reported as not cleared, not refused: the screen can show a draft
+/// that is not there (a status line that Codex wraps), no key changes such a reading, and the
+/// sender already agreed to lose the draft. Local activity on the Mac still refuses. Like
+/// `AgentPromptDelivery`, it observes the screen through closures so the sequencing is testable
+/// with a `TestClock`.
 ///
 /// Local activity is detected two ways. The editing stamp moves only for typed text and
 /// deletions (`TerminalEditingActivity`), never for Prowl's own control keys, so any change to
@@ -24,9 +27,15 @@ struct AgentComposerClearing {
   }
 
   enum Outcome: Equatable {
-    case cleared(AgentReplacedDraftPayload)
+    /// The keys went in; `cleared` on the payload says whether the box then read empty.
+    case finished(AgentReplacedDraftPayload)
     case refused(AgentInputRefusal)
   }
+
+  /// Presses in a row that leave the reading as it was before the sequence stops: more of the
+  /// same key will not change it either. One press can be idle on a real draft, because the
+  /// reading drops a trailing empty row; three in a row needs three empty rows together.
+  static let maximumIdlePresses = 3
 
   /// Presses of a line-kill key for a draft of `lines` rows: each row costs one press for its
   /// text and one for its newline, plus a margin for a trailing empty row.
@@ -110,7 +119,8 @@ struct AgentComposerClearing {
       if let refusal = moveCursor(cursorKey, current: &current, guardrail: guardrail) { return .refused(refusal) }
       ownGeneration = current.inputGeneration
     }
-    while current.reading != .empty, pressed < presses {
+    var idlePresses = 0
+    while current.reading != .empty, pressed < presses, idlePresses < Self.maximumIdlePresses {
       if let refusal = localActivity(in: current, guardrail: guardrail, ownGeneration: ownGeneration) {
         return .refused(partial(refusal, pressed: pressed))
       }
@@ -140,18 +150,15 @@ struct AgentComposerClearing {
           return .refused(partial(refusal, pressed: pressed))
         }
       }
+      idlePresses = current.reading == before ? idlePresses + 1 : 0
     }
     if let refusal = localActivity(in: current, guardrail: guardrail, ownGeneration: ownGeneration) {
       return .refused(partial(refusal, pressed: pressed))
     }
-    guard current.reading == .empty else {
-      return .refused(
-        AgentInputRefusal(
-          "\(agentName) still shows a draft after \(pressed) \(pressed == 1 ? "key" : "keys"). "
-            + "Check the pane on the Mac before retrying.",
-          details: .init(reason: .clearing, draft: draft.payload, replaceable: false, recovery: plan.recovery)))
-    }
-    return .cleared(.init(text: draft.text, isComplete: draft.isComplete, recovery: plan.recovery))
+    return .finished(
+      .init(
+        text: draft.text, isComplete: draft.isComplete, recovery: plan.recovery,
+        cleared: current.reading == .empty))
   }
 
   /// Someone typed on the Mac (the editing stamp or an input method), or some key other than

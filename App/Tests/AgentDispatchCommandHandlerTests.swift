@@ -887,8 +887,8 @@ struct AgentDispatchCommandHandlerTests {
       payload.input.replacedDraft == .init(text: "git push", isComplete: true, recovery: .stash))
     #expect(policies == [.replace, .replace])
 
-    // A refusal from the delivery itself (the box did not read empty after clearing) cancels
-    // the issued dispatch and still carries the details.
+    // A refusal from the delivery itself (someone pressed a key on the Mac while the draft was
+    // being cleared) cancels the issued dispatch and still carries the details.
     var cancelled: [String] = []
     let issued = AgentDispatchSnapshot(
       record: .pending(id: "d9", createdAt: Self.start),
@@ -902,7 +902,7 @@ struct AgentDispatchCommandHandlerTests {
       deliverPrompt: { _, _, _ in
         .refused(
           AgentInputRefusal(
-            "Claude still shows a draft after clearing.",
+            "Someone pressed a key in this pane on the Mac. The draft may be partly cleared on the Mac.",
             details: .init(reason: .clearing, draft: draft, replaceable: false, recovery: .stash)))
       },
       cancelDispatch: { cancelled.append($0) })

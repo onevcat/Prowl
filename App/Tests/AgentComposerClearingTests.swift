@@ -72,7 +72,7 @@ struct AgentComposerClearingTests {
     screen.responses = [.empty]
     let outcome = await clearing(screen, plan: .stash(key: "ctrl-s"))
       .clear(.init(text: "hello", isComplete: true))
-    #expect(outcome == .cleared(.init(text: "hello", isComplete: true, recovery: .stash)))
+    #expect(outcome == .finished(.init(text: "hello", isComplete: true, recovery: .stash)))
     #expect(screen.pressed == ["ctrl-s"])
   }
 
@@ -85,29 +85,28 @@ struct AgentComposerClearingTests {
     screen.responses = [.draft(draft), .empty]
     let outcome = await clearing(screen, plan: .killRow(endKey: "ctrl-e", killKey: "ctrl-u"))
       .clear(draft)
-    #expect(outcome == .cleared(.init(text: "one two three", isComplete: true, recovery: nil)))
+    #expect(outcome == .finished(.init(text: "one two three", isComplete: true, recovery: nil)))
     #expect(screen.pressed == ["ctrl-e", "ctrl-u"])
   }
 
   /// The end key and the kill key go in one main-actor turn, so nothing can come between them;
   /// a kill key that leaves the draft is a partial-clear refusal, as for a stash.
-  @Test(.timeLimit(.minutes(1))) func killRowThatLeavesTheDraftRefuses() async {
+  /// A box that still reads as a draft after the keys is not a refusal: the screen can show a
+  /// draft that is not there, and the sender agreed to lose it. The receipt says so.
+  @Test(.timeLimit(.minutes(1))) func killRowThatLeavesTheDraftFinishesNotCleared() async {
     let draft = AgentComposerDraft(text: "one two three", isComplete: true)
     let screen = Screen(.draft(draft))
     let plan = AgentComposerClearPlan.killRow(endKey: "ctrl-e", killKey: "ctrl-u")
-    let refusal = expectRefusal(await clearing(screen, plan: plan).clear(draft))
-    #expect(refusal?.details?.reason == .clearing)
+    let outcome = await clearing(screen, plan: plan).clear(draft)
+    #expect(outcome == .finished(.init(text: "one two three", isComplete: true, recovery: nil, cleared: false)))
     #expect(screen.pressed == ["ctrl-e", "ctrl-u"])
   }
 
-  @Test(.timeLimit(.minutes(1))) func aKeyThatDoesNotEmptyTheBoxIsAPartialClearRefusal() async {
+  @Test(.timeLimit(.minutes(1))) func aKeyThatDoesNotEmptyTheBoxFinishesNotCleared() async {
     let screen = Screen(.draft(.init(text: "hello", isComplete: true)))
-    let refusal = expectRefusal(
-      await clearing(screen, plan: .stash(key: "ctrl-s"))
-        .clear(.init(text: "hello", isComplete: true)))
-    #expect(refusal?.details?.reason == .clearing)
-    #expect(refusal?.details?.replaceable == false)
-    #expect(refusal?.details?.draft?.text == "hello")
+    let outcome = await clearing(screen, plan: .stash(key: "ctrl-s"))
+      .clear(.init(text: "hello", isComplete: true))
+    #expect(outcome == .finished(.init(text: "hello", isComplete: true, recovery: .stash, cleared: false)))
     #expect(screen.pressed == ["ctrl-s"])
   }
 
@@ -120,15 +119,25 @@ struct AgentComposerClearingTests {
       .draft(.init(text: "l1\n", isComplete: false)), .draft(.init(text: "l1", isComplete: true)), .empty,
     ]
     let outcome = await clearing(screen, plan: .killLines(key: "ctrl-u")).clear(draft)
-    #expect(outcome == .cleared(.init(text: "l1\nl2\nl3", isComplete: false, recovery: nil)))
+    #expect(outcome == .finished(.init(text: "l1\nl2\nl3", isComplete: false, recovery: nil)))
     #expect(screen.pressed.count == 5)
 
-    // Up to 80 settle polls in sequence.
+    // A reading that no key changes (a draft that is not there) stops the sequence early.
     let stubborn = Screen(.draft(draft))
-    let refusal = expectRefusal(
-      await clearing(stubborn, plan: .killLines(key: "ctrl-u")).clear(draft))
-    #expect(refusal?.details?.reason == .clearing)
-    #expect(stubborn.pressed.count == AgentComposerClearing.maximumPresses(forLines: 3))
+    let stuck = await clearing(stubborn, plan: .killLines(key: "ctrl-u")).clear(draft)
+    #expect(stuck == .finished(.init(text: "l1\nl2\nl3", isComplete: false, recovery: nil, cleared: false)))
+    #expect(stubborn.pressed.count == AgentComposerClearing.maximumIdlePresses)
+
+    // An idle press between changes does not: the reading drops a trailing empty row. A draft
+    // that changes on every other press runs to the cap.
+    let slow = Screen(.draft(draft))
+    slow.responses = (1...20).flatMap { step -> [AgentComposerReading?] in
+      let reading = AgentComposerReading.draft(.init(text: "left \(step)", isComplete: true))
+      return [reading, reading]
+    }
+    let capped = await clearing(slow, plan: .killLines(key: "ctrl-u")).clear(draft)
+    #expect(capped == .finished(.init(text: "l1\nl2\nl3", isComplete: false, recovery: nil, cleared: false)))
+    #expect(slow.pressed.count == AgentComposerClearing.maximumPresses(forLines: 3))
     #expect(AgentComposerClearing.maximumPresses(forLines: 1) == 4)
     #expect(AgentComposerClearing.maximumPresses(forLines: 100) == 64)
   }
@@ -183,7 +192,7 @@ struct AgentComposerClearingTests {
     let own = Screen(.draft(draft))
     own.responses = [.empty]
     let outcome = await clearing(own, plan: .stash(key: "ctrl-s")).clear(draft)
-    #expect(outcome == .cleared(.init(text: "hello", isComplete: true, recovery: .stash)))
+    #expect(outcome == .finished(.init(text: "hello", isComplete: true, recovery: .stash)))
   }
 
   @Test(.timeLimit(.minutes(1))) func unsupportedPlanRefusesWithoutPressingAndAGoneScreenRefuses() async {

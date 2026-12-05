@@ -392,7 +392,10 @@ draft on the Mac for good (it is part of the message now, so Claude Code must no
 back; a Host from before `discard` stashes it as before); **Cancel** keeps the message on the
 phone. A draft the screen cannot carry (an
 image, a collapsed paste) can only be replaced or left. After a replacement, the receipt note
-says where the draft went.
+says where the draft went. **Replace and Send** always sends unless someone is typing on the
+Mac: when the Host's keys do not empty the input box as it reads it (a screen it misreads has
+no draft to clear), the message goes in all the same and the note says that the Host could not
+confirm the draft was cleared.
 
 ## Notifications to paired devices
 

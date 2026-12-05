@@ -635,7 +635,11 @@ final class MirrorSession: Identifiable {
       var replaced = input.replaced_draft.map(MirrorHostDraft.init)
       // The draft the person merged into this message is gone from the Mac as they asked;
       // only another draft in its place is worth a note.
-      if current.onDraft == MirrorHostDraft.discard, replaced?.text == broughtHostDraft?.text { replaced = nil }
+      if current.onDraft == MirrorHostDraft.discard, replaced?.text == broughtHostDraft?.text,
+        replaced?.cleared != false
+      {
+        replaced = nil
+      }
       current.outcome = .init(
         status: .accepted, detail: replaced?.sentNote ?? "Sent. Agent completion is separate.",
         replacedDraft: replaced)
@@ -1049,6 +1053,9 @@ nonisolated struct MirrorHostDraft: Equatable, Sendable {
     let text: String
     let is_complete: Bool
     let recovery: String?
+    /// False when the box still read as a draft after the clearing keys and the Host sent the
+    /// message all the same. Absent on a Host from before this field.
+    let cleared: Bool?
   }
 
   let text: String
@@ -1061,6 +1068,8 @@ nonisolated struct MirrorHostDraft: Equatable, Sendable {
   let recovery: String?
   /// Whether the Host can remove it for good before delivering (`on_draft: discard`).
   let discardable: Bool
+  /// On a receipt: false when the Host could not confirm that the draft was gone before it sent.
+  var cleared = true
 
   init(text: String, isComplete: Bool, replaceable: Bool, recovery: String?, discardable: Bool = false) {
     self.text = text
@@ -1079,6 +1088,7 @@ nonisolated struct MirrorHostDraft: Equatable, Sendable {
 
   init(_ replaced: Replaced) {
     self.init(text: replaced.text, isComplete: replaced.is_complete, replaceable: true, recovery: replaced.recovery)
+    cleared = replaced.cleared ?? true
   }
 
   /// The start of the draft on one line.
@@ -1089,7 +1099,10 @@ nonisolated struct MirrorHostDraft: Equatable, Sendable {
 
   /// What a receipt says after the Host replaced this draft.
   var sentNote: String {
-    recovery == "stash"
+    guard cleared else {
+      return String(localized: "Sent. The Host could not confirm that the draft on the Mac was cleared.")
+    }
+    return recovery == "stash"
       ? String(localized: "Sent. The draft on the Mac was stashed and is back in its input box.")
       : String(localized: "Sent. The draft on the Mac was cleared: “\(excerpt)”")
   }

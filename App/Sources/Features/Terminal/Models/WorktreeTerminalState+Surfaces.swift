@@ -28,8 +28,9 @@ extension WorktreeTerminalState {
 
   /// `agents.input` and `agents dispatch` (docs-ai 090): the input box must be clear, or, under
   /// `replace` or `discard`, hold a draft the agent can clear. That draft is stashed or killed the
-  /// agent's own way and the box re-read as empty before the line goes in; the receipt carries
-  /// the draft.
+  /// agent's own way and the box re-read before the line goes in; the receipt carries the draft.
+  /// A box that still reads as a draft after the keys gets the line all the same, and the
+  /// receipt says the draft was not cleared.
   func deliverAgentInput(
     _ text: String, surfaceID: UUID, policy: AgentDraftPolicy,
     isLive: @escaping @MainActor () -> Bool = { true }
@@ -55,7 +56,7 @@ extension WorktreeTerminalState {
         press: { [weak self] in self?.sendKeyToken($0, in: surfaceID) == true },
         plan: adapter.plan(for: draft, policy: policy), agentName: adapter.name)
       switch await clearing.clear(draft) {
-      case .cleared(let payload): replaced = payload
+      case .finished(let payload): replaced = payload
       case .refused(let refusal): return .refused(refusal)
       }
       // The clearing's own keys moved the local editing stamp, which its guard checked after
@@ -67,16 +68,12 @@ extension WorktreeTerminalState {
             "Host is composing text with an input method. Finish editing before dispatching.",
             details: .init(reason: .composing)))
       }
-      guard composerReading(of: surface, adapter: adapter) == .empty else {
-        return .refused(
-          AgentInputRefusal(
-            "\(adapter.name) still shows a draft after clearing. Check the pane on the Mac before retrying.",
-            details: .init(
-              reason: .clearing, draft: draft.payload, replaceable: false,
-              recovery: adapter.plan(for: draft, policy: policy).recovery)))
-      }
+      if composerReading(of: surface, adapter: adapter) != .empty { replaced = replaced?.notCleared }
     }
-    switch await deliverLine(text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, isLive: isLive) {
+    let delivery = await deliverLine(
+      text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, overDraft: replaced?.cleared == false,
+      isLive: isLive)
+    switch delivery {
     case .submitted: return .submitted(replacedDraft: replaced)
     case .notInserted: return .notInserted
     case .notSubmitted: return .notSubmitted
@@ -85,14 +82,14 @@ extension WorktreeTerminalState {
 
   private func deliverLine(
     _ text: String, surface: GhosttySurfaceView, surfaceID: UUID, purpose: AgentLinePurpose,
-    isLive: @escaping @MainActor () -> Bool
+    overDraft: Bool = false, isLive: @escaping @MainActor () -> Bool
   ) async -> AgentLineSubmission {
     let agent = surfaceAgentStates[surfaceID]?.detectedAgent
     guard let adapter = agent.flatMap(AgentComposerAdapters.adapter(for:)),
       let confirmation = adapter.pasteConfirmation(for: purpose),
       confirmation == .required || composerReading(of: surface, adapter: adapter) == .empty
     else { return submitDirectly(text, surfaceID: surfaceID, isLive: isLive) }
-    let delivery = AgentPromptDelivery(
+    var delivery = AgentPromptDelivery(
       observe: { [weak self, weak surface] in
         guard isLive(), let self, let surface, self.surfaces[surfaceID] === surface,
           self.surfaceAgentStates[surfaceID]?.detectedAgent == agent
@@ -108,6 +105,7 @@ extension WorktreeTerminalState {
       // The text may stay in the box. Remember exactly what Prowl left, so a retry of the same
       // text can press Enter instead of refusing it as someone's draft.
       onUnsent: { [weak self] in self?.unsentAgentLines[surfaceID] = $0 })
+    delivery.toleratesDraft = overDraft
     let result = await delivery.deliver(text)
     if result == .submitted { unsentAgentLines.removeValue(forKey: surfaceID) }
     return result

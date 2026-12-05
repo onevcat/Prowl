@@ -1434,6 +1434,9 @@
         },
         "recovery": {
           "$ref": "#/$defs/agentDraftRecovery"
+        },
+        "cleared": {
+          "type": "boolean"
         }
       }
     },
