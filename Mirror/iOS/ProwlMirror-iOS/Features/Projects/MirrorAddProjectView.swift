@@ -215,7 +215,13 @@ struct MirrorAddProjectView: View {
         }
       } label: {
         HStack {
-          Label(entry.name, systemImage: "folder")
+          // The row reads as the folders next to it: the name in the text colour, and
+          // only the icon in the tint.
+          Label {
+            Text(entry.name).foregroundStyle(Color.primary)
+          } icon: {
+            Image(systemName: "folder")
+          }
           Spacer()
           if model.openingPath == entry.path {
             ProgressView().controlSize(.small)
@@ -224,8 +230,6 @@ struct MirrorAddProjectView: View {
               .foregroundStyle(Color(.tertiaryLabel))
           }
         }
-        // The row reads as the folders next to it, not as an action in the tint.
-        .foregroundStyle(Color.primary)
         .contentShape(Rectangle())
       }
       .disabled(model.openingPath != nil)
