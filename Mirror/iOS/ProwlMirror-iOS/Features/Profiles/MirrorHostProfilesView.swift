@@ -53,10 +53,7 @@ struct MirrorHostProfilesView: View {
           Text("Delete, reorder and the other settings of a Profile are in Prowl on the Mac.")
         }
         Section {
-          MirrorAddProfileButtons(model: model) { editor = EditorRequest(start: .new(duplicating: nil)) }
-        }
-        if let error = model.error {
-          Section { MirrorFailureLabel(text: error) }
+          MirrorAddProfileButton { editor = EditorRequest(start: .new(duplicating: nil)) }
         }
       }
     }
@@ -81,16 +78,15 @@ struct MirrorHostProfilesView: View {
       HStack(spacing: 10) {
         MirrorAgentIcon(agent: profile.runtime)
         VStack(alignment: .leading, spacing: 2) {
-          Text(profile.name).foregroundStyle(.primary)
-          Text(detail).font(.footnote).foregroundStyle(.secondary)
+          Text(profile.name)
+          Text(detail).font(.footnote).foregroundStyle(Color.secondary)
         }
         Spacer(minLength: 4)
-        if profile.effectiveExecutionMode == MirrorProfileEditorModel.unrestrictedMode {
-          Image(systemName: "exclamationmark.shield")
-            .foregroundStyle(.orange)
-            .accessibilityLabel("Unrestricted")
-        }
       }
+      // The row is a button, and a button gives its label the tint. A list of Profiles
+      // reads as content, so the row keeps the text colours of a plain row.
+      .foregroundStyle(Color.primary)
+      .contentShape(Rectangle())
     }
 
     private var detail: String {
@@ -104,33 +100,14 @@ struct MirrorHostProfilesView: View {
   }
 }
 
-/// "New Profile…", and one button for each agent that is installed on the Mac and has no
-/// Profile: one tap adds a Profile with the defaults of that agent.
-struct MirrorAddProfileButtons: View {
-  let model: MirrorHostProfilesModel
-  var onAdded: (MirrorLaunchProfile) -> Void = { _ in }
-  let onNewProfile: () -> Void
+/// "Add Profile…": opens the sheet that chooses an agent and edits the new Profile. The Mac
+/// stores nothing until the person saves there.
+struct MirrorAddProfileButton: View {
+  let action: () -> Void
 
   var body: some View {
-    ForEach(model.runtimesWithoutProfile) { runtime in
-      Button {
-        Task { if let added = await model.addDefaultProfile(for: runtime) { onAdded(added) } }
-      } label: {
-        HStack {
-          Label("Add \(runtime.name)", systemImage: "plus.circle")
-          if model.adding == runtime.runtime {
-            Spacer()
-            ProgressView()
-          }
-        }
-      }
-      .disabled(model.adding != nil)
-      .accessibilityIdentifier("add-profile-\(runtime.runtime)")
-      .help("Add an Agent Profile for this agent with its defaults")
-    }
-    Button("New Profile…", systemImage: "plus", action: onNewProfile)
-      .disabled(model.adding != nil)
-      .accessibilityIdentifier("host-new-profile")
+    Button("Add Profile…", systemImage: "plus", action: action)
+      .accessibilityIdentifier("host-add-profile")
       .help("Create an Agent Profile on the Mac")
   }
 }
@@ -176,7 +153,7 @@ struct MirrorMissingProfileStep: View {
   @State private var showsEditor = false
 
   init(channel: MirrorSetupChannel) {
-    _model = State(initialValue: MirrorHostProfilesModel(channel: channel, alwaysLoadsRuntimes: false))
+    _model = State(initialValue: MirrorHostProfilesModel(channel: channel))
   }
 
   var body: some View {
@@ -193,12 +170,8 @@ struct MirrorMissingProfileStep: View {
         Text("This Mac has no Agent Profile that can start a session.")
           .font(.footnote).foregroundStyle(.secondary)
           .accessibilityIdentifier("missing-profile-step")
-        MirrorAddProfileButtons(model: model) { showsEditor = true }
+        MirrorAddProfileButton { showsEditor = true }
           .buttonStyle(.bordered)
-      }
-      if let error = model.error {
-        MirrorFailureLabel(text: error).font(.footnote)
-          .accessibilityIdentifier("missing-profile-error")
       }
     }
     .task { await model.load() }

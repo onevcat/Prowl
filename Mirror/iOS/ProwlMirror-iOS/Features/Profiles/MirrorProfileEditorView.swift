@@ -5,10 +5,14 @@ struct MirrorProfileEditorView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var model: MirrorProfileEditorModel
   @State private var saving: Task<Void, Never>?
+  /// A new Profile first asks what it starts from: an agent, or a Profile to copy. The form
+  /// follows, and the Mac stores nothing before Save.
+  @State private var choosesStart: Bool
   let onSaved: (MirrorLaunchProfile) -> Void
 
   init(model: MirrorProfileEditorModel, onSaved: @escaping (MirrorLaunchProfile) -> Void) {
     _model = State(initialValue: model)
+    _choosesStart = State(initialValue: !model.isEditing && model.source == nil)
     self.onSaved = onSaved
   }
 
@@ -33,10 +37,14 @@ struct MirrorProfileEditorView: View {
         case .loaded:
           // The form is locked while a save waits for the Mac: the answer, and a
           // confirmation that follows it, are about the draft that was sent.
-          fields.disabled(model.isSaving)
+          if choosesStart {
+            startChoices
+          } else {
+            fields.disabled(model.isSaving)
+          }
         }
       }
-      .navigationTitle(model.isEditing ? "Edit Profile" : "New Profile")
+      .navigationTitle(model.isEditing ? "Edit Profile" : "Add Profile")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -47,7 +55,7 @@ struct MirrorProfileEditorView: View {
         ToolbarItem(placement: .confirmationAction) {
           if model.isSaving {
             ProgressView()
-          } else {
+          } else if !choosesStart {
             Button("Save") { run { await model.save() } }
               .disabled(!model.canSave)
               .accessibilityIdentifier("profile-editor-save")
@@ -79,6 +87,64 @@ struct MirrorProfileEditorView: View {
       .task { await model.load() }
       .onDisappear { saving?.cancel() }
     }
+  }
+
+  /// The first step of a new Profile: the agents of the Mac, and the Profiles to copy.
+  @ViewBuilder private var startChoices: some View {
+    Section {
+      if model.runtimeChoices.isEmpty {
+        Text("The Mac reports no agent.").foregroundStyle(.secondary)
+      }
+      ForEach(model.runtimeChoices) { runtime in
+        startChoice(
+          icon: runtime.runtime, title: runtime.name,
+          detail: runtime.isInstalled ? nil : String(localized: "Not installed"),
+          identifier: "profile-editor-choose-\(runtime.runtime)"
+        ) {
+          model.source = nil
+          model.runtimeID = runtime.runtime
+        }
+      }
+    } header: {
+      Text("Agent")
+    }
+    if !model.sources.isEmpty {
+      Section {
+        ForEach(model.sources) { profile in
+          startChoice(
+            icon: profile.runtime, title: profile.name, detail: nil,
+            identifier: "profile-editor-copy-\(profile.id)"
+          ) {
+            model.source = profile
+          }
+        }
+      } header: {
+        Text("Copy a Profile")
+      } footer: {
+        Text("A copy keeps the other settings of its Profile on the Mac, except a Dedicated Home.")
+      }
+    }
+  }
+
+  private func startChoice(
+    icon: String, title: String, detail: String?, identifier: String, choose: @escaping () -> Void
+  ) -> some View {
+    Button {
+      choose()
+      choosesStart = false
+    } label: {
+      HStack(spacing: 10) {
+        MirrorAgentIcon(agent: icon)
+        Text(title)
+        Spacer(minLength: 4)
+        if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
+        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
+      }
+      // A choice reads as a row of the list, not as an action in the tint.
+      .foregroundStyle(Color.primary)
+      .contentShape(Rectangle())
+    }
+    .accessibilityIdentifier(identifier)
   }
 
   @ViewBuilder private var fields: some View {
