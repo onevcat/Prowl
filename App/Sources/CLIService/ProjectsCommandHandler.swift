@@ -40,6 +40,9 @@ final class ProjectsCommandHandler: CommandHandler {
     var folderTimeout: Duration = .seconds(10)
     /// How long `projects add` waits for the add and its load.
     var addTimeout: Duration = .seconds(30)
+    /// How long the open of a protected folder may take before it counts as waiting for the
+    /// person at the Mac (`LocalFolderAttempts`).
+    var promptDelay: Duration = .seconds(1)
   }
 
   /// Reads of the disk that run at the same time, also the ones past their deadline (for
@@ -48,10 +51,11 @@ final class ProjectsCommandHandler: CommandHandler {
 
   private let environment: Environment
   private let reads = LockIsolated(0)
-  private let attempts = LocalFolderAttempts()
+  private let attempts: LocalFolderAttempts
 
   init(environment: Environment) {
     self.environment = environment
+    attempts = LocalFolderAttempts(promptDelay: environment.promptDelay)
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
@@ -416,7 +420,7 @@ final class ProjectsCommandHandler: CommandHandler {
     case .noAnswer:
       """
       The Mac did not answer for \(path) in time. macOS is probably asking on the Mac whether Prowl \
-      may read the folder: answer there, then try again.
+      may read the folder, or another folder before it: answer there, then try again.
       """
     case .notTried:
       "\(path) is in a location that macOS protects. Add the folder in Prowl on the Mac once."

@@ -75,13 +75,14 @@ nonisolated struct LocalFileSystem: Sendable {
 /// The protected folders that folder commands try to open (docs-ai 099).
 ///
 /// macOS can ask the person before an app reads a protected folder, and the read waits for
-/// the answer. One instance lives as long as the app: while a folder waits for its answer,
-/// a later command does not start another read of it. macOS shows one prompt at a time, so
-/// an open of another protected folder would wait behind that prompt and hold a read place
-/// of its own: once an open has waited for `promptDelay`, no other open starts either.
+/// the answer. macOS shows one prompt at a time, so a second open would wait behind the
+/// first and hold a read place of its own. One instance lives as long as the app and admits
+/// one such open at a time. The next one waits until the first returns, which takes
+/// milliseconds when macOS has decided. When the first has waited for `promptDelay`, it
+/// waits for the person: the next one starts no read and answers `noAnswer`.
 nonisolated final class LocalFolderAttempts: Sendable {
-  /// The folders whose open has not returned, with the time each started.
-  private let unanswered = LockIsolated<[String: ContinuousClock.Instant]>([:])
+  /// When the open that is admitted now started; nil when none is.
+  private let admitted = LockIsolated<ContinuousClock.Instant?>(nil)
   /// An open that takes longer than this waits for the person, not for the disk.
   private let promptDelay: Duration
 
@@ -94,24 +95,41 @@ nonisolated final class LocalFolderAttempts: Sendable {
     case denied
     /// The open failed for another reason than macOS privacy.
     case failed
-    /// An earlier open of this folder has not returned: macOS is probably asking on the Mac.
+    /// An open has not returned: macOS is probably asking on the Mac, about this folder or
+    /// about another one before it.
     case noAnswer
   }
 
-  fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> Outcome {
-    let now = ContinuousClock.now
-    let delay = promptDelay
-    let starts = unanswered.withValue { unanswered -> Bool in
-      guard unanswered[path] == nil, !unanswered.values.contains(where: { now - $0 > delay }) else { return false }
-      unanswered[path] = now
-      return true
+  /// Opens `path`. `canAsk` is false for a folder that macOS never asks about (Library
+  /// itself): it opens at once, also while another open waits for the person.
+  fileprivate func open(_ path: String, canAsk: Bool, with fileSystem: LocalFileSystem) -> Outcome {
+    if canAsk {
+      guard admit() else { return .noAnswer }
     }
-    guard starts else { return .noAnswer }
-    defer { unanswered.withValue { _ = $0.removeValue(forKey: path) } }
+    defer { if canAsk { admitted.setValue(nil) } }
     switch fileSystem.open(path) {
     case .opened: return .opened
     case .denied: return .denied
     case .failed: return .failed
+    }
+  }
+
+  /// Waits for the turn of this open. False when the open before it waits for the person.
+  /// It blocks the calling thread, as the open itself does.
+  private func admit() -> Bool {
+    while true {
+      let now = ContinuousClock.now
+      // The start of the open before this one; nil when this one has the turn now.
+      let earlier = admitted.withValue { admitted -> ContinuousClock.Instant? in
+        guard let earlier = admitted else {
+          admitted = now
+          return nil
+        }
+        return earlier
+      }
+      guard let earlier else { return true }
+      if now - earlier > promptDelay { return false }
+      Thread.sleep(forTimeInterval: 0.005)
     }
   }
 }
@@ -139,9 +157,11 @@ nonisolated final class LocalFolderAttempt: Sendable {
 
   fileprivate var opened: [String] { state.withValue(\.opened) }
 
-  fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> LocalFolderAttempts.Outcome {
+  fileprivate func open(
+    _ path: String, canAsk: Bool, with fileSystem: LocalFileSystem
+  ) -> LocalFolderAttempts.Outcome {
     state.withValue { $0.opening = path }
-    let outcome = attempts.open(path, with: fileSystem)
+    let outcome = attempts.open(path, canAsk: canAsk, with: fileSystem)
     state.withValue {
       $0.opening = nil
       if outcome == .opened { $0.opened.append(path) }
@@ -365,7 +385,8 @@ nonisolated struct LocalFolderBrowser: Sendable {
       // The entry is in a folder that the walk passed, so `lstat` reads nothing protected.
       guard let type = fileSystem.entryType(candidate) else { return .notFound(candidate) }
       if !passes, type == .directory {
-        let requested = "/" + (resolved + [component] + pending).joined(separator: "/")
+        // `.` names no folder: `Library/./Mobile Documents` leads into iCloud Drive.
+        let requested = "/" + (resolved + [component] + pending.filter { $0 != "." }).joined(separator: "/")
         if let stopped = tryToOpen(candidate, onTheWayTo: requested) { return stopped }
       }
       if type == .symbolicLink {
@@ -393,8 +414,11 @@ nonisolated struct LocalFolderBrowser: Sendable {
   /// Drive) is not opened either: the caller named the inner one, and one request makes one
   /// try.
   private func tryToOpen(_ folder: String, onTheWayTo requested: String) -> Resolution? {
-    guard let attempt, protectionBoundary(of: requested) == protectionBoundary(of: folder) else { return nil }
-    switch attempt.open(folder, with: fileSystem) {
+    let boundary = protectionBoundary(of: folder)
+    guard let attempt, protectionBoundary(of: requested) == boundary else { return nil }
+    // macOS does not ask about Library itself, only about some folders in it.
+    let canAsk = boundary != Self.comparable("\(home)/Library")
+    switch attempt.open(folder, canAsk: canAsk, with: fileSystem) {
     case .opened: return nil
     case .denied: return .denied(folder)
     case .noAnswer: return .noAnswer(folder)

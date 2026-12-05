@@ -48,7 +48,8 @@ struct CLIProjectsCommandHandlerTests {
 
   private func makeHandler(
     _ stub: AppStub, root: String? = nil, roots: [String]? = nil, fileSystem: LocalFileSystem = .live,
-    folderTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(30)
+    folderTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(30),
+    promptDelay: Duration = .seconds(1)
   ) -> ProjectsCommandHandler {
     // Each resolution of a folder takes the next root of `roots`, or else `root`.
     let resolvedRoots = LockIsolated(roots ?? [])
@@ -78,7 +79,8 @@ struct CLIProjectsCommandHandlerTests {
         sleep: { _ in await Task.yield() },
         pollInterval: .zero,
         folderTimeout: folderTimeout,
-        addTimeout: addTimeout
+        addTimeout: addTimeout,
+        promptDelay: promptDelay
       )
     )
   }
@@ -161,6 +163,40 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.isEmpty)
   }
 
+  /// Requests for three protected folders arrive together while macOS asks about the first.
+  /// One open runs; the others wait for their turn and then answer `no_answer`. A folder
+  /// that is not protected lists in that window: the waiting requests leave read places.
+  @Test func foldersThatAreNotProtectedListWhileProtectedOnesWait() async throws {
+    for name in ["Desktop", "Downloads"] {
+      try fileManager.createDirectory(atPath: "\(home)/\(name)", withIntermediateDirectories: true)
+    }
+    let gate = DispatchSemaphore(value: 0)
+    let opens = LockIsolated(0)
+    var fileSystem = LocalFileSystem.live
+    fileSystem.open = { _ in
+      opens.withValue { $0 += 1 }
+      gate.wait()
+      return .opened
+    }
+    let handler = makeHandler(
+      AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(5), promptDelay: .milliseconds(400))
+
+    let first = Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents"))) }
+    while opens.value == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    let others = ["Desktop", "Downloads"].map { name in
+      Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/\(name)"))) }
+    }
+    let ordinary = await send(handler, .foldersList(FoldersListInput(path: "\(home)/code")))
+
+    #expect(ordinary.ok)
+    for (task, name) in zip(others, ["Desktop", "Downloads"]) {
+      #expect(try needsMacDetails(await task.value) == .init(path: "\(home)/\(name)", reason: .noAnswer))
+    }
+    #expect(opens.value == 1)
+    gate.signal()
+    #expect(await first.value.ok)
+  }
+
   /// macOS allowed the folder (its open works), and a later read of it is slow. That is a
   /// plain timeout, not a folder that waits for an answer on the Mac.
   @Test func aSlowReadOfAnAllowedProtectedFolderIsAPlainTimeout() async {
@@ -216,7 +252,8 @@ struct CLIProjectsCommandHandlerTests {
       if !answered.value { gate.wait() }
       return .opened
     }
-    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(200))
+    let handler = makeHandler(
+      AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(200), promptDelay: .milliseconds(50))
 
     let first = await send(handler, .foldersList(FoldersListInput(path: documents)))
     let started = ContinuousClock.now
@@ -229,6 +266,8 @@ struct CLIProjectsCommandHandlerTests {
     #expect(first.error?.message.contains("asking on the Mac") == true)
     #expect(opens.value == 1)
     #expect(elapsed < .milliseconds(150))
+    // The open that waits holds one read place: a folder that is not protected still lists.
+    #expect(await send(handler, .foldersList(FoldersListInput(path: "\(home)/code"))).ok)
 
     // The person answers on the Mac: the open returns, and the next command reads the folder.
     answered.setValue(true)

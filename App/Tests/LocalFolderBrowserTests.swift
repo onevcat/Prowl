@@ -238,6 +238,13 @@ struct LocalFolderBrowserTests {
       attempt: LocalFolderAttempt(LocalFolderAttempts()))
     #expect(try fresh.list(cloud).entries.map(\.name) == ["notes"])
     #expect(named.reads.filter { $0.kind == "open" } == [.init(kind: "open", path: cloud)])
+    // A `.` in the path names no folder and changes nothing.
+    let dotted = FileSystemRecorder()
+    let withDot = LocalFolderBrowser(
+      home: homePath, projectRoots: [], fileSystem: dotted.fileSystem,
+      attempt: LocalFolderAttempt(LocalFolderAttempts()))
+    #expect(withDot.resolve("\(homePath)/Library/./Mobile Documents/.", attempting: true) == .folder(cloud))
+    #expect(dotted.reads.filter { $0.kind == "open" } == [.init(kind: "open", path: cloud)])
   }
 
   /// An open that fails for another reason than privacy opens nothing.
@@ -263,42 +270,73 @@ struct LocalFolderBrowserTests {
         == .denied("\(homePath)/Documents"))
   }
 
-  /// While an open of a folder has not returned, another command does not start a second one.
-  @Test func aFolderThatWaitsForItsAnswerIsNotOpenedAgain() async throws {
-    _ = try makeFolder("Documents")
-    let documents = "\(homePath)/Documents"
-    let attempts = LocalFolderAttempts(promptDelay: .milliseconds(20))
+  /// One open that can make macOS ask runs at a time. While it waits for the person, no
+  /// other one starts: not for the same folder, and not for another protected folder, which
+  /// would wait behind the same prompt. Library itself never asks, so it still opens.
+  @Test func onlyOneOpenWaitsForThePerson() async throws {
+    let documents = try makeFolder("Documents")
+    let downloads = try makeFolder("Downloads")
+    let library = try makeFolder("Library")
+    let attempts = LocalFolderAttempts(promptDelay: .milliseconds(50))
     let gate = DispatchSemaphore(value: 0)
-    let opens = LockIsolated(0)
-    let open: @Sendable (String) -> LocalFileSystem.OpenResult = { _ in
-      opens.withValue { $0 += 1 }
-      gate.wait()
+    let opened = LockIsolated<[String]>([])
+    let open: @Sendable (String) -> LocalFileSystem.OpenResult = { path in
+      opened.withValue { $0.append(path) }
+      if path == documents { gate.wait() }
       return .opened
     }
-    let first = tryingBrowser(open: open, attempts: attempts)
-    // The open blocks its thread until the gate opens, so it runs on a Dispatch thread: a
-    // task could run it on the main thread, which the rest of the test needs.
-    let waiting = LockIsolated<LocalFolderBrowser.Resolution?>(nil)
-    DispatchQueue.global().async { waiting.setValue(first.resolve(documents, attempting: true)) }
-    while opens.value == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    // Each command has its own browser.
+    let browsers = (0..<5).map { _ in tryingBrowser(open: open, attempts: attempts) }
+    async let first = Self.resolveOnDispatch(browsers[0], documents)
+    while opened.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
 
-    #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .noAnswer(documents))
-    #expect(opens.value == 1)
+    // These arrive at once, before the first has waited long: they wait for it, then give up.
+    async let same = Self.resolveOnDispatch(browsers[1], documents)
+    async let other = Self.resolveOnDispatch(browsers[2], downloads)
+    #expect(await same == .noAnswer(documents))
+    #expect(await other == .noAnswer(downloads))
+    #expect(await Self.resolveOnDispatch(browsers[3], library) == .folder(library))
+    #expect(opened.value == [documents, library])
 
-    // macOS shows one prompt at a time: once that open has waited, an open of another
-    // protected folder would only wait behind it, so it does not start.
-    _ = try makeFolder("Downloads")
-    try await Task.sleep(for: .milliseconds(60))
+    // The person answers: the first open returns, and the next ones run again.
+    gate.signal()
+    #expect(await first == .folder(documents))
+    #expect(await Self.resolveOnDispatch(browsers[4], downloads) == .folder(downloads))
+  }
+
+  /// A resolve can block its thread, so it runs on a Dispatch thread: a task could run it on
+  /// the main thread, which the rest of a test needs.
+  private static func resolveOnDispatch(
+    _ browser: LocalFolderBrowser, _ path: String
+  ) async -> LocalFolderBrowser.Resolution {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async { continuation.resume(returning: browser.resolve(path, attempting: true)) }
+    }
+  }
+
+  /// When macOS has decided, an open returns at once, and opens that arrive together each
+  /// get their turn.
+  @Test func opensThatArriveTogetherEachGetTheirTurn() async throws {
+    let documents = try makeFolder("Documents")
+    let downloads = try makeFolder("Downloads")
+    let attempts = LocalFolderAttempts()
+    let open: @Sendable (String) -> LocalFileSystem.OpenResult = { _ in
+      Thread.sleep(forTimeInterval: 0.02)
+      return .opened
+    }
+    let results = await withTaskGroup(of: LocalFolderBrowser.Resolution.self) { group in
+      for path in [documents, downloads, documents, downloads] {
+        let browser = tryingBrowser(open: open, attempts: attempts)
+        group.addTask { await Self.resolveOnDispatch(browser, path) }
+      }
+      var results: [LocalFolderBrowser.Resolution] = []
+      for await result in group { results.append(result) }
+      return results
+    }
     #expect(
-      tryingBrowser(open: open, attempts: attempts).resolve("\(homePath)/Downloads", attempting: true)
-        == .noAnswer("\(homePath)/Downloads"))
-    #expect(opens.value == 1)
-
-    gate.signal()
-    while waiting.value == nil { try await Task.sleep(for: .milliseconds(5)) }
-    #expect(waiting.value == .folder(documents))
-    gate.signal()
-    #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .folder(documents))
+      results.sorted { "\($0)" < "\($1)" } == [
+        .folder(documents), .folder(documents), .folder(downloads), .folder(downloads),
+      ])
   }
 
   /// `git` reads the Git folder of a linked worktree where its `.git` file points, and the
