@@ -7,6 +7,7 @@ import Testing
 
 /// `projects resolve`, `projects add`, `projects suggest` and `folders list` (docs-ai 099 B2).
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct CLIProjectsCommandHandlerTests {
   private let home: String
   private let project: String
@@ -47,7 +48,7 @@ struct CLIProjectsCommandHandlerTests {
 
   private func makeHandler(
     _ stub: AppStub, root: String? = nil, roots: [String]? = nil, fileSystem: LocalFileSystem = .live,
-    folderTimeout: Duration = .seconds(10)
+    folderTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(30)
   ) -> ProjectsCommandHandler {
     // Each resolution of a folder takes the next root of `roots`, or else `root`.
     let resolvedRoots = LockIsolated(roots ?? [])
@@ -77,7 +78,7 @@ struct CLIProjectsCommandHandlerTests {
         sleep: { _ in await Task.yield() },
         pollInterval: .zero,
         folderTimeout: folderTimeout,
-        addTimeout: .milliseconds(200)
+        addTimeout: addTimeout
       )
     )
   }
@@ -162,7 +163,7 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.map(\.1) == [PersistedRepositoryEntry(path: stored(project), kind: .git)])
     // The add saves the entry that was checked: no other resolution after the check.
     #expect(stub.resolveCount == 1)
-    for _ in 0..<20 { await Task.yield() }
+    while stub.consumed.isEmpty { await Task.yield() }
     #expect(stub.consumed == stub.started.map(\.0))
   }
 
@@ -237,14 +238,14 @@ struct CLIProjectsCommandHandlerTests {
 
     #expect(response.error?.code == CLIErrorCode.projectsFailed)
     #expect(response.error?.message == "app: The disk is full.")
-    for _ in 0..<20 { await Task.yield() }
+    while stub.consumed.isEmpty { await Task.yield() }
     #expect(stub.consumed.count == 1)
   }
 
   @Test func addWaitsForTheLaunchLoadAndTimesOut() async {
     let stub = AppStub()
     stub.isReady = false
-    let handler = makeHandler(stub, root: project)
+    let handler = makeHandler(stub, root: project, addTimeout: .milliseconds(200))
 
     let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
 
@@ -257,12 +258,14 @@ struct CLIProjectsCommandHandlerTests {
     stub.onStart = { stub, id, entry in
       stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
     }
-    let handler = makeHandler(stub, root: project)
+    // The load never ends, so the add waits for the whole deadline. The deadline also covers
+    // the resolve before the add starts, so it must leave room for a loaded test run.
+    let handler = makeHandler(stub, root: project, addTimeout: .seconds(2))
 
     let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
 
     #expect(response.error?.code == CLIErrorCode.projectsFailed)
-    for _ in 0..<20 { await Task.yield() }
+    while stub.consumed.isEmpty { await Task.yield() }
     #expect(stub.consumed.count == 1)
   }
 
@@ -291,7 +294,7 @@ struct CLIProjectsCommandHandlerTests {
     while stub.started.isEmpty { await Task.yield() }
     task.cancel()
     let response = await task.value
-    for _ in 0..<20 { await Task.yield() }
+    while stub.consumed.isEmpty { await Task.yield() }
 
     #expect(response.ok == false)
     #expect(stub.consumed == stub.started.map(\.0))
