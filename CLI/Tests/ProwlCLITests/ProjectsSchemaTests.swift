@@ -58,7 +58,7 @@ final class ProjectsSchemaTests: XCTestCase {
     let needsMac = CommandError(
       code: CLIErrorCode.folderNeedsMac,
       message: "Protected.",
-      details: try RawJSON(encoding: ProjectsFolderNeedsMacDetails(path: "/Users/me/Documents"))
+      details: try RawJSON(encoding: ProjectsFolderNeedsMacDetails(path: "/Users/me/Documents", reason: .denied))
     )
     for command in ["projects.resolve", "projects.add", "folders.list"] {
       try assertValidity(try encoded(errorResponse(command: command, needsMac)), expected: true)

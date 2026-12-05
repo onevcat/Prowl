@@ -76,7 +76,8 @@ public struct FoldersListEntry: Codable, Sendable, Equatable {
   /// The Mac already has a project at this folder.
   public let alreadyAdded: Bool
   /// The folder is in a location that macOS protects (Desktop, Documents, Downloads, Library,
-  /// a volume). Prowl does not look inside it for a remote caller: add it on the Mac once.
+  /// a volume), and this listing did not look inside it. A command that names the folder
+  /// tries it.
   public let needsMac: Bool
 
   public init(
@@ -148,11 +149,23 @@ public struct ProjectsCommandProject: Codable, Sendable, Equatable {
 
 /// The `details` of a `FOLDER_NEEDS_MAC` error.
 public struct ProjectsFolderNeedsMacDetails: Codable, Sendable, Equatable {
-  /// The protected path that the command did not read.
-  public let path: String
+  public enum Reason: String, Codable, Sendable {
+    /// macOS refused the read: the person, or a policy, denied Prowl the folder.
+    case denied
+    /// The read did not return in time: macOS is probably asking on the Mac.
+    case noAnswer = "no_answer"
+    /// The command did not try the folder, as the caller did not name it (the repository
+    /// root, or the Git folder of a linked worktree).
+    case notTried = "not_tried"
+  }
 
-  public init(path: String) {
+  /// The protected path that the command could not read.
+  public let path: String
+  public let reason: Reason
+
+  public init(path: String, reason: Reason) {
     self.path = path
+    self.reason = reason
   }
 }
 

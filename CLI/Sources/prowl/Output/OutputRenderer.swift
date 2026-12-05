@@ -610,7 +610,7 @@ enum OutputRenderer {
     for entry in payload.entries {
       var marks: [String] = []
       if entry.needsMac {
-        marks.append("needs Mac".yellow)
+        marks.append("protected, not read".yellow)
       } else if !entry.isAccessible {
         marks.append("no access".yellow)
       }

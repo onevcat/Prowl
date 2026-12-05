@@ -1409,7 +1409,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       return XCTFail("Expected folders.list command envelope")
     }
     XCTAssertEqual(input, FoldersListInput(path: "\(cwd)/Sources"))
-    XCTAssertTrue(result.stdout.contains("  Documents/  needs Mac"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("  Documents/  protected, not read"), result.stdout)
     XCTAssertTrue(result.stdout.contains("  app/  repository, added"), result.stdout)
   }
 
@@ -1421,7 +1421,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       error: CommandError(
         code: CLIErrorCode.folderNeedsMac,
         message: "/Users/me/Documents is in a location that macOS protects. Add the folder in Prowl on the Mac once.",
-        details: RawJSON(encoding: ProjectsFolderNeedsMacDetails(path: "/Users/me/Documents"))
+        details: RawJSON(encoding: ProjectsFolderNeedsMacDetails(path: "/Users/me/Documents", reason: .denied))
       )
     )
 

@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Darwin
 import Foundation
 
@@ -9,9 +10,20 @@ nonisolated struct LocalFileSystem: Sendable {
     case other
   }
 
+  enum OpenResult: Equatable, Sendable {
+    case opened
+    /// macOS refused the read (`EPERM`): the person, or a policy, denied this app the folder.
+    case denied
+    /// Any other failure, such as a folder that is gone.
+    case failed
+  }
+
   /// The type of the entry itself (`lstat`); nil when it does not exist. It reads the entry
   /// in its parent folder, not the inside of a folder.
   var entryType: @Sendable (String) -> EntryType?
+  /// Opens the folder and closes it again. It reads the folder itself, so macOS can ask the
+  /// person for a protected location; the call returns when the person answered.
+  var open: @Sendable (String) -> OpenResult
   /// The target of a symbolic link (`readlink`).
   var linkTarget: @Sendable (String) -> String?
   /// The names in a folder. It reads the inside of the folder.
@@ -36,6 +48,11 @@ nonisolated struct LocalFileSystem: Sendable {
       default: return .other
       }
     },
+    open: { path in
+      guard let directory = opendir(path) else { return errno == EPERM ? .denied : .failed }
+      closedir(directory)
+      return .opened
+    },
     linkTarget: { try? FileManager.default.destinationOfSymbolicLink(atPath: $0) },
     contents: { try FileManager.default.contentsOfDirectory(atPath: $0) },
     isAccessible: { access($0, R_OK | X_OK) == 0 },
@@ -55,24 +72,81 @@ nonisolated struct LocalFileSystem: Sendable {
   )
 }
 
+/// The protected folders that folder commands try to open (docs-ai 099).
+///
+/// macOS can ask the person before an app reads a protected folder, and the read waits for
+/// the answer. One instance lives as long as the app: while a folder waits for its answer,
+/// a later command does not start another read of it.
+nonisolated final class LocalFolderAttempts: Sendable {
+  private let unanswered = LockIsolated<Set<String>>([])
+
+  enum Outcome: Equatable, Sendable {
+    case opened
+    case denied
+    /// An earlier open of this folder has not returned: macOS is probably asking on the Mac.
+    case noAnswer
+  }
+
+  fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> Outcome {
+    guard unanswered.withValue({ $0.insert(path).inserted }) else { return .noAnswer }
+    defer { unanswered.withValue { _ = $0.remove(path) } }
+    return fileSystem.open(path) == .denied ? .denied : .opened
+  }
+}
+
+/// The attempts of one command: the protected folders that it opened, and the first one that
+/// it tried. The command reads the latter when its deadline passes, to tell a folder that
+/// waits for an answer on the Mac from a read that is only slow.
+nonisolated final class LocalFolderAttempt: Sendable {
+  private struct State {
+    var opened: [String] = []
+    var tried: String?
+  }
+
+  private let attempts: LocalFolderAttempts
+  private let state = LockIsolated(State())
+
+  init(_ attempts: LocalFolderAttempts) {
+    self.attempts = attempts
+  }
+
+  /// The first protected folder that this command tried to open.
+  var triedPath: String? { state.withValue(\.tried) }
+
+  fileprivate var opened: [String] { state.withValue(\.opened) }
+
+  fileprivate func open(_ path: String, with fileSystem: LocalFileSystem) -> LocalFolderAttempts.Outcome {
+    state.withValue { if $0.tried == nil { $0.tried = path } }
+    let outcome = attempts.open(path, with: fileSystem)
+    if outcome == .opened { state.withValue { $0.opened.append(path) } }
+    return outcome
+  }
+}
+
 /// Reads folders on the Mac for a caller that is not at the Mac (docs-ai 099 B2).
 ///
 /// macOS asks the person before an app reads Desktop, Documents, Downloads, Library (with
-/// iCloud Drive) or a volume. Nobody is at the Mac to answer, and a person who returns to an
-/// unexplained prompt can deny it, which macOS remembers. So the browser tests each path
-/// before it reads it:
-/// - It reads inside a folder (lists it, tests for `.git`) only when the folder is not in a
-///   protected location, or is inside a project that the Mac has.
-/// - It passes through a protected folder (one `lstat` of each component) only on the way to
-///   such a project. It does not list that folder.
-/// - It does not follow a link into a protected location. A protected folder gets only its
-///   name and `needsMac`.
+/// iCloud Drive) or a volume, and nobody may be at the Mac to answer. Most people have
+/// allowed Prowl these folders already, so the browser tries a protected folder, but only
+/// the one that the caller named:
+/// - It reads inside a folder (lists it, tests for `.git`) when the folder is not in a
+///   protected location, is inside a project that the Mac has, or is inside a protected
+///   folder that this command opened.
+/// - A command with an `attempt` opens the first protected folder on the requested path. The
+///   open tells whether macOS allows the folder: it works, it is denied, or it does not
+///   return while macOS asks on the Mac.
+/// - A listing does not open the protected folders that it shows, and does not follow a link
+///   into one: a listing of the home folder would else ask for each of them. Such a folder
+///   gets only its name and `needsMac`, and the caller names it to try it.
+/// - Without an `attempt` the browser opens no protected folder (`suggestions`).
 nonisolated struct LocalFolderBrowser: Sendable {
   /// The home folder, without a trailing slash.
   let home: String
   /// The roots of the local projects that the Mac has, with links resolved.
   let projectRoots: [String]
   let fileSystem: LocalFileSystem
+  /// The protected folders that this command may try to open; nil when it tries none.
+  let attempt: LocalFolderAttempt?
   /// Each resolved project root, to the root as the app stores it.
   private let originalRootByResolved: [String: String]
 
@@ -83,8 +157,12 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   /// Resolves the links of `home` and of each project root, so that they compare with the
   /// resolved paths that `resolve` makes.
-  init(home: String = NSHomeDirectory(), projectRoots: [String], fileSystem: LocalFileSystem = .live) {
+  init(
+    home: String = NSHomeDirectory(), projectRoots: [String], fileSystem: LocalFileSystem = .live,
+    attempt: LocalFolderAttempt? = nil
+  ) {
     self.fileSystem = fileSystem
+    self.attempt = attempt
     self.home = Self.trimmed(fileSystem.realPath(home) ?? home)
     let resolvedRoots = projectRoots.map { (Self.trimmed(fileSystem.realPath($0) ?? $0), $0) }
     self.projectRoots = resolvedRoots.map(\.0)
@@ -94,9 +172,14 @@ nonisolated struct LocalFolderBrowser: Sendable {
   enum Resolution: Equatable, Sendable {
     /// The folder, with links resolved. The browser can read inside it.
     case folder(String)
-    /// The path, or the folder a link points to, is protected. The value is the protected
-    /// path that the browser stopped at.
+    /// The path, or the folder a link points to, is protected, and the browser did not try
+    /// it. The value is the protected path that the browser stopped at.
     case needsMac(String)
+    /// macOS does not let the app read this protected folder.
+    case denied(String)
+    /// An open of this protected folder has not returned: macOS is probably asking on the
+    /// Mac.
+    case noAnswer(String)
     case notFound(String)
     case notDirectory(String)
     case invalid
@@ -120,7 +203,14 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   /// Whether the browser may read inside `path`: list it, or test what it holds.
   func canRead(_ path: String) -> Bool {
-    !isInProtectedLocation(path) || isInsideProject(path)
+    !isInProtectedLocation(path) || isInsideProject(path) || isInsideOpenedFolder(path)
+  }
+
+  /// Whether `path` is in a protected folder that this command opened.
+  private func isInsideOpenedFolder(_ path: String) -> Bool {
+    guard let attempt else { return false }
+    let path = Self.trimmed(path)
+    return attempt.opened.contains { Self.isSameOrInside(path, $0) }
   }
 
   /// Whether the browser may pass `path` (one `lstat`) on the way to a deeper path: it can
@@ -204,10 +294,12 @@ nonisolated struct LocalFolderBrowser: Sendable {
 
   // MARK: - Resolve
 
-  /// Resolves each link of `path` in turn. It stops before a path that it may not pass, so it
-  /// does not read inside a protected location, also not to resolve a link. The result is a
-  /// folder that the browser can read.
-  func resolve(_ path: String) -> Resolution {
+  /// Resolves each link of `path` in turn. The result is a folder that the browser can read.
+  ///
+  /// Before a path that it may not pass, it stops (`needsMac`), so it does not read inside a
+  /// protected location, also not to resolve a link. With `attempting`, for a path that the
+  /// caller named, it opens that folder first and goes on when macOS allows it.
+  func resolve(_ path: String, attempting: Bool = false) -> Resolution {
     guard path.hasPrefix("/") else { return .invalid }
     var pending = Self.components(path)
     var resolved: [String] = []
@@ -222,8 +314,18 @@ nonisolated struct LocalFolderBrowser: Sendable {
         continue
       }
       let candidate = "/" + (resolved + [component]).joined(separator: "/")
-      if !canPass(candidate) { return .needsMac(candidate) }
+      let passes = canPass(candidate)
+      if !passes, !attempting || attempt == nil { return .needsMac(candidate) }
+      // The entry is in a folder that the walk passed, so `lstat` reads nothing protected.
       guard let type = fileSystem.entryType(candidate) else { return .notFound(candidate) }
+      // A link is not opened: its target is walked next and tried there.
+      if !passes, type == .directory, let attempt {
+        switch attempt.open(candidate, with: fileSystem) {
+        case .opened: break
+        case .denied: return .denied(candidate)
+        case .noAnswer: return .noAnswer(candidate)
+        }
+      }
       if type == .symbolicLink {
         hops += 1
         guard hops <= Self.linkLimit, let target = fileSystem.linkTarget(candidate) else {
@@ -256,10 +358,11 @@ nonisolated struct LocalFolderBrowser: Sendable {
     case unreadable(String)
   }
 
-  /// The subfolders of `path`, one level. Files are left out.
+  /// The subfolders of `path`, one level. Files are left out. `path` is the folder that the
+  /// caller named, so a protected one is tried.
   func list(_ path: String) throws(ListError) -> Listing {
     let folder: String
-    switch resolve(path) {
+    switch resolve(path, attempting: true) {
     case .folder(let resolved): folder = resolved
     case let other: throw .resolution(other)
     }
@@ -267,6 +370,8 @@ nonisolated struct LocalFolderBrowser: Sendable {
     do {
       names = try fileSystem.contents(folder)
     } catch {
+      // A folder inside an opened one can have its own protection (iCloud Drive in Library).
+      if isInProtectedLocation(folder), Self.isDenied(error) { throw .resolution(.denied(folder)) }
       throw .unreadable(folder)
     }
     var entries: [LocalFolderEntry] = []
@@ -299,7 +404,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
         isAccessible: isAccessible,
         needsMac: false
       )
-    case .needsMac:
+    case .needsMac, .denied, .noAnswer:
       return LocalFolderEntry(
         name: name, path: path, resolvedPath: nil, isRepository: false, isAccessible: false, needsMac: true)
     case .notFound, .notDirectory, .invalid:
@@ -361,6 +466,15 @@ nonisolated struct LocalFolderBrowser: Sendable {
       && fileSystem.entryType("\(path)/refs") == .directory
   }
 
+  /// Whether a read failed because macOS refused it (`EPERM`), as it does for a protected
+  /// folder that the person denied.
+  private static func isDenied(_ error: any Error) -> Bool {
+    let error = error as NSError
+    if error.domain == NSPOSIXErrorDomain { return error.code == Int(EPERM) }
+    guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+    return underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(EPERM)
+  }
+
   private static func components(_ path: String) -> [String] {
     path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
   }
@@ -391,10 +505,11 @@ nonisolated struct LocalFolderEntry: Equatable, Sendable {
   let name: String
   /// The folder as listed: the path of the listing plus `name`.
   let path: String
-  /// The folder with links resolved; nil when it needs the Mac.
+  /// The folder with links resolved; nil when the listing did not look inside it.
   let resolvedPath: String?
   let isRepository: Bool
   let isAccessible: Bool
+  /// macOS protects the folder, and the listing did not open it.
   let needsMac: Bool
   var isHidden: Bool { name.hasPrefix(".") }
 }

@@ -149,6 +149,104 @@ struct LocalFolderBrowserTests {
     }
   }
 
+  // MARK: - Tries (a command that names a protected folder)
+
+  private func tryingBrowser(
+    projects: [String] = [], open: (@Sendable (String) -> LocalFileSystem.OpenResult)? = nil,
+    attempts: LocalFolderAttempts = LocalFolderAttempts()
+  ) -> LocalFolderBrowser {
+    var fileSystem = LocalFileSystem.live
+    if let open { fileSystem.open = open }
+    return LocalFolderBrowser(
+      home: homePath, projectRoots: projects, fileSystem: fileSystem, attempt: LocalFolderAttempt(attempts))
+  }
+
+  @Test func aNamedProtectedFolderIsOpenedAndThenRead() throws {
+    _ = try makeFolder("Documents/app", repository: true)
+    _ = try makeFolder("Downloads")
+    let browser = tryingBrowser()
+    let documents = "\(homePath)/Documents"
+
+    let listing = try browser.list(documents)
+
+    #expect(listing.entries.map(\.name) == ["app"])
+    #expect(listing.entries.first?.isRepository == true)
+    #expect(listing.entries.first?.needsMac == false)
+    #expect(browser.attempt?.triedPath == documents)
+    #expect(browser.canRead("\(documents)/app"))
+    // The try is for the folder that was named, not for the other protected folders.
+    #expect(!browser.canRead("\(homePath)/Downloads"))
+    #expect(browser.resolve("\(documents)/app", attempting: true) == .folder("\(documents)/app"))
+  }
+
+  @Test func aDeniedProtectedFolderIsNotRead() throws {
+    _ = try makeFolder("Documents/app")
+    let documents = "\(homePath)/Documents"
+    let browser = tryingBrowser(open: { _ in .denied })
+
+    #expect(browser.resolve("\(documents)/app", attempting: true) == .denied(documents))
+    #expect(throws: LocalFolderBrowser.ListError.resolution(.denied(documents))) {
+      try browser.list(documents)
+    }
+    #expect(!browser.canRead(documents))
+  }
+
+  /// A listing of the home folder names no protected folder: it opens none, also not behind
+  /// a link, and each stays `needsMac`.
+  @Test func aListingTriesOnlyTheFolderThatWasNamed() throws {
+    let secret = try makeFolder("Documents/secret")
+    _ = try makeLink("secret-link", to: secret)
+    let opened = LockIsolated<[String]>([])
+    let browser = tryingBrowser(open: { path in
+      opened.withValue { $0.append(path) }
+      return .opened
+    })
+
+    let listing = try browser.list(homePath)
+
+    #expect(listing.entries.map(\.name) == ["Documents", "secret-link"])
+    #expect(listing.entries.map(\.needsMac) == [true, true])
+    #expect(opened.value.isEmpty)
+    #expect(browser.attempt?.triedPath == nil)
+  }
+
+  /// A link that the caller named is followed, and the protected folder behind it is tried.
+  @Test func aNamedLinkIntoAProtectedLocationIsTried() throws {
+    let secret = try makeFolder("Documents/secret")
+    _ = try makeFolder("Projects")
+    _ = try makeLink("Projects/secret-link", to: secret)
+
+    #expect(tryingBrowser().resolve("\(homePath)/Projects/secret-link", attempting: true) == .folder(secret))
+    #expect(
+      tryingBrowser(open: { _ in .denied }).resolve("\(homePath)/Projects/secret-link", attempting: true)
+        == .denied("\(homePath)/Documents"))
+  }
+
+  /// While an open of a folder has not returned, another command does not start a second one.
+  @Test func aFolderThatWaitsForItsAnswerIsNotOpenedAgain() async throws {
+    _ = try makeFolder("Documents")
+    let documents = "\(homePath)/Documents"
+    let attempts = LocalFolderAttempts()
+    let gate = DispatchSemaphore(value: 0)
+    let opens = LockIsolated(0)
+    let open: @Sendable (String) -> LocalFileSystem.OpenResult = { _ in
+      opens.withValue { $0 += 1 }
+      gate.wait()
+      return .opened
+    }
+    let first = tryingBrowser(open: open, attempts: attempts)
+    let waiting = Task.detached { first.resolve(documents, attempting: true) }
+    while opens.value == 0 { await Task.yield() }
+
+    #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .noAnswer(documents))
+    #expect(opens.value == 1)
+
+    gate.signal()
+    #expect(await waiting.value == .folder(documents))
+    gate.signal()
+    #expect(tryingBrowser(open: open, attempts: attempts).resolve(documents, attempting: true) == .folder(documents))
+  }
+
   /// `git` reads the Git folder of a linked worktree where its `.git` file points, and the
   /// common Git folder after it. Each one must be readable.
   @Test func gitMetadataOfALinkedWorktreeMustBeReadable() throws {
@@ -224,6 +322,10 @@ final class FileSystemRecorder: Sendable {
       entryType: {
         record("entryType", $0)
         return live.entryType($0)
+      },
+      open: {
+        record("open", $0)
+        return live.open($0)
       },
       linkTarget: {
         record("linkTarget", $0)

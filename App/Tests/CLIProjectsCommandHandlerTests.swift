@@ -113,16 +113,114 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.isEmpty)
   }
 
-  @Test func aProtectedFolderNeedsTheMac() async throws {
-    let handler = makeHandler(AppStub())
+  /// A file system on which macOS answers an open of `folder` with `result`.
+  private func fileSystem(opening folder: String, gives result: LocalFileSystem.OpenResult) -> LocalFileSystem {
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.open = { $0 == folder ? result : live.open($0) }
+    return fileSystem
+  }
+
+  private func needsMacDetails(_ response: CommandResponse) throws -> ProjectsFolderNeedsMacDetails {
+    #expect(response.error?.code == CLIErrorCode.folderNeedsMac)
+    return try JSONDecoder().decode(
+      ProjectsFolderNeedsMacDetails.self, from: try #require(response.error?.details).bytes)
+  }
+
+  /// The caller named a protected folder, and macOS allows it: the command reads it as any
+  /// other folder.
+  @Test func aProtectedFolderThatMacOSAllowsResolves() async throws {
+    let stub = AppStub()
+    let handler = makeHandler(stub)
 
     let response = await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(home)/Documents/secret")))
+    let listing = await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents")))
 
-    #expect(!response.ok)
-    #expect(response.error?.code == CLIErrorCode.folderNeedsMac)
-    let details = try JSONDecoder().decode(
-      ProjectsFolderNeedsMacDetails.self, from: try #require(response.error?.details).bytes)
-    #expect(details.path == "\(home)/Documents")
+    let project = try decode(ProjectsCommandProject.self, response)
+    #expect(project.root == stored("\(home)/Documents/secret"))
+    #expect(!project.alreadyAdded)
+    #expect(stub.resolveCount == 1)
+    #expect(try decode(FoldersListCommandPayload.self, listing).entries.map(\.name) == ["secret"])
+  }
+
+  @Test func aProtectedFolderThatMacOSDeniesNeedsTheMac() async throws {
+    let stub = AppStub()
+    let handler = makeHandler(stub, fileSystem: fileSystem(opening: "\(home)/Documents", gives: .denied))
+
+    let resolve = await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(home)/Documents/secret")))
+    let listing = await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents")))
+    let add = await send(handler, .projectsAdd(ProjectsAddInput(path: "\(home)/Documents/secret")))
+
+    for response in [resolve, listing, add] {
+      #expect(!response.ok)
+      let details = try needsMacDetails(response)
+      #expect(details == .init(path: "\(home)/Documents", reason: .denied))
+    }
+    #expect(resolve.error?.message.contains("Privacy & Security") == true)
+    #expect(stub.resolveCount == 0)
+    #expect(stub.started.isEmpty)
+  }
+
+  /// A listing does not open the protected folders that it shows: the home folder would
+  /// else make macOS ask for each of them.
+  @Test func aListingOpensNoProtectedSubfolder() async throws {
+    let opened = LockIsolated<[String]>([])
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.open = { path in
+      opened.withValue { $0.append(path) }
+      return live.open(path)
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem)
+
+    let response = await send(handler, .foldersList(FoldersListInput(path: home)))
+
+    let entries = try decode(FoldersListCommandPayload.self, response).entries
+    let documents = try #require(entries.first { $0.name == "Documents" })
+    #expect(documents.needsMac && !documents.isAccessible)
+    #expect(opened.value.isEmpty)
+  }
+
+  /// macOS asks on the Mac and nobody answers: the open does not return. The command
+  /// answers at the deadline with the reason. While that open waits, the next command for
+  /// the folder answers at once and starts no second read.
+  @Test func aProtectedFolderThatWaitsForAnAnswerOnTheMacSaysSo() async throws {
+    let gate = DispatchSemaphore(value: 0)
+    let opens = LockIsolated(0)
+    let answered = LockIsolated(false)
+    let documents = "\(home)/Documents"
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.open = { path in
+      guard path == documents else { return live.open(path) }
+      opens.withValue { $0 += 1 }
+      if !answered.value { gate.wait() }
+      return .opened
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(200))
+
+    let first = await send(handler, .foldersList(FoldersListInput(path: documents)))
+    let started = ContinuousClock.now
+    let second = await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(documents)/secret")))
+    let elapsed = ContinuousClock.now - started
+
+    for response in [first, second] {
+      #expect(try needsMacDetails(response) == .init(path: documents, reason: .noAnswer))
+    }
+    #expect(first.error?.message.contains("asking on the Mac") == true)
+    #expect(opens.value == 1)
+    #expect(elapsed < .milliseconds(150))
+
+    // The person answers on the Mac: the open returns, and the next command reads the folder.
+    answered.setValue(true)
+    gate.signal()
+    var third = await send(handler, .foldersList(FoldersListInput(path: documents)))
+    // The first open ends on its own thread, a moment after the signal.
+    for _ in 0..<100 where !third.ok {
+      try await Task.sleep(for: .milliseconds(20))
+      third = await send(handler, .foldersList(FoldersListInput(path: documents)))
+    }
+    #expect(third.ok)
   }
 
   @Test func aRepositoryRootInAProtectedLocationNeedsTheMac() async {
@@ -375,25 +473,31 @@ struct CLIProjectsCommandHandlerTests {
     for task in waiting { #expect(await task.value.ok) }
   }
 
-  /// In a protected location, `git` would read the folders above. Only the root of a project
-  /// that the Mac has resolves there, from the app state.
-  @Test func aProtectedFolderResolvesOnlyAsAProjectTheMacHas() async throws {
+  /// The root of a project that the Mac has, in a protected location, resolves from the app
+  /// state, and Git is not asked. A folder inside the project resolves as any folder that
+  /// the app can read, with no try: the Mac reads its projects anyway.
+  @Test func aProjectInAProtectedLocationResolvesWithoutATry() async throws {
     let registered = "\(home)/Documents/secret"
     let stub = AppStub()
     stub.projectRoots = [registered]
     stub.projectKinds[registered] = .plain
     try fileManager.createDirectory(atPath: "\(registered)/Sources", withIntermediateDirectories: true)
-    let handler = makeHandler(stub, root: "\(home)/Documents")
+    // An open of Documents would be denied: no command here may need it.
+    let handler = makeHandler(
+      stub, root: registered, fileSystem: fileSystem(opening: "\(home)/Documents", gives: .denied))
 
     let root = await send(handler, .projectsResolve(ProjectsResolveInput(path: registered)))
+    #expect(stub.resolveCount == 0)
     let inside = await send(handler, .projectsResolve(ProjectsResolveInput(path: "\(registered)/Sources")))
 
     let project = try decode(ProjectsCommandProject.self, root)
     #expect(project.root == registered)
     #expect(project.kind == "plain")
     #expect(project.alreadyAdded)
-    #expect(inside.error?.code == CLIErrorCode.folderNeedsMac)
-    #expect(stub.resolveCount == 0)
+    let insideProject = try decode(ProjectsCommandProject.self, inside)
+    #expect(insideProject.root == stored(registered))
+    #expect(insideProject.alreadyAdded)
+    #expect(stub.resolveCount == 1)
   }
 
   @Test func foldersListMarksTheProjectsTheMacHas() async throws {
