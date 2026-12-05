@@ -9,9 +9,10 @@ struct ProjectsCommand: ParsableCommand {
     commandName: "projects",
     abstract: "Find folders to add as projects, and add them.",
     discussion: """
-      Prowl does not read inside a location that macOS protects (Desktop, Documents, Downloads, \
-      Library with iCloud Drive, and volumes), except inside a project that Prowl already has. \
-      For such a folder the error is FOLDER_NEEDS_MAC: add the folder in Prowl on the Mac once.
+      macOS protects Desktop, Documents, Downloads, Library (with iCloud Drive) and volumes. \
+      Prowl tries such a folder only when a command names it. The error is FOLDER_NEEDS_MAC when \
+      macOS denies the folder, or does not answer in time because it asks on the Mac: \
+      details.reason says which.
       """,
     subcommands: [
       ProjectsSuggestCommand.self,

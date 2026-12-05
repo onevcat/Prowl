@@ -24,12 +24,14 @@
     private static var profileStore = MirrorDemoProfileStore(
       profiles: isNewMac ? [] : [.init(id: "fixture-profile", name: "Codex", runtime: "codex")])
 
-    /// The folders of the fixture Mac: its project, a repository next to it, and a protected
-    /// folder (docs-ai 099).
+    /// The folders of the fixture Mac: its project, a repository next to it, a protected
+    /// folder that macOS denies and one that it allows (docs-ai 099).
     private static var projectStore = MirrorDemoProjectStore(
       home: "/Users/me",
       folders: [
         .init(path: "/Users/me/Documents", needsMac: true),
+        .init(path: "/Users/me/Desktop", needsMac: true, refusal: nil),
+        .init(path: "/Users/me/Desktop/Sketches", isRepository: true),
         .init(path: "/Projects/Prowl", isRepository: true),
         .init(path: "/Projects/Kingfisher", isRepository: true),
         .init(path: "/Projects/Kingfisher/Sources"),

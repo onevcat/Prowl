@@ -281,10 +281,10 @@ struct MirrorLaunchView: View {
       }
       if setup != nil {
         Section {
-          Button("New Profile…", systemImage: "plus") {
-            profileEditor = ProfileEditorRequest(start: .new(duplicating: selectedProfile))
+          Button("Add Profile…", systemImage: "plus") {
+            profileEditor = ProfileEditorRequest(start: .new(duplicating: nil))
           }
-          .accessibilityIdentifier("launch-new-profile")
+          .accessibilityIdentifier("launch-add-profile")
           if let profile = selectedProfile, profile.revision != nil {
             Button("Edit “\(profile.name)”…", systemImage: "pencil") {
               profileEditor = ProfileEditorRequest(start: .edit(profile))

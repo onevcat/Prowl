@@ -630,11 +630,12 @@ prowl projects add ./app/Sources --expected-root "$root" --json
   `--expected-root`, nothing is added when the folder now makes another root
   (`PROJECT_TARGET_CHANGED`).
 
-These commands do not read inside a location that macOS protects: `~/Desktop`,
-`~/Documents`, `~/Downloads`, `~/Library` (with iCloud Drive) and `/Volumes/*`, except
-inside a project that Prowl already has. They also do not follow a link into one. In
-`folders list` such a folder shows only its name and `needs_mac: true`; `projects resolve`
-and `projects add` fail with `FOLDER_NEEDS_MAC`. Add the folder in Prowl on the Mac once.
+macOS protects `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` (with iCloud Drive)
+and `/Volumes/*`: it can ask the person before Prowl reads them. These commands try such a
+folder only when you name it. A listing does not open a protected subfolder (it shows only
+its name and `needs_mac: true`), and `projects suggest` tries none. A try fails with
+`FOLDER_NEEDS_MAC` when macOS denies the folder (`details.reason` is `denied`), or when the
+read does not return within 10 seconds because macOS asks on the Mac (`no_answer`).
 
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)
@@ -1160,7 +1161,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `PROFILE_NOT_UNIQUE` | Several enabled Profiles have the exact name — use the Profile UUID from `profiles list`. |
 | `PROFILE_CONFLICT` | `profiles update`, or `profiles add --duplicate-of`: the Profile changed after you read its `revision` (or Prowl restarted). Nothing is stored; read the Profile again. |
 | `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
-| `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects. `details.path` is the protected path. Add the folder in Prowl on the Mac once. |
+| `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects, and Prowl could not read it. `details.path` is the protected path; `details.reason` is `denied` (allow Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac: answer there, then try again) or `not_tried` (a repository root or Git folder that the command did not name: add the folder in Prowl on the Mac). |
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
