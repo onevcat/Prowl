@@ -31,6 +31,8 @@ final class ProjectsCommandHandler: CommandHandler {
     /// The load failure of the project with this root, when its load failed.
     var loadFailure: @MainActor (String) -> String?
     var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// The time that the deadlines of `projects add` and of the folder commands compare to.
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
     var pollInterval: Duration = .milliseconds(50)
     /// How long a folder command may read the disk or ask Git.
     var folderTimeout: Duration = .seconds(10)
@@ -195,7 +197,7 @@ final class ProjectsCommandHandler: CommandHandler {
   }
 
   private func add(_ input: ProjectsAddInput) async throws -> ProjectsCommandProject {
-    let deadline = ContinuousClock().now.advanced(by: environment.addTimeout)
+    let deadline = environment.now().advanced(by: environment.addTimeout)
     try await waitUntilReady(deadline: deadline)
     let resolved = try await resolve(path: input.path)
     let project = resolved.project
@@ -215,7 +217,7 @@ final class ProjectsCommandHandler: CommandHandler {
     }
     // The caller can have given up while the folder resolved: then nothing starts.
     try Task.checkCancellation()
-    guard ContinuousClock().now < deadline else { throw Failure.failed("Timed out while waiting for the add.") }
+    guard environment.now() < deadline else { throw Failure.failed("Timed out while waiting for the add.") }
     let requestID = UUID()
     // A remote caller learns of the save when it ends, also after this command answered.
     if let receiver = RemoteChangeReceiver.current {
@@ -275,7 +277,7 @@ final class ProjectsCommandHandler: CommandHandler {
   private func withBrowser<Value: Sendable>(
     _ body: @escaping @Sendable (LocalFolderBrowser) -> Value
   ) async throws -> Value {
-    let deadline = ContinuousClock().now.advanced(by: environment.folderTimeout)
+    let deadline = environment.now().advanced(by: environment.folderTimeout)
     try await waitUntilReady(deadline: deadline)
     let roots = await MainActor.run { environment.projectRoots() }
     let home = environment.home
@@ -308,11 +310,10 @@ final class ProjectsCommandHandler: CommandHandler {
     what: String,
     _ read: @MainActor () -> Value?
   ) async throws -> Value {
-    let clock = ContinuousClock()
     while true {
       try Task.checkCancellation()
       if let value = await MainActor.run(body: read) { return value }
-      guard clock.now < deadline else { throw Failure.failed("Timed out while waiting for \(what).") }
+      guard environment.now() < deadline else { throw Failure.failed("Timed out while waiting for \(what).") }
       await environment.sleep(environment.pollInterval)
     }
   }

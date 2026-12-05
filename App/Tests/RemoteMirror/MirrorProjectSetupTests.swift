@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -36,9 +37,12 @@ struct MirrorProjectSetupTests {
     var loadFailure: String?
     /// The add fails before it stores anything, with this message.
     var addFailure: String?
-    /// Holds the save until the test calls it.
+    /// Holds the save until the test calls it. The time then moves past the add timeout, so
+    /// the add times out after the save started, however long the folder took to resolve.
     var holdsSave = false
     var heldSave: (() -> Void)?
+    /// The time that the handler reads. It moves only when the stub moves it.
+    let now = LockIsolated(ContinuousClock.now)
   }
 
   /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
@@ -46,12 +50,8 @@ struct MirrorProjectSetupTests {
     RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
   }
 
-  private func makeService(
-    _ stub: AppStub,
-    addTimeout: Duration = .seconds(30),
-    sleep: @escaping @Sendable (Duration) async -> Void = { _ in await Task.yield() },
-    pollInterval: Duration = .zero
-  ) -> MirrorCommandService {
+  private func makeService(_ stub: AppStub) -> MirrorCommandService {
+    let addTimeout = Duration.seconds(30)
     let handler = ProjectsCommandHandler(
       environment: .init(
         home: home,
@@ -81,6 +81,7 @@ struct MirrorProjectSetupTests {
           }
           if stub.holdsSave {
             stub.heldSave = save
+            stub.now.withValue { $0 = $0.advanced(by: addTimeout) }
           } else {
             save()
           }
@@ -89,8 +90,9 @@ struct MirrorProjectSetupTests {
         consumeBackgroundAddOutcomes: { stub.outcomes[$0] = nil },
         worktreeID: { stub.loadFailure == nil && stub.projectRoots.contains($0) ? $0 : nil },
         loadFailure: { stub.projectRoots.contains($0) ? stub.loadFailure : nil },
-        sleep: sleep,
-        pollInterval: pollInterval,
+        sleep: { _ in await Task.yield() },
+        now: { [now = stub.now] in now.value },
+        pollInterval: .zero,
         addTimeout: addTimeout
       )
     )
@@ -180,12 +182,7 @@ struct MirrorProjectSetupTests {
   @Test(.timeLimit(.minutes(1))) func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
     let stub = AppStub()
     stub.holdsSave = true
-    // The add reads the disk before it starts the save, and that read counts against the
-    // timeout. On a busy CI runner it took more than 100 ms, so the add timed out before the
-    // save started. The time-out must come after the save starts, so give it a wide margin
-    // and sleep between polls instead of a busy loop.
-    let service = makeService(
-      stub, addTimeout: .seconds(2), sleep: { try? await Task.sleep(for: $0) }, pollInterval: .milliseconds(10))
+    let service = makeService(stub)
     let changes = record(service)
     let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
 
