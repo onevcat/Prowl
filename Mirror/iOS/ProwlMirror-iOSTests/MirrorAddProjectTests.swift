@@ -95,9 +95,8 @@ struct MirrorAddProjectTests {
     }
     #expect(try #require(home.entries.first { $0.name == "Desktop" }).needsMac)
 
-    #expect(await model.open("/Users/me/Desktop"))
+    #expect(await model.open("/Users/me/Desktop") == .listed)
 
-    #expect(model.openFailure == nil)
     #expect(model.openingPath == nil)
     guard case .loaded(let desktop)? = model.folders["/Users/me/Desktop"] else {
       Issue.record("Expected the Desktop folder")
@@ -117,9 +116,10 @@ struct MirrorAddProjectTests {
     mac.store = FakeProjectMac.store(desktop: reason)
     let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
 
-    #expect(!(await model.open("/Users/me/Desktop")))
-
-    let failure = try #require(model.openFailure)
+    guard case .failed(let failure) = await model.open("/Users/me/Desktop") else {
+      Issue.record("Expected a failure")
+      return
+    }
     #expect(failure.title == title)
     #expect(failure.message.contains("/Users/me/Desktop"))
     #expect(model.folders["/Users/me/Desktop"] == nil)
@@ -138,18 +138,57 @@ struct MirrorAddProjectTests {
     let channel = MirrorSetupChannel(send: { _, _, _ in refusal }, reconnect: { true })
     let model = MirrorAddProjectModel(knownRoots: [], channel: channel)
 
-    #expect(!(await model.open("/Users/me/Documents")))
-
-    #expect(model.openFailure?.title == "Add This Folder on the Mac")
+    guard case .failed(let failure) = await model.open("/Users/me/Documents") else {
+      Issue.record("Expected a failure")
+      return
+    }
+    #expect(failure.title == "Add This Folder on the Mac")
   }
 
   @Test func aFolderThatDoesNotOpenForAnotherReasonShowsTheMessageOfTheMac() async throws {
     let mac = FakeProjectMac()
     let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
 
-    #expect(!(await model.open("/Users/me/Gone")))
+    #expect(
+      await model.open("/Users/me/Gone")
+        == .failed(.init(title: "The Folder Did Not Open", message: "No folder is at this path.")))
+  }
 
-    #expect(model.openFailure == .init(title: "The Folder Did Not Open", message: "No folder is at this path."))
+  /// A pasted path in a protected folder that the Mac cannot read fails before Confirm, so
+  /// the person stays where they typed it. Any other path goes on to Confirm.
+  @Test func aPastedPathInADeniedFolderFailsBeforeConfirm() async throws {
+    let mac = FakeProjectMac()
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+
+    guard case .failed(let failure) = await model.openPasted("/Users/me/Documents/App") else {
+      Issue.record("Expected a failure")
+      return
+    }
+    #expect(failure.title == "macOS Does Not Allow This Folder")
+    #expect(model.openingPath == nil)
+
+    #expect(await model.openPasted("/Projects/Kingfisher/Sources") == .listed)
+    #expect(model.resolvedProject?.root == "/Projects/Kingfisher")
+    // A path that is not there is for Confirm to show.
+    #expect(await model.openPasted("/Projects/Gone") == .listed)
+  }
+
+  /// The person left the screen while the Mac still answered: the answer is dropped, also
+  /// when it arrives, and the rows are free for the next open at once.
+  @Test func anOpenThatThePersonLeftHasNoResult() async throws {
+    let mac = FakeProjectMac()
+    mac.holds = ["/Projects/Notes"]
+    let model = MirrorAddProjectModel(knownRoots: [], channel: mac.channel)
+
+    let left = Task { await model.openPasted("/Projects/Notes") }
+    while !mac.isHolding("/Projects/Notes") { await Task.yield() }
+    #expect(model.openingPath == "/Projects/Notes")
+    model.abandonOpen()
+    #expect(model.openingPath == nil)
+    mac.release("/Projects/Notes")
+
+    #expect(await left.value == .abandoned)
+    #expect(model.openingPath == nil)
   }
 
   // MARK: - Confirm
