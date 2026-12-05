@@ -55,6 +55,10 @@ nonisolated struct ProgramStatusRecordStore: Equatable, Sendable {
   /// Advances on every applied report and on a `commandFinished` that removed a record.
   private(set) var revision: UInt64 = 0
   private(set) var records: [String: ProgramStatusRecord] = [:]
+  /// The arrival of the root record that the current root replaced; `nil` when the
+  /// current root is the first since the store was empty of a root. Lets a consumer
+  /// tell a process's first root report from a later one.
+  private(set) var previousRootArrivedAt: Date?
   /// Least recently updated first.
   private var recency: [String] = []
 
@@ -87,6 +91,7 @@ nonisolated struct ProgramStatusRecordStore: Equatable, Sendable {
       clear(id: report.id)
       return
     }
+    if report.id.isEmpty { previousRootArrivedAt = records[""]?.arrivedAt }
     if records[report.id] == nil, records.count >= Self.capacity, let evicted = recency.first {
       recency.removeFirst()
       records.removeValue(forKey: evicted)
