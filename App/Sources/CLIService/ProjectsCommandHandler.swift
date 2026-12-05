@@ -294,14 +294,21 @@ final class ProjectsCommandHandler: CommandHandler {
 
   /// The attempts of one command. While an open waits for its turn it reads nothing, so it
   /// gives its read place back for that time: requests that wait behind a macOS prompt
-  /// leave the places to folders that need no prompt. It takes the place again without a
-  /// test of the limit: one open has the turn at a time, so the count passes
-  /// `maximumReads` by one read at most, and a wait that ends in `no_answer` reads nothing
-  /// more.
+  /// leave the places to folders that need no prompt. When the wait ends, the command counts
+  /// as a read again, and it may read on only when a place was free: else the reads after
+  /// the open (a listing on a slow disk) could pass `maximumReads`. A command that may not
+  /// read on ends at once, so its count is exact again when it has answered.
   private func makeAttempt() -> LocalFolderAttempt {
     let reads = reads
     return LocalFolderAttempt(attempts) { waiting in
-      reads.withValue { $0 += waiting ? -1 : 1 }
+      reads.withValue { count in
+        if waiting {
+          count -= 1
+          return true
+        }
+        defer { count += 1 }
+        return count < Self.maximumReads
+      }
     }
   }
 
@@ -366,7 +373,7 @@ final class ProjectsCommandHandler: CommandHandler {
       return true
     }
     guard reserved else {
-      throw Failure.failed("Earlier folder reads on the Mac have not ended. Try again later.")
+      throw Failure.failed(Failure.busyMessage)
     }
     let timeout = environment.folderTimeout
     return try await withCheckedThrowingContinuation { continuation in
@@ -399,6 +406,7 @@ final class ProjectsCommandHandler: CommandHandler {
     /// A read of the disk, or a question to Git, passed the folder deadline.
     case readTimedOut
     case targetChanged(ProjectsTargetChangedDetails)
+    static let busyMessage = "Earlier folder reads on the Mac have not ended. Try again later."
     case addedButNotLoaded(ProjectsAddedDetails, String)
     case failed(String)
 
@@ -408,6 +416,7 @@ final class ProjectsCommandHandler: CommandHandler {
       case .denied(let path): self = .needsMac(path, .denied)
       case .noAnswer(let path): self = .needsMac(path, .noAnswer)
       case .unreadable(let path): self = .failed("The folder cannot be read: \(path)")
+      case .busy: self = .failed(Self.busyMessage)
       case .notFound(let path): self = .notFound(path)
       case .notDirectory(let path): self = .notDirectory(path)
       case .invalid: self = .invalidArgument("The path must be absolute: \(requestedPath)")

@@ -208,6 +208,58 @@ struct CLIProjectsCommandHandlerTests {
     #expect(await first.value.ok)
   }
 
+  /// A request waited for its turn without a read place. When its turn comes and every
+  /// place is taken by slow reads, it opens nothing and answers that the Mac is busy: the
+  /// reads that run never pass the limit.
+  @Test func aTurnThatComesWhenEveryReadPlaceIsTakenOpensNothing() async throws {
+    try fileManager.createDirectory(atPath: "\(home)/Desktop", withIntermediateDirectories: true)
+    let openGate = DispatchSemaphore(value: 0)
+    let contentsGate = DispatchSemaphore(value: 0)
+    let opens = LockIsolated<[String]>([])
+    let listings = LockIsolated(0)
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    fileSystem.open = { path in
+      opens.withValue { $0.append(path) }
+      openGate.wait()
+      return .opened
+    }
+    fileSystem.contents = { path in
+      listings.withValue { $0 += 1 }
+      contentsGate.wait()
+      return try live.contents(path)
+    }
+    let handler = makeHandler(
+      AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(20), promptDelay: .seconds(10))
+
+    // macOS asks about Documents. A request for Desktop waits for its turn.
+    let first = Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents"))) }
+    while opens.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    let waiter = Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/Desktop"))) }
+    try await Task.sleep(for: .milliseconds(150))
+    // Slow reads of other folders take the places that are left.
+    let slow = (1..<ProjectsCommandHandler.maximumReads).map { _ in
+      Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/code"))) }
+    }
+    while listings.value < slow.count { try await Task.sleep(for: .milliseconds(5)) }
+
+    // The person answers. Documents goes on to its listing, which is slow too, so every
+    // place is taken when the turn of Desktop comes.
+    openGate.signal()
+    let refused = await waiter.value
+
+    #expect(refused.error?.code == CLIErrorCode.projectsFailed)
+    #expect(refused.error?.message == "Earlier folder reads on the Mac have not ended. Try again later.")
+    #expect(opens.value == ["\(home)/Documents"])
+    for _ in 0..<ProjectsCommandHandler.maximumReads { contentsGate.signal() }
+    #expect(await first.value.ok)
+    for task in slow { #expect(await task.value.ok) }
+    // The turn was given back: a protected folder opens again.
+    openGate.signal()
+    contentsGate.signal()
+    #expect(await send(handler, .foldersList(FoldersListInput(path: "\(home)/Desktop"))).ok)
+  }
+
   /// Library itself never makes macOS ask. An open of it that is slow is a plain timeout.
   @Test func aSlowOpenOfLibraryIsAPlainTimeout() async throws {
     try fileManager.createDirectory(atPath: "\(home)/Library", withIntermediateDirectories: true)

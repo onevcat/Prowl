@@ -98,16 +98,23 @@ nonisolated final class LocalFolderAttempts: Sendable {
     /// An open has not returned: macOS is probably asking on the Mac, about this folder or
     /// about another one before it.
     case noAnswer
+    /// The open waited for its turn, and no read place was free when the turn came.
+    case busy
   }
 
   /// Opens `path`. `canAsk` is false for a folder that macOS never asks about (Library
   /// itself): it opens at once, also while another open waits for the person. `waiting` is
-  /// told when this open starts and stops waiting for its turn.
+  /// called with true when this open starts to wait for its turn, and with false when the
+  /// wait ends; it then answers whether the caller has a read place to go on.
   fileprivate func open(
-    _ path: String, canAsk: Bool, with fileSystem: LocalFileSystem, waiting: (Bool) -> Void
+    _ path: String, canAsk: Bool, with fileSystem: LocalFileSystem, waiting: (Bool) -> Bool
   ) -> Outcome {
     if canAsk {
-      guard admit(waiting) else { return .noAnswer }
+      switch admit(waiting) {
+      case .turn: break
+      case .waitsForThePerson: return .noAnswer
+      case .noReadPlace: return .busy
+      }
     }
     defer { if canAsk { admitted.setValue(nil) } }
     switch fileSystem.open(path) {
@@ -117,12 +124,20 @@ nonisolated final class LocalFolderAttempts: Sendable {
     }
   }
 
-  /// Waits for the turn of this open. False when the open before it waits for the person.
-  /// It blocks the calling thread, as the open itself does, but reads nothing meanwhile:
-  /// `waiting` lets the caller give its read place to others for that time.
-  private func admit(_ waiting: (Bool) -> Void) -> Bool {
+  private enum Admission {
+    case turn
+    /// The open before this one waits for the person.
+    case waitsForThePerson
+    /// The turn came, and the caller has no read place left to use it.
+    case noReadPlace
+  }
+
+  /// Waits for the turn of this open. It blocks the calling thread, as the open itself
+  /// does, but reads nothing meanwhile: `waiting` lets the caller give its read place to
+  /// others for that time. The reads that go on after an open are limited by the caller,
+  /// so a turn that comes when no read place is free is given back.
+  private func admit(_ waiting: (Bool) -> Bool) -> Admission {
     var waits = false
-    defer { if waits { waiting(false) } }
     while true {
       let now = ContinuousClock.now
       // The start of the open before this one; nil when this one has the turn now.
@@ -133,11 +148,20 @@ nonisolated final class LocalFolderAttempts: Sendable {
         }
         return earlier
       }
-      guard let earlier else { return true }
-      if now - earlier > promptDelay { return false }
+      guard let earlier else {
+        if waits, !waiting(false) {
+          admitted.setValue(nil)
+          return .noReadPlace
+        }
+        return .turn
+      }
+      if now - earlier > promptDelay {
+        if waits { _ = waiting(false) }
+        return .waitsForThePerson
+      }
       if !waits {
         waits = true
-        waiting(true)
+        _ = waiting(true)
       }
       Thread.sleep(forTimeInterval: 0.005)
     }
@@ -157,11 +181,12 @@ nonisolated final class LocalFolderAttempt: Sendable {
 
   private let attempts: LocalFolderAttempts
   private let state = LockIsolated(State())
-  private let waitingForTurn: @Sendable (Bool) -> Void
+  private let waitingForTurn: @Sendable (Bool) -> Bool
 
   /// `waitingForTurn` is called with true when an open of this command starts to wait for
   /// its turn, and with false when that wait ends. The command reads nothing in between.
-  init(_ attempts: LocalFolderAttempts, waitingForTurn: @escaping @Sendable (Bool) -> Void = { _ in }) {
+  /// The answer to false says whether the command may read on.
+  init(_ attempts: LocalFolderAttempts, waitingForTurn: @escaping @Sendable (Bool) -> Bool = { _ in true }) {
     self.attempts = attempts
     self.waitingForTurn = waitingForTurn
   }
@@ -246,6 +271,8 @@ nonisolated struct LocalFolderBrowser: Sendable {
     case noAnswer(String)
     /// The folder exists and cannot be opened, for another reason than macOS privacy.
     case unreadable(String)
+    /// Too many reads run now: the folder was not opened.
+    case busy
     case notFound(String)
     case notDirectory(String)
     case invalid
@@ -438,6 +465,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
     case .denied: return .denied(folder)
     case .noAnswer: return .noAnswer(folder)
     case .failed: return .unreadable(folder)
+    case .busy: return .busy
     }
   }
 
@@ -501,7 +529,7 @@ nonisolated struct LocalFolderBrowser: Sendable {
         isAccessible: isAccessible,
         needsMac: false
       )
-    case .needsMac, .denied, .noAnswer, .unreadable:
+    case .needsMac, .denied, .noAnswer, .unreadable, .busy:
       return LocalFolderEntry(
         name: name, path: path, resolvedPath: nil, isRepository: false, isAccessible: false, needsMac: true)
     case .notFound, .notDirectory, .invalid:
