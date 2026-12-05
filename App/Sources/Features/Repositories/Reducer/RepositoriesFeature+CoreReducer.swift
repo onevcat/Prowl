@@ -227,6 +227,7 @@ extension RepositoriesFeature {
       // covers a reload that the open deferred.
       state.isOpeningRepositories = false
       state.needsReloadAfterOpen = false
+      let wasAlreadyLoaded = state.isInitialLoadComplete
       let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
@@ -268,6 +269,12 @@ extension RepositoriesFeature {
       }
       if selectionChanged {
         allEffects.append(.send(.delegate(.selectedWorktreeChanged(selectedWorktree))))
+      }
+      // A removal's load can replace the load of an add on the Mac that already saved.
+      if let effect = selectRepositoryAddedOnTheMac(
+        state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
+      {
+        allEffects.append(effect)
       }
       if applyResult.didPrunePinned {
         let pinnedWorktreeIDs = state.pinnedWorktreeIDs

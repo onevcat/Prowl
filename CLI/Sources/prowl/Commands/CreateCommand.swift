@@ -133,22 +133,10 @@ struct CreateTabCommand: ParsableCommand {
     return CreateInput(
       resource: .tab,
       selector: try selector.resolveWorktree(positionalTarget: worktree),
-      path: normalizedPath(),
+      path: path.map { PathArgument.normalized($0) },
       launch: resolvedLaunch.launch,
       background: resolvedLaunch.background
     )
-  }
-
-  /// An absolute path goes to the app as typed: in a remote folder it is a path on the host,
-  /// which nothing on this Mac may resolve. The app normalizes a local one. A relative path
-  /// is resolved against this directory.
-  private func normalizedPath() -> String? {
-    guard let path else { return nil }
-    guard !path.hasPrefix("/") else { return path.trimmingTrailingSlash() }
-    return URL(fileURLWithPath: path, isDirectory: true)
-      .standardizedFileURL
-      .path(percentEncoded: false)
-      .trimmingTrailingSlash()
   }
 }
 
@@ -206,15 +194,5 @@ struct CreatePaneCommand: ParsableCommand {
       launch: resolvedLaunch.launch,
       background: resolvedLaunch.background
     )
-  }
-}
-
-private extension String {
-  func trimmingTrailingSlash() -> String {
-    var value = self
-    while value.count > 1, value.hasSuffix("/") {
-      value.removeLast()
-    }
-    return value
   }
 }

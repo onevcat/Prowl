@@ -1238,6 +1238,247 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(result.stdout.contains("Availability check has not completed"), result.stdout)
   }
 
+  func testProfilesRuntimesRoundTripsOverSocket() throws {
+    let runtime = ProfilesCommandRuntime(
+      runtime: "claude",
+      name: "Claude Code",
+      availability: ProfilesCommandAvailability(status: .available),
+      supportsModel: true,
+      supportsReasoningEffort: true,
+      executionModes: ["standard", "unrestricted"],
+      models: [ProfilesCommandModel(id: "opus", reasoningEfforts: ["high"])],
+      reasoningEfforts: ["low", "high"]
+    )
+    let response = try CommandResponse(
+      ok: true,
+      command: "profiles.runtimes",
+      schemaVersion: "prowl.cli.profiles.runtimes.v1",
+      data: RawJSON(encoding: ProfilesRuntimesCommandPayload(count: 1, runtimes: [runtime]))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-runtimes"),
+      response: response,
+      args: ["profiles", "runtimes", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesRuntimes = envelope.command else {
+      return XCTFail("Expected profiles.runtimes command envelope")
+    }
+    XCTAssertTrue(
+      result.stdout.contains("Claude Code  claude  available  model, effort, modes: standard unrestricted"),
+      result.stdout)
+  }
+
+  func testProfilesAddRoundTripsOverSocket() throws {
+    let id = UUID().uuidString
+    let profile = ProfilesCommandProfile(
+      id: id,
+      name: "Reviewer",
+      enabled: true,
+      runtime: "claude",
+      availability: ProfilesCommandAvailability(status: .available),
+      model: "opus",
+      revision: "cmV2",
+      executionMode: "standard",
+      effectiveExecutionMode: .standard,
+      hasAdvanced: false
+    )
+    let response = try CommandResponse(
+      ok: true,
+      command: "profiles.add",
+      schemaVersion: "prowl.cli.profiles.add.v1",
+      data: RawJSON(encoding: ProfilesWriteCommandPayload(profile: profile, created: true))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-add"),
+      response: response,
+      args: ["profiles", "add", "--runtime", "claude", "--name", "Reviewer", "--model", "opus", "--id", id, "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesAdd(let input) = envelope.command else {
+      return XCTFail("Expected profiles.add command envelope")
+    }
+    XCTAssertEqual(input, ProfilesAddInput(id: id, name: "Reviewer", runtime: "claude", model: "opus"))
+    XCTAssertTrue(result.stdout.contains("added: Reviewer  claude  \(id)"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("revision: cmV2"), result.stdout)
+  }
+
+  func testProfilesUpdateReportsTheUnrestrictedConfirmation() throws {
+    let id = UUID().uuidString
+    let response = try CommandResponse(
+      ok: false,
+      command: "profiles.update",
+      schemaVersion: "prowl.cli.profiles.update.v1",
+      error: CommandError(
+        code: CLIErrorCode.unrestrictedNeedsConfirmation,
+        message: "This Agent Profile runs unrestricted. Repeat the request with the confirmation.",
+        details: RawJSON(
+          encoding: ProfilesUnrestrictedDetails(effectiveExecutionMode: .unrestricted, cause: .executionMode))
+      )
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "profiles-update"),
+      response: response,
+      args: ["profiles", "update", id, "--base-revision", "cmV2", "--execution-mode", "unrestricted", "--json"]
+    )
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .profilesUpdate(let input) = envelope.command else {
+      return XCTFail("Expected profiles.update command envelope")
+    }
+    XCTAssertEqual(input, ProfilesUpdateInput(id: id, baseRevision: "cmV2", executionMode: "unrestricted"))
+    let output = try jsonObject(from: result.stdout)
+    let error = try XCTUnwrap(output["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, "UNRESTRICTED_NEEDS_CONFIRMATION")
+    XCTAssertEqual((error["details"] as? [String: Any])?["cause"] as? String, "execution_mode")
+  }
+
+  // MARK: - projects and folders
+
+  func testProjectsSuggestRoundTripsOverSocket() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "projects.suggest",
+      schemaVersion: "prowl.cli.projects.suggest.v1",
+      data: RawJSON(
+        encoding: ProjectsSuggestCommandPayload(
+          count: 1,
+          suggestions: [
+            ProjectsSuggestion(
+              path: "/Users/me/Projects/app", name: "app", parentPath: "/Users/me/Projects",
+              modifiedAt: "2026-12-05T08:00:00Z")
+          ]
+        ))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "projects-suggest"),
+      response: response,
+      args: ["projects", "suggest", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .projectsSuggest = envelope.command else {
+      return XCTFail("Expected projects.suggest command envelope")
+    }
+    XCTAssertTrue(
+      result.stdout.contains("app  /Users/me/Projects/app  2026-12-05T08:00:00Z"), result.stdout)
+  }
+
+  func testFoldersListSendsARelativePathAsAnAbsolutePath() throws {
+    let cwd = packageRoot.resolvingSymlinksInPath().path
+    let response = try CommandResponse(
+      ok: true,
+      command: "folders.list",
+      schemaVersion: "prowl.cli.folders.list.v1",
+      data: RawJSON(
+        encoding: FoldersListCommandPayload(
+          path: "/Users/me",
+          home: "/Users/me",
+          parentPath: "/Users",
+          entries: [
+            FoldersListEntry(
+              name: "Documents", path: "/Users/me/Documents", isRepository: false, isAccessible: false,
+              isHidden: false, alreadyAdded: false, needsMac: true),
+            FoldersListEntry(
+              name: "app", path: "/Users/me/app", isRepository: true, isAccessible: true,
+              isHidden: false, alreadyAdded: true, needsMac: false),
+          ],
+          omittedCount: 0
+        ))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "folders-list"),
+      response: response,
+      args: ["folders", "list", "Sources/", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .foldersList(let input) = envelope.command else {
+      return XCTFail("Expected folders.list command envelope")
+    }
+    XCTAssertEqual(input, FoldersListInput(path: "\(cwd)/Sources"))
+    XCTAssertTrue(result.stdout.contains("  Documents/  needs Mac"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("  app/  repository, added"), result.stdout)
+  }
+
+  func testProjectsResolveReportsAFolderThatNeedsTheMac() throws {
+    let response = try CommandResponse(
+      ok: false,
+      command: "projects.resolve",
+      schemaVersion: "prowl.cli.projects.resolve.v1",
+      error: CommandError(
+        code: CLIErrorCode.folderNeedsMac,
+        message: "/Users/me/Documents is in a location that macOS protects. Add the folder in Prowl on the Mac once.",
+        details: RawJSON(encoding: ProjectsFolderNeedsMacDetails(path: "/Users/me/Documents"))
+      )
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "projects-resolve"),
+      response: response,
+      args: ["projects", "resolve", "/Users/me/Documents/app", "--json"]
+    )
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .projectsResolve(let input) = envelope.command else {
+      return XCTFail("Expected projects.resolve command envelope")
+    }
+    XCTAssertEqual(input, ProjectsResolveInput(path: "/Users/me/Documents/app"))
+    let output = try jsonObject(from: result.stdout)
+    let error = try XCTUnwrap(output["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, "FOLDER_NEEDS_MAC")
+    XCTAssertEqual((error["details"] as? [String: Any])?["path"] as? String, "/Users/me/Documents")
+  }
+
+  func testProjectsAddRoundTripsOverSocket() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "projects.add",
+      schemaVersion: "prowl.cli.projects.add.v1",
+      data: RawJSON(
+        encoding: ProjectsCommandProject(
+          requestedPath: "/Users/me/Projects/app/Sources",
+          root: "/Users/me/Projects/app",
+          name: "app",
+          kind: "git",
+          alreadyAdded: false,
+          worktreeID: "/Users/me/Projects/app"
+        ))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "projects-add"),
+      response: response,
+      args: [
+        "projects", "add", "/Users/me/Projects/app/Sources", "--expected-root", "/Users/me/Projects/app",
+        "--no-color",
+      ]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .projectsAdd(let input) = envelope.command else {
+      return XCTFail("Expected projects.add command envelope")
+    }
+    XCTAssertEqual(
+      input, ProjectsAddInput(path: "/Users/me/Projects/app/Sources", expectedRoot: "/Users/me/Projects/app"))
+    XCTAssertTrue(result.stdout.contains("added: app  git  /Users/me/Projects/app"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("worktree: /Users/me/Projects/app"), result.stdout)
+  }
+
   // MARK: - canvas
 
   func testCanvasLayoutRoundTripsOverSocket() throws {

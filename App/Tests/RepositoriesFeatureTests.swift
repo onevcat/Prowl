@@ -1640,14 +1640,15 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
-      $0.repositoryPersistence.loadRepositoryEntries = { [] }
+      $0.repositoryPersistence.loadRepositoryEntries = { savedEntries.value.last ?? [] }
       $0.repositoryPersistence.saveRepositoryEntries = { entries in
         savedEntries.withValue { $0.append(entries) }
       }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.gitClient.repoRoot = { url in
         let path = url.path(percentEncoded: false)
-        if path == repoSelection {
+        // The load after the add checks the saved root again.
+        if path == repoSelection || path == repoRoot {
           return URL(fileURLWithPath: repoRoot)
         }
         if path == plainRoot {
@@ -1676,8 +1677,12 @@ struct RepositoriesFeatureTests {
     ) {
       $0.isOpeningRepositories = true
     }
+    await store.receive(\.repositoryManagement.repositoriesAdded) {
+      $0.repositoryIDsToSelectAfterAdd = [repoRoot, plainRoot]
+    }
     await store.receive(\.repositoryManagement.openRepositoriesFinished) {
       $0.isOpeningRepositories = false
+      $0.repositoryIDsToSelectAfterAdd = []
       $0.repositories = [gitRepository, plainRepository]
       $0.repositoryRoots = [repoRoot, plainRoot].map { .local(URL(fileURLWithPath: $0)) }
       $0.isInitialLoadComplete = true
@@ -1703,6 +1708,7 @@ struct RepositoriesFeatureTests {
     var initialState = makeState(repositories: [existingRepository])
     initialState.isInitialLoadComplete = true
     initialState.snapshotPersistencePhase = .active
+    initialState.repositoryIDsToSelectAfterAdd = [newRepository.id]
 
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
@@ -1716,13 +1722,12 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [existingRepository, newRepository],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [existingRepository.location, newRepository.location]
         ))
     ) {
       $0.repositories = [existingRepository, newRepository]
       $0.repositoryRoots = [existingRepository.location, newRepository.location]
+      $0.repositoryIDsToSelectAfterAdd = []
     }
     await store.receive(\.delegate.repositoriesChanged)
     await store.receive(\.selectWorktree) {
@@ -1747,6 +1752,7 @@ struct RepositoriesFeatureTests {
     var initialState = makeState(repositories: [existingRepository])
     initialState.isInitialLoadComplete = true
     initialState.snapshotPersistencePhase = .active
+    initialState.repositoryIDsToSelectAfterAdd = [plainRepository.id]
 
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
@@ -1760,11 +1766,10 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [existingRepository, plainRepository],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [existingRepository.location, plainRepository.location]
         ))
     ) {
+      $0.repositoryIDsToSelectAfterAdd = []
       $0.repositories = [existingRepository, plainRepository]
       $0.repositoryRoots = [existingRepository.location, plainRepository.location]
       $0.pendingTerminalFocusWorktreeIDs = [plainRepository.id]
@@ -1793,8 +1798,6 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [repository],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [repository.location]
         ))
     ) {
@@ -1827,8 +1830,6 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [existingRepository, newRepository],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [existingRepository.location, newRepository.location]
         ))
     ) {
@@ -1929,14 +1930,15 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
-      $0.repositoryPersistence.loadRepositoryEntries = { [] }
+      $0.repositoryPersistence.loadRepositoryEntries = { savedEntries.value.last ?? [] }
       $0.repositoryPersistence.saveRepositoryEntries = { entries in
         savedEntries.withValue { $0.append(entries) }
       }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.gitClient.repoRoot = { url in
         let path = url.path(percentEncoded: false)
-        if path == repoSelection {
+        // The load after the add checks the saved root again.
+        if path == repoSelection || path == repoRoot {
           return URL(fileURLWithPath: repoRoot)
         }
         if path == blockedRoot {
@@ -1971,12 +1973,16 @@ struct RepositoriesFeatureTests {
     ) {
       $0.isOpeningRepositories = true
     }
+    await store.receive(\.repositoryManagement.repositoriesAdded) {
+      $0.alert = expectedAlert
+      $0.repositoryIDsToSelectAfterAdd = [repoRoot]
+    }
     await store.receive(\.repositoryManagement.openRepositoriesFinished) {
       $0.isOpeningRepositories = false
+      $0.repositoryIDsToSelectAfterAdd = []
       $0.repositories = [repository]
       $0.repositoryRoots = [repoRoot].map { .local(URL(fileURLWithPath: $0)) }
       $0.isInitialLoadComplete = true
-      $0.alert = expectedAlert
       $0.snapshotPersistencePhase = .active
     }
     await store.receive(\.delegate.repositoriesChanged)
@@ -5306,8 +5312,6 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [fixture.loadedRepository],
           failures: [RepositoriesFeature.LoadFailure(rootID: fixture.failedRoot, message: "boom")],
-          invalidRoots: [],
-          openFailures: [],
           roots: fixture.roots
         )
       )
@@ -8092,8 +8096,6 @@ struct RepositoriesFeatureTests {
         .openRepositoriesFinished(
           [repository],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [repository.location]
         ))
     ) {

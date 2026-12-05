@@ -48,6 +48,19 @@ nonisolated public enum CLIErrorCode {
 
   // Profiles
   public static let profilesFailed = "PROFILES_FAILED"
+  /// `profiles update` or a duplicate: the Profile changed after the caller read it.
+  public static let profileConflict = "PROFILE_CONFLICT"
+  /// The Profile that a write would store runs unrestricted, and the request has no
+  /// `confirm_unrestricted`. Nothing is stored.
+  public static let unrestrictedNeedsConfirmation = "UNRESTRICTED_NEEDS_CONFIRMATION"
+
+  // Projects and folders (docs-ai 099)
+  public static let projectsFailed = "PROJECTS_FAILED"
+  /// The path is in a location that macOS protects, and Prowl does not read it for a remote
+  /// caller. The person adds the folder on the Mac once.
+  public static let folderNeedsMac = "FOLDER_NEEDS_MAC"
+  /// `projects add`: the folder makes another root than the `expected_root` of the request.
+  public static let projectTargetChanged = "PROJECT_TARGET_CHANGED"
 
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"

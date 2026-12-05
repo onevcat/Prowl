@@ -125,6 +125,46 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "profiles.runtimes",
+         let data = response.data,
+         let payload = try? data.decode(as: ProfilesRuntimesCommandPayload.self)
+      {
+        print(renderProfileRuntimes(payload))
+        return
+      }
+
+      if response.command == "profiles.add" || response.command == "profiles.update",
+         let data = response.data,
+         let payload = try? data.decode(as: ProfilesWriteCommandPayload.self)
+      {
+        print(renderProfileWrite(payload, command: response.command))
+        return
+      }
+
+      if response.command == "projects.suggest",
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsSuggestCommandPayload.self)
+      {
+        print(renderProjectSuggestions(payload))
+        return
+      }
+
+      if response.command == "projects.resolve" || response.command == "projects.add",
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsCommandProject.self)
+      {
+        print(renderProject(payload, command: response.command))
+        return
+      }
+
+      if response.command == "folders.list",
+         let data = response.data,
+         let payload = try? data.decode(as: FoldersListCommandPayload.self)
+      {
+        print(renderFolders(payload))
+        return
+      }
+
       if response.command == "canvas",
          let data = response.data,
          let payload = try? data.decode(as: CanvasCommandPayload.self)
@@ -489,6 +529,100 @@ enum OutputRenderer {
       let reason = profile.availability.reason.map { "  \($0.dim)" } ?? ""
       return "\(profile.name.bold)  \(profile.runtime)  \(enabled)  \(availability)  \(profile.id.dim)\(reason)"
     }.joined(separator: "\n")
+  }
+
+  /// One line per runtime, e.g. `Claude Code  claude  available  model, effort, modes: standard unrestricted`.
+  static func renderProfileRuntimes(_ payload: ProfilesRuntimesCommandPayload) -> String {
+    payload.runtimes.map { runtime in
+      let availability: String
+      switch runtime.availability.status {
+      case .available:
+        availability = "available".green
+      case .unavailable:
+        availability = "unavailable".yellow
+      case .unknown:
+        availability = "unknown".dim
+      }
+      var settings: [String] = []
+      if runtime.supportsModel { settings.append("model") }
+      if runtime.supportsReasoningEffort { settings.append("effort") }
+      if !runtime.executionModes.isEmpty {
+        settings.append("modes: \(runtime.executionModes.joined(separator: " "))")
+      }
+      let detail = settings.isEmpty ? "" : "  \(settings.joined(separator: ", ").dim)"
+      return "\(runtime.name.bold)  \(runtime.runtime)  \(availability)\(detail)"
+    }.joined(separator: "\n")
+  }
+
+  /// One line, e.g. `added: Reviewer  claude  <uuid>`, and the revision for the next change.
+  static func renderProfileWrite(_ payload: ProfilesWriteCommandPayload, command: String) -> String {
+    let verb: String
+    if command == "profiles.update" {
+      verb = "updated"
+    } else {
+      verb = payload.created == false ? "already present" : "added"
+    }
+    let profile = payload.profile
+    var lines = ["\(verb): \(profile.name.bold)  \(profile.runtime)  \(profile.id.dim)"]
+    if profile.effectiveExecutionMode == .unrestricted {
+      lines.append("  mode: \("unrestricted".yellow)")
+    }
+    if let revision = profile.revision {
+      lines.append("  revision: \(revision)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// One line per repository, e.g. `Prowl  /Users/me/Projects/Prowl  2026-12-05T08:00:00Z`.
+  static func renderProjectSuggestions(_ payload: ProjectsSuggestCommandPayload) -> String {
+    guard !payload.suggestions.isEmpty else {
+      return "No repositories to suggest."
+    }
+    return payload.suggestions.map { suggestion in
+      let modified = suggestion.modifiedAt.map { "  \($0.dim)" } ?? ""
+      return "\(suggestion.name.bold)  \(suggestion.path)\(modified)"
+    }.joined(separator: "\n")
+  }
+
+  /// `resolve`: e.g. `Prowl  git  /Users/me/Projects/Prowl  already added`.
+  /// `add`: the same line after `added:` or `already present:`, and the worktree for `create`.
+  static func renderProject(_ project: ProjectsCommandProject, command: String) -> String {
+    var line = "\(project.name.bold)  \(project.kind)  \(project.root)"
+    if command == "projects.add" {
+      let verb = project.alreadyAdded ? "already present" : "added"
+      line = "\(verb): \(line)"
+    } else if project.alreadyAdded {
+      line += "  \("already added".dim)"
+    }
+    var lines = [line]
+    if let worktreeID = project.worktreeID {
+      lines.append("  worktree: \(worktreeID)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// The folder, then one line per subfolder, e.g. `  Prowl/  repository, added`.
+  static func renderFolders(_ payload: FoldersListCommandPayload) -> String {
+    var lines = [payload.path.bold]
+    if payload.entries.isEmpty {
+      lines.append("  No subfolders.".dim)
+    }
+    for entry in payload.entries {
+      var marks: [String] = []
+      if entry.needsMac {
+        marks.append("needs Mac".yellow)
+      } else if !entry.isAccessible {
+        marks.append("no access".yellow)
+      }
+      if entry.isRepository { marks.append("repository".green) }
+      if entry.alreadyAdded { marks.append("added".dim) }
+      let detail = marks.isEmpty ? "" : "  \(marks.joined(separator: ", "))"
+      lines.append("  \(entry.name)/\(detail)")
+    }
+    if payload.omittedCount > 0 {
+      lines.append("  \(payload.omittedCount) more not shown".dim)
+    }
+    return lines.joined(separator: "\n")
   }
 
   /// One line, e.g. `Canvas  showing  layout: tile  7 cards`.

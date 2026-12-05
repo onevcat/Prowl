@@ -51,14 +51,48 @@ struct RepositoryPersistenceClientTests {
     #expect(finalSettings.global.appearanceMode == .dark)
   }
 
+  /// A save that cannot write the file throws, and a later read does not show the change
+  /// (docs-ai 099 A2).
+  @Test(.dependencies) func aFailedSaveOfRepositoryEntriesThrowsAndKeepsTheList() async throws {
+    struct WriteFailure: Error {}
+    let storage = SettingsTestStorage()
+    let failsWrites = LockIsolated(false)
+    let failingStorage = SettingsFileStorage(
+      load: { try storage.storage.load($0) },
+      save: { data, url in
+        if failsWrites.value { throw WriteFailure() }
+        try storage.storage.save(data, url)
+      }
+    )
+    let client = RepositoryPersistenceClient.liveValue
+    let saved = [PersistedRepositoryEntry(path: "/tmp/repo-a", kind: .git)]
+
+    let (failed, result) = try await withDependencies {
+      $0.settingsFileStorage = failingStorage
+    } operation: {
+      try await client.saveRepositoryEntries(saved)
+      failsWrites.setValue(true)
+      var failed = false
+      do {
+        try await client.saveRepositoryEntries(saved + [PersistedRepositoryEntry(path: "/tmp/repo-b", kind: .git)])
+      } catch {
+        failed = true
+      }
+      return (failed, await client.loadRepositoryEntries())
+    }
+
+    #expect(failed)
+    #expect(result == saved)
+  }
+
   @Test(.dependencies) func savesAndLoadsRepositoryEntries() async throws {
     let storage = SettingsTestStorage()
     let client = RepositoryPersistenceClient.liveValue
 
-    let result = await withDependencies {
+    let result = try await withDependencies {
       $0.settingsFileStorage = storage.storage
     } operation: {
-      await client.saveRepositoryEntries([
+      try await client.saveRepositoryEntries([
         PersistedRepositoryEntry(path: "/tmp/repo-a", kind: .git),
         PersistedRepositoryEntry(path: "/tmp/repo-a", kind: .git),
         PersistedRepositoryEntry(path: "/tmp/folder/../folder", kind: .plain),

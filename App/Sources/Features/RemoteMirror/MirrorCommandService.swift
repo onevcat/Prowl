@@ -1,16 +1,60 @@
 import Foundation
 import ProwlCLIShared
 
+/// The paired device that sent a remote command: the ID of the authenticated connection,
+/// and the name the person gave the device, when the Host still lists it.
+nonisolated struct MirrorCommandDevice: Equatable, Sendable {
+  let id: UUID
+  let name: String?
+}
+
+/// A change that a paired device made to the Mac's setup (docs-ai 099). The Mac shows it, so
+/// a person who returns to the Mac knows where a new Profile came from.
+nonisolated enum MirrorRemoteChange: Equatable, Sendable {
+  case profileAdded(name: String, unrestricted: Bool)
+  case profileUpdated(name: String, unrestricted: Bool)
+  case projectAdded(name: String)
+
+  /// The toast on the Mac. It names the unrestricted mode, so a Profile that can run without
+  /// prompts never appears on the Mac unannounced.
+  func message(deviceName: String?) -> String {
+    let device = deviceName ?? String(localized: "A paired device")
+    switch self {
+    case .profileAdded(let name, unrestricted: false):
+      return String(localized: "\(device) added the Agent Profile “\(name)”")
+    case .profileAdded(let name, unrestricted: true):
+      return String(localized: "\(device) added the Unrestricted Agent Profile “\(name)”")
+    case .profileUpdated(let name, unrestricted: false):
+      return String(localized: "\(device) changed the Agent Profile “\(name)”")
+    case .profileUpdated(let name, unrestricted: true):
+      return String(localized: "\(device) changed the Unrestricted Agent Profile “\(name)”")
+    case .projectAdded(let name):
+      return String(localized: "\(device) added the project “\(name)”")
+    }
+  }
+
+  var logLabel: String {
+    switch self {
+    case .profileAdded(_, let unrestricted): "profile added, unrestricted \(unrestricted)"
+    case .profileUpdated(_, let unrestricted): "profile updated, unrestricted \(unrestricted)"
+    case .projectAdded: "project added"
+    }
+  }
+}
+
 @MainActor
 final class MirrorCommandService {
   private struct Execution {
     let request: MirrorCommandRequest.Request
+    let deviceID: UUID?
     let task: Task<MirrorJSON, Never>
   }
   private let router: CLICommandRouter
   private var executions: [UUID: Execution] = [:]
   private let maximumRequests: Int
   private let worktrees: (() -> [ListCommandWorktree])?
+  /// Called once for each remote setup change that the Mac stored.
+  var onRemoteChange: ((MirrorRemoteChange, MirrorCommandDevice?) -> Void)?
 
   init(
     router: CLICommandRouter, maximumRequests: Int = 1024,
@@ -22,9 +66,10 @@ final class MirrorCommandService {
   }
 
   func execute(
-    _ message: MirrorCommandRequest, authorize: @escaping @MainActor () -> Bool = { true }
+    _ message: MirrorCommandRequest, device: MirrorCommandDevice? = nil,
+    authorize: @escaping @MainActor () -> Bool = { true }
   ) async -> MirrorCommandResponse {
-    let result = await perform(message, authorize: authorize)
+    let result = await perform(message, device: device, authorize: authorize)
     return MirrorCommandResponse(requestID: message.requestID, response: result)
   }
 
@@ -38,13 +83,18 @@ final class MirrorCommandService {
   }
 
   private func perform(
-    _ message: MirrorCommandRequest, authorize: @escaping @MainActor () -> Bool
+    _ message: MirrorCommandRequest, device: MirrorCommandDevice?,
+    authorize: @escaping @MainActor () -> Bool
   ) async -> MirrorJSON {
     guard authorize() else { return failure("The mirror no longer owns this pane.") }
     // Code security: remote requests expose only catalog reads and ordinary Shell or Profile-backed tabs.
     guard message.request.output == "json" else { return failure("Command is not allowed.") }
     if let existing = executions[message.requestID] {
-      guard existing.request == message.request else {
+      // Code security: a repeated `command` gets the retained result only on a connection of
+      // the device that made the request. A client repeats a setup write with its request ID
+      // after a lost response (docs-ai 099), and another device must not read that result
+      // with the same ID. `receipt(_:paneID:)` keeps its own rule, the pane lease.
+      guard existing.request == message.request, existing.deviceID == device?.id else {
         return failure("Request ID was reused with different parameters.")
       }
       return await existing.task.value
@@ -52,7 +102,8 @@ final class MirrorCommandService {
     if let refusal = validate(message.request.command) { return refusal }
     let retainsReceipt: Bool
     switch message.request.command {
-    case .list, .profiles: retainsReceipt = false
+    case .list, .profiles, .profilesRuntimes, .projectsSuggest, .foldersList, .projectsResolve:
+      retainsReceipt = false
     default: retainsReceipt = true
     }
     guard !retainsReceipt || executions.count < maximumRequests else {
@@ -63,11 +114,21 @@ final class MirrorCommandService {
     do {
       let data = try JSONEncoder().encode(message.request)
       let envelope = Self.personalKickoff(try JSONDecoder().decode(CommandEnvelope.self, from: data))
-      let task = Task { @MainActor [router, worktrees] in
+      let task = Task { @MainActor [router, worktrees, weak self] in
         guard authorize(), !Task.isCancelled else {
           return Self.failure("The mirror no longer owns this pane.")
         }
-        let response = await router.route(envelope)
+        // A command can report a change after it answered (a project add whose save ends
+        // late), so it gets a receiver for the device that sent it.
+        let receiver: @Sendable (MirrorRemoteChange) -> Void = { [weak self] change in
+          Task { @MainActor in self?.onRemoteChange?(change, device) }
+        }
+        let response = await RemoteChangeReceiver.$current.withValue(receiver) {
+          await router.route(envelope)
+        }
+        if let change = Self.remoteChange(for: message.request.command, response: response) {
+          self?.onRemoteChange?(change, device)
+        }
         do {
           let json = try JSONDecoder().decode(MirrorJSON.self, from: JSONEncoder().encode(response))
           if case .list = message.request.command, response.ok, let worktrees,
@@ -86,7 +147,7 @@ final class MirrorCommandService {
       // Keep mutation receipts for the App lifetime rather than evicting and replaying them.
       // Fresh catalog reads do not consume this bounded mutation budget.
       if retainsReceipt {
-        executions[message.requestID] = Execution(request: message.request, task: task)
+        executions[message.requestID] = Execution(request: message.request, deviceID: device?.id, task: task)
       }
       return await task.value
     } catch { return failure("Invalid command request.") }
@@ -94,7 +155,27 @@ final class MirrorCommandService {
 
   private func validate(_ command: MirrorCommandRequest.Command) -> MirrorJSON? {
     switch command {
-    case .list, .profiles: break
+    case .list, .profiles, .profilesRuntimes: break
+    case .projectsSuggest, .foldersList, .projectsResolve, .projectsAdd:
+      return Self.projectRefusal(command)
+    case .profilesAdd(let input):
+      // The command checks every field and answers with its own errors. The Host checks what
+      // must hold before the request is retained for the App lifetime: an ID that makes a
+      // repeat safe, and a bounded size.
+      guard UUID(uuidString: input.id) != nil else { return failure("Invalid Profile ID.") }
+      guard
+        Self.isBounded([
+          input.name, input.runtime, input.model, input.reasoningEffort, input.executionMode,
+          input.duplicateOf, input.sourceRevision,
+        ])
+      else { return failure("The Profile request is too large.") }
+    case .profilesUpdate(let input):
+      guard UUID(uuidString: input.id) != nil else { return failure("Invalid Profile ID.") }
+      guard
+        Self.isBounded([
+          input.baseRevision, input.name, input.model, input.reasoningEffort, input.executionMode,
+        ])
+      else { return failure("The Profile request is too large.") }
     case .agentsInput(let input), .agentsDispatch(let input):
       guard UUID(uuidString: input.pane) != nil, input.prompt.utf8.count <= MirrorWire.maximumInput
       else {
@@ -127,6 +208,53 @@ final class MirrorCommandService {
           resource: input.resource, selector: input.selector, path: input.path, direction: input.direction,
           launch: CreateLaunchInput(profile: launch.profile, prompt: launch.prompt, interactive: true),
           background: input.background)))
+  }
+
+  /// The paths of a project command, before the command runs (docs-ai 099 C1b).
+  private static func projectRefusal(_ command: MirrorCommandRequest.Command) -> MirrorJSON? {
+    let paths: [String] =
+      switch command {
+      case .foldersList(let input): input.path.map { [$0] } ?? []
+      case .projectsResolve(let input): [input.path]
+      case .projectsAdd(let input): [input.path, input.expectedRoot]
+      default: []
+      }
+    return paths.lazy.compactMap(refusal(path:)).first
+  }
+
+  /// A remote path names a folder on the Mac in full: no path relative to an unknown
+  /// directory, and a bounded size.
+  private static func refusal(path: String) -> MirrorJSON? {
+    guard path.hasPrefix("/") else { return failure("The path must be absolute.") }
+    guard path.utf8.count <= MirrorWire.maximumInput, !path.contains("\0") else {
+      return failure("The path is not valid.")
+    }
+    return nil
+  }
+
+  private static func isBounded(_ fields: [String?]) -> Bool {
+    fields.reduce(0) { $0 + ($1?.utf8.count ?? 0) } <= MirrorWire.maximumInput
+  }
+
+  /// The change to show on the Mac: a Profile that this request stored. A repeat that found
+  /// the Profile already there (`created` false) stored nothing.
+  static func remoteChange(
+    for command: MirrorCommandRequest.Command, response: CommandResponse
+  ) -> MirrorRemoteChange? {
+    // A project add reports its change itself, when its save ends (`RemoteChangeReceiver`).
+    if case .projectsAdd = command { return nil }
+    guard response.ok, let payload = try? response.data?.decode(as: ProfilesWriteCommandPayload.self) else {
+      return nil
+    }
+    let unrestricted = payload.profile.effectiveExecutionMode == .unrestricted
+    switch command {
+    case .profilesAdd where payload.created == true:
+      return .profileAdded(name: payload.profile.name, unrestricted: unrestricted)
+    case .profilesUpdate:
+      return .profileUpdated(name: payload.profile.name, unrestricted: unrestricted)
+    default:
+      return nil
+    }
   }
 
   private func failure(_ message: String) -> MirrorJSON { Self.failure(message) }

@@ -258,6 +258,83 @@ and permissions. The first message goes in as typed: unlike `prowl create --prom
 session started from the phone has no dispatch receipt and no completion instruction, because
 you read the reply yourself.
 
+When the Host offers it (`profile-edit-v1`; update Prowl on the Mac when it does not), the
+Profile menu ends with **New Profile…** and **Edit “<name>”…**. Each opens a sheet over New
+Session:
+
+- **New Profile** starts as a copy of the selected Profile when there is one ("Start From"),
+  or from an empty Profile. Choose the agent (installed agents first), the name, and what
+  the agent supports of model, reasoning effort and mode. The name follows the agent and
+  the model until you type one. The Mac suggests models and efforts; you can type another
+  value, and an empty field means the default of the agent.
+- **Edit** changes the name, model, reasoning effort and mode of a Profile. The agent of a
+  Profile does not change; make a new Profile for another agent. A Profile that has more
+  settings on the Mac (Extra Arguments, environment variables, Dedicated Home) says so; the
+  phone does not show or change them.
+- **Save** stores the Profile on the Mac and closes the sheet. The Profile is selected in
+  New Session and the message you typed is still there. An edit applies to sessions that
+  start later.
+- A Profile that would run unrestricted asks first: **Save as Unrestricted**. A copy can run
+  unrestricted through settings that it keeps on the Mac, also when its mode says Standard.
+- When the Profile changed on the Mac while the sheet was open, nothing is saved: the sheet
+  keeps what you edited, shows the Mac's new values for the rest, and you save again.
+- When the Mac does not confirm a save (the connection dropped or timed out), the app
+  repeats the request only when it can prove that the same run of Prowl receives it;
+  otherwise it reads the Profiles and reports the save as done only when they show it. In
+  every other case the sheet stays open with your values and says that the save is not
+  confirmed.
+
+When the Host offers it (`project-add-v1`; update Prowl on the Mac when it does not), the
+project menu ends with **Add Project…**, and a Mac without a project offers it in place of
+the hint. It opens a sheet over New Session:
+
+- **Suggested** is the first screen: the Git repositories in the folders that hold the
+  projects of the Mac, newest first. Tap one to confirm it.
+- **Browse Folders on the Mac** starts at the home folder, with links to the folders of your
+  projects, and shows one folder level on each screen. A repository opens the confirmation;
+  **Use Folder** takes the folder on screen. A folder that macOS protects (Desktop, Documents,
+  Downloads, Library, a volume) shows **Add on the Mac** and does not open: Prowl does not
+  look inside it for a device, so that macOS does not ask on the Mac while nobody is there.
+  Add such a folder in Prowl on the Mac once. A field takes a pasted path (`~/` is the home
+  folder of the Mac).
+- **Confirm Project** shows what the Mac would add: the name, the kind (Git repository or
+  Folder) and the full path. A folder inside a repository adds the whole repository. When New
+  Session already lists a project with the same name, the screen also shows the folder that
+  holds this one. **Add** stores the project on the Mac (**Select** when the Mac has it
+  already); the sheet closes, the project is selected in New Session, and the message you
+  typed is still there.
+- When the folder makes another project on the Mac by the time you add it, nothing is added:
+  the screen shows the new project and you add again.
+- When the Mac stored the project and could not open it, the add is done: the sheet closes
+  and New Session says why.
+- When the Mac does not confirm the add, the app follows the same rules as for a Profile: it
+  repeats the request only for the same run of Prowl, otherwise it asks the Mac whether it
+  has the project, and reports the add as done only when it does.
+
+The same sheets are in **Settings → Agent Profiles**, one row for each Host entry: the
+Profiles of that Mac, **New Profile…**, and for each agent that is installed on the Mac and
+has no Profile an **Add <agent>** button that makes a Profile with the defaults of the agent
+in one tap. An entry that is not connected, or whose Mac is too old, says so. Delete,
+reorder and the other settings stay in Prowl on the Mac.
+
+**Settings → Projects** has the same rows. A Mac shows its projects (the name, the folder,
+and the number of worktrees when there are more than one) and **Add Project…**, which opens
+the sheet of New Session. For a project that the Mac already has, the sheet says so and
+offers **Done**. Removing a project and its worktrees stay in Prowl on the Mac.
+
+After pairing, the empty Agents screen shows what the Mac lacks for a first session: a Mac
+without a project shows **Add Project…**, and a Mac without an Agent Profile that can start
+a session shows the same **Add <agent>** and **New Profile…** buttons. The first session
+needs no visit to the Mac.
+
+New Session also separates three states: loading, a failed load with **Try Again**, and a
+Mac that has no project or no Profile. When the Mac has Profiles and none can start, the
+screen says why.
+
+The app sends the commands of this connection one at a time: a Host accepts one command in
+progress for each connection. After a command timed out, the app opens the connection again
+before it sends the next one.
+
 A Claude Code or Codex session started with a first message opens in **Chat** at once: your
 message shows as the first bubble, with a playful line under it while the agent starts. The
 real conversation replaces it when the Host finds the agent's transcript, usually within a
@@ -321,10 +398,67 @@ check it before retrying.
 
 Host retains up to 1024 mutation receipts per App lifetime, and rejects further mutations
 when full. Catalog reads do not consume this budget. A retained mutation ID reused with
-different parameters is rejected. Takeover/disconnect cancels input still waiting for readiness. Explicit device revocation or Host stop
+different parameters, or sent by another paired device, is rejected. Takeover/disconnect cancels input still waiting for readiness. Explicit device revocation or Host stop
 also cancels pending Profile preparation, including requests whose connection was
 already lost. A plain disconnect alone does not cancel accepted Profile creation;
 check Host before retrying an uncertain result. Existing terminal programs continue.
+
+## Set up Agent Profiles from a paired device
+
+A Host that advertises `profile-edit-v1` lets a paired device create an Agent Profile and
+change its basic fields, so a person who is away from the Mac can make the Profile that is
+missing. The Host runs the public `prowl profiles runtimes`, `prowl profiles add` and
+`prowl profiles update` commands (see `docs/components/cli.md`); there is no private setup
+command.
+
+- **What a device can set.** Name, agent (only at creation), model, reasoning effort and
+  execution mode. A device can also duplicate a Profile: the copy keeps the Extra Arguments,
+  environment variables, icon and placement of its source on the Mac, and drops the
+  Dedicated Home. Delete, reorder, enable and disable stay on the Mac.
+- **What stays on the Mac.** No command returns an environment value or the Extra Arguments,
+  and a request that tries to set one of them is an invalid message. A Profile that has such
+  settings is marked `has_advanced`.
+- **Unrestricted needs a confirmation.** The Host stores a Profile that runs unrestricted
+  only when the request says that the person confirmed it. This applies to the mode that
+  takes effect: a duplicate can show Standard and run unrestricted through the Extra
+  Arguments that it keeps.
+- **Two editors.** A change carries the `revision` of the Profile that the person saw. When
+  the Profile changed since, on the Mac or from another device, the Host stores nothing and
+  answers `PROFILE_CONFLICT`. Settings on the Mac shows a remote change at once, also in an
+  open Profile editor.
+- **Visible on the Mac.** Each stored change shows a toast in Prowl on the Mac, for example
+  "iPhone added the Agent Profile “Reviewer”", and writes one line to the unified log. The
+  toast names the Unrestricted mode. There is no stored history.
+- **Repeats.** A device that lost a response repeats the request with the same request ID
+  and gets the first result; `profiles add` is also safe to repeat by its Profile UUID.
+
+The setup commands change nothing on screen: no selection, focus or window change.
+
+## Add projects from a paired device
+
+A Host that advertises `project-add-v1` lets a paired device add a folder on the Mac as a
+project, so a person who is away from the Mac can start a session in a repository that Prowl
+does not have yet. The Host runs the public `prowl projects suggest`, `prowl folders list`,
+`prowl projects resolve` and `prowl projects add` commands (see `docs/components/cli.md`).
+
+- **What a device can do.** See the Git repositories next to the projects the Mac has, browse
+  the folders of the Mac one level at a time, see the project that a folder makes (a folder
+  inside a repository makes the repository root), and add it. Remove, clone and new folders
+  stay on the Mac.
+- **Protected folders.** Nobody is at the Mac to answer a macOS privacy prompt. So the Mac
+  does not read inside Desktop, Documents, Downloads, Library (with iCloud Drive) or a volume
+  for a device, and does not follow a link into them, unless the folder is inside a project
+  that the Mac already has. Such a folder shows its name only and answers `FOLDER_NEEDS_MAC`:
+  add it on the Mac once.
+- **Confirmed target.** An add carries the root that the person saw. When the folder makes
+  another project now, the Host adds nothing and answers `PROJECT_TARGET_CHANGED`.
+- **Visible on the Mac.** Each added project shows a toast in Prowl on the Mac, for example
+  "iPhone added the project “FengNiao”", and writes one line to the unified log. A folder that
+  the Mac already had shows no toast.
+- **Repeats.** A device that lost a response repeats the request with the same request ID and
+  gets the first result; an add of a project that the Mac has returns it as already added.
+
+The add changes nothing on screen: no selection, focus or window change.
 
 ## Conversation view
 

@@ -14,6 +14,8 @@ struct MirrorSettingsView: View {
       List {
         if demo == nil {
           MirrorHostsSection(store: store, onAddHost: onAddHost)
+          MirrorProfilesSection(store: store)
+          MirrorProjectsSection(store: store)
           MirrorNotificationsSection(store: store)
         }
         MirrorAboutSection()

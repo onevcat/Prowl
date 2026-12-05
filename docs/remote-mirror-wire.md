@@ -41,6 +41,54 @@ The remote `list` command result adds optional `data.worktrees`, using the same
 worktree fields as `data.items[].worktree`, to include known worktrees without
 terminal panes. Clients without that field can still use worktrees from `items`.
 
+The `profile-edit-v1` capability (docs-ai 099) permits three more commands, with the JSON of
+the public CLI inputs: `{"profilesRuntimes":{"_0":{}}}`, `{"profilesAdd":{"_0":{…}}}` and
+`{"profilesUpdate":{"_0":{…}}}`.
+
+- `profilesAdd` keys: `id` (required, a UUID that the client makes), `name`, `runtime`,
+  `model`, `reasoning_effort`, `execution_mode`, `duplicate_of`, `source_revision`,
+  `confirm_unrestricted`.
+- `profilesUpdate` keys: `id`, `base_revision` (both required), `name`, `model`,
+  `reasoning_effort`, `execution_mode`, `confirm_unrestricted`.
+- Absent keys are omitted, not `null`. Any other key is an invalid payload and closes the
+  connection, as a missing required field does.
+- A client sends these on a connection without a subscription (the roster connection), one
+  command at a time: a Host allows one command in progress for each connection, and on a
+  connection with a subscription the only command without a pane that it accepts is `list`.
+- `profilesRuntimes` keeps no receipt. `profilesAdd` and `profilesUpdate` keep one for the
+  App lifetime: the same request ID with the same body from the same device returns the first
+  result, also a failure. A changed body needs a new request ID; the submit after an
+  Unrestricted confirmation is such a body.
+- The `profiles` result items gain `revision`, `execution_mode`, `effective_execution_mode`
+  and `has_advanced`. Older clients ignore them. Results and errors are the ones of the CLI
+  contract (`PROFILE_CONFLICT`, `UNRESTRICTED_NEEDS_CONFIRMATION` with `error.details`).
+
+Fixed vector, sorted keys:
+`{"profilesUpdate":{"_0":{"base_revision":"rev","id":"03F5535A-D08C-498C-B70B-C665AC8D02CB","reasoning_effort":""}}}`
+is an update that clears the reasoning effort.
+
+The `project-add-v1` capability (docs-ai 099) permits four more commands, with the JSON of
+the public CLI inputs: `{"projectsSuggest":{"_0":{}}}`, `{"foldersList":{"_0":{…}}}`,
+`{"projectsResolve":{"_0":{…}}}` and `{"projectsAdd":{"_0":{…}}}`.
+
+- `foldersList` key: `path` (an absolute path on the Mac; absent means the home folder).
+  `projectsResolve` key: `path` (required). `projectsAdd` keys: `path` and `expected_root`
+  (both required: `expected_root` is the `root` that `projectsResolve` returned, so the
+  person confirmed the project that is added).
+- A path that is not absolute is refused before the command runs. Any other key is an
+  invalid payload and closes the connection.
+- The same roster-connection rules hold as for `profile-edit-v1`. `projectsSuggest`,
+  `foldersList` and `projectsResolve` keep no receipt; `projectsAdd` keeps one for the App
+  lifetime, bound to the device that sent it.
+- Results and errors are the ones of the CLI contract (`docs-ai/013-prowl-cli/contracts/projects.md`):
+  `FOLDER_NEEDS_MAC` (with `error.details.path`) for a folder in a location that macOS
+  protects, `PROJECT_TARGET_CHANGED` (with `expected_root` and `root`), `PATH_NOT_FOUND`,
+  `PATH_NOT_DIRECTORY`, `PROJECTS_FAILED` (with `error.details.added` when the project was
+  stored but did not load). The `projectsAdd` result has `worktree_id` for
+  `create`.
+
+Fixed vector, sorted keys: `{"projectsAdd":{"_0":{"expected_root":"\/a","path":"\/a\/b"}}}`.
+
 ## Compression (`deflate-v1`)
 
 A Host that lists `deflate-v1` in `panes` compresses what it sends on a connection once the

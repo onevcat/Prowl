@@ -35,6 +35,27 @@
       "$ref": "#/$defs/profilesResponse"
     },
     {
+      "$ref": "#/$defs/profilesRuntimesResponse"
+    },
+    {
+      "$ref": "#/$defs/profilesAddResponse"
+    },
+    {
+      "$ref": "#/$defs/profilesUpdateResponse"
+    },
+    {
+      "$ref": "#/$defs/projectsSuggestResponse"
+    },
+    {
+      "$ref": "#/$defs/projectsResolveResponse"
+    },
+    {
+      "$ref": "#/$defs/projectsAddResponse"
+    },
+    {
+      "$ref": "#/$defs/foldersListResponse"
+    },
+    {
       "$ref": "#/$defs/skillsResponse"
     },
     {
@@ -1249,6 +1270,26 @@
         "icon": {
           "type": "string",
           "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "execution_mode": {
+          "enum": [
+            "standard",
+            "unrestricted"
+          ]
+        },
+        "effective_execution_mode": {
+          "enum": [
+            "standard",
+            "unrestricted",
+            "follows_extra_arguments"
+          ]
+        },
+        "has_advanced": {
+          "type": "boolean"
         }
       }
     },
@@ -1778,6 +1819,321 @@
           "items": {
             "$ref": "#/$defs/profile"
           }
+        }
+      }
+    },
+    "profileModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reasoning_efforts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "profileRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runtime",
+        "name",
+        "availability",
+        "supports_model",
+        "supports_reasoning_effort",
+        "execution_modes",
+        "models",
+        "reasoning_efforts"
+      ],
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "availability": {
+          "$ref": "#/$defs/profileAvailability"
+        },
+        "supports_model": {
+          "type": "boolean"
+        },
+        "supports_reasoning_effort": {
+          "type": "boolean"
+        },
+        "execution_modes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "standard",
+              "unrestricted"
+            ]
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/profileModel"
+          }
+        },
+        "reasoning_efforts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "profilesRuntimesData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "runtimes"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/profileRuntime"
+          }
+        }
+      }
+    },
+    "profilesAddData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "created"
+      ],
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "created": {
+          "type": "boolean"
+        }
+      }
+    },
+    "profilesUpdateData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile"
+      ],
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/profile"
+        }
+      }
+    },
+    "projectSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "name",
+        "parent_path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modified_at": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "projectsSuggestData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "suggestions"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/projectSuggestion"
+          }
+        }
+      }
+    },
+    "projectsResolveData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested_path",
+        "root",
+        "name",
+        "kind",
+        "already_added"
+      ],
+      "properties": {
+        "requested_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "git",
+            "plain"
+          ]
+        },
+        "already_added": {
+          "type": "boolean"
+        }
+      }
+    },
+    "projectsAddData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requested_path",
+        "root",
+        "name",
+        "kind",
+        "already_added",
+        "worktree_id"
+      ],
+      "properties": {
+        "requested_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "git",
+            "plain"
+          ]
+        },
+        "already_added": {
+          "type": "boolean"
+        },
+        "worktree_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "folderEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "is_repository",
+        "is_accessible",
+        "is_hidden",
+        "already_added",
+        "needs_mac"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_repository": {
+          "type": "boolean"
+        },
+        "is_accessible": {
+          "type": "boolean"
+        },
+        "is_hidden": {
+          "type": "boolean"
+        },
+        "already_added": {
+          "type": "boolean"
+        },
+        "needs_mac": {
+          "type": "boolean"
+        }
+      }
+    },
+    "foldersListData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "home",
+        "entries",
+        "omitted_count"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "home": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/folderEntry"
+          }
+        },
+        "omitted_count": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -2808,6 +3164,370 @@
             },
             "schema_version": {
               "const": "prowl.cli.profiles.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "profilesRuntimesResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "profiles.runtimes"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.runtimes.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/profilesRuntimesData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "profiles.runtimes"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.runtimes.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "profilesAddResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "profiles.add"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.add.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/profilesAddData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "profiles.add"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.add.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "profilesUpdateResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "profiles.update"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.update.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/profilesUpdateData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "profiles.update"
+            },
+            "schema_version": {
+              "const": "prowl.cli.profiles.update.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "projectsSuggestResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "projects.suggest"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.suggest.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/projectsSuggestData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "projects.suggest"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.suggest.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "projectsResolveResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "projects.resolve"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.resolve.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/projectsResolveData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "projects.resolve"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.resolve.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "projectsAddResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "projects.add"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.add.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/projectsAddData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "projects.add"
+            },
+            "schema_version": {
+              "const": "prowl.cli.projects.add.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "foldersListResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "folders.list"
+            },
+            "schema_version": {
+              "const": "prowl.cli.folders.list.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/foldersListData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "folders.list"
+            },
+            "schema_version": {
+              "const": "prowl.cli.folders.list.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

@@ -433,6 +433,8 @@ struct MirrorHostTests {
     defer { host.stop() }
     try await MirrorTestPort.startHost(host)
     let peer = try await Peer(port: UInt16(host.port)!, key: host.pairingKey)
+    // A repeated command reads a retained result only as the device that sent the request.
+    let device = try #require(host.onlineDeviceIDs.first.map { MirrorCommandDevice(id: $0, name: nil) })
     defer { peer.connection.close() }
     let request = MirrorCommandRequest(
       requestID: UUID(),
@@ -454,7 +456,7 @@ struct MirrorHostTests {
     preparation?.resume()
     preparation = nil
     // Await the original retained execution. A duplicate must never restart preparation.
-    let response = await service.execute(request)
+    let response = await service.execute(request, device: device)
     let cancelled = mode != "disconnect"
     #expect(try response.response.decode(CommandResponse.self).ok == !cancelled)
     #expect(preparations == 1)
@@ -462,7 +464,7 @@ struct MirrorHostTests {
     #expect(issues == 0)
     #expect(launches == (cancelled ? 0 : 1))
     #expect(cleanups == (cancelled ? 1 : 0))
-    _ = await service.execute(request)
+    _ = await service.execute(request, device: device)
     #expect(preparations == 1)
     #expect(launches == (cancelled ? 0 : 1))
   }
@@ -516,6 +518,8 @@ struct MirrorHostTests {
     defer { host.stop() }
     try await MirrorTestPort.startHost(host)
     let peer = try await Peer(port: UInt16(host.port)!, key: host.pairingKey)
+    // A repeated command reads a retained result only as the device that sent the request.
+    let device = try #require(host.onlineDeviceIDs.first.map { MirrorCommandDevice(id: $0, name: nil) })
     defer { peer.connection.close() }
     var messages = peer.messages.makeAsyncIterator()
     peer.connection.send(.subscribe(.init(paneID: source.id, representation: .text, intent: .ifFree)))
@@ -544,12 +548,12 @@ struct MirrorHostTests {
     case "revoke": host.revoke(Self.identity.devices[0].id)
     default: host.stop()
     }
-    let response = await service.execute(request)
+    let response = await service.execute(request, device: device)
     #expect(try response.response.decode(CommandResponse.self).ok == false)
     #expect(issues == 0)
     #expect(deliveries == 0)
     let previousObservations = observations
-    _ = await service.execute(request)
+    _ = await service.execute(request, device: device)
     #expect(observations == previousObservations)
     #expect(issues == 0 && deliveries == 0)
   }

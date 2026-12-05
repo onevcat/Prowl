@@ -4,7 +4,8 @@ import Sharing
 
 struct RepositoryPersistenceClient {
   var loadRepositoryEntries: @Sendable () async -> [PersistedRepositoryEntry]
-  var saveRepositoryEntries: @Sendable ([PersistedRepositoryEntry]) async -> Void
+  /// Throws when the file cannot be written. The saved list then stays as it was.
+  var saveRepositoryEntries: @Sendable ([PersistedRepositoryEntry]) async throws -> Void
   var loadRoots: @Sendable () async -> [String]
   var saveRoots: @Sendable ([String]) async -> Void
   var loadPinnedWorktreeIDs: @Sendable () async -> [Worktree.ID]
@@ -30,8 +31,18 @@ extension RepositoryPersistenceClient: DependencyKey {
       },
       saveRepositoryEntries: { entries in
         @Shared(.repositoryEntries) var sharedEntries: [PersistedRepositoryEntry]
+        let previous = sharedEntries
         $sharedEntries.withLock {
           $0 = entries
+        }
+        do {
+          try await $sharedEntries.save()
+        } catch {
+          // A later read must not show a change that the file does not have.
+          $sharedEntries.withLock {
+            $0 = previous
+          }
+          throw error
         }
       },
       loadRoots: {
@@ -201,6 +212,64 @@ extension RepositoryPersistenceClient: DependencyKey {
     loadRepositorySnapshot: { nil },
     saveRepositorySnapshot: { _ in }
   )
+}
+
+extension RepositoryPersistenceClient {
+  /// Reads the saved repository entries, changes them and saves the result as one step.
+  /// Each change of the saved list goes through here. Without it, two changes that overlap
+  /// read the same list, and the later save drops the other change (docs-ai 099 A2).
+  /// `change` returns nil to keep the list as it is. The app has one saved list, so it has one
+  /// lane; a test can give its own. When the save fails, the update has the list as it was
+  /// and the error.
+  func updateRepositoryEntries(
+    lane: RepositoryEntriesLane = .shared,
+    _ change: @escaping @Sendable ([PersistedRepositoryEntry]) -> [PersistedRepositoryEntry]?
+  ) async -> RepositoryEntriesUpdate {
+    let load = loadRepositoryEntries
+    let save = saveRepositoryEntries
+    return await lane.run {
+      let previous = await load()
+      guard let entries = change(previous), entries != previous else {
+        return RepositoryEntriesUpdate(previous: previous, entries: previous)
+      }
+      do {
+        try await save(entries)
+      } catch {
+        return RepositoryEntriesUpdate(previous: previous, entries: previous, saveError: error.localizedDescription)
+      }
+      return RepositoryEntriesUpdate(previous: previous, entries: entries)
+    }
+  }
+}
+
+nonisolated struct RepositoryEntriesUpdate: Equatable, Sendable {
+  /// The saved list before the change.
+  let previous: [PersistedRepositoryEntry]
+  /// The saved list after the change.
+  let entries: [PersistedRepositoryEntry]
+  /// Why the save failed, when it failed.
+  var saveError: String?
+}
+
+/// Runs one change of the saved repository list at a time, in the order the changes arrive.
+/// A change runs to its end also when its caller is cancelled, so that no save stops
+/// halfway.
+actor RepositoryEntriesLane {
+  static let shared = RepositoryEntriesLane()
+
+  init() {}
+
+  private var tail: Task<Void, Never>?
+
+  func run<Value: Sendable>(_ operation: @escaping @Sendable () async -> Value) async -> Value {
+    let previous = tail
+    let task = Task<Value, Never> {
+      await previous?.value
+      return await operation()
+    }
+    tail = Task { _ = await task.value }
+    return await task.value
+  }
 }
 
 extension DependencyValues {

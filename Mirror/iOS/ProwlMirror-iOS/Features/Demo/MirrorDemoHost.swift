@@ -10,7 +10,8 @@ final class MirrorDemoHost {
   /// What the demo Host offers. No `push-v1`: the demo never registers for notifications.
   static let capabilities = [
     "text-v1", "conversation-v1", "history", "refresh", "launch-profile", "agent-input", "shell-send",
-    "agent-keys", "shell-keys", "prompt-respond", "remote-scroll", "scroll-state-v1",
+    "agent-keys", "shell-keys", "prompt-respond", "remote-scroll", "scroll-state-v1", "profile-edit-v1",
+    "project-add-v1",
   ]
   /// Lines one remote scroll moves the demo screen.
   static let scrollPage = 24
@@ -18,7 +19,11 @@ final class MirrorDemoHost {
   let hostName: String
   let runID = UUID()
   private(set) var panes: [MirrorDemoContent.Pane]
-  private let profiles: [MirrorDemoContent.Profile]
+  /// The Profiles of the demo Mac. New Profile and Edit change them, in memory only.
+  private var profileStore: MirrorDemoProfileStore
+  private var profiles: [MirrorDemoContent.Profile] { profileStore.profiles }
+  /// The folders and projects of the demo Mac. Add Project changes them, in memory only.
+  private var projectStore: MirrorDemoProjectStore
   private let clock: any Clock<Duration>
   private var connections: [WeakConnection] = []
   /// The scripted work of each pane that is running now.
@@ -30,7 +35,10 @@ final class MirrorDemoHost {
   init(content: MirrorDemoContent = .standard(), clock: any Clock<Duration> = ContinuousClock()) {
     hostName = content.hostName
     panes = content.panes
-    profiles = content.profiles
+    profileStore = MirrorDemoProfileStore(profiles: content.profiles)
+    var roots: [String] = []
+    for root in content.panes.map(\.worktree.rootPath) where !roots.contains(root) { roots.append(root) }
+    projectStore = .standard(projects: roots)
     self.clock = clock
   }
 
@@ -64,8 +72,8 @@ final class MirrorDemoHost {
   func run(_ command: MirrorCommandRequest.Command) -> MirrorJSON {
     switch command {
     case .list: return listing()
-    case .profiles:
-      return Self.ok(data: .object(["profiles": .array(profiles.map(\.json))]))
+    case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate:
+      return profileStore.run(command) ?? Self.failure("profiles", code: "UNSUPPORTED", "Not a Profile command.")
     case .create(let request): return create(request)
     case .agentsInput(let input): return deliver(input)
     case .send(let input): return shell(input)
@@ -73,6 +81,8 @@ final class MirrorDemoHost {
     case .agentKeys(let input): return keys(input)
     case .agentsDispatch:
       return Self.failure("agents.dispatch", code: "UNSUPPORTED", "The demo starts agents with New Session.")
+    case .projectsSuggest, .foldersList, .projectsResolve, .projectsAdd:
+      return projectStore.run(command) ?? Self.failure("projects", code: "UNSUPPORTED", "Not a project command.")
     }
   }
 
@@ -85,12 +95,21 @@ final class MirrorDemoHost {
         "task": .object(["status": .string(pane.descriptor.agentState == .working ? "working" : "idle")]),
       ])
     }
-    return Self.ok(data: .object(["items": .array(items)]))
+    return Self.ok(data: .object(["items": .array(items), "worktrees": .array(worktrees.map(\.json))]))
+  }
+
+  /// Every worktree of the demo Mac, as the Mac lists them for New Session: those with panes,
+  /// then the projects that have none yet.
+  private var worktrees: [MirrorDemoContent.Worktree] {
+    var seen: Set<String> = []
+    let withPanes = panes.map(\.worktree).filter { seen.insert($0.id).inserted }
+    let roots = Set(withPanes.map(\.rootPath))
+    return withPanes + projectStore.worktrees.filter { !roots.contains($0.rootPath) }
   }
 
   private func create(_ request: MirrorCommandRequest.Create) -> MirrorJSON {
     guard case .worktree(let worktreeID) = request.selector,
-      let template = panes.first(where: { $0.worktree.id == worktreeID })
+      let template = panes.first(where: { $0.worktree.id == worktreeID }) ?? newProjectPane(worktreeID)
     else {
       return Self.failure("create", code: "NOT_FOUND", "The demo Mac has no such worktree.")
     }
@@ -109,6 +128,15 @@ final class MirrorDemoHost {
           "pane": .object(["id": .string(id.uuidString), "title": .string(pane.descriptor.tabTitle ?? "")]),
         ])
       ]))
+  }
+
+  /// The pattern for the first pane of a project that has no pane yet.
+  private func newProjectPane(_ worktreeID: String) -> MirrorDemoContent.Pane? {
+    guard let worktree = worktrees.first(where: { $0.id == worktreeID }) else { return nil }
+    let order = (panes.compactMap(\.descriptor.projectOrder).max() ?? -1) + 1
+    return MirrorDemoContent.Pane(
+      id: UUID(), tab: "", project: URL(fileURLWithPath: worktree.rootPath).lastPathComponent, color: "orange",
+      order: order, worktree: worktree, agent: nil)
   }
 
   private func deliver(_ input: MirrorCommandRequest.Dispatch) -> MirrorJSON {

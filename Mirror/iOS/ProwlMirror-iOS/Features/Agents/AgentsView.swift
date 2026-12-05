@@ -81,7 +81,12 @@ struct AgentsView: View {
     }
     .sheet(item: $launchRequest) { request in
       NavigationStack {
-        MirrorLaunchView(execute: { try await session.command($0) }, paneIDs: request.paneIDs) { pane, kickoff in
+        MirrorLaunchView(
+          execute: { try await session.command($0) },
+          setup: session.supportsProfileEdit ? session.setupChannel : nil,
+          projectSetup: session.supportsProjectAdd ? session.setupChannel : nil,
+          paneIDs: request.paneIDs
+        ) { pane, kickoff in
           launchRequest = nil
           path.append(MirrorPaneRoute(host: host, pane: pane, launched: true, kickoff: kickoff))
         }
@@ -139,6 +144,13 @@ struct AgentsView: View {
         if session.supportsLaunch {
           Button("New Session", systemImage: "plus") { launchRequest = .init(paneIDs: []) }
             .buttonStyle(.glassProminent)
+        }
+        // Where, then who: the order of New Session.
+        if session.supportsProjectAdd {
+          MirrorMissingProjectStep(channel: session.setupChannel)
+        }
+        if session.supportsProfileEdit {
+          MirrorMissingProfileStep(channel: session.setupChannel)
         }
       }
     }

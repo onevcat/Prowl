@@ -317,11 +317,7 @@ struct ProwlApp: App {
       workflowCoordinatorBox: workflowRuntime.coordinatorBox,
       workflowReservations: workflowRuntime.reservations
     )
-    mirrors.host.commandService = MirrorCommandService(router: cliRouter) {
-      // A remote folder cannot launch until C3 (docs-ai 084), so the picker lists none.
-      ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
-        .filter { $0.host == nil }.map(\.listWorktree)
-    }
+    mirrors.host.commandService = Self.makeMirrorCommandService(router: cliRouter, appStore: appStore)
     mirrors.openSettings = { appStore.send(.openRemoteMirrorSettings) }
     mirrors.showSelectedMirror = { _ = NSApplication.shared.surfaceMainWindow() }
     mirrors.startHostOnLaunchIfNeeded()
@@ -760,6 +756,7 @@ struct ProwlApp: App {
         probeResults: probeResults
       )
     }
+    let projectsHandler = Self.makeProjectsHandler(appStore: appStore)
     let agentsHandler = AgentsCommandHandler {
       var decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
       var screenDetectionsBySurfaceID: [UUID: AgentScreenDetection] = [:]
@@ -1208,6 +1205,7 @@ struct ProwlApp: App {
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
       profilesHandler: profilesHandler,
+      projectsHandler: projectsHandler,
       focusHandler: focusHandler,
       sendHandler: sendHandler,
       keyHandler: keyHandler,
@@ -1328,6 +1326,25 @@ struct ProwlApp: App {
     return RemoteMirrorStore(manager: manager, runtime: runtime)
   }
 
+  private static func makeMirrorCommandService(
+    router: CLICommandRouter,
+    appStore: StoreOf<AppFeature>
+  ) -> MirrorCommandService {
+    let service = MirrorCommandService(router: router) {
+      // A remote folder cannot launch until C3 (docs-ai 084), so the picker lists none.
+      ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
+        .filter { $0.host == nil }.map(\.listWorktree)
+    }
+    // A change from a paired device is visible on the Mac (docs-ai 099): a toast, and one
+    // log line. The log line has no name in it, only the kind of change and the device ID.
+    service.onRemoteChange = { change, device in
+      ProwlLogger("RemoteMirror").info(
+        "Remote setup change: \(change.logLabel), device \(device?.id.uuidString ?? "unknown")")
+      appStore.send(.repositories(.showToast(.success(change.message(deviceName: device?.name)))))
+    }
+    return service
+  }
+
   private static func makeCLISocketServer(
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager,
@@ -1354,6 +1371,46 @@ struct ProwlApp: App {
       logger.warning("Failed to start CLI socket server: \(String(describing: error))")
     }
     return (cliServer, cliRouter)
+  }
+
+  // MARK: - Projects handler factory
+
+  private static func makeProjectsHandler(appStore: StoreOf<AppFeature>) -> ProjectsCommandHandler {
+    ProjectsCommandHandler(
+      environment: ProjectsCommandHandler.Environment(
+        projectRoots: {
+          appStore.state.repositories.repositoryRoots.compactMap { $0.localURL?.path(percentEncoded: false) }
+        },
+        projectKind: { root in
+          appStore.state.repositories.repositories[id: root]?.kind
+        },
+        isReady: {
+          appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
+        },
+        resolveAdd: { url in
+          await RepositoriesFeature().resolveRepositoryAdd(url)
+        },
+        startBackgroundAdd: { requestID, entry in
+          appStore.send(
+            .repositories(.repositoryManagement(.addRepositoryEntriesInBackground(requestID: requestID, [entry]))))
+        },
+        backgroundAddOutcomes: { requestID in
+          appStore.state.repositories.backgroundRepositoryAddOutcomes[requestID]
+        },
+        consumeBackgroundAddOutcomes: { requestID in
+          appStore.send(.repositories(.repositoryManagement(.backgroundRepositoryAddOutcomesConsumed(requestID))))
+        },
+        worktreeID: { root in
+          guard let repository = appStore.state.repositories.repositories[id: root] else { return nil }
+          if let worktree = repository.terminalWorktree { return worktree.id }
+          return repository.worktrees.first { $0.localURL?.path(percentEncoded: false) == root }?.id
+            ?? repository.worktrees.first?.id
+        },
+        loadFailure: { root in
+          appStore.state.repositories.loadFailuresByID[root]
+        }
+      )
+    )
   }
 
   // MARK: - Open handler factory

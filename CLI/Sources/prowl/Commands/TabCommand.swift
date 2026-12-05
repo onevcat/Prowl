@@ -32,22 +32,12 @@ struct TabCreateCommand: ParsableCommand {
     try CLIExecution.run(command: "tab", output: options.outputMode, colorEnabled: options.colorEnabled) {
       let envelope = CommandEnvelope(
         output: options.outputMode,
-        command: .tab(TabInput(action: .create, selector: try selector.resolve(), path: normalizedPath()))
+        command: .tab(
+          TabInput(action: .create, selector: try selector.resolve(), path: path.map { PathArgument.normalized($0) })
+        )
       )
       try CLIRunner.execute(envelope)
     }
-  }
-
-  /// An absolute path goes to the app as typed: in a remote folder it is a path on the host,
-  /// which nothing on this Mac may resolve. The app normalizes a local one. A relative path
-  /// is resolved against this directory.
-  private func normalizedPath() -> String? {
-    guard let path else { return nil }
-    guard !path.hasPrefix("/") else { return path.trimmingTrailingSlash() }
-    return URL(fileURLWithPath: path, isDirectory: true)
-      .standardizedFileURL
-      .path(percentEncoded: false)
-      .trimmingTrailingSlash()
   }
 }
 
@@ -79,15 +69,5 @@ struct TabCloseCommand: ParsableCommand {
       )
       try CLIRunner.execute(envelope)
     }
-  }
-}
-
-extension String {
-  fileprivate func trimmingTrailingSlash() -> String {
-    var value = self
-    while value.count > 1, value.hasSuffix("/") {
-      value.removeLast()
-    }
-    return value
   }
 }

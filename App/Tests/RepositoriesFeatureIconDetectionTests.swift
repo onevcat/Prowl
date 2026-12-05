@@ -95,8 +95,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [newRepo],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [newRepo.location]
         )
       )
@@ -128,8 +126,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [existing],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [existing.location]
         )
       )
@@ -161,8 +157,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [newRepo],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [newRepo.location]
         )
       )
@@ -199,8 +193,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [suppressed, iconed, fresh],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [suppressed.location, iconed.location, fresh.location]
         )
       )
@@ -431,8 +423,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [newRepo],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [newRepo.location]
         )
       )
@@ -470,8 +460,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [newRepo],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [newRepo.location]
         )
       )
@@ -511,8 +499,6 @@ struct RepositoriesFeatureIconDetectionTests {
         .openRepositoriesFinished(
           [container],
           failures: [],
-          invalidRoots: [],
-          openFailures: [],
           roots: [container.location]
         )
       )

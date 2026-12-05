@@ -543,6 +543,99 @@ Availability is advisory and never blocks launch. Disabled profiles remain visib
 cannot be passed to `create --profile`. Use the Profile UUID for stable automation; an
 exact enabled name also works when unique.
 
+Each item also has `execution_mode` (`standard` or `unrestricted`),
+`effective_execution_mode` (`standard`, `unrestricted` or `follows_extra_arguments`: Extra
+Arguments can make a `standard` Profile unrestricted), `has_advanced` (the Profile has
+environment variables, Extra Arguments or a Dedicated Home; no command returns their values)
+and `revision`, an opaque token that `profiles add` and `profiles update` take back.
+
+### `prowl profiles runtimes`
+
+Lists every agent runtime with what a Profile of it can set:
+
+```bash
+prowl profiles runtimes --json
+```
+
+Each `.data.runtimes[]` item has `runtime` (the ID for `--runtime`), `name`, `availability`,
+`supports_model`, `supports_reasoning_effort`, `execution_modes`, and the suggestions `models`
+(each with `id` and, when the agent's catalog lists them, `reasoning_efforts`) and
+`reasoning_efforts`. The suggestions are not a closed list. Unlike `profiles list`, this
+command runs the login-shell availability check and waits for it.
+
+### `prowl profiles add`
+
+Adds an Agent Profile in the background: the selection, the focus and the front window do not
+change.
+
+```bash
+# From fields
+prowl profiles add --runtime claude --name "Claude · Deep" --model claude-opus-5-5 --reasoning-effort high --json
+
+# As a duplicate: keeps the other settings of the source (Extra Arguments, environment
+# variables, icon, placement), but not its Dedicated Home
+revision="$(prowl profiles list --json | jq -r '.data.profiles[] | select(.name == "Reviewer") | .revision')"
+prowl profiles add --duplicate-of <profile-uuid> --source-revision "$revision" --name "Reviewer · Fast" --model claude-sonnet-5-5 --json
+```
+
+`.data.profile` is the stored Profile and `.data.created` is `true`. Pass `--id <uuid>` to
+choose the UUID: a repeat with the same UUID returns the stored Profile with
+`created: false` and stores nothing, so a lost response is safe to repeat.
+
+### `prowl profiles update`
+
+Changes only the given fields of one Profile:
+
+```bash
+prowl profiles update <profile-uuid> --base-revision "$revision" --model claude-opus-5-5 --json
+prowl profiles update <profile-uuid> --base-revision "$revision" --model "" --json   # back to the runtime default
+```
+
+`--base-revision` is the `revision` you read. When the Profile changed since (on the Mac, by
+another caller, or Prowl restarted), the command fails with `PROFILE_CONFLICT` and stores
+nothing: read the Profile again. The runtime cannot change; add a Profile for another
+runtime. Icon, placement, Dedicated Home, Extra Arguments and environment variables are
+edited in Settings on the Mac only.
+
+Both writes refuse to store a Profile that runs unrestricted unless `--confirm-unrestricted`
+is given: the error is `UNRESTRICTED_NEEDS_CONFIRMATION`, and `.error.details.cause` is
+`execution_mode` or `extra_arguments`. This also applies to a duplicate of a Profile whose
+Extra Arguments ask for the unrestricted mode, and to any later update of such a Profile.
+
+### `prowl projects` and `prowl folders`
+
+Find a folder on the Mac and add it as a project. A relative path starts at the current
+directory.
+
+```bash
+prowl projects suggest --json            # Git repositories next to your projects, newest first
+prowl folders list ~/Projects --json     # one level of subfolders; without a path, the home folder
+prowl projects resolve ./app/Sources --json
+root="$(prowl projects resolve ./app/Sources --json | jq -r '.data.root')"
+prowl projects add ./app/Sources --expected-root "$root" --json
+```
+
+- `projects suggest` → `.data.suggestions[]` with `path`, `name`, `parent_path` and
+  `modified_at`: repositories in the folders that hold your projects (one level), not yet
+  added. At most 50.
+- `folders list` → `.data.{path,home,parent_path,omitted_count}` and `.data.entries[]` with
+  `name`, `path`, `is_repository`, `is_accessible`, `is_hidden`, `already_added` and
+  `needs_mac`. Files are not listed.
+- `projects resolve` changes nothing. `.data.root` is the folder of the project (the
+  repository root for a folder inside a Git repository), with `name`, `kind` (`git` or
+  `plain`) and `already_added`.
+- `projects add` adds the project in the background: the selection, the focus and the front
+  window do not change. It returns the `resolve` fields and `.data.worktree_id`, the worktree
+  for `prowl create tab`. A repeat returns the project with `already_added: true`. With
+  `--expected-root`, nothing is added when the folder now makes another root
+  (`PROJECT_TARGET_CHANGED`).
+
+These commands do not read inside a location that macOS protects: `~/Desktop`,
+`~/Documents`, `~/Downloads`, `~/Library` (with iCloud Drive) and `/Volumes/*`, except
+inside a project that Prowl already has. They also do not follow a link into one. In
+`folders list` such a folder shows only its name and `needs_mac: true`; `projects resolve`
+and `projects add` fail with `FOLDER_NEEDS_MAC`. Add the folder in Prowl on the Mac once.
+
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)
 into agent skill folders as directory symlinks, so every runtime reads the skill version
@@ -1065,6 +1158,10 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `TARGET_NOT_UNIQUE` | Selector matched several — be more specific (use `--pane`). |
 | `PROFILE_NOT_FOUND` | No enabled Profile matches the UUID or exact name — re-run `profiles list`; disabled Profiles cannot launch. |
 | `PROFILE_NOT_UNIQUE` | Several enabled Profiles have the exact name — use the Profile UUID from `profiles list`. |
+| `PROFILE_CONFLICT` | `profiles update`, or `profiles add --duplicate-of`: the Profile changed after you read its `revision` (or Prowl restarted). Nothing is stored; read the Profile again. |
+| `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
+| `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects. `details.path` is the protected path. Add the folder in Prowl on the Mac once. |
+| `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
@@ -1100,10 +1197,10 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `CAPTURE_UNSUPPORTED` | Target lacks OSC 133 — drop `--capture`, use `read --wait-stable`. |
 | `WAIT_TIMEOUT` | `send` did not finish, or `agents wait` saw no matching evidence, before `--timeout`; wait details retain the last observation and signals. Raise `--timeout`, use `--no-wait` (send), or re-arm the wait. |
 | `UNSUPPORTED_KEY` / `INVALID_REPEAT` | Check `prowl key --help`. |
-| `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED` | Fix the `open`/`create tab` path, or the `skills --scope project` start point (`--path` and the current directory must lie inside a Git repository). |
+| `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED` | Fix the `open`/`create tab`/`projects`/`folders list` path, or the `skills --scope project` start point (`--path` and the current directory must lie inside a Git repository). |
 | `LAUNCH_FAILED` | App launch or socket wait failed; the message includes the last socket diagnostic when available. |
 | `TRANSPORT_FAILED` | Socket transport failed for a reason other than app availability or permission, such as `ENOTSOCK` or an invalid `PROWL_CLI_SOCKET` path. |
-| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
+| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `PROJECTS_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
 
 ## Safety & self-targeting
 

@@ -17,6 +17,7 @@ final class CLICommandRouter {
   private let agentsDispatchAbandonHandler: any CommandHandler
   private let agentsWaitHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
+  private let projectsHandler: any CommandHandler
   private let focusHandler: any CommandHandler
   private let sendHandler: any CommandHandler
   private let keyHandler: any CommandHandler
@@ -40,6 +41,7 @@ final class CLICommandRouter {
     agentsDispatchAbandonHandler: any CommandHandler = StubCommandHandler(command: "agents.dispatch-abandon"),
     agentsWaitHandler: any CommandHandler = StubCommandHandler(command: "agents.wait"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
+    projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
     focusHandler: any CommandHandler = StubCommandHandler(command: "focus"),
     sendHandler: any CommandHandler = StubCommandHandler(command: "send"),
     keyHandler: any CommandHandler = StubCommandHandler(command: "key"),
@@ -62,6 +64,7 @@ final class CLICommandRouter {
     self.agentsDispatchAbandonHandler = agentsDispatchAbandonHandler
     self.agentsWaitHandler = agentsWaitHandler
     self.profilesHandler = profilesHandler
+    self.projectsHandler = projectsHandler
     self.focusHandler = focusHandler
     self.sendHandler = sendHandler
     self.keyHandler = keyHandler
@@ -92,7 +95,8 @@ final class CLICommandRouter {
     case .agentsDispatchComplete: handler = agentsDispatchCompleteHandler
     case .agentsDispatchAbandon: handler = agentsDispatchAbandonHandler
     case .agentsWait: handler = agentsWaitHandler
-    case .profiles: handler = profilesHandler
+    case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
+    case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
     case .focus: handler = focusHandler
     case .send: handler = sendHandler
     case .key: handler = keyHandler

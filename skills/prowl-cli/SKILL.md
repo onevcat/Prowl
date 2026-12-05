@@ -253,7 +253,11 @@ Key fields by command:
 - `read` → `.data.text`, `.data.line_count`, `.data.truncated`, `.data.mode`, `.data.source`; `.data.stabilized` / `.data.waited_ms` with `--wait-stable`.
 - `send` → `.data.input`, `.data.wait.{exit_code,duration_ms}` when waiting, `.data.capture.{text,line_count,truncated}` with `--capture`.
 - `create tab` / `open` → `.data.target.{pane,tab,worktree}`; `create pane` → `.data.anchor`, `.data.direction`, `.data.target`; Profile launches also include `.data.launch.{profile_id,profile_name,agent}`, prompted launches require `.data.dispatch.{id,state,created_at}`, and a safe managed-signal fallback may add `.data.warnings[]` with `code=managed_hook_degraded`.
-- `profiles list` → `.data.profiles[]` with `.id`, `.name`, `.enabled`, `.runtime`, `.availability.{status,reason}`.
+- `profiles list` → `.data.profiles[]` with `.id`, `.name`, `.enabled`, `.runtime`, `.availability.{status,reason}`, `.execution_mode`, `.effective_execution_mode`, `.has_advanced`, `.revision`.
+- `profiles runtimes` → `.data.runtimes[]` with `.runtime`, `.name`, `.availability`, `.supports_model`, `.supports_reasoning_effort`, `.execution_modes`, `.models[].id`, `.reasoning_efforts`.
+- `profiles add` / `profiles update` → `.data.profile` (the `profiles list` item, with its new `.revision`); `add` also has `.data.created`.
+- `projects suggest` → `.data.suggestions[]` with `.path`, `.name`, `.parent_path`, `.modified_at`. `folders list [path]` → `.data.{path,parent_path}` and `.data.entries[]` with `.name`, `.path`, `.is_repository`, `.is_accessible`, `.already_added`, `.needs_mac`.
+- `projects resolve <path>` (changes nothing) → `.data.{root,name,kind,already_added}`; `projects add <path> --expected-root <root>` → the same fields and `.data.worktree_id` for `create tab`. A relative path starts at the current directory. Add a project only when the user asks for it.
 - `canvas show|hide|layout|fit|status` → `.data.{action,showing,card_count}` and `.data.layout` (`arrange`|`organize`|`tile`|`freeform`, absent until Canvas laid out cards). After creating several agent tabs for a person to watch, `prowl canvas layout tile --show` tiles them; Canvas keeps tiling as tabs come and go. `layout`/`fit` without `--show` fail with `CANVAS_NOT_SHOWING` while Canvas is hidden — do not switch views the person did not ask for.
 
 `detection_reason` explains the final status; `screen_reason` explains the screen classifier.
@@ -326,6 +330,9 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `TRANSPORT_FAILED`: the connection broke or the socket path is invalid (`ENOTSOCK`, too-long `PROWL_CLI_SOCKET`).
 - `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE`: re-run `prowl list --json` and pass an explicit UUID or a current `pN`.
 - `PROFILE_NOT_FOUND` / `PROFILE_NOT_UNIQUE`: re-run `prowl profiles list --json`; choose an enabled Profile UUID.
+- `PROFILE_CONFLICT`: the Profile changed after you read it. Re-run `prowl profiles list --json`, take the new `.revision`, and repeat the change if it still applies.
+- `UNRESTRICTED_NEEDS_CONFIRMATION`: the Profile would run unrestricted (`.error.details.cause`). Do not add `--confirm-unrestricted` by yourself; ask the user first.
+- `FOLDER_NEEDS_MAC`: the folder is in a location that macOS protects (Desktop, Documents, Downloads, Library, a volume). Prowl does not read it; ask the user to add the folder in Prowl on the Mac. `PROJECT_TARGET_CHANGED`: the folder now makes another project root; run `projects resolve` again and confirm the new `.data.root`.
 - `NO_ACTIVE_PANE`: focused-pane targeting found nothing — pass `--pane`. `SOURCE_REQUIRED`: a caller-owned command (`agents signal`, `workflow run` with a `current` role) could not map process ancestry to a Prowl pane.
 - `EMPTY_INPUT`, `INVALID_ARGUMENT`, `UNSUPPORTED_KEY`, `INVALID_REPEAT`: fix the arguments (`prowl <cmd> --help`).
 - `CAPTURE_UNSUPPORTED`: drop `--capture` and use `read --wait-stable` or file redirection.
@@ -335,7 +342,7 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `DISPATCH_FAILED` / `DISPATCH_ABANDONED`: the exact dispatch is terminal; inspect its retained record and immutable target in `.error.details`.
 - `AGENT_GONE`: inspect `.error.details.mode`. `dispatch` means the exact worker is terminal and retains a record; `condition` means the target pane closed. Without details on `agents signal`, the caller pane disappeared before recording.
 - `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE`: the dispatch remains pending; use the intervention sequencing in **Reading Agent Output** before waiting again.
-- `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED`: fix the path given to `open` or `create tab --path`.
+- `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED`: fix the path given to `open`, `create tab --path`, `projects` or `folders list`.
 
 ## Handing Off Your Task
 
@@ -351,4 +358,4 @@ the required briefing through the workflow protocol. See `components/handoff.md`
 
 ## Command Set
 
-`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list`, `skills list|install|uninstall|path` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.
+`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `skills list|install|uninstall|path` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.

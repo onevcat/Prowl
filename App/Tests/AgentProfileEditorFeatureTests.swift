@@ -8,18 +8,107 @@ import Testing
 
 @MainActor
 struct AgentProfileEditorFeatureTests {
-  @Test(.dependencies) func editsDelegateProfileEdited() async {
+  @Test(.dependencies) func anEditChangesOneFieldOfTheStoredProfile() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     }
 
-    var edited = profile
-    edited.name = "Codex · Deep"
-    await store.send(.binding(.set(\.profile, edited))) {
+    await store.send(.binding(.set(\.profile.name, "Codex · Deep"))) {
       $0.profile.name = "Codex · Deep"
     }
-    await store.receive(\.delegate.profileEdited)
+    #expect(settings.agentProfiles.first?.name == "Codex · Deep")
+  }
+
+  @Test(.dependencies) func theOpenEditorShowsAChangeFromAnotherWriterAndKeepsItOnTheNextEdit() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    // The phone changes the model while the page is open (docs-ai 099).
+    $settings.withLock { settings in
+      _ = settings.updateAgentProfile(profile.id) { $0.model = "gpt-5.6-sol" }
+    }
+    #expect(store.state.profile.model == "gpt-5.6-sol")
+
+    // The next edit on the Mac changes only its own field.
+    await store.send(.binding(.set(\.profile.name, "Codex · Deep"))) {
+      $0.profile.name = "Codex · Deep"
+    }
+    var expected = profile
+    expected.name = "Codex · Deep"
+    expected.model = "gpt-5.6-sol"
+    #expect(settings.agentProfiles == [expected])
+  }
+
+  @Test(.dependencies) func theNameFieldKeepsWhatThePersonTypesWhileTheStoredNameStaysValid() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    // A blank name never reaches the disk: decode-time normalization would drop the
+    // Profile. The field stays blank and the stored Profile keeps its last name.
+    await store.send(.binding(.set(\.profile.name, "   "))) {
+      $0.profile.name = "   "
+    }
+    #expect(store.state.profile.name == "   ")
+    #expect(settings.agentProfiles.first?.name == "Codex")
+
+    // A space at the end stays in the field, so the next word can follow it.
+    await store.send(.binding(.set(\.profile.name, "Codex "))) {
+      $0.profile.name = "Codex "
+    }
+    #expect(store.state.profile.name == "Codex ")
+    #expect(settings.agentProfiles.first?.name == "Codex")
+
+    await store.send(.binding(.set(\.profile.name, "Codex · Deep"))) {
+      $0.profile.name = "Codex · Deep"
+    }
+    #expect(settings.agentProfiles.first?.name == "Codex · Deep")
+
+    // A name from another writer replaces text that no longer stands for the stored name.
+    $settings.withLock { settings in
+      _ = settings.updateAgentProfile(profile.id) { $0.name = "Renamed" }
+    }
+    #expect(store.state.profile.name == "Renamed")
+  }
+
+  @Test(.dependencies) func aNameFromAnotherWriterReplacesAClearedNameField() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    await store.send(.binding(.set(\.profile.name, ""))) {
+      $0.profile.name = ""
+    }
+    #expect(store.state.profile.name.isEmpty)
+
+    // The phone renames the Profile while the field on the Mac is empty.
+    $settings.withLock { settings in
+      _ = settings.updateAgentProfile(profile.id) { $0.name = "Renamed" }
+    }
+    #expect(store.state.profile.name == "Renamed")
+
+    // An edit of another field on the Mac keeps the new name, in the field and on disk.
+    await store.send(.binding(.set(\.profile.model, "gpt-5.6-sol"))) {
+      $0.profile.model = "gpt-5.6-sol"
+    }
+    #expect(store.state.profile.name == "Renamed")
+    var expected = profile
+    expected.name = "Renamed"
+    expected.model = "gpt-5.6-sol"
+    #expect(settings.agentProfiles == [expected])
   }
 
   @Test(.dependencies) func changingRuntimeClearsRuntimeSpecificConfiguration() async {
@@ -35,6 +124,8 @@ struct AgentProfileEditorFeatureTests {
     profile.placement = .split
     profile.splitDirection = .left
     profile.bindsDedicatedHome = true
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     }
@@ -51,12 +142,13 @@ struct AgentProfileEditorFeatureTests {
       $0.profile.splitDirection = .left
       $0.profile.bindsDedicatedHome = true
     }
-    await store.receive(\.delegate.profileEdited)
   }
 
   @Test(.dependencies) func changingToRuntimeWithoutIsolationClearsDedicatedHomeBinding() async {
     var profile = AgentProfile(name: "Codex", runtime: .codex)
     profile.bindsDedicatedHome = true
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     }
@@ -65,12 +157,13 @@ struct AgentProfileEditorFeatureTests {
       $0.profile.runtime = .cursor
       $0.profile.bindsDedicatedHome = false
     }
-    await store.receive(\.delegate.profileEdited)
   }
 
   @Test(.dependencies) func changingToRuntimeWithoutExecutionSelectionClearsUnrestrictedMode() async {
     var profile = AgentProfile(name: "Codex", runtime: .codex)
     profile.executionMode = .unrestricted
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     }
@@ -79,7 +172,6 @@ struct AgentProfileEditorFeatureTests {
       $0.profile.runtime = .pi
       $0.profile.executionMode = .standard
     }
-    await store.receive(\.delegate.profileEdited)
   }
 
   @Test func suggestionSelectionDistinguishesCustomValuesFromRuntimeDefault() {
@@ -93,8 +185,10 @@ struct AgentProfileEditorFeatureTests {
     #expect(AgentProfileSuggestionSelection.custom("gateway-specific").value == "gateway-specific")
   }
 
-  @Test(.dependencies) func settingProfileIconDelegatesTheEditedProfile() async {
+  @Test(.dependencies) func settingProfileIconChangesTheStoredProfile() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     }
@@ -102,16 +196,16 @@ struct AgentProfileEditorFeatureTests {
     await store.send(.setIcon("wand.and.stars")) {
       $0.profile.icon = "wand.and.stars"
     }
-    await store.receive(\.delegate.profileEdited)
 
     await store.send(.setIcon(nil)) {
       $0.profile.icon = nil
     }
-    await store.receive(\.delegate.profileEdited)
   }
 
-  @Test(.dependencies) func addingAndRemovingEnvironmentOverrideRowsDelegates() async {
+  @Test(.dependencies) func addingAndRemovingEnvironmentOverrideRows() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
       AgentProfileEditorFeature()
     } withDependencies: {
@@ -122,47 +216,65 @@ struct AgentProfileEditorFeatureTests {
     await store.send(.addEnvironmentOverride) {
       $0.profile.environmentOverrides = [AgentProfileEnvironmentOverride(id: rowID)]
     }
-    await store.receive(\.delegate.profileEdited)
 
     await store.send(.removeEnvironmentOverride(rowID)) {
       $0.profile.environmentOverrides = []
     }
-    await store.receive(\.delegate.profileEdited)
   }
 
   @Test(.dependencies) func unrestrictedRequiresExplicitConfirmation() async {
     let profile = AgentProfile(name: "Codex", runtime: .codex)
-    let storage = SettingsTestStorage()
-    let (store, persisted) = withDependencies {
-      $0.settingsFileStorage = storage.storage
-    } operation: {
-      @Shared(.userGlobalSettings) var settings
-      $settings.withLock { $0.agentProfiles = [profile] }
-      let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
-        AgentProfileEditorFeature()
-      }
-      return (store, $settings)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
     }
 
-    var edited = profile
-    edited.executionMode = .unrestricted
-
-    // The binding write reverts and asks first.
-    await store.send(.binding(.set(\.profile, edited))) {
+    // Nothing is stored until the person confirms.
+    await store.send(.executionModeChanged(.unrestricted)) {
       $0.alert = AgentProfileEditorFeature.unrestrictedAlert()
     }
+    #expect(settings.agentProfiles.first?.executionMode == .standard)
 
     await store.send(.alert(.presented(.confirmUnrestricted))) {
       $0.alert = nil
-      $0.profile.executionMode = .unrestricted
+      $0.confirmUnrestricted()
     }
-    await store.receive(\.delegate.profileEdited)
-    #expect(persisted.wrappedValue.agentProfiles.first?.executionMode == .standard)
+    #expect(settings.agentProfiles.first?.executionMode == .unrestricted)
+
+    // Back to standard needs no confirmation; unrestricted asks again.
+    await store.send(.executionModeChanged(.standard)) {
+      $0.profile.executionMode = .standard
+    }
+    await store.send(.executionModeChanged(.unrestricted)) {
+      $0.alert = AgentProfileEditorFeature.unrestrictedAlert()
+    }
+  }
+
+  @Test(.dependencies) func aBindingCannotStoreUnrestrictedWithoutTheConfirmation() async {
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    // A whole-Profile write that carries unrestricted stores its other fields only.
+    var edited = profile
+    edited.executionMode = .unrestricted
+    edited.model = "gpt-5.6-sol"
+    await store.send(.binding(.set(\.profile, edited))) {
+      $0.profile = edited
+    }
+    #expect(settings.agentProfiles.first?.executionMode == .standard)
+    #expect(settings.agentProfiles.first?.model == "gpt-5.6-sol")
   }
 
   @Test(.dependencies) func removingBoundProfileConfirmsAndDelegatesTrash() async {
     var bound = AgentProfile(name: "Codex · Work", runtime: .codex)
     bound.bindsDedicatedHome = true
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [bound] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: bound)) {
       AgentProfileEditorFeature()
     }
@@ -180,6 +292,8 @@ struct AgentProfileEditorFeatureTests {
     // bind → launch (home created) → unbind → remove: the gate keys on the
     // disk fact, so the credentials never get orphaned silently.
     let unbound = AgentProfile(name: "Codex · Was Bound", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [unbound] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: unbound)) {
       AgentProfileEditorFeature()
     } withDependencies: {
@@ -197,6 +311,8 @@ struct AgentProfileEditorFeatureTests {
 
   @Test(.dependencies) func removingPurePresetRequiresConfirmation() async {
     let preset = AgentProfile(name: "Claude", runtime: .claude)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [preset] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: preset)) {
       AgentProfileEditorFeature()
     }
@@ -214,6 +330,8 @@ struct AgentProfileEditorFeatureTests {
     var bound = AgentProfile(name: "Codex · Work", runtime: .codex)
     bound.bindsDedicatedHome = true
     let homeOnDisk = LockIsolated(false)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [bound] }
     let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: bound)) {
       AgentProfileEditorFeature()
     } withDependencies: {

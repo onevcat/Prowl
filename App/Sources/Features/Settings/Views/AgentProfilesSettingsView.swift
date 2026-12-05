@@ -17,7 +17,6 @@ struct AgentProfilesSettingsView: View {
       .formStyle(.grouped)
       .navigationTitle("Agent Profiles")
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .task { store.send(.task) }
     } destination: { editorStore in
       AgentProfileEditorView(store: editorStore)
     }
@@ -62,12 +61,16 @@ struct AgentProfilesSettingsView: View {
 
   private func profileRow(_ profile: AgentProfile) -> some View {
     HStack(spacing: 8) {
-      if let binding = profileBinding(profile.id) {
-        Toggle("", isOn: binding.isEnabled)
-          .labelsHidden()
-          .toggleStyle(.checkbox)
-          .help("Show this profile in the Agents menu")
-      }
+      Toggle(
+        "",
+        isOn: Binding(
+          get: { profile.isEnabled },
+          set: { store.send(.setProfileEnabled(profile.id, $0)) }
+        )
+      )
+      .labelsHidden()
+      .toggleStyle(.checkbox)
+      .help("Show this profile in the Agents menu")
       NavigationLink(state: AgentProfileEditorFeature.State(profile: profile)) {
         profileLabel(profile)
       }
@@ -111,12 +114,5 @@ struct AgentProfilesSettingsView: View {
     guard let index = index(of: id) else { return }
     let destination = offset > 0 ? index + 2 : index - 1
     store.send(.moveProfiles(IndexSet(integer: index), destination))
-  }
-
-  private func profileBinding(_ id: AgentProfile.ID) -> Binding<AgentProfile>? {
-    guard let index = store.settings.agentProfiles.firstIndex(where: { $0.id == id }) else {
-      return nil
-    }
-    return $store.settings.agentProfiles[index]
   }
 }

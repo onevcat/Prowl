@@ -9,7 +9,7 @@ and the executable [schema bundle](schema.md).
 ```text
 prowl [path]
 prowl open [path]
-prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | profiles | skills | focus | canvas | read | send | key | handoff | create | close
+prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | profiles | projects | folders | skills | focus | canvas | read | send | key | handoff | create | close
 ```
 
 Bare path forms (`/`, `./`, `../`, `~/`, `file://`, `.`, `..`) enter `open`.
@@ -41,6 +41,13 @@ prowl create tab --worktree <worktree> [--path <directory>] [--profile <name|uui
 prowl create pane <pN|pane-uuid> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]]
 prowl create pane --pane <pN|pane-uuid> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]]
 prowl profiles list
+prowl profiles runtimes
+prowl profiles add (--runtime <runtime> --name <name> | --duplicate-of <profile-uuid> --source-revision <revision>) [fields]
+prowl profiles update <profile-uuid> --base-revision <revision> [fields]
+prowl projects suggest
+prowl projects resolve <path>
+prowl projects add <path> [--expected-root <root>]
+prowl folders list [path]
 prowl close <pN|tN|uuid> [--force]
 prowl close --pane <uuid|pN|N> [--force]
 prowl close --tab <uuid|tN|N> [--force]
@@ -50,9 +57,15 @@ prowl close --tab <uuid|tN|N> [--force]
 anchor and explicit direction; it rejects `--target`, `--worktree`, `--tab`, bare
 numbers, and focus fallback. `--prompt` accepts only `-`, reads non-empty UTF-8 piped
 stdin up to 256 KiB, rejects an interactive terminal and NUL bytes, and requires `--profile`;
-`--background` also requires `--profile`. `profiles list`
-is a read-only global snapshot and accepts no target. `close` requires a pane-or-tab-only target and rejects
-`--target`, `--worktree`, bare-number positions, and focus fallback. See
+`--background` also requires `--profile`. `profiles list` and `profiles runtimes`
+are read-only global snapshots and accept no target. `profiles add` and `profiles update`
+take a Profile by UUID only, never by name, and the fields `--name`, `--model`,
+`--reasoning-effort`, `--execution-mode` and `--confirm-unrestricted`; see
+[profiles.md](profiles.md). `projects` and `folders` accept no target. Their path is a
+folder on the Mac: the CLI sends an absolute path as typed and resolves a relative path
+against the current directory; see [projects.md](projects.md). `close` requires a
+pane-or-tab-only target and rejects `--target`, `--worktree`, bare-number positions, and
+focus fallback. See
 [create.md](create.md) and [close.md](close.md).
 
 `tab create`, `tab close`, and `pane close` remain deprecated aliases for one

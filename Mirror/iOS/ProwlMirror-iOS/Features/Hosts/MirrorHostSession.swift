@@ -43,6 +43,10 @@ final class MirrorHostSession {
 
   var supportsConversation: Bool { capabilities.contains("conversation-v1") }
   var supportsLaunch: Bool { capabilities.contains("launch-profile") }
+  /// The Host can create and change Agent Profiles for this device (docs-ai 099).
+  var supportsProfileEdit: Bool { capabilities.contains("profile-edit-v1") }
+  /// The Host can add a folder on the Mac as a project for this device (docs-ai 099).
+  var supportsProjectAdd: Bool { capabilities.contains("project-add-v1") }
   var supportsShellLaunch: Bool { capabilities.contains("launch-shell") }
   /// `nil` until the Host listed its capabilities on this connection.
   var supportsPush: Bool? { status == .ready ? capabilities.contains(MirrorPushContract.capability) : nil }
@@ -55,6 +59,12 @@ final class MirrorHostSession {
   @ObservationIgnored private var releasedPane: (id: UUID, rosters: Int)?
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var pendingCommands: [UUID: PendingCommand] = [:]
+  /// A command is in flight or about to go out. The others wait in `commandWaiters`.
+  @ObservationIgnored private var commandTurnTaken = false
+  @ObservationIgnored private var commandWaiters: [CommandWaiter] = []
+  /// This side gave up a command that the Host may still be at work on (a timeout, or a
+  /// caller that left). The next command goes on a new connection.
+  @ObservationIgnored private var abandonedCommand = false
   @ObservationIgnored private var connectTimeout: Task<Void, Never>?
   /// How long a connection may stay unanswered before it counts as failed.
   static let connectTimeoutDuration: Duration = .seconds(10)
@@ -75,15 +85,32 @@ final class MirrorHostSession {
     let timeout: Task<Void, Never>
   }
 
+  private struct CommandWaiter {
+    let id: UUID
+    let continuation: CheckedContinuation<Void, any Error>
+  }
+
   enum CommandFailure: LocalizedError {
     case unavailable, disconnected, timedOut
+    /// The connection belongs to another run of the Host than the one the command is bound
+    /// to. The command was not sent.
+    case hostRestarted
     var errorDescription: String? {
       switch self {
       case .unavailable: String(localized: "The Host is not connected or another command is pending.")
       case .disconnected: String(localized: "Connection lost before the Host confirmed the command.")
       case .timedOut: String(localized: "The Host did not confirm the command in time.")
+      case .hostRestarted: String(localized: "Prowl on the Mac started again before it confirmed the command.")
       }
     }
+  }
+
+  /// Binds the sends of one request to one run of the Host (docs-ai 099). The first send
+  /// records the run of the connection it goes out on. A repeat goes out only on a connection
+  /// of that run: the Host keeps the first result of a request ID for one run, so on another
+  /// run the same ID would be a second write.
+  final class CommandRun {
+    var id: UUID?
   }
 
   init(
@@ -111,6 +138,7 @@ final class MirrorHostSession {
       let channel = try makeTransport(configuration)
       transport = channel
       requestedCompression = false
+      abandonedCommand = false
       channel.onEnrolled = { [weak self] enrolled in
         guard let self, self.generation == attempt else { return }
         self.configuration = enrolled
@@ -196,24 +224,87 @@ final class MirrorHostSession {
     refresh()
   }
 
-  /// Runs one Host command; several may be in flight, each correlated by its request ID.
-  func command(_ command: MirrorCommandRequest.Command) async throws -> MirrorJSON {
+  /// Runs one Host command on this connection, which has no pane subscription.
+  ///
+  /// A Host allows one command in progress for each connection and closes the connection on
+  /// a second one (docs-ai 099, F12). So the commands of every caller wait in one queue and
+  /// go out one at a time. A caller that is cancelled while it waits leaves the queue.
+  ///
+  /// A timeout or a cancellation ends only the wait on the phone: the Host can still be at
+  /// work on that command. The next command then goes on a new connection.
+  ///
+  /// `requestID` is new for each call. A setup write passes the ID that it keeps for a
+  /// repeat, and the `run` that binds its sends: the Host answers a repeated ID with its
+  /// first result, during one run.
+  func command(
+    _ command: MirrorCommandRequest.Command, requestID: UUID = UUID(), run: CommandRun? = nil
+  ) async throws -> MirrorJSON {
+    try await waitForCommandTurn()
+    defer { endCommandTurn() }
+    if abandonedCommand {
+      abandonedCommand = false
+      retry()
+      await settled()
+    }
     guard status == .ready, transport != nil else { throw CommandFailure.unavailable }
-    let request = MirrorCommandRequest(requestID: UUID(), request: .init(command: command))
+    // The run is read here, after the connection is the one that the command goes out on.
+    // A caller cannot do this test itself: this call can change the connection first.
+    if let run {
+      if let bound = run.id {
+        guard hostRunID == bound else { throw CommandFailure.hostRestarted }
+      } else {
+        run.id = hostRunID
+      }
+    }
+    let request = MirrorCommandRequest(requestID: requestID, request: .init(command: command))
     try Task.checkCancellation()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         let clock = clock
         let timeout = Task { [weak self] in
           do { try await clock.sleep(for: .seconds(30)) } catch { return }
-          self?.finishCommand(request.requestID, .failure(CommandFailure.timedOut))
+          self?.abandonCommand(request.requestID, CommandFailure.timedOut)
         }
         pendingCommands[request.requestID] = PendingCommand(continuation: continuation, timeout: timeout)
         send(.command(.init(subscriptionID: nil, commandRequest: request)))
       }
     } onCancel: {
-      Task { @MainActor [weak self] in self?.finishCommand(request.requestID, .failure(CancellationError())) }
+      Task { @MainActor [weak self] in self?.abandonCommand(request.requestID, CancellationError()) }
     }
+  }
+
+  private func waitForCommandTurn() async throws {
+    try Task.checkCancellation()
+    guard commandTurnTaken else {
+      commandTurnTaken = true
+      return
+    }
+    let id = UUID()
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        commandWaiters.append(CommandWaiter(id: id, continuation: continuation))
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        guard let self, let index = self.commandWaiters.firstIndex(where: { $0.id == id }) else { return }
+        self.commandWaiters.remove(at: index).continuation.resume(throwing: CancellationError())
+      }
+    }
+  }
+
+  /// Gives the turn to the caller that waited longest, or frees it.
+  private func endCommandTurn() {
+    guard !commandWaiters.isEmpty else {
+      commandTurnTaken = false
+      return
+    }
+    commandWaiters.removeFirst().continuation.resume()
+  }
+
+  private func abandonCommand(_ id: UUID, _ error: any Error) {
+    guard pendingCommands[id] != nil else { return }
+    abandonedCommand = true
+    finishCommand(id, .failure(error))
   }
 
   private func scheduleRefresh() {

@@ -34,12 +34,24 @@ nonisolated struct MirrorDemoContent: Sendable {
     var id: String
     var name: String
     var runtime: String
+    var model: String?
+    var effort: String?
+    var executionMode = "standard"
+    /// Counts the changes; the `revision` token of the demo Mac.
+    var version = 1
+
+    var revision: String { "demo-\(version)" }
 
     var json: MirrorJSON {
-      .object([
+      var object: [String: MirrorJSON] = [
         "id": .string(id), "name": .string(name), "enabled": .bool(true), "runtime": .string(runtime),
         "availability": .object(["status": .string("available")]),
-      ])
+        "revision": .string(revision), "execution_mode": .string(executionMode),
+        "effective_execution_mode": .string(executionMode), "has_advanced": .bool(false),
+      ]
+      if let model { object["model"] = .string(model) }
+      if let effort { object["reasoning_effort"] = .string(effort) }
+      return .object(object)
     }
   }
 

@@ -52,10 +52,10 @@ extension RepositoriesFeature {
   func loadPersistedRepositoryEntries(
     fallbackRoots: [RepositoryLocation] = []
   ) async -> [PersistedRepositoryEntry] {
-    let entries = await repositoryPersistence.loadRepositoryEntries()
+    let storedEntries = await repositoryPersistence.loadRepositoryEntries()
     let resolvedEntries: [PersistedRepositoryEntry]
-    if !entries.isEmpty {
-      resolvedEntries = entries
+    if !storedEntries.isEmpty {
+      resolvedEntries = storedEntries
     } else {
       let loadedPaths = await repositoryPersistence.loadRoots()
       let pathSource =
@@ -68,13 +68,36 @@ extension RepositoriesFeature {
         pathSource.map { PersistedRepositoryEntry(path: $0, kind: .git) }
       )
     }
-    return await upgradedRepositoryEntriesIfNeeded(resolvedEntries)
+    let upgradedEntries = await upgradedRepositoryEntries(resolvedEntries)
+    let normalizedEntries = RepositoryEntryNormalizer.normalize(upgradedEntries)
+    guard normalizedEntries != resolvedEntries else {
+      return normalizedEntries
+    }
+    // The checks above take time, and an add or a removal can change the saved list
+    // meanwhile. Apply the upgrades to the list as it is now, so that no change is lost.
+    let upgradeByPath = Dictionary(
+      zip(resolvedEntries.map(\.path), upgradedEntries),
+      uniquingKeysWith: { first, _ in first })
+    let update = await repositoryPersistence.updateRepositoryEntries { currentEntries in
+      let source = currentEntries.isEmpty && storedEntries.isEmpty ? resolvedEntries : currentEntries
+      return RepositoryEntryNormalizer.normalize(source.map { upgradeByPath[$0.path] ?? $0 })
+    }
+    return update.entries
   }
 
+  /// The entries with the kind and the root that the disk shows now, normalized. It does not
+  /// save them.
   func upgradedRepositoryEntriesIfNeeded(
     _ entries: [PersistedRepositoryEntry]
   ) async -> [PersistedRepositoryEntry] {
-    let upgradedEntries = await withTaskGroup(of: (Int, PersistedRepositoryEntry).self) { group in
+    RepositoryEntryNormalizer.normalize(await upgradedRepositoryEntries(entries))
+  }
+
+  /// Each entry with the kind and the root that the disk shows now, in the same order.
+  private func upgradedRepositoryEntries(
+    _ entries: [PersistedRepositoryEntry]
+  ) async -> [PersistedRepositoryEntry] {
+    await withTaskGroup(of: (Int, PersistedRepositoryEntry).self) { group in
       for (index, entry) in entries.enumerated() {
         let gitClient = self.gitClient
         group.addTask {
@@ -111,12 +134,6 @@ extension RepositoriesFeature {
       }
       return results.compactMap { $0 }
     }
-
-    let normalizedEntries = RepositoryEntryNormalizer.normalize(upgradedEntries)
-    if normalizedEntries != entries {
-      await repositoryPersistence.saveRepositoryEntries(normalizedEntries)
-    }
-    return normalizedEntries
   }
 
   nonisolated static func isNotGitRepositoryError(_ error: any Error) -> Bool {

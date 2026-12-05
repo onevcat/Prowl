@@ -303,11 +303,19 @@ struct RepositoriesFeature {
     case openSystemFolders([URL])
     /// Adds a remote folder that the Add Remote Folder sheet checked (docs-ai 084 C1).
     case openRemoteRepository(RepositoryLocation, kind: Repository.Kind)
+    /// Adds folders for a caller that waits for the outcomes, which go to
+    /// `backgroundRepositoryAddOutcomes[requestID]`. It shows no alert and keeps the
+    /// selection (docs-ai 099 A2).
+    case addRepositoriesInBackground(requestID: UUID, [URL])
+    /// As `addRepositoriesInBackground`, for entries that the caller already resolved and
+    /// checked (docs-ai 099 B2): the add saves them as they are and resolves nothing again.
+    case addRepositoryEntriesInBackground(requestID: UUID, [PersistedRepositoryEntry])
+    case repositoriesAdded(RepositoryAddOrigin, [RepositoryAddOutcome])
+    /// The caller took the outcomes, or gave up. Later outcomes of the request are not kept.
+    case backgroundRepositoryAddOutcomesConsumed(UUID)
     case openRepositoriesFinished(
       [Repository],
       failures: [LoadFailure],
-      invalidRoots: [String],
-      openFailures: [String],
       roots: [RepositoryLocation],
       /// Remote repositories that the load kept as they were (docs-ai 084 B3f).
       reusedRemoteRepositoryIDs: Set<Repository.ID> = []
@@ -326,6 +334,8 @@ struct RepositoriesFeature {
       selectionWasRemoved: Bool
     )
     case repositoryRemoved(Repository.ID, selectionWasRemoved: Bool)
+    /// A removal saved the list without the project.
+    case repositoryEntryRemoved
     case openRepositorySettings(Repository.ID)
     /// `filename` is the already-imported icon asset; scans that find
     /// no valid candidate end silently. Commit guards run in the
@@ -458,6 +468,12 @@ struct RepositoriesFeature {
     var needsReloadAfterOpen = false
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
+    /// Projects that an add from the Mac saved. The load after the add selects the first one.
+    var repositoryIDsToSelectAfterAdd: [Repository.ID] = []
+    /// What each background add did, by request, until its caller takes it.
+    var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
+    /// The background adds whose caller still waits. An outcome is kept only for one of them.
+    var awaitedBackgroundRepositoryAddIDs: Set<UUID> = []
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }

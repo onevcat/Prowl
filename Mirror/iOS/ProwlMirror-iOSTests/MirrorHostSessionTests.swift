@@ -31,25 +31,168 @@ struct MirrorHostSessionTests {
     #expect(session.panes.first?.conversation == .pending)
   }
 
-  @Test(.timeLimit(.minutes(1))) func commandsInFlightResolveByRequestID() async throws {
+  /// A Host closes a connection that sends a second command while one is in progress
+  /// (docs-ai 099, F12), so the commands of every caller go out one at a time.
+  @Test(.timeLimit(.minutes(1))) func commandsGoOutOneAtATimeInTheOrderOfTheCalls() async throws {
     let channel = Channel()
     let session = makeSession(channel)
     defer { session.stop() }
     session.start()
-    async let list = session.command(.list(.init()))
-    async let profiles = session.command(.profiles(.init()))
+    let list = Task { try await session.command(.list(.init())) }
+    await waitUntil { channel.commandRequests.count == 1 }
+    let profiles = Task { try await session.command(.profiles(.init())) }
+    let runtimes = Task { try await session.command(.profilesRuntimes(.init())) }
+    // The two later commands wait for the first result.
+    for _ in 0..<5 { await Task.yield() }
+    #expect(channel.commandRequests.map(\.request.command) == [.list(.init())])
+
+    channel.answer(channel.commandRequests[0], 1)
     await waitUntil { channel.commandRequests.count == 2 }
-    // The two child tasks reach the Host in either order, so each reply names the command it
-    // answers, and the replies arrive in the reverse order of the requests.
-    for request in channel.commandRequests.reversed() {
-      let answer: Double = request.request.command == .list(.init()) ? 1 : 2
-      channel.onMessage?(
-        .commandResult(
-          .init(commandResponse: .init(requestID: request.requestID, response: .object(["n": .number(answer)])))))
+    #expect(channel.commandRequests[1].request.command == .profiles(.init()))
+    channel.answer(channel.commandRequests[1], 2)
+    await waitUntil { channel.commandRequests.count == 3 }
+    channel.answer(channel.commandRequests[2], 3)
+
+    #expect(try await list.value == MirrorJSON.object(["n": .number(1)]))
+    #expect(try await profiles.value == MirrorJSON.object(["n": .number(2)]))
+    #expect(try await runtimes.value == MirrorJSON.object(["n": .number(3)]))
+  }
+
+  /// A read that the person no longer needs (they left the screen) leaves the queue.
+  @Test(.timeLimit(.minutes(1))) func aCancelledCallerLeavesTheQueueAndTheNextOneGoesOut() async throws {
+    let channel = Channel()
+    let session = makeSession(channel)
+    defer { session.stop() }
+    session.start()
+    let first = Task { try await session.command(.list(.init())) }
+    await waitUntil { channel.commandRequests.count == 1 }
+    let left = Task { try await session.command(.profilesRuntimes(.init())) }
+    let next = Task { try await session.command(.profiles(.init())) }
+    for _ in 0..<5 { await Task.yield() }
+
+    left.cancel()
+    await #expect(throws: CancellationError.self) { try await left.value }
+    channel.answer(channel.commandRequests[0], 1)
+    await waitUntil { channel.commandRequests.count == 2 }
+
+    #expect(channel.commandRequests[1].request.command == .profiles(.init()))
+    channel.answer(channel.commandRequests[1], 2)
+    _ = try await (first.value, next.value)
+    #expect(!channel.closed)
+  }
+
+  /// A timeout ends only the wait on the phone; the Host can still be at work on the command.
+  /// The next command must not meet it on the same connection.
+  @Test(.timeLimit(.minutes(1))) func afterATimeoutTheNextCommandGoesOnANewConnection() async throws {
+    let clock = HostTestClock()
+    let first = Channel()
+    let second = Channel()
+    var channels = [first, second]
+    let session = MirrorHostSession(
+      configuration: .init(address: "127.0.0.1", port: 7880, pairingKey: ""), clock: clock,
+      makeTransport: { _ in channels.removeFirst() }, push: PushCoordinatorWorld().coordinator(enabled: false))
+    defer { session.stop() }
+    session.start()
+    let slow = Task { try await session.command(.profilesRuntimes(.init())) }
+    await waitUntil { first.commandRequests.count == 1 }
+    let queued = Task { try await session.command(.profiles(.init())) }
+    for _ in 0..<5 { await Task.yield() }
+
+    // Every sleep ends: the refresh timer and the 30 seconds of the command.
+    await clock.advance()
+    await #expect(throws: MirrorHostSession.CommandFailure.self) { try await slow.value }
+
+    await waitUntil { second.commandRequests.count == 1 }
+    #expect(first.closed)
+    #expect(first.commandRequests.count == 1)
+    #expect(second.commandRequests[0].request.command == .profiles(.init()))
+    second.answer(second.commandRequests[0], 2)
+    #expect(try await queued.value == MirrorJSON.object(["n": .number(2)]))
+  }
+
+  /// A write that timed out is repeated only on the Host run that got it. The timeout leaves
+  /// the old connection ready, and the next send opens a new one: the run must be tested
+  /// after that, on the connection that the repeat would go out on (docs-ai 099).
+  @Test(.timeLimit(.minutes(1))) func aWriteThatTimedOutIsNotRepeatedOnAHostThatStartedAgain() async throws {
+    let clock = HostTestClock()
+    let first = Channel()
+    first.runID = UUID()
+    let second = Channel()
+    second.runID = UUID()
+    var channels = [first, second]
+    let session = MirrorHostSession(
+      configuration: .init(address: "127.0.0.1", port: 7880, pairingKey: ""), clock: clock,
+      makeTransport: { _ in channels.removeFirst() }, push: PushCoordinatorWorld().coordinator(enabled: false))
+    defer { session.stop() }
+    session.start()
+    let add = MirrorCommandRequest.Command.profilesAdd(.init(id: UUID().uuidString, name: "Deep", runtime: "claude"))
+    let write = Task { await session.setupChannel.write(add, requestID: UUID()) }
+    await waitUntil { first.commandRequests.count == 1 }
+
+    // The 30 seconds end without an answer. The Host behind the next connection is new.
+    await clock.waitForSleep(of: .seconds(30))
+    await clock.advance()
+    let outcome = await write.value
+
+    guard case .hostRestarted = outcome else {
+      Issue.record("Expected hostRestarted, got \(outcome)")
+      return
     }
-    let (a, b) = try await (list, profiles)
-    #expect(a == MirrorJSON.object(["n": .number(1)]))
-    #expect(b == MirrorJSON.object(["n": .number(2)]))
+    #expect(first.closed)
+    // The new connection got no write; a read is still possible on it.
+    #expect(second.commandRequests.isEmpty)
+    let read = Task { try await session.command(.profiles(.init())) }
+    await waitUntil { second.commandRequests.count == 1 }
+    second.answer(second.commandRequests[0], 1)
+    _ = try await read.value
+  }
+
+  /// On the same Host run the repeat goes out with the same request ID.
+  @Test(.timeLimit(.minutes(1))) func aWriteThatTimedOutIsRepeatedOnTheSameHostRun() async throws {
+    let clock = HostTestClock()
+    let run = UUID()
+    let first = Channel()
+    first.runID = run
+    let second = Channel()
+    second.runID = run
+    var channels = [first, second]
+    let session = MirrorHostSession(
+      configuration: .init(address: "127.0.0.1", port: 7880, pairingKey: ""), clock: clock,
+      makeTransport: { _ in channels.removeFirst() }, push: PushCoordinatorWorld().coordinator(enabled: false))
+    defer { session.stop() }
+    session.start()
+    let id = UUID()
+    let add = MirrorCommandRequest.Command.profilesAdd(.init(id: UUID().uuidString, name: "Deep", runtime: "claude"))
+    let write = Task { await session.setupChannel.write(add, requestID: id) }
+    await waitUntil { first.commandRequests.count == 1 }
+
+    await clock.waitForSleep(of: .seconds(30))
+    await clock.advance()
+    await waitUntil { second.commandRequests.count == 1 }
+    #expect(second.commandRequests[0].requestID == id)
+    second.answer(second.commandRequests[0], 1)
+
+    guard case .answered = await write.value else {
+      Issue.record("Expected an answer")
+      return
+    }
+  }
+
+  /// A setup write keeps its request ID for a repeat: the Host answers a repeated ID with
+  /// its first result.
+  @Test(.timeLimit(.minutes(1))) func aCommandCanCarryTheRequestIDThatItsCallerKeeps() async throws {
+    let channel = Channel()
+    let session = makeSession(channel)
+    defer { session.stop() }
+    session.start()
+    let id = UUID()
+    let write = Task {
+      try await session.command(.profilesAdd(.init(id: UUID().uuidString, name: "Deep", runtime: "claude")), requestID: id)
+    }
+    await waitUntil { channel.commandRequests.count == 1 }
+    #expect(channel.commandRequests[0].requestID == id)
+    channel.answer(channel.commandRequests[0], 1)
+    _ = try await write.value
   }
 
   @Test(.timeLimit(.minutes(1))) func connectionLossFailsEveryPendingCommand() async {
@@ -422,6 +565,8 @@ struct MirrorNotificationOpenerTests {
   /// The panes the Host lists; nil for one idle Claude pane.
   var listed: [MirrorPaneDescriptor]?
   var capabilities = ["text-v1", "conversation-v1", "launch-profile"]
+  /// The run of the Host behind this channel; nil sends a new one with each roster.
+  var runID: UUID?
   private(set) var closed = false
   private(set) var sent: [MirrorMessage] = []
   var commandRequests: [MirrorCommandRequest] { sent.compactMap(\.commandRequest) }
@@ -439,10 +584,17 @@ struct MirrorNotificationOpenerTests {
     onMessage?(
       .panes(
         .init(
-          panes: listed ?? [pane], capabilities: capabilities, hostRunID: UUID())))
+          panes: listed ?? [pane], capabilities: capabilities, hostRunID: runID ?? UUID())))
   }
 
   func close(_ reason: String?) { closed = true }
+
+  /// Sends the Host's result for one command request.
+  func answer(_ request: MirrorCommandRequest, _ number: Double) {
+    onMessage?(
+      .commandResult(
+        .init(commandResponse: .init(requestID: request.requestID, response: .object(["n": .number(number)])))))
+  }
 }
 
 nonisolated struct HostTestClock: Clock {
@@ -458,6 +610,10 @@ nonisolated struct HostTestClock: Clock {
     }
   }
   func nextSleep() async -> Duration? { await storage.nextSleep() }
+  /// Returns when a sleep of this length has started, so `advance` is sure to end it.
+  func waitForSleep(of duration: Duration) async {
+    while let next = await nextSleep(), next != duration {}
+  }
   func advance() async { await storage.advance() }
 
   private actor Storage {

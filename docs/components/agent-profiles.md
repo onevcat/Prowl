@@ -99,7 +99,10 @@ standard `.agents/skills` directory.
 - **Command Palette** (`⌘P`) — "Launch Agent: <name>" rows dispatch the exact
   same action, and carry the same availability warning in their subtitle.
 - **CLI** — `prowl profiles list` returns enabled and disabled Profiles with their
-  runtime and shell-probe availability. Launch into a deterministic new tab or anchored
+  runtime and shell-probe availability. `prowl profiles add` makes a Profile from fields or
+  as a duplicate, and `prowl profiles update` changes its name, model, reasoning effort or
+  execution mode; `prowl profiles runtimes` lists what each runtime can set. A Profile that
+  would run unrestricted is stored only with `--confirm-unrestricted`. Launch into a deterministic new tab or anchored
   split with `prowl create tab|pane … --profile <name|uuid>`; add `--prompt -` to read a
   kickoff prompt from stdin and `--background` to preserve the current selection/focus.
   Disabled Profiles cannot launch; availability warnings never block an attempt.
