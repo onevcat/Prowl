@@ -259,14 +259,15 @@ session started from the phone has no dispatch receipt and no completion instruc
 you read the reply yourself.
 
 When the Host offers it (`profile-edit-v1`; update Prowl on the Mac when it does not), the
-Profile menu ends with **New Profile…** and **Edit “<name>”…**. Each opens a sheet over New
+Profile menu ends with **Add Profile…** and **Edit “<name>”…**. Each opens a sheet over New
 Session:
 
-- **New Profile** starts as a copy of the selected Profile when there is one ("Start From"),
-  or from an empty Profile. Choose the agent (installed agents first), the name, and what
-  the agent supports of model, reasoning effort and mode. The name follows the agent and
-  the model until you type one. The Mac suggests models and efforts; you can type another
-  value, and an empty field means the default of the agent.
+- **Add Profile** first asks what the Profile starts from: an agent of the Mac (installed
+  agents first), or a Profile to copy. The form follows, with the name and what the agent
+  supports of model, reasoning effort and mode. The name follows the agent and the model
+  until you type one. The Mac suggests models and efforts; you can type another value, and
+  an empty field means the default of the agent. The Mac stores nothing before **Save**:
+  **Cancel** leaves it as it was.
 - **Edit** changes the name, model, reasoning effort and mode of a Profile. The agent of a
   Profile does not change; make a new Profile for another agent. A Profile that has more
   settings on the Mac (Extra Arguments, environment variables, Dedicated Home) says so; the
@@ -293,10 +294,11 @@ the hint. It opens a sheet over New Session:
 - **Browse Folders on the Mac** starts at the home folder, with links to the folders of your
   projects, and shows one folder level on each screen. A repository opens the confirmation;
   **Use Folder** takes the folder on screen. A folder that macOS protects (Desktop, Documents,
-  Downloads, Library, a volume) shows **Add on the Mac** and does not open: Prowl does not
-  look inside it for a device, so that macOS does not ask on the Mac while nobody is there.
-  Add such a folder in Prowl on the Mac once. A field takes a pasted path (`~/` is the home
-  folder of the Mac).
+  Downloads, Library, a volume) is tried when you tap it: most Macs have allowed Prowl these
+  folders, and then it opens as any folder. When macOS denies Prowl the folder, or the Mac
+  does not answer within 10 seconds because macOS asks there whether Prowl may read it, the
+  folder does not open and an alert says which of the two happened and what to do on the
+  Mac. A field takes a pasted path (`~/` is the home folder of the Mac).
 - **Confirm Project** shows what the Mac would add: the name, the kind (Git repository or
   Folder) and the full path. A folder inside a repository adds the whole repository. When New
   Session already lists a project with the same name, the screen also shows the folder that
@@ -312,10 +314,8 @@ the hint. It opens a sheet over New Session:
   has the project, and reports the add as done only when it does.
 
 The same sheets are in **Settings → Agent Profiles**, one row for each Host entry: the
-Profiles of that Mac, **New Profile…**, and for each agent that is installed on the Mac and
-has no Profile an **Add <agent>** button that makes a Profile with the defaults of the agent
-in one tap. An entry that is not connected, or whose Mac is too old, says so. Delete,
-reorder and the other settings stay in Prowl on the Mac.
+Profiles of that Mac, and **Add Profile…**. An entry that is not connected, or whose Mac is
+too old, says so. Delete, reorder and the other settings stay in Prowl on the Mac.
 
 **Settings → Projects** has the same rows. A Mac shows its projects (the name, the folder,
 and the number of worktrees when there are more than one) and **Add Project…**, which opens
@@ -324,8 +324,8 @@ offers **Done**. Removing a project and its worktrees stay in Prowl on the Mac.
 
 After pairing, the empty Agents screen shows what the Mac lacks for a first session: a Mac
 without a project shows **Add Project…**, and a Mac without an Agent Profile that can start
-a session shows the same **Add <agent>** and **New Profile…** buttons. The first session
-needs no visit to the Mac.
+a session shows the same **Add Profile…** button. The first session needs no visit to the
+Mac.
 
 New Session also separates three states: loading, a failed load with **Try Again**, and a
 Mac that has no project or no Profile. When the Mac has Profiles and none can start, the
@@ -445,11 +445,16 @@ does not have yet. The Host runs the public `prowl projects suggest`, `prowl fol
   the folders of the Mac one level at a time, see the project that a folder makes (a folder
   inside a repository makes the repository root), and add it. Remove, clone and new folders
   stay on the Mac.
-- **Protected folders.** Nobody is at the Mac to answer a macOS privacy prompt. So the Mac
-  does not read inside Desktop, Documents, Downloads, Library (with iCloud Drive) or a volume
-  for a device, and does not follow a link into them, unless the folder is inside a project
-  that the Mac already has. Such a folder shows its name only and answers `FOLDER_NEEDS_MAC`:
-  add it on the Mac once.
+- **Protected folders.** macOS asks before an app reads Desktop, Documents, Downloads,
+  Library (with iCloud Drive) or a volume, and nobody may be at the Mac to answer. Most
+  people have allowed Prowl these folders, so the Mac tries one, but only the folder that
+  the device named: a listing shows a protected subfolder by its name only and does not
+  open it, so a look at the home folder asks for nothing. A try ends in one of three ways:
+  the folder is read; macOS denies it; or the read does not return within 10 seconds,
+  because macOS asks on the Mac. The last two answer `FOLDER_NEEDS_MAC` with the reason
+  (`denied`, `no_answer`). A try can so leave a macOS prompt on the Mac for the person to
+  answer there; while it is open, later requests for that folder answer `no_answer` at once
+  and start no other read.
 - **Confirmed target.** An add carries the root that the person saw. When the folder makes
   another project now, the Host adds nothing and answers `PROJECT_TARGET_CHANGED`.
 - **Visible on the Mac.** Each added project shows a toast in Prowl on the Mac, for example

@@ -309,3 +309,4 @@ Decisions by onevcat (2026-12-05):
 - 2026-12-05: slice B2, `projects suggest`, `projects resolve`, `projects add`, `folders list` — see [006-b2-projects-cli.md](006-b2-projects-cli.md)
 - 2026-12-05: slice C1b, the Mirror Host accepts project setup — see [009-c1b-host-project-setup.md](009-c1b-host-project-setup.md)
 - 2026-12-05: slice D2, iOS Add Project — see [010-d2-ios-add-project.md](010-d2-ios-add-project.md)
+- 2026-12-05: setup polish on iOS, and protected folders are tried when the caller names them (replaces "never cause the first prompt" in Open questions) — see [013-setup-polish-and-protected-folder-tries.md](013-setup-polish-and-protected-folder-tries.md)
