@@ -33,21 +33,28 @@ macOS asks the person before an app reads some locations, and the read waits for
 answer. Most people have allowed Prowl these locations already. Nobody may be at the Mac
 when a remote caller asks, so one policy serves all four commands:
 
-- **Protected locations:** `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library` (which
-  holds iCloud Drive in `~/Library/Mobile Documents`) and every `/Volumes/*`. The list can
-  change. The test ignores case, as the default APFS volume does, and treats a path through
+- **Protected locations:** `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library`,
+  `~/Library/Mobile Documents` (iCloud Drive), `~/Library/CloudStorage` and every
+  `/Volumes/*`. The list can change. Each is a boundary of its own: macOS decides about it
+  apart from the others, also when one is inside another. The test ignores case, as the default APFS volume does, and treats a path through
   `/System/Volumes/Data` as the same path without it.
 - **Exception:** a path inside a project that the Mac already has is read as any other path.
   The folders above such a project are passed (one `lstat` each) on the way to it.
 - **A try, only for the path that the caller named.** `folders list`, `projects resolve` and
   `projects add` resolve the links of the requested path one part at a time. Before the
   first protected part they open that folder once. The open ends in one of three ways:
-  - it works: the command reads inside that folder as inside any other;
+  - it works: the command reads inside that folder as inside any other, up to the next
+    boundary (an open of `~/Library` does not open iCloud Drive);
   - macOS refuses it (`EPERM`): `FOLDER_NEEDS_MAC` with `reason: "denied"`;
   - it does not return, because macOS asks on the Mac: the command answers at its deadline
     of 10 seconds with `FOLDER_NEEDS_MAC` and `reason: "no_answer"`. The open stays blocked
     until the person answers. While it is, each later command for that folder answers
-    `no_answer` at once and starts no other read.
+    `no_answer` at once and starts no other read. macOS shows one prompt at a time, so
+    once an open has waited for a second, a command for another protected folder answers
+    `no_answer` at once too.
+  A read that is slow after its folder opened is a plain timeout (`PROJECTS_FAILED`): macOS
+  had allowed that folder. A path into an inner boundary passes the outer one without an
+  open, so one command makes at most one try.
 - **No try for a path that the caller did not name.** In `folders list`, a protected
   subfolder gets only its name with `needs_mac: true`; the command does not open it and does
   not follow a link into one, so a listing of the home folder makes macOS ask for nothing.

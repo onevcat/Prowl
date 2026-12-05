@@ -33,6 +33,13 @@ the Mac no longer refuses every folder in a location that macOS protects.
   - it does not return: macOS asks on the Mac. The command answers at its deadline with
     `reason` `no_answer`. `LocalFolderAttempts` remembers the folder until that open
     returns, so a later command answers `no_answer` at once and holds no other read place.
+- **Boundaries.** iCloud Drive and the cloud providers in Library have a protection of
+  their own. An open allows only the paths that macOS decides about together with the opened
+  folder; a listing of Library shows iCloud Drive by its name, and a path into it passes
+  Library without an open (from review).
+- **One range for "waits for an answer".** A command answers `no_answer` only while its
+  `opendir` has not returned, which is also the range in which a second open is refused. A
+  read that is slow after the open is a plain timeout (from review).
 - **A listing still opens no protected subfolder**, and follows no link into one: a look at
   the home folder would else ask for Desktop, Documents and Downloads at once. Such an entry
   keeps `needs_mac`, which now means "not looked inside; name it to try it".
@@ -43,8 +50,10 @@ the Mac no longer refuses every folder in a location that macOS protects.
 - **iOS** (`MirrorAddProjectModel.open`, `MirrorAddProjectView`). A protected folder is a
   row like the others. A tap asks the Mac to list it and shows progress in the row; the next
   screen opens only when the listing arrived. Else an alert gives the reason and what to do
-  on the Mac, and the person stays in the list. Confirm shows the same text for a pasted
-  path, with **Try Again**.
+  on the Mac, and the person stays in the list. The same holds for the rows that can lead
+  into a protected folder (Near Your Projects, Enclosing Folder) and for a pasted path,
+  which is resolved before Confirm opens. An answer counts only on the screen that asked:
+  after the person went elsewhere it moves nothing and shows no alert (both from review).
 - The demo Mac allows its protected folders. The UI fixture has one that is denied and one
   that opens.
 
@@ -62,13 +71,31 @@ the Mac no longer refuses every folder in a location that macOS protects.
 - **Delete from the phone is not added.** With no one-tap add, a Profile exists only after
   Save. `profiles remove` would be a new command and a new capability.
 
+## Measured
+
+On a Mac where the Debug app had no decision for Documents (2026-12-05):
+
+- `folders list ~` answers in 0.09 s, marks the four folders `needs_mac` and causes no
+  prompt.
+- `folders list ~/Documents` causes the macOS prompt and answers `no_answer` after 10.7 s.
+  While the prompt is open, the same command and `projects resolve` below Documents answer
+  `no_answer` in 0.04 s.
+- `folders list ~/Library` lists at once. `~/Library/Mail` answers `denied` at once, with no
+  prompt (it needs Full Disk Access).
+- macOS shows one prompt at a time: with the Documents prompt open, Desktop and Downloads
+  waited too and answered `no_answer` at the deadline, each holding one read. Since then,
+  once an open has waited for a second, an open of another protected folder does not start
+  and answers `no_answer` at once, so one prompt holds one read place.
+
+- After the person denied Documents: `folders list ~/Documents` and `projects resolve`
+  below it answer `denied` in under 0.1 s with no prompt, so a denial is `EPERM`.
+- After the person allowed Desktop and Downloads: both list at once, and `projects resolve`
+  below Desktop returns the project. `folders list ~` still marks all four `needs_mac`.
+- The reads that had passed their deadline ended when the prompt was answered, and no later
+  command was taken for `no_answer`.
+
 ## Left open
 
-- **Measurement on a Mac.** The three outcomes follow how macOS is known to act (a read
-  blocks while the prompt is open; a denied folder fails with `EPERM`). They were not
-  measured with a reset TCC database: `tccutil reset` needs a person at the Mac to answer.
-  The code does not depend on which read triggers the prompt: a denial and a deadline are
-  handled wherever they occur.
 - A repository whose root or Git folder is in another protected location than the named
   folder still answers `not_tried`.
 
