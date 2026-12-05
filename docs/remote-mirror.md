@@ -453,8 +453,8 @@ does not have yet. The Host runs the public `prowl projects suggest`, `prowl fol
   the folder is read; macOS denies it; or the read does not return within 10 seconds,
   because macOS asks on the Mac. The last two answer `FOLDER_NEEDS_MAC` with the reason
   (`denied`, `no_answer`). A try can so leave a macOS prompt on the Mac for the person to
-  answer there; while it is open, later requests for that folder answer `no_answer` at once
-  and start no other read.
+  answer there; while it is open, later requests for that folder and for the other
+  protected folders answer `no_answer` at once and start no other read.
 - **Confirmed target.** An add carries the root that the person saw. When the folder makes
   another project now, the Host adds nothing and answers `PROJECT_TARGET_CHANGED`.
 - **Visible on the Mac.** Each added project shows a toast in Prowl on the Mac, for example

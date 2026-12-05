@@ -48,10 +48,11 @@ when a remote caller asks, so one policy serves all four commands:
   - macOS refuses it (`EPERM`): `FOLDER_NEEDS_MAC` with `reason: "denied"`;
   - it does not return, because macOS asks on the Mac: the command answers at its deadline
     of 10 seconds with `FOLDER_NEEDS_MAC` and `reason: "no_answer"`. The open stays blocked
-    until the person answers. While it is, each later command for that folder answers
-    `no_answer` at once and starts no other read. macOS shows one prompt at a time, so
-    once an open has waited for a second, a command for another protected folder answers
-    `no_answer` at once too.
+    until the person answers.
+  macOS shows one prompt at a time, so one such open runs at a time. The next one waits for
+  its turn, which comes at once when macOS has decided. When the open before it has waited
+  for a second, it starts no read and answers `no_answer`: for the same folder, and for
+  another protected folder. `~/Library` itself never asks and is opened without a turn.
   A read that is slow after its folder opened is a plain timeout (`PROJECTS_FAILED`): macOS
   had allowed that folder. A path into an inner boundary passes the outer one without an
   open, so one command makes at most one try.

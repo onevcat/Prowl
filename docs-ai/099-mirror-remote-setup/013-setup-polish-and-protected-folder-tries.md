@@ -52,7 +52,7 @@ the Mac no longer refuses every folder in a location that macOS protects.
   screen opens only when the listing arrived. Else an alert gives the reason and what to do
   on the Mac, and the person stays in the list. The same holds for the rows that can lead
   into a protected folder (Near Your Projects, Enclosing Folder) and for a pasted path,
-  which is resolved before Confirm opens. An answer counts only on the screen that asked:
+  which is resolved before Confirm opens and goes there only with a project. An answer counts only on the screen that asked:
   after the person went elsewhere it moves nothing and shows no alert (both from review).
 - The demo Mac allows its protected folders. The UI fixture has one that is denied and one
   that opens.
@@ -83,9 +83,12 @@ On a Mac where the Debug app had no decision for Documents (2026-12-05):
 - `folders list ~/Library` lists at once. `~/Library/Mail` answers `denied` at once, with no
   prompt (it needs Full Disk Access).
 - macOS shows one prompt at a time: with the Documents prompt open, Desktop and Downloads
-  waited too and answered `no_answer` at the deadline, each holding one read. Since then,
-  once an open has waited for a second, an open of another protected folder does not start
-  and answers `no_answer` at once, so one prompt holds one read place.
+  waited too and answered `no_answer` at the deadline, each holding one read. Since then
+  one open that can ask runs at a time (`LocalFolderAttempts`): the next waits for its turn,
+  and when the open before it has waited for a second it starts no read and answers
+  `no_answer`. So one prompt holds one read place, also when requests arrive together
+  (from review). Measured again: with the Documents prompt open, Desktop and Downloads
+  answer `no_answer` in 0.04 s. Library itself never asks and is opened without a turn.
 
 - After the person denied Documents: `folders list ~/Documents` and `projects resolve`
   below it answer `denied` in under 0.1 s with no prompt, so a denial is `EPERM`.
