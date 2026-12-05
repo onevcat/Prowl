@@ -79,7 +79,9 @@ struct AgentCoordinatorProgramStatusTests {
   /// Only producers whose baseline replayed inside Prowl may drive the decision.
   @Test func defaultTableVerifiesKnownProducers() async {
     for agent in DetectedAgent.allCases {
-      let verified: [DetectedAgent] = [.claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok]
+      let verified: [DetectedAgent] = [
+        .claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok, .copilot, .qwen, .qoder,
+      ]
       let expected: ProgramStatusSupport = verified.contains(agent) ? .verified : .unverified
       #expect(ProgramStatusSupport.level(for: agent) == expected, "\(agent)")
     }
@@ -137,6 +139,9 @@ struct AgentCoordinatorProgramStatusTests {
     (.devin, "devin"),
     (.droid, "droid"),
     (.grok, "grok-build"),
+    (.copilot, "copilot"),
+    (.qwen, "qwen-code"),
+    (.qoder, "qodercli"),
   ])
   func screenOnlyProducerDecidesUnderItsOwnApp(agent: DetectedAgent, app: String) async {
     #expect(agent.programStatusApp == app)
@@ -186,6 +191,56 @@ struct AgentCoordinatorProgramStatusTests {
 
     _ = coordinator.receive(programStatus: store([idle, working, (report(.done, app: "amp"), 3)]))
     #expect(coordinator.decision?.reason.identifier == "osc.done")
+  }
+
+  @Test func copilotFirstIdleRootLeavesTheLaunchToTheScreen() async {
+    let coordinator = AgentDetectionCoordinator(sample: { _, _ in [.unavailable] })
+    let blockedScreen = AgentScreenDetection(state: .blocked, reason: .legacyDetector)
+
+    // Copilot reports `idle` as it mounts, while its folder trust dialog still waits
+    // for an answer. A wait or a dispatch must keep seeing the Blocked screen.
+    let launch = (report(.idle, app: "copilot"), TimeInterval(1))
+    let first = await coordinator.observe(
+      agent: .copilot, process: generation, screen: blockedScreen, configRoot: nil,
+      programStatus: store([launch]))
+    #expect(first?.state == .blocked)
+    #expect(first?.reason.isProgramStatus == false)
+    #expect(coordinator.isDelegated == false)
+
+    let working = (report(.working, app: "copilot"), TimeInterval(2))
+    #expect(coordinator.receive(programStatus: store([launch, working])) != .none)
+    #expect(coordinator.decision?.reason.identifier == "osc.working")
+    #expect(coordinator.isDelegated)
+
+    // A later `idle` (an interrupted turn) is the producer's word again.
+    _ = coordinator.receive(programStatus: store([launch, working, (report(.idle, app: "copilot"), 3)]))
+    #expect(coordinator.decision?.reason.identifier == "osc.idle")
+  }
+
+  @Test func copilotIdleRootAfterAnotherProgramsRootIsStillTheFirst() async {
+    let coordinator = AgentDetectionCoordinator(sample: { _, _ in [.unavailable] })
+    let blockedScreen = AgentScreenDetection(state: .blocked, reason: .legacyDetector)
+
+    // Another program reported in this pane after the process started; its root says
+    // nothing about Copilot, so Copilot's mount `idle` is still the first of its own.
+    let decision = await coordinator.observe(
+      agent: .copilot, process: generation, screen: blockedScreen, configRoot: nil,
+      programStatus: store([(report(.working, app: "foreign"), 1), (report(.idle, app: "copilot"), 2)]))
+    #expect(decision?.state == .blocked)
+    #expect(decision?.reason.isProgramStatus == false)
+    #expect(coordinator.isDelegated == false)
+  }
+
+  @Test func copilotIdleRootAfterAnEarlierProcessIsStillTheFirst() async {
+    let coordinator = AgentDetectionCoordinator(sample: { _, _ in [.unavailable] })
+
+    // The predecessor was killed without `clear`, so its root is still stored. The
+    // new process's mount `idle` replaces it and is still its first report.
+    let decision = await coordinator.observe(
+      agent: .copilot, process: generation, screen: legacyWorking, configRoot: nil,
+      programStatus: store([(report(.done, app: "copilot"), -5), (report(.idle, app: "copilot"), 1)]))
+    #expect(decision?.reason.isProgramStatus == false)
+    #expect(coordinator.isDelegated == false)
   }
 
   @Test func codexReportsDriveLifecycleAndClearRestoresTheProvider() async {

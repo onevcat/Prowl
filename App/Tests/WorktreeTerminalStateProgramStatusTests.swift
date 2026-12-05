@@ -302,6 +302,9 @@ struct WorktreeTerminalStateProgramStatusTests {
     (.devin, "devin", "devin"),
     (.droid, "droid", "droid"),
     (.grok, "grok", "grok-build"),
+    (.copilot, "copilot", "copilot"),
+    (.qwen, "qwen", "qwen-code"),
+    (.qoder, "qodercli", "qodercli"),
   ])
   func productionTableVerifiesScreenOnlyProducer(agent: DetectedAgent, executable: String, app: String) async {
     let probe = Probe()

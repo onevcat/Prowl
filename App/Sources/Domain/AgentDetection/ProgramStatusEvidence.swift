@@ -13,11 +13,13 @@ nonisolated enum ProgramStatusSupport: Equatable, Sendable {
   /// A producer is flipped once its baseline has replayed inside Prowl: Claude Code
   /// (2.1.295 and later, docs-ai 079.004) in slice 3, Pi (1.1.0 and later,
   /// docs-ai 079.005) in slice 4, Oh My Pi (18.8.7 and later, docs-ai 079.006),
-  /// Codex (0.163.0 and later, docs-ai 079.007), and Amp, Antigravity, Devin, Droid,
-  /// and Grok Build (docs-ai 079.008).
+  /// Codex (0.163.0 and later, docs-ai 079.007), Amp, Antigravity, Devin, Droid,
+  /// and Grok Build (docs-ai 079.008), and Copilot (1.0.107 and later), Qwen Code
+  /// (0.26.9 and later), and Qoder (docs-ai 079.009).
   static func level(for agent: DetectedAgent) -> ProgramStatusSupport {
     switch agent {
-    case .claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok: .verified
+    case .claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok, .copilot, .qwen, .qoder:
+      .verified
     default: .unverified
     }
   }
@@ -38,6 +40,9 @@ extension DetectedAgent {
     case .devin: "devin"
     case .droid: "droid"
     case .grok: "grok-build"
+    case .copilot: "copilot"
+    case .qwen: "qwen-code"
+    case .qoder: "qodercli"
     default: nil
     }
   }
@@ -104,6 +109,14 @@ nonisolated struct ProgramStatusEvidence: Equatable, Sendable {
     // Amp sends its only `idle` when the first prompt is entered, seconds before that
     // turn's `working`, so it says nothing about the pane: the screen rules decide.
     if root.state == .idle, app == DetectedAgent.amp.programStatusApp { return nil }
+    // Copilot reports `idle` as it mounts, also while its folder trust dialog waits for
+    // an answer. Its first root of the process leaves the screen rules to decide: an
+    // earlier root counts only when it is also eligible (this producer, this process).
+    if root.state == .idle, app == DetectedAgent.copilot.programStatusApp,
+      !(store.previousRoot.map(eligible) ?? false)
+    {
+      return nil
+    }
     let blocked = store.children.first { $0.state == .blocked && eligible($0) }
     self.init(
       root: root.state,

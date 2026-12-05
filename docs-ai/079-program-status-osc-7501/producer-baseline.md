@@ -206,6 +206,44 @@ session, `working` → `idle` with no `done` or `error`
 ([#60466](https://github.com/anomalyco/opencode/issues/60466)). It stays unverified: Prowl
 supports the v1 line, and v2 needs its own work.
 
+## Copilot, Qwen Code, Qoder (2026-12-05, macOS)
+
+Recorded with `scripts/program_status_probe.py` (launch, no prompt unless noted). Copilot
+1.0.114 with its signed-in account; Qwen Code 0.29.4 (the npm bundle, run with `node`,
+signed out); Qoder 1.1.93 with its signed-in account and model DeepSeek-Flash. Release
+sources: Copilot 1.0.107 release notes ("Interactive CLI reports program status to
+supporting terminals"), [QwenLM/qwen-code#16407](https://github.com/QwenLM/qwen-code/pull/16407)
+(first in v0.26.9). Qoder ships the same encoder as Qwen Code with `app=qodercli`, a
+support query, and `QODER_PROGRAM_STATUS` (`1` forces reports on and skips the query,
+`0` turns them off).
+
+| Scenario | Copilot | Qwen Code | Qoder |
+| --- | --- | --- | --- |
+| Support query | no | no | yes, before DA1 |
+| `app` | `copilot` | `qwen-code` | `qodercli` |
+| First report | `idle` at 4.9 s, while the folder trust dialog is still open | `blocked:kind=auth` at 0.85 s (signed out) | none in the harness, which answers DA1 before the query (see 009); with `QODER_PROGRAM_STATUS=1`, `idle` at 0.3 s |
+| Prompt (Qoder with the variable) | not run | not run | `working` within 0.05 s of Enter, `done` 1.4 s later |
+| Exit | not recorded | `clear` | `clear` |
+| Child records | none seen | none (the encoder writes the root only) | none seen |
+
+## Agents without a producer (2026-12-05)
+
+Checked on the newest public release, as on 2026-10-31.
+
+| Agent | Version | Evidence | Result |
+| --- | --- | --- | --- |
+| Cline | 3.0.76 | static (darwin-arm64 binary) | none |
+| Cursor | 2026.12.04-3564be9 | static (agent CLI package) | none |
+| Gemini | 0.72.0 | static | none; [#29918](https://github.com/google-gemini/gemini-cli/pull/29918) was closed unmerged (no `help wanted` label), [#29710](https://github.com/google-gemini/gemini-cli/issues/29710) is open at p3 |
+| Kimi | 1.52.0 | unchanged since 2026-10-31 | none |
+| OpenCode v1 | 1.19.6 | static (darwin-arm64 binary) | none |
+| TRAE | — | not checked | Enterprise only and not installed on the survey machine; a Codex fork, so a rebase on Codex 0.163.0 or later can bring reports |
+
+OpenCode v2 (2.4.5) still reports without `done` or `error`
+([#60411](https://github.com/anomalyco/opencode/issues/60411)), without a root `clear` on
+exit ([#60466](https://github.com/anomalyco/opencode/issues/60466)), and with one state for
+every terminal of a directory ([#63134](https://github.com/anomalyco/opencode/issues/63134)).
+
 ## Verification inside Prowl
 
 Filled in by the slice that marks a producer verified (slices 3 and 4 of
@@ -360,3 +398,28 @@ the key or command and CLI-polled at 250 ms.
 
 Not exercised: `kind=auth` inside Prowl, Amp, Antigravity, Devin, and Grok Build provider
 failures, a Grok Build child `blocked` record, long-running subagents, and remote panes.
+
+### Copilot, Qwen Code, Qoder
+
+Replayed on 2026-12-05 with the 079.009 Debug build in an isolated instance
+(`CFFIXED_USER_HOME`, `PROWL_DEBUG_DATA_DIRECTORY`, own socket, launched with `open -n`) on
+Copilot 1.0.121 (model `auto` for the session), Qwen Code 0.29.4 (`--auth-type openai`
+against a local mock, see 009), and Qoder 1.1.106 (DeepSeek-Flash). Offsets are from the key
+or command and CLI-polled at 250 ms.
+
+| Scenario | Copilot | Qwen Code | Qoder |
+| --- | --- | --- | --- |
+| Launch, trust dialog | before the launch rule: `osc.idle` while the dialog was open. With it: Blocked from the screen rules (`legacy.detector`); `agents wait --until idle --timeout 3` returned `WAIT_TIMEOUT` | no dialog; `osc.idle` within 1.2 s | `osc.blocked.permission` within 0.8 s |
+| Dialog accepted | screen Idle (a Done badge from the Blocked → Idle step, as for Claude Code in 004) | — | `osc.idle` within 0.2 s |
+| Prompt, finish | `osc.working` within 1.5 s, `osc.done` | `osc.working` within 0.3 s, `osc.done` | `osc.working` within 0.4 s, `osc.done` |
+| Approval (`touch`) | `osc.blocked.permission`; Enter → `osc.working` → `osc.done`, the file existed | the same | the same |
+| Question tool | `ask_user`: `osc.blocked.question`; Enter → `osc.working` → `osc.done` | `ask_user_question`: the same | `AskUserQuestion`: the same |
+| Cancel | Esc does nothing; Ctrl+C → `osc.idle` within 0.3 s. A wait armed during the turn resolved 2.3 s after Ctrl+C | Esc → `osc.idle` within 0.3 s | Esc → `osc.idle` within 0.4 s |
+| Provider failure | unavailable model → `osc.error` | 401 from the mock → `osc.error` | not run |
+| Exit | released in 2.1 s (`/exit`), 2.8 s (Ctrl+C twice) | released in 0.4 s (`/quit`) | released in 1.3 s (`/quit`, one `legacy.detector` poll first) |
+| `kill -9` | released in 0.7 s | released in 0.3 s | released in 0.2 s |
+| Relaunch in the same pane | `legacy.detector` until the first prompt (launch rule) | `osc.idle` within 0.9 s | `osc.idle` within 0.5 s (trusted folder) |
+| `agents dispatch` on `osc.idle` | admitted; the turn ran and asked to approve `prowl agents dispatch-complete` (`osc.blocked.permission`) | admitted; `osc.working` → `osc.done` | admitted, but Qoder kept the injected prompt as `[Pasted Text: 10 lines]` and did not submit it. Qoder has no composer adapter, so Prowl writes the text and Enter directly, and Qoder takes that Enter as part of the paste. The delivery path does not read program status; the same happens without this change |
+
+Not exercised: Agent Profile launch, `kind=auth` inside Prowl, Qoder provider failures, child
+records, long-running subagents, and remote panes.
