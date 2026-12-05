@@ -98,7 +98,7 @@ final class ProjectsCommandHandler: CommandHandler {
 
   private func listFolders(_ input: FoldersListInput) async throws -> FoldersListCommandPayload {
     let requestedPath = input.path
-    let attempt = LocalFolderAttempt(attempts)
+    let attempt = makeAttempt()
     let browser: LocalFolderBrowser
     let result: Result<LocalFolderBrowser.Listing, LocalFolderBrowser.ListError>
     do {
@@ -147,7 +147,7 @@ final class ProjectsCommandHandler: CommandHandler {
   /// holds for the folder and for its repository root.
   private func resolve(path: String) async throws -> ResolvedProject {
     guard path.hasPrefix("/") else { throw Failure.invalidArgument("The path must be absolute: \(path)") }
-    let attempt = LocalFolderAttempt(attempts)
+    let attempt = makeAttempt()
     do {
       return try await resolve(path: path, attempt: attempt)
     } catch Failure.readTimedOut {
@@ -291,6 +291,19 @@ final class ProjectsCommandHandler: CommandHandler {
   }
 
   // MARK: - Helpers
+
+  /// The attempts of one command. While an open waits for its turn it reads nothing, so it
+  /// gives its read place back for that time: requests that wait behind a macOS prompt
+  /// leave the places to folders that need no prompt. It takes the place again without a
+  /// test of the limit: one open has the turn at a time, so the count passes
+  /// `maximumReads` by one read at most, and a wait that ends in `no_answer` reads nothing
+  /// more.
+  private func makeAttempt() -> LocalFolderAttempt {
+    let reads = reads
+    return LocalFolderAttempt(attempts) { waiting in
+      reads.withValue { $0 += waiting ? -1 : 1 }
+    }
+  }
 
   /// Runs `body` with a browser that knows the projects of the Mac, within the folder
   /// deadline. It waits for the project list to load after launch: before that, a folder

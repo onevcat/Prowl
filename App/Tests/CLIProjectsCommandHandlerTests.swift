@@ -163,38 +163,67 @@ struct CLIProjectsCommandHandlerTests {
     #expect(stub.started.isEmpty)
   }
 
-  /// Requests for three protected folders arrive together while macOS asks about the first.
-  /// One open runs; the others wait for their turn and then answer `no_answer`. A folder
-  /// that is not protected lists in that window: the waiting requests leave read places.
+  /// macOS asks about one protected folder, and requests for protected folders arrive until
+  /// every read place is taken. One open runs; the others wait for their turn
+  /// without a read place, then answer `no_answer`. A folder that is not protected lists
+  /// in that window, and so does Library, which macOS never asks about.
   @Test func foldersThatAreNotProtectedListWhileProtectedOnesWait() async throws {
-    for name in ["Desktop", "Downloads"] {
+    for name in ["Desktop", "Downloads", "Library"] {
       try fileManager.createDirectory(atPath: "\(home)/\(name)", withIntermediateDirectories: true)
     }
     let gate = DispatchSemaphore(value: 0)
-    let opens = LockIsolated(0)
+    let opens = LockIsolated<[String]>([])
+    let library = "\(home)/Library"
     var fileSystem = LocalFileSystem.live
-    fileSystem.open = { _ in
-      opens.withValue { $0 += 1 }
+    let live = LocalFileSystem.live
+    fileSystem.open = { path in
+      opens.withValue { $0.append(path) }
+      guard path != library else { return live.open(path) }
       gate.wait()
       return .opened
     }
     let handler = makeHandler(
-      AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(5), promptDelay: .milliseconds(400))
+      AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(5), promptDelay: .milliseconds(600))
 
     let first = Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/Documents"))) }
-    while opens.value == 0 { try await Task.sleep(for: .milliseconds(5)) }
-    let others = ["Desktop", "Downloads"].map { name in
+    while opens.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    // With the open that waits, these fill every read place until they wait for their turn.
+    let waiters = ["Desktop", "Downloads", "Documents/secret"]
+    #expect(waiters.count + 1 == ProjectsCommandHandler.maximumReads)
+    let others = waiters.map { name in
       Task { await send(handler, .foldersList(FoldersListInput(path: "\(home)/\(name)"))) }
     }
+    // The requests are in the wait for their turn now.
+    try await Task.sleep(for: .milliseconds(150))
     let ordinary = await send(handler, .foldersList(FoldersListInput(path: "\(home)/code")))
+    let libraryListing = await send(handler, .foldersList(FoldersListInput(path: library)))
 
-    #expect(ordinary.ok)
-    for (task, name) in zip(others, ["Desktop", "Downloads"]) {
-      #expect(try needsMacDetails(await task.value) == .init(path: "\(home)/\(name)", reason: .noAnswer))
+    #expect(ordinary.ok, "\(String(describing: ordinary.error))")
+    #expect(libraryListing.ok, "\(String(describing: libraryListing.error))")
+    for task in others {
+      #expect(try needsMacDetails(await task.value).reason == .noAnswer)
     }
-    #expect(opens.value == 1)
+    #expect(opens.value == ["\(home)/Documents", library])
     gate.signal()
     #expect(await first.value.ok)
+  }
+
+  /// Library itself never makes macOS ask. An open of it that is slow is a plain timeout.
+  @Test func aSlowOpenOfLibraryIsAPlainTimeout() async throws {
+    try fileManager.createDirectory(atPath: "\(home)/Library", withIntermediateDirectories: true)
+    let gate = DispatchSemaphore(value: 0)
+    var fileSystem = LocalFileSystem.live
+    fileSystem.open = { _ in
+      gate.wait()
+      return .opened
+    }
+    let handler = makeHandler(AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(100))
+
+    let response = await send(handler, .foldersList(FoldersListInput(path: "\(home)/Library")))
+
+    #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    #expect(response.error?.message == "Timed out while reading folders on the Mac.")
+    gate.signal()
   }
 
   /// macOS allowed the folder (its open works), and a later read of it is slow. That is a

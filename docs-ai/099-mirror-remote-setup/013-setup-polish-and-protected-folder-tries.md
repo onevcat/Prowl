@@ -88,7 +88,9 @@ On a Mac where the Debug app had no decision for Documents (2026-12-05):
   and when the open before it has waited for a second it starts no read and answers
   `no_answer`. So one prompt holds one read place, also when requests arrive together
   (from review). Measured again: with the Documents prompt open, Desktop and Downloads
-  answer `no_answer` in 0.04 s. Library itself never asks and is opened without a turn.
+  answer `no_answer` in 0.04 s. Library itself never asks and is opened without a turn. A request that waits for its turn
+  gives its read place back, so folders that need no prompt keep listing (from review).
+- A prompt stays on the Mac after Prowl quits, until a person answers it.
 
 - After the person denied Documents: `folders list ~/Documents` and `projects resolve`
   below it answer `denied` in under 0.1 s with no prompt, so a denial is `EPERM`.

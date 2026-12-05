@@ -101,10 +101,13 @@ nonisolated final class LocalFolderAttempts: Sendable {
   }
 
   /// Opens `path`. `canAsk` is false for a folder that macOS never asks about (Library
-  /// itself): it opens at once, also while another open waits for the person.
-  fileprivate func open(_ path: String, canAsk: Bool, with fileSystem: LocalFileSystem) -> Outcome {
+  /// itself): it opens at once, also while another open waits for the person. `waiting` is
+  /// told when this open starts and stops waiting for its turn.
+  fileprivate func open(
+    _ path: String, canAsk: Bool, with fileSystem: LocalFileSystem, waiting: (Bool) -> Void
+  ) -> Outcome {
     if canAsk {
-      guard admit() else { return .noAnswer }
+      guard admit(waiting) else { return .noAnswer }
     }
     defer { if canAsk { admitted.setValue(nil) } }
     switch fileSystem.open(path) {
@@ -115,8 +118,11 @@ nonisolated final class LocalFolderAttempts: Sendable {
   }
 
   /// Waits for the turn of this open. False when the open before it waits for the person.
-  /// It blocks the calling thread, as the open itself does.
-  private func admit() -> Bool {
+  /// It blocks the calling thread, as the open itself does, but reads nothing meanwhile:
+  /// `waiting` lets the caller give its read place to others for that time.
+  private func admit(_ waiting: (Bool) -> Void) -> Bool {
+    var waits = false
+    defer { if waits { waiting(false) } }
     while true {
       let now = ContinuousClock.now
       // The start of the open before this one; nil when this one has the turn now.
@@ -129,6 +135,10 @@ nonisolated final class LocalFolderAttempts: Sendable {
       }
       guard let earlier else { return true }
       if now - earlier > promptDelay { return false }
+      if !waits {
+        waits = true
+        waiting(true)
+      }
       Thread.sleep(forTimeInterval: 0.005)
     }
   }
@@ -147,12 +157,17 @@ nonisolated final class LocalFolderAttempt: Sendable {
 
   private let attempts: LocalFolderAttempts
   private let state = LockIsolated(State())
+  private let waitingForTurn: @Sendable (Bool) -> Void
 
-  init(_ attempts: LocalFolderAttempts) {
+  /// `waitingForTurn` is called with true when an open of this command starts to wait for
+  /// its turn, and with false when that wait ends. The command reads nothing in between.
+  init(_ attempts: LocalFolderAttempts, waitingForTurn: @escaping @Sendable (Bool) -> Void = { _ in }) {
     self.attempts = attempts
+    self.waitingForTurn = waitingForTurn
   }
 
-  /// The protected folder whose open has not returned.
+  /// The protected folder whose open has not returned and can wait for the person. A slow
+  /// open of a folder that macOS never asks about is not one.
   var waitingPath: String? { state.withValue(\.opening) }
 
   fileprivate var opened: [String] { state.withValue(\.opened) }
@@ -160,8 +175,8 @@ nonisolated final class LocalFolderAttempt: Sendable {
   fileprivate func open(
     _ path: String, canAsk: Bool, with fileSystem: LocalFileSystem
   ) -> LocalFolderAttempts.Outcome {
-    state.withValue { $0.opening = path }
-    let outcome = attempts.open(path, canAsk: canAsk, with: fileSystem)
+    if canAsk { state.withValue { $0.opening = path } }
+    let outcome = attempts.open(path, canAsk: canAsk, with: fileSystem, waiting: waitingForTurn)
     state.withValue {
       $0.opening = nil
       if outcome == .opened { $0.opened.append(path) }
