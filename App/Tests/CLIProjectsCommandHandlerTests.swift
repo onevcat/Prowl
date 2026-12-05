@@ -271,6 +271,10 @@ struct CLIProjectsCommandHandlerTests {
     let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
 
     #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    #expect(
+      response.error?.message
+        == "The project app was added on the Mac, but it did not load: Timed out while waiting for the project to load."
+    )
     while stub.consumed.isEmpty { await Task.yield() }
     #expect(stub.consumed.count == 1)
   }
