@@ -74,8 +74,10 @@ nonisolated enum MirrorSetupAnswer<Payload: Decodable> {
     struct Details: Decodable, Equatable {
       /// `execution_mode` or `extra_arguments`, for `UNRESTRICTED_NEEDS_CONFIRMATION`.
       var cause: String?
-      /// The protected folder, for `FOLDER_NEEDS_MAC`.
+      /// The protected folder, for `FOLDER_NEEDS_MAC`, and why the Mac could not read it:
+      /// `denied`, `no_answer` or `not_tried`. A Mac before the tries sends no reason.
       var path: String?
+      var reason: String?
       /// The root that the person confirmed and the root that the folder makes now, for
       /// `PROJECT_TARGET_CHANGED`.
       var expectedRoot: String?
@@ -86,7 +88,7 @@ nonisolated enum MirrorSetupAnswer<Payload: Decodable> {
       var name: String?
 
       enum CodingKeys: String, CodingKey {
-        case cause, path, root, added, name
+        case cause, path, reason, root, added, name
         case expectedRoot = "expected_root"
       }
     }

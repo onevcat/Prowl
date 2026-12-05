@@ -689,8 +689,9 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["created-mirror"].waitForExistence(timeout: 5))
   }
 
-  /// New Profile from New Session (docs-ai 099): after the save the new Profile is the
-  /// selection, and the typed message is still there.
+  /// Add Profile from New Session (docs-ai 099): the sheet first asks what the Profile
+  /// starts from. After the save the new Profile is the selection, and the typed message is
+  /// still there.
   @MainActor
   func testNewProfileFromNewSessionIsSelectedAndKeepsTheMessage() {
     let app = XCUIApplication()
@@ -708,19 +709,26 @@ final class ProwlMirror_iOSUITests: XCTestCase {
 
     app.descendants(matching: .any).matching(identifier: "launch-profile").firstMatch.tap()
     // A menu item is found by its title; menus do not pass identifiers on.
-    let newProfile = app.buttons["New Profile…"]
+    let newProfile = app.buttons["Add Profile…"]
     XCTAssertTrue(newProfile.waitForExistence(timeout: 5))
-    attach("Profile menu with New Profile and Edit")
+    attach("Profile menu with Add Profile and Edit")
     newProfile.tap()
+
+    // The first step: an agent of the Mac, or a Profile to copy. Nothing is saved yet.
+    let copy = app.buttons["profile-editor-copy-fixture-profile"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["profile-editor-choose-claude"].exists)
+    XCTAssertFalse(app.buttons["profile-editor-save"].exists)
+    attach("Add Profile: choose an agent or a copy")
+    copy.tap()
 
     let save = app.buttons["profile-editor-save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)
     waitForExpectations(timeout: 10)
-    // The first choice is a copy of the selected Profile.
     let name = app.textFields["profile-editor-name"]
     XCTAssertEqual(name.value as? String, "Codex Copy")
-    attach("New Profile sheet")
+    attach("Add Profile sheet")
     save.tap()
 
     XCTAssertFalse(save.waitForExistence(timeout: 3))
@@ -761,13 +769,26 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
     attach("Suggested projects")
 
-    // Browse starts at the home folder; a protected folder says to add it on the Mac.
+    // Browse starts at the home folder. The Mac tries a protected folder when it is opened:
+    // one that macOS denies stays closed and says why, one that it allows opens.
     app.buttons["add-project-browse"].tap()
-    let documents = app.descendants(matching: .any).matching(identifier: "add-project-needs-mac-Documents").firstMatch
+    let documents = app.buttons["add-project-protected-Documents"]
     XCTAssertTrue(documents.waitForExistence(timeout: 10))
     XCTAssertTrue(app.textFields["add-project-path"].exists)
     attach("Browse the home folder")
-    // The back button of the sheet, before "Use Folder".
+    documents.tap()
+    let denied = app.alerts["macOS Does Not Allow This Folder"]
+    XCTAssertTrue(denied.waitForExistence(timeout: 10))
+    attach("A protected folder that macOS denies")
+    // The alert reports its button twice (the button and its label).
+    denied.buttons["OK"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 5))
+    app.buttons["add-project-protected-Desktop"].tap()
+    XCTAssertTrue(app.navigationBars["Desktop"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Sketches"].exists)
+    attach("A protected folder that macOS allows")
+    // The back buttons of the sheet, before "Use Folder".
+    app.navigationBars["Desktop"].buttons.element(boundBy: 0).tap()
     app.navigationBars["Home"].buttons.element(boundBy: 0).tap()
 
     XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
@@ -822,7 +843,7 @@ final class ProwlMirror_iOSUITests: XCTestCase {
   /// Settings → Agent Profiles → a Mac (docs-ai 099): the Profiles of the Mac, and one tap
   /// that adds a Profile for an installed agent that has none.
   @MainActor
-  func testSettingsListsTheProfilesOfAMacAndAddsOneForAnInstalledAgent() {
+  func testSettingsListsTheProfilesOfAMacAndAddsOne() {
     let app = XCUIApplication()
     app.launchArguments = ["--mirror-ui-connection-fixture"]
     app.launch()
@@ -836,21 +857,37 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     attach("Settings with Agent Profiles")
     link.tap()
 
-    let add = app.buttons["add-profile-claude"]
+    let add = app.buttons["host-add-profile"]
     XCTAssertTrue(add.waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["Codex"].exists)
-    XCTAssertTrue(app.buttons["host-new-profile"].exists)
     attach("Agent Profiles of a Mac")
+
+    // Cancel in the sheet leaves the Mac as it was.
     add.tap()
+    let claude = app.buttons["profile-editor-choose-claude"]
+    XCTAssertTrue(claude.waitForExistence(timeout: 10))
+    attach("Add Profile: choose an agent")
+    app.buttons["profile-editor-cancel"].tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Claude Code"].exists)
+
+    add.tap()
+    XCTAssertTrue(claude.waitForExistence(timeout: 10))
+    claude.tap()
+    let save = app.buttons["profile-editor-save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 10)
+    attach("Add Profile: the new Profile before the save")
+    save.tap()
 
     XCTAssertTrue(app.staticTexts["Claude Code"].waitForExistence(timeout: 10))
-    XCTAssertFalse(add.waitForExistence(timeout: 2))
-    attach("After one-tap Add")
+    attach("After Add Profile")
   }
 
   /// After pairing (docs-ai 099): a Mac with no pane and no Agent Profile shows the Profile
-  /// step on the empty Agents screen. A failed read stays visible with a retry, and one tap
-  /// adds a Profile for an installed agent.
+  /// step on the empty Agents screen. A failed read stays visible with a retry, and Add
+  /// Profile makes the first one.
   @MainActor
   func testANewMacOffersTheFirstProfileOnTheEmptyAgentsScreen() {
     let app = XCUIApplication()
@@ -867,15 +904,23 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     Thread.sleep(forTimeInterval: 9)
     retry.tap()
 
-    let add = app.buttons["add-profile-claude"]
+    let add = app.buttons["host-add-profile"]
     XCTAssertTrue(add.waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["missing-profile-step"].exists)
-    XCTAssertTrue(app.buttons["add-profile-codex"].exists)
     attach("First steps on a Mac without a Profile")
     add.tap()
+    let claude = app.buttons["profile-editor-choose-claude"]
+    XCTAssertTrue(claude.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["profile-editor-choose-codex"].exists)
+    claude.tap()
+    let save = app.buttons["profile-editor-save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)
+    waitForExpectations(timeout: 10)
+    save.tap()
 
     // The Mac has a Profile that can start a session now: the step goes away.
-    XCTAssertFalse(add.waitForExistence(timeout: 5))
+    XCTAssertTrue(add.waitForNonExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["missing-profile-step"].exists)
     attach("After the first Profile")
   }
@@ -984,7 +1029,7 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     let addProject = app.buttons["missing-project-add"]
     XCTAssertTrue(addProject.waitForExistence(timeout: 20))
     XCTAssertTrue(app.staticTexts["missing-project-step"].exists)
-    XCTAssertTrue(app.buttons["add-profile-claude"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["host-add-profile"].waitForExistence(timeout: 10))
     attach("First steps on a Mac without a project and a Profile")
     addProject.tap()
 
@@ -1002,7 +1047,7 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     // The Mac has a project now: the step goes away, and the Profile step stays.
     XCTAssertTrue(addProject.waitForNonExistence(timeout: 10))
     XCTAssertFalse(app.staticTexts["missing-project-step"].exists)
-    XCTAssertTrue(app.buttons["add-profile-claude"].exists)
+    XCTAssertTrue(app.buttons["host-add-profile"].exists)
     attach("After the first project")
   }
 

@@ -52,9 +52,15 @@ struct MirrorProjectSetupTests {
 
   private func makeService(_ stub: AppStub) -> MirrorCommandService {
     let addTimeout = Duration.seconds(30)
+    // macOS denies this app the Documents folder of the test home.
+    var fileSystem = LocalFileSystem.live
+    let live = LocalFileSystem.live
+    let documents = "\(home)/Documents"
+    fileSystem.open = { $0 == documents ? .denied : live.open($0) }
     let handler = ProjectsCommandHandler(
       environment: .init(
         home: home,
+        fileSystem: fileSystem,
         projectRoots: { stub.projectRoots },
         isReady: { true },
         resolveAdd: { url in

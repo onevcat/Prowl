@@ -50,7 +50,8 @@ final class MirrorAddProjectModel {
     let isAccessible: Bool
     let isHidden: Bool
     let alreadyAdded: Bool
-    /// macOS protects the folder. The Mac does not look inside it for this device.
+    /// macOS protects the folder, and the listing did not look inside it. The Mac tries the
+    /// folder when the person opens it (`open`).
     let needsMac: Bool
     var id: String { path }
 
@@ -89,10 +90,91 @@ final class MirrorAddProjectModel {
   enum Confirmation: Equatable {
     case resolving
     case failed(String)
-    /// The folder, or its repository, is in a location that macOS protects. The person adds
-    /// it in Prowl on the Mac once.
-    case needsMac(path: String)
+    /// The folder, or its repository, is in a location that macOS protects, and the Mac
+    /// could not read it.
+    case needsMac(Protected)
     case resolved(Project)
+  }
+
+  /// A folder that macOS protects and that the Mac could not read (`FOLDER_NEEDS_MAC`).
+  struct Protected: Equatable {
+    enum Reason: String, Equatable {
+      /// macOS refused the read: Prowl is not allowed this folder.
+      case denied
+      /// The read did not return in time: macOS is probably asking on the Mac.
+      case noAnswer = "no_answer"
+      /// The Mac did not try the folder. A Mac before the tries answers this for every
+      /// protected folder.
+      case notTried = "not_tried"
+    }
+
+    let path: String
+    let reason: Reason
+
+    init(path: String, reason: Reason = .notTried) {
+      self.path = path
+      self.reason = reason
+    }
+
+    fileprivate init(_ rejection: MirrorSetupAnswer<some Decodable>.Rejection, requested: String) {
+      path = rejection.details?.path ?? requested
+      reason = rejection.details?.reason.flatMap(Reason.init(rawValue:)) ?? .notTried
+    }
+
+    var title: String {
+      switch reason {
+      case .denied: String(localized: "macOS Does Not Allow This Folder")
+      case .noAnswer: String(localized: "The Mac Did Not Answer")
+      case .notTried: String(localized: "Add This Folder on the Mac")
+      }
+    }
+
+    var message: String {
+      switch reason {
+      case .denied:
+        String(
+          localized: """
+            Prowl on the Mac may not read “\(path)”. Allow Prowl in System Settings › Privacy & \
+            Security on the Mac: Files and Folders, or Full Disk Access for a folder of another app.
+            """)
+      case .noAnswer:
+        String(
+          localized: """
+            macOS is probably asking on the Mac whether Prowl may read “\(path)”, or another \
+            folder before it. Answer there, then try again.
+            """)
+      case .notTried:
+        String(
+          localized: """
+            “\(path)” is in a location that macOS protects, such as Documents or Desktop. Add \
+            the folder in Prowl on the Mac once.
+            """)
+      }
+    }
+  }
+
+  /// Why a folder did not open (`open`). The screen that asked stays and shows this.
+  struct OpenFailure: Equatable {
+    let title: String
+    let message: String
+
+    init(title: String, message: String) {
+      self.title = title
+      self.message = message
+    }
+
+    init(_ protected: Protected) {
+      self.init(title: protected.title, message: protected.message)
+    }
+  }
+
+  /// How an open before a navigation ended.
+  enum Opening: Equatable {
+    /// The Mac answered: the screen can go on.
+    case listed
+    case failed(OpenFailure)
+    /// The person left the screen that asked, or another open replaced this one.
+    case abandoned
   }
 
   /// A project that the Mac has now.
@@ -110,6 +192,10 @@ final class MirrorAddProjectModel {
   private(set) var suggestions: Load<[Suggestion]>?
   /// The listings by folder; the key nil is the home folder.
   private(set) var folders: [String?: Load<Folder>] = [:]
+  /// The folder that the Mac opens now, before the screen goes there (`open`).
+  private(set) var openingPath: String?
+  /// Counts the opens. Only the newest one that was not abandoned has a result.
+  private var openCount = 0
   /// The folder that Confirm is about.
   private(set) var confirmedPath: String?
   private(set) var confirmation: Confirmation?
@@ -197,6 +283,62 @@ final class MirrorAddProjectModel {
     }
   }
 
+  /// Opens a folder before the screen goes there: the Mac lists it, and tries it when macOS
+  /// protects it. Most people have allowed Prowl these folders on the Mac, so the try
+  /// usually works. `.listed` means the listing is in `folders`.
+  func open(_ path: String) async -> Opening {
+    await opening(path) {
+      do {
+        switch try await self.ask(.foldersList(.init(path: path)), as: Folder.self) {
+        case .success(let folder):
+          self.folders[path] = .loaded(folder)
+          return .listed
+        case .rejected(let rejection) where rejection.code == "FOLDER_NEEDS_MAC":
+          return .failed(OpenFailure(Protected(rejection, requested: path)))
+        case .rejected(let rejection):
+          return .failed(OpenFailure(title: Self.didNotOpen, message: rejection.message))
+        }
+      } catch {
+        return Self.isCancellation(error)
+          ? .abandoned : .failed(OpenFailure(title: Self.didNotOpen, message: error.localizedDescription))
+      }
+    }
+  }
+
+  /// Resolves a pasted path before the screen goes to Confirm. Only a project goes on: a
+  /// protected folder that the Mac could not read, a path that is not a folder and a
+  /// timeout are failures here, so the person stays where they typed the path.
+  func openPasted(_ path: String) async -> Opening {
+    await opening(path) {
+      await self.resolve(path)
+      guard self.confirmedPath == path else { return .abandoned }
+      switch self.confirmation {
+      case .resolved?: return .listed
+      case .needsMac(let protected)?: return .failed(OpenFailure(protected))
+      case .failed(let reason)?: return .failed(OpenFailure(title: Self.didNotOpen, message: reason))
+      case .resolving?, nil: return .abandoned
+      }
+    }
+  }
+
+  /// The person left the screen that asked: the answer of the open in progress is dropped.
+  func abandonOpen() {
+    openCount += 1
+    openingPath = nil
+  }
+
+  private func opening(_ path: String, _ request: () async -> Opening) async -> Opening {
+    openCount += 1
+    let count = openCount
+    openingPath = path
+    let result = await request()
+    guard count == openCount else { return .abandoned }
+    openingPath = nil
+    return result
+  }
+
+  private static let didNotOpen = String(localized: "The Folder Did Not Open")
+
   /// Asks the Mac which project `path` makes. It changes nothing on the Mac.
   func resolve(_ path: String) async {
     confirmationCount += 1
@@ -213,7 +355,7 @@ final class MirrorAddProjectModel {
       case .rejected(let rejection):
         answer =
           rejection.code == "FOLDER_NEEDS_MAC"
-          ? .needsMac(path: rejection.details?.path ?? path) : .failed(rejection.message)
+          ? .needsMac(Protected(rejection, requested: path)) : .failed(rejection.message)
       }
     } catch {
       answer = Self.isCancellation(error) ? nil : .failed(error.localizedDescription)
@@ -253,7 +395,7 @@ final class MirrorAddProjectModel {
       case .rejected(let rejection):
         switch rejection.code {
         case "FOLDER_NEEDS_MAC":
-          confirmation = .needsMac(path: rejection.details?.path ?? path)
+          confirmation = .needsMac(Protected(rejection, requested: path))
         case "PROJECTS_FAILED" where rejection.details?.added == true:
           // The Mac stored the project and could not load it. The add is done: another add
           // would change nothing, so the sheet closes and New Session shows the message.

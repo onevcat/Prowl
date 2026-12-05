@@ -17,9 +17,10 @@ struct FoldersListCommand: ParsableCommand {
     commandName: "list",
     abstract: "List the subfolders of one folder. Files are not listed.",
     discussion: """
-      Prowl does not look inside a location that macOS protects (Desktop, Documents, \
-      Downloads, Library with iCloud Drive, and volumes), except inside a project that Prowl \
-      already has. Such a subfolder shows only its name and 'needs Mac'.
+      macOS protects Desktop, Documents, Downloads, Library (with iCloud Drive) and volumes. \
+      A listing does not look inside such a subfolder, except inside a project that Prowl \
+      already has: it shows only its name and 'protected, not read'. Name the folder to try \
+      it; the error is FOLDER_NEEDS_MAC when macOS denies it or asks on the Mac.
       """
   )
 

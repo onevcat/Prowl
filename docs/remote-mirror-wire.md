@@ -81,8 +81,9 @@ the public CLI inputs: `{"projectsSuggest":{"_0":{}}}`, `{"foldersList":{"_0":{â
   `foldersList` and `projectsResolve` keep no receipt; `projectsAdd` keeps one for the App
   lifetime, bound to the device that sent it.
 - Results and errors are the ones of the CLI contract (`docs-ai/013-prowl-cli/contracts/projects.md`):
-  `FOLDER_NEEDS_MAC` (with `error.details.path`) for a folder in a location that macOS
-  protects, `PROJECT_TARGET_CHANGED` (with `expected_root` and `root`), `PATH_NOT_FOUND`,
+  `FOLDER_NEEDS_MAC` (with `error.details.path` and `error.details.reason`: `denied`,
+  `no_answer` or `not_tried`; a Host before the tries sends no reason) for a folder in a
+  location that macOS protects and that the Mac could not read, `PROJECT_TARGET_CHANGED` (with `expected_root` and `root`), `PATH_NOT_FOUND`,
   `PATH_NOT_DIRECTORY`, `PROJECTS_FAILED` (with `error.details.added` when the project was
   stored but did not load). The `projectsAdd` result has `worktree_id` for
   `create`.
