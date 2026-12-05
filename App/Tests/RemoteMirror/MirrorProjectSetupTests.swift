@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -36,9 +37,12 @@ struct MirrorProjectSetupTests {
     var loadFailure: String?
     /// The add fails before it stores anything, with this message.
     var addFailure: String?
-    /// Holds the save until the test calls it.
+    /// Holds the save until the test calls it. The time then moves past the add timeout, so
+    /// the add times out after the save started, however long the folder took to resolve.
     var holdsSave = false
     var heldSave: (() -> Void)?
+    /// The time that the handler reads. It moves only when the stub moves it.
+    let now = LockIsolated(ContinuousClock.now)
   }
 
   /// The path as the saved list stores it (`/var` for `/private/var`, a trailing slash).
@@ -46,7 +50,8 @@ struct MirrorProjectSetupTests {
     RepositoryEntryNormalizer.normalize([PersistedRepositoryEntry(path: path, kind: .git)]).first?.path ?? path
   }
 
-  private func makeService(_ stub: AppStub, addTimeout: Duration = .seconds(30)) -> MirrorCommandService {
+  private func makeService(_ stub: AppStub) -> MirrorCommandService {
+    let addTimeout = Duration.seconds(30)
     let handler = ProjectsCommandHandler(
       environment: .init(
         home: home,
@@ -76,6 +81,7 @@ struct MirrorProjectSetupTests {
           }
           if stub.holdsSave {
             stub.heldSave = save
+            stub.now.withValue { $0 = $0.advanced(by: addTimeout) }
           } else {
             save()
           }
@@ -85,6 +91,7 @@ struct MirrorProjectSetupTests {
         worktreeID: { stub.loadFailure == nil && stub.projectRoots.contains($0) ? $0 : nil },
         loadFailure: { stub.projectRoots.contains($0) ? stub.loadFailure : nil },
         sleep: { _ in await Task.yield() },
+        now: { [now = stub.now] in now.value },
         pollInterval: .zero,
         addTimeout: addTimeout
       )
@@ -175,7 +182,7 @@ struct MirrorProjectSetupTests {
   @Test(.timeLimit(.minutes(1))) func aSaveThatEndsAfterTheAnswerShowsTheToastOnce() async throws {
     let stub = AppStub()
     stub.holdsSave = true
-    let service = makeService(stub, addTimeout: .milliseconds(100))
+    let service = makeService(stub)
     let changes = record(service)
     let add = request(.projectsAdd(.init(path: project, expectedRoot: stored(project))))
 
