@@ -119,7 +119,7 @@ for `build-app` + `audit`.
    release tag, up to about 30 **literals**. Skip this step when the release is urgent. Do more
    only when the user asks.
    ```bash
-   python3 scripts/localization.py debt --since "$(git describe --tags --abbrev=0)"
+   python3 scripts/localization.py debt --since "$(git describe --tags --abbrev=0 --match 'v[0-9]*')"
    ```
    (`git fetch --tags` first when `git describe` finds no tag.)
    - The command lists **places**. One literal can have several, and a debt entry is paid only

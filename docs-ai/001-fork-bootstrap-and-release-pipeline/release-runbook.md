@@ -52,6 +52,24 @@ make build-app
 
 ## Release Workflow
 
+### Platforms
+
+Prowl releases three platforms, each with its own release tags, sources, and notes. They are
+defined in `scripts/release-platforms.sh`:
+
+| Platform | Tag | Sources | Pipeline |
+| --- | --- | --- | --- |
+| `macos` | `v<VERSION>` | `App`, `CLI`, `Shared`, `Mirror/Shared`, `Mirror/Relay`, `ThirdParty`, `docs`, `skills`, workspace manifests | `scripts/release.sh` |
+| `ios` | `mirror-ios/v<VERSION>` | `Mirror/iOS` (without `AppStore/`), `Mirror/Shared` | `release-mirror-ios` skill (`scripts/release-mirror-ios.sh` + `asc`) |
+| `android` | `mirror-android/v<VERSION>` | `Mirror/Android` | none yet |
+
+`scripts/release-changes.sh` shows the commits of each platform since its last tag. The
+`/release` skill releases the platforms that were named, or every platform when none was named,
+and skips a platform without changes. `scripts/release-notes.sh --platform macos|ios` writes
+one set of notes per platform: the macOS notes leave out the Prowl Mirror apps, and the iOS
+What's New leaves out the Mac. A script that looks for the previous macOS release must match
+`v[0-9]*` (`git describe --tags --match 'v[0-9]*'`), so it does not find a `mirror-*` tag.
+
 ### Workflow UI release scope
 
 Workflow UI, action bundles, run history, and workflow-only Handoff shipped in
@@ -125,9 +143,10 @@ These diagnostics belong in the release conversation/evidence, not public releas
 Or use the `/release` command.
 
 Generate notes with `./scripts/release-notes.sh <VERSION>` before publishing. It uses
-`codex exec` with the local model configuration and writes `build/release-notes.md`.
+`codex exec` with the local model configuration and writes `build/release-notes.md` from the
+commits that changed the macOS sources.
 Review that file before running the release script. If generation fails, inspect
-`build/release-notes-generation.log`; the script falls back to GitHub auto-notes.
+`build/release-notes-generation-macos.log`; the script falls back to GitHub auto-notes.
 
 The script handles:
 1. Version bump (date-based) + signed git tag
