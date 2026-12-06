@@ -108,4 +108,4 @@ the Mac should not reach the App Store before the Mac app.
 
 One block per platform: released (version, link or submission state), skipped (no changes),
 or not releasable (no pipeline). End with what the user still has to do (verify the DMG and
-Sparkle; publish the iOS version after App Review approves it).
+Sparkle). The iOS version goes live by itself when App Review approves it.

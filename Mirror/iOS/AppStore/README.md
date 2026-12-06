@@ -19,7 +19,8 @@ The version directory must match the App Store version, which must match the bui
 
 The `release-mirror-ios` skill releases a version: it adds `metadata/version/<VERSION>/en-US.json`
 with `whatsNew`, uploads the build, tags it `mirror-ios/v<VERSION>`, stages the version with
-`asc release stage --metadata-dir ./metadata`, and submits it for review.
+`asc release stage --metadata-dir ./metadata`, and submits it for review. The release type is
+`AFTER_APPROVAL`: the version goes live when App Review approves it.
 
 ## Update the metadata
 

@@ -18,7 +18,8 @@ the commit of the submitted build, so the next release can find what changed.
 - Version: `YYYY.M.D` of the release day, no same-day suffix (iOS allows three components).
   It must be greater than the live version. The build number is `YYYYMMDDHHMM`
   (`scripts/release-mirror-ios.sh` sets both).
-- Release type: **MANUAL**. Apple's approval does not publish the version; onevcat decides.
+- Release type: **AFTER_APPROVAL**. The version goes live on the App Store as soon as App
+  Review approves it.
 - Copyright: `<YEAR> onevcat`.
 - The review contact, App Privacy, and the screenshots carry over from the previous version.
   `asc release stage` applies the listing, the categories, the age rating, and the review notes
@@ -65,13 +66,15 @@ the commit of the submitted build, so the next release can find what changed.
 6. **Stage the App Store version** (run in `Mirror/iOS/AppStore`):
    ```bash
    asc versions create --app 6831901271 --version <VERSION> --platform IOS \
-     --copyright "<YEAR> onevcat" --release-type MANUAL --if-exists skip
+     --copyright "<YEAR> onevcat" --release-type AFTER_APPROVAL --if-exists update
    asc release stage --app 6831901271 --version <VERSION> --build-id <BUILD_ID> \
      --metadata-dir ./metadata --confirm --output markdown
    ```
+   - `--if-exists update` also sets the release type of a version that exists from an
+     interrupted run.
    - `stage` reuses the version, applies the metadata, attaches the build, and runs the
      readiness checks. It must end with every step `ok` and 0 blocking findings. The usual
-     advisories (SDK not verifiable, MANUAL release, App Privacy not verifiable) are expected.
+     advisories (SDK not verifiable, App Privacy not verifiable) are expected.
    - Check What's New on the version:
      `asc localizations list --version <VERSION_ID> --output json` (the `whatsNew` field).
    - On a blocker, fix it and run the same `stage` command again; it resumes.
@@ -81,18 +84,20 @@ the commit of the submitted build, so the next release can find what changed.
    asc review submit --app 6831901271 --version <VERSION> --build-id <BUILD_ID> --confirm
    asc review status --app 6831901271
    ```
-   The state must be `WAITING_FOR_REVIEW`.
+   The state must be `WAITING_FOR_REVIEW`, and `releaseType` `AFTER_APPROVAL`
+   (`asc versions view --version-id <VERSION_ID>`).
 
 8. **Report.** Version, build number, Build ID, version ID, submission ID, tag, and the state.
-   Remind the user that the release is MANUAL.
+   The version is released automatically after approval.
 
 ## After App Review
 
-- **Approved** (`PENDING_DEVELOPER_RELEASE`): when the user says to publish, run
-  `asc versions release --version-id <VERSION_ID> --confirm`.
+- **Approved**: App Store Connect releases the version by itself (`READY_FOR_SALE` /
+  `READY_FOR_DISTRIBUTION`). Only a version whose release type was changed to MANUAL waits in
+  `PENDING_DEVELOPER_RELEASE`; publish it with `asc versions release --version-id <VERSION_ID> --confirm`.
 - **Rejected**: read the reason (`asc review status --app 6831901271`, and the Resolution
   Center in App Store Connect). A fix needs a new build: fix on `main`, then repeat from step 4
-  with the same version (`--if-exists skip` reuses it) and move the tag after confirmation.
+  with the same version (`--if-exists update` reuses it) and move the tag after confirmation.
   A metadata-only answer needs no build.
 
 ## Pitfalls
