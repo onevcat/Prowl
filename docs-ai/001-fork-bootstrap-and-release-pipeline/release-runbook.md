@@ -193,13 +193,12 @@ The release script uploads dSYMs and registers each version as a Sentry release 
 
 ### One-time setup
 
-Install `sentry-cli` (separate from the newer `sentry` CLI used for issue inspection):
+The script uses the `sentry` CLI (`brew install getsentry/tools/sentry`, signed in with
+`sentry auth login` or `SENTRY_AUTH_TOKEN`). When only the older `sentry-cli` is installed, it
+uses that instead. The organization and project default to `onevs-den` and `prowl-macos`
+(`SENTRY_ORG`, `SENTRY_PROJECT`).
 
-```bash
-brew install getsentry/tools/sentry-cli
-```
-
-Configure auth + defaults in `~/.sentryclirc`:
+`sentry-cli` reads auth + defaults from `~/.sentryclirc`:
 
 ```ini
 [auth]
@@ -217,22 +216,27 @@ Token scopes required: `event:read`, `project:read`, `project:releases`. Generat
 
 After `make archive` produces `build/Prowl.xcarchive/dSYMs/`:
 
-1. `sentry-cli releases new prowl@<VERSION>` — registers the release
-2. `sentry-cli debug-files upload --include-sources --wait <dSYM>` — uploads symbols + source context
-3. `sentry-cli releases set-commits --auto` — associates commits for "first seen in" tracking
-4. After GitHub Release is published: `sentry-cli releases finalize prowl@<VERSION>`
+1. `sentry release create onevs-den/prowl@<VERSION>` — registers the release
+2. `sentry debug-files upload --include-sources --wait` — uploads symbols + source context of
+   the archive and of Sparkle's xcframework. `sentry` 0.47 refuses a universal DWARF file
+   ("Object contains 2 architectures"), so the script uploads a copy of each dSYM per
+   architecture (`thin_dsyms`)
+3. `sentry release set-commits --auto` — associates commits for "first seen in" tracking
+4. After GitHub Release is published: `sentry release finalize onevs-den/prowl@<VERSION>`
 
 The release name `prowl@<VERSION>` matches `options.releaseName` set in `App/Sources/App/ProwlApp.swift`, so dSYMs and issues align automatically.
 
 ### Failure handling
 
-Any Sentry step that fails only prints a warning — the release continues. dSYMs can be re-uploaded later with:
+Any Sentry step that fails only prints a warning — the release continues. To upload dSYMs
+later, split each universal dSYM per architecture (`lipo <DWARF> -thin <arch> -output …` in a
+copy of the bundle), then:
 
 ```bash
-sentry-cli debug-files upload --include-sources <path-to-dSYM>
+SENTRY_ORG=onevs-den SENTRY_PROJECT=prowl-macos sentry debug-files upload --include-sources --wait <folder>
 ```
 
-To skip the entire Sentry block (e.g. emergency release, sentry-cli not installed):
+To skip the entire Sentry block (e.g. emergency release, no Sentry CLI installed):
 
 ```bash
 SKIP_SENTRY=1 ./scripts/release.sh
