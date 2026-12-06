@@ -15,6 +15,13 @@ The App Store record of Prowl Mirror (app ID `6831901271`) is kept here as files
 The version directory must match the App Store version, which must match the build's
 `CFBundleShortVersionString` (CalVer, `YYYY.M.D`, from `scripts/release-mirror-ios.sh`).
 
+## Release a version
+
+The `release-mirror-ios` skill releases a version: it adds `metadata/version/<VERSION>/en-US.json`
+with `whatsNew`, uploads the build, tags it `mirror-ios/v<VERSION>`, stages the version with
+`asc release stage --metadata-dir ./metadata`, and submits it for review. The release type is
+`AFTER_APPROVAL`: the version goes live when App Review approves it.
+
 ## Update the metadata
 
 ```bash
