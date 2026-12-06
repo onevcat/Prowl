@@ -58,11 +58,15 @@ struct PaneView: View {
 
   /// Whether a new agent's Chat can replace the wait. An agent started without a first message
   /// writes no transcript until it gets one, so a detected agent (`pending`) is enough: the Host
-  /// streams its status and startup menus, and the composer sends the first message.
-  nonisolated static func chatIsReady(
-    _ support: MirrorPaneDescriptor.ConversationSupport?, waitsForFirstMessage: Bool
+  /// streams its status and startup menus, and the composer sends the first message. The first
+  /// subscription must be live: a second one sent while it opens has no way to tell the two
+  /// `subscribed` answers apart, and the session drops the connection.
+  static func chatIsReady(
+    _ support: MirrorPaneDescriptor.ConversationSupport?, waitsForFirstMessage: Bool,
+    status: MirrorSession.Status
   ) -> Bool {
-    switch support {
+    guard status == .live else { return false }
+    return switch support {
     case .available: true
     case .pending: waitsForFirstMessage
     case .unsupported, nil: false
@@ -103,7 +107,9 @@ struct PaneView: View {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: Self.chatStartTimeout)
     while clock.now < deadline {
-      if Self.chatIsReady(support, waitsForFirstMessage: kickoff == nil), session.supportsConversation {
+      if Self.chatIsReady(support, waitsForFirstMessage: kickoff == nil, status: session.status),
+        session.supportsConversation
+      {
         session.switchMode(.conversation)
       }
       if session.mode == .conversation { break }

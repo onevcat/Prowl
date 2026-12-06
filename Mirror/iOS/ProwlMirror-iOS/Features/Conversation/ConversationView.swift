@@ -28,6 +28,15 @@ struct ConversationView: View {
   @State private var visibleLimit = ConversationView.page
 
   private static let page = 120
+
+  /// The agent waits for the person (docs-ai 089 follow-up): Chat says where to start, in place
+  /// of the session marks alone ("Waiting for the session" reads as a slow Mac). Only while the
+  /// Host has answered (the store holds its events) and the connection can still send.
+  /// `subscribing` counts: a mode switch reopens on the same connection.
+  static func asksForFirstMessage(_ store: MirrorConversationStore, status: MirrorSession.Status) -> Bool {
+    guard store.awaitsFirstMessage, !store.isEmpty else { return false }
+    return status == .live || status == .subscribing
+  }
   /// About 80 characters of body text; the composer uses it too, so both line up.
   static let readableWidth: CGFloat = 720
   private var store: MirrorConversationStore { session.conversation }
@@ -44,10 +53,7 @@ struct ConversationView: View {
             .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
             .accessibilityIdentifier("conversation-earlier")
         }
-        if store.awaitsFirstMessage, !store.isEmpty {
-          // The agent waits for the person (docs-ai 089 follow-up): say where to start. The
-          // session marks alone ("Waiting for the session") would read as the Mac being slow.
-          // A non-empty store means the Host has answered the subscription.
+        if Self.asksForFirstMessage(store, status: session.status) {
           let agent = MirrorAgentIcon.displayName(for: session.pane?.agent)
           ContentUnavailableView(
             "Start the Conversation", systemImage: "text.bubble",
