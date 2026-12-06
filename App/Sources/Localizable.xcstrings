@@ -107,6 +107,36 @@
         }
       }
     },
+    "%@ added the Agent Profile “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 添加了 Agent 配置“%2$@”"
+          }
+        }
+      }
+    },
+    "%@ added the Unrestricted Agent Profile “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 添加了不受限制的 Agent 配置“%2$@”"
+          }
+        }
+      }
+    },
+    "%@ added the project “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 添加了项目“%2$@”"
+          }
+        }
+      }
+    },
     "%@ already contains a Prowl workspace." : {
       "localizations" : {
         "zh-Hans" : {
@@ -153,6 +183,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 已取消"
+          }
+        }
+      }
+    },
+    "%@ changed the Agent Profile “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 修改了 Agent 配置“%2$@”"
+          }
+        }
+      }
+    },
+    "%@ changed the Unrestricted Agent Profile “%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 修改了不受限制的 Agent 配置“%2$@”"
           }
         }
       }
@@ -612,6 +662,16 @@
     },
     "%@: %@" : {
       "shouldTranslate" : false
+    },
+    "%@: The folder could not be saved." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@：无法保存该文件夹。"
+          }
+        }
+      }
     },
     "%@:%@" : {
       "shouldTranslate" : false
@@ -1182,6 +1242,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有新版本可用。点击即可查看并安装。"
+          }
+        }
+      }
+    },
+    "A paired device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一台已配对的设备"
           }
         }
       }
@@ -14299,16 +14369,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "适用于 iPhone 和 iPad 的 Prowl Mirror"
-          }
-        }
-      }
-    },
-    "Prowl Mirror is still in App Store review. This code and link work as soon as Apple approves the app." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prowl Mirror 仍在 App Store 审核中。Apple 批准后，此二维码和链接即可使用。"
           }
         }
       }
