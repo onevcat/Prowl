@@ -75,6 +75,9 @@ struct PaneView: View {
   }
 
   private var compactWhileComposing: Bool { isComposing && verticalSizeClass == .compact }
+  private var showsKeyBar: Bool {
+    session.mode == .screen && !startsInChat && session.keysAvailable && !compactWhileComposing
+  }
   /// The height of the floating button row, less the gap the chat already leaves at its end.
   @ScaledMetric(relativeTo: .body) private var floatingRowHeight: CGFloat = 36
   /// The composer's width; the floating buttons line up with its edges.
@@ -115,6 +118,7 @@ struct PaneView: View {
           MirrorChatStartingView(kickoff: kickoff)
         } else {
           ScreenView(session: session, showsControls: !compactWhileComposing)
+            .scrollEdgeEffectHidden(showsKeyBar, for: .bottom)
         }
       }
     }
@@ -143,8 +147,8 @@ struct PaneView: View {
           .padding(.horizontal).padding(.top, 4)
       }
     }
-    // A bar, not a plain inset: the chat or the screen fades under it with the scroll edge
-    // effect, so text never shows through between the key bar, the composer and the edge.
+    // The reader normally fades under the composer. With terminal keys, the bar draws its
+    // own edge so scrolling the key row cannot move the boundary above it.
     .safeAreaBar(edge: .bottom, spacing: 0) {
       VStack(spacing: 8) {
         if session.status == .live, session.supportsPromptRespond, let prompt = openPrompt,
@@ -162,7 +166,7 @@ struct PaneView: View {
             kind: session.conversation.status?.kind, answersWithKeys: session.keysAvailable,
             showTerminal: terminalAnswer)
         }
-        if session.mode == .screen, !startsInChat, session.keysAvailable, !compactWhileComposing {
+        if showsKeyBar {
           MirrorKeyBar(session: session)
         }
         ComposerBar(session: session, isEditing: $isComposing)
@@ -171,16 +175,29 @@ struct PaneView: View {
       .frame(maxWidth: barWidth)
       .padding(.horizontal, 12)
       .padding(.bottom, 6)
+      .padding(.top, showsKeyBar ? 4 : 0)
       .frame(maxWidth: .infinity)
+      .background {
+        if showsKeyBar {
+          Rectangle().fill(.background).ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .top) { Divider() }
+        }
+      }
     }
     // Measured outside the bar, so its own height does not feed back into the measure.
-    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { paneHeight = $0 }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.height
+    } action: {
+      paneHeight = $0
+    }
     .navigationBarTitleDisplayMode(.inline)
     .navigationTitle(shown.displayTitle)
+    .toolbarRole(.editor)
     .toolbar {
       ToolbarItem(placement: .principal) {
         if !compactWhileComposing {
           PaneTitle(title: shown.displayTitle, state: state, location: location, status: session.status)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
       ToolbarItemGroup(placement: .topBarTrailing) {
@@ -304,14 +321,15 @@ private struct PaneTitle: View {
   let status: MirrorSession.Status
 
   var body: some View {
-    VStack(spacing: 1) {
+    VStack(alignment: .leading, spacing: 1) {
       Text(title).font(.headline).lineLimit(1)
       HStack(spacing: 5) {
         if status == .connecting || status == .subscribing {
-          ProgressView().controlSize(.mini)
+          ProgressView().controlSize(.mini).fixedSize()
           Text(status.label).foregroundStyle(.secondary)
         } else {
           MirrorStateLabel(state: state, showsQuiet: true)
+            .fixedSize(horizontal: true, vertical: false)
           if !location.isEmpty {
             Text("·").foregroundStyle(.tertiary)
             Text(location).foregroundStyle(.secondary).lineLimit(1)

@@ -499,6 +499,8 @@ on the Mac and **Submit** sends the checked ones. A question in several parts en
 still shows the same question before it presses any key, so a stale tap is refused with a
 reason, and typed answers stay on the Mac. The panel shows the whole text of what the question is about; a long command scrolls inside its box. The panel takes at most half the pane, so the chat or the screen stays readable on a short display such as a phone on its side; answers that do not fit scroll inside the panel. Answered prompts leave one line in the chat. Instructions that Prowl adds to a launch prompt, such
 as the dispatch completion protocol, fold under **Prowl instructions** in your message.
+The pane title and status share a leading edge. On a narrow screen the project and worktree
+names give way to the status indicator.
 On a wide screen such as an iPad, the chat and its composer keep a readable column in the
 middle. The chat opens at the newest message and stays there as messages arrive. The arrow button shows
 only after you scroll away from the end and returns to the newest message. While you type, the
