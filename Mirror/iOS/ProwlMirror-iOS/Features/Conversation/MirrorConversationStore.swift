@@ -44,6 +44,18 @@ nonisolated struct MirrorConversationStore: Equatable, Sendable {
 
   var agentState: MirrorConversationEvent.AgentState? { status?.state }
   var isEmpty: Bool { events.isEmpty }
+  /// No row but session marks: a session that waits for its first message or has just started.
+  var hasNoContent: Bool {
+    items.allSatisfy { if case .session = $0 { true } else { false } }
+  }
+
+  /// A session with no message yet waits for the person's first one; one that ended does not.
+  /// Claude Code writes no transcript before that message, so the Host reports it pending.
+  var awaitsFirstMessage: Bool {
+    guard hasNoContent else { return false }
+    if case .session(_, .sessionEnded, _, _)? = items.last { return false }
+    return true
+  }
 
   /// A snapshot that did not resume replaces everything the store holds.
   mutating func apply(

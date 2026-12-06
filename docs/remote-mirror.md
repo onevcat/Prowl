@@ -340,7 +340,11 @@ message shows as the first bubble, with a playful line under it while the agent 
 real conversation replaces it when the Host finds the agent's transcript, usually within a
 few seconds. If that takes more than 10 seconds, the pane shows the terminal instead (for
 example when the agent waits on a startup dialog). **Terminal** in the toolbar leaves the
-wait at any time. Other agents, and sessions without a first message, open on the terminal.
+wait at any time. A Claude Code or Codex session started without a first message also opens
+in **Chat**: when the Host detects the agent, usually within a few seconds, Chat asks for the
+first message. A startup dialog of the agent (for example, trust for the folder) shows its
+choices above the composer. The agent writes its transcript after the first message, and the
+conversation shows it. Other agents open on the terminal.
 
 Every Send first reads public `list`. A detected Agent uses structured `agentsInput`
 (`agents.input`), advertised by the `agent-input` capability. Update Host if this

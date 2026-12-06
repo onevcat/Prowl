@@ -38,6 +38,17 @@ started.
   after 10 s without a conversation, or when the person taps **Terminal**. Other agents, and
   launches without a first message, open on the terminal as before.
 
+- **Chat first also without a first message** (2026-12-06, onevcat). A new person read the
+  terminal as the only view. Claude Code writes no transcript before the first message, so the
+  Host reports the pane `pending`, but it already serves the conversation then: status, startup
+  menus such as folder trust (`prompt.opened`), and the transcript once it appears, without a
+  `session.changed`. So a launch without a first message opens Chat with the playful line, and
+  moves to the conversation when the roster reports the agent `pending` or `available`
+  (`PaneView.chatIsReady`). Chat with no message shows "Start the Conversation", which names the
+  agent and points to the composer. The 10 s limit stays: an agent that the Host does not detect
+  gets the terminal. A pane opened from the roster keeps its rule (Chat only when `available`):
+  there, `pending` can also mean a transcript that the Host never finds.
+
 ## Result
 
 The same measurement with the change, on a Debug Host:

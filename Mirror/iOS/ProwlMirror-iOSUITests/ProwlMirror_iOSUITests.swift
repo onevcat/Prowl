@@ -1100,6 +1100,49 @@ final class ProwlMirror_iOSUITests: XCTestCase {
     XCTAssertTrue(app.buttons["try-demo"].exists)
   }
 
+  /// A new agent session without a first message opens in Chat, not on the terminal, and says
+  /// how to start (docs-ai 089 follow-up). The demo Mac runs the real launch path.
+  @MainActor
+  func testAnAgentStartedWithoutAMessageOpensAnEmptyChat() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-connection-fixture", "--mirror-ui-onboarding-fixture"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let tryDemo = app.buttons["try-demo"]
+    XCTAssertTrue(tryDemo.waitForExistence(timeout: 10))
+    tryDemo.tap()
+
+    let newSession = app.buttons["new-agent-pane"]
+    XCTAssertTrue(newSession.waitForExistence(timeout: 10))
+    newSession.tap()
+    let create = app.buttons["create-and-mirror"]
+    XCTAssertTrue(create.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: create)
+    waitForExpectations(timeout: 10)
+    attach("New Session without a message")
+    create.tap()
+
+    let start = app.descendants(matching: .any).matching(identifier: "conversation-first-message").firstMatch
+    XCTAssertTrue(start.waitForExistence(timeout: 10))
+    // The mode button offers the terminal, so Chat is what shows.
+    XCTAssertEqual(app.buttons["pane-mode"].label, "Terminal")
+    XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "mirror-live-scroll").firstMatch.exists)
+    attach("Empty Chat of a new session")
+
+    // The first message goes from Chat, and the conversation replaces the empty state.
+    let input = app.descendants(matching: .any).matching(identifier: "mirror-message-input").firstMatch
+    input.tap()
+    input.typeText("Fix the flaky test.")
+    let send = app.buttons["mirror-send"]
+    expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+    waitForExpectations(timeout: 5)
+    send.tap()
+    expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: start)
+    waitForExpectations(timeout: 10)
+    XCTAssertTrue(app.staticTexts["Fix the flaky test."].waitForExistence(timeout: 10))
+    attach("The first message in Chat")
+  }
+
   /// Wider than tall, onboarding puts the title beside the steps and actions, and nothing is cut.
   @MainActor
   func testOnboardingSitsSideBySideWhenWide() {

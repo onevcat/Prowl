@@ -141,6 +141,39 @@ extension MirrorConversationStoreTests {
     store.apply(events: [status(.idle, 4)], sequence: 4)
     #expect(store.items.isEmpty)
   }
+
+  /// A session started without a first message has no transcript yet (docs-ai 089 follow-up):
+  /// Chat shows its empty state, not a lone divider, until the first message or prompt arrives.
+  @Test func sessionMarksAloneCountAsNoContent() {
+    var store = MirrorConversationStore()
+    #expect(store.hasNoContent && store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.sessionPending, .session(.init()), at: nil, source: .transcript, sequence: 1),
+      .init(.agentStatus, .status(.init(state: .idle)), at: nil, source: .osc, sequence: 2),
+    ], sequence: 2)
+    #expect(!store.isEmpty)
+    #expect(store.hasNoContent)
+    #expect(store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.agentStatus, .status(.init(state: .blocked, kind: "permission")), at: nil, source: .osc, sequence: 3)
+    ], sequence: 3)
+    #expect(!store.hasNoContent)
+    #expect(!store.awaitsFirstMessage)
+  }
+
+  /// A started session with no message yet (a Codex rollout) also waits; an ended one does not.
+  @Test func onlyAnEndedSessionStopsWaitingForTheFirstMessage() {
+    var store = MirrorConversationStore()
+    store.apply(events: [
+      .init(.sessionStarted, .session(.init(id: "s")), at: nil, source: .transcript, sequence: 1)
+    ], sequence: 1)
+    #expect(store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.sessionEnded, .session(.init(id: "s")), at: nil, source: .transcript, sequence: 2)
+    ], sequence: 2)
+    #expect(store.hasNoContent)
+    #expect(!store.awaitsFirstMessage)
+  }
 }
 
 @MainActor

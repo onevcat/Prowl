@@ -11,8 +11,9 @@ struct PaneView: View {
   /// The first message of an agent this device just started, when it has one.
   private let kickoff: String?
   @State private var session: MirrorSession
-  /// Chat shows the kickoff while the Host finds the new agent's transcript, instead of the
-  /// terminal; after `chatStartTimeout` without it, the terminal shows.
+  /// A new agent opens in Chat, not on the terminal: with the kickoff while the Host finds its
+  /// transcript, or empty while the Host detects it. After `chatStartTimeout` without the
+  /// conversation, the terminal shows.
   @State private var startsInChat: Bool
   @State private var userChoseMode = false
   @State private var isComposing = false
@@ -29,7 +30,7 @@ struct PaneView: View {
     opensOnAppear = true
     launched = route.launched
     kickoff = route.kickoff
-    _startsInChat = State(initialValue: route.kickoff != nil && Self.startsInChat(agent: route.pane.agent))
+    _startsInChat = State(initialValue: route.launched && Self.startsInChat(agent: route.pane.agent))
     _session = State(initialValue: session)
   }
 
@@ -54,6 +55,19 @@ struct PaneView: View {
   /// has it about 3 s (Claude Code) and 4 s (Codex) after the launch, and the roster asks every
   /// second meanwhile. A startup dialog that holds the agent gets the terminal soon.
   static let chatStartTimeout: Duration = .seconds(10)
+
+  /// Whether a new agent's Chat can replace the wait. An agent started without a first message
+  /// writes no transcript until it gets one, so a detected agent (`pending`) is enough: the Host
+  /// streams its status and startup menus, and the composer sends the first message.
+  nonisolated static func chatIsReady(
+    _ support: MirrorPaneDescriptor.ConversationSupport?, waitsForFirstMessage: Bool
+  ) -> Bool {
+    switch support {
+    case .available: true
+    case .pending: waitsForFirstMessage
+    case .unsupported, nil: false
+    }
+  }
 
   /// The roster keeps refreshing behind this screen; it knows first when an agent appears.
   private var rosterPane: MirrorPaneDescriptor? {
@@ -82,14 +96,16 @@ struct PaneView: View {
     session.mode == .conversation || startsInChat ? ConversationView.readableWidth + 8 : .infinity
   }
 
-  /// While Chat shows the kickoff: asks for the roster every second instead of every 3 s, moves
-  /// to the conversation once the Host has it, and gives up on it after `chatStartTimeout`.
+  /// While Chat waits for a new agent: asks for the roster every second instead of every 3 s,
+  /// moves to the conversation once it is ready, and gives up on it after `chatStartTimeout`.
   private func awaitChat() async {
     guard startsInChat else { return }
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: Self.chatStartTimeout)
     while clock.now < deadline {
-      if support == .available, session.supportsConversation { session.switchMode(.conversation) }
+      if Self.chatIsReady(support, waitsForFirstMessage: kickoff == nil), session.supportsConversation {
+        session.switchMode(.conversation)
+      }
       if session.mode == .conversation { break }
       if let host { sessions.existing(for: host)?.refresh() }
       do { try await clock.sleep(for: .seconds(1)) } catch { return }
@@ -111,7 +127,7 @@ struct PaneView: View {
           session: session, showsLatest: !compactWhileComposing,
           endClearance: isComposing && !compactWhileComposing ? floatingRowHeight : 0)
       case .screen:
-        if startsInChat, let kickoff {
+        if startsInChat {
           MirrorChatStartingView(kickoff: kickoff)
         } else {
           ScreenView(session: session, showsControls: !compactWhileComposing)
