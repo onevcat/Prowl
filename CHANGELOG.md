@@ -1,5 +1,23 @@
 # Changelog
 
+## [2026.12.7](https://github.com/onevcat/Prowl/releases/tag/v2026.12.7)
+
+### New
+
+- New `prowl projects suggest`, `prowl projects resolve`, `prowl projects add`, and `prowl folders list` commands let scripts and agents find and add projects. They read a folder that macOS protects, such as Desktop or Documents, only when the command names it.
+- New `prowl profiles runtimes`, `prowl profiles add`, and `prowl profiles update` commands create, copy, and edit Agent Profiles from the command line.
+
+### Improved
+
+- Prowl uses status reports from supported versions of Copilot, Qwen Code, and Qoder to show when an agent is working, blocked, idle, or done. Copilot’s folder trust prompt no longer makes a pane appear ready for a message.
+- The sliding progress bar uses less CPU and stays still when **Reduce Motion** is enabled.
+
+### Fixed
+
+- A wrapped Codex status line in a narrow pane no longer triggers a false draft warning that blocks new messages.
+- **Replace and Send** and `prowl agents dispatch --on-draft replace` now send your message even if Prowl cannot confirm that it cleared the old draft. Both tell you when some draft text may remain.
+- When Prowl cannot save the project list after you add or remove a project, it now tells you.
+
 ## [2026.11.28](https://github.com/onevcat/Prowl/releases/tag/v2026.11.28)
 
 This release updates Prowl Mirror on iOS and Android and makes it easier to choose a model for an agent profile.
