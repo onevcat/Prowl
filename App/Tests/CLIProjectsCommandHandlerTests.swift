@@ -334,8 +334,10 @@ struct CLIProjectsCommandHandlerTests {
       if !answered.value { gate.wait() }
       return .opened
     }
+    // The second command must answer well before the deadline. The gap between them is wide,
+    // so a busy CI machine cannot make a quick answer look like a wait for the deadline.
     let handler = makeHandler(
-      AppStub(), fileSystem: fileSystem, folderTimeout: .milliseconds(200), promptDelay: .milliseconds(50))
+      AppStub(), fileSystem: fileSystem, folderTimeout: .seconds(1), promptDelay: .milliseconds(50))
 
     let first = await send(handler, .foldersList(FoldersListInput(path: documents)))
     let started = ContinuousClock.now
@@ -347,7 +349,7 @@ struct CLIProjectsCommandHandlerTests {
     }
     #expect(first.error?.message.contains("asking on the Mac") == true)
     #expect(opens.value == 1)
-    #expect(elapsed < .milliseconds(150))
+    #expect(elapsed < .milliseconds(500))
     // The open that waits holds one read place: a folder that is not protected still lists.
     #expect(await send(handler, .foldersList(FoldersListInput(path: "\(home)/code"))).ok)
 
