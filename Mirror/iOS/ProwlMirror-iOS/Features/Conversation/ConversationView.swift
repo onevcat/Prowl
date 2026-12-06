@@ -28,12 +28,22 @@ struct ConversationView: View {
   @State private var visibleLimit = ConversationView.page
 
   private static let page = 120
+
+  /// The agent waits for the person (docs-ai 089 follow-up): Chat says where to start, in place
+  /// of the session marks alone ("Waiting for the session" reads as a slow Mac). Only while the
+  /// Host has answered (the store holds its events) and the connection can still send.
+  /// `subscribing` counts: a mode switch reopens on the same connection.
+  static func asksForFirstMessage(_ store: MirrorConversationStore, status: MirrorSession.Status) -> Bool {
+    guard store.awaitsFirstMessage, !store.isEmpty else { return false }
+    return status == .live || status == .subscribing
+  }
   /// About 80 characters of body text; the composer uses it too, so both line up.
   static let readableWidth: CGFloat = 720
   private var store: MirrorConversationStore { session.conversation }
 
   var body: some View {
     let (rows, hiddenCount) = MirrorChatRow.page(store.items, limit: visibleLimit)
+    let asksForFirstMessage = Self.asksForFirstMessage(store, status: session.status)
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         if store.gap {
@@ -44,12 +54,7 @@ struct ConversationView: View {
             .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
             .accessibilityIdentifier("conversation-earlier")
         }
-        if store.isEmpty, session.status == .live {
-          ContentUnavailableView(
-            "Nothing here yet", systemImage: "text.bubble",
-            description: Text("Messages appear as you and the agent write them."))
-        }
-        ForEach(rows) { row in
+        ForEach(asksForFirstMessage ? [] : rows) { row in
           ChatRowView(
             row: row, expanded: binding(for: row.id), showDetail: { detail = $0 }
           )
@@ -84,6 +89,21 @@ struct ConversationView: View {
     .defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
     .accessibilityIdentifier("conversation-scroll")
+    // In the middle of the chat, not at its end with the bottom anchor; after the scroll view's
+    // identifier, so it keeps its own.
+    .overlay {
+      if asksForFirstMessage {
+        let agent = MirrorAgentIcon.displayName(for: session.pane?.agent)
+        ContentUnavailableView(
+          "Start the Conversation", systemImage: "text.bubble",
+          description: Text("\(agent) is ready on your Mac. Send a message below to start, and its replies appear here."))
+          .accessibilityIdentifier("conversation-first-message")
+      } else if store.hasNoContent, session.status == .live {
+        ContentUnavailableView(
+          "Nothing here yet", systemImage: "text.bubble",
+          description: Text("Messages appear as you and the agent write them."))
+      }
+    }
     .onScrollGeometryChange(for: Bool.self) { geometry in
       // The visible rect spans the whole scroll view; the end shows above the composer area.
       geometry.visibleRect.maxY - geometry.contentInsets.bottom >= geometry.contentSize.height - 40
@@ -229,14 +249,17 @@ struct ConversationItemView: View {
 }
 
 /// Chat while an agent this device just started is not readable yet (docs-ai 089): the first
-/// message as the person's bubble, and a playful line until the Host finds the transcript.
+/// message as the person's bubble, when there is one, and a playful line until the Host finds
+/// the transcript or, without a first message, the agent.
 struct MirrorChatStartingView: View {
-  let kickoff: String
+  let kickoff: String?
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        UserBubble(text: MirrorBoundedText(kickoff), origin: nil, images: nil, at: nil)
+        if let kickoff {
+          UserBubble(text: MirrorBoundedText(kickoff), origin: nil, images: nil, at: nil)
+        }
         HStack(spacing: 6) {
           MirrorBaguaIndicator()
           ProwlRotatingMessage(ProwlLoadingMessages.general)

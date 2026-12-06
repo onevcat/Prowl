@@ -141,6 +141,65 @@ extension MirrorConversationStoreTests {
     store.apply(events: [status(.idle, 4)], sequence: 4)
     #expect(store.items.isEmpty)
   }
+
+  /// A session started without a first message has no transcript yet (docs-ai 089 follow-up):
+  /// Chat shows its empty state, not a lone divider, until the first message or prompt arrives.
+  @Test func sessionMarksAloneCountAsNoContent() {
+    var store = MirrorConversationStore()
+    #expect(store.hasNoContent && store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.sessionPending, .session(.init()), at: nil, source: .transcript, sequence: 1),
+      .init(.agentStatus, .status(.init(state: .idle)), at: nil, source: .osc, sequence: 2),
+    ], sequence: 2)
+    #expect(!store.isEmpty)
+    #expect(store.hasNoContent)
+    #expect(store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.agentStatus, .status(.init(state: .blocked, kind: "permission")), at: nil, source: .osc, sequence: 3)
+    ], sequence: 3)
+    #expect(!store.hasNoContent)
+    #expect(!store.awaitsFirstMessage)
+  }
+
+  /// A reconnect after the Host changed the transcript can bring only marks and status. That is
+  /// not a new session waiting for its first message, and neither is a working agent or a gap.
+  @Test func aChangedSessionAWorkingAgentOrAGapDoNotWaitForTheFirstMessage() {
+    var changed = MirrorConversationStore()
+    changed.apply(
+      snapshot: [
+        .init(.sessionChanged, .session(.init(id: "s2")), at: nil, source: .transcript, sequence: 7),
+        .init(.agentStatus, .status(.init(state: .idle)), at: nil, source: .osc, sequence: 8),
+      ], gap: false, sequence: 8, session: nil, resumed: false)
+    #expect(changed.hasNoContent)
+    #expect(!changed.awaitsFirstMessage)
+
+    var working = MirrorConversationStore()
+    working.apply(events: [
+      .init(.sessionPending, .session(.init()), at: nil, source: .transcript, sequence: 1),
+      .init(.agentStatus, .status(.init(state: .working)), at: nil, source: .osc, sequence: 2),
+    ], sequence: 2)
+    #expect(!working.awaitsFirstMessage)
+
+    var gap = MirrorConversationStore()
+    gap.apply(
+      snapshot: [.init(.sessionStarted, .session(.init(id: "s")), at: nil, source: .transcript, sequence: 9)],
+      gap: true, sequence: 9, session: nil, resumed: false)
+    #expect(!gap.awaitsFirstMessage)
+  }
+
+  /// A started session with no message yet (a Codex rollout) also waits; an ended one does not.
+  @Test func onlyAnEndedSessionStopsWaitingForTheFirstMessage() {
+    var store = MirrorConversationStore()
+    store.apply(events: [
+      .init(.sessionStarted, .session(.init(id: "s")), at: nil, source: .transcript, sequence: 1)
+    ], sequence: 1)
+    #expect(store.awaitsFirstMessage)
+    store.apply(events: [
+      .init(.sessionEnded, .session(.init(id: "s")), at: nil, source: .transcript, sequence: 2)
+    ], sequence: 2)
+    #expect(store.hasNoContent)
+    #expect(!store.awaitsFirstMessage)
+  }
 }
 
 @MainActor
