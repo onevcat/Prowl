@@ -49,7 +49,7 @@ struct CLIProjectsCommandHandlerTests {
   private func makeHandler(
     _ stub: AppStub, root: String? = nil, roots: [String]? = nil, fileSystem: LocalFileSystem = .live,
     folderTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(30),
-    promptDelay: Duration = .seconds(1)
+    promptDelay: Duration = .seconds(1), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
   ) -> ProjectsCommandHandler {
     // Each resolution of a folder takes the next root of `roots`, or else `root`.
     let resolvedRoots = LockIsolated(roots ?? [])
@@ -77,6 +77,7 @@ struct CLIProjectsCommandHandlerTests {
         worktreeID: { stub.worktreeIDs[$0] },
         loadFailure: { stub.loadFailures[$0] },
         sleep: { _ in await Task.yield() },
+        now: now,
         pollInterval: .zero,
         folderTimeout: folderTimeout,
         addTimeout: addTimeout,
@@ -492,16 +493,24 @@ struct CLIProjectsCommandHandlerTests {
 
   @Test func addTakesTheOutcomeAlsoWhenTheLoadTimesOut() async {
     let stub = AppStub()
+    // The time moves only when the add starts. It then moves past the add timeout, so the add
+    // times out after it started, however long the folder took to resolve.
+    let now = LockIsolated(ContinuousClock.now)
+    let addTimeout = Duration.seconds(30)
     stub.onStart = { stub, id, entry in
       stub.outcomes[id] = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
+      now.withValue { $0 = $0.advanced(by: addTimeout) }
     }
-    // The load never ends, so the add waits for the whole deadline. The deadline also covers
-    // the resolve before the add starts, so it must leave room for a loaded test run.
-    let handler = makeHandler(stub, root: project, addTimeout: .seconds(2))
+    // The load never ends, so the add waits until the deadline.
+    let handler = makeHandler(stub, root: project, addTimeout: addTimeout, now: { now.value })
 
     let response = await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
 
     #expect(response.error?.code == CLIErrorCode.projectsFailed)
+    #expect(
+      response.error?.message
+        == "The project app was added on the Mac, but it did not load: Timed out while waiting for the project to load."
+    )
     while stub.consumed.isEmpty { await Task.yield() }
     #expect(stub.consumed.count == 1)
   }
