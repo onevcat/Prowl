@@ -43,6 +43,7 @@ struct ConversationView: View {
 
   var body: some View {
     let (rows, hiddenCount) = MirrorChatRow.page(store.items, limit: visibleLimit)
+    let asksForFirstMessage = Self.asksForFirstMessage(store, status: session.status)
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         if store.gap {
@@ -53,18 +54,7 @@ struct ConversationView: View {
             .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
             .accessibilityIdentifier("conversation-earlier")
         }
-        if Self.asksForFirstMessage(store, status: session.status) {
-          let agent = MirrorAgentIcon.displayName(for: session.pane?.agent)
-          ContentUnavailableView(
-            "Start the Conversation", systemImage: "text.bubble",
-            description: Text("\(agent) is ready on your Mac. Send a message below to start, and its replies appear here."))
-            .accessibilityIdentifier("conversation-first-message")
-        } else if store.hasNoContent, session.status == .live {
-          ContentUnavailableView(
-            "Nothing here yet", systemImage: "text.bubble",
-            description: Text("Messages appear as you and the agent write them."))
-        }
-        ForEach(store.awaitsFirstMessage ? [] : rows) { row in
+        ForEach(asksForFirstMessage ? [] : rows) { row in
           ChatRowView(
             row: row, expanded: binding(for: row.id), showDetail: { detail = $0 }
           )
@@ -99,6 +89,21 @@ struct ConversationView: View {
     .defaultScrollAnchor(follows ? .bottom : nil, for: .sizeChanges)
     .scrollDismissesKeyboard(.interactively)
     .accessibilityIdentifier("conversation-scroll")
+    // In the middle of the chat, not at its end with the bottom anchor; after the scroll view's
+    // identifier, so it keeps its own.
+    .overlay {
+      if asksForFirstMessage {
+        let agent = MirrorAgentIcon.displayName(for: session.pane?.agent)
+        ContentUnavailableView(
+          "Start the Conversation", systemImage: "text.bubble",
+          description: Text("\(agent) is ready on your Mac. Send a message below to start, and its replies appear here."))
+          .accessibilityIdentifier("conversation-first-message")
+      } else if store.hasNoContent, session.status == .live {
+        ContentUnavailableView(
+          "Nothing here yet", systemImage: "text.bubble",
+          description: Text("Messages appear as you and the agent write them."))
+      }
+    }
     .onScrollGeometryChange(for: Bool.self) { geometry in
       // The visible rect spans the whole scroll view; the end shows above the composer area.
       geometry.visibleRect.maxY - geometry.contentInsets.bottom >= geometry.contentSize.height - 40
