@@ -258,4 +258,28 @@ class LaunchTest {
         assertNull(model.state.value.pinnedProfile)
         assertNull(model.state.value.pinnedWorktree)
     }
+
+    @Test
+    fun aChoiceInThisNewSessionStaysBeforeTheLastStartedProfileUntilItCloses() = runTest {
+        val model = LaunchModel(
+            backgroundScope,
+            { request ->
+                if (request.has("list")) obj("ok" to true, "data" to obj("worktrees" to listOf(worktree("w", "/w")), "items" to listOf<Any>()))
+                else obj("ok" to true, "data" to obj("profiles" to listOf(profile("a"), profile("b"), profile("c"))))
+            },
+            loadProfile = { "a" },
+        ) { _, _ -> fail("Should not create") }
+        model.open()
+        runCurrent()
+        assertEquals("a", model.state.value.profile)
+        model.pinProfile("b")
+        model.selectProfile("c")
+        model.open()
+        runCurrent()
+        assertEquals("c", model.state.value.profile)
+        model.clearPins()
+        model.open()
+        runCurrent()
+        assertEquals("a", model.state.value.profile)
+    }
 }

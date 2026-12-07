@@ -87,12 +87,17 @@ class LaunchModel(
      * the next New Session starts from the usual choice, as on iOS.
      */
     fun clearPins() {
+        profileChosen = false
         state.update { it.copy(pinnedProfile = null, pinnedWorktree = null, pinnedRoot = null) }
     }
+
+    /** The person chose the Profile in this New Session; a reload keeps it before the last one started. */
+    private var profileChosen = false
 
     fun selectProfile(id: String) {
         if (state.value.profiles.none { it.string("id") == id && it.canLaunchProfile() }) return
         // A choice of the person replaces the Profile that was just saved.
+        profileChosen = true
         state.update { it.copy(profile = id, pinnedProfile = null) }
     }
 
@@ -149,6 +154,7 @@ class LaunchModel(
                         },
                         profile =
                             it.pinnedProfile?.takeIf { id -> profiles.any { p -> p.string("id") == id } }
+                                ?: it.profile.takeIf { id -> profileChosen && id in availableProfiles }
                                 ?: loadProfile()?.takeIf { id -> id in availableProfiles }
                                 ?: it.profile.takeIf { id -> id in availableProfiles }
                                 ?: availableProfiles.firstOrNull().orEmpty(),

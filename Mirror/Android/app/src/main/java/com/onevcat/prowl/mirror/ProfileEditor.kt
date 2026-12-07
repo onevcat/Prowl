@@ -675,13 +675,15 @@ internal fun ProfileEditorSheet(
     var choosesStart by remember(model) { mutableStateOf(!state.editing && state.source == null) }
     LaunchedEffect(model) { model.load() }
     LaunchedEffect(state.saved) { state.saved?.let { dismiss(it.string("id")) } }
-    Dialog(onDismissRequest = { dismiss(null) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // While a save waits, the sheet stays: a close would end the wait and lose the draft that
+    // tells whether the Mac stored it.
+    Dialog(onDismissRequest = { if (!state.saving) dismiss(null) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
             topBar = {
                 TopAppBar(
                     title = { Text(if (state.editing) "Edit Profile" else "Add Profile") },
                     navigationIcon = {
-                        IconButton(onClick = { dismiss(null) }) { Icon(Icons.Default.Close, "Close without saving") }
+                        IconButton(onClick = { dismiss(null) }, enabled = !state.saving) { Icon(Icons.Default.Close, "Close without saving") }
                     },
                     actions = {
                         if (state.saving) {
