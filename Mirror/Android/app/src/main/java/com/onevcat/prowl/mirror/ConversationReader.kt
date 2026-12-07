@@ -232,8 +232,12 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
                 ) {
                     Icon(Icons.Default.ChatBubbleOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Start the Conversation", style = MaterialTheme.typography.titleSmall)
-                    ChatCaption("${agentDisplayName(agent ?: "agent")} is ready on your Mac. " +
-                        "Send a message below to start, and its replies appear here.")
+                    Text(
+                        "${agentDisplayName(agent ?: "agent")} is ready on your Mac. " +
+                            "Send a message below to start, and its replies appear here.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                 }
             } else if (noContent) item(key = "empty") {
                 if (status == Status.live) Column {

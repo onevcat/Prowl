@@ -25,7 +25,6 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
     val state by model.state.collectAsState()
     var worktrees by remember { mutableStateOf(false) }
     var profiles by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
     val worktree = state.worktrees.firstOrNull { it.string("id") == state.worktree }
     val profile = state.profiles.firstOrNull { it.string("id") == state.profile }
     val capabilities = session.state.collectAsState().value.capabilities
@@ -40,6 +39,8 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
     LaunchedEffect(model, projectPanes) { model.open(projectPanes) }
     LaunchedEffect(state.created) { if (state.created != null) dismiss() }
     ModalBottomSheet(onDismissRequest = { if (!state.creating) dismiss() }) {
+        // The sheet is a window of its own, with its own focus.
+        val focus = LocalFocusManager.current
         Column(
             Modifier.align(Alignment.CenterHorizontally).widthIn(max = 720.dp).fillMaxWidth()
                 .verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -103,7 +104,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                             DropdownMenuItem(
                                 text = { Text("Add Project…") },
                                 leadingIcon = { Icon(Icons.Default.Add, null) },
-                                onClick = { worktrees = false; addsProject = true },
+                                onClick = { worktrees = false; focus.clearFocus(); addsProject = true },
                                 modifier = Modifier.testTag("launch-add-project"),
                             )
                         }
@@ -141,13 +142,13 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                             DropdownMenuItem(
                                 text = { Text("Add Profile…") },
                                 leadingIcon = { Icon(Icons.Default.Add, null) },
-                                onClick = { profiles = false; profileEditor = ProfileEditorStart.New(duplicating = null) },
+                                onClick = { profiles = false; focus.clearFocus(); profileEditor = ProfileEditorStart.New(duplicating = null) },
                                 modifier = Modifier.testTag("launch-add-profile"),
                             )
                             if (profile != null && profile.optionalString("revision") != null) DropdownMenuItem(
                                 text = { Text("Edit “${profile.string("name")}”…") },
                                 leadingIcon = { Icon(Icons.Default.Edit, null) },
-                                onClick = { profiles = false; profileEditor = ProfileEditorStart.Edit(profile.string("id")) },
+                                onClick = { profiles = false; focus.clearFocus(); profileEditor = ProfileEditorStart.Edit(profile.string("id")) },
                                 modifier = Modifier.testTag("launch-edit-profile"),
                             )
                         }
@@ -176,7 +177,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
             }
             if (!state.loading && !state.loadFailed) {
                 if (state.worktrees.isEmpty()) {
-                    if (projectAdd) TextButton(onClick = { addsProject = true }, modifier = Modifier.testTag("launch-add-first-project")) {
+                    if (projectAdd) TextButton(onClick = { focus.clearFocus(); addsProject = true }, modifier = Modifier.testTag("launch-add-first-project")) {
                         Icon(Icons.Default.CreateNewFolder, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("This Mac has no project. Add one…")
@@ -187,7 +188,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                 }
                 if (state.profiles.isEmpty()) {
                     if (profileEdit) TextButton(
-                        onClick = { profileEditor = ProfileEditorStart.New(duplicating = null) },
+                        onClick = { focus.clearFocus(); profileEditor = ProfileEditorStart.New(duplicating = null) },
                         modifier = Modifier.testTag("launch-add-first-profile"),
                     ) {
                         Icon(Icons.Default.PersonAdd, null, Modifier.size(18.dp))
