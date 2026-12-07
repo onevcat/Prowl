@@ -411,6 +411,8 @@ internal fun ManageHosts(model: MirrorModel, dismiss: () -> Unit, add: () -> Uni
     val uri = LocalUriHandler.current
     var rename by remember { mutableStateOf<Host?>(null) }
     var forget by remember { mutableStateOf<Host?>(null) }
+    var profilesOf by remember { mutableStateOf<Host?>(null) }
+    var projectsOf by remember { mutableStateOf<Host?>(null) }
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = dismiss,
@@ -446,6 +448,16 @@ internal fun ManageHosts(model: MirrorModel, dismiss: () -> Unit, add: () -> Uni
                         },
                     )
                 }
+                if (!model.isDemo && model.saved.isNotEmpty()) {
+                    setupSection(
+                        model, "Agent Profiles", "Create and edit the Agent Profiles that a Mac starts sessions with.",
+                        SetupCommands.PROFILE_EDIT, "host-profiles",
+                    ) { profilesOf = it }
+                    setupSection(
+                        model, "Projects", "See the projects of a Mac, and add a folder on the Mac as a project.",
+                        SetupCommands.PROJECT_ADD, "host-projects",
+                    ) { projectsOf = it }
+                }
                 item {
                     Spacer(Modifier.height(16.dp))
                     Text("About", style = MaterialTheme.typography.titleSmall)
@@ -474,6 +486,12 @@ internal fun ManageHosts(model: MirrorModel, dismiss: () -> Unit, add: () -> Uni
             dismissButton = { TextButton(onClick = { rename = null }) { Text("Cancel") } },
         )
     }
+    profilesOf?.let { host ->
+        model.hostSession(host)?.let { HostProfilesPage(it.setup, host.displayName) { profilesOf = null } }
+    }
+    projectsOf?.let { host ->
+        model.hostSession(host)?.let { HostProjectsPage(it.setup, host.displayName) { projectsOf = null } }
+    }
     forget?.let { host ->
         AlertDialog(
             onDismissRequest = { forget = null },
@@ -485,12 +503,38 @@ internal fun ManageHosts(model: MirrorModel, dismiss: () -> Unit, add: () -> Uni
     }
 }
 
-internal fun agentDisplayName(name: String) = when (name) {
-    "claude" -> "Claude Code"
-    "copilot" -> "GitHub Copilot"
-    "cursor-agent" -> "Cursor"
-    "omp" -> "Oh My Pi"
-    else -> name.replaceFirstChar { it.uppercase() }
+/**
+ * One row for each saved Host (docs-ai 099 D3). A row opens the page when its roster connection
+ * is ready and the Host lists [capability].
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.setupSection(
+    model: MirrorModel,
+    title: String,
+    footer: String,
+    capability: String,
+    tag: String,
+    open: (Host) -> Unit,
+) {
+    item {
+        Spacer(Modifier.height(16.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall)
+    }
+    items(model.saved, key = { "$tag-${it.endpoint}" }) { host ->
+        val current = model.hostSession(host)?.state?.collectAsState()?.value
+        val ready = current?.status == Status.choosing
+        val opens = ready && capability in current!!.capabilities
+        ListItem(
+            headlineContent = { Text(host.displayName) },
+            supportingContent = if (opens) null else {
+                { Text(if (ready) "Update Prowl on the Mac" else "Not connected") }
+            },
+            trailingContent = if (opens) {
+                { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) }
+            } else null,
+            modifier = (if (opens) Modifier.clickable { open(host) } else Modifier).testTag(tag),
+        )
+    }
+    item { Text(footer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable

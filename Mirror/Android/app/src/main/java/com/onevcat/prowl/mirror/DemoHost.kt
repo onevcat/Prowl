@@ -21,6 +21,8 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
     private val scripts = mutableMapOf<String, Job>()
     /** Messages sent while the agent worked; they start a turn when the current one ends. */
     private val queued = mutableMapOf<String, ArrayDeque<String>>()
+    /** The Agent Profiles of this visit, which the phone can add and change (docs-ai 099). */
+    private val profileStore = DemoProfileStore()
 
     init {
         // Plays the work that runs without input, such as the working agent finishing.
@@ -205,7 +207,8 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
         private fun roster() = emit(
             "panes", "hostRunID" to run, "hostName" to DemoContent.HOST_NAME,
             "capabilities" to listOf("text-v1", "conversation-v1", "launch-profile", "agent-input",
-                "shell-send", "refresh", "remote-scroll", "agent-keys", "shell-keys", "history", "prompt-respond", "scroll-state-v1"),
+                "shell-send", "refresh", "remote-scroll", "agent-keys", "shell-keys", "history", "prompt-respond", "scroll-state-v1",
+                SetupCommands.PROFILE_EDIT),
             "panes" to panes.values.map { it.descriptor },
         )
 
@@ -231,6 +234,7 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
                 obj("ok" to false, "command" to name, "error" to obj("code" to code, "message" to message))
             fun delivered(name: String, text: String) =
                 success(name, obj("input" to obj("bytes" to text.toByteArray().size, "trailing_enter_sent" to true)))
+            profileStore.handle(kind, args)?.let { return it }
             return when (kind) {
                 "list" -> success(data = obj(
                     "worktrees" to panes.values.map { it.worktree }.distinct().map { it.json },
@@ -239,13 +243,13 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
                             "task" to obj("status" to if (it.agentState == "working") "working" else "idle"))
                     },
                 ))
-                "profiles" -> success(data = obj("profiles" to DemoContent.profiles.map { it.json }))
                 "create" -> {
                     val treeID = args.record("selector").getAsJsonObject("worktree")?.optionalString("_0")
                     val template = panes.values.firstOrNull { it.worktree.id == treeID }
                         ?: return failure("create", "NOT_FOUND", "The demo Mac has no such worktree.")
                     val launch = args.getAsJsonObject("launch")
-                    val profile = launch?.optionalString("profile")?.let { id -> DemoContent.profiles.firstOrNull { it.id == id } }
+                    val profile = launch?.optionalString("profile")?.let(profileStore::profile)
+                        ?.let { DemoProfile(it.string("id"), it.string("name"), it.string("runtime")) }
                     val created = DemoPane.launched(template, profile)
                     created.append(created.agentStartEvents())
                     panes[created.id] = created

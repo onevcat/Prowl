@@ -14,7 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.*
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.google.gson.JsonObject
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -26,6 +28,15 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
     val focus = LocalFocusManager.current
     val worktree = state.worktrees.firstOrNull { it.string("id") == state.worktree }
     val profile = state.profiles.firstOrNull { it.string("id") == state.profile }
+    val capabilities = session.state.collectAsState().value.capabilities
+    // Nil when the Host cannot change Profiles or projects for this device (docs-ai 099).
+    val profileEdit = SetupCommands.PROFILE_EDIT in capabilities
+    val projectAdd = SetupCommands.PROJECT_ADD in capabilities
+    var profileEditor by remember { mutableStateOf<ProfileEditorStart?>(null) }
+    var addsProject by remember { mutableStateOf(false) }
+    // The project that this device added last, and why the Mac could not open it.
+    var addedProjectName by remember { mutableStateOf<String?>(null) }
+    var addedProjectProblem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(model, projectPanes) { model.open(projectPanes) }
     LaunchedEffect(state.created) { if (state.created != null) dismiss() }
     ModalBottomSheet(onDismissRequest = { if (!state.creating) dismiss() }) {
@@ -38,6 +49,14 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                 IconButton(onClick = { model.open(projectPanes) }, enabled = !state.creating && !state.loading && !state.uncertain) {
                     Icon(Icons.Default.Refresh, "Refresh projects and Agent Profiles")
                 }
+            }
+            if (state.loading) Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text("Loading projects and Profiles…", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -58,7 +77,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                             }
                             Text(label ?: "Choose a project", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },
-                        enabled = state.worktrees.isNotEmpty() && !state.creating,
+                        enabled = (state.worktrees.isNotEmpty() || projectAdd) && !state.creating,
                     )
                     DropdownMenu(worktrees, { worktrees = false }) {
                         state.worktrees.groupBy { it.string("root_path") }.forEach { (root, trees) ->
@@ -79,6 +98,15 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                                 )
                             }
                         }
+                        if (projectAdd) {
+                            if (state.worktrees.isNotEmpty()) HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Add Project…") },
+                                leadingIcon = { Icon(Icons.Default.Add, null) },
+                                onClick = { worktrees = false; addsProject = true },
+                                modifier = Modifier.testTag("launch-add-project"),
+                            )
+                        }
                     }
                 }
                 Box {
@@ -86,7 +114,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                         onClick = { profiles = true },
                         leadingIcon = { profile?.optionalString("runtime")?.let { AgentMark(it) } },
                         label = { Text(profile?.string("name") ?: "Agent Profile") },
-                        enabled = state.profiles.isNotEmpty() && !state.creating,
+                        enabled = (state.profiles.isNotEmpty() || profileEdit) && !state.creating,
                     )
                     DropdownMenu(profiles, { profiles = false }) {
                         state.profiles.forEach { entry ->
@@ -108,6 +136,21 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                                 onClick = { model.selectProfile(entry.string("id")); profiles = false },
                             )
                         }
+                        if (profileEdit) {
+                            if (state.profiles.isNotEmpty()) HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Add Profile…") },
+                                leadingIcon = { Icon(Icons.Default.Add, null) },
+                                onClick = { profiles = false; profileEditor = ProfileEditorStart.New(duplicating = null) },
+                                modifier = Modifier.testTag("launch-add-profile"),
+                            )
+                            if (profile != null && profile.optionalString("revision") != null) DropdownMenuItem(
+                                text = { Text("Edit “${profile.string("name")}”…") },
+                                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                                onClick = { profiles = false; profileEditor = ProfileEditorStart.Edit(profile.string("id")) },
+                                modifier = Modifier.testTag("launch-edit-profile"),
+                            )
+                        }
                     }
                 }
             }
@@ -118,12 +161,48 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
                 color = if (state.error != null || tooLong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (!state.loading && state.worktrees.isEmpty()) Text(
-                "Open a project in Prowl on the Mac, then refresh.", style = MaterialTheme.typography.bodySmall,
-            )
-            if (!state.loading && state.profiles.isEmpty()) Text(
-                "Configure an Agent Profile in Prowl on the Mac, then refresh.", style = MaterialTheme.typography.bodySmall,
-            )
+            if (state.loadFailed) TextButton(onClick = { model.open(projectPanes) }, modifier = Modifier.testTag("launch-retry")) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Try Again")
+            }
+            // The note ends when a load finds the added project or the person chooses one.
+            if (state.pinnedRoot != null && !state.loading) {
+                val note = addedProjectProblem ?: addedProjectName?.takeUnless { state.loadFailed }?.let {
+                    "Prowl on the Mac added “$it”, but it is not in the list yet. Refresh, or choose a project."
+                }
+                if (note != null) Text(note, Modifier.testTag("launch-added-project-problem"),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            if (!state.loading && !state.loadFailed) {
+                if (state.worktrees.isEmpty()) {
+                    if (projectAdd) TextButton(onClick = { addsProject = true }, modifier = Modifier.testTag("launch-add-first-project")) {
+                        Icon(Icons.Default.CreateNewFolder, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("This Mac has no project. Add one…")
+                    } else Text(
+                        "Open a project in Prowl on the Mac, then refresh. To add one from this device, update Prowl on the Mac.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (state.profiles.isEmpty()) {
+                    if (profileEdit) TextButton(
+                        onClick = { profileEditor = ProfileEditorStart.New(duplicating = null) },
+                        modifier = Modifier.testTag("launch-add-first-profile"),
+                    ) {
+                        Icon(Icons.Default.PersonAdd, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("This Mac has no Agent Profile. Add one…")
+                    } else Text(
+                        "Configure an Agent Profile in Prowl on the Mac, then refresh. To add one from this device, update Prowl on the Mac.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (state.worktrees.isNotEmpty() && state.profiles.isNotEmpty()) profileCannotStart(profile, state.profiles)?.let {
+                    Text(it, Modifier.testTag("launch-no-profile-can-start"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (state.uncertain) {
                 TextButton(onClick = { session.refreshPanes(); dismiss() }) { Text("Review Host panes") }
                 TextButton(onClick = model::acknowledgeUnknown) { Text("I checked Host; allow another creation") }
@@ -137,4 +216,44 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
             }
         }
     }
+    profileEditor?.let { start ->
+        ProfileEditorSheet(session.setup, start, state.profiles) { saved ->
+            profileEditor = null
+            if (saved != null) {
+                // The saved Profile is the selection, before the last one started from this
+                // device and the default choice; the typed message stays in the model.
+                model.pinProfile(saved)
+                model.open(projectPanes)
+            }
+        }
+    }
+    if (addsProject) {
+        val knownRoots = state.worktrees.filter { it.get("host")?.isJsonNull != false }.map { it.string("root_path") }.distinct()
+        AddProjectSheet(session.setup, knownRoots, AddProjectUse.NewSession) { added ->
+            addsProject = false
+            if (added != null) {
+                // The new project is the selection, before the project the person started from.
+                // Without its worktree, the next load finds it by the root, or selects nothing.
+                model.pinProject(added.worktreeID, added.root)
+                addedProjectName = added.name
+                addedProjectProblem = added.problem?.let { "Prowl on the Mac added “${added.name}”, but could not open it: $it" }
+                model.open(projectPanes)
+            }
+        }
+    }
+}
+
+/**
+ * Why no session can start although the Mac has Profiles: the selected one is not available (a
+ * Profile that was just saved stays selected), or none of them is.
+ */
+internal fun profileCannotStart(selected: JsonObject?, profiles: List<JsonObject>): String? {
+    fun detail(profile: JsonObject) =
+        if (!profile.flag("enabled")) "Disabled" else profile.record("availability").optionalString("reason") ?: "Unavailable"
+    if (selected != null && !selected.canLaunchProfile())
+        return "“${selected.string("name")}” cannot start a session: ${detail(selected)}"
+    if (profiles.isEmpty() || profiles.any { it.canLaunchProfile() }) return null
+    val reasons = profiles.map(::detail).toSet()
+    val reason = reasons.singleOrNull() ?: "its agent is not installed on the Mac, or it is disabled"
+    return "No Agent Profile can start a session: $reason"
 }

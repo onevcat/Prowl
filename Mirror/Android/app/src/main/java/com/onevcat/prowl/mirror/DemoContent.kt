@@ -195,6 +195,15 @@ internal class DemoPane(
         const val SCREEN_LINES = 48
 
         /** A pane New Session created next to [template], in the same worktree. */
+        /** A session in a project that has no pane yet, such as one added in this visit. */
+        fun launched(worktree: DemoWorktree, profile: DemoProfile?, order: Int) = DemoPane(
+            uuid(), profile?.name ?: "zsh", worktree.rootPath.trimEnd('/').substringAfterLast('/'), "", order,
+            worktree, profile?.runtime,
+        ).apply {
+            if (profile == null) shell += worktree.shellPrompt
+            setStateChangedAt(Instant.now())
+        }
+
         fun launched(template: DemoPane, profile: DemoProfile?) = DemoPane(
             uuid(), profile?.name ?: "zsh", template.descriptor.string("projectName"),
             template.descriptor.string("repositoryColor"), template.descriptor.integer("projectOrder"),
