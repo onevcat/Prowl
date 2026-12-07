@@ -52,6 +52,24 @@ make build-app
 
 ## Release Workflow
 
+### Platforms
+
+Prowl releases three platforms, each with its own release tags, sources, and notes. They are
+defined in `scripts/release-platforms.sh`:
+
+| Platform | Tag | Sources | Pipeline |
+| --- | --- | --- | --- |
+| `macos` | `v<VERSION>` | `App`, `CLI`, `Shared`, `Mirror/Shared`, `Mirror/Relay`, `ThirdParty`, `docs`, `skills`, workspace manifests | `scripts/release.sh` |
+| `ios` | `mirror-ios/v<VERSION>` | `Mirror/iOS` (without `AppStore/`), `Mirror/Shared` | `release-mirror-ios` skill (`scripts/release-mirror-ios.sh` + `asc`) |
+| `android` | `mirror-android/v<VERSION>` | `Mirror/Android` | none yet |
+
+`scripts/release-changes.sh` shows the commits of each platform since its last tag. The
+`/release` skill releases the platforms that were named, or every platform when none was named,
+and skips a platform without changes. `scripts/release-notes.sh --platform macos|ios` writes
+one set of notes per platform: the macOS notes leave out the Prowl Mirror apps, and the iOS
+What's New leaves out the Mac. A script that looks for the previous macOS release must match
+`v[0-9]*` (`git describe --tags --match 'v[0-9]*'`), so it does not find a `mirror-*` tag.
+
 ### Workflow UI release scope
 
 Workflow UI, action bundles, run history, and workflow-only Handoff shipped in
@@ -125,9 +143,10 @@ These diagnostics belong in the release conversation/evidence, not public releas
 Or use the `/release` command.
 
 Generate notes with `./scripts/release-notes.sh <VERSION>` before publishing. It uses
-`codex exec` with the local model configuration and writes `build/release-notes.md`.
+`codex exec` with the local model configuration and writes `build/release-notes.md` from the
+commits that changed the macOS sources.
 Review that file before running the release script. If generation fails, inspect
-`build/release-notes-generation.log`; the script falls back to GitHub auto-notes.
+`build/release-notes-generation-macos.log`; the script falls back to GitHub auto-notes.
 
 The script handles:
 1. Version bump (date-based) + signed git tag
@@ -174,13 +193,13 @@ The release script uploads dSYMs and registers each version as a Sentry release 
 
 ### One-time setup
 
-Install `sentry-cli` (separate from the newer `sentry` CLI used for issue inspection):
+Install the `sentry` CLI 4 or later (`brew install getsentry/tools/sentry`; the Homebrew
+formula was formerly `sentry-cli`) and sign in with `sentry auth login` or `SENTRY_AUTH_TOKEN`.
+Version 0.x refuses universal dSYMs ("Object contains 2 architectures"); the script warns about
+it. The organization and project default to `onevs-den` and `prowl-macos` (`SENTRY_ORG`,
+`SENTRY_PROJECT`).
 
-```bash
-brew install getsentry/tools/sentry-cli
-```
-
-Configure auth + defaults in `~/.sentryclirc`:
+Auth + defaults can also live in `~/.sentryclirc`:
 
 ```ini
 [auth]
@@ -198,22 +217,24 @@ Token scopes required: `event:read`, `project:read`, `project:releases`. Generat
 
 After `make archive` produces `build/Prowl.xcarchive/dSYMs/`:
 
-1. `sentry-cli releases new prowl@<VERSION>` — registers the release
-2. `sentry-cli debug-files upload --include-sources --wait <dSYM>` — uploads symbols + source context
-3. `sentry-cli releases set-commits --auto` — associates commits for "first seen in" tracking
-4. After GitHub Release is published: `sentry-cli releases finalize prowl@<VERSION>`
+1. `sentry release create onevs-den/prowl@<VERSION>` — registers the release
+2. `sentry debug-files upload --include-sources --wait` — uploads symbols + source context of
+   the archive, and the dSYMs of Sparkle's xcframework
+3. `sentry release set-commits --auto` — associates commits for "first seen in" tracking
+4. After GitHub Release is published: `sentry release finalize onevs-den/prowl@<VERSION>`
 
 The release name `prowl@<VERSION>` matches `options.releaseName` set in `App/Sources/App/ProwlApp.swift`, so dSYMs and issues align automatically.
 
 ### Failure handling
 
-Any Sentry step that fails only prints a warning — the release continues. dSYMs can be re-uploaded later with:
+Any Sentry step that fails only prints a warning — the release continues. dSYMs can be
+uploaded later with:
 
 ```bash
-sentry-cli debug-files upload --include-sources <path-to-dSYM>
+SENTRY_ORG=onevs-den SENTRY_PROJECT=prowl-macos sentry debug-files upload --include-sources --wait build/Prowl.xcarchive/dSYMs
 ```
 
-To skip the entire Sentry block (e.g. emergency release, sentry-cli not installed):
+To skip the entire Sentry block (e.g. emergency release, no Sentry CLI installed):
 
 ```bash
 SKIP_SENTRY=1 ./scripts/release.sh

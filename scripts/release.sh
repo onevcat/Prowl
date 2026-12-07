@@ -96,15 +96,23 @@ for cmd in gh jq codesign xcrun create-dmg; do
 done
 [[ -x "$PROJECT_DIR/scripts/bin/generate_appcast" ]] || die "scripts/bin/generate_appcast not found"
 
-SENTRY_ENABLED=1
+# Sentry: the `sentry` CLI (Homebrew `getsentry/tools/sentry`, formerly `sentry-cli`), signed
+# in with `sentry auth login` or SENTRY_AUTH_TOKEN. Version 4 uploads universal dSYMs; 0.x
+# refuses them ("Object contains 2 architectures").
+export SENTRY_ORG="${SENTRY_ORG:-onevs-den}"
+export SENTRY_PROJECT="${SENTRY_PROJECT:-prowl-macos}"
+SENTRY_ENABLED=0
 if [[ "${SKIP_SENTRY:-}" == "1" ]]; then
-  SENTRY_ENABLED=0
   log "SKIP_SENTRY=1 set, dSYM upload and release tracking will be skipped"
-elif ! command -v sentry-cli >/dev/null 2>&1; then
-  SENTRY_ENABLED=0
-  log "WARNING: sentry-cli not installed; dSYM upload will be skipped"
-  log "         install:  brew install getsentry/tools/sentry-cli"
+elif ! command -v sentry >/dev/null 2>&1; then
+  log "WARNING: the sentry CLI is not installed; dSYM upload will be skipped"
+  log "         install:  brew install getsentry/tools/sentry"
   log "         suppress: SKIP_SENTRY=1"
+else
+  SENTRY_ENABLED=1
+  if [[ "$(sentry --version 2>/dev/null)" == 0.* ]]; then
+    log "WARNING: sentry $(sentry --version) cannot upload universal dSYMs; run: brew upgrade sentry"
+  fi
 fi
 
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -260,19 +268,19 @@ ARCHIVED_APP="$(find build/Prowl.xcarchive/Products/Applications -name "*.app" -
 # ── Sentry: register release + upload dSYM ──────────────────────────────────
 # Done right after archive so dSYM is ready before downstream steps. Failures
 # only warn — release proceeds because dSYM can be re-uploaded later with
-# `sentry-cli debug-files upload <dSYM>`.
+# `sentry debug-files upload --include-sources --wait <dSYM>`.
 
 SENTRY_RELEASE_NAME="prowl@$VERSION"
 if [[ "$SENTRY_ENABLED" -eq 1 ]]; then
   log "creating Sentry release $SENTRY_RELEASE_NAME..."
-  sentry-cli releases new "$SENTRY_RELEASE_NAME" \
+  sentry release create "$SENTRY_ORG/$SENTRY_RELEASE_NAME" --project "$SENTRY_PROJECT" \
     || log "WARNING: failed to create Sentry release (continuing)"
 
   DSYM_DIR="build/Prowl.xcarchive/dSYMs"
   if [[ -d "$DSYM_DIR" ]]; then
     log "uploading dSYM from $DSYM_DIR to Sentry..."
-    sentry-cli debug-files upload --include-sources --wait "$DSYM_DIR" \
-      || log "WARNING: dSYM upload failed (release will continue; re-run sentry-cli debug-files upload later)"
+    sentry debug-files upload --include-sources --wait "$DSYM_DIR" \
+      || log "WARNING: dSYM upload failed (release will continue; upload $DSYM_DIR later)"
   else
     log "WARNING: $DSYM_DIR not found, skipping dSYM upload"
   fi
@@ -284,14 +292,14 @@ if [[ "$SENTRY_ENABLED" -eq 1 ]]; then
   SPARKLE_XCFRAMEWORK="$HOME/Library/Caches/prowl-spm-cache/SourcePackages/artifacts/sparkle/Sparkle/Sparkle.xcframework"
   if [[ -d "$SPARKLE_XCFRAMEWORK" ]]; then
     log "uploading Sparkle xcframework dSYMs to Sentry..."
-    sentry-cli debug-files upload --wait "$SPARKLE_XCFRAMEWORK" \
+    sentry debug-files upload --wait "$SPARKLE_XCFRAMEWORK" \
       || log "WARNING: Sparkle dSYM upload failed (release will continue)"
   else
     log "WARNING: $SPARKLE_XCFRAMEWORK not found, skipping Sparkle dSYM upload"
   fi
 
   log "associating commits with Sentry release..."
-  sentry-cli releases set-commits "$SENTRY_RELEASE_NAME" --auto \
+  sentry release set-commits "$SENTRY_ORG/$SENTRY_RELEASE_NAME" --auto \
     || log "WARNING: failed to associate commits (continuing)"
 fi
 
@@ -460,7 +468,7 @@ log "release created: $RELEASE_URL"
 
 if [[ "$SENTRY_ENABLED" -eq 1 ]]; then
   log "finalizing Sentry release $SENTRY_RELEASE_NAME..."
-  sentry-cli releases finalize "$SENTRY_RELEASE_NAME" \
+  sentry release finalize "$SENTRY_ORG/$SENTRY_RELEASE_NAME" \
     || log "WARNING: failed to finalize Sentry release (non-fatal)"
 fi
 
