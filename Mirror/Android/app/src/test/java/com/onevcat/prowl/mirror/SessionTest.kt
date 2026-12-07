@@ -202,24 +202,25 @@ class SessionTest {
         f.session.close()
     }
 
+    private fun Fixture.lastRequest() = peer.sent.last { it.kind == "command" }.payload().record("commandRequest")
+
     @Test
-    fun aConnectedRosterPollsAndSendsOneCommandAtATime() = runTest {
+    fun aConnectedRosterPollsAndQueuesCommandsOneAtATime() = runTest {
         val f = Fixture(backgroundScope)
         f.session.connect()
         f.ready()
         val first = async { f.session.command(Commands.list()) }
         runCurrent()
-        val second = runCatching { f.session.command(Commands.profiles()) }
-        assertEquals(HOST_BUSY, second.exceptionOrNull()?.message)
-        val requests = f.peer.sent.filter { it.kind == "command" }
-            .map { it.payload().record("commandRequest").string("requestID") }
-        assertEquals(1, requests.size)
-        f.answer(requests[0], obj("name" to "list"))
-        assertEquals("list", first.await().string("name"))
-        val third = async { f.session.command(Commands.profiles()) }
+        val second = async { f.session.command(Commands.profiles()) }
         runCurrent()
-        f.answer(f.peer.sent.last().payload().record("commandRequest").string("requestID"), obj("name" to "profiles"))
-        assertEquals("profiles", third.await().string("name"))
+        assertEquals(1, f.peer.sent.count { it.kind == "command" })
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "list"))
+        assertEquals("list", first.await().string("name"))
+        runCurrent()
+        assertEquals(2, f.peer.sent.count { it.kind == "command" })
+        assertTrue(f.lastRequest().record("request").record("command").has("profiles"))
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "profiles"))
+        assertEquals("profiles", second.await().string("name"))
         advanceTimeBy(3_000)
         runCurrent()
         assertEquals(2, f.peer.sent.count { it.kind == "list" })
@@ -227,26 +228,110 @@ class SessionTest {
     }
 
     @Test
-    fun aTimedOutCommandHoldsTheHostUntilItsLateReply() = runTest {
+    fun aCallerCancelledWhileWaitingLeavesTheQueue() = runTest {
+        val f = Fixture(backgroundScope)
+        f.session.connect()
+        f.ready()
+        val first = async { f.session.command(Commands.list()) }
+        runCurrent()
+        val left = async { f.session.command(Commands.profiles()) }
+        val third = async { f.session.command(SetupCommands.profilesRuntimes()) }
+        runCurrent()
+        left.cancel()
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "list"))
+        first.await()
+        runCurrent()
+        assertEquals(2, f.peer.sent.count { it.kind == "command" })
+        assertTrue(f.lastRequest().record("request").record("command").has("profilesRuntimes"))
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "runtimes"))
+        assertEquals("runtimes", third.await().string("name"))
+        f.session.close()
+    }
+
+    @Test
+    fun theRosterSendsTheCommandAfterATimeoutOnANewConnection() = runTest {
         val f = Fixture(backgroundScope)
         f.session.connect()
         f.ready()
         val first = async { runCatching { f.session.command(Commands.list()) } }
         runCurrent()
-        val late = f.peer.sent.last().payload().record("commandRequest").string("requestID")
         advanceTimeBy(30_001)
         runCurrent()
-        assertTrue(first.await().exceptionOrNull() is TimeoutCancellationException)
-        assertEquals(HOST_BUSY, runCatching { f.session.command(Commands.profiles()) }.exceptionOrNull()?.message)
-        assertEquals(1, f.peer.sent.count { it.kind == "command" })
-        f.answer(late, obj("name" to "list"))
-        assertFalse(f.peer.stopped)
-        assertEquals(Status.choosing, f.session.state.value.status)
+        assertTrue(first.await().exceptionOrNull() is java.io.IOException)
         val next = async { f.session.command(Commands.profiles()) }
         runCurrent()
-        assertEquals(2, f.peer.sent.count { it.kind == "command" })
-        f.answer(f.peer.sent.last().payload().record("commandRequest").string("requestID"), obj("name" to "profiles"))
+        assertTrue(f.peers.first().stopped)
+        assertEquals(2, f.peers.size)
+        assertTrue(f.peer.sent.none { it.kind == "command" })
+        f.ready()
+        runCurrent()
+        assertEquals(1, f.peer.sent.count { it.kind == "command" })
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "profiles"))
         assertEquals("profiles", next.await().string("name"))
+        f.session.close()
+    }
+
+    @Test
+    fun aTimedOutCommandHoldsAPaneConnectionUntilItsLateReply() = runTest {
+        val f = Fixture(backgroundScope)
+        f.live()
+        val first = async { runCatching { f.session.command(Commands.list()) } }
+        runCurrent()
+        val late = f.lastRequest().string("requestID")
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertTrue(first.await().isFailure)
+        assertEquals(HOST_BUSY, runCatching { f.session.command(Commands.list()) }.exceptionOrNull()?.message)
+        f.answer(late, obj("name" to "list"))
+        assertFalse(f.peer.stopped)
+        val next = async { f.session.command(Commands.list()) }
+        runCurrent()
+        assertEquals(2, f.peer.sent.count { it.kind == "command" })
+        f.answer(f.lastRequest().string("requestID"), obj("name" to "list"))
+        assertEquals("list", next.await().string("name"))
+        f.session.close()
+    }
+
+    @Test
+    fun aWriteRepeatsItsRequestIDOnlyOnTheSameHostRun() = runTest {
+        val f = Fixture(backgroundScope)
+        f.session.connect()
+        f.ready()
+        val id = uuid()
+        val write = async { f.session.setup.write(SetupCommands.profilesAdd(id = "P"), id) }
+        runCurrent()
+        assertEquals(id, f.lastRequest().string("requestID"))
+        // The connection drops before the answer; the same run comes back.
+        f.peer.closed("lost")
+        runCurrent()
+        advanceTimeBy(5_001)
+        runCurrent()
+        f.ready()
+        runCurrent()
+        assertEquals(id, f.lastRequest().string("requestID"))
+        f.answer(id, obj("ok" to true, "data" to obj("created" to true)))
+        val outcome = write.await()
+        assertTrue(outcome is WriteOutcome.Answered)
+        f.session.close()
+    }
+
+    @Test
+    fun aWriteIsNotRepeatedAfterTheHostStartedAgain() = runTest {
+        val f = Fixture(backgroundScope)
+        f.session.connect()
+        f.ready()
+        val write = async { f.session.setup.write(SetupCommands.profilesAdd(id = "P"), uuid()) }
+        runCurrent()
+        f.peer.closed("lost")
+        runCurrent()
+        advanceTimeBy(5_001)
+        runCurrent()
+        f.peer.ready(f.host)
+        f.peer.receive(control("panes", obj("panes" to listOf<Pane>(), "capabilities" to listOf("text-v1", "launch-profile"),
+            "hostRunID" to uuid())))
+        runCurrent()
+        assertEquals(WriteOutcome.HostRestarted, write.await())
+        assertEquals(0, f.peer.sent.count { it.kind == "command" })
         f.session.close()
     }
 

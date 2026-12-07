@@ -1,6 +1,7 @@
 package com.onevcat.prowl.mirror
 
 import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -16,6 +17,29 @@ data class LaunchState(
     val creating: Boolean = false,
     val uncertain: Boolean = false,
     val error: String? = null,
+    /**
+     * The last load did not get the lists. An empty list after such a load says nothing about
+     * the Host, so the screen offers Retry and not "no items".
+     */
+    val loadFailed: Boolean = false,
+    /**
+     * The Profile that the person just saved from this device (docs-ai 099). While it is in the
+     * list it is the selection, also after a reload and also when it cannot start yet: the screen
+     * then says why.
+     */
+    val pinnedProfile: String? = null,
+    /**
+     * The worktree of the project that the person just added from this device. While it is in
+     * the list it is the selection, also after a reload, and before the project the person
+     * started from.
+     */
+    val pinnedWorktree: String? = null,
+    /**
+     * The root of a project that the person just added, while no worktree of it is known. A load
+     * that lists the project pins its worktree; a load that does not selects nothing, so that
+     * the next session does not start in the project the person started from.
+     */
+    val pinnedRoot: String? = null,
     val created: String? = null,
 ) {
     val canCreate
@@ -39,7 +63,18 @@ class LaunchModel(
     val state = MutableStateFlow(LaunchState())
 
     fun selectWorktree(id: String) {
-        state.update { it.copy(worktree = id) }
+        // A choice of the person replaces the project that was just added.
+        state.update { it.copy(worktree = id, pinnedWorktree = null, pinnedRoot = null) }
+    }
+
+    /** Selects a Profile that the person saved on the Mac from this device. */
+    fun pinProfile(id: String) {
+        state.update { it.copy(pinnedProfile = id) }
+    }
+
+    /** Selects a project that the person added on the Mac from this device. */
+    fun pinProject(worktree: String?, root: String) {
+        state.update { it.copy(pinnedWorktree = worktree, pinnedRoot = root.takeIf { worktree == null }) }
     }
 
     fun selectProfile(id: String) {
@@ -57,7 +92,7 @@ class LaunchModel(
 
     fun open(projectPanes: Set<String>? = null) {
         if (state.value.creating || state.value.loading || state.value.uncertain) return
-        state.update { it.copy(loading = true, created = null, error = null) }
+        state.update { it.copy(loading = true, created = null, error = null, loadFailed = false) }
         scope.launch {
             try {
                 val listing = execute(Commands.list())
@@ -83,20 +118,32 @@ class LaunchModel(
                         .map { it.asJsonObject }
                 val availableProfiles = profiles.filter { it.canLaunchProfile() }.map { it.string("id") }
                 state.update {
+                    val added = it.pinnedRoot?.let { root -> worktrees.onTheMac(root)?.string("id") }
+                    val pinnedWorktree = added ?: it.pinnedWorktree
+                    val pinnedRoot = it.pinnedRoot.takeIf { added == null }
                     it.copy(
                         worktrees = worktrees,
                         profiles = profiles,
-                        worktree = if (projectPanes != null) projectDefault?.string("id").orEmpty()
-                        else it.worktree.takeIf { id -> worktrees.any { w -> w.string("id") == id } }
-                            ?: worktrees.firstOrNull()?.string("id").orEmpty(),
+                        pinnedWorktree = pinnedWorktree,
+                        pinnedRoot = pinnedRoot,
+                        worktree = when {
+                            pinnedWorktree != null && worktrees.any { w -> w.string("id") == pinnedWorktree } -> pinnedWorktree
+                            pinnedRoot != null -> ""
+                            projectPanes != null -> projectDefault?.string("id").orEmpty()
+                            else -> it.worktree.takeIf { id -> worktrees.any { w -> w.string("id") == id } }
+                                ?: worktrees.firstOrNull()?.string("id").orEmpty()
+                        },
                         profile =
-                            loadProfile()?.takeIf { id -> id in availableProfiles }
+                            it.pinnedProfile?.takeIf { id -> profiles.any { p -> p.string("id") == id } }
+                                ?: loadProfile()?.takeIf { id -> id in availableProfiles }
                                 ?: it.profile.takeIf { id -> id in availableProfiles }
                                 ?: availableProfiles.firstOrNull().orEmpty(),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                state.update { it.copy(error = e.message) }
+                state.update { it.copy(error = e.message ?: "Could not load projects and Agent Profiles", loadFailed = true) }
             } finally {
                 state.update { it.copy(loading = false) }
             }
@@ -153,6 +200,16 @@ class LaunchModel(
             }
         }
     }
+}
+
+/**
+ * The worktree for a new session in the project at [root] on the Mac: its main worktree, else
+ * the first. A remote (SSH) project at the same path does not count.
+ */
+internal fun List<JsonObject>.onTheMac(root: String): JsonObject? {
+    fun trimmed(path: String) = path.trimEnd('/').ifEmpty { "/" }
+    val matches = filter { it.get("host")?.isJsonNull != false && trimmed(it.string("root_path")) == trimmed(root) }
+    return matches.firstOrNull { trimmed(it.string("path")) == trimmed(it.string("root_path")) } ?: matches.firstOrNull()
 }
 
 internal fun JsonObject.canLaunchProfile() =
