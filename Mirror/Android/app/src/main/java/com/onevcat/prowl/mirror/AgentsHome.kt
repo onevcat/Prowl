@@ -485,6 +485,14 @@ internal fun ManageHosts(model: MirrorModel, dismiss: () -> Unit, add: () -> Uni
     }
 }
 
+internal fun agentDisplayName(name: String) = when (name) {
+    "claude" -> "Claude Code"
+    "copilot" -> "GitHub Copilot"
+    "cursor-agent" -> "Cursor"
+    "omp" -> "Oh My Pi"
+    else -> name.replaceFirstChar { it.uppercase() }
+}
+
 @Composable
 internal fun AgentMark(name: String) {
     val asset = when (name) {
@@ -507,13 +515,7 @@ internal fun AgentMark(name: String) {
         "trae" -> R.drawable.agent_trae
         else -> null
     }
-    val label = when (name) {
-        "claude" -> "Claude Code"
-        "copilot" -> "GitHub Copilot"
-        "cursor-agent" -> "Cursor"
-        "omp" -> "Oh My Pi"
-        else -> name.replaceFirstChar { it.uppercase() }
-    }
+    val label = agentDisplayName(name)
     if (asset == null) Icon(Icons.Default.AutoAwesome, label, Modifier.size(20.dp))
     else Icon(painterResource(asset), label, Modifier.size(20.dp))
 }

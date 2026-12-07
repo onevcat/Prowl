@@ -184,7 +184,8 @@ class LaunchModel(
                             worktreeName = tree.string("name"),
                         )
                     saveProfile(snapshot.profile)
-                    val kickoff = snapshot.prompt.takeIf { it.isNotBlank() && descriptor.agent in setOf("codex", "claude") }
+                    // An agent with Chat opens in Chat; an empty kickoff waits for the agent, not a transcript.
+                    val kickoff = if (descriptor.agent in setOf("codex", "claude")) snapshot.prompt.takeIf { it.isNotBlank() } ?: "" else null
                     choose(descriptor, kickoff)
                     state.update { it.copy(created = descriptor.id, prompt = "") }
                 }

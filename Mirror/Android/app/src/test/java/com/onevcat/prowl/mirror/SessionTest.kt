@@ -202,6 +202,22 @@ class SessionTest {
         f.session.close()
     }
 
+    @Test
+    fun anAgentStartedWithoutAFirstMessageOpensChatOnceTheHostDetectsIt() = runTest {
+        for ((kickoff, opensChat) in listOf("" to true, "Review" to false, null to false)) {
+            val f = Fixture(backgroundScope)
+            f.session.connect()
+            f.ready(conversation = true)
+            f.session.choose(f.pane.copy(agent = "claude"), kickoff = kickoff, launched = kickoff != null)
+            f.subscribed()
+            f.frame()
+            f.session.updatePane(f.pane.copy(agent = "claude", conversation = "pending"))
+            assertEquals(kickoff.toString(), opensChat, f.session.state.value.chat)
+            assertEquals(opensChat, f.peer.sent.last().payload()?.asJsonObject?.optionalString("representation") == "conversation-v1")
+            f.session.close()
+        }
+    }
+
     private fun Fixture.lastRequest() = peer.sent.last { it.kind == "command" }.payload().record("commandRequest")
 
     @Test

@@ -58,6 +58,10 @@ data class SessionState(
     val scrollCompletion: ScrollCompletion? = null,
     val scrollBounds: ScrollBounds = ScrollBounds(),
     val chat: Boolean = false,
+    /**
+     * The first message of an agent this device just started; empty when it started without
+     * one. While set, Chat waits for the new agent instead of the terminal.
+     */
     val kickoff: String? = null,
     val conversation: ConversationFeed = ConversationFeed(),
     val screenPrompt: JsonObject? = null,

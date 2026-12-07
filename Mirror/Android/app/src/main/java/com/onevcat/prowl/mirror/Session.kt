@@ -259,6 +259,10 @@ class Session(
         state.update { it.copy(pane = pane) }
         if (!choseMode && previous.conversation != "available" && pane.conversation == "available")
             switchMode(true)
+        // An agent started without a first message writes no transcript until it gets one, so a
+        // detected agent is enough: the Host streams its status and startup menus (docs-ai 089).
+        else if (!choseMode && !state.value.chat && state.value.kickoff == "" && pane.conversation == "pending")
+            switchMode(true)
         else if (state.value.chat && pane.conversation == "unsupported") switchMode(false)
     }
 
@@ -807,7 +811,9 @@ class Session(
                     state.update { it.copy(status = Status.paneClosed) }
                     detach()
                 } else if (state.value.status == Status.connecting || !sameRun) {
-                    if (!choseMode && "conversation-v1" in caps && state.value.pane?.conversation == "available")
+                    val conversation = state.value.pane?.conversation
+                    if (!choseMode && "conversation-v1" in caps &&
+                        (conversation == "available" || (conversation == "pending" && state.value.kickoff == "")))
                         state.update { it.copy(chat = true, kickoff = null) }
                     subscribe()
                 }
