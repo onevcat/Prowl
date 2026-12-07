@@ -37,12 +37,6 @@ internal sealed interface ProfileEditorStart {
 }
 
 /** The state of a read from the Mac that a setup screen shows. */
-internal sealed interface SetupLoad {
-    data object Loading : SetupLoad
-    data class Failed(val reason: String) : SetupLoad
-    data object Loaded : SetupLoad
-}
-
 /** One runtime of `profiles runtimes`: what a Profile of it can set. */
 internal data class ProfileRuntime(
     val runtime: String,
@@ -856,19 +850,6 @@ private fun ProfileFields(state: ProfileEditorState, model: ProfileEditorModel) 
 }
 
 private fun modeName(mode: String) = if (mode == ProfileEditorModel.UNRESTRICTED) "Unrestricted" else "Standard"
-
-@Composable
-internal fun SetupSectionHeader(text: String) {
-    Text(
-        text, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall,
-    )
-}
-
-@Composable
-internal fun SetupFootnote(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-}
 
 /** A closed menu of values. [icons] shows the agent mark of each value. */
 @OptIn(ExperimentalMaterial3Api::class)

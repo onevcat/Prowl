@@ -228,7 +228,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
         }
     }
     if (addsProject) {
-        val knownRoots = state.worktrees.filter { it.get("host")?.isJsonNull != false }.map { it.string("root_path") }.distinct()
+        val knownRoots = state.worktrees.filterNot { it.isRemote }.map { it.string("root_path") }.distinct()
         AddProjectSheet(session.setup, knownRoots, AddProjectUse.NewSession) { added ->
             addsProject = false
             if (added != null) {

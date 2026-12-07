@@ -23,6 +23,8 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
     private val queued = mutableMapOf<String, ArrayDeque<String>>()
     /** The Agent Profiles of this visit, which the phone can add and change (docs-ai 099). */
     private val profileStore = DemoProfileStore()
+    /** The folders of the demo Mac, and the projects that the phone adds in this visit. */
+    private val projectStore = DemoProjectStore.standard()
 
     init {
         // Plays the work that runs without input, such as the working agent finishing.
@@ -208,7 +210,7 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
             "panes", "hostRunID" to run, "hostName" to DemoContent.HOST_NAME,
             "capabilities" to listOf("text-v1", "conversation-v1", "launch-profile", "agent-input",
                 "shell-send", "refresh", "remote-scroll", "agent-keys", "shell-keys", "history", "prompt-respond", "scroll-state-v1",
-                SetupCommands.PROFILE_EDIT),
+                SetupCommands.PROFILE_EDIT, SetupCommands.PROJECT_ADD),
             "panes" to panes.values.map { it.descriptor },
         )
 
@@ -234,10 +236,10 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
                 obj("ok" to false, "command" to name, "error" to obj("code" to code, "message" to message))
             fun delivered(name: String, text: String) =
                 success(name, obj("input" to obj("bytes" to text.toByteArray().size, "trailing_enter_sent" to true)))
-            profileStore.handle(kind, args)?.let { return it }
+            (profileStore.handle(kind, args) ?: projectStore.handle(kind, args))?.let { return it }
             return when (kind) {
                 "list" -> success(data = obj(
-                    "worktrees" to panes.values.map { it.worktree }.distinct().map { it.json },
+                    "worktrees" to panes.values.map { it.worktree.json }.distinct() + projectStore.addedWorktrees(),
                     "items" to panes.values.map {
                         obj("worktree" to it.worktree.json, "pane" to it.descriptor,
                             "task" to obj("status" to if (it.agentState == "working") "working" else "idle"))
@@ -245,12 +247,19 @@ internal class DemoHost(private val scope: CoroutineScope, panes: List<DemoPane>
                 ))
                 "create" -> {
                     val treeID = args.record("selector").getAsJsonObject("worktree")?.optionalString("_0")
-                    val template = panes.values.firstOrNull { it.worktree.id == treeID }
-                        ?: return failure("create", "NOT_FOUND", "The demo Mac has no such worktree.")
                     val launch = args.getAsJsonObject("launch")
                     val profile = launch?.optionalString("profile")?.let(profileStore::profile)
                         ?.let { DemoProfile(it.string("id"), it.string("name"), it.string("runtime")) }
-                    val created = DemoPane.launched(template, profile)
+                    val template = panes.values.firstOrNull { it.worktree.id == treeID }
+                    // A project added in this visit has no pane yet.
+                    val added = projectStore.addedWorktrees().firstOrNull { it.string("id") == treeID }
+                        ?.let { DemoWorktree(it.string("name"), it.string("path"), it.string("root_path")) }
+                    val created = when {
+                        template != null -> DemoPane.launched(template, profile)
+                        added != null -> DemoPane.launched(added, profile,
+                            (panes.values.maxOfOrNull { it.descriptor.integer("projectOrder") } ?: -1) + 1)
+                        else -> return failure("create", "NOT_FOUND", "The demo Mac has no such worktree.")
+                    }
                     created.append(created.agentStartEvents())
                     panes[created.id] = created
                     notifyPaneChanged(created)

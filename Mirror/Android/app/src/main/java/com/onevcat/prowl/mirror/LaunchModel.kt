@@ -203,15 +203,5 @@ class LaunchModel(
     }
 }
 
-/**
- * The worktree for a new session in the project at [root] on the Mac: its main worktree, else
- * the first. A remote (SSH) project at the same path does not count.
- */
-internal fun List<JsonObject>.onTheMac(root: String): JsonObject? {
-    fun trimmed(path: String) = path.trimEnd('/').ifEmpty { "/" }
-    val matches = filter { it.get("host")?.isJsonNull != false && trimmed(it.string("root_path")) == trimmed(root) }
-    return matches.firstOrNull { trimmed(it.string("path")) == trimmed(it.string("root_path")) } ?: matches.firstOrNull()
-}
-
 internal fun JsonObject.canLaunchProfile() =
     flag("enabled") && record("availability").string("status") == "available"

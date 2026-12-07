@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -150,4 +151,34 @@ private fun JsonObject.profileDetail(): String {
     }
     return listOfNotNull(agentDisplayName(string("runtime")), optionalString("model"), optionalString("reasoning_effort"))
         .joinToString(" · ")
+}
+
+/**
+ * The step after pairing that a Mac without a usable Agent Profile needs (docs-ai 099 D3). It
+ * shows nothing while the Mac has a Profile that can start a session.
+ */
+@Composable
+internal fun MissingProfileStep(channel: SetupChannel) {
+    val scope = rememberCoroutineScope()
+    val model = remember(channel) { HostProfilesModel(channel, scope) }
+    val state by model.state.collectAsState()
+    var showsEditor by remember { mutableStateOf(false) }
+    LaunchedEffect(model) { model.load() }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when (val load = state.load) {
+            is SetupLoad.Failed -> SetupFailure(load.reason, model::load)
+            else -> if (state.hasNoUsableProfile) {
+                SetupFootnote("This Mac has no Agent Profile that can start a session.", Modifier.testTag("missing-profile-step"))
+                OutlinedButton(onClick = { showsEditor = true }, modifier = Modifier.testTag("missing-profile-add")) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add Profile…")
+                }
+            }
+        }
+    }
+    if (showsEditor) ProfileEditorSheet(channel, ProfileEditorStart.New(), state.profiles) { saved ->
+        showsEditor = false
+        if (saved != null) model.load()
+    }
 }

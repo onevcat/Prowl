@@ -333,6 +333,11 @@ internal fun AgentsHome(
                         if (filter == null && "launch-profile" in state.capabilities) {
                             TextButton(onClick = { launchProject = null; launch = true }) { Text("New Session") }
                         }
+                        // Where, then who: the order of New Session.
+                        if (filter == null) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (SetupCommands.PROJECT_ADD in state.capabilities) MissingProjectStep(session.setup)
+                            if (SetupCommands.PROFILE_EDIT in state.capabilities) MissingProfileStep(session.setup)
+                        }
                     }
             }
             if (pull > 0f) LinearProgressIndicator(

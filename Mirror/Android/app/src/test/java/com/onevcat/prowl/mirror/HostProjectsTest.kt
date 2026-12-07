@@ -33,12 +33,12 @@ class HostProjectsTest {
             """
         )
         val model = HostProjectsModel(SetupChannel({ _, _, _ -> json }, { true }))
-        assertEquals(HostProjectsModel.LoadState.Loading, model.state.value.load)
+        assertEquals(SetupLoad.Loading, model.state.value.load)
         assertFalse(model.state.value.hasNoProject)
 
         model.load()
 
-        assertEquals(HostProjectsModel.LoadState.Loaded, model.state.value.load)
+        assertEquals(SetupLoad.Loaded, model.state.value.load)
         assertEquals(
             listOf(
                 HostProjectsModel.Project("/p/Prowl", "Prowl", null, 2),
@@ -74,7 +74,7 @@ class HostProjectsTest {
 
         model.load()
 
-        assertTrue(model.state.value.load is HostProjectsModel.LoadState.Failed)
+        assertTrue(model.state.value.load is SetupLoad.Failed)
         assertFalse(model.state.value.hasNoProject)
 
         model.load()

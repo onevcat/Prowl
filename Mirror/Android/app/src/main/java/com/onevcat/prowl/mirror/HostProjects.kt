@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -24,7 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal data class HostProjectsState(
-    val load: HostProjectsModel.LoadState = HostProjectsModel.LoadState.Loading,
+    val load: SetupLoad = SetupLoad.Loading,
     /** In the order of the Mac. */
     val projects: List<HostProjectsModel.Project> = emptyList(),
     /**
@@ -34,7 +35,7 @@ internal data class HostProjectsState(
     val problem: String? = null,
 ) {
     /** The Mac has no project that a session can start in. */
-    val hasNoProject get() = load == HostProjectsModel.LoadState.Loaded && projects.isEmpty()
+    val hasNoProject get() = load == SetupLoad.Loaded && projects.isEmpty()
 
     /** The roots of the projects on the Mac, for Add Project. It browses the Mac, so remote projects are left out. */
     val rootsOnTheMac get() = projects.filter { it.isOnTheMac }.map { it.root }
@@ -42,14 +43,6 @@ internal data class HostProjectsState(
 
 /** The projects of one Mac, for the management page and the first steps after pairing (docs-ai 099 D3). */
 internal class HostProjectsModel(val channel: SetupChannel) {
-    sealed interface LoadState {
-        data object Loading : LoadState
-
-        data class Failed(val reason: String) : LoadState
-
-        data object Loaded : LoadState
-    }
-
     /** A project of the Mac, with the number of its worktrees. */
     data class Project(
         val root: String,
@@ -79,7 +72,7 @@ internal class HostProjectsModel(val channel: SetupChannel) {
     private var problemRoot: String? = null
 
     suspend fun load() {
-        if (state.value.projects.isEmpty()) mutableState.update { it.copy(load = LoadState.Loading) }
+        if (state.value.projects.isEmpty()) mutableState.update { it.copy(load = SetupLoad.Loading) }
         try {
             val worktrees = listedWorktrees(channel.read(Commands.list())).distinctBy { it.string("id") }
             val projects = mutableListOf<Project>()
@@ -96,12 +89,12 @@ internal class HostProjectsModel(val channel: SetupChannel) {
             val solved = problemRoot?.let { root -> projects.any { it.isOnTheMac && it.root == root } } == true
             if (solved) problemRoot = null
             mutableState.update {
-                it.copy(load = LoadState.Loaded, projects = projects, problem = if (solved) null else it.problem)
+                it.copy(load = SetupLoad.Loaded, projects = projects, problem = if (solved) null else it.problem)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutableState.update { it.copy(load = LoadState.Failed(e.message ?: "The Mac did not answer.")) }
+            mutableState.update { it.copy(load = SetupLoad.Failed(e.message ?: "The Mac did not answer.")) }
         }
     }
 
@@ -141,9 +134,9 @@ internal fun HostProjectsPage(channel: SetupChannel, hostName: String, close: ()
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                     when (val load = state.load) {
-                        HostProjectsModel.LoadState.Loading -> item { SetupProgress("Loading projects…") }
-                        is HostProjectsModel.LoadState.Failed -> item { SetupFailure(load.reason) { scope.launch { model.load() } } }
-                        HostProjectsModel.LoadState.Loaded -> {
+                        SetupLoad.Loading -> item { SetupProgress("Loading projects…") }
+                        is SetupLoad.Failed -> item { SetupFailure(load.reason) { scope.launch { model.load() } } }
+                        SetupLoad.Loaded -> {
                             if (state.projects.isEmpty()) item {
                                 Text(
                                     "This Mac has no project.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -192,4 +185,37 @@ private fun ProjectRow(project: HostProjectsModel.Project) {
             if (project.worktreeCount > 1) Text("${project.worktreeCount} worktrees", style = MaterialTheme.typography.labelMedium)
         },
     )
+}
+
+/**
+ * The step after pairing that a Mac without a project needs (docs-ai 099 D3). It shows nothing
+ * while the Mac has a project.
+ */
+@Composable
+internal fun MissingProjectStep(channel: SetupChannel) {
+    val model = remember(channel) { HostProjectsModel(channel) }
+    val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var addsProject by remember { mutableStateOf(false) }
+    LaunchedEffect(model) { model.load() }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        when (val load = state.load) {
+            // The projects are not known. The step stays, with the reason and a way to ask again:
+            // nothing else on this screen starts this read again.
+            is SetupLoad.Failed -> SetupFailure(load.reason) { scope.launch { model.load() } }
+            else -> if (state.hasNoProject) {
+                SetupFootnote("This Mac has no project to start a session in.", Modifier.testTag("missing-project-step"))
+                OutlinedButton(onClick = { addsProject = true }, modifier = Modifier.testTag("missing-project-add")) {
+                    Icon(Icons.Default.CreateNewFolder, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add Project…")
+                }
+            }
+        }
+        state.problem?.let { SetupFailureLabel(it) }
+    }
+    if (addsProject) AddProjectSheet(channel, state.rootsOnTheMac, AddProjectUse.Manage) { added ->
+        addsProject = false
+        if (added != null) scope.launch { model.finish(added) }
+    }
 }

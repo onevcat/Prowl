@@ -29,6 +29,13 @@ class SetupChannel(
     val reconnect: suspend () -> Boolean,
 )
 
+/** The state of a setup list that is read from the Mac. */
+internal sealed interface SetupLoad {
+    data object Loading : SetupLoad
+    data class Failed(val reason: String) : SetupLoad
+    data object Loaded : SetupLoad
+}
+
 /** How a setup write ended. A cancelled write throws [CancellationException]. */
 sealed interface WriteOutcome {
     /** The Host answered, with a result or a refusal. */
