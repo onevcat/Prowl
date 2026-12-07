@@ -528,6 +528,7 @@ class Session(
     suspend fun command(command: JsonObject, requestID: String = uuid(), run: CommandRun? = null): JsonObject =
         commandTurn.withLock {
             if (abandonedCommand != null && state.value.pane == null && state.value.status == Status.choosing) {
+                if (suspended) throw IOException("The app is in the background")
                 retry()
                 settled()
             }
@@ -565,6 +566,8 @@ class Session(
 
     /** Opens the roster connection again when it is not ready. True when it is ready after that. */
     suspend fun reconnect(): Boolean {
+        // In the background the app keeps no connection; the write reads the Mac when it is back.
+        if (suspended) return false
         val status = state.value.status
         if (status != Status.choosing && status != Status.connecting) retry()
         settled()

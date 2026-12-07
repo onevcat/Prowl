@@ -199,4 +199,63 @@ class LaunchTest {
         assertNull(model.state.value.error)
         assertTrue(model.state.value.worktrees.isEmpty())
     }
+
+    @Test
+    fun aFailedReloadAfterAnAddStartsNoSessionInTheOldSelection() = runTest {
+        var fail = false
+        var created = 0
+        val model = LaunchModel(
+            backgroundScope,
+            { request ->
+                when {
+                    request.has("create") -> { created++; obj("ok" to false, "error" to obj("message" to "no")) }
+                    fail -> obj("ok" to false, "error" to obj("message" to "The Mac did not answer"))
+                    request.has("list") -> obj("ok" to true, "data" to obj("worktrees" to listOf(worktree("a", "/a")), "items" to listOf<Any>()))
+                    else -> obj("ok" to true, "data" to obj("profiles" to listOf(profile("p"), profile("q"))))
+                }
+            },
+        ) { _, _ -> fail("Should not create") }
+        model.open()
+        runCurrent()
+        assertTrue(model.state.value.canCreate)
+        fail = true
+        model.pinProject(null, "/b")
+        model.open()
+        runCurrent()
+        assertTrue(model.state.value.loadFailed)
+        assertFalse(model.state.value.canCreate)
+        model.create()
+        runCurrent()
+        assertEquals(0, created)
+        // The same for a saved Profile that the failed reload did not list.
+        model.selectWorktree("a")
+        model.pinProfile("new")
+        model.open()
+        runCurrent()
+        assertFalse(model.state.value.canCreate)
+    }
+
+    @Test
+    fun aChoiceOfThePersonReplacesTheSavedProfileAndClosingEndsThePins() = runTest {
+        val model = LaunchModel(
+            backgroundScope,
+            { request ->
+                if (request.has("list")) obj("ok" to true, "data" to obj("worktrees" to listOf(worktree("a", "/a")), "items" to listOf<Any>()))
+                else obj("ok" to true, "data" to obj("profiles" to listOf(profile("a"), profile("b"))))
+            },
+        ) { _, _ -> fail("Should not create") }
+        model.pinProfile("b")
+        model.open()
+        runCurrent()
+        assertEquals("b", model.state.value.profile)
+        model.selectProfile("a")
+        model.open()
+        runCurrent()
+        assertEquals("a", model.state.value.profile)
+        model.pinProfile("b")
+        model.pinProject("w", "/a")
+        model.clearPins()
+        assertNull(model.state.value.pinnedProfile)
+        assertNull(model.state.value.pinnedWorktree)
+    }
 }

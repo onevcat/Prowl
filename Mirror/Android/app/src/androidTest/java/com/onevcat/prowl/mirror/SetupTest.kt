@@ -1,6 +1,7 @@
 package com.onevcat.prowl.mirror
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -66,21 +67,33 @@ class HostSetupTest {
     @Test
     fun aNewMacOffersTheFirstProjectAndTheFirstProfile() {
         val mac = SetupMac(DemoProfileStore(emptyList()), DemoProjectStore.standard(projects = emptyList()))
+        // Like the Agents screen: the steps sit in the roster, the models and sheets above it.
+        var rosterShown by mutableStateOf(true)
+        val projects = HostProjectsModel(mac.channel)
+        val profiles = HostProfilesModel(mac.channel, kotlinx.coroutines.MainScope())
         rule.setContent {
-            Column {
-                MissingProjectStep(mac.channel)
-                MissingProfileStep(mac.channel)
+            var addsProject by remember { mutableStateOf(false) }
+            var addsProfile by remember { mutableStateOf(false) }
+            if (rosterShown) Column {
+                MissingProjectStep(projects) { addsProject = true }
+                MissingProfileStep(profiles) { addsProfile = true }
             }
+            FirstStepSheets(mac.channel, projects, profiles, addsProject, addsProfile, { addsProject = false }, { addsProfile = false })
         }
         rule.onNodeWithTag("missing-project-step").assertIsDisplayed()
         rule.onNodeWithTag("missing-profile-step").assertIsDisplayed()
         rule.onNodeWithTag("missing-project-add").performClick()
+        // A reconnection hides the roster; the sheet stays.
+        rosterShown = false
         rule.onNodeWithText("Browse Folders on the Mac").performClick()
         rule.onNodeWithText("/Users/me/Projects/app").performTextInput("/Users/demo/Projects/Rainbow")
         rule.onNodeWithText("Open").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Confirm Project").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Add").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("missing-project-step").fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Confirm Project").fetchSemanticsNodes().isEmpty() }
+        rosterShown = true
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("missing-profile-step").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("missing-project-step").assertDoesNotExist()
         rule.onNodeWithTag("missing-profile-add").performClick()
         rule.onAllNodesWithText("Claude Code")[0].performClick()
         rule.onNodeWithText("Save").performClick()

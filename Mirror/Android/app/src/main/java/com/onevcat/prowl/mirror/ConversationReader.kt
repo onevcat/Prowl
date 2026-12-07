@@ -161,7 +161,7 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
         allRows.all { (it as ChatRow.Event).event.kind in setOf("session.pending", "session.started") }
     val shownRows = if (asksForFirstMessage) emptyList() else rows
     val lastIndex = shownRows.lastIndex + (if (feed.gap) 1 else 0) + (if (hidden > 0) 1 else 0) +
-        (if (working) 1 else 0) + (if (noContent) 1 else 0)
+        (if (working) 1 else 0) + (if (noContent && !asksForFirstMessage) 1 else 0)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var userScrolled by remember { mutableStateOf(false) }
@@ -224,22 +224,7 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
                     modifier = Modifier.testTag("conversation-earlier"),
                 ) { Text("Show ${minOf(hidden, CHAT_PAGE)} earlier") }
             }
-            if (asksForFirstMessage) item(key = "first-message") {
-                Column(
-                    Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(top = 48.dp).testTag("conversation-first-message"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Default.ChatBubbleOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Start the Conversation", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${agentDisplayName(agent ?: "agent")} is ready on your Mac. " +
-                            "Send a message below to start, and its replies appear here.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                }
-            } else if (noContent) item(key = "empty") {
+            if (!asksForFirstMessage && noContent) item(key = "empty") {
                 if (status == Status.live) Column {
                     Text("Nothing here yet", style = MaterialTheme.typography.titleSmall)
                     ChatCaption("Messages appear as you and the agent write them.")
@@ -258,6 +243,22 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
                     AgentStateLabel("working")
                 }
             }
+        }
+        // In the middle of the reading area, with the composer below it (docs-ai 089).
+        if (asksForFirstMessage) Column(
+            Modifier.align(Alignment.Center).widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 32.dp)
+                .testTag("conversation-first-message"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Default.ChatBubbleOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Start the Conversation", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${agentDisplayName(agent ?: "agent")} is ready on your Mac. " +
+                    "Send a message below to start, and its replies appear here.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
         if (!hideLatest && !follow && awayFromLatest && lastIndex >= 0) {
             Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 12.dp)) {

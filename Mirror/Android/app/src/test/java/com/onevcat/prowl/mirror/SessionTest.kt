@@ -218,6 +218,23 @@ class SessionTest {
         }
     }
 
+    @Test
+    fun aWriteOpensNoConnectionWhileTheAppIsInTheBackground() = runTest {
+        val f = Fixture(backgroundScope)
+        f.session.connect()
+        f.ready()
+        val write = async { f.session.setup.write(SetupCommands.profilesAdd(id = "P"), uuid()) }
+        runCurrent()
+        f.session.background()
+        runCurrent()
+        assertEquals(WriteOutcome.Unreachable, write.await())
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(1, f.peers.size)
+        assertEquals(1, f.peer.sent.count { it.kind == "command" })
+        f.session.close()
+    }
+
     private fun Fixture.lastRequest() = peer.sent.last { it.kind == "command" }.payload().record("commandRequest")
 
     @Test

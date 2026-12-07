@@ -189,14 +189,13 @@ private fun ProjectRow(project: HostProjectsModel.Project) {
 
 /**
  * The step after pairing that a Mac without a project needs (docs-ai 099 D3). It shows nothing
- * while the Mac has a project.
+ * while the Mac has a project. The Agents screen owns [model] and the sheet that [add] opens, so
+ * a reconnection that hides this step keeps an add that waits for the Mac.
  */
 @Composable
-internal fun MissingProjectStep(channel: SetupChannel) {
-    val model = remember(channel) { HostProjectsModel(channel) }
+internal fun MissingProjectStep(model: HostProjectsModel, add: () -> Unit) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
-    var addsProject by remember { mutableStateOf(false) }
     LaunchedEffect(model) { model.load() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when (val load = state.load) {
@@ -205,7 +204,7 @@ internal fun MissingProjectStep(channel: SetupChannel) {
             is SetupLoad.Failed -> SetupFailure(load.reason) { scope.launch { model.load() } }
             else -> if (state.hasNoProject) {
                 SetupFootnote("This Mac has no project to start a session in.", Modifier.testTag("missing-project-step"))
-                OutlinedButton(onClick = { addsProject = true }, modifier = Modifier.testTag("missing-project-add")) {
+                OutlinedButton(onClick = add, modifier = Modifier.testTag("missing-project-add")) {
                     Icon(Icons.Default.CreateNewFolder, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Add Project…")
@@ -213,9 +212,5 @@ internal fun MissingProjectStep(channel: SetupChannel) {
             }
         }
         state.problem?.let { SetupFailureLabel(it) }
-    }
-    if (addsProject) AddProjectSheet(channel, state.rootsOnTheMac, AddProjectUse.Manage) { added ->
-        addsProject = false
-        if (added != null) scope.launch { model.finish(added) }
     }
 }

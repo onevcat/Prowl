@@ -69,17 +69,31 @@ class LaunchModel(
 
     /** Selects a Profile that the person saved on the Mac from this device. */
     fun pinProfile(id: String) {
-        state.update { it.copy(pinnedProfile = id) }
+        // The selection is the saved Profile at once: a reload that fails cannot start the
+        // session with the Profile that was selected before.
+        state.update { it.copy(pinnedProfile = id, profile = id) }
     }
 
     /** Selects a project that the person added on the Mac from this device. */
     fun pinProject(worktree: String?, root: String) {
-        state.update { it.copy(pinnedWorktree = worktree, pinnedRoot = root.takeIf { worktree == null }) }
+        // Until a load lists the project, no worktree is selected and no session can start.
+        state.update {
+            it.copy(pinnedWorktree = worktree, pinnedRoot = root.takeIf { worktree == null }, worktree = worktree.orEmpty())
+        }
+    }
+
+    /**
+     * Ends the pins of a closed New Session. The model lives as long as the Host connection, and
+     * the next New Session starts from the usual choice, as on iOS.
+     */
+    fun clearPins() {
+        state.update { it.copy(pinnedProfile = null, pinnedWorktree = null, pinnedRoot = null) }
     }
 
     fun selectProfile(id: String) {
         if (state.value.profiles.none { it.string("id") == id && it.canLaunchProfile() }) return
-        state.update { it.copy(profile = id) }
+        // A choice of the person replaces the Profile that was just saved.
+        state.update { it.copy(profile = id, pinnedProfile = null) }
     }
 
     fun setPrompt(text: String) {

@@ -153,6 +153,13 @@ internal fun AgentsHome(
     var switcher by remember { mutableStateOf(false) }
     var launch by rememberSaveable { mutableStateOf(false) }
     var launchProject by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    // The first steps of an empty Mac (docs-ai 099 D3). Their models and sheets belong to this
+    // screen, not to the roster item, which a reconnection hides.
+    val stepScope = rememberCoroutineScope()
+    val stepProjects = remember(session) { HostProjectsModel(session.setup) }
+    val stepProfiles = remember(session) { HostProfilesModel(session.setup, stepScope) }
+    var addsFirstProject by remember(session) { mutableStateOf(false) }
+    var addsFirstProfile by remember(session) { mutableStateOf(false) }
     val title = hosts.firstOrNull { it.endpoint == state.host.endpoint }?.name
         ?: state.hostName ?: state.host.address
     val groups = remember(state.panes, filter) { rosterProjects(state.panes, filter) }
@@ -335,8 +342,8 @@ internal fun AgentsHome(
                         }
                         // Where, then who: the order of New Session.
                         if (filter == null) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (SetupCommands.PROJECT_ADD in state.capabilities) MissingProjectStep(session.setup)
-                            if (SetupCommands.PROFILE_EDIT in state.capabilities) MissingProfileStep(session.setup)
+                            if (SetupCommands.PROJECT_ADD in state.capabilities) MissingProjectStep(stepProjects) { addsFirstProject = true }
+                            if (SetupCommands.PROFILE_EDIT in state.capabilities) MissingProfileStep(stepProfiles) { addsFirstProfile = true }
                         }
                     }
             }
@@ -347,6 +354,10 @@ internal fun AgentsHome(
         }
     }
     if (launch) LaunchDialog(session, projectPanes = launchProject?.toSet()) { launch = false }
+    FirstStepSheets(
+        session.setup, stepProjects, stepProfiles, addsFirstProject, addsFirstProfile,
+        closeProject = { addsFirstProject = false }, closeProfile = { addsFirstProfile = false },
+    )
 }
 
 @Composable

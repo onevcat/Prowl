@@ -155,21 +155,19 @@ private fun JsonObject.profileDetail(): String {
 
 /**
  * The step after pairing that a Mac without a usable Agent Profile needs (docs-ai 099 D3). It
- * shows nothing while the Mac has a Profile that can start a session.
+ * shows nothing while the Mac has a Profile that can start a session. The Agents screen owns
+ * [model] and the editor that [add] opens, so a reconnection that hides this step keeps a save.
  */
 @Composable
-internal fun MissingProfileStep(channel: SetupChannel) {
-    val scope = rememberCoroutineScope()
-    val model = remember(channel) { HostProfilesModel(channel, scope) }
+internal fun MissingProfileStep(model: HostProfilesModel, add: () -> Unit) {
     val state by model.state.collectAsState()
-    var showsEditor by remember { mutableStateOf(false) }
     LaunchedEffect(model) { model.load() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         when (val load = state.load) {
             is SetupLoad.Failed -> SetupFailure(load.reason, model::load)
             else -> if (state.hasNoUsableProfile) {
                 SetupFootnote("This Mac has no Agent Profile that can start a session.", Modifier.testTag("missing-profile-step"))
-                OutlinedButton(onClick = { showsEditor = true }, modifier = Modifier.testTag("missing-profile-add")) {
+                OutlinedButton(onClick = add, modifier = Modifier.testTag("missing-profile-add")) {
                     Icon(Icons.Default.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Add Profile…")
@@ -177,8 +175,29 @@ internal fun MissingProfileStep(channel: SetupChannel) {
             }
         }
     }
-    if (showsEditor) ProfileEditorSheet(channel, ProfileEditorStart.New(), state.profiles) { saved ->
-        showsEditor = false
-        if (saved != null) model.load()
+}
+
+/**
+ * The sheets of the first steps, owned by the Agents screen: they stay while the roster
+ * reconnects, and the step models read the Mac again after a save.
+ */
+@Composable
+internal fun FirstStepSheets(
+    channel: SetupChannel,
+    projects: HostProjectsModel,
+    profiles: HostProfilesModel,
+    addsProject: Boolean,
+    addsProfile: Boolean,
+    closeProject: () -> Unit,
+    closeProfile: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    if (addsProject) AddProjectSheet(channel, projects.state.collectAsState().value.rootsOnTheMac, AddProjectUse.Manage) { added ->
+        closeProject()
+        if (added != null) scope.launch { projects.finish(added) }
+    }
+    if (addsProfile) ProfileEditorSheet(channel, ProfileEditorStart.New(), profiles.state.collectAsState().value.profiles) { saved ->
+        closeProfile()
+        if (saved != null) profiles.load()
     }
 }

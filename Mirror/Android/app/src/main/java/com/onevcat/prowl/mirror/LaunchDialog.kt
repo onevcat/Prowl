@@ -38,6 +38,7 @@ internal fun LaunchDialog(session: Session, projectPanes: Set<String>? = null, d
     var addedProjectProblem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(model, projectPanes) { model.open(projectPanes) }
     LaunchedEffect(state.created) { if (state.created != null) dismiss() }
+    DisposableEffect(model) { onDispose { model.clearPins() } }
     ModalBottomSheet(onDismissRequest = { if (!state.creating) dismiss() }) {
         // The sheet is a window of its own, with its own focus.
         val focus = LocalFocusManager.current
