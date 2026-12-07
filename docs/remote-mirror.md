@@ -646,7 +646,8 @@ reading positions instead of repeating that move.
 
 On Android, Chat opens when the Host can provide a conversation. A new Codex or
 Claude session with an opening message shows Chat while it waits for the Host's
-transcript, with Terminal available from the pane toolbar. Chat exposes earlier
+transcript, with Terminal available from the pane toolbar. A session started without
+an opening message opens Chat when the Host detects the agent, and says where to start. Chat exposes earlier
 rows in pages. The independent Terminal History reader shows the captured time
 and loaded line range and retains the reading position when loading earlier lines.
 Pull down on the Agents list to refresh it. You can switch between saved
@@ -658,7 +659,15 @@ queue until its turn finishes. **Stop** interrupts that turn and starts the
 next queued message. Demo Terminal paging moves through the sample pane’s actual
 text, and a new demo session opens in the selected worktree. Use **Settings → Exit Demo**
 to discard the sample sessions.
-Android Settings includes paired Hosts and About.
+Android Settings includes paired Hosts, **Agent Profiles**, **Projects** and About.
+
+Android offers the same setup from the phone as iOS (see "Create and send from iOS"): **Add
+Project…**, **Add Profile…** and **Edit “<name>”…** in New Session, the Settings pages for each
+Host, and the first steps on an empty Agents screen. The sheets are full-screen dialogs. The
+rules are the same: nothing is stored before **Save** or **Add**, an unrestricted Profile asks
+first, a save that the Mac did not confirm is repeated only on the same run of Prowl, and
+otherwise the app reads the Mac before it reports the save. The demo Mac answers these
+commands in memory.
 
 ### Native history appearance on Mac
 

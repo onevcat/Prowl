@@ -22,6 +22,16 @@ Mac's project order and can filter by Blocked, Working and Done. Shell panes are
 collapsed within each project. Open a pane, or use **New Session** and select a
 project, worktree, Host Agent Profile and optional initial message.
 
+When the Host offers it (`profile-edit-v1`, `project-add-v1`), New Session can also change
+the Mac from the phone (docs-ai 099): the project menu ends with **Add Project…** and the
+Profile menu with **Add Profile…** and **Edit “<name>”…**. Each opens a full-screen sheet;
+after a save the new project or Profile is selected and the typed message stays.
+**Settings → Agent Profiles** and **Settings → Projects** list each saved Host with the same
+sheets, and an empty Agents screen shows the missing first steps. Setup writes are repeated
+only on the same Host run; otherwise the app reads the Mac before it reports a save.
+Commands on the roster connection go out one at a time. A Codex or Claude Code session
+started without a first message opens in Chat and waits for the person's first message.
+
 - Live text replaces the last viewport snapshot; it is not an append-only transcript.
 - Markdown emphasis/inline code, code fences and tables have readable previews;
   expanding code/table freezes the detail and supports copying the original text.
