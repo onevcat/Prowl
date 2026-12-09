@@ -61,8 +61,7 @@ class ReleaseChangesTests(unittest.TestCase):
         self.assertEqual(rows["macos"]["commits"], 1)
         self.assertEqual(rows["ios"]["previous_tag"], "mirror-ios/v2026.1.2")
         self.assertEqual(rows["ios"]["commits"], 0)
-        self.assertIsNone(rows["android"]["previous_tag"])
-        self.assertFalse(rows["android"]["pipeline"])
+        self.assertEqual(set(rows), {"macos", "ios"})
 
     def test_shared_mirror_sources_count_for_mac_and_ios(self):
         self.git("tag", "v2026.1.1")
@@ -73,7 +72,6 @@ class ReleaseChangesTests(unittest.TestCase):
 
         self.assertEqual(rows["macos"]["commits"], 1)
         self.assertEqual(rows["ios"]["commits"], 1)
-        self.assertNotIn("android", rows)
 
     def test_app_store_listing_is_not_an_ios_change(self):
         self.git("tag", "-a", "mirror-ios/v2026.1.1", "-m", "iOS")
@@ -81,16 +79,28 @@ class ReleaseChangesTests(unittest.TestCase):
 
         self.assertEqual(self.changes("ios")["ios"]["commits"], 0)
 
-    def test_unknown_platform_is_refused(self):
-        result = subprocess.run(
-            ["bash", "scripts/release-changes.sh", "windows"],
-            cwd=self.repo,
-            capture_output=True,
-            text=True,
-        )
+    def test_android_is_not_released(self):
+        self.git("tag", "v2026.1.1")
+        self.git("tag", "-a", "mirror-ios/v2026.1.1", "-m", "iOS")
+        self.commit("Mirror/Android/app/Main.kt", "Change the Android app")
 
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("unknown platform", result.stderr)
+        rows = self.changes()
+
+        self.assertEqual(rows["macos"]["commits"], 0)
+        self.assertEqual(rows["ios"]["commits"], 0)
+
+    def test_unknown_platform_is_refused(self):
+        for platform in ("windows", "android"):
+            with self.subTest(platform=platform):
+                result = subprocess.run(
+                    ["bash", "scripts/release-changes.sh", platform],
+                    cwd=self.repo,
+                    capture_output=True,
+                    text=True,
+                )
+
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unknown platform", result.stderr)
 
 
 if __name__ == "__main__":

@@ -54,14 +54,17 @@ make build-app
 
 ### Platforms
 
-Prowl releases three platforms, each with its own release tags, sources, and notes. They are
+Prowl releases two platforms, each with its own release tags, sources, and notes. They are
 defined in `scripts/release-platforms.sh`:
 
 | Platform | Tag | Sources | Pipeline |
 | --- | --- | --- | --- |
 | `macos` | `v<VERSION>` | `App`, `CLI`, `Shared`, `Mirror/Shared`, `Mirror/Relay`, `ThirdParty`, `docs`, `skills`, workspace manifests | `scripts/release.sh` |
 | `ios` | `mirror-ios/v<VERSION>` | `Mirror/iOS` (without `AppStore/`), `Mirror/Shared` | `release-mirror-ios` skill (`scripts/release-mirror-ios.sh` + `asc`) |
-| `android` | `mirror-android/v<VERSION>` | `Mirror/Android` | none yet |
+
+Prowl Mirror for Android is not released. It is distributed as source only: there is no Google
+Play listing, no store listing in China, and no prebuilt APK, because each of them needs a
+public developer identity. People build it from `Mirror/Android`.
 
 `scripts/release-changes.sh` shows the commits of each platform since its last tag. The
 `/release` skill releases the platforms that were named, or every platform when none was named,

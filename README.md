@@ -273,7 +273,7 @@ Want the full picture? Take the [feature tour](https://prowl.onev.cat/details/) 
 brew install --cask onevcat/tap/prowl
 ```
 
-**Prowl Mirror** for iPhone and iPad: [App Store](https://apps.apple.com/app/id6831901271)
+**Prowl Mirror** for iPhone and iPad: [App Store](https://apps.apple.com/app/id6831901271). The Android version is source only: build it from [`Mirror/Android`](Mirror/Android#build-and-test).
 
 Then add a repository with `⌘⇧O`, press `⌘N` to create a worktree, and launch an agent from the toolbar's Agents menu. Run a few in parallel and turn on Agent Island: you will always know which one needs you.
 
