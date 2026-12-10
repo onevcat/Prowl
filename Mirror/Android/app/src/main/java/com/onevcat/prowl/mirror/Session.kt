@@ -4,6 +4,9 @@ import com.google.gson.JsonObject
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.update
 
 class Session(
@@ -46,6 +49,9 @@ class Session(
     // command this device stopped waiting for, or a message input it sent, still holds the
     // Host until its reply arrives or the connection ends.
     private var pendingCommand: Pair<String, CompletableDeferred<JsonObject>>? = null
+    private val commandTurn = Mutex()
+    /** How long a command may wait for the Host's reply. Tests make it short. */
+    internal var commandTimeout = 30_000L
     private var abandonedCommand: String? = null
     private var inputInFlight: String? = null
     // A History request that has no reply yet. A retry waits for it instead of sending another,
@@ -252,6 +258,10 @@ class Session(
     private fun applyDescriptor(previous: Pane, pane: Pane) {
         state.update { it.copy(pane = pane) }
         if (!choseMode && previous.conversation != "available" && pane.conversation == "available")
+            switchMode(true)
+        // An agent started without a first message writes no transcript until it gets one, so a
+        // detected agent is enough: the Host streams its status and startup menus (docs-ai 089).
+        else if (!choseMode && !state.value.chat && state.value.kickoff == "" && pane.conversation == "pending")
             switchMode(true)
         else if (state.value.chat && pane.conversation == "unsupported") switchMode(false)
     }
@@ -502,31 +512,74 @@ class Session(
         }
     }
 
-    suspend fun command(command: JsonObject): JsonObject {
-        check(
-            transport != null &&
-                "launch-profile" in state.value.capabilities &&
-                (state.value.status == Status.choosing ||
-                    (state.value.status == Status.live && command.keySet().single() in setOf("list", "agentKeys", "promptRespond")))
-        ) {
-            "Host command unavailable"
-        }
-        if (pendingCommand != null || abandonedCommand != null || inputInFlight != null)
-            throw IOException(HOST_BUSY)
-        val id = uuid()
-        val result = CompletableDeferred<JsonObject>()
-        pendingCommand = id to result
-        return try {
-            send(Commands.request(id, command, lease))
-            withTimeout(30_000) { result.await() }
-        } finally {
-            if (pendingCommand?.first == id) {
-                pendingCommand = null
-                // The Host can still be running it; the reply releases the connection.
-                if (!result.isCompleted && transport != null) abandonedCommand = id
+    /**
+     * Runs one Host command. A Host allows one command in progress for each connection and
+     * closes the connection on a second one (docs-ai 099, F12), so the commands of every caller
+     * wait in one queue and go out one at a time. A caller that is cancelled while it waits
+     * leaves the queue.
+     *
+     * A timeout or a cancellation ends only the wait on this device: the Host can still be at
+     * work on that command. On the roster connection the next command then goes on a new
+     * connection; a pane connection keeps waiting for the reply.
+     *
+     * A setup write passes the request ID that it keeps for a repeat, and the [run] that binds
+     * its sends: the Host answers a repeated ID with its first result, during one run.
+     */
+    suspend fun command(command: JsonObject, requestID: String = uuid(), run: CommandRun? = null): JsonObject =
+        commandTurn.withLock {
+            if (abandonedCommand != null && state.value.pane == null && state.value.status == Status.choosing) {
+                if (suspended) throw IOException("The app is in the background")
+                retry()
+                settled()
+            }
+            check(
+                transport != null &&
+                    "launch-profile" in state.value.capabilities &&
+                    (state.value.status == Status.choosing ||
+                        (state.value.status == Status.live && command.keySet().single() in setOf("list", "agentKeys", "promptRespond")))
+            ) {
+                "Host command unavailable"
+            }
+            if (pendingCommand != null || abandonedCommand != null || inputInFlight != null)
+                throw IOException(HOST_BUSY)
+            // The run is read here, on the connection that the command goes out on. A caller
+            // cannot test it first: this call can open a new connection.
+            if (run != null) {
+                val bound = run.id
+                if (bound == null) run.id = runID
+                else if (bound != runID) throw HostRestartedException()
+            }
+            val result = CompletableDeferred<JsonObject>()
+            pendingCommand = requestID to result
+            try {
+                send(Commands.request(requestID, command, lease))
+                withTimeoutOrNull(commandTimeout) { result.await() }
+                    ?: throw IOException("The Host did not confirm the command in time.")
+            } finally {
+                if (pendingCommand?.first == requestID) {
+                    pendingCommand = null
+                    // The Host can still be running it; the reply releases the connection.
+                    if (!result.isCompleted && transport != null) abandonedCommand = requestID
+                }
             }
         }
+
+    /** Opens the roster connection again when it is not ready. True when it is ready after that. */
+    suspend fun reconnect(): Boolean {
+        // In the background the app keeps no connection; the write reads the Mac when it is back.
+        if (suspended) return false
+        val status = state.value.status
+        if (status != Status.choosing && status != Status.connecting) retry()
+        settled()
+        return state.value.status == Status.choosing
     }
+
+    private suspend fun settled() {
+        state.first { it.status != Status.connecting }
+    }
+
+    /** The way to change Agent Profiles and projects on the Mac (docs-ai 099). */
+    val setup = SetupChannel(::command, ::reconnect)
 
     fun queryReceipt() {
         val s = submission ?: return
@@ -761,7 +814,9 @@ class Session(
                     state.update { it.copy(status = Status.paneClosed) }
                     detach()
                 } else if (state.value.status == Status.connecting || !sameRun) {
-                    if (!choseMode && "conversation-v1" in caps && state.value.pane?.conversation == "available")
+                    val conversation = state.value.pane?.conversation
+                    if (!choseMode && "conversation-v1" in caps &&
+                        (conversation == "available" || (conversation == "pending" && state.value.kickoff == "")))
                         state.update { it.copy(chat = true, kickoff = null) }
                     subscribe()
                 }

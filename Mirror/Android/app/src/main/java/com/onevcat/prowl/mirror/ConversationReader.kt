@@ -148,8 +148,20 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
         initialFirstVisibleItemScrollOffset = session.reading.chatScrollOffset,
     )
     val working = feed.agentState == "working"
-    val lastIndex = rows.lastIndex + (if (feed.gap) 1 else 0) + (if (hidden > 0) 1 else 0) +
-        (if (working) 1 else 0) + (if (rows.isEmpty()) 1 else 0)
+    val sessionState by session.state.collectAsState()
+    val status = sessionState.status
+    val agent = sessionState.pane?.agent
+    // Only session marks: a session that waits for its first message or has just started.
+    val noContent = allRows.all { it is ChatRow.Event && it.event.kind.startsWith("session.") }
+    // Claude Code writes no transcript before the first message, so Chat says where to start
+    // instead of showing "Waiting for session". Only once the Host answered, while the
+    // connection can still send, and not after a gap, a session change or its end.
+    val asksForFirstMessage = noContent && feed.events.isNotEmpty() && !feed.gap && !working &&
+        status in setOf(Status.live, Status.subscribing) &&
+        allRows.all { (it as ChatRow.Event).event.kind in setOf("session.pending", "session.started") }
+    val shownRows = if (asksForFirstMessage) emptyList() else rows
+    val lastIndex = shownRows.lastIndex + (if (feed.gap) 1 else 0) + (if (hidden > 0) 1 else 0) +
+        (if (working) 1 else 0) + (if (noContent && !asksForFirstMessage) 1 else 0)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var userScrolled by remember { mutableStateOf(false) }
@@ -212,13 +224,13 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
                     modifier = Modifier.testTag("conversation-earlier"),
                 ) { Text("Show ${minOf(hidden, CHAT_PAGE)} earlier") }
             }
-            if (rows.isEmpty()) item {
-                if (session.state.collectAsState().value.status == Status.live) Column {
+            if (!asksForFirstMessage && noContent) item(key = "empty") {
+                if (status == Status.live) Column {
                     Text("Nothing here yet", style = MaterialTheme.typography.titleSmall)
                     ChatCaption("Messages appear as you and the agent write them.")
                 } else ChatCaption("Waiting for conversation…")
             }
-            items(rows, key = { it.key }) { row ->
+            items(shownRows, key = { it.key }) { row ->
                 Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag("chat-reading-column")) {
                     when (row) {
                         is ChatRow.Event -> MessageRow(row.event)
@@ -231,6 +243,22 @@ internal fun ConversationReader(session: Session, feed: ConversationFeed, hideLa
                     AgentStateLabel("working")
                 }
             }
+        }
+        // In the middle of the reading area, with the composer below it (docs-ai 089).
+        if (asksForFirstMessage) Column(
+            Modifier.align(Alignment.Center).widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 32.dp)
+                .testTag("conversation-first-message"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Default.ChatBubbleOutline, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Start the Conversation", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${agentDisplayName(agent ?: "agent")} is ready on your Mac. " +
+                    "Send a message below to start, and its replies appear here.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
         if (!hideLatest && !follow && awayFromLatest && lastIndex >= 0) {
             Box(Modifier.align(Alignment.BottomCenter).widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -531,12 +559,13 @@ internal fun MirrorActions(session: Session, state: SessionState, promptHeight: 
 
 @Composable
 internal fun StartingChat(kickoff: String) {
+    // Without a first message there is no bubble, only the wait for the agent.
     Column(
         Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        if (kickoff.isNotBlank()) Box(Modifier.widthIn(max = 720.dp).fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Surface(Modifier.fillMaxWidth(.85f), shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text(kickoff, Modifier.padding(12.dp), maxLines = 12)
