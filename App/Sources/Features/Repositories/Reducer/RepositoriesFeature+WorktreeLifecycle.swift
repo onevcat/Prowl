@@ -94,10 +94,12 @@ extension RepositoriesFeature {
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID]
       else {
+        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         return .none
       }
       if state.isWorktreeArchived(worktreeID) || state.archivingWorktreeIDs.contains(worktreeID) {
         state.alert = nil
+        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         return .none
       }
       state.alert = nil
@@ -192,6 +194,9 @@ extension RepositoriesFeature {
       }
       state.archivingWorktreeIDs.remove(worktreeID)
       state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
+      if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) {
+        return .none
+      }
       state.alert = messageAlert(title: String(localized: "Archive script failed"), message: message)
       return .none
 
@@ -199,10 +204,12 @@ extension RepositoriesFeature {
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID]
       else {
+        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         return .none
       }
       if state.isWorktreeArchived(worktreeID) {
         state.alert = nil
+        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         return .none
       }
       let previousSelection = state.selectedWorktreeID
@@ -227,6 +234,7 @@ extension RepositoriesFeature {
           didUpdateWorktreeOrder = true
         }
         state.archivedWorktrees.append(ArchivedWorktree(id: worktreeID, archivedAt: now))
+        state.recordMergedWorktreeCleanupOutcome(.archived, for: worktreeID)
         if selectionWasRemoved {
           let nextWorktreeID = nextSelection ?? firstAvailableWorktreeID(in: repositoryID, state: state)
           state.selection = nextWorktreeID.map(SidebarSelection.worktree)
@@ -376,14 +384,11 @@ extension RepositoriesFeature {
 
     case .deleteWorktreeConfirmed(let worktreeID, let repositoryID, let deleteBranch):
       guard let repository = state.repositories[id: repositoryID],
-        let worktree = repository.worktrees[id: worktreeID]
+        let worktree = repository.worktrees[id: worktreeID],
+        !state.archivingWorktreeIDs.contains(worktreeID),
+        !state.deletingWorktreeIDs.contains(worktreeID)
       else {
-        return .none
-      }
-      if state.archivingWorktreeIDs.contains(worktree.id) {
-        return .none
-      }
-      if state.deletingWorktreeIDs.contains(worktree.id) {
+        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         return .none
       }
       state.alert = nil
@@ -514,7 +519,12 @@ extension RepositoriesFeature {
           }
         )
       }
-      if let forceDeleteBranchRequest {
+      // The cleanup sheet reports a kept branch; asking to force delete each one would stack alerts.
+      let isCleanupTracked = state.recordMergedWorktreeCleanupOutcome(
+        forceDeleteBranchRequest == nil ? .deleted : .deletedKeepingBranch,
+        for: worktreeID
+      )
+      if let forceDeleteBranchRequest, !isCleanupTracked {
         state.pendingForceDeleteBranchRequests.append(forceDeleteBranchRequest)
         presentNextForceDeleteBranchAlert(state: &state)
       }
@@ -525,6 +535,9 @@ extension RepositoriesFeature {
 
     case .deleteWorktreeFailed(let message, let worktreeID):
       state.deletingWorktreeIDs.remove(worktreeID)
+      if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) {
+        return .none
+      }
       state.alert = messageAlert(title: String(localized: "Unable to delete worktree"), message: message)
       return .none
 

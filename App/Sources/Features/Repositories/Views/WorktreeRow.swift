@@ -482,7 +482,7 @@ private struct WorktreeRowPreview: View {
 
 // MARK: - Subviews
 
-private struct WorktreeRowChangeCountView: View {
+struct WorktreeRowChangeCountView: View {
   let presentation: LineChangeBadgePresentation
   let isSelected: Bool
 

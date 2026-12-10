@@ -74,6 +74,7 @@ extension AppFeature.State {
       || repositories.workspaceEditor != nil
       || repositories.pendingRenameBranchRequest != nil
       || repositories.deleteWorktreeConfirmation != nil
+      || repositories.mergedWorktreeCleanup != nil
       || repositories.removeWorkspaceConfirmation != nil
       || repositories.alert != nil
   }

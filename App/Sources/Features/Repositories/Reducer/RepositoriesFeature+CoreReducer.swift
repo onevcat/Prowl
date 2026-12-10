@@ -10,7 +10,8 @@ extension RepositoriesFeature {
     action: Action
   ) -> Effect<Action> {
     switch action {
-    case .worktreeCreation, .worktreeLifecycle, .worktreeOrdering, .sidebarGroups, .githubIntegration,
+    case .worktreeCreation, .worktreeLifecycle, .mergedWorktreeCleanup, .worktreeOrdering, .sidebarGroups,
+      .githubIntegration,
       .repositoryManagement,
       .workspaceCreation,
       .workspaceEditing:

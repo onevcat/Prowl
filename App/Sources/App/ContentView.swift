@@ -43,6 +43,14 @@ struct ContentView: View {
         }
       }
     )
+    let mergedWorktreeCleanupPresented = Binding(
+      get: { repositoriesStore.mergedWorktreeCleanup != nil },
+      set: { isPresented in
+        if !isPresented {
+          repositoriesStore.send(.mergedWorktreeCleanup(.dismissed))
+        }
+      }
+    )
     let removeWorkspaceConfirmationPresented = Binding(
       get: { repositoriesStore.removeWorkspaceConfirmation != nil },
       set: { isPresented in
@@ -155,6 +163,28 @@ struct ContentView: View {
             },
             onDelete: {
               repositoriesStore.send(.worktreeLifecycle(.deleteWorktreePromptConfirmed))
+            }
+          )
+        }
+      }
+      .sheet(isPresented: mergedWorktreeCleanupPresented) {
+        if let cleanup = repositoriesStore.mergedWorktreeCleanup {
+          MergedWorktreeCleanupView(
+            cleanup: cleanup,
+            onSelectionChanged: { worktreeID, isSelected in
+              repositoriesStore.send(.mergedWorktreeCleanup(.itemSelectionChanged(worktreeID, isSelected)))
+            },
+            onDeleteBranchChanged: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.deleteBranchChanged($0)))
+            },
+            onArchive: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.archiveSelected))
+            },
+            onDelete: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.deleteSelected))
+            },
+            onClose: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.dismissed))
             }
           )
         }
