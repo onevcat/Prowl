@@ -3,21 +3,20 @@
 #
 # Source this file from a release script. A platform has:
 #   - a tag pattern: the tag that marks each of its releases;
-#   - source paths: a commit that changes one of them changes what the platform ships;
-#   - a release pipeline, or none yet.
+#   - source paths: a commit that changes one of them changes what the platform ships.
 #
 # Each platform has its own tags, so a platform can be released alone, and each one finds its
-# previous release by its own tags.
+# previous release by its own tags. Prowl Mirror for Android is not a platform: it is
+# distributed as source only (see Mirror/Android/README.md).
 
 # shellcheck disable=SC2034 # The scripts that source this file read it.
-RELEASE_PLATFORMS=(macos ios android)
+RELEASE_PLATFORMS=(macos ios)
 
 # The tag that marks a release of the platform: `<prefix><VERSION>`.
 release_platform_tag_prefix() {
   case "$1" in
     macos) echo "v" ;;
     ios) echo "mirror-ios/v" ;;
-    android) echo "mirror-android/v" ;;
     *) return 1 ;;
   esac
 }
@@ -28,7 +27,6 @@ release_platform_tag_glob() {
   case "$1" in
     macos) echo "v[0-9]*" ;;
     ios) echo "mirror-ios/v[0-9]*" ;;
-    android) echo "mirror-android/v[0-9]*" ;;
     *) return 1 ;;
   esac
 }
@@ -46,17 +44,6 @@ release_platform_paths() {
       # The App Store listing changes with each release; it is not a reason to release.
       printf '%s\n' Mirror/iOS Mirror/Shared ':(exclude)Mirror/iOS/AppStore'
       ;;
-    android)
-      printf '%s\n' Mirror/Android
-      ;;
-    *) return 1 ;;
-  esac
-}
-
-# Whether a release pipeline exists for the platform.
-release_platform_has_pipeline() {
-  case "$1" in
-    macos | ios) return 0 ;;
     *) return 1 ;;
   esac
 }

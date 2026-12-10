@@ -186,10 +186,10 @@ concise, user-facing changelog in Markdown.
 9. Respect the release scope in the supplied context. Do not advertise hidden
    or deferred UI as available features. Keep maintainer diagnostics out of
    public notes. Use only the supplied context; do not run tools or edit files.
-10. **Prowl Mirror is out of scope**: the Prowl Mirror apps for iOS and Android
-   have their own release notes. Leave out what a person does or sees in those
-   apps, also when the Mac side of the feature changed with it (for example a
-   paired device that adds a project). Describe a Mac-side change of Remote
+10. **Prowl Mirror is out of scope**: the iOS app has its own release notes,
+   and the Android app is distributed as source only. Leave out what a person
+   does or sees in those apps, also when the Mac side of the feature changed
+   with it (for example a paired device that adds a project). Describe a Mac-side change of Remote
    Mirror only when it changes what a person does on the Mac itself.
 PROMPT
 )"

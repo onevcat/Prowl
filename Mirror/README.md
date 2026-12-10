@@ -4,7 +4,8 @@ Native clients for Prowl Remote Mirror:
 
 - [iOS](iOS/README.md): iPhone and iPad; run `make generate` at the repository root, then open
   `Prowl.xcworkspace` in Xcode and select the `ProwlMirror-iOS` scheme.
-- [Android](Android/README.md): phones and tablets; open `Android/` in Android Studio.
+- [Android](Android/README.md): phones and tablets; open `Android/` in Android Studio. It is
+  distributed as source only, with no store listing and no prebuilt APK.
 
 In the matching Mac app, turn on **Settings → Remote Mirror → Enable Remote Mirror**. Pair via **Start Host →
 Add a Device**. Both clients follow the shared [wire contract](../docs/remote-mirror-wire.md)

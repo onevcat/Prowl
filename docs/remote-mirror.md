@@ -612,7 +612,8 @@ Real Agent and cross-device acceptance remain separate from component/socket tes
 
 The iOS client is on the App Store as [Prowl Mirror](https://apps.apple.com/app/id6831901271).
 Native clients live in [Mirror/iOS](../Mirror/iOS/) (iPhone and iPad)
-and [Mirror/Android](../Mirror/Android/) (phones and tablets). Each
+and [Mirror/Android](../Mirror/Android/) (phones and tablets; source only, with no
+store listing and no prebuilt APK). Each
 project retains its own build and test entry points; neither is built by the Mac
 App target or release pipeline. See [client setup](../Mirror/README.md).
 

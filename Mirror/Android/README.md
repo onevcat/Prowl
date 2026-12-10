@@ -6,6 +6,8 @@ windows the app centers the roster and Chat while the Terminal uses the availabl
 width. Rotation preserves the current pane and reading position.
 
 The Android project lives in `Mirror/Android/` in the Prowl repository.
+It is distributed as source only: there is no Google Play listing and no prebuilt
+APK. To use it, build it yourself (see [Build and test](#build-and-test)).
 The application ID is `com.onevcat.prowl.mirror`, the same as the iOS bundle ID.
 
 ## Connect
@@ -85,6 +87,9 @@ Android Studio's bundled JBR or JDK 17 with an installed Android SDK 34. Set
 `ANDROID_HOME` or create an untracked `local.properties` with `sdk.dir`.
 
     ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+
+To install on a connected device with USB debugging on, run `./gradlew :app:installDebug`,
+or sideload `app/build/outputs/apk/debug/app-debug.apk`.
 
 From the repository root, `make test-mirror-android` runs the same tasks.
 

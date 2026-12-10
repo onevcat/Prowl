@@ -1,17 +1,18 @@
 ---
 name: release
-description: Release Prowl - the macOS app (build, sign, notarize, publish) and the Prowl Mirror apps (iOS on the App Store; Android later). Each platform has its own release notes, and only platforms with changes are released.
+description: Release Prowl - the macOS app (build, sign, notarize, publish) and Prowl Mirror for iOS (App Store). Each platform has its own release notes, and only platforms with changes are released.
 ---
 
 # Release
 
-Release Prowl. The platforms are `macos` (the Mac app, the CLI, Sparkle, GitHub Release),
-`ios` (Prowl Mirror on the App Store), and `android` (Prowl Mirror for Android, no release
-pipeline yet). `scripts/release-platforms.sh` defines each platform's sources and release tags
-(`v<VERSION>`, `mirror-ios/v<VERSION>`, `mirror-android/v<VERSION>`).
+Release Prowl. The platforms are `macos` (the Mac app, the CLI, Sparkle, GitHub Release) and
+`ios` (Prowl Mirror on the App Store). `scripts/release-platforms.sh` defines each platform's
+sources and release tags (`v<VERSION>`, `mirror-ios/v<VERSION>`). Prowl Mirror for Android is
+not released: it is distributed as source only. When the user asks to release Android, tell
+them so.
 
-Arguments: `$ARGUMENTS`. They can name platforms (`macos`, `ios`, `android`; also "Mac",
-"iOS", "Mirror iOS") and a version (`2026.3.18`).
+Arguments: `$ARGUMENTS`. They can name platforms (`macos`, `ios`; also "Mac", "iOS",
+"Mirror iOS") and a version (`2026.3.18`).
 
 ## 1. Choose the platforms
 
@@ -26,8 +27,6 @@ Arguments: `$ARGUMENTS`. They can name platforms (`macos`, `ios`, `android`; als
    - Then drop every selected platform with **0 commits**, and say so ("ios: no changes since
      mirror-ios/v2026.12.7, skipped"). Release a platform without changes only when the user
      asks for it by name and confirms.
-   - A platform with `pipeline: false` (Android today) cannot be released: report its commit
-     count and that it has no release pipeline yet, and continue with the others.
 4. Tell the user which platforms this release covers before the checks start.
 
 ## 2. Release checks (before any version bump or tag)
@@ -101,11 +100,8 @@ the Mac should not reach the App Store before the Mac app.
 - **ios**: follow the `release-mirror-ios` skill from its step 3 (its preflight and What's New
   are covered above). It commits the listing, uploads the build, tags it, stages the App
   Store version, and submits it for review.
-- **android**: no pipeline yet. When one exists, add it to `scripts/release-platforms.sh`
-  (`release_platform_has_pipeline`), to `release-notes.sh`, and to this step.
 
 ## 6. Report
 
-One block per platform: released (version, link or submission state), skipped (no changes),
-or not releasable (no pipeline). End with what the user still has to do (verify the DMG and
+One block per platform: released (version, link or submission state) or skipped (no changes). End with what the user still has to do (verify the DMG and
 Sparkle). The iOS version goes live by itself when App Review approves it.
