@@ -3,7 +3,7 @@ import Foundation
 import IdentifiedCollections
 
 /// A repository header offers the cleanup only when it shows more worktrees than this.
-let mergedWorktreeCleanupThreshold = 10
+let mergedWorktreeCleanupThreshold = 5
 
 /// The sheet that archives or deletes worktrees of one repository in a batch. The sheet lists
 /// every worktree except the main one, selects the ones that are safe to remove, and then shows
@@ -50,6 +50,8 @@ struct MergedWorktreeCleanup: Equatable {
   var items: IdentifiedArrayOf<Item>
   var deleteBranch: Bool
   var phase: Phase = .selecting
+  /// True while the sheet asks the user to confirm the delete of the selected worktrees.
+  var isConfirmingDelete = false
 
   var selectedItems: [Item] { items.filter(\.isSelected) }
   var mergedItemCount: Int { items.count(where: \.isMerged) }
@@ -64,6 +66,8 @@ extension RepositoriesFeature {
     case deleteBranchChanged(Bool)
     case archiveSelected
     case deleteSelected
+    case deleteConfirmed
+    case deleteCancelled
     case dismissed
   }
 
@@ -97,10 +101,26 @@ extension RepositoriesFeature {
       return startMergedWorktreeCleanup(.archive, state: &state)
 
     case .deleteSelected:
-      if let deleteBranch = state.mergedWorktreeCleanup?.deleteBranch {
-        state.$deleteBranchOnManualWorktreeDelete.withLock { $0 = deleteBranch }
+      guard let cleanup = state.mergedWorktreeCleanup,
+        cleanup.phase == .selecting,
+        !cleanup.selectedItems.isEmpty
+      else {
+        return .none
       }
+      state.mergedWorktreeCleanup?.isConfirmingDelete = true
+      return .none
+
+    case .deleteConfirmed:
+      guard let cleanup = state.mergedWorktreeCleanup, cleanup.isConfirmingDelete else {
+        return .none
+      }
+      state.mergedWorktreeCleanup?.isConfirmingDelete = false
+      state.$deleteBranchOnManualWorktreeDelete.withLock { $0 = cleanup.deleteBranch }
       return startMergedWorktreeCleanup(.delete, state: &state)
+
+    case .deleteCancelled:
+      state.mergedWorktreeCleanup?.isConfirmingDelete = false
+      return .none
 
     case .dismissed:
       // Operations in flight continue; their results then go to the usual alerts.

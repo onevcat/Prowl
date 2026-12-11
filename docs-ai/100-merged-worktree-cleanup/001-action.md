@@ -5,6 +5,7 @@
 | Date | Change | Ref |
 | --- | --- | --- |
 | 2026-12-10 | Cleanup state, reducer, sheet, header entry points, outcome hooks in the lifecycle reducer, tests, and user docs | branch `feat/merged-worktree-cleanup` |
+| 2026-12-10 | Threshold 5, tri-state Select All, full-row hit area, delete confirmation (`deleteConfirmed` / `deleteCancelled`, `isConfirmingDelete`) | branch `feat/merged-worktree-cleanup` |
 
 ## Outcome & current state (as of 2026-12-10)
 
@@ -24,8 +25,14 @@
   icon right of `…`, and an item in the shared header menu).
 - `AppFeature+Support.swift` treats the open sheet as a blocking presentation for the rename
   prompt.
-- Tests: `App/Tests/MergedWorktreeCleanupTests.swift` (threshold, preselection, batch delete
-  with mixed results, batch archive, skipped items, fallback to alerts after dismiss).
+- Tests: `App/Tests/MergedWorktreeCleanupTests.swift` (threshold, preselection, delete
+  confirmation and cancel, batch delete with mixed results, batch archive, skipped items,
+  fallback to alerts after dismiss).
+- Select All uses `Toggle(sources:isOn:)` over one binding per item. A standalone check on
+  macOS 27 showed that a click on the mixed state sets every source to true, and a click on
+  the checked state sets every source to false; each source gets its own
+  `itemSelectionChanged`. A row label with `.frame(maxWidth: .infinity)` and
+  `.contentShape(.rect)` takes clicks on its empty space.
 - User docs: `docs/components/repositories-and-worktrees.md` → "Cleaning up merged worktrees".
 
 ## Deviations from plan

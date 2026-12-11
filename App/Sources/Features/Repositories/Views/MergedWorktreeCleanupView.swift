@@ -6,6 +6,8 @@ struct MergedWorktreeCleanupView: View {
   let onDeleteBranchChanged: (Bool) -> Void
   let onArchive: () -> Void
   let onDelete: () -> Void
+  let onDeleteConfirmed: () -> Void
+  let onDeleteCancelled: () -> Void
   let onClose: () -> Void
 
   var body: some View {
@@ -18,12 +20,16 @@ struct MergedWorktreeCleanupView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
+      if cleanup.phase == .selecting, !cleanup.items.isEmpty {
+        selectAllToggle
+          .padding(.horizontal, 8)
+      }
+
       if !visibleItems.isEmpty {
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(visibleItems) { item in
               row(for: item)
-                .padding(.vertical, 6)
               if item.id != visibleItems.last?.id {
                 Divider()
               }
@@ -44,6 +50,23 @@ struct MergedWorktreeCleanupView: View {
     .padding(24)
     .frame(width: 600)
     .interactiveDismissDisabled(isRunning)
+    .sheet(
+      isPresented: Binding(
+        get: { cleanup.isConfirmingDelete },
+        set: { isPresented in
+          if !isPresented {
+            onDeleteCancelled()
+          }
+        }
+      )
+    ) {
+      MergedWorktreeDeleteConfirmationView(
+        cleanup: cleanup,
+        onDeleteBranchChanged: onDeleteBranchChanged,
+        onCancel: onDeleteCancelled,
+        onDelete: onDeleteConfirmed
+      )
+    }
   }
 
   // MARK: - Rows
@@ -51,6 +74,24 @@ struct MergedWorktreeCleanupView: View {
   /// While selecting, every worktree; afterwards, only the ones the operation works on.
   private var visibleItems: [MergedWorktreeCleanup.Item] {
     cleanup.phase == .selecting ? Array(cleanup.items) : cleanup.selectedItems
+  }
+
+  /// Checked when every worktree is selected, mixed when some are. A click on the mixed state
+  /// selects every worktree; a click on the checked state clears the selection.
+  private var selectAllToggle: some View {
+    Toggle(
+      sources: cleanup.items.map { item in
+        Binding(
+          get: { item.isSelected },
+          set: { onSelectionChanged(item.id, $0) }
+        )
+      },
+      isOn: \.self
+    ) {
+      Text("Select All")
+    }
+    .toggleStyle(.checkbox)
+    .help("Select or deselect all worktrees")
   }
 
   @ViewBuilder
@@ -62,7 +103,12 @@ struct MergedWorktreeCleanupView: View {
           set: { onSelectionChanged(item.id, $0) }
         )
       ) {
+        // The full row width and its padding are part of the label, so a click anywhere on the
+        // row toggles it.
         rowContent(for: item)
+          .padding(.vertical, 6)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(.rect)
       }
       .toggleStyle(.checkbox)
       .help(item.isSelected ? "Exclude \(item.name) from the cleanup" : "Include \(item.name) in the cleanup")
@@ -72,6 +118,7 @@ struct MergedWorktreeCleanupView: View {
           .frame(width: 16)
         rowContent(for: item)
       }
+      .padding(.vertical, 6)
     }
   }
 
@@ -163,26 +210,15 @@ struct MergedWorktreeCleanupView: View {
   // MARK: - Options and buttons
 
   private var selectionOptions: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Toggle(
-        "Also delete local branches when deleting",
-        isOn: Binding(
-          get: { cleanup.deleteBranch },
-          set: { onDeleteBranchChanged($0) }
-        )
-      )
-      .help("Try to delete each local branch with git branch -d after removing its worktree.")
-
-      Text(
-        """
-        Merged worktrees without uncommitted changes are selected. Deleting a worktree discards \
-        its uncommitted changes. Archived worktrees stay on disk.
-        """
-      )
-      .font(.footnote)
-      .foregroundStyle(.secondary)
-      .fixedSize(horizontal: false, vertical: true)
-    }
+    Text(
+      """
+      Merged worktrees without uncommitted changes are selected. Deleting a worktree discards \
+      its uncommitted changes. Archived worktrees stay on disk.
+      """
+    )
+    .font(.footnote)
+    .foregroundStyle(.secondary)
+    .fixedSize(horizontal: false, vertical: true)
   }
 
   @ViewBuilder
@@ -205,7 +241,7 @@ struct MergedWorktreeCleanupView: View {
         .disabled(selectedCount == 0)
         .help("Archive the selected worktrees (↩)")
 
-        Button("Delete \(selectedCount)", role: .destructive) {
+        Button("Delete \(selectedCount)…", role: .destructive) {
           onDelete()
         }
         .disabled(selectedCount == 0)
@@ -287,5 +323,84 @@ struct MergedWorktreeCleanupView: View {
       parts.append(String(localized: "\(skipped) skipped."))
     }
     return parts.joined(separator: " ")
+  }
+}
+
+/// The last step before a batch delete, in the style of the single worktree delete confirmation.
+private struct MergedWorktreeDeleteConfirmationView: View {
+  let cleanup: MergedWorktreeCleanup
+  let onDeleteBranchChanged: (Bool) -> Void
+  let onCancel: () -> Void
+  let onDelete: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(title)
+          .font(.headline)
+        Text(message)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
+      Toggle(
+        "Also delete local branches",
+        isOn: Binding(
+          get: { cleanup.deleteBranch },
+          set: { onDeleteBranchChanged($0) }
+        )
+      )
+      .help("Try to delete each local branch with git branch -d after removing its worktree.")
+
+      Text(
+        """
+        Protected branches are kept. Branches that git branch -d cannot delete safely are kept \
+        and reported. Your choice is remembered for the next delete.
+        """
+      )
+      .font(.footnote)
+      .foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) {
+          onCancel()
+        }
+        .keyboardShortcut(.cancelAction)
+        .help("Cancel (Esc)")
+
+        Button("Delete", role: .destructive) {
+          onDelete()
+        }
+        .keyboardShortcut(.defaultAction)
+        .help("Delete the selected worktrees (↩)")
+      }
+    }
+    .padding(24)
+    .frame(width: 420)
+  }
+
+  private var selectedItems: [MergedWorktreeCleanup.Item] { cleanup.selectedItems }
+
+  private var title: String {
+    if selectedItems.count == 1, let item = selectedItems.first {
+      return String(localized: "Delete \(item.name)?")
+    }
+    return String(localized: "Delete \(selectedItems.count) worktrees?")
+  }
+
+  private var message: String {
+    let removal =
+      selectedItems.count == 1
+      ? String(localized: "The worktree directory will be removed.")
+      : String(localized: "Their worktree directories will be removed.")
+    let dirtyCount = selectedItems.count(where: \.hasUncommittedChanges)
+    guard dirtyCount > 0 else { return removal }
+    let warning =
+      dirtyCount == 1
+      ? String(localized: "1 of them has uncommitted changes, which will be lost.")
+      : String(localized: "\(dirtyCount) of them have uncommitted changes, which will be lost.")
+    return removal + " " + warning
   }
 }

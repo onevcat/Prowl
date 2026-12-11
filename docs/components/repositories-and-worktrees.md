@@ -293,7 +293,7 @@ The **main worktree cannot be deleted.**
 
 ## Cleaning up merged worktrees
 
-When a repository shows **more than 10 worktrees**, its header offers
+When a repository shows **more than 5 worktrees**, its header offers
 **"Clean Up Merged Worktrees…"**: a bubbles-and-sparkles icon right of the hover **⋯** button,
 and an item in the header's **⋯** and right-click menus.
 
@@ -301,10 +301,13 @@ and an item in the header's **⋯** and right-click menus.
   main worktree, with its branch, PR number and merged state, uncommitted line
   counts, and path.
 - Prowl preselects worktrees that are **merged, have no uncommitted changes, and are
-  not pinned**. Check or uncheck any row to change the selection.
-- **Archive N** archives the selection (archive scripts run as usual). **Delete N**
-  deletes it; **"Also delete local branches when deleting"** shares the remembered
-  choice of the single delete dialog. Deleting discards uncommitted changes.
+  not pinned**. Click anywhere on a row to check or uncheck it. **Select All** above
+  the list is mixed while some rows are checked: a click checks every row, and a click
+  on the checked state clears the selection.
+- **Archive N** archives the selection (archive scripts run as usual). **Delete N…**
+  asks for a last confirmation that counts the selected worktrees with uncommitted
+  changes; its **"Also delete local branches"** shares the remembered choice of the
+  single delete dialog. Deleting discards uncommitted changes.
 - While the batch runs, the sheet shows progress; afterwards it reports each
   worktree (done, branch kept, failed with Git's error, or skipped) and a summary.
   Branches that `git branch -d` refuses are kept and reported; the sheet does not

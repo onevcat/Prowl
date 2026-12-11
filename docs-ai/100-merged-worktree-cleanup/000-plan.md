@@ -18,7 +18,8 @@ it one by one.
 ## Goals
 
 - A **Clean Up Merged Worktrees…** entry on the repository header when the repository shows
-  more than 10 worktrees (`mergedWorktreeCleanupThreshold`): an icon button right of the
+  more than 5 worktrees (`mergedWorktreeCleanupThreshold`; the count includes the main
+  worktree, as the sidebar shows it): an icon button right of the
   hover `…` menu, and an item in the shared header menu (hover `…` and right-click).
 - One sheet that lists every worktree of the repository that the sidebar shows, except the
   main worktree, in sidebar order. Each row shows the branch name, PR number and merged
@@ -72,3 +73,8 @@ it one by one.
   alerts.
 
 ## Amendments
+
+- 2026-12-10: The threshold is 5 instead of 10. The sheet adds a tri-state **Select All**
+  (mixed → all, all → none) and a full-width hit area for each row. **Delete N…** now opens a
+  last confirmation in the style of the single delete dialog, and the delete-branch toggle
+  moved from the sheet into that confirmation, because only delete uses it.
