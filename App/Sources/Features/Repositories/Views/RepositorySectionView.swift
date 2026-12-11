@@ -155,6 +155,20 @@ struct RepositorySectionView: View, @MainActor Equatable {
         .foregroundStyle(.secondary)
         .help("Repository options ")
         .disabled(isRemovingRepository)
+        if state.offersMergedWorktreeCleanup(for: repository) {
+          Button {
+            store.send(.mergedWorktreeCleanup(.requested(repository.id)))
+          } label: {
+            Label("Clean Up Merged Worktrees…", systemImage: "bubbles.and.sparkles")
+              .labelStyle(.iconOnly)
+              .frame(maxHeight: .infinity)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .help("Clean Up Merged Worktrees…")
+          .disabled(isRemovingRepository)
+        }
         if repository.capabilities.supportsWorktrees {
           Button {
             store.send(.worktreeCreation(.createRandomWorktreeInRepository(repository.id)))
@@ -330,6 +344,13 @@ struct RepositorySectionView: View, @MainActor Equatable {
         )
       )
       .disabled(isRemovingRepository)
+      if store.state.offersMergedWorktreeCleanup(for: repository) {
+        Button("Clean Up Merged Worktrees…") {
+          store.send(.mergedWorktreeCleanup(.requested(repository.id)))
+        }
+        .help("Archive or delete merged worktrees of this repository in a batch")
+        .disabled(isRemovingRepository)
+      }
     } else {
       Button("Copy Path") {
         NSPasteboard.general.clearContents()

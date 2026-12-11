@@ -520,6 +520,7 @@ struct RepositoriesFeature {
     @Shared(.appStorage("deleteBranchOnManualWorktreeDelete")) var deleteBranchOnManualWorktreeDelete = false
     var nextDeleteWorktreeConfirmationID = 0
     var deleteWorktreeConfirmation: DeleteWorktreeConfirmation?
+    var mergedWorktreeCleanup: MergedWorktreeCleanup?
     var removeWorkspaceConfirmation: RemoveWorkspaceConfirmation?
     var pendingForceDeleteBranchRequests: [ForceDeleteBranchRequest] = []
     var nextPendingSidebarRevealID = 0
@@ -586,6 +587,7 @@ struct RepositoriesFeature {
   enum Action {
     case worktreeCreation(WorktreeCreationAction)
     case worktreeLifecycle(WorktreeLifecycleAction)
+    case mergedWorktreeCleanup(MergedWorktreeCleanupAction)
     case worktreeOrdering(WorktreeOrderingAction)
     case sidebarGroups(SidebarGroupAction)
     case githubIntegration(GithubIntegrationAction)
@@ -812,6 +814,7 @@ struct RepositoriesFeature {
 
       worktreeCreationReducer
       worktreeLifecycleReducer
+      mergedWorktreeCleanupReducer
       worktreeOrderingReducer
       sidebarGroupsReducer
       githubIntegrationReducer
@@ -867,6 +870,7 @@ struct RepositoriesFeature {
 // Sub-reducers are in separate files:
 // - RepositoriesFeature+WorktreeCreation.swift
 // - RepositoriesFeature+WorktreeLifecycle.swift
+// - RepositoriesFeature+MergedWorktreeCleanup.swift
 // - RepositoriesFeature+WorktreeOrdering.swift
 // - RepositoriesFeature+GithubIntegration.swift
 // - RepositoriesFeature+RepositoryManagement.swift
