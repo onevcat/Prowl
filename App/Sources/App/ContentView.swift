@@ -183,6 +183,12 @@ struct ContentView: View {
             onDelete: {
               repositoriesStore.send(.mergedWorktreeCleanup(.deleteSelected))
             },
+            onDeleteConfirmed: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.deleteConfirmed))
+            },
+            onDeleteCancelled: {
+              repositoriesStore.send(.mergedWorktreeCleanup(.deleteCancelled))
+            },
             onClose: {
               repositoriesStore.send(.mergedWorktreeCleanup(.dismissed))
             }

@@ -13,16 +13,16 @@ struct MergedWorktreeCleanupTests {
 
   @Test func offersCleanupOnlyAboveThreshold() {
     let main = makeWorktree(id: repoRoot, name: "main")
-    let tenWorktrees = [main] + (1...9).map { makeWorktree(id: "\(repoRoot)/wt\($0)", name: "wt\($0)") }
-    var state = makeState(worktrees: tenWorktrees)
+    let fiveWorktrees = [main] + (1...4).map { makeWorktree(id: "\(repoRoot)/wt\($0)", name: "wt\($0)") }
+    var state = makeState(worktrees: fiveWorktrees)
     #expect(state.offersMergedWorktreeCleanup(for: state.repositories[0]) == false)
 
-    let elevenWorktrees = tenWorktrees + [makeWorktree(id: "\(repoRoot)/wt10", name: "wt10")]
-    state = makeState(worktrees: elevenWorktrees)
+    let sixWorktrees = fiveWorktrees + [makeWorktree(id: "\(repoRoot)/wt5", name: "wt5")]
+    state = makeState(worktrees: sixWorktrees)
     #expect(state.offersMergedWorktreeCleanup(for: state.repositories[0]))
 
     // Archived worktrees are not in the sidebar, so they do not count.
-    state.archivedWorktrees = [ArchivedWorktree(id: "\(repoRoot)/wt10", archivedAt: Date())]
+    state.archivedWorktrees = [ArchivedWorktree(id: "\(repoRoot)/wt5", archivedAt: Date())]
     #expect(state.offersMergedWorktreeCleanup(for: state.repositories[0]) == false)
   }
 
@@ -111,6 +111,10 @@ struct MergedWorktreeCleanupTests {
     store.exhaustivity = .off
 
     await store.send(.mergedWorktreeCleanup(.deleteSelected)) {
+      $0.mergedWorktreeCleanup?.isConfirmingDelete = true
+    }
+    await store.send(.mergedWorktreeCleanup(.deleteConfirmed)) {
+      $0.mergedWorktreeCleanup?.isConfirmingDelete = false
       $0.mergedWorktreeCleanup?.phase = .running(.delete)
     }
     #expect(store.state.deleteBranchOnManualWorktreeDelete)
@@ -128,6 +132,51 @@ struct MergedWorktreeCleanupTests {
     #expect(cleanup?.items[id: unselected.id]?.outcome == nil)
     #expect(store.state.alert == nil)
     #expect(store.state.pendingForceDeleteBranchRequests.isEmpty)
+  }
+
+  @Test(.dependencies) func deleteSelectedAsksForConfirmationBeforeDeleting() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let selected = makeWorktree(id: "\(repoRoot)/selected", name: "selected")
+    var state = makeState(worktrees: [main, selected])
+    state.mergedWorktreeCleanup = MergedWorktreeCleanup(
+      repositoryID: repoRoot,
+      repositoryName: "repo",
+      items: [makeItem(selected, isMerged: true, isSelected: true)],
+      deleteBranch: true
+    )
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+
+    await store.send(.mergedWorktreeCleanup(.deleteSelected)) {
+      $0.mergedWorktreeCleanup?.isConfirmingDelete = true
+    }
+    // Cancelling keeps the selection and does not remember the branch choice.
+    await store.send(.mergedWorktreeCleanup(.deleteCancelled)) {
+      $0.mergedWorktreeCleanup?.isConfirmingDelete = false
+    }
+    #expect(store.state.deleteBranchOnManualWorktreeDelete == false)
+    #expect(store.state.deletingWorktreeIDs.isEmpty)
+
+    // Confirming without a pending confirmation does nothing.
+    await store.send(.mergedWorktreeCleanup(.deleteConfirmed))
+  }
+
+  @Test func deleteSelectedWithoutSelectionDoesNotAsk() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let unselected = makeWorktree(id: "\(repoRoot)/unselected", name: "unselected")
+    var state = makeState(worktrees: [main, unselected])
+    state.mergedWorktreeCleanup = MergedWorktreeCleanup(
+      repositoryID: repoRoot,
+      repositoryName: "repo",
+      items: [makeItem(unselected, isMerged: false, isSelected: false)],
+      deleteBranch: false
+    )
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+
+    await store.send(.mergedWorktreeCleanup(.deleteSelected))
   }
 
   @Test(.dependencies) func archiveSelectedArchivesAndFinishes() async {
