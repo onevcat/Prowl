@@ -109,6 +109,14 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     }
   }
 
+  /// The files that Prowl cannot read, or could not write or remove in the last save. A
+  /// change that belongs to one of them is not stored.
+  func problemFiles() -> [URL] {
+    lock.withLock {
+      unreadable.union(notStored.keys).sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) }
+    }
+  }
+
   // MARK: - Load
 
   private func loadLocked(initialValue: UserGlobalSettings) throws -> UserGlobalSettings {

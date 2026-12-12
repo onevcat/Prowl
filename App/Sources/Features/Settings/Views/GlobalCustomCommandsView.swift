@@ -6,6 +6,7 @@ struct GlobalCustomCommandsView: View {
 
   var body: some View {
     Form {
+      UserSettingsProblemsSection()
       Section {
         CustomCommandsEditor(
           commands: $store.settings.customCommands,

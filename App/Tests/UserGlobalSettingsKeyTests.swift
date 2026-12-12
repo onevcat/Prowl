@@ -53,6 +53,50 @@ struct UserGlobalSettingsKeyTests {
   }
 }
 
+struct UserGlobalSettingsProblemFilesTests {
+  @Test(.dependencies) func fileThatCannotBeReadIsPublishedUntilItIsRepaired() throws {
+    let memory = InMemorySettingsFileStorage()
+    let fileChanged = LockIsolated<(@Sendable () -> Void)?>(nil)
+    let storage = SettingsFileStorage(
+      load: { try memory.load($0) },
+      save: { try memory.save($0, $1) },
+      list: { memory.list($0) },
+      remove: { memory.remove($0) },
+      watch: { _, onChange in
+        fileChanged.setValue(onChange)
+        return SettingsFileWatch {}
+      }
+    )
+    let url = URL(filePath: "/tmp/prowl-problems-\(UUID().uuidString)/global.user.json")
+    let layout = UserGlobalSettingsLayout(legacyURL: url)
+    // An earlier launch made the files; then a merge left conflict markers in one of them.
+    _ = try storedUserGlobalSettings(anchoredAt: url, in: storage)
+    try memory.save(Data("<<<<<<< HEAD".utf8), layout.commandsURL)
+
+    try withDependencies {
+      $0.settingsFileStorage = storage
+      $0.userGlobalSettingsURL = url
+    } operation: {
+      @Shared(.userGlobalSettings) var settings: UserGlobalSettings
+      @SharedReader(.userGlobalSettingsProblemFiles) var problems
+      #expect(settings.customCommands.isEmpty)
+      #expect(problems == [layout.commandsURL.path(percentEncoded: false)])
+
+      try memory.save(Data(#"{"commands":[]}"#.utf8), layout.commandsURL)
+      let afterRepair = try #require(fileChanged.value)
+      afterRepair()
+      #expect(problems.isEmpty)
+    }
+  }
+
+  @Test func displayPathShortensTheHomeFolder() {
+    #expect(
+      UserSettingsProblemsSection.displayPath("/Users/me/.prowl/config/commands.json", home: "/Users/me")
+        == "~/.prowl/config/commands.json")
+    #expect(UserSettingsProblemsSection.displayPath("/tmp/x.json", home: "/Users/me") == "/tmp/x.json")
+  }
+}
+
 struct UserGlobalSettingsWatchTests {
   @Test(.dependencies) func changeFromAnotherProgramUpdatesTheSharedValue() throws {
     let memory = InMemorySettingsFileStorage()

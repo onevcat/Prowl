@@ -153,3 +153,4 @@ User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/` (
 - Updated 2026-12-13: S1 implemented, rehearsed with real data and reviewed; the design above includes the decisions that the review changed — see [002-s1-split-store.md](002-s1-split-store.md)
 - Updated 2026-12-13: S2 implemented — see [003-s2-workflows-folder.md](003-s2-workflows-folder.md)
 - Updated 2026-12-13: the app follows external changes; "restart after a pull" is no longer a limit — see [004-reload-on-external-change.md](004-reload-on-external-change.md)
+- Updated 2026-12-13: the Settings pages show the files that Prowl cannot read or write — see [005-problem-files-notice.md](005-problem-files-notice.md)

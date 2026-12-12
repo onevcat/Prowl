@@ -12,6 +12,7 @@ struct AgentProfilesSettingsView: View {
   var body: some View {
     NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
       Form {
+        UserSettingsProblemsSection()
         profileListSection
       }
       .formStyle(.grouped)
