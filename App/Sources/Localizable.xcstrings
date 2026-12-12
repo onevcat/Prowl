@@ -277,6 +277,16 @@
         }
       }
     },
+    "%@ has no worktrees to clean up." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 没有可清理的 worktree。"
+          }
+        }
+      }
+    },
     "%@ in %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -829,6 +839,16 @@
         }
       }
     },
+    "%lld failed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 项失败。"
+          }
+        }
+      }
+    },
     "%lld file change(s). Previous approval does not cover this version." : {
       "localizations" : {
         "zh-Hans" : {
@@ -900,6 +920,36 @@
         }
       }
     },
+    "%lld of %lld done." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已完成 %lld 项，共 %lld 项。"
+          }
+        }
+      }
+    },
+    "%lld of %lld worktrees in %@ are merged." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%3$@ 的 %2$lld 个 worktree 中，已有 %1$lld 个合并。"
+          }
+        }
+      }
+    },
+    "%lld of them have uncommitted changes, which will be lost." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中 %lld 个有未提交的更改，这些更改将丢失。"
+          }
+        }
+      }
+    },
     "%lld percent complete" : {
       "localizations" : {
         "zh-Hans" : {
@@ -936,6 +986,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 项已跳过"
+          }
+        }
+      }
+    },
+    "%lld skipped." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过 %lld 项。"
           }
         }
       }
@@ -1146,6 +1206,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 个镜像"
+          }
+        }
+      }
+    },
+    "1 of them has uncommitted changes, which will be lost." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中 1 个有未提交的更改，这些更改将丢失。"
           }
         }
       }
@@ -2266,6 +2336,16 @@
         }
       }
     },
+    "Also delete local branches" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同时删除本地分支"
+          }
+        }
+      }
+    },
     "Also delete the folder inside the workspace" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2556,6 +2636,16 @@
         }
       }
     },
+    "Archive %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "归档 %lld 个"
+          }
+        }
+      }
+    },
     "Archive %lld (⌘↩)" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2586,6 +2676,16 @@
         }
       }
     },
+    "Archive Finished" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "归档完成"
+          }
+        }
+      }
+    },
     "Archive Script" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2612,6 +2712,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "归档 worktree"
+          }
+        }
+      }
+    },
+    "Archive or delete merged worktrees of this repository in a batch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批量归档或删除此仓库中已合并的 worktree"
           }
         }
       }
@@ -2656,6 +2766,16 @@
         }
       }
     },
+    "Archive the selected worktrees (↩)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "归档所选的 worktree (↩)"
+          }
+        }
+      }
+    },
     "Archive worktree" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2686,6 +2806,16 @@
         }
       }
     },
+    "Archived %lld worktrees." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已归档 %lld 个 worktree。"
+          }
+        }
+      }
+    },
     "Archived Worktrees" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2702,6 +2832,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当 worktree 的拉取请求被合并时，自动将其归档。"
+          }
+        }
+      }
+    },
+    "Archiving Worktrees…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在归档 worktree…"
           }
         }
       }
@@ -4327,6 +4467,26 @@
         }
       }
     },
+    "Clean Up Merged Worktrees" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理已合并的 worktree"
+          }
+        }
+      }
+    },
+    "Clean Up Merged Worktrees…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理已合并的 worktree…"
+          }
+        }
+      }
+    },
     "Cleanup" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4687,6 +4847,16 @@
         }
       }
     },
+    "Close (↩)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭 (↩)"
+          }
+        }
+      }
+    },
     "Close All" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4977,12 +5147,32 @@
         }
       }
     },
+    "Close this window; the remaining worktrees are still processed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭此窗口，剩余的 worktree 会继续处理"
+          }
+        }
+      }
+    },
     "Close without adding a project (Esc)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "关闭且不添加项目（Esc）"
+          }
+        }
+      }
+    },
+    "Close without changes (Esc)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭且不做更改 (Esc)"
           }
         }
       }
@@ -6687,6 +6877,16 @@
         }
       }
     },
+    "Delete %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除 %@？"
+          }
+        }
+      }
+    },
     "Delete %@? The worktree directory will be removed." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6727,12 +6927,32 @@
         }
       }
     },
+    "Delete %lld…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除 %lld 个…"
+          }
+        }
+      }
+    },
     "Delete 1 archived worktree now?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "立即删除 1 个已归档的 worktree？"
+          }
+        }
+      }
+    },
+    "Delete Finished" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除完成"
           }
         }
       }
@@ -6917,6 +7137,26 @@
         }
       }
     },
+    "Delete the selected worktrees (↩)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除所选的 worktree (↩)"
+          }
+        }
+      }
+    },
+    "Delete the selected worktrees and their directories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除所选的 worktree 及其目录"
+          }
+        }
+      }
+    },
     "Delete worktree" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6937,12 +7177,32 @@
         }
       }
     },
+    "Deleted %lld worktrees." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已删除 %lld 个 worktree。"
+          }
+        }
+      }
+    },
     "Deleted Profile" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "已删除配置"
+          }
+        }
+      }
+    },
+    "Deleted, branch kept" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已删除，分支已保留"
           }
         }
       }
@@ -6963,6 +7223,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当其拉取请求被合并时删除 worktree。 %@"
+          }
+        }
+      }
+    },
+    "Deleting Worktrees…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在删除 worktree…"
           }
         }
       }
@@ -8083,6 +8353,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新 worktree 路径示例：%@"
+          }
+        }
+      }
+    },
+    "Exclude %@ from the cleanup" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %@ 排除在清理范围外"
           }
         }
       }
@@ -9849,6 +10129,16 @@
         }
       }
     },
+    "Include %@ in the cleanup" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %@ 纳入清理范围"
+          }
+        }
+      }
+    },
     "Incomplete remote message." : {
       "localizations" : {
         "zh-Hans" : {
@@ -10395,6 +10685,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保持远程跟踪的基础分支为最新。获取失败会被记录，创建过程仍会继续。"
+          }
+        }
+      }
+    },
+    "Kept %lld branches." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保留 %lld 个分支。"
           }
         }
       }
@@ -11105,6 +11405,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已合并"
+          }
+        }
+      }
+    },
+    "Merged worktrees without uncommitted changes are selected. Deleting a worktree discards its uncommitted changes. Archived worktrees stay on disk." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选中没有未提交更改的已合并 worktree。删除 worktree 会丢弃其中未提交的更改。归档的 worktree 会保留在磁盘上。"
           }
         }
       }
@@ -14083,6 +14393,26 @@
         }
       }
     },
+    "Pinned" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已固定"
+          }
+        }
+      }
+    },
+    "Pinned worktree" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已固定的 worktree"
+          }
+        }
+      }
+    },
     "Play notification sound" : {
       "localizations" : {
         "zh-Hans" : {
@@ -14319,6 +14649,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "创建时提示输入分支名称"
+          }
+        }
+      }
+    },
+    "Protected branches are kept. Branches that git branch -d cannot delete safely are kept and reported. Your choice is remembered for the next delete." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受保护的分支会保留。对于 git branch -d 无法安全删除的分支，Prowl 会保留并在结果中列出。下次删除时会沿用你的选择。"
           }
         }
       }
@@ -18436,6 +18776,16 @@
         }
       }
     },
+    "Select or deselect all worktrees" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全选或取消全选 worktree"
+          }
+        }
+      }
+    },
     "Select the gh account Prowl should use for this repository." : {
       "localizations" : {
         "zh-Hans" : {
@@ -19463,6 +19813,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已跳过"
+          }
+        }
+      }
+    },
+    "Skipped because the worktree changed before the operation reached it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轮到此 worktree 时，它已发生变化，因此已跳过。"
           }
         }
       }
@@ -20697,6 +21057,16 @@
         }
       }
     },
+    "The branch was kept because git branch -d could not delete it safely." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由于 git branch -d 无法安全删除此分支，已将其保留。"
+          }
+        }
+      }
+    },
     "The cached pull request has no base branch yet. Refresh pull request status and try again." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21428,12 +21798,32 @@
         }
       }
     },
+    "The worktree directory will be removed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将删除此 worktree 的目录。"
+          }
+        }
+      }
+    },
     "The worktree was deleted, but %@ could not be deleted safely.\n\n%@" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "worktree 已删除，但 %@ 无法安全删除。\n\n%@"
+          }
+        }
+      }
+    },
+    "Their worktree directories will be removed." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将删除这些 worktree 的目录。"
           }
         }
       }
@@ -22164,6 +22554,16 @@
         }
       }
     },
+    "Try to delete each local branch with git branch -d after removing its worktree." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除每个 worktree 后，尝试使用 git branch -d 删除对应的本地分支。"
+          }
+        }
+      }
+    },
     "Try to delete the local branch with git branch -d after removing the worktree." : {
       "localizations" : {
         "zh-Hans" : {
@@ -22500,6 +22900,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未提交"
+          }
+        }
+      }
+    },
+    "Uncommitted changes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未提交的更改"
           }
         }
       }
