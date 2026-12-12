@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-13 |
-| **Primary PRs** | (fill in as they merge) |
+| **Primary PRs** | #1219 (S1) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [080-neutral-user-settings](../080-neutral-user-settings/000-plan.md), `docs/concepts.md` |
 
 ## Background
