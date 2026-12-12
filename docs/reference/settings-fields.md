@@ -13,7 +13,10 @@ For the UI grouping of these into tabs, see [`components/settings.md`](../compon
 | Scope | Path |
 |-------|------|
 | Global settings | `~/.prowl/settings.json` |
-| Global custom commands + agent profiles + workflows | `~/.prowl/global.user.json` |
+| Agent profiles | `~/.prowl/config/profiles/<uuid>/profile.json`, `~/.prowl/config/profiles/index.json` |
+| Global custom commands | `~/.prowl/config/commands.json` |
+| Workflow settings | `~/.prowl/config/workflow-preferences.json` |
+| User-global data for this Mac only | `~/.prowl/global.local.json` |
 | Per-repository settings | `~/.prowl/repo/<repo-name>-<hash>/prowl.json` |
 | Per-repository custom commands + agent-profile memory | `~/.prowl/repo/<repo-name>-<hash>/prowl.user.json` |
 
@@ -23,12 +26,57 @@ directory of earlier versions (`~/.prowl/repo/<repo-name>/`) are copied on first
 load and never deleted; icons there are read in place. Legacy `~/.supacode` is
 migrated to `~/.prowl` on first launch.
 
+### Portable config folder
+
+`~/.prowl/config/` holds the user data that is valid on every Mac. You can back up
+this folder, put it in Git, or sync it. All other files in `~/.prowl/` are valid on
+this Mac only.
+
+- `profiles/<uuid>/profile.json` is one Agent Profile. An environment variable row
+  has its name there, but not its value.
+- `profiles/index.json` holds `did_seed` and `order` (the menu order). The order is
+  a hint: a profile that is not in the list goes to the end, sorted by name.
+- `commands.json` holds the Global custom commands.
+- `workflow-preferences.json` holds the workflow settings for bundled and personal
+  workflows.
+- `~/.prowl/global.local.json` is not in the folder. It holds the environment
+  variable values (each with the variable name that it is for), and the workflow
+  settings whose key contains a repository path.
+
+**Look at the folder before you share it.** Prowl keeps environment variable values
+and repository paths out of it, but it copies the text that you typed as it is: the
+command of a Global custom command, and the Extra Arguments of an Agent Profile. A
+token or a path in that text goes into the folder. Put a secret in an environment
+variable row, not in a command.
+
+Prowl writes only the files whose content changed, and removes a profile folder only
+for a profile that it loaded. A file that Prowl cannot read (for example, a file with
+Git conflict markers) is skipped: Prowl does not change or remove it, and does not
+save the changes that belong to it. Each file is saved by itself: a file that Prowl
+cannot read or cannot write (for example, a locked file) does not stop the other
+files, and Prowl tries it again with each later save. The profile
+folders decide which profiles exist; `index.json` gives only their order, so with an
+`index.json` that Prowl cannot read you can still add, edit and remove profiles, but
+a new order is not saved. A value in `global.local.json` stays there while its
+profile or row is not readable, and a row that another Mac renamed does not get the
+value of its old name. Prowl reads these files at launch, so start Prowl again
+after an external change.
+
+On the first launch of a version with this folder, Prowl makes it from
+`~/.prowl/global.user.json`, and writes `~/.prowl/global.local.json` last. That old
+file stays as it is. While `global.local.json` exists, Prowl does not read the old
+file again, also when a sync tool removes the folder for a moment. If you delete
+`global.local.json`, Prowl reads the old file one more time, but only to make the
+files that are missing: it does not replace a file that is there.
+
 ### User settings migration
 
 When a new user settings path is absent, Prowl reads an earlier file and creates
 the new path from it; the old file is not deleted. If both exist, the new path wins.
 
-- **Global:** `global.onevcat.json` in `~/.prowl/`.
+- **Global:** `global.user.json`, then `global.onevcat.json`, in `~/.prowl/`. Prowl
+  makes the [portable config folder](#portable-config-folder) from the first one that
+  exists; it does not create `global.user.json`.
 - **Repository user settings:** from the per-name directory of earlier versions,
   `~/.prowl/repo/<repo-name>/`, in this order: `prowl.user.json`,
   `prowl.onevcat.json`, `supacode.onevcat.json`. A file placed in the new
@@ -144,26 +192,28 @@ Stored at `~/.prowl/repo/<repo-name>-<hash>/prowl.json` (schema v2). For the tri
 removes it from every command surface and hotkey dispatch.
 
 **Global Custom Commands** use the same command structure in
-`~/.prowl/global.user.json`. Repository `prowl.user.json` files additionally
+`~/.prowl/config/commands.json`. Repository `prowl.user.json` files additionally
 store `disabledGlobalCommandIDs`: an absent ID means enabled for that repository, while
 an included ID hides that Global command there. Local commands are ordered before Global
 commands; matching titles do not hide either command.
 
-**Agent Profiles** share these files: `global.user.json` also stores the
-`agentProfiles` array and the one-shot `didSeedAgentProfiles` flag, and each
+**Agent Profiles** are in the [portable config folder](#portable-config-folder), one
+`profile.json` per profile, with the one-shot `did_seed` flag in `profiles/index.json`. Each
 repository's `prowl.user.json` stores `defaultAgentProfileID` (the explicit
 per-repo Default Agent Profile) and `lastLaunchedAgentProfileID` (launch
 memory for the Recommended resolution). See
 [`components/agent-profiles.md`](../components/agent-profiles.md).
 
-**Workflows** also persist in `global.user.json`: `disabledWorkflowIDs`
-(`bundle/<id>`, `user/<id>`, or `repo:<canonical root>/<id>` keys of workflow definitions switched off — the Enabled control in
-Workflow Settings), `workflowBindModeOverrides` (`{workflow_key,
+**Workflows** persist in `config/workflow-preferences.json`: `disabled_workflow_ids`
+(`bundle/<id>` or `user/<id>` keys of workflow definitions switched off — the Enabled control in
+Workflow Settings), `bind_mode_overrides` (`{workflow_key,
 mode}` entries, `mode` `ask` | `auto`; absent = follow the file's `bind` — the
 detail's Run Setup picker and the start sheet's "Don't ask again"), and
-`workflowBindings` (remembered `launch`-role Profile bindings, one per
+`bindings` (remembered `launch`-role Profile bindings, one per
 requirements digest — the page's per-role pickers, or a start that resolved
-the role). Prefer the page over editing them by hand. See
+the role). An entry whose key or scope starts with `repo:` contains a repository path,
+so it is in `~/.prowl/global.local.json` (`workflow_preferences`) and not in the config folder.
+Prefer the page over editing them by hand. See
 [`components/workflows.md`](../components/workflows.md).
 
 ## Notes for agents

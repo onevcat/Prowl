@@ -118,15 +118,59 @@ extension DetectedAgent {
 nonisolated struct AgentProfileEnvironmentOverride: Codable, Equatable, Sendable, Identifiable {
   var id: UUID
   var name: String
-  var value: String
+  var value: String {
+    didSet { hasValue = true }
+  }
+  /// False for a row that came from the portable config folder without a value on this Mac
+  /// (docs-ai 101). Such a row is not applied at launch: an empty string would hide a variable
+  /// that the user's own environment sets.
+  private(set) var hasValue: Bool
 
   init(id: UUID = UUID(), name: String = "", value: String = "") {
     self.id = id
     self.name = name
     self.value = value
+    hasValue = true
   }
 
   var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, value
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(UUID.self, forKey: .id)
+    name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+    let value = try container.decodeIfPresent(String.self, forKey: .value)
+    self.value = value ?? ""
+    hasValue = value != nil
+  }
+
+  /// The portable form omits the value: values stay in the machine-local file.
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(name, forKey: .name)
+    if hasValue, encoder.userInfo[.omitsEnvironmentOverrideValues] as? Bool != true {
+      try container.encode(value, forKey: .value)
+    }
+  }
+
+  /// The row with the value from the machine-local file, or without a value when there is none.
+  func withLocalValue(_ value: String?) -> AgentProfileEnvironmentOverride {
+    var override = self
+    override.value = value ?? ""
+    override.hasValue = value != nil
+    return override
+  }
+}
+
+extension CodingUserInfoKey {
+  /// Set to `true` to encode Agent Profiles without environment override values.
+  nonisolated static let omitsEnvironmentOverrideValues = CodingUserInfoKey(
+    rawValue: "com.onevcat.prowl.omitsEnvironmentOverrideValues")!
 }
 
 nonisolated enum AgentProfilePlacement: String, Codable, CaseIterable, Identifiable, Sendable {

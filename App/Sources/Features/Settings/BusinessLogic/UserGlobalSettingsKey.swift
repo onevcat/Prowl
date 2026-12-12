@@ -19,29 +19,25 @@ extension DependencyValues {
   }
 }
 
+/// `url` is the single file of earlier builds (`~/.prowl/global.user.json`). It anchors the
+/// split files that hold the value now, and is the source of the migration (docs-ai 101).
 nonisolated struct UserGlobalSettingsKey: SharedKey {
   let url: URL
-  private let file: UserSettingsFile<UserGlobalSettings>
+  private let store: UserGlobalSettingsStore
 
   init(url: URL? = nil) {
     @Dependency(\.userGlobalSettingsURL) var userGlobalSettingsURL
     @Dependency(\.settingsFileStorage) var storage
     let url = url ?? userGlobalSettingsURL
     self.url = url
-    file = UserSettingsFile(
-      url: url,
-      legacyURLs: ProwlPaths.legacyUserGlobalSettingsURLs(for: url),
-      loadData: storage.load,
-      saveData: storage.save,
-      createData: storage.create
-    )
+    store = UserGlobalSettingsStore(layout: UserGlobalSettingsLayout(legacyURL: url), storage: storage)
   }
 
   var id: UserGlobalSettingsKeyID { UserGlobalSettingsKeyID(url: url) }
 
   func load(context: LoadContext<UserGlobalSettings>, continuation: LoadContinuation<UserGlobalSettings>) {
     do {
-      let settings = try file.load(initialValue: (context.initialValue ?? .default).normalized())
+      let settings = try store.load(initialValue: (context.initialValue ?? .default).normalized())
       continuation.resume(returning: settings.normalized())
     } catch {
       ProwlLogger("Settings").warning("Unable to load user global settings", error: error)
@@ -57,7 +53,7 @@ nonisolated struct UserGlobalSettingsKey: SharedKey {
 
   func save(_ value: UserGlobalSettings, context _: SaveContext, continuation: SaveContinuation) {
     do {
-      try file.save(value.normalized())
+      try store.save(value.normalized())
       continuation.resume()
     } catch {
       continuation.resume(throwing: error)
