@@ -63,8 +63,12 @@ folders decide which profiles exist; `index.json` gives only their order, so wit
 `index.json` that Prowl cannot read you can still add, edit and remove profiles, but
 a new order is not saved. A value in `global.local.json` stays there while its
 profile or row is not readable, and a row that another Mac renamed does not get the
-value of its old name. Prowl reads these files at launch, so start Prowl again
-after an external change.
+value of its old name.
+
+Prowl follows these files while it runs. After another program changes them (a Git
+pull, a sync tool, an editor), Prowl reads them again in less than a second: a
+restart is not necessary. If Prowl has a change that it could not save, the files
+win and that change is dropped.
 
 On the first launch of a version with this folder, Prowl makes it from
 `~/.prowl/global.user.json`, and writes `~/.prowl/global.local.json` last. That old

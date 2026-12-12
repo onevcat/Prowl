@@ -1,0 +1,35 @@
+# 101.004 — Reload on External Change
+
+## Context
+
+After S1 the app read the split files at launch only. A user who pulls the config folder had
+to start Prowl again. The cost of a watcher decided whether to remove that limit: it is
+event-driven, so an idle app does no work.
+
+## Change
+
+- `SettingsFileStorage.watch` (optional; the live storage only) reports a change of a set of
+  paths. The live one uses the existing `WorkflowChangeWatcher` (one vnode source per path)
+  behind `SettingsFileChangeDebounce` (300 ms), because a checkout writes many files.
+- `UserGlobalSettingsStore.watchedPaths()` gives the config folder, the profiles folder, the
+  fixed files, and the folder and file of each profile. A folder reports entries that come and
+  go, also an atomic replacement; a file reports a write in place.
+- `UserGlobalSettingsStore.reloadIfChanged()` reads the files again and returns the value only
+  when it differs from the value of the last load or save. The app's own saves change the
+  files too, and give `nil`.
+- `UserGlobalSettingsKey.subscribe` starts a `UserGlobalSettingsWatchSession`. After each
+  change it reloads, yields a different value to the shared reference, and starts a new watch
+  for the new set of paths.
+
+The files win: if the shared value holds a change that the store could not save, the next
+reload replaces it with the value on disk. Thus the Settings UI shows what is stored.
+
+## Verification
+
+In an isolated Debug instance with a copy of real data, `prowl profiles list` showed each of
+these in 2 seconds or less, with no restart: an edit in place, an atomic replacement, a new
+profile folder, and the removal of all profile folders.
+
+## Refs
+
+PR: (fill in)
