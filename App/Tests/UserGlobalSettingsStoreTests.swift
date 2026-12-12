@@ -194,8 +194,33 @@ struct UserGlobalSettingsStoreTests {
     // The store follows the new profile: it watches its file, and a later save keeps it.
     #expect(store.watchedPaths().contains(gammaURL))
     #expect(store.reloadIfChanged() == nil)
+    store.didPublishReload()
     try store.save(reloaded)
     #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.count == 3)
+  }
+
+  @Test func saveOfAnOldValueDuringAReloadDoesNotUndoThePull() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var old = try store.load(initialValue: .default)
+    let gammaID = UUID()
+    let gammaURL = layout.profileURL(directoryName: gammaID.uuidString)
+    let pulled = Data(#"{"id":"\#(gammaID.uuidString)","name":"Gamma","runtime":"claude"}"#.utf8)
+    try disk.memory.save(pulled, gammaURL)
+    let reloaded = try #require(store.reloadIfChanged())
+
+    // An edit that started before the shared reference got the new value.
+    old.customCommands = []
+    #expect(throws: UserGlobalSettingsStoreError.changedOnDisk) { try store.save(old) }
+    #expect(try disk.memory.load(gammaURL) == pulled)
+
+    store.didPublishReload()
+    var current = reloaded
+    current.customCommands = []
+    try store.save(current)
+    #expect(
+      try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Alpha", "Beta", "Gamma"])
   }
 
   @Test func folderWithoutAProfileFileIsWatched() throws {

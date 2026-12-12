@@ -141,7 +141,11 @@ nonisolated final class UserGlobalSettingsWatchSession: @unchecked Sendable {
 
   private func filesChanged() {
     guard !lock.withLock({ isCancelled }) else { return }
-    onReload(store.reloadIfChanged())
+    let value = store.reloadIfChanged()
+    onReload(value)
+    if value != nil {
+      store.didPublishReload()
+    }
     start()
   }
 }
