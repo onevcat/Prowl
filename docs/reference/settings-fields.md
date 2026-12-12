@@ -65,6 +65,11 @@ a new order is not saved. A value in `global.local.json` stays there while its
 profile or row is not readable, and a row that another Mac renamed does not get the
 value of its old name.
 
+When Prowl cannot read or write one of these files, the Settings pages that edit them
+(Agent Profiles, Global custom commands, Workflows) show **Some changes are not saved**
+at the top, with the path of each such file and a button that shows it in Finder. The
+notice goes away when the file is repaired.
+
 Prowl follows these files while it runs. After another program changes them (a Git
 pull, a sync tool, an editor), Prowl reads them again in less than a second: a
 restart is not necessary. If Prowl has a change that it could not save, the files

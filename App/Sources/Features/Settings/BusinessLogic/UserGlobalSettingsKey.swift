@@ -40,6 +40,7 @@ nonisolated struct UserGlobalSettingsKey: SharedKey {
   func load(context: LoadContext<UserGlobalSettings>, continuation: LoadContinuation<UserGlobalSettings>) {
     do {
       let settings = try store.load(initialValue: (context.initialValue ?? .default).normalized())
+      Self.publishProblemFiles(of: store)
       continuation.resume(returning: settings.normalized())
     } catch {
       ProwlLogger("Settings").warning("Unable to load user global settings", error: error)
@@ -53,7 +54,12 @@ nonisolated struct UserGlobalSettingsKey: SharedKey {
     context _: LoadContext<UserGlobalSettings>, subscriber: SharedSubscriber<UserGlobalSettings>
   ) -> SharedSubscription {
     guard let watch = storage.watch else { return SharedSubscription {} }
-    let session = UserGlobalSettingsWatchSession(store: store, watch: watch) { subscriber.yield($0) }
+    let store = store
+    let session = UserGlobalSettingsWatchSession(store: store, watch: watch) { value in
+      // A repaired file changes the problem list also when the value stays the same.
+      Self.publishProblemFiles(of: store)
+      if let value { subscriber.yield(value) }
+    }
     session.start()
     return SharedSubscription { session.cancel() }
   }
@@ -61,24 +67,45 @@ nonisolated struct UserGlobalSettingsKey: SharedKey {
   func save(_ value: UserGlobalSettings, context _: SaveContext, continuation: SaveContinuation) {
     do {
       try store.save(value.normalized())
+      Self.publishProblemFiles(of: store)
       continuation.resume()
     } catch {
+      Self.publishProblemFiles(of: store)
       continuation.resume(throwing: error)
     }
   }
 
 }
 
+nonisolated extension UserGlobalSettingsKey {
+  /// Makes the files with a problem visible to the Settings pages. Prowl does not save a
+  /// change that belongs to one of them, and the user must be able to see that.
+  fileprivate static func publishProblemFiles(of store: UserGlobalSettingsStore) {
+    let paths = store.problemFiles().map { $0.path(percentEncoded: false) }
+    @Shared(.userGlobalSettingsProblemFiles) var published
+    guard published != paths else { return }
+    $published.withLock { $0 = paths }
+  }
+}
+
+nonisolated extension SharedReaderKey where Self == InMemoryKey<[String]>.Default {
+  /// Paths of the user-global settings files that Prowl cannot read or write (docs-ai 101).
+  static var userGlobalSettingsProblemFiles: Self {
+    Self[.inMemory("userGlobalSettingsProblemFiles"), default: []]
+  }
+}
+
 nonisolated extension SharedReaderKey where Self == UserGlobalSettingsKey.Default {
   static var userGlobalSettings: Self { Self[UserGlobalSettingsKey(), default: .default] }
 }
 
-/// Watches the files of one store. After each change it reads them again, passes on a value
-/// that differs, and watches the new set of files (profiles come and go).
+/// Watches the files of one store. After each change it reads them again, reports the value
+/// when it differs (`nil` when it does not), and watches the new set of files (profiles come
+/// and go).
 nonisolated final class UserGlobalSettingsWatchSession: @unchecked Sendable {
   private let store: UserGlobalSettingsStore
   private let watch: @Sendable ([URL], @escaping @Sendable () -> Void) -> SettingsFileWatch
-  private let onValue: @Sendable (UserGlobalSettings) -> Void
+  private let onReload: @Sendable (UserGlobalSettings?) -> Void
   private let lock = NSLock()
   private var current: SettingsFileWatch?
   private var isCancelled = false
@@ -86,11 +113,11 @@ nonisolated final class UserGlobalSettingsWatchSession: @unchecked Sendable {
   init(
     store: UserGlobalSettingsStore,
     watch: @escaping @Sendable ([URL], @escaping @Sendable () -> Void) -> SettingsFileWatch,
-    onValue: @escaping @Sendable (UserGlobalSettings) -> Void
+    onReload: @escaping @Sendable (UserGlobalSettings?) -> Void
   ) {
     self.store = store
     self.watch = watch
-    self.onValue = onValue
+    self.onReload = onReload
   }
 
   func start() {
@@ -114,9 +141,7 @@ nonisolated final class UserGlobalSettingsWatchSession: @unchecked Sendable {
 
   private func filesChanged() {
     guard !lock.withLock({ isCancelled }) else { return }
-    if let value = store.reloadIfChanged() {
-      onValue(value)
-    }
+    onReload(store.reloadIfChanged())
     start()
   }
 }
