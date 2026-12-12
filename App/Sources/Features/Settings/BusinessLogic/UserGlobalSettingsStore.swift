@@ -49,6 +49,8 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// A save reports only what is not in here, so that the same failure is reported one time.
   private var notStored: [URL: Data] = [:]
 
+  /// The names of the profile folders that the last load found.
+  private var profileFolderNames: [String] = []
   /// The value of the last load or save.
   private var lastValue: UserGlobalSettings?
 
@@ -89,8 +91,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// entries that come and go (also an atomic replacement); a file reports a write in place.
   func watchedPaths() -> [URL] {
     lock.withLock {
-      let profileDirectories = directoryNames.values.map(layout.profileDirectory(named:))
-      let profileFiles = directoryNames.values.map(layout.profileURL(directoryName:))
+      // All the profile folders, also one that has no profile file yet: a sync tool can
+      // make the folder first and the file later.
+      let profileDirectories = profileFolderNames.map(layout.profileDirectory(named:))
+      let profileFiles = profileFolderNames.map(layout.profileURL(directoryName:))
       return [
         layout.configDirectory, layout.profilesDirectory, layout.profilesIndexURL, layout.commandsURL,
         layout.workflowPreferencesURL, layout.localURL,
@@ -192,7 +196,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
 
     retainedValues = local.environmentValues
     var profiles: [UUID: AgentProfile] = [:]
-    for (id, directoryName) in profileDirectories(indexOrder: index?.order ?? []) {
+    let folders = profileDirectories(indexOrder: index?.order ?? [])
+    profileFolderNames = folders.map(\.1)
+    for (id, directoryName) in folders {
       let url = layout.profileURL(directoryName: directoryName)
       guard var profile = read(AgentProfile.self, at: url) else { continue }
       guard profile.id == id else {

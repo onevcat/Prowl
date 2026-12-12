@@ -99,9 +99,12 @@ nonisolated public struct WorkflowSources: Equatable, Sendable {
     if legacyAttributes[.type] as? FileAttributeType == .typeSymbolicLink {
       let destination = try fileManager.destinationOfSymbolicLink(atPath: legacyPath)
       let target = URL(
-        filePath: destination, directoryHint: .isDirectory, relativeTo: legacy.deletingLastPathComponent())
-      try fileManager.createSymbolicLink(
-        atPath: currentPath, withDestinationPath: target.standardizedFileURL.path(percentEncoded: false))
+        filePath: destination, directoryHint: .isDirectory, relativeTo: legacy.deletingLastPathComponent()
+      ).standardizedFileURL
+      // The link that an earlier move left points at the new path. When the new folder went
+      // away (a pull removed the last workflow), a link to the same place would be a loop.
+      guard linkPath(target) != currentPath else { return }
+      try fileManager.createSymbolicLink(atPath: currentPath, withDestinationPath: linkPath(target))
       return
     }
     try fileManager.moveItem(at: legacy, to: current)

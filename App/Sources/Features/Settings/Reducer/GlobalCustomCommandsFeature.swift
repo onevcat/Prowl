@@ -7,6 +7,10 @@ struct GlobalCustomCommandsFeature {
   @ObservableState
   struct State: Equatable {
     var settings: UserGlobalSettings = .default
+    /// The stored commands that `settings` agrees with. When the stored commands differ, a
+    /// different writer changed them (a pull of the config folder, the CLI) after this page
+    /// took its copy.
+    var syncedCommands: [UserCustomCommand] = []
     var keybindingUserOverrides: KeybindingUserOverrideStore = .empty
   }
 
@@ -35,11 +39,21 @@ struct GlobalCustomCommandsFeature {
 
       case .settingsLoaded(let settings, let overrides):
         state.settings = settings.normalized()
+        state.syncedCommands = state.settings.customCommands
         state.keybindingUserOverrides = overrides
         return .none
 
       case .binding:
+        @Shared(.userGlobalSettings) var storedSettings
+        guard storedSettings.customCommands == state.syncedCommands else {
+          // This page has an old copy of the list. To write it would remove the commands
+          // that came in the meantime: take the stored list, and drop this one edit.
+          state.settings = storedSettings.normalized()
+          state.syncedCommands = state.settings.customCommands
+          return .none
+        }
         state.settings = state.settings.normalized()
+        state.syncedCommands = state.settings.customCommands
         return persist(state.settings)
 
       case .delegate:

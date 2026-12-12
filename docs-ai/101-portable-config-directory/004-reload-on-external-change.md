@@ -24,6 +24,17 @@ event-driven, so an idle app does no work.
 The files win: if the shared value holds a change that the store could not save, the next
 reload replaces it with the value on disk. Thus the Settings UI shows what is stored.
 
+## Known limits
+
+The shared value changes at once, but some consumers keep a copy of it:
+
+- The Global custom commands page takes the stored list at its next edit (that one edit is
+  dropped), so that an old copy does not remove commands that came in the meantime.
+- The commands and shortcuts of the selected worktree change at the next selection change.
+- The Workflows page shows changed preferences after its next refresh.
+- An open profile editor for a profile that another program removed stays open; its edits
+  have no effect.
+
 ## Verification
 
 In an isolated Debug instance with a copy of real data, `prowl profiles list` showed each of
