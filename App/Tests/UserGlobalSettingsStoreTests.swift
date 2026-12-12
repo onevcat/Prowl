@@ -198,6 +198,22 @@ struct UserGlobalSettingsStoreTests {
     #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.count == 3)
   }
 
+  @Test func folderWithoutAProfileFileIsWatched() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    _ = try store.load(initialValue: .default)
+    // A sync tool made the folder, and the profile file comes later.
+    let gammaID = UUID()
+    let other = layout.profileDirectory(named: gammaID.uuidString).appending(path: "instructions.md")
+    try disk.memory.save(Data("later".utf8), other)
+
+    #expect(store.reloadIfChanged() == nil)
+
+    #expect(store.watchedPaths().contains(layout.profileDirectory(named: gammaID.uuidString)))
+    #expect(store.watchedPaths().contains(layout.profileURL(directoryName: gammaID.uuidString)))
+  }
+
   // MARK: - Order
 
   @Test func indexOrderIsAHint() throws {

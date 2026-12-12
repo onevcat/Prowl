@@ -24,6 +24,7 @@ struct GlobalCustomCommandsFeatureTests {
     await store.send(.task)
     await store.receive(\.settingsLoaded) {
       $0.settings = persisted
+      $0.syncedCommands = persisted.customCommands
     }
   }
 
@@ -44,6 +45,7 @@ struct GlobalCustomCommandsFeatureTests {
 
     await store.send(.binding(.set(\.settings, UserGlobalSettings(customCommands: [command])))) {
       $0.settings = expected
+      $0.syncedCommands = expected.customCommands
     }
     await store.receive(\.delegate.settingsChanged)
 
@@ -67,6 +69,39 @@ struct GlobalCustomCommandsFeatureTests {
       _ = GlobalCustomCommandsFeature()._reduce(into: &state, action: .binding(.set(\.settings, edited)))
       @Shared(.userGlobalSettings) var stored
       #expect(stored == edited)
+    }
+  }
+
+  @Test(.dependencies) func editOnAnOldCopyDoesNotRemoveCommandsThatCameInTheMeantime() throws {
+    // A pull of the config folder adds a command while the page is open.
+    let storage = UserGlobalSettingsTestStorage()
+    let url = URL(fileURLWithPath: "/tmp/prowl-global-settings-\(UUID().uuidString).json")
+    var first = makeCommand()
+    first.id = "first"
+    var pulled = makeCommand()
+    pulled.id = "pulled"
+    withDependencies {
+      $0.settingsFileStorage = storage.storage
+      $0.userGlobalSettingsURL = url
+    } operation: {
+      @Shared(.userGlobalSettings) var stored
+      $stored.withLock { $0.customCommands = [first] }
+      var state = GlobalCustomCommandsFeature.State()
+      _ = GlobalCustomCommandsFeature()._reduce(into: &state, action: .settingsLoaded(stored, .empty))
+      $stored.withLock { $0.customCommands = [first, pulled] }
+
+      var edited = state.settings
+      edited.customCommands[0].title = "Edited"
+      _ = GlobalCustomCommandsFeature()._reduce(into: &state, action: .binding(.set(\.settings, edited)))
+
+      // The page takes the stored list and drops the one edit; the next edit is stored.
+      #expect(stored.customCommands.map(\.id) == ["first", "pulled"])
+      #expect(state.settings.customCommands.map(\.id) == ["first", "pulled"])
+      edited = state.settings
+      edited.customCommands[0].title = "Edited"
+      _ = GlobalCustomCommandsFeature()._reduce(into: &state, action: .binding(.set(\.settings, edited)))
+      #expect(stored.customCommands.map(\.title).first == "Edited")
+      #expect(stored.customCommands.count == 2)
     }
   }
 
