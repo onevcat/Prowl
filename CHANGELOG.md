@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026.12.12](https://github.com/onevcat/Prowl/releases/tag/v2026.12.12)
+
+### New
+
+- Archive or delete multiple worktrees at once. When a repository shows more than five worktrees, choose **Clean Up Merged Worktrees…** from the repository header’s **…** menu.
+- Prowl preselects merged worktrees with no uncommitted changes and leaves pinned worktrees unchecked. Review the selection or use **Select All**.
+- Before you delete, Prowl shows how many selected worktrees have uncommitted changes and lets you choose whether to delete local branches too.
+
 ## [2026.12.7](https://github.com/onevcat/Prowl/releases/tag/v2026.12.7)
 
 ### New
