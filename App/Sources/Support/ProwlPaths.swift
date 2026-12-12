@@ -271,6 +271,29 @@ nonisolated enum ProwlPaths {
     baseDirectory.appending(path: "config", directoryHint: .isDirectory)
   }
 
+  /// The user's workflows, in the portable config folder (docs-ai 101). The folder of
+  /// earlier builds, `~/.prowl/workflows`, is the answer until `migrateUserWorkflows` moves it.
+  static var userWorkflowsDirectory: URL {
+    WorkflowSources.userDirectory(prowlDirectory: baseDirectory)
+  }
+
+  /// Moves `~/.prowl/workflows` into the config folder. A failure is not fatal: the old
+  /// folder stays in use.
+  static func migrateUserWorkflows() {
+    // The unit tests run inside the app: they must not move the user's real folder.
+    let environment = ProcessInfo.processInfo.environment
+    guard
+      !["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains(where: {
+        environment[$0] != nil
+      })
+    else { return }
+    do {
+      try WorkflowSources.migrateUserDirectory(prowlDirectory: baseDirectory)
+    } catch {
+      ProwlLogger("Settings").warning("Unable to move the workflows folder into the config folder.", error: error)
+    }
+  }
+
   /// Base for account-bound agent profile homes: `~/.prowl/agent-profiles/`.
   /// Chosen over Application Support to keep the path free of spaces handed
   /// to third-party CLIs (docs-ai 053).

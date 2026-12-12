@@ -239,6 +239,7 @@ struct ProwlApp: App {
   @MainActor init() {
     NSWindow.allowsAutomaticWindowTabbing = false
     UserDefaults.standard.set(200, forKey: "NSInitialToolTipDelay")
+    ProwlPaths.migrateUserWorkflows()
     @Shared(.settingsFile) var settingsFile
     let initialSettings = settingsFile.global
     let appLanguageClient = AppLanguageClient.liveValue
@@ -1298,8 +1299,7 @@ struct ProwlApp: App {
       ),
       paneByShellPID: terminalManager.paneByShellPID(),
       bundleWorkflowsURL: ProwlPaths.bundledWorkflowsURL,
-      userWorkflowsURL: WorkflowSources.userDirectory(
-        home: FileManager.default.homeDirectoryForCurrentUser),
+      userWorkflowsURL: ProwlPaths.userWorkflowsDirectory,
       disabledWorkflowIDs: Set(settings.disabledWorkflowIDs),
       bundledSkillIDs: bundledSkills.map { Set($0.map(\.id)) },
       knownAgents: Set(DetectedAgent.allCases.map(\.rawValue)),

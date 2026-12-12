@@ -70,7 +70,7 @@ Three sources, later ones winning for the same `id`:
 | Source | Location | Notes |
 |---|---|---|
 | Built-in | `Prowl.app/Contents/Resources/workflows/` | ids `prowl.*` are reserved for it. Ships Handoff (`prowl.handoff`) and Review Loop (`prowl.review-loop`). |
-| Your workflows | `~/.prowl/workflows/*.pwlworkflow` | personal; not tied to a repository |
+| Your workflows | `~/.prowl/config/workflows/*.pwlworkflow` | personal; not tied to a repository; in the [portable config folder](../reference/settings-fields.md#portable-config-folder). The old path `~/.prowl/workflows` is a link to it |
 | Repository | `<repo root>/.prowl/workflows/*.pwlworkflow` | travels with the repo; seen only from that repository's worktrees |
 
 A file that fails validation is never offered for a run; a file with the same
@@ -346,7 +346,7 @@ Relaunch revoke the token.
 ## Settings → Agents → Workflows
 
 The global page is a compact index of **Built-in** and **Your Workflows**
-(`~/.prowl/workflows`) only. A row shows the YAML icon, name, id, description,
+(`~/.prowl/config/workflows`) only. A row shows the YAML icon, name, id, description,
 and one effective status: **Ready**, **Disabled**, **Invalid**, or
 **Superseded**. Select the row to open its detail; the index itself contains no
 workflow-specific controls.

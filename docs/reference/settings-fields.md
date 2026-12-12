@@ -39,6 +39,10 @@ this Mac only.
 - `commands.json` holds the Global custom commands.
 - `workflow-preferences.json` holds the workflow settings for bundled and personal
   workflows.
+- `workflows/` holds your workflow bundles. Earlier versions used `~/.prowl/workflows`;
+  Prowl moves that folder here at launch and leaves a link at the old path. If the old
+  path is a link already (for example, into a dotfiles repository), Prowl does not move
+  anything and makes `config/workflows` a link to the same place.
 - `~/.prowl/global.local.json` is not in the folder. It holds the environment
   variable values (each with the variable name that it is for), and the workflow
   settings whose key contains a repository path.
