@@ -47,10 +47,7 @@ struct GlobalCustomCommandsFeatureTests {
     }
     await store.receive(\.delegate.settingsChanged)
 
-    let saved = try JSONDecoder().decode(
-      UserGlobalSettings.self,
-      from: #require(storage.data(at: url))
-    )
+    let saved = try storedUserGlobalSettings(anchoredAt: url, in: storage.storage)
     #expect(saved == expected)
     #expect(saved.customCommands.first?.shortcut?.key == "b")
   }

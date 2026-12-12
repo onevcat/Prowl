@@ -20,10 +20,11 @@ struct UserGlobalSettingsKeyTests {
     }
 
     #expect(loaded == .default)
-    #expect(try JSONDecoder().decode(UserGlobalSettings.self, from: #require(storage.data(at: url))) == .default)
+    #expect(try storedUserGlobalSettings(anchoredAt: url, in: storage.storage) == .default)
+    #expect(storage.data(at: url) == nil)
   }
 
-  @Test(.dependencies) func savingWritesOnlyTheGlobalSettingsFile() throws {
+  @Test(.dependencies) func savingWritesTheSplitFilesAndNotTheLegacyFile() throws {
     let storage = UserGlobalSettingsTestStorage()
     let url = URL(fileURLWithPath: "/tmp/prowl-global-settings-\(UUID().uuidString).json")
     let settings = UserGlobalSettings(customCommands: [
@@ -47,7 +48,8 @@ struct UserGlobalSettingsKeyTests {
       $storedSettings.withLock { $0 = settings }
     }
 
-    #expect(try JSONDecoder().decode(UserGlobalSettings.self, from: #require(storage.data(at: url))) == settings)
+    #expect(try storedUserGlobalSettings(anchoredAt: url, in: storage.storage) == settings)
+    #expect(storage.data(at: url) == nil)
   }
 }
 

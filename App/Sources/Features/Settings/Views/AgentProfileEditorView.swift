@@ -252,6 +252,8 @@ struct AgentProfileEditorView: View {
       String(localized: "Reserved by Prowl — this row is ignored at launch.")
     case .invalidValue:
       String(localized: "The value contains an unsupported character — this row is ignored at launch.")
+    case .missingValue:
+      String(localized: "No value on this Mac — enter one, or this row is ignored at launch.")
     }
   }
 

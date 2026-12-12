@@ -62,25 +62,7 @@ nonisolated final class UserSettingsFile<Value: Codable & Sendable>: @unchecked 
   }
 
   private func read(_ candidate: URL) throws -> Data? {
-    do {
-      return try loadData(candidate)
-    } catch SettingsFileStorageError.missing {
-      return nil
-    } catch RepositoryLocalSettingsStorageError.missing {
-      return nil
-    } catch {
-      let cocoaError = error as NSError
-      guard cocoaError.domain == NSCocoaErrorDomain,
-        cocoaError.code == NSFileReadNoSuchFileError || cocoaError.code == NSFileNoSuchFileError
-      else { throw error }
-      // Data(contentsOf:) reports ENOENT for dangling links too. lstat checks
-      // the directory entry itself rather than following its target.
-      var info = stat()
-      guard lstat(candidate.path(percentEncoded: false), &info) != 0, errno == ENOENT else {
-        throw error
-      }
-      return nil
-    }
+    try StrictSettingsRead.data(at: candidate, load: loadData)
   }
 
   private func create(_ data: Data, source: URL?) throws {
@@ -96,5 +78,31 @@ nonisolated final class UserSettingsFile<Value: Codable & Sendable>: @unchecked 
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     return try encoder.encode(value)
+  }
+}
+
+/// Reads a settings file so that only a path that is confirmed missing gives `nil`.
+/// All other failures throw: the caller must not replace such a file with defaults.
+nonisolated enum StrictSettingsRead {
+  static func data(at url: URL, load: @Sendable (URL) throws -> Data) throws -> Data? {
+    do {
+      return try load(url)
+    } catch SettingsFileStorageError.missing {
+      return nil
+    } catch RepositoryLocalSettingsStorageError.missing {
+      return nil
+    } catch {
+      let cocoaError = error as NSError
+      guard cocoaError.domain == NSCocoaErrorDomain,
+        cocoaError.code == NSFileReadNoSuchFileError || cocoaError.code == NSFileNoSuchFileError
+      else { throw error }
+      // Data(contentsOf:) reports ENOENT for dangling links too. lstat checks
+      // the directory entry itself rather than following its target.
+      var info = stat()
+      guard lstat(url.path(percentEncoded: false), &info) != 0, errno == ENOENT else {
+        throw error
+      }
+      return nil
+    }
   }
 }

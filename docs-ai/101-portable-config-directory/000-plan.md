@@ -66,7 +66,8 @@ history and a merge-friendly shape.
 ```
 
 `global.local.json` holds the environment override values, keyed by profile ID and override
-ID, and the workflow bindings with a `repo:` scope.
+ID, and the workflow preferences whose key or scope starts with `repo:` (bindings, disabled
+IDs and bind-mode overrides). Such a key contains an absolute repository path.
 
 ### Persistence
 
@@ -94,8 +95,14 @@ Rules for the store:
   the folder does not seed duplicate profiles.
 - **Unknown files stay.** The store ignores files that it does not know in a profile folder.
 - **Environment values are local.** `profile.json` keeps each override's ID and name. The
-  value comes from `global.local.json`. An override with no local value is not applied at
-  launch, and the profile editor shows it as not set on this Mac.
+  value comes from `global.local.json`. An override with no local value has `hasValue == false`:
+  `AgentProfileEnvironmentPolicy` reports it as `missingValue`, so it is not applied at launch
+  and the profile editor shows a warning. An empty string is not a substitute: it would hide a
+  variable that the user's own environment sets.
+- **A failed save puts the files back.** Callers drop their change when a save fails, so the
+  store restores the files that it wrote in that save.
+- `SettingsFileStorage` gets optional `list` and `remove` operations. A storage without `list`
+  knows only the profiles in the index.
 - Files keep owner-only permissions and atomic writes through the existing
   `settingsFileStorage` dependency.
 
@@ -156,3 +163,5 @@ returns the new path when it exists, and the scope inference in
   example, the remote URL). The path hash used by `~/.prowl/repo/` is not.
 
 ## Amendments
+
+- Updated 2026-12-13: S1 implemented and rehearsed with real data — see [002-s1-split-store.md](002-s1-split-store.md)

@@ -6,6 +6,11 @@ nonisolated struct SettingsFileStorage: Sendable {
   var load: @Sendable (URL) throws -> Data
   var save: @Sendable (Data, URL) throws -> Void
   var create: (@Sendable (Data, URL, URL?) throws -> Void)?
+  /// The names of the items in a directory; empty when the directory does not exist.
+  /// A storage without it cannot find files that it did not write (docs-ai 101).
+  var list: (@Sendable (URL) throws -> [String])?
+  /// Removes one file, or one empty directory. A missing item is not an error.
+  var remove: (@Sendable (URL) throws -> Void)?
 }
 
 nonisolated enum SettingsFileStorageKey: DependencyKey {
@@ -25,6 +30,23 @@ nonisolated enum SettingsFileStorageKey: DependencyKey {
       save: { data, url in try SymlinkPreservingFileWriter.write(data, to: url) },
       create: { data, url, source in
         try SymlinkPreservingFileWriter.create(data, to: url, preservingLinkAt: source)
+      },
+      list: { url in
+        do {
+          return try FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+          return []
+        }
+      },
+      remove: { url in
+        // `rmdir`/`unlink` semantics: a directory that still holds files stays.
+        let path = url.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return }
+        let result = (info.st_mode & S_IFMT) == S_IFDIR ? rmdir(path) : unlink(path)
+        guard result == 0 || errno == ENOENT else {
+          throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+        }
       }
     )
   }
@@ -55,7 +77,9 @@ extension SettingsFileStorage {
     let storage = InMemorySettingsFileStorage()
     return SettingsFileStorage(
       load: { try storage.load($0) },
-      save: { try storage.save($0, $1) }
+      save: { try storage.save($0, $1) },
+      list: { storage.list($0) },
+      remove: { storage.remove($0) }
     )
   }
 }
@@ -83,6 +107,26 @@ nonisolated final class InMemorySettingsFileStorage: @unchecked Sendable {
     dataByURL[url] = data
   }
 
+  /// The names of the files and folders directly in `directory`.
+  func list(_ directory: URL) -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    let prefix = directory.standardizedFileURL.pathComponents
+    var names: Set<String> = []
+    for url in dataByURL.keys {
+      let components = url.standardizedFileURL.pathComponents
+      guard components.count > prefix.count, Array(components.prefix(prefix.count)) == prefix else { continue }
+      names.insert(components[prefix.count])
+    }
+    return names.sorted()
+  }
+
+  /// Removes a file. Folders are implicit, so the removal of a folder does nothing.
+  func remove(_ url: URL) {
+    lock.lock()
+    defer { lock.unlock() }
+    dataByURL[url] = nil
+  }
 }
 
 nonisolated struct SettingsFileKeyID: Hashable, Sendable {

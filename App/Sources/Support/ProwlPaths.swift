@@ -265,6 +265,12 @@ nonisolated enum ProwlPaths {
     baseDirectory.appending(path: "global.user.json", directoryHint: .notDirectory)
   }
 
+  /// The portable user data folder (docs-ai 101): `~/.prowl/config/`. A user can back up,
+  /// commit or sync this folder; all other files in `~/.prowl/` are valid on this Mac only.
+  static var configDirectory: URL {
+    baseDirectory.appending(path: "config", directoryHint: .isDirectory)
+  }
+
   /// Base for account-bound agent profile homes: `~/.prowl/agent-profiles/`.
   /// Chosen over Application Support to keep the path free of spaces handed
   /// to third-party CLIs (docs-ai 053).

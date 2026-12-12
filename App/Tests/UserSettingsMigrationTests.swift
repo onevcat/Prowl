@@ -17,7 +17,7 @@ struct UserSettingsMigrationTests {
     #"{"customCommands":[],"didSeedAgentProfiles":true,"disabledWorkflowIDs":["user/review"],"futureField":42}"#.utf8
   )
 
-  @Test(.dependencies) func globalMigrationPreservesBytesAndOldFile() throws {
+  @Test(.dependencies) func globalMigrationSplitsTheOldFileAndKeepsIt() throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let oldURL = directory.appending(path: "global.onevcat.json")
@@ -34,9 +34,14 @@ struct UserSettingsMigrationTests {
       #expect($settings.loadError == nil)
     }
 
-    #expect(try Data(contentsOf: newURL) == legacyData)
+    // The split files hold the value now (docs-ai 101); the single file is not created.
+    #expect(!FileManager.default.fileExists(atPath: newURL.path()))
     #expect(try Data(contentsOf: oldURL) == legacyData)
-    let attributes = try FileManager.default.attributesOfItem(atPath: newURL.path())
+    let layout = UserGlobalSettingsLayout(legacyURL: newURL)
+    let stored = try storedUserGlobalSettings(anchoredAt: newURL, in: SettingsFileStorageKey.liveValue)
+    #expect(stored.didSeedAgentProfiles)
+    #expect(stored.disabledWorkflowIDs == ["user/review"])
+    let attributes = try FileManager.default.attributesOfItem(atPath: layout.profilesIndexURL.path())
     #expect(attributes[.posixPermissions] as? Int == 0o600)
   }
 
@@ -63,7 +68,7 @@ struct UserSettingsMigrationTests {
     #expect(try Data(contentsOf: oldURL) == legacyData)
   }
 
-  @Test(.dependencies) func legacyRelativeSymlinkKeepsDotfilesTarget() throws {
+  @Test(.dependencies) func legacySymlinkMigratesByContentAndStaysUnchanged() throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let target = directory.appending(path: "dotfiles.json")
@@ -82,10 +87,11 @@ struct UserSettingsMigrationTests {
       #expect($settings.saveError == nil)
     }
 
-    #expect(try newURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true)
+    // The link and its target are the recovery source: the migration reads the content only.
     #expect(try oldURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true)
-    #expect(try Data(contentsOf: newURL) == Data(contentsOf: target))
-    let saved = try JSONDecoder().decode(UserGlobalSettings.self, from: Data(contentsOf: target))
+    #expect(try Data(contentsOf: target) == legacyData)
+    #expect(!FileManager.default.fileExists(atPath: newURL.path()))
+    let saved = try storedUserGlobalSettings(anchoredAt: newURL, in: SettingsFileStorageKey.liveValue)
     #expect(saved.disabledWorkflowIDs == ["user/changed"])
   }
 
