@@ -1,6 +1,6 @@
 {
   "_comment": "Metadata for the docs/ manual. The last_synced_commit is the commit at which docs/ was last verified against the implementation; the sync-docs skill (.agents/skills/sync-docs/SKILL.md) diffs HEAD against it and updates this file. Committed to git on purpose so the baseline persists across sessions and machines. A dotfile + .json so a future docs website does not render it as a page.",
-  "last_synced_commit": "d1febbeb03c7b6034c18939af21765ed7d9f238d",
-  "last_synced_date": "2026-12-07",
-  "note": "Profile and project CLI commands (profiles add/update, projects suggest/resolve/add, folders list), Mirror Profile/project setup and the protected-folder rules updated docs/components/cli.md, docs/remote-mirror.md, docs/remote-mirror-wire.md and skills/prowl-cli in their PRs; the App Store review notice was removed with its docs sentence (PR #1190). The Core Animation progress bar, the Codex wrapped-footer fix and CLI path-normalization refactors change no documented behavior. No further edits needed."
+  "last_synced_commit": "45f7796e3628b8aaf83801caffa3d08bb37a263b",
+  "last_synced_date": "2026-12-12",
+  "note": "Verified the cleanup menu, default selection, archive action, and delete confirmation against the implementation. PRs #1217 and #1218 already updated docs/components/repositories-and-worktrees.md."
 }
