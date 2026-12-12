@@ -83,6 +83,23 @@ final class WorkflowDiscoveryTests: XCTestCase {
       WorkflowSources.userDirectory(prowlDirectory: prowl).standardizedFileURL, current.standardizedFileURL)
   }
 
+  func testMigrationAfterTheNewFolderWentAwayDoesNotMakeALoop() throws {
+    let prowl = try directory("prowl")
+    let legacy = try directory("prowl/workflows")
+    try WorkflowSources.migrateUserDirectory(prowlDirectory: prowl)
+    let current = WorkflowSources.currentUserDirectory(prowlDirectory: prowl)
+    // A pull removed the last workflow, and Git removed the empty folder.
+    try FileManager.default.removeItem(at: current)
+
+    try WorkflowSources.migrateUserDirectory(prowlDirectory: prowl)
+
+    XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath(current)))
+    // A new workflow can be made at the new path, and the old path shows it.
+    try write(WorkflowFixtures.minimal(id: "demo"), to: current, name: "demo.pwlworkflow")
+    XCTAssertTrue(
+      FileManager.default.fileExists(atPath: legacy.appending(path: "demo.pwlworkflow").path(percentEncoded: false)))
+  }
+
   func testMigrationKeepsAFolderThatIsALinkAlready() throws {
     let prowl = try directory("prowl")
     let dotfiles = try directory("dotfiles/workflows")
@@ -96,9 +113,8 @@ final class WorkflowDiscoveryTests: XCTestCase {
     let current = WorkflowSources.currentUserDirectory(prowlDirectory: prowl)
     let fileManager = FileManager.default
     XCTAssertEqual(
-      URL(filePath: try fileManager.destinationOfSymbolicLink(atPath: linkPath(current)))
-        .resolvingSymlinksInPath(),
-      dotfiles.resolvingSymlinksInPath())
+      linkPath(URL(filePath: try fileManager.destinationOfSymbolicLink(atPath: linkPath(current))).resolvingSymlinksInPath()),
+      linkPath(dotfiles.resolvingSymlinksInPath()))
     XCTAssertTrue(fileManager.fileExists(atPath: dotfiles.appending(path: "demo.pwlworkflow").path(percentEncoded: false)))
     XCTAssertNotNil(try? fileManager.destinationOfSymbolicLink(atPath: linkPath(legacy)))
   }
