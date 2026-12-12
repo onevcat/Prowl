@@ -103,8 +103,11 @@ replace the link with a real folder before you commit.
 Prowl follows the folder while it runs. After a pull or a sync, the Settings pages and
 the Agents menu show the new data in about a second. A restart is not necessary.
 
-Prowl writes only the files that an edit changes, so a pull while Prowl runs is safe: an
-edit to one profile does not put back the old content of a different file.
+Prowl writes only the files that an edit changes: an edit to one profile does not put
+back the old content of a different file. An edit that you make in Prowl at the moment
+of a pull is dropped, and the page shows the pulled data. Do not edit settings in Prowl
+while a pull or a sync runs: in a very short time after it, an edit can still undo a
+part of the pull. Commit the folder before a pull, so that Git can restore a file.
 
 ## Conflicts
 
