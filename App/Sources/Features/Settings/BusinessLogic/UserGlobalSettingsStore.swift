@@ -49,6 +49,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// A save reports only what is not in here, so that the same failure is reported one time.
   private var notStored: [URL: Data] = [:]
 
+  /// The value of the last load or save.
+  private var lastValue: UserGlobalSettings?
+
   init(layout: UserGlobalSettingsLayout, storage: SettingsFileStorage) {
     self.layout = layout
     self.storage = storage
@@ -80,6 +83,32 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     }
   }
 
+  // MARK: - External changes
+
+  /// The files and folders whose change on disk can change the value. A folder reports the
+  /// entries that come and go (also an atomic replacement); a file reports a write in place.
+  func watchedPaths() -> [URL] {
+    lock.withLock {
+      let profileDirectories = directoryNames.values.map(layout.profileDirectory(named:))
+      let profileFiles = directoryNames.values.map(layout.profileURL(directoryName:))
+      return [
+        layout.configDirectory, layout.profilesDirectory, layout.profilesIndexURL, layout.commandsURL,
+        layout.workflowPreferencesURL, layout.localURL,
+      ] + profileDirectories + profileFiles + unreadable
+    }
+  }
+
+  /// Reads the files again after a change on disk. `nil` when the files give the value that
+  /// the store has: the store's own saves cause a change on disk too.
+  func reloadIfChanged() -> UserGlobalSettings? {
+    lock.withLock {
+      guard isLoaded, let previous = lastValue, let value = try? loadLocked(initialValue: previous) else {
+        return nil
+      }
+      return value == previous ? nil : value
+    }
+  }
+
   // MARK: - Load
 
   private func loadLocked(initialValue: UserGlobalSettings) throws -> UserGlobalSettings {
@@ -101,6 +130,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       baseline[layout.profilesIndexURL] = nil
     }
     isLoaded = true
+    lastValue = value
     return value
   }
 
@@ -297,6 +327,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     directoryNames = directoryNames.filter { liveIDs.contains($0.key) }
     retainedValues = retained
     notStored = pending
+    lastValue = value
 
     if let failure { throw failure }
     guard refused.isEmpty else {

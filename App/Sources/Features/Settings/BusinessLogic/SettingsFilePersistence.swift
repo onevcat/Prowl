@@ -11,6 +11,13 @@ nonisolated struct SettingsFileStorage: Sendable {
   var list: (@Sendable (URL) throws -> [String])?
   /// Removes one file, or one empty directory. A missing item is not an error.
   var remove: (@Sendable (URL) throws -> Void)?
+  /// Calls `onChange` after one of the paths changes on disk, until the watch is cancelled.
+  /// A storage without it does not see external changes.
+  var watch: (@Sendable (_ paths: [URL], _ onChange: @escaping @Sendable () -> Void) -> SettingsFileWatch)?
+}
+
+nonisolated struct SettingsFileWatch: Sendable {
+  var cancel: @Sendable () -> Void
 }
 
 nonisolated enum SettingsFileStorageKey: DependencyKey {
@@ -51,6 +58,15 @@ nonisolated enum SettingsFileStorageKey: DependencyKey {
         let result = (info.st_mode & S_IFMT) == S_IFDIR ? rmdir(path) : unlink(path)
         guard result == 0 || errno == ENOENT else {
           throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+        }
+      },
+      watch: { paths, onChange in
+        // A sync tool or a Git checkout writes many files in a short time: wait for a pause.
+        let debounce = SettingsFileChangeDebounce(onChange: onChange)
+        let watcher = WorkflowChangeWatcher(paths: paths) { debounce.signal() }
+        return SettingsFileWatch {
+          watcher.cancel()
+          debounce.cancel()
         }
       }
     )
@@ -205,5 +221,33 @@ nonisolated struct SettingsFileKey: SharedKey {
 nonisolated extension SharedReaderKey where Self == SettingsFileKey.Default {
   static var settingsFile: Self {
     Self[SettingsFileKey(), default: .default]
+  }
+}
+
+/// Calls `onChange` one time after the signals stop for `delay`.
+nonisolated final class SettingsFileChangeDebounce: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "com.onevcat.prowl.settings-file-watch", qos: .utility)
+  private let delay: DispatchTimeInterval
+  private let onChange: @Sendable () -> Void
+  private var generation = 0
+
+  init(delay: DispatchTimeInterval = .milliseconds(300), onChange: @escaping @Sendable () -> Void) {
+    self.delay = delay
+    self.onChange = onChange
+  }
+
+  func signal() {
+    queue.async {
+      self.generation += 1
+      let generation = self.generation
+      self.queue.asyncAfter(deadline: .now() + self.delay) {
+        guard generation == self.generation else { return }
+        self.onChange()
+      }
+    }
+  }
+
+  func cancel() {
+    queue.async { self.generation += 1 }
   }
 }

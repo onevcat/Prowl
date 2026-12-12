@@ -53,6 +53,49 @@ struct UserGlobalSettingsKeyTests {
   }
 }
 
+struct UserGlobalSettingsWatchTests {
+  @Test(.dependencies) func changeFromAnotherProgramUpdatesTheSharedValue() throws {
+    let memory = InMemorySettingsFileStorage()
+    let fileChanged = LockIsolated<(@Sendable () -> Void)?>(nil)
+    let cancelled = LockIsolated(0)
+    let storage = SettingsFileStorage(
+      load: { try memory.load($0) },
+      save: { try memory.save($0, $1) },
+      list: { memory.list($0) },
+      remove: { memory.remove($0) },
+      watch: { _, onChange in
+        fileChanged.setValue(onChange)
+        return SettingsFileWatch { cancelled.withValue { $0 += 1 } }
+      }
+    )
+    let url = URL(filePath: "/tmp/prowl-watch-\(UUID().uuidString)/global.user.json")
+    let layout = UserGlobalSettingsLayout(legacyURL: url)
+    let profile = AgentProfile(name: "Alpha", runtime: .claude)
+
+    try withDependencies {
+      $0.settingsFileStorage = storage
+      $0.userGlobalSettingsURL = url
+    } operation: {
+      @Shared(.userGlobalSettings) var settings: UserGlobalSettings
+      $settings.withLock { $0.agentProfiles = [profile] }
+
+      // The app's own save changes the files too: it must not change the value.
+      let afterOwnSave = try #require(fileChanged.value)
+      afterOwnSave()
+      #expect(settings.agentProfiles.map(\.name) == ["Alpha"])
+
+      let pulled = Data(#"{"id":"\#(profile.id.uuidString)","name":"Alpha from Git","runtime":"claude"}"#.utf8)
+      try memory.save(pulled, layout.profileURL(directoryName: profile.id.uuidString))
+      let afterPull = try #require(fileChanged.value)
+      afterPull()
+
+      #expect(settings.agentProfiles.map(\.name) == ["Alpha from Git"])
+      // Each change starts a new watch for the new set of files.
+      #expect(cancelled.value == 2)
+    }
+  }
+}
+
 nonisolated final class UserGlobalSettingsTestStorage: @unchecked Sendable {
   private let lock = NSLock()
   private var dataByURL: [URL: Data] = [:]

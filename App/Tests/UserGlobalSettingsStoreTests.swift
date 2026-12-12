@@ -165,6 +165,39 @@ struct UserGlobalSettingsStoreTests {
     #expect(reloaded.agentProfiles.map(\.name) == ["Alpha", "Gamma"])
   }
 
+  // MARK: - External changes
+
+  @Test func reloadIsNilAfterTheStoresOwnSave() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    value.agentProfiles[1].model = "opus"
+    try store.save(value)
+
+    #expect(store.reloadIfChanged() == nil)
+  }
+
+  @Test func reloadReturnsAChangeFromAnotherProgram() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    _ = try store.load(initialValue: .default)
+    let gammaID = UUID()
+    let gammaURL = layout.profileURL(directoryName: gammaID.uuidString)
+    try disk.memory.save(Data(#"{"id":"\#(gammaID.uuidString)","name":"Gamma","runtime":"claude"}"#.utf8), gammaURL)
+
+    let reloaded = try #require(store.reloadIfChanged())
+
+    #expect(reloaded.agentProfiles.map(\.name) == ["Alpha", "Beta", "Gamma"])
+    // The store follows the new profile: it watches its file, and a later save keeps it.
+    #expect(store.watchedPaths().contains(gammaURL))
+    #expect(store.reloadIfChanged() == nil)
+    try store.save(reloaded)
+    #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.count == 3)
+  }
+
   // MARK: - Order
 
   @Test func indexOrderIsAHint() throws {

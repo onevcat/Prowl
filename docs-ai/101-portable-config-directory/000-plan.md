@@ -38,7 +38,6 @@ history and a merge-friendly shape.
 - A sync service, a sync UI, or Git operations by Prowl. The user selects the transport.
 - App preferences (`settings.json`), SSH hosts (`hosts.json`) and repository data. They stay
   where they are. App preferences and hosts can move in a later amendment.
-- Live reload after an external change. Start Prowl again after a pull (see Open questions).
 - Profile instructions, skills and memory. This entry reserves their paths only.
 - Removal of stale `~/.prowl/repo/` folders.
 
@@ -121,7 +120,8 @@ User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/` (
 | --- | --- |
 | S1 | Store, split files, `global.local.json`, migration, tests; `docs/` paths for profiles and commands |
 | S2 | Workflow folder move, Shared and CLI paths, tests; `docs/` and `skills/prowl-workflow` paths |
-| S3 | A user guide in `docs/` with the Git checklist and the limits (restart after pull, values to enter on each Mac) |
+| S3 | A user guide in `docs/` with the Git checklist and the limits (values to enter on each Mac) |
+| Reload | Follow external changes while the app runs — see [004-reload-on-external-change.md](004-reload-on-external-change.md) |
 
 ## Alternatives & decisions
 
@@ -143,8 +143,6 @@ User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/` (
 
 ## Open questions
 
-- Prowl has no file watcher for these files. A running app shows pulled changes only after a
-  restart. Changed-files-only writes keep the pulled files intact in the meantime.
 - A profile removed on another Mac leaves its Dedicated Home, with credentials, in
   `~/.prowl/agent-profiles/` on this Mac. Cleanup is not designed.
 - Per-repository profile memory needs a repository key that is the same on every Mac (for
@@ -154,3 +152,4 @@ User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/` (
 
 - Updated 2026-12-13: S1 implemented, rehearsed with real data and reviewed; the design above includes the decisions that the review changed — see [002-s1-split-store.md](002-s1-split-store.md)
 - Updated 2026-12-13: S2 implemented — see [003-s2-workflows-folder.md](003-s2-workflows-folder.md)
+- Updated 2026-12-13: the app follows external changes; "restart after a pull" is no longer a limit — see [004-reload-on-external-change.md](004-reload-on-external-change.md)
