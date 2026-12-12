@@ -322,6 +322,16 @@ extension RepositoriesFeature {
       {
         allEffects.append(effect)
       }
+      if !wasAlreadyLoaded {
+        // One time for each launch, with the complete list of repositories.
+        let knownLocations =
+          roots + state.repositories.map(\.location)
+          + state.repositories.flatMap { $0.worktrees.map(\.repositoryLocation) }
+        allEffects.append(
+          .run { _ in
+            await repositorySettingsCleanup.removeStaleDirectories(knownLocations)
+          })
+      }
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
       allEffects.append(effectAfterLoad(state: &state))
