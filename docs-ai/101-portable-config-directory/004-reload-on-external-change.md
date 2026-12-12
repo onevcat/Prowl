@@ -24,6 +24,13 @@ event-driven, so an idle app does no work.
 The files win: if the shared value holds a change that the store could not save, the next
 reload replaces it with the value on disk. Thus the Settings UI shows what is stored.
 
+A save can start with the old value in the short time between the reload and the update of
+the shared reference. Compared with the new files, that value would undo the change from
+outside (remove a pulled profile). The store refuses a save (`changedOnDisk`) from a reload
+that found a different value until `didPublishReload()`. The one edit is lost and the page
+shows the new value. A save that took its value before the update but reaches the store
+after it is not covered.
+
 ## Known limits
 
 The shared value changes at once, but some consumers keep a copy of it:
