@@ -70,7 +70,10 @@ struct UserGlobalSettingsStoreTests {
     #expect(alpha.contains("OPENAI_API_KEY"))
     #expect(!alpha.contains("sk-secret"))
     let local = try JSONDecoder().decode(UserGlobalLocalFile.self, from: disk.memory.load(layout.localURL))
-    #expect(local.environmentValues == [alphaID.uuidString: [overrideID.uuidString: "sk-secret"]])
+    #expect(
+      local.environmentValues == [
+        alphaID.uuidString: [overrideID.uuidString: .init(name: "OPENAI_API_KEY", value: "sk-secret")]
+      ])
     #expect(local.workflowPreferences.disabledWorkflowIDs == ["repo:/Projects/App/local"])
     #expect(local.workflowPreferences.bindings.map(\.key.scope) == ["repo:/Projects/App/"])
     #expect(local.workflowPreferences.bindModeOverrides.map(\.workflowKey) == ["repo:/Projects/App/local"])
@@ -106,7 +109,8 @@ struct UserGlobalSettingsStoreTests {
     let disk = RecordingStorage()
 
     #expect(try disk.store(layout).load(initialValue: .default) == .default)
-    #expect(disk.saved == [layout.profilesIndexURL])
+    #expect(disk.saved == [layout.migrationMarkerURL, layout.profilesIndexURL])
+    #expect(disk.memory.list(layout.configDirectory) == ["profiles"])
   }
 
   // MARK: - Save
@@ -217,7 +221,140 @@ struct UserGlobalSettingsStoreTests {
     value.agentProfiles[1].model = "opus"
     #expect(throws: UserGlobalSettingsStoreError.unreadableFiles([layout.commandsURL])) { try store.save(value) }
     #expect(try disk.memory.load(layout.commandsURL) == invalid)
-    #expect(try text(layout.profileURL(directoryName: betaID.uuidString), in: disk).contains("opus"))
+    // The save is refused as a whole: no part of it is on disk.
+    #expect(try !text(layout.profileURL(directoryName: betaID.uuidString), in: disk).contains("opus"))
+  }
+
+  @Test func unreadableLocalFileRefusesAnOverrideEditAsAWhole() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    try disk.memory.save(Data("invalid".utf8), layout.localURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    let betaURL = layout.profileURL(directoryName: betaID.uuidString)
+    let before = try disk.memory.load(betaURL)
+
+    value.agentProfiles[1].environmentOverrides = [AgentProfileEnvironmentOverride(name: "TOKEN", value: "t")]
+    #expect(throws: UserGlobalSettingsStoreError.unreadableFiles([layout.localURL])) { try store.save(value) }
+
+    #expect(try disk.memory.load(betaURL) == before)
+  }
+
+  @Test func unreadableIndexDoesNotBlockProfileAddAndRemove() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    let conflict = Data("<<<<<<< HEAD".utf8)
+    try disk.memory.save(conflict, layout.profilesIndexURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    value.agentProfiles.removeAll { $0.id == betaID }
+    value.agentProfiles.append(AgentProfile(name: "Delta", runtime: .claude))
+    #expect(throws: Never.self) { try store.save(value) }
+
+    // The folders decide which profiles exist; the index is a hint.
+    #expect(try disk.memory.load(layout.profilesIndexURL) == conflict)
+    #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Alpha", "Delta"])
+  }
+
+  @Test func failedSaveRestoresARemovedProfileAndItsValue() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    disk.failSaves(at: [layout.localURL])
+
+    value.agentProfiles.removeAll { $0.id == alphaID }
+    #expect(throws: RecordingStorage.Failure.self) { try store.save(value) }
+
+    disk.failSaves(at: [])
+    #expect(try disk.store(layout).load(initialValue: .default) == sample)
+    // The store itself is consistent too: the same removal succeeds now.
+    #expect(throws: Never.self) { try store.save(value) }
+    #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Beta"])
+  }
+
+  @Test func indexThatFailsToReadIsIsolated() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    disk.failLoads(at: [layout.profilesIndexURL])
+    let store = disk.store(layout)
+
+    var value = try store.load(initialValue: .default)
+    #expect(value.didSeedAgentProfiles)
+    #expect(value.agentProfiles.map(\.name) == ["Alpha", "Beta"])
+    value.customCommands = []
+    #expect(throws: Never.self) { try store.save(value) }
+  }
+
+  // MARK: - Local values
+
+  @Test func unreadableProfileKeepsItsLocalValues() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let alpha = try disk.memory.load(alphaURL)
+    try disk.memory.save(Data("<<<<<<< HEAD".utf8), alphaURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    value.agentProfiles[0].environmentOverrides = [AgentProfileEnvironmentOverride(name: "TOKEN", value: "t")]
+    try store.save(value)
+    try disk.memory.save(alpha, alphaURL)
+
+    let repaired = try disk.store(layout).load(initialValue: .default)
+    #expect(repaired.agentProfiles.first { $0.id == alphaID }?.environmentOverrides.first?.value == "sk-secret")
+  }
+
+  @Test func renamedRowDoesNotTakeTheValueOfItsOldName() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    // Another Mac renamed the variable; this Mac has a value for the old name only.
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let renamed = try text(alphaURL, in: disk).replacing("OPENAI_API_KEY", with: "OTHER_PROVIDER_KEY")
+    try disk.memory.save(Data(renamed.utf8), alphaURL)
+
+    let override = try #require(
+      try disk.store(layout).load(initialValue: .default).agentProfiles[0].environmentOverrides.first)
+
+    #expect(override.name == "OTHER_PROVIDER_KEY")
+    #expect(!override.hasValue)
+  }
+
+  // MARK: - Migration safety
+
+  @Test func missingIndexDoesNotReplayTheLegacyFile() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let first = disk.store(layout)
+    var value = try first.load(initialValue: .default)
+    value.agentProfiles[0].environmentOverrides[0].value = "sk-rotated"
+    try first.save(value)
+    disk.memory.remove(layout.profilesIndexURL)
+    let conflict = Data("<<<<<<< HEAD".utf8)
+    try disk.memory.save(conflict, layout.commandsURL)
+
+    let loaded = try disk.store(layout).load(initialValue: .default)
+
+    #expect(loaded.agentProfiles[0].environmentOverrides[0].value == "sk-rotated")
+    #expect(loaded.didSeedAgentProfiles)
+    #expect(try disk.memory.load(layout.commandsURL) == conflict)
+  }
+
+  @Test func interruptedMigrationRunsAgain() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    disk.failSaves(at: [layout.profilesIndexURL])
+    #expect(throws: RecordingStorage.Failure.self) { try disk.store(layout).load(initialValue: .default) }
+
+    disk.failSaves(at: [])
+
+    #expect(try disk.store(layout).load(initialValue: .default) == sample)
   }
 
   @Test func unreadableIndexDoesNotSeedAgain() throws {
@@ -296,11 +433,15 @@ struct UserGlobalSettingsStoreTests {
   }
 }
 
-/// An in-memory disk that records the files that a store writes.
+/// An in-memory disk that records the files that a store writes, and can fail on request.
 private nonisolated final class RecordingStorage: @unchecked Sendable {
+  struct Failure: Error {}
+
   let memory = InMemorySettingsFileStorage()
   private let lock = NSLock()
   private var record: [URL] = []
+  private var failingSaves: Set<URL> = []
+  private var failingLoads: Set<URL> = []
 
   var saved: [URL] { lock.withLock { record } }
 
@@ -308,12 +449,24 @@ private nonisolated final class RecordingStorage: @unchecked Sendable {
     lock.withLock { record = [] }
   }
 
+  func failSaves(at urls: Set<URL>) {
+    lock.withLock { failingSaves = urls }
+  }
+
+  func failLoads(at urls: Set<URL>) {
+    lock.withLock { failingLoads = urls }
+  }
+
   func store(_ layout: UserGlobalSettingsLayout) -> UserGlobalSettingsStore {
     UserGlobalSettingsStore(
       layout: layout,
       storage: SettingsFileStorage(
-        load: { try self.memory.load($0) },
+        load: { url in
+          if self.lock.withLock({ self.failingLoads.contains(url) }) { throw Failure() }
+          return try self.memory.load(url)
+        },
         save: { data, url in
+          if self.lock.withLock({ self.failingSaves.contains(url) }) { throw Failure() }
           try self.memory.save(data, url)
           self.lock.withLock { self.record.append(url) }
         },

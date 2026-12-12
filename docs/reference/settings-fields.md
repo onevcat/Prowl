@@ -40,17 +40,30 @@ this Mac only.
 - `workflow-preferences.json` holds the workflow settings for bundled and personal
   workflows.
 - `~/.prowl/global.local.json` is not in the folder. It holds the environment
-  variable values, and the workflow settings whose key contains a repository path.
+  variable values (each with the variable name that it is for), and the workflow
+  settings whose key contains a repository path.
+
+**Look at the folder before you share it.** Prowl keeps environment variable values
+and repository paths out of it, but it copies the text that you typed as it is: the
+command of a Global custom command, and the Extra Arguments of an Agent Profile. A
+token or a path in that text goes into the folder. Put a secret in an environment
+variable row, not in a command.
 
 Prowl writes only the files whose content changed, and removes a profile folder only
 for a profile that it loaded. A file that Prowl cannot read (for example, a file with
-Git conflict markers) is skipped: Prowl does not change or remove it, and refuses an
-edit that belongs to it. Prowl reads these files at launch, so start Prowl again
+Git conflict markers) is skipped: Prowl does not change or remove it. An edit that
+needs such a file is refused as a whole, so no part of it is saved. The profile
+folders decide which profiles exist; `index.json` gives only their order, so with an
+`index.json` that Prowl cannot read you can still add, edit and remove profiles, but
+a new order is not saved. A value in `global.local.json` stays there while its
+profile or row is not readable, and a row that another Mac renamed does not get the
+value of its old name. Prowl reads these files at launch, so start Prowl again
 after an external change.
 
 On the first launch of a version with this folder, Prowl makes it from
 `~/.prowl/global.user.json`. That file stays as it is, and Prowl does not read it
-again.
+again: if `index.json` is missing later while other files of the folder exist, Prowl
+uses those files and does not go back to the old file.
 
 ### User settings migration
 

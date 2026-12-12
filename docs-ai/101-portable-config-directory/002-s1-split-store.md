@@ -36,6 +36,18 @@ A Debug build ran with `PROWL_DEBUG_DATA_DIRECTORY` set to a copy of a real `~/.
 
 The real data has no environment override and no Global custom command. Unit tests cover those.
 
+## Review round 1 (2026-12-13)
+
+| Finding | Change |
+| --- | --- |
+| A save could leave a part of an edit on disk | A save is refused before any write when it needs an unreadable file; a failed write or removal puts back the files of that save |
+| An unreadable index blocked profile add and remove | The folders decide which profiles exist; the index is a hint and is skipped while unreadable |
+| A rebuild of `global.local.json` dropped the values of a profile that was not loaded | Values with no loaded row stay in the file |
+| A missing index replayed the old file over newer data | The migration runs only when no split file exists, or when its marker is present |
+| An index that fails to read stopped the whole load | Only a confirmed missing index is "missing" |
+| A local value followed a row ID through a rename on another Mac | The local file stores the variable name with the value; the join needs both |
+| The manual promised a folder that is safe to share | The manual tells the user to look at commands and Extra Arguments first |
+
 ## Deviations from the plan
 
 - Workflow disabled IDs and bind-mode overrides with a `repo:` key are local too. The plan

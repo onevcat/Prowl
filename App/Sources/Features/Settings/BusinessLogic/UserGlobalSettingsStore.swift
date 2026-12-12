@@ -1,8 +1,7 @@
 import Foundation
 
 nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
-  /// A save changed data that belongs to files that Prowl could not read. Those files stay
-  /// as they are; all other changes are saved.
+  /// The save changes data that belongs to files that Prowl could not read. Nothing is saved.
   case unreadableFiles([URL])
   /// The file in a profile folder is for a different profile.
   case profileIDMismatch
@@ -14,9 +13,16 @@ nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
 /// Rules that make the portable folder safe to sync:
 /// - A save writes only the files whose content changed since the last load or save, so an
 ///   edit to one profile does not replace a file that a pull changed.
+/// - A save is all or nothing. If it needs a file that cannot be read, or a write fails, the
+///   files stay as they were.
 /// - A profile folder is removed only when the store loaded that profile.
 /// - A file that cannot be read is never written and never removed.
+/// - The profile folders decide which profiles exist. The index is a hint for the order: an
+///   index that cannot be read does not stop a profile edit.
+/// - A local value that the store could not join to a loaded row stays in the local file.
 nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
+  private typealias LocalValues = [String: [String: UserGlobalLocalFile.EnvironmentValue]]
+
   private let layout: UserGlobalSettingsLayout
   private let storage: SettingsFileStorage
   private let lock = NSLock()
@@ -30,6 +36,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// The folder name of each loaded profile. A folder that the user renamed by hand keeps
   /// its name.
   private var directoryNames: [UUID: String] = [:]
+  /// Local values with no loaded row: the profile or the row is not there (a sync in
+  /// progress, a profile file with conflict markers), or the row has a different name now.
+  private var retainedValues: LocalValues = [:]
 
   init(layout: UserGlobalSettingsLayout, storage: SettingsFileStorage) {
     self.layout = layout
@@ -68,17 +77,50 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     baseline = [:]
     unreadable = []
     directoryNames = [:]
-    if try StrictSettingsRead.data(at: layout.profilesIndexURL, load: storage.load) == nil {
+    retainedValues = [:]
+    let hasIndex = exists(layout.profilesIndexURL)
+    if hasIndex {
+      // A marker that stayed after a complete migration must not start a second one later.
+      if usesMarker, exists(layout.migrationMarkerURL) { try? storage.remove?(layout.migrationMarkerURL) }
+    } else if exists(layout.migrationMarkerURL) || !hasSplitFiles() {
       try migrate(initialValue: initialValue)
     }
-    let value = try readSplitFiles()
-    baseline = try files(for: value)
+    // Otherwise the split files are there without their index (for example, a sync in
+    // progress). They are the user's data: the old single file must not replace them.
+    let value = readSplitFiles()
+    baseline = try files(for: value, retaining: retainedValues)
+    if !exists(layout.profilesIndexURL) {
+      // The next save makes the index.
+      baseline[layout.profilesIndexURL] = nil
+    }
     isLoaded = true
     return value
   }
 
-  /// Writes the split files from the single file of earlier builds. The index is the last
-  /// file, so an incomplete migration runs again. The source is not changed.
+  /// True for a file that is there, also when it cannot be read.
+  private func exists(_ url: URL) -> Bool {
+    do {
+      return try StrictSettingsRead.data(at: url, load: storage.load) != nil
+    } catch {
+      return true
+    }
+  }
+
+  private func hasSplitFiles() -> Bool {
+    if exists(layout.localURL) || exists(layout.commandsURL) || exists(layout.workflowPreferencesURL) {
+      return true
+    }
+    guard let list = storage.list else { return false }
+    // A folder that cannot be listed can hold profiles.
+    return (try? list(layout.profilesDirectory).isEmpty) != true
+  }
+
+  /// A storage that cannot remove a file cannot clear the marker.
+  private var usesMarker: Bool { storage.remove != nil }
+
+  /// Writes the split files from the single file of earlier builds. This runs only when no
+  /// split file exists, or when the marker shows that an earlier run did not finish. The
+  /// index is the last file. The source is not changed.
   private func migrate(initialValue: UserGlobalSettings) throws {
     var source = initialValue.normalized()
     for candidate in layout.legacyURLs {
@@ -86,37 +128,49 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       source = try JSONDecoder().decode(UserGlobalSettings.self, from: data).normalized()
       break
     }
-    let files = try files(for: source)
+    if usesMarker {
+      try storage.save(Data(), layout.migrationMarkerURL)
+    }
+    let files = try files(for: source, retaining: [:])
     // Files with no content are not created.
-    let empty = try self.files(for: UserGlobalSettings.default)
+    let empty = try self.files(for: UserGlobalSettings.default, retaining: [:])
     for (url, data) in files.sorted(by: Self.writeOrder(indexURL: layout.profilesIndexURL))
     where url == layout.profilesIndexURL || empty[url] != data {
       try storage.save(data, url)
     }
+    try storage.remove?(layout.migrationMarkerURL)
   }
 
-  private func readSplitFiles() throws -> UserGlobalSettings {
+  private func readSplitFiles() -> UserGlobalSettings {
     let index = read(AgentProfilesIndexFile.self, at: layout.profilesIndexURL)
     let local = read(UserGlobalLocalFile.self, at: layout.localURL) ?? UserGlobalLocalFile()
     let commands = read(GlobalCustomCommandsFile.self, at: layout.commandsURL) ?? GlobalCustomCommandsFile()
     let preferences =
       read(WorkflowPreferencesFile.self, at: layout.workflowPreferencesURL) ?? WorkflowPreferencesFile()
 
+    retainedValues = local.environmentValues
     var profiles: [UUID: AgentProfile] = [:]
-    for (id, directoryName) in try profileDirectories(indexOrder: index?.order ?? []) {
+    for (id, directoryName) in profileDirectories(indexOrder: index?.order ?? []) {
       let url = layout.profileURL(directoryName: directoryName)
       guard var profile = read(AgentProfile.self, at: url) else { continue }
       guard profile.id == id else {
         markUnreadable(url, error: UserGlobalSettingsStoreError.profileIDMismatch)
         continue
       }
-      let values = local.environmentValues[id.uuidString] ?? [:]
-      profile.environmentOverrides = profile.environmentOverrides.map {
-        $0.withLocalValue(values[$0.id.uuidString])
+      profile.environmentOverrides = profile.environmentOverrides.map { override in
+        // The name is part of the key: a row that another Mac renamed must not get the
+        // value that this Mac has for the old name.
+        let rowID = override.id.uuidString
+        guard let stored = retainedValues[id.uuidString]?[rowID], stored.name == override.trimmedName else {
+          return override.withLocalValue(nil)
+        }
+        retainedValues[id.uuidString]?[rowID] = nil
+        return override.withLocalValue(stored.value)
       }
       profiles[id] = profile
       directoryNames[id] = directoryName
     }
+    retainedValues = retainedValues.filter { !$0.value.isEmpty }
 
     let listed = (index?.order ?? []).compactMap { profiles[$0] }
     let listedIDs = Set(listed.map(\.id))
@@ -128,7 +182,8 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     return UserGlobalSettings(
       customCommands: commands.commands,
       agentProfiles: listed + others,
-      // An index that cannot be read must not cause a second seeding.
+      // Without a readable index, the seeding state is not known. A second seeding would
+      // make duplicate profiles, so do not seed.
       didSeedAgentProfiles: index?.didSeed ?? true,
       disabledWorkflowIDs: portablePreferences.disabledWorkflowIDs + repositoryPreferences.disabledWorkflowIDs,
       workflowBindings: portablePreferences.bindings + repositoryPreferences.bindings,
@@ -136,16 +191,20 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     )
   }
 
-  /// The profile folders on disk. A storage that cannot list a folder knows only the
+  /// The profile folders on disk. A storage that cannot list the folder knows only the
   /// profiles in the index.
-  private func profileDirectories(indexOrder: [UUID]) throws -> [(UUID, String)] {
-    guard let list = storage.list else {
-      return indexOrder.map { ($0, $0.uuidString) }
-    }
-    var seen: Set<UUID> = []
-    return try list(layout.profilesDirectory).sorted().compactMap { name in
-      guard let id = UUID(uuidString: name), seen.insert(id).inserted else { return nil }
-      return (id, name)
+  private func profileDirectories(indexOrder: [UUID]) -> [(UUID, String)] {
+    let fromIndex = indexOrder.map { ($0, $0.uuidString) }
+    guard let list = storage.list else { return fromIndex }
+    do {
+      var seen: Set<UUID> = []
+      return try list(layout.profilesDirectory).sorted().compactMap { name in
+        guard let id = UUID(uuidString: name), seen.insert(id).inserted else { return nil }
+        return (id, name)
+      }
+    } catch {
+      ProwlLogger("Settings").warning("Unable to list the Agent Profile folders.", error: error)
+      return fromIndex
     }
   }
 
@@ -170,60 +229,75 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   // MARK: - Save
 
   private func saveLocked(_ value: UserGlobalSettings) throws {
-    let desired = try files(for: value)
-    for url in baseline.keys where desired[url] == nil {
-      // Only a profile file can go away.
-      try storage.remove?(url)
-      try? storage.remove?(url.deletingLastPathComponent())
-      baseline[url] = nil
-    }
     let liveIDs = Set(value.agentProfiles.map(\.id))
-    directoryNames = directoryNames.filter { liveIDs.contains($0.key) }
+    // A profile that the user removed here takes its retained values with it.
+    let removedIDs = Set(directoryNames.keys.filter { !liveIDs.contains($0) }.map(\.uuidString))
+    let retained = retainedValues.filter { !removedIDs.contains($0.key) }
+    let desired = try files(for: value, retaining: retained)
 
-    var refused: [URL] = []
-    var replaced: [(url: URL, previous: Data?)] = []
+    let indexURL = layout.profilesIndexURL
+    let skipsIndex = unreadable.contains(indexURL)
+    let changes = desired.filter { baseline[$0.key] != $0.value && !(skipsIndex && $0.key == indexURL) }
+    let refused = changes.keys.filter(unreadable.contains)
+    guard refused.isEmpty else {
+      throw UserGlobalSettingsStoreError.unreadableFiles(refused.sorted { $0.path() < $1.path() })
+    }
+    // Only a profile file can go away.
+    let removals = baseline.keys.filter { desired[$0] == nil }
+
+    var done: [(url: URL, previous: Data?)] = []
     do {
-      for (url, data) in desired.sorted(by: Self.writeOrder(indexURL: layout.profilesIndexURL))
-      where baseline[url] != data {
-        guard !unreadable.contains(url) else {
-          refused.append(url)
-          continue
-        }
+      for url in removals {
+        try storage.remove?(url)
+        done.append((url, baseline[url]))
+      }
+      for (url, data) in changes.sorted(by: Self.writeOrder(indexURL: indexURL)) {
         try storage.save(data, url)
-        replaced.append((url, baseline[url]))
-        baseline[url] = data
+        done.append((url, baseline[url]))
       }
     } catch {
-      // The caller drops its change when a save fails. Put the files back, so that the next
-      // load does not show a part of that change.
-      for (url, previous) in replaced.reversed() {
+      // Callers drop or keep their change as a whole. Put the files back, so that the next
+      // load does not show a part of it.
+      for (url, previous) in done.reversed() {
         if let previous {
           try? storage.save(previous, url)
         } else {
           try? storage.remove?(url)
         }
-        baseline[url] = previous
       }
       throw error
     }
-    if !refused.isEmpty {
-      throw UserGlobalSettingsStoreError.unreadableFiles(refused)
+
+    for url in removals {
+      // The folder goes only when it holds no other file.
+      try? storage.remove?(url.deletingLastPathComponent())
     }
+    let skippedIndex = skipsIndex ? baseline[indexURL] : nil
+    baseline = desired
+    if skipsIndex {
+      baseline[indexURL] = skippedIndex
+      ProwlLogger("Settings").warning("The Agent Profile order is not saved: its index file cannot be read.")
+    }
+    directoryNames = directoryNames.filter { liveIDs.contains($0.key) }
+    retainedValues = retained
   }
 
   // MARK: - Files
 
-  /// The content of each file for `value`.
-  private func files(for value: UserGlobalSettings) throws -> [URL: Data] {
+  /// The content of each file for `value`. `retained` holds the local values that are not
+  /// part of `value`.
+  private func files(for value: UserGlobalSettings, retaining retained: LocalValues) throws -> [URL: Data] {
     var files: [URL: Data] = [:]
-    var environmentValues: [String: [String: String]] = [:]
+    var environmentValues = retained
     for profile in value.agentProfiles {
       let directoryName = directoryNames[profile.id] ?? profile.id.uuidString
       files[layout.profileURL(directoryName: directoryName)] = try Self.encode(profile, portable: true)
-      let values = profile.environmentOverrides.filter(\.hasValue).map { ($0.id.uuidString, $0.value) }
-      if !values.isEmpty {
-        environmentValues[profile.id.uuidString] = Dictionary(values) { _, last in last }
+      var rows = environmentValues[profile.id.uuidString] ?? [:]
+      for override in profile.environmentOverrides where override.hasValue {
+        rows[override.id.uuidString] = UserGlobalLocalFile.EnvironmentValue(
+          name: override.trimmedName, value: override.value)
       }
+      environmentValues[profile.id.uuidString] = rows.isEmpty ? nil : rows
     }
     files[layout.profilesIndexURL] = try Self.encode(
       AgentProfilesIndexFile(didSeed: value.didSeedAgentProfiles, order: value.agentProfiles.map(\.id)))

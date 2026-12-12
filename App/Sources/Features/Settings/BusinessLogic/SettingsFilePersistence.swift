@@ -42,7 +42,12 @@ nonisolated enum SettingsFileStorageKey: DependencyKey {
         // `rmdir`/`unlink` semantics: a directory that still holds files stays.
         let path = url.path(percentEncoded: false)
         var info = stat()
-        guard lstat(path, &info) == 0 else { return }
+        guard lstat(path, &info) == 0 else {
+          guard errno == ENOENT else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+          }
+          return
+        }
         let result = (info.st_mode & S_IFMT) == S_IFDIR ? rmdir(path) : unlink(path)
         guard result == 0 || errno == ENOENT else {
           throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])

@@ -48,7 +48,9 @@ and opens that section's root.
 - **Portable user data:** `~/.prowl/config/` — one folder per Agent Profile
   (`profiles/<uuid>/profile.json`, order in `profiles/index.json`), Global custom commands
   (`commands.json`), and workflow settings (`workflow-preferences.json`). You can back up,
-  commit, or sync this folder. See [settings-fields](../reference/settings-fields.md#portable-config-folder).
+  commit, or sync this folder. Commands and Extra Arguments are copied as you typed them, so
+  look for tokens and paths before you share it. See
+  [settings-fields](../reference/settings-fields.md#portable-config-folder).
 - **Data for this Mac only:** `~/.prowl/global.local.json` — Agent Profile environment
   variable values and workflow settings for one repository path.
 - **Your workflow files:** `~/.prowl/workflows/*.pwlworkflow` (per repository: `<repo root>/.prowl/workflows/*.pwlworkflow`)

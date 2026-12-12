@@ -35,6 +35,12 @@ nonisolated struct UserGlobalSettingsLayout: Equatable, Sendable {
     profilesDirectory.appending(path: "index.json", directoryHint: .notDirectory)
   }
 
+  /// Present while the migration from the single file runs. If it is there without the
+  /// index, that migration did not finish and runs again.
+  var migrationMarkerURL: URL {
+    configDirectory.appending(path: ".migration-in-progress", directoryHint: .notDirectory)
+  }
+
   var commandsURL: URL {
     configDirectory.appending(path: "commands.json", directoryHint: .notDirectory)
   }
@@ -138,9 +144,17 @@ nonisolated struct WorkflowPreferencesFile: Codable, Equatable, Sendable {
 
 /// `global.local.json`: the user-global data that is valid on this Mac only.
 nonisolated struct UserGlobalLocalFile: Codable, Equatable, Sendable {
+  /// The value of one environment override row, with the variable name that it is for. The
+  /// name is necessary: when another Mac renames the row, this value must not go to the
+  /// new variable.
+  struct EnvironmentValue: Codable, Equatable, Sendable {
+    var name: String
+    var value: String
+  }
+
   /// Environment override values: profile ID, then override ID. A value can be a secret, so
   /// the values are not in the portable folder.
-  var environmentValues: [String: [String: String]]
+  var environmentValues: [String: [String: EnvironmentValue]]
   var workflowPreferences: WorkflowPreferencesFile
 
   enum CodingKeys: String, CodingKey {
@@ -149,7 +163,7 @@ nonisolated struct UserGlobalLocalFile: Codable, Equatable, Sendable {
   }
 
   init(
-    environmentValues: [String: [String: String]] = [:],
+    environmentValues: [String: [String: EnvironmentValue]] = [:],
     workflowPreferences: WorkflowPreferencesFile = WorkflowPreferencesFile()
   ) {
     self.environmentValues = environmentValues
@@ -159,7 +173,7 @@ nonisolated struct UserGlobalLocalFile: Codable, Equatable, Sendable {
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     environmentValues =
-      try container.decodeIfPresent([String: [String: String]].self, forKey: .environmentValues) ?? [:]
+      try container.decodeIfPresent([String: [String: EnvironmentValue]].self, forKey: .environmentValues) ?? [:]
     workflowPreferences =
       try container.decodeIfPresent(WorkflowPreferencesFile.self, forKey: .workflowPreferences)
       ?? WorkflowPreferencesFile()

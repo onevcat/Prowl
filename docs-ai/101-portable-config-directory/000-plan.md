@@ -85,9 +85,19 @@ Rules for the store:
   the last loaded state. It removes `profile.json` and then the folder if it is empty.
 - **One bad file does not stop the others.** A `profile.json` that does not decode (for
   example, Git conflict markers) is reported and skipped. The store never writes or deletes
-  that folder. The same rule applies to `commands.json` and `workflow-preferences.json`: a
-  file that failed to load blocks saves to that file only. This keeps the 080 guarantee that
-  Prowl never replaces unreadable configuration with defaults.
+  that folder. The same rule applies to `commands.json`, `workflow-preferences.json` and
+  `global.local.json`. This keeps the 080 guarantee that Prowl never replaces unreadable
+  configuration with defaults.
+- **A save is all or nothing.** A save that changes an unreadable file is refused before any
+  write. A write or removal that fails puts back the files of that save. Callers drop or keep
+  their change as a whole, so a part of it must not stay on disk.
+- **The folders decide which profiles exist.** The index is not a dependency of a profile
+  edit: with an unreadable index, add, edit and remove work, and only the new order is not saved.
+- **Unmatched local values stay.** A value in `global.local.json` whose profile or row was not
+  loaded (a sync in progress, a profile file with conflict markers) stays in the file, until
+  the user removes that profile on this Mac.
+- **A local value belongs to a row ID and a variable name.** A row that another Mac renamed
+  does not get the value that this Mac has for the old name.
 - **Order is a hint.** `index.json` lists profile IDs in menu order. A profile that is not in
   the list goes to the end, sorted by name. An ID without a folder is ignored. Two Macs that
   each add a profile do not break the list.
@@ -108,12 +118,16 @@ Rules for the store:
 
 ### Migration
 
-On load, the commit marker is `config/profiles/index.json`. If it is absent, the store reads
-`global.user.json` (then `global.onevcat.json`) with the 080 rules, writes the split files and
-`global.local.json`, and writes `index.json` last. A crash before the marker causes a full
-retry. The source file is not changed or removed, and Prowl does not read it again after the
-marker exists. A symlinked `global.user.json` migrates by content; the link target becomes a
-stale snapshot.
+The migration runs only when no split file exists, or when its marker
+(`config/.migration-in-progress`) shows that an earlier run did not finish. The store writes
+the marker, reads `global.user.json` (then `global.onevcat.json`) with the 080 rules, writes
+the split files and `global.local.json` with `config/profiles/index.json` last, and removes the
+marker. The source file is not changed or removed, and Prowl does not read it again. A
+symlinked `global.user.json` migrates by content; the link target becomes a stale snapshot.
+
+A missing index is not a reason to migrate. The old file stays on disk for a long time, and a
+sync tool can remove the index or the whole folder for a moment: if split files exist without
+the index, the store loads them, does not seed, and makes the index again with the next save.
 
 User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/`:
 
@@ -165,3 +179,4 @@ returns the new path when it exists, and the scope inference in
 ## Amendments
 
 - Updated 2026-12-13: S1 implemented and rehearsed with real data — see [002-s1-split-store.md](002-s1-split-store.md)
+- Updated 2026-12-13: review round 1 — all-or-nothing saves, index as a hint, retained and name-bound local values, migration only without split files; the design text above is corrected — see [002-s1-split-store.md](002-s1-split-store.md)
