@@ -72,82 +72,48 @@ IDs and bind-mode overrides). Such a key contains an absolute repository path.
 ### Persistence
 
 `UserGlobalSettingsKey` (`App/Sources/Features/Settings/BusinessLogic/UserGlobalSettingsKey.swift`)
-stops using one `UserSettingsFile`. A new store composes `UserGlobalSettings` from the split
-files on load and decomposes it on save. `UserGlobalSettings` and its about 30 call sites stay
-as they are. `ProwlPaths` supplies the new URLs.
+uses `UserGlobalSettingsStore`, which composes `UserGlobalSettings` from the split files on load
+and decomposes it on save. `UserGlobalSettings` and its about 30 call sites stay as they are.
 
-Rules for the store:
+One principle: **each file is valid without the others, and is stored by itself.** There is no
+transaction and no rollback across files. Swift Sharing keeps a change that was not stored in
+the shared value, so each later save contains it again; a transaction would let one file stop
+every later save.
 
-- **Changed files only.** The store keeps the last loaded or saved content of each file and
-  writes a file only when its content changes. An edit to one profile does not rewrite a file
-  that a pull changed.
-- **Delete what you loaded.** The store removes a profile folder only when that profile was in
-  the last loaded state. It removes `profile.json` and then the folder if it is empty.
-- **One bad file does not stop the others.** A `profile.json` that does not decode (for
-  example, Git conflict markers) is reported and skipped. The store never writes or deletes
-  that folder. The same rule applies to `commands.json`, `workflow-preferences.json` and
-  `global.local.json`. This keeps the 080 guarantee that Prowl never replaces unreadable
-  configuration with defaults.
-- **Each file is valid without the others, and is stored by itself.** A file that cannot be
-  read, written or removed stops only its own change; the other files are stored. There is no
-  transaction and no rollback across files: Swift Sharing keeps a change that was not stored in
-  the shared value, so each later save contains it again, and a transaction would let one file
-  stop every later save. Each partial result is a valid state: a row without its value is
-  `missingValue`, a value without its profile is a retained value, and the index is a hint.
-- **A change that was not stored is reported one time**, and tried again with each save.
-- **The folders decide which profiles exist.** The index is not a dependency of a profile
-  edit: with an unreadable index, add, edit and remove work, and only the new order is not saved.
-- **Unmatched local values stay.** A value in `global.local.json` whose profile or row was not
-  loaded (a sync in progress, a profile file with conflict markers) stays in the file, until
-  the user removes that profile on this Mac.
-- **A local value belongs to a row ID and a variable name.** A row that another Mac renamed
-  does not get the value that this Mac has for the old name. A new value for that row retires
-  the old one.
-- **A profile without a name is not loaded.** The settings model drops it, so the store skips
-  its file as unreadable before it joins the local values.
-- **Order is a hint.** `index.json` lists profile IDs in menu order. A profile that is not in
-  the list goes to the end, sorted by name. An ID without a folder is ignored. Two Macs that
-  each add a profile do not break the list.
-- **Seeding marker is portable.** `did_seed` is in `index.json`, so a second Mac that receives
-  the folder does not seed duplicate profiles.
-- **Unknown files stay.** The store ignores files that it does not know in a profile folder.
-- **Environment values are local.** `profile.json` keeps each override's ID and name. The
-  value comes from `global.local.json`. An override with no local value has `hasValue == false`:
-  `AgentProfileEnvironmentPolicy` reports it as `missingValue`, so it is not applied at launch
-  and the profile editor shows a warning. An empty string is not a substitute: it would hide a
-  variable that the user's own environment sets.
-- **A failed save puts the files back.** Callers drop their change when a save fails, so the
-  store restores the files that it wrote in that save.
-- `SettingsFileStorage` gets optional `list` and `remove` operations. A storage without `list`
-  knows only the profiles in the index.
-- Files keep owner-only permissions and atomic writes through the existing
-  `settingsFileStorage` dependency.
+| Rule | Detail |
+| --- | --- |
+| Changed files only | A save writes a file only when its content differs from the last load or save. An edit to one profile does not rewrite a file that a pull changed |
+| Delete what you loaded | A profile folder is removed only for a profile that the store loaded. Other files in that folder stay |
+| Unreadable files stay | A file that does not decode (for example, Git conflict markers) is skipped, never written and never removed. This keeps the 080 guarantee. A profile without a name counts as unreadable |
+| Failures are local | A file that cannot be read, written or removed stops only its own change. The failure is reported one time and tried again with each save |
+| Folders decide | The profile folders decide which profiles exist. `index.json` gives the order only: a profile not in it goes to the end, and an unreadable index does not stop a profile edit |
+| Seeding marker is portable | `did_seed` is in `index.json`. Without a readable index the store does not seed |
+| Values are local | `profile.json` keeps each override's ID and name. The value is in `global.local.json`, stored with the variable name: a row that another Mac renamed does not get the value of its old name |
+| Missing value | An override with no local value has `hasValue == false`. `AgentProfileEnvironmentPolicy` reports `missingValue`: the row is not applied at launch and the editor shows a warning |
+| Unmatched values stay | A local value whose profile or row was not loaded stays in the file, until the user removes that profile on this Mac |
+
+`SettingsFileStorage` gets optional `list` and `remove` operations. Files keep owner-only
+permissions and atomic writes.
 
 ### Migration
 
 `global.local.json` is the record that this Mac finished the migration. It is not in the
-portable folder, and the migration always writes it, as the last file. The migration runs
-only when it is absent. It reads `global.user.json` (then `global.onevcat.json`) with the 080
-rules and fills only the files that are missing, with an exclusive creation: a file that is
-there (from a run that did not finish, from a sync, from the user), or that appears at that
-moment, stays as it is. The source file is not changed or removed.
-A symlinked `global.user.json` migrates by content; the link target becomes a stale snapshot.
+portable folder, and the migration always writes it, as the last file. The migration runs only
+when it is absent. It reads `global.user.json` (then `global.onevcat.json`) with the 080 rules
+and creates only the files that are missing: a file that is there stays as it is. The source
+file is not changed or removed. A symlinked `global.user.json` migrates by content.
 
-A state in the portable folder is not a reason to migrate. The old file stays on disk for a
+A state in the portable folder is never a reason to migrate. The old file stays on disk for a
 long time, and a sync tool can remove the index or the whole folder for a moment: the store
 then loads what is there, does not seed, and makes the index again with the next save.
 
-User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/`:
+User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/` (S2):
 
 - A real directory is renamed, and `~/.prowl/workflows` becomes a symlink to the new location.
   Old paths, scripts and older app versions continue to work.
 - If `~/.prowl/workflows` is a symlink already, `config/workflows` becomes a symlink to the
   same target.
 - If the move fails, Prowl continues to use the legacy path.
-
-`WorkflowSources.userDirectory(home:)` in `Shared/Sources/ProwlCLIShared/WorkflowDiscovery.swift`
-returns the new path when it exists, and the scope inference in
-`CLI/Sources/prowl/Workflow/WorkflowCommandExecutor.swift` accepts both paths.
 
 ### Slices
 
@@ -186,7 +152,4 @@ returns the new path when it exists, and the scope inference in
 
 ## Amendments
 
-- Updated 2026-12-13: S1 implemented and rehearsed with real data — see [002-s1-split-store.md](002-s1-split-store.md)
-- Updated 2026-12-13: review round 1 — all-or-nothing saves, index as a hint, retained and name-bound local values, migration only without split files; the design text above is corrected — see [002-s1-split-store.md](002-s1-split-store.md)
-- Updated 2026-12-13: review round 2 — per-file refusal in place of all-or-nothing saves, the local file as the migration record, fill-only migration; the design text above is corrected — see [002-s1-split-store.md](002-s1-split-store.md)
-- Updated 2026-12-13: review round 3 — no rollback: each file is stored by itself, failures are reported one time and tried again; exclusive creation in the migration — see [002-s1-split-store.md](002-s1-split-store.md)
+- Updated 2026-12-13: S1 implemented, rehearsed with real data and reviewed; the design above includes the decisions that the review changed — see [002-s1-split-store.md](002-s1-split-store.md)
