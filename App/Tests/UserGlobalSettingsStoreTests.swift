@@ -223,6 +223,28 @@ struct UserGlobalSettingsStoreTests {
       try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Alpha", "Beta", "Gamma"])
   }
 
+  @Test func saveThatWaitedForAReloadDoesNotUndoThePull() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var old = try store.load(initialValue: .default)
+    // The save starts, and then waits while the reload reads the files.
+    let generation = store.reloadGeneration()
+    let gammaID = UUID()
+    let gammaURL = layout.profileURL(directoryName: gammaID.uuidString)
+    let pulled = Data(#"{"id":"\#(gammaID.uuidString)","name":"Gamma","runtime":"claude"}"#.utf8)
+    try disk.memory.save(pulled, gammaURL)
+    _ = try #require(store.reloadIfChanged())
+    store.didPublishReload()
+
+    // The reload is published, but this save has the value from before it.
+    old.customCommands = []
+    #expect(throws: UserGlobalSettingsStoreError.changedOnDisk) {
+      try store.save(old, seenGeneration: generation)
+    }
+    #expect(try disk.memory.load(gammaURL) == pulled)
+  }
+
   @Test func folderWithoutAProfileFileIsWatched() throws {
     let disk = RecordingStorage()
     _ = try seedLegacy(sample, in: disk)

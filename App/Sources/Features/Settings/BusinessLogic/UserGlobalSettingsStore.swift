@@ -57,6 +57,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// True from a reload that found a different value until that value is published. A
   /// save in that time has a value from before the reload.
   private var hasUnpublishedReload = false
+  /// Counts the reloads that found a different value. It has its own lock, so that a save
+  /// can read it before it waits for `lock`.
+  private let generationLock = NSLock()
+  private var generation = 0
   /// The value of the last load or save.
   private var lastValue: UserGlobalSettings?
 
@@ -80,11 +84,25 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   }
 
   func save(_ value: UserGlobalSettings) throws {
+    // Read the generation before the wait for the lock: a reload holds the lock while it
+    // reads the files, and a save that waited for it has a value from before that reload.
+    try save(value, seenGeneration: reloadGeneration())
+  }
+
+  /// The number of reloads that found a different value.
+  func reloadGeneration() -> Int {
+    generationLock.withLock { generation }
+  }
+
+  /// `seenGeneration` is the generation at the time when the caller had `value`.
+  func save(_ value: UserGlobalSettings, seenGeneration: Int) throws {
     try lock.withLock {
       // A transient load failure can clear before automatic seeding saves.
       // Only an explicit successful load can replace the in-memory defaults.
       if let loadFailure { throw loadFailure }
-      guard !hasUnpublishedReload else { throw UserGlobalSettingsStoreError.changedOnDisk }
+      guard !hasUnpublishedReload, seenGeneration == reloadGeneration() else {
+        throw UserGlobalSettingsStoreError.changedOnDisk
+      }
       if !isLoaded {
         _ = try loadLocked(initialValue: value)
       }
@@ -120,6 +138,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       }
       guard value != previous else { return nil }
       hasUnpublishedReload = true
+      generationLock.withLock { generation += 1 }
       return value
     }
   }
