@@ -30,15 +30,8 @@ nonisolated struct UserGlobalSettingsLayout: Equatable, Sendable {
     configDirectory.appending(path: "profiles", directoryHint: .isDirectory)
   }
 
-  /// Its presence shows that the split files are complete: the migration writes it last.
   var profilesIndexURL: URL {
     profilesDirectory.appending(path: "index.json", directoryHint: .notDirectory)
-  }
-
-  /// Present while the migration from the single file runs. If it is there without the
-  /// index, that migration did not finish and runs again.
-  var migrationMarkerURL: URL {
-    configDirectory.appending(path: ".migration-in-progress", directoryHint: .notDirectory)
   }
 
   var commandsURL: URL {

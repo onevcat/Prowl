@@ -40,19 +40,30 @@ The real data has no environment override and no Global custom command. Unit tes
 
 | Finding | Change |
 | --- | --- |
-| A save could leave a part of an edit on disk | A save is refused before any write when it needs an unreadable file; a failed write or removal puts back the files of that save |
+| A save could leave a part of an edit on disk | A failed write or removal puts back the files of that save (the refusal rule of this round was replaced in round 2) |
 | An unreadable index blocked profile add and remove | The folders decide which profiles exist; the index is a hint and is skipped while unreadable |
 | A rebuild of `global.local.json` dropped the values of a profile that was not loaded | Values with no loaded row stay in the file |
-| A missing index replayed the old file over newer data | The migration runs only when no split file exists, or when its marker is present |
+| A missing index replayed the old file over newer data | A missing index is not a reason to migrate (the marker of this round was replaced in round 2) |
 | An index that fails to read stopped the whole load | Only a confirmed missing index is "missing" |
 | A local value followed a row ID through a rename on another Mac | The local file stores the variable name with the value; the join needs both |
 | The manual promised a folder that is safe to share | The manual tells the user to look at commands and Extra Arguments first |
+
+## Review round 2 (2026-12-13)
+
+| Finding | Change |
+| --- | --- |
+| One refused edit stopped every later save: the shared value keeps the refused change | Round 1 made a save all or nothing; that is replaced. A file that cannot be read stops only its own changes, and the refusal is reported one time. A failed write still restores the files of that save |
+| The migration marker was in the synced folder, and a Mac with no local data had no record of the migration | No marker. `global.local.json` is always written, last, and is the record. The migration fills only missing files |
+| A profile with a blank name lost its local values | The store skips it as unreadable before the join |
+| A replaced value came back when its row was removed | A new value retires the retained value of that row |
+| A removal that was not saved could trash the Dedicated Home | `AgentProfilesFeature` trashes only when the save has no error |
 
 ## Deviations from the plan
 
 - Workflow disabled IDs and bind-mode overrides with a `repo:` key are local too. The plan
   named only the bindings.
-- A file with no content is not created. A new install has `config/profiles/index.json` only.
+- A file with no content is not created, except the index and the local file. A new install
+  has `config/profiles/index.json` and `global.local.json`.
 
 ## Refs
 

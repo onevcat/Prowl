@@ -1,10 +1,13 @@
 import Foundation
 
 nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
-  /// The save changes data that belongs to files that Prowl could not read. Nothing is saved.
+  /// The save changes data that belongs to files that Prowl could not read. Those files stay
+  /// as they are; the other files are saved. The store reports a refused change one time.
   case unreadableFiles([URL])
   /// The file in a profile folder is for a different profile.
   case profileIDMismatch
+  /// The profile has no name, so the settings model does not accept it.
+  case profileWithoutName
 }
 
 /// Keeps `UserGlobalSettings` as split files (docs-ai 101): the portable files in
@@ -13,8 +16,10 @@ nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
 /// Rules that make the portable folder safe to sync:
 /// - A save writes only the files whose content changed since the last load or save, so an
 ///   edit to one profile does not replace a file that a pull changed.
-/// - A save is all or nothing. If it needs a file that cannot be read, or a write fails, the
-///   files stay as they were.
+/// - Each file is valid without the others, so a file that cannot be read stops only the
+///   changes to that file. The shared value keeps a refused change, and each later save
+///   contains it again: it must not stop the saves of the other files.
+/// - A write that fails puts back the files of that save.
 /// - A profile folder is removed only when the store loaded that profile.
 /// - A file that cannot be read is never written and never removed.
 /// - The profile folders decide which profiles exist. The index is a hint for the order: an
@@ -39,6 +44,8 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// Local values with no loaded row: the profile or the row is not there (a sync in
   /// progress, a profile file with conflict markers), or the row has a different name now.
   private var retainedValues: LocalValues = [:]
+  /// The refused content that the store reported already, for each unreadable file.
+  private var reportedRefusals: [URL: Data] = [:]
 
   init(layout: UserGlobalSettingsLayout, storage: SettingsFileStorage) {
     self.layout = layout
@@ -78,15 +85,13 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     unreadable = []
     directoryNames = [:]
     retainedValues = [:]
-    let hasIndex = exists(layout.profilesIndexURL)
-    if hasIndex {
-      // A marker that stayed after a complete migration must not start a second one later.
-      if usesMarker, exists(layout.migrationMarkerURL) { try? storage.remove?(layout.migrationMarkerURL) }
-    } else if exists(layout.migrationMarkerURL) || !hasSplitFiles() {
+    reportedRefusals = [:]
+    // The local file is the record that this Mac finished the migration: it is the last file
+    // that the migration writes, and it is not in the portable folder. Thus a folder that a
+    // sync tool removes or replaces for a moment never starts the migration again.
+    if !exists(layout.localURL) {
       try migrate(initialValue: initialValue)
     }
-    // Otherwise the split files are there without their index (for example, a sync in
-    // progress). They are the user's data: the old single file must not replace them.
     let value = readSplitFiles()
     baseline = try files(for: value, retaining: retainedValues)
     if !exists(layout.profilesIndexURL) {
@@ -106,21 +111,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     }
   }
 
-  private func hasSplitFiles() -> Bool {
-    if exists(layout.localURL) || exists(layout.commandsURL) || exists(layout.workflowPreferencesURL) {
-      return true
-    }
-    guard let list = storage.list else { return false }
-    // A folder that cannot be listed can hold profiles.
-    return (try? list(layout.profilesDirectory).isEmpty) != true
-  }
-
-  /// A storage that cannot remove a file cannot clear the marker.
-  private var usesMarker: Bool { storage.remove != nil }
-
-  /// Writes the split files from the single file of earlier builds. This runs only when no
-  /// split file exists, or when the marker shows that an earlier run did not finish. The
-  /// index is the last file. The source is not changed.
+  /// Makes the split files from the single file of earlier builds. It fills only the files
+  /// that are missing: a file that is there (from an earlier run that did not finish, from a
+  /// sync, from the user) stays as it is. The local file is the last one. The source is not
+  /// changed.
   private func migrate(initialValue: UserGlobalSettings) throws {
     var source = initialValue.normalized()
     for candidate in layout.legacyURLs {
@@ -128,17 +122,14 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       source = try JSONDecoder().decode(UserGlobalSettings.self, from: data).normalized()
       break
     }
-    if usesMarker {
-      try storage.save(Data(), layout.migrationMarkerURL)
-    }
     let files = try files(for: source, retaining: [:])
-    // Files with no content are not created.
+    // Files with no content are not created, but the index and the local file always are.
     let empty = try self.files(for: UserGlobalSettings.default, retaining: [:])
-    for (url, data) in files.sorted(by: Self.writeOrder(indexURL: layout.profilesIndexURL))
-    where url == layout.profilesIndexURL || empty[url] != data {
+    for (url, data) in files.sorted(by: writeOrder)
+    where url == layout.profilesIndexURL || url == layout.localURL || empty[url] != data {
+      guard !exists(url) else { continue }
       try storage.save(data, url)
     }
-    try storage.remove?(layout.migrationMarkerURL)
   }
 
   private func readSplitFiles() -> UserGlobalSettings {
@@ -157,6 +148,13 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
         markUnreadable(url, error: UserGlobalSettingsStoreError.profileIDMismatch)
         continue
       }
+      // The settings model drops a profile without a name. Stop it here, before its local
+      // values are joined: the store must not take it for a profile that the user removed.
+      guard let accepted = AgentProfile.normalizedProfiles([profile]).first else {
+        markUnreadable(url, error: UserGlobalSettingsStoreError.profileWithoutName)
+        continue
+      }
+      profile = accepted
       profile.environmentOverrides = profile.environmentOverrides.map { override in
         // The name is part of the key: a row that another Mac renamed must not get the
         // value that this Mac has for the old name.
@@ -232,16 +230,19 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     let liveIDs = Set(value.agentProfiles.map(\.id))
     // A profile that the user removed here takes its retained values with it.
     let removedIDs = Set(directoryNames.keys.filter { !liveIDs.contains($0) }.map(\.uuidString))
-    let retained = retainedValues.filter { !removedIDs.contains($0.key) }
+    var retained = retainedValues.filter { !removedIDs.contains($0.key) }
+    for profile in value.agentProfiles {
+      // A new value for a row replaces the retained value of that row for good.
+      for override in profile.environmentOverrides where override.hasValue {
+        retained[profile.id.uuidString]?[override.id.uuidString] = nil
+      }
+    }
+    retained = retained.filter { !$0.value.isEmpty }
     let desired = try files(for: value, retaining: retained)
 
-    let indexURL = layout.profilesIndexURL
-    let skipsIndex = unreadable.contains(indexURL)
-    let changes = desired.filter { baseline[$0.key] != $0.value && !(skipsIndex && $0.key == indexURL) }
-    let refused = changes.keys.filter(unreadable.contains)
-    guard refused.isEmpty else {
-      throw UserGlobalSettingsStoreError.unreadableFiles(refused.sorted { $0.path() < $1.path() })
-    }
+    let changes = desired.filter { baseline[$0.key] != $0.value }
+    let refused = changes.filter { unreadable.contains($0.key) }
+    let writes = changes.filter { !unreadable.contains($0.key) }
     // Only a profile file can go away.
     let removals = baseline.keys.filter { desired[$0] == nil }
 
@@ -251,13 +252,12 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
         try storage.remove?(url)
         done.append((url, baseline[url]))
       }
-      for (url, data) in changes.sorted(by: Self.writeOrder(indexURL: indexURL)) {
+      for (url, data) in writes.sorted(by: writeOrder) {
         try storage.save(data, url)
         done.append((url, baseline[url]))
       }
     } catch {
-      // Callers drop or keep their change as a whole. Put the files back, so that the next
-      // load does not show a part of it.
+      // Put the files back, so that the next load does not show a part of this save.
       for (url, previous) in done.reversed() {
         if let previous {
           try? storage.save(previous, url)
@@ -271,15 +271,27 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     for url in removals {
       // The folder goes only when it holds no other file.
       try? storage.remove?(url.deletingLastPathComponent())
+      baseline[url] = nil
     }
-    let skippedIndex = skipsIndex ? baseline[indexURL] : nil
-    baseline = desired
-    if skipsIndex {
-      baseline[indexURL] = skippedIndex
-      ProwlLogger("Settings").warning("The Agent Profile order is not saved: its index file cannot be read.")
+    for (url, data) in writes {
+      baseline[url] = data
     }
     directoryNames = directoryNames.filter { liveIDs.contains($0.key) }
     retainedValues = retained
+
+    // The index is a hint for the order, so its refusal is not an error. Report each other
+    // refusal one time: the shared value keeps the refused change, and the same error on
+    // each later save would hide whether that save was stored.
+    let indexURL = layout.profilesIndexURL
+    if refused[indexURL] != nil, reportedRefusals[indexURL] != refused[indexURL] {
+      ProwlLogger("Settings").warning("The Agent Profile order is not saved: its index file cannot be read.")
+    }
+    let unreported = refused.keys.filter { $0 != indexURL && reportedRefusals[$0] != refused[$0] }
+    reportedRefusals = refused
+    guard unreported.isEmpty else {
+      throw UserGlobalSettingsStoreError.unreadableFiles(
+        unreported.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) })
+    }
   }
 
   // MARK: - Files
@@ -324,11 +336,14 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     return try encoder.encode(value) + Data("\n".utf8)
   }
 
-  /// A stable order with the index last: its presence shows that the other files are complete.
-  private static func writeOrder(indexURL: URL) -> ((key: URL, value: Data), (key: URL, value: Data)) -> Bool {
-    { lhs, rhs in
-      if (lhs.key == indexURL) != (rhs.key == indexURL) { return rhs.key == indexURL }
-      return lhs.key.path(percentEncoded: false) < rhs.key.path(percentEncoded: false)
+  /// A stable order, with the index and then the local file last. The local file shows
+  /// that the migration is complete.
+  private func writeOrder(_ lhs: (key: URL, value: Data), _ rhs: (key: URL, value: Data)) -> Bool {
+    func rank(_ url: URL) -> Int {
+      url == layout.localURL ? 2 : url == layout.profilesIndexURL ? 1 : 0
     }
+    let ranks = (rank(lhs.key), rank(rhs.key))
+    if ranks.0 != ranks.1 { return ranks.0 < ranks.1 }
+    return lhs.key.path(percentEncoded: false) < rhs.key.path(percentEncoded: false)
   }
 }

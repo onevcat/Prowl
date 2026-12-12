@@ -131,6 +131,48 @@ struct AgentProfilesFeatureTests {
     #expect(trashed.value == [bound.id])
   }
 
+  @Test(.dependencies) func removalThatIsNotSavedDoesNotTrashTheHome() async {
+    var bound = AgentProfile(name: "Codex · Work", runtime: .codex)
+    bound.bindsDedicatedHome = true
+    let trashed = LockIsolated<[AgentProfile.ID]>([])
+    let disk = SettingsTestStorage()
+    let diskFails = LockIsolated(false)
+    struct DiskFull: Error {}
+    let storage = SettingsFileStorage(
+      load: disk.storage.load,
+      save: { data, url in
+        if diskFails.value { throw DiskFull() }
+        try disk.storage.save(data, url)
+      }
+    )
+    await withDependencies {
+      $0.settingsFileStorage = storage
+    } operation: {
+      @Shared(.userGlobalSettings) var settings
+      $settings.withLock { $0.agentProfiles = [bound] }
+      var initial = AgentProfilesFeature.State()
+      initial.path.append(AgentProfileEditorFeature.State(profile: bound))
+      let store = TestStore(initialState: initial) {
+        AgentProfilesFeature()
+      } withDependencies: {
+        $0[AgentProfileHomeClient.self].trashHome = { id in
+          trashed.withValue { $0.append(id) }
+        }
+      }
+
+      diskFails.setValue(true)
+      await store.send(
+        .path(.element(id: 0, action: .delegate(.removeProfile(bound.id, trashFiles: true))))
+      ) {
+        $0.$settings.withLock { $0.agentProfiles = [] }
+        $0.path.removeAll()
+      }
+      await store.finish()
+      // The profile is still stored, so its home must stay.
+      #expect(trashed.value.isEmpty)
+    }
+  }
+
   @Test(.dependencies) func editorRemovalDelegateCanKeepFilesOnDisk() async {
     let preset = AgentProfile(name: "Claude", runtime: .claude)
     let trashed = LockIsolated<[AgentProfile.ID]>([])

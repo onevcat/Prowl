@@ -51,8 +51,8 @@ variable row, not in a command.
 
 Prowl writes only the files whose content changed, and removes a profile folder only
 for a profile that it loaded. A file that Prowl cannot read (for example, a file with
-Git conflict markers) is skipped: Prowl does not change or remove it. An edit that
-needs such a file is refused as a whole, so no part of it is saved. The profile
+Git conflict markers) is skipped: Prowl does not change or remove it, and does not
+save the changes that belong to it. Changes to the other files are saved. The profile
 folders decide which profiles exist; `index.json` gives only their order, so with an
 `index.json` that Prowl cannot read you can still add, edit and remove profiles, but
 a new order is not saved. A value in `global.local.json` stays there while its
@@ -61,9 +61,11 @@ value of its old name. Prowl reads these files at launch, so start Prowl again
 after an external change.
 
 On the first launch of a version with this folder, Prowl makes it from
-`~/.prowl/global.user.json`. That file stays as it is, and Prowl does not read it
-again: if `index.json` is missing later while other files of the folder exist, Prowl
-uses those files and does not go back to the old file.
+`~/.prowl/global.user.json`, and writes `~/.prowl/global.local.json` last. That old
+file stays as it is. While `global.local.json` exists, Prowl does not read the old
+file again, also when a sync tool removes the folder for a moment. If you delete
+`global.local.json`, Prowl reads the old file one more time, but only to make the
+files that are missing: it does not replace a file that is there.
 
 ### User settings migration
 

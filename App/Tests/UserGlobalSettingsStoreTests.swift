@@ -82,7 +82,8 @@ struct UserGlobalSettingsStoreTests {
     #expect(!preferences.contains("/Projects/App"))
     let index = try JSONDecoder().decode(AgentProfilesIndexFile.self, from: disk.memory.load(layout.profilesIndexURL))
     #expect(index == AgentProfilesIndexFile(didSeed: true, order: [alphaID, betaID]))
-    #expect(disk.saved.last == layout.profilesIndexURL)
+    // The local file is last: it is the record that the migration is complete.
+    #expect(disk.saved.suffix(2) == [layout.profilesIndexURL, layout.localURL])
   }
 
   @Test func legacyFileIsNotReadAgainAfterMigration() throws {
@@ -105,12 +106,11 @@ struct UserGlobalSettingsStoreTests {
     #expect(disk.saved.isEmpty)
   }
 
-  @Test func firstLaunchCreatesOnlyTheIndex() throws {
+  @Test func firstLaunchCreatesTheIndexAndTheLocalFile() throws {
     let disk = RecordingStorage()
 
     #expect(try disk.store(layout).load(initialValue: .default) == .default)
-    #expect(disk.saved == [layout.migrationMarkerURL, layout.profilesIndexURL])
-    #expect(disk.memory.list(layout.configDirectory) == ["profiles"])
+    #expect(disk.saved == [layout.profilesIndexURL, layout.localURL])
   }
 
   // MARK: - Save
@@ -221,24 +221,50 @@ struct UserGlobalSettingsStoreTests {
     value.agentProfiles[1].model = "opus"
     #expect(throws: UserGlobalSettingsStoreError.unreadableFiles([layout.commandsURL])) { try store.save(value) }
     #expect(try disk.memory.load(layout.commandsURL) == invalid)
-    // The save is refused as a whole: no part of it is on disk.
-    #expect(try !text(layout.profileURL(directoryName: betaID.uuidString), in: disk).contains("opus"))
+    // The refusal is for that file only.
+    #expect(try text(layout.profileURL(directoryName: betaID.uuidString), in: disk).contains("opus"))
   }
 
-  @Test func unreadableLocalFileRefusesAnOverrideEditAsAWhole() throws {
+  @Test func unreadableLocalFileKeepsTheRowWithoutItsValue() throws {
     let disk = RecordingStorage()
     _ = try seedLegacy(sample, in: disk)
     _ = try disk.store(layout).load(initialValue: .default)
-    try disk.memory.save(Data("invalid".utf8), layout.localURL)
+    let invalid = Data("invalid".utf8)
+    try disk.memory.save(invalid, layout.localURL)
     let store = disk.store(layout)
     var value = try store.load(initialValue: .default)
-    let betaURL = layout.profileURL(directoryName: betaID.uuidString)
-    let before = try disk.memory.load(betaURL)
 
     value.agentProfiles[1].environmentOverrides = [AgentProfileEnvironmentOverride(name: "TOKEN", value: "t")]
     #expect(throws: UserGlobalSettingsStoreError.unreadableFiles([layout.localURL])) { try store.save(value) }
 
-    #expect(try disk.memory.load(betaURL) == before)
+    #expect(try disk.memory.load(layout.localURL) == invalid)
+    let row = try #require(
+      try disk.store(layout).load(initialValue: .default).agentProfiles[1].environmentOverrides.first)
+    #expect(row.name == "TOKEN")
+    #expect(!row.hasValue)
+  }
+
+  @Test func refusedEditDoesNotStopLaterSavesOfOtherFiles() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    let invalid = Data("invalid".utf8)
+    try disk.memory.save(invalid, layout.localURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    // The shared value keeps a refused edit, so each later save contains it again.
+    value.agentProfiles[1].environmentOverrides = [AgentProfileEnvironmentOverride(name: "TOKEN", value: "t")]
+    #expect(throws: UserGlobalSettingsStoreError.self) { try store.save(value) }
+    value.agentProfiles[0].model = "gpt"
+    #expect(throws: Never.self) { try store.save(value) }
+    value.customCommands = []
+    #expect(throws: Never.self) { try store.save(value) }
+
+    let reloaded = try disk.store(layout).load(initialValue: .default)
+    #expect(reloaded.agentProfiles[0].model == "gpt")
+    #expect(reloaded.customCommands.isEmpty)
+    #expect(try disk.memory.load(layout.localURL) == invalid)
   }
 
   @Test func unreadableIndexDoesNotBlockProfileAddAndRemove() throws {
@@ -326,7 +352,84 @@ struct UserGlobalSettingsStoreTests {
     #expect(!override.hasValue)
   }
 
+  @Test func profileWithABlankNameKeepsItsLocalValues() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let blank = try text(alphaURL, in: disk).replacing(#""Alpha""#, with: #""  ""#)
+    try disk.memory.save(Data(blank.utf8), alphaURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    #expect(value.agentProfiles.map(\.name) == ["Beta"])
+
+    value.disabledWorkflowIDs.append("repo:/Projects/Other/x")
+    try store.save(value)
+
+    #expect(try text(layout.localURL, in: disk).contains("sk-secret"))
+    #expect(try text(alphaURL, in: disk) == blank)
+  }
+
+  @Test func replacedValueRetiresTheValueOfTheOldName() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    _ = try disk.store(layout).load(initialValue: .default)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let renamed = try text(alphaURL, in: disk).replacing("OPENAI_API_KEY", with: "OTHER_PROVIDER_KEY")
+    try disk.memory.save(Data(renamed.utf8), alphaURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    value.agentProfiles[0].environmentOverrides[0].value = "other-secret"
+    try store.save(value)
+    value.agentProfiles[0].environmentOverrides = []
+    try store.save(value)
+
+    let local = try text(layout.localURL, in: disk)
+    #expect(!local.contains("sk-secret"))
+    #expect(!local.contains("other-secret"))
+  }
+
   // MARK: - Migration safety
+
+  @Test func interruptedMigrationDoesNotReplaceLaterWrites() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    disk.failSaves(at: [layout.localURL])
+    #expect(throws: RecordingStorage.Failure.self) { try disk.store(layout).load(initialValue: .default) }
+    disk.failSaves(at: [])
+    let conflict = Data("<<<<<<< HEAD".utf8)
+    try disk.memory.save(conflict, layout.commandsURL)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let pulled = try text(alphaURL, in: disk).replacing(#""Alpha""#, with: #""Alpha from Git""#)
+    try disk.memory.save(Data(pulled.utf8), alphaURL)
+
+    let loaded = try disk.store(layout).load(initialValue: .default)
+
+    #expect(loaded.agentProfiles[0].name == "Alpha from Git")
+    #expect(loaded.agentProfiles[0].environmentOverrides[0].value == "sk-secret")
+    #expect(try disk.memory.load(layout.commandsURL) == conflict)
+  }
+
+  @Test func migrationIsNotRepeatedWhenTheWholeFolderIsAway() throws {
+    let disk = RecordingStorage()
+    let portableOnly = UserGlobalSettings(
+      customCommands: sample.customCommands,
+      agentProfiles: [AgentProfile(id: betaID, name: "Beta", runtime: .claude)],
+      didSeedAgentProfiles: true)
+    _ = try seedLegacy(portableOnly, in: disk)
+    #expect(try disk.store(layout).load(initialValue: .default) == portableOnly)
+
+    // A checkout replaces the folder: for a moment it is not there.
+    disk.memory.remove(layout.commandsURL)
+    disk.memory.remove(layout.profilesIndexURL)
+    disk.memory.remove(layout.profileURL(directoryName: betaID.uuidString))
+
+    let loaded = try disk.store(layout).load(initialValue: .default)
+    #expect(loaded.agentProfiles.isEmpty)
+    #expect(loaded.customCommands.isEmpty)
+    #expect(loaded.didSeedAgentProfiles)
+  }
 
   @Test func missingIndexDoesNotReplayTheLegacyFile() throws {
     let disk = RecordingStorage()
@@ -377,6 +480,7 @@ struct UserGlobalSettingsStoreTests {
     _ = try disk.store(layout).load(initialValue: .default)
     // A second Mac receives the portable folder only.
     disk.memory.remove(layout.localURL)
+    disk.memory.remove(legacyURL)
     let store = disk.store(layout)
 
     var value = try store.load(initialValue: .default)

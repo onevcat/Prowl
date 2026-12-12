@@ -88,16 +88,23 @@ Rules for the store:
   that folder. The same rule applies to `commands.json`, `workflow-preferences.json` and
   `global.local.json`. This keeps the 080 guarantee that Prowl never replaces unreadable
   configuration with defaults.
-- **A save is all or nothing.** A save that changes an unreadable file is refused before any
-  write. A write or removal that fails puts back the files of that save. Callers drop or keep
-  their change as a whole, so a part of it must not stay on disk.
+- **Each file is valid without the others.** A save that changes an unreadable file does not
+  write that file, writes the other files, and reports the refusal one time. A transaction
+  across files is not correct here: Swift Sharing keeps a refused change in the shared value,
+  so each later save contains it again, and one unreadable file would stop every later save.
+  A row whose value could not be stored is a valid state (`missingValue`).
+- **A failed write puts the files back.** A write or removal that fails restores the files of
+  that save.
 - **The folders decide which profiles exist.** The index is not a dependency of a profile
   edit: with an unreadable index, add, edit and remove work, and only the new order is not saved.
 - **Unmatched local values stay.** A value in `global.local.json` whose profile or row was not
   loaded (a sync in progress, a profile file with conflict markers) stays in the file, until
   the user removes that profile on this Mac.
 - **A local value belongs to a row ID and a variable name.** A row that another Mac renamed
-  does not get the value that this Mac has for the old name.
+  does not get the value that this Mac has for the old name. A new value for that row retires
+  the old one.
+- **A profile without a name is not loaded.** The settings model drops it, so the store skips
+  its file as unreadable before it joins the local values.
 - **Order is a hint.** `index.json` lists profile IDs in menu order. A profile that is not in
   the list goes to the end, sorted by name. An ID without a folder is ignored. Two Macs that
   each add a profile do not break the list.
@@ -118,16 +125,16 @@ Rules for the store:
 
 ### Migration
 
-The migration runs only when no split file exists, or when its marker
-(`config/.migration-in-progress`) shows that an earlier run did not finish. The store writes
-the marker, reads `global.user.json` (then `global.onevcat.json`) with the 080 rules, writes
-the split files and `global.local.json` with `config/profiles/index.json` last, and removes the
-marker. The source file is not changed or removed, and Prowl does not read it again. A
-symlinked `global.user.json` migrates by content; the link target becomes a stale snapshot.
+`global.local.json` is the record that this Mac finished the migration. It is not in the
+portable folder, and the migration always writes it, as the last file. The migration runs
+only when it is absent. It reads `global.user.json` (then `global.onevcat.json`) with the 080
+rules and fills only the files that are missing: a file that is there (from a run that did not
+finish, from a sync, from the user) stays as it is. The source file is not changed or removed.
+A symlinked `global.user.json` migrates by content; the link target becomes a stale snapshot.
 
-A missing index is not a reason to migrate. The old file stays on disk for a long time, and a
-sync tool can remove the index or the whole folder for a moment: if split files exist without
-the index, the store loads them, does not seed, and makes the index again with the next save.
+A state in the portable folder is not a reason to migrate. The old file stays on disk for a
+long time, and a sync tool can remove the index or the whole folder for a moment: the store
+then loads what is there, does not seed, and makes the index again with the next save.
 
 User workflows move from `~/.prowl/workflows/` to `~/.prowl/config/workflows/`:
 
@@ -180,3 +187,4 @@ returns the new path when it exists, and the scope inference in
 
 - Updated 2026-12-13: S1 implemented and rehearsed with real data — see [002-s1-split-store.md](002-s1-split-store.md)
 - Updated 2026-12-13: review round 1 — all-or-nothing saves, index as a hint, retained and name-bound local values, migration only without split files; the design text above is corrected — see [002-s1-split-store.md](002-s1-split-store.md)
+- Updated 2026-12-13: review round 2 — per-file refusal in place of all-or-nothing saves, the local file as the migration record, fill-only migration; the design text above is corrected — see [002-s1-split-store.md](002-s1-split-store.md)
