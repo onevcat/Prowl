@@ -36,6 +36,11 @@ A Debug build ran with `PROWL_DEBUG_DATA_DIRECTORY` set to a copy of a real `~/.
 
 The real data has no environment override and no Global custom command. Unit tests cover those.
 
+The rehearsal ran again after review round 3, with the same results for the first five rows.
+A launch with only `config/` now also writes `global.local.json`. One more check: with
+`config/` moved away for one launch, the app showed no profile, did not migrate again and did
+not seed; with the folder back, the 5 profiles were there again.
+
 ## Review round 1 (2026-12-13)
 
 | Finding | Change |
@@ -69,6 +74,13 @@ The real data has no environment override and no Global custom command. Unit tes
 The design after three rounds: no state across files must hold for the data to be valid. The
 earlier rounds tried a transaction (round 1) and a partial one (round 2); both failed because
 the caller cannot take back a change from the shared value.
+
+## Review round 4 (2026-12-13)
+
+| Finding | Decision |
+| --- | --- |
+| A failed creation in the migration counted as "another writer made the file" also when the file could not be read | Fixed: only a destination that can be read counts; otherwise the load fails and the migration runs again |
+| When a profile file cannot be written or removed but the local file can, a removal of that profile or of a row removes the local value; after a restart the row has no value | Not fixed, by decision: it needs a locked profile file, a removal by the user, and a restart before the next save. The cost is a value that the user removed on purpose and must type again |
 
 ## Deviations from the plan
 

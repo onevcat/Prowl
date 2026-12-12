@@ -134,7 +134,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
         do {
           try create(data, url, nil)
         } catch {
-          guard exists(url) else { throw error }
+          // Only a destination that can be read shows that another writer made it. With an
+          // unknown state, stop: the local file must not record a migration that lost a file.
+          guard (try? StrictSettingsRead.data(at: url, load: storage.load)) ?? nil != nil else { throw error }
         }
       } else {
         guard !exists(url) else { continue }

@@ -455,6 +455,22 @@ struct UserGlobalSettingsStoreTests {
     #expect(loaded.agentProfiles.map(\.name).contains("Alpha from sync"))
   }
 
+  @Test func migrationThatCannotReachTheFolderIsNotRecordedAsComplete() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    // For example, the folder has wrong permissions: no create and no read.
+    disk.failSaves(at: [alphaURL])
+    disk.failLoads(at: [alphaURL])
+
+    #expect(throws: RecordingStorage.Failure.self) { try disk.store(layout).load(initialValue: .default) }
+    #expect(throws: SettingsFileStorageError.self) { try disk.memory.load(layout.localURL) }
+
+    disk.failSaves(at: [])
+    disk.failLoads(at: [])
+    #expect(try disk.store(layout).load(initialValue: .default) == sample)
+  }
+
   @Test func migrationIsNotRepeatedWhenTheWholeFolderIsAway() throws {
     let disk = RecordingStorage()
     let portableOnly = UserGlobalSettings(
