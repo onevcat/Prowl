@@ -1,0 +1,120 @@
+# Sync Settings Between Macs
+
+> Keep your Agent Profiles, Global custom commands, workflow settings, and workflows in
+> one folder, `~/.prowl/config/`, and back it up, put it in Git, or sync it. Prowl has no
+> sync service: you select the tool.
+
+**Keywords:** sync, backup, dotfiles, git, iCloud Drive, Syncthing, portable config, config folder, second Mac, migrate settings, conflict, global.local.json
+
+**Related:** [settings](settings.md) · [agent-profiles](agent-profiles.md) · [workflows](workflows.md) · [settings-fields](../reference/settings-fields.md#portable-config-folder)
+
+## What is in the folder
+
+| Path in `~/.prowl/config/` | Content |
+|---|---|
+| `profiles/<uuid>/profile.json` | One Agent Profile. It has the names of the environment variables, not their values |
+| `profiles/index.json` | The order of the profiles in the menu |
+| `commands.json` | Global custom commands |
+| `workflow-preferences.json` | Settings of bundled and personal workflows |
+| `workflows/*.pwlworkflow` | Your workflows |
+
+All other files in `~/.prowl/` are for this Mac only. Do not sync them. In particular:
+
+- `~/.prowl/global.local.json` holds the values of the environment variables.
+- `~/.prowl/agent-profiles/` holds the Dedicated Homes, with their sign-in data.
+- The repository list, the repository settings, and the sidebar layout use paths of this Mac.
+
+## Before you share the folder
+
+Prowl keeps environment variable values and repository paths out of the folder. It does
+not change the text that you typed:
+
+- the command of a Global custom command;
+- the Extra Arguments of an Agent Profile;
+- the files of your workflows.
+
+Look for tokens and for paths of your Mac in that text. Put a secret in an environment
+variable row of the profile, not in a command.
+
+## Put the folder in Git
+
+```bash
+cd ~/.prowl/config
+git init
+git add .
+git commit -m "Prowl settings"
+git remote add origin <your private repository>
+git push -u origin main
+```
+
+Use a private repository. On a second Mac, clone it to the same path before the first
+launch of Prowl, or while Prowl runs:
+
+```bash
+git clone <your private repository> ~/.prowl/config
+```
+
+If `~/.prowl/config` exists on the second Mac already, make it a repository and merge:
+
+```bash
+cd ~/.prowl/config
+git init
+git remote add origin <your private repository>
+git fetch origin
+git merge --allow-unrelated-histories origin/main
+```
+
+You can also make `~/.prowl/config` a link into a dotfiles repository, or point a sync
+tool (iCloud Drive, Syncthing) at the folder.
+
+## What to do on each Mac
+
+- **Enter the environment variable values.** A profile from another Mac has the variable
+  names only. The row shows a warning and is not applied at launch until you enter a
+  value on this Mac.
+- **Sign in to each Dedicated Home.** A profile with **Use Dedicated Home** gets a new,
+  empty home on each Mac. The first launch of that profile is the sign-in.
+- **Install the agent CLIs.** A profile for a CLI that is not installed is shown as not
+  available.
+
+## When the folder changes
+
+Prowl follows the folder while it runs. After a pull or a sync, the Settings pages and
+the Agents menu show the new data in about a second. A restart is not necessary.
+
+Prowl writes only the files that an edit changes, so a pull while Prowl runs is safe: an
+edit to one profile does not put back the old content of a different file.
+
+## Conflicts
+
+Each profile is one file, so two Macs that edit different profiles do not conflict. The
+file that conflicts most often is `profiles/index.json` (the order).
+
+A file with conflict markers cannot be read. Prowl then:
+
+- does not change or remove that file;
+- does not save the changes that belong to it, and shows **Some changes are not saved**
+  with the path at the top of the Settings page;
+- continues to use all other files. With a conflict in `index.json` you can still add,
+  edit, and remove profiles; only a new order is not saved.
+
+Resolve the conflict in the file. Prowl reads it again at once.
+
+## The first launch after an update
+
+Earlier versions kept this data in `~/.prowl/global.user.json` and `~/.prowl/workflows/`.
+The first launch of a version with the config folder:
+
+- makes `~/.prowl/config/` and `~/.prowl/global.local.json` from `global.user.json`.
+  That old file stays as it is, and Prowl does not use it again;
+- moves `~/.prowl/workflows/` to `~/.prowl/config/workflows/` and leaves a link at the
+  old path, so old paths continue to work.
+
+## Gotchas for agents
+
+- Do not edit `~/.prowl/global.user.json`: it is the snapshot from before the config
+  folder. Edit the files in `~/.prowl/config/`, or use `prowl profiles`.
+- A removed profile on another Mac leaves its Dedicated Home on this Mac, in
+  `~/.prowl/agent-profiles/<uuid>/`. Remove that folder by hand if it is not necessary.
+- If `~/.prowl/global.local.json` is deleted while `global.user.json` exists, Prowl reads
+  the old file one more time, but only to make files that are missing.

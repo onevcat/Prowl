@@ -59,6 +59,7 @@ its keyboard shortcuts, detailed behavior, settings, and gotchas.
 | [`components/github-pull-requests.md`](components/github-pull-requests.md) | GitHub PR integration via `gh`: PR status, CI checks, merge/close/re-run actions from the command palette. |
 | [`components/custom-actions.md`](components/custom-actions.md) | Run Script (`⌘R`/`⌘.`), Setup & Archive scripts, and per-repo Custom Commands with their own buttons & hotkeys. Injected env vars. |
 | [`components/settings.md`](components/settings.md) | The Settings window (`⌘,`): every tab and what it controls. |
+| [`components/sync-settings.md`](components/sync-settings.md) | Back up or sync `~/.prowl/config/` (profiles, commands, workflows) between Macs. |
 | [`components/updates.md`](components/updates.md) | Sparkle auto-updates: auto-check, `⌘⇧U`. |
 | [`components/cli.md`](components/cli.md) | The `prowl` CLI — let an agent inspect and drive panes (`list`, `agents`, `profiles`, `skills`, `workflow`, `focus`, `canvas`, `send`, `key`, `read`, `create`, `close`, `open`). |
 | [`components/workflows.md`](components/workflows.md) | Agent Workflows: `.pwlworkflow` bundles with agent steps, script actions, typed state and control flow — approval, the start sheet, the run panel, and Settings → Agents → Workflows. |
@@ -90,6 +91,7 @@ its keyboard shortcuts, detailed behavior, settings, and gotchas.
 | Open / merge / re-run CI on a pull request | [`components/github-pull-requests.md`](components/github-pull-requests.md) |
 | Drive a pane from a script or another agent | [`components/cli.md`](components/cli.md) |
 | Look up a keyboard shortcut | [`reference/keyboard-shortcuts.md`](reference/keyboard-shortcuts.md) |
+| Back up or sync profiles, commands, and workflows between Macs | [`components/sync-settings.md`](components/sync-settings.md) |
 | Change app behavior / a setting | [`components/settings.md`](components/settings.md), [`reference/settings-fields.md`](reference/settings-fields.md) |
 
 ## Conventions used in these docs
