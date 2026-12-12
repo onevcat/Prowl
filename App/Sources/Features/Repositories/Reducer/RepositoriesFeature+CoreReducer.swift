@@ -322,14 +322,22 @@ extension RepositoriesFeature {
       {
         allEffects.append(effect)
       }
-      if !wasAlreadyLoaded {
-        // One time for each launch, with the complete list of repositories.
+      if !state.didStartRepositorySettingsCleanup {
+        // One time for each launch, after the first live load. Every location that can
+        // key a settings folder must be in the list: a folder that is not goes to the Trash.
+        state.didStartRepositorySettingsCleanup = true
         let knownLocations =
           roots + state.repositories.map(\.location)
           + state.repositories.flatMap { $0.worktrees.map(\.repositoryLocation) }
+          // A workspace child keeps the settings of its source repository, also when that
+          // repository is not in the sidebar by itself.
+          + state.allResolvedWorkspaceChildren().map { RepositoryLocation.local($0.repositoryRootURL) }
         allEffects.append(
           .run { _ in
-            await repositorySettingsCleanup.removeStaleDirectories(knownLocations)
+            // The stored entries include the remote folders that are hidden while remote
+            // folders are off; `roots` does not.
+            let stored = await repositoryPersistence.loadRepositoryEntries().map(\.location)
+            await repositorySettingsCleanup.removeStaleDirectories(knownLocations + stored)
           })
       }
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
