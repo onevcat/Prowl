@@ -2,11 +2,11 @@
   "description": "Managed-hook version baseline. Each linked record states its tested scope; headless verification does not imply GUI or interactive coverage. The original interactive baseline is preserved in agent-attestation-interactive.json. See agent-contracts-runbook.md for explicit verification/publication.",
   "runtimes": [
     {
-      "attested_on": "2026-12-06",
-      "attested_version": "2.1.337",
+      "attested_on": "2026-12-12",
+      "attested_version": "2.1.345",
       "binary": "claude",
       "name": "Claude Code",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "claude",
       "version_command": [
         "claude",
@@ -14,11 +14,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
-      "attested_version": "0.174.0",
+      "attested_on": "2026-12-12",
+      "attested_version": "0.177.1",
       "binary": "codex",
       "name": "Codex",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "codex",
       "version_command": [
         "codex",
@@ -26,11 +26,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
+      "attested_on": "2026-12-12",
       "attested_version": "1.0.121",
       "binary": "copilot",
       "name": "GitHub Copilot CLI",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "copilot",
       "version_command": [
         "copilot",
@@ -38,11 +38,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
+      "attested_on": "2026-12-12",
       "attested_version": "1.15.0",
       "binary": "droid",
       "name": "Factory Droid",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "droid",
       "version_command": [
         "droid",
@@ -50,11 +50,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
+      "attested_on": "2026-12-12",
       "attested_version": "1.1.106",
       "binary": "qodercli",
       "name": "Qoder CLI",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "qodercli",
       "version_command": [
         "qodercli",
@@ -62,11 +62,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
-      "attested_version": "1.8.0",
+      "attested_on": "2026-12-12",
+      "attested_version": "1.10.0",
       "binary": "pi",
       "name": "Pi",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "pi",
       "version_command": [
         "pi",
@@ -74,11 +74,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
+      "attested_on": "2026-12-12",
       "attested_version": "19.0.0",
       "binary": "omp",
       "name": "Oh My Pi",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "omp",
       "version_command": [
         "omp",
@@ -86,11 +86,11 @@
       ]
     },
     {
-      "attested_on": "2026-12-06",
+      "attested_on": "2026-12-12",
       "attested_version": "1.19.6",
       "binary": "opencode",
       "name": "OpenCode",
-      "record": "attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json",
+      "record": "attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json",
       "runtime": "opencode",
       "version_command": [
         "opencode",

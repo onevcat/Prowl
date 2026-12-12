@@ -8,7 +8,7 @@
 > [agent-attestation.json](agent-attestation.json), which generates the line below; the dated
 > re-attestation paragraphs are history.
 
-**Tier-A attestation** (generated from [agent-attestation.json](agent-attestation.json) by `scripts/agent_versions.py --write-matrix`; `make test-scripts` fails when this line drifts): claude 2.1.337 · codex 0.174.0 · copilot 1.0.121 · droid 1.15.0 · qodercli 1.1.106 · pi 1.8.0 · omp 19.0.0 · opencode 1.19.6 — last live sweep 2026-12-06 ([attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json](attestations/1d474f718273030cefb624ce8b0abca4009f0d2101a841195a8350a1c290f648.json)).
+**Tier-A attestation** (generated from [agent-attestation.json](agent-attestation.json) by `scripts/agent_versions.py --write-matrix`; `make test-scripts` fails when this line drifts): claude 2.1.345 · codex 0.177.1 · copilot 1.0.121 · droid 1.15.0 · qodercli 1.1.106 · pi 1.10.0 · omp 19.0.0 · opencode 1.19.6 — last live sweep 2026-12-12 ([attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json](attestations/1ddcf4437566ea3462664342914208ec0c619f262eabf8945a1e16f96d0c0360.json)).
 
 **S3c re-attestation (2026-08-26):** Pi 0.84.3 · Oh My Pi 18.0.6 · OpenCode 1.18.23 (all upgraded first;
 see [010-s3c-plan.md](010-s3c-plan.md) for the measured lifecycles).
