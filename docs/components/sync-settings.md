@@ -40,32 +40,53 @@ variable row of the profile, not in a command.
 
 ```bash
 cd ~/.prowl/config
-git init
+git init -b main
 git add .
 git commit -m "Prowl settings"
 git remote add origin <your private repository>
 git push -u origin main
 ```
 
-Use a private repository. On a second Mac, clone it to the same path before the first
-launch of Prowl, or while Prowl runs:
+Use a private repository.
+
+**A second Mac that did not run Prowl yet.** Clone the repository to the same path before
+the first launch:
 
 ```bash
+mkdir -p ~/.prowl
 git clone <your private repository> ~/.prowl/config
 ```
 
-If `~/.prowl/config` exists on the second Mac already, make it a repository and merge:
+**A second Mac that has `~/.prowl/config` already.** Commit its settings first, then
+merge. Without that commit, Git refuses the merge because it would replace files that
+it does not track.
 
 ```bash
 cd ~/.prowl/config
-git init
+git init -b main
+git add .
+git commit -m "Prowl settings of this Mac"
 git remote add origin <your private repository>
 git fetch origin
 git merge --allow-unrelated-histories origin/main
 ```
 
+The two Macs have different `profiles/index.json` files, so this merge stops with a
+conflict in that file. Keep one side (or put the IDs of both in `order`), then:
+
+```bash
+git add profiles/index.json
+git commit
+git push -u origin main
+```
+
 You can also make `~/.prowl/config` a link into a dotfiles repository, or point a sync
 tool (iCloud Drive, Syncthing) at the folder.
+
+**If `workflows` is a link.** When `~/.prowl/workflows` was a link before the update
+(for example, into a dotfiles repository), `~/.prowl/config/workflows` is a link to the
+same place. Git stores the link, not the workflows: sync that other folder by itself, or
+replace the link with a real folder before you commit.
 
 ## What to do on each Mac
 
