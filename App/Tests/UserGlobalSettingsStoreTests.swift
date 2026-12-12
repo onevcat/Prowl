@@ -285,7 +285,33 @@ struct UserGlobalSettingsStoreTests {
     #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Alpha", "Delta"])
   }
 
-  @Test func failedSaveRestoresARemovedProfileAndItsValue() throws {
+  @Test func fileThatCannotBeWrittenDoesNotStopTheOtherFiles() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    let local = try disk.memory.load(layout.localURL)
+    // For example, the user locked the file in Finder.
+    disk.failSaves(at: [layout.localURL])
+
+    value.agentProfiles[0].environmentOverrides[0].value = "sk-new"
+    #expect(throws: RecordingStorage.Failure.self) { try store.save(value) }
+    // The shared value keeps the first edit. The second edit is for a different file.
+    value.agentProfiles[1].model = "opus"
+    #expect(throws: Never.self) { try store.save(value) }
+
+    #expect(try disk.memory.load(layout.localURL) == local)
+    #expect(try disk.store(layout).load(initialValue: .default).agentProfiles[1].model == "opus")
+
+    // The store tries the file again with each save, so the edit is stored when it can be.
+    disk.failSaves(at: [])
+    value.agentProfiles[1].model = "sonnet"
+    try store.save(value)
+    let reloaded = try disk.store(layout).load(initialValue: .default)
+    #expect(reloaded.agentProfiles[0].environmentOverrides[0].value == "sk-new")
+  }
+
+  @Test func removedProfileStaysRemovedWhenItsValuesCannotBeRemoved() throws {
     let disk = RecordingStorage()
     _ = try seedLegacy(sample, in: disk)
     let store = disk.store(layout)
@@ -295,11 +321,13 @@ struct UserGlobalSettingsStoreTests {
     value.agentProfiles.removeAll { $0.id == alphaID }
     #expect(throws: RecordingStorage.Failure.self) { try store.save(value) }
 
-    disk.failSaves(at: [])
-    #expect(try disk.store(layout).load(initialValue: .default) == sample)
-    // The store itself is consistent too: the same removal succeeds now.
-    #expect(throws: Never.self) { try store.save(value) }
+    // Each file is valid without the others: the profile is gone, its values are not yet.
     #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Beta"])
+    #expect(try text(layout.localURL, in: disk).contains("sk-secret"))
+
+    disk.failSaves(at: [])
+    try store.save(value)
+    #expect(try !text(layout.localURL, in: disk).contains("sk-secret"))
   }
 
   @Test func indexThatFailsToReadIsIsolated() throws {
@@ -409,6 +437,22 @@ struct UserGlobalSettingsStoreTests {
     #expect(loaded.agentProfiles[0].name == "Alpha from Git")
     #expect(loaded.agentProfiles[0].environmentOverrides[0].value == "sk-secret")
     #expect(try disk.memory.load(layout.commandsURL) == conflict)
+  }
+
+  @Test func migrationKeepsAFileThatAppearsWhileItRuns() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    let incoming = Data(#"{"id":"\#(alphaID.uuidString)","name":"Alpha from sync","runtime":"codex"}"#.utf8)
+    // A sync client makes the file after the store found it missing.
+    disk.beforeCreate = { url in
+      if url == alphaURL { try? disk.memory.save(incoming, url) }
+    }
+
+    let loaded = try disk.store(layout).load(initialValue: .default)
+
+    #expect(try disk.memory.load(alphaURL) == incoming)
+    #expect(loaded.agentProfiles.map(\.name).contains("Alpha from sync"))
   }
 
   @Test func migrationIsNotRepeatedWhenTheWholeFolderIsAway() throws {
@@ -540,6 +584,10 @@ struct UserGlobalSettingsStoreTests {
 /// An in-memory disk that records the files that a store writes, and can fail on request.
 private nonisolated final class RecordingStorage: @unchecked Sendable {
   struct Failure: Error {}
+  struct AlreadyExists: Error {}
+
+  /// Runs before an exclusive creation looks at its destination.
+  nonisolated(unsafe) var beforeCreate: (@Sendable (URL) -> Void)?
 
   let memory = InMemorySettingsFileStorage()
   private let lock = NSLock()
@@ -571,6 +619,13 @@ private nonisolated final class RecordingStorage: @unchecked Sendable {
         },
         save: { data, url in
           if self.lock.withLock({ self.failingSaves.contains(url) }) { throw Failure() }
+          try self.memory.save(data, url)
+          self.lock.withLock { self.record.append(url) }
+        },
+        create: { data, url, _ in
+          self.beforeCreate?(url)
+          if self.lock.withLock({ self.failingSaves.contains(url) }) { throw Failure() }
+          guard (try? self.memory.load(url)) == nil else { throw AlreadyExists() }
           try self.memory.save(data, url)
           self.lock.withLock { self.record.append(url) }
         },

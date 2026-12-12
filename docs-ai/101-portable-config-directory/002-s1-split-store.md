@@ -58,6 +58,18 @@ The real data has no environment override and no Global custom command. Unit tes
 | A replaced value came back when its row was removed | A new value retires the retained value of that row |
 | A removal that was not saved could trash the Dedicated Home | `AgentProfilesFeature` trashes only when the save has no error |
 
+## Review round 3 (2026-12-13)
+
+| Finding | Change |
+| --- | --- |
+| A file that cannot be written (for example, locked in Finder) still stopped the later saves of other files, through the rollback | No rollback. Each file is stored by itself; a failure is reported one time and tried again with each save |
+| The rollback restored normalized content, not the original bytes | Gone with the rollback |
+| The migration could replace a file that appeared after the missing check | The migration uses the exclusive `create` of the storage |
+
+The design after three rounds: no state across files must hold for the data to be valid. The
+earlier rounds tried a transaction (round 1) and a partial one (round 2); both failed because
+the caller cannot take back a change from the shared value.
+
 ## Deviations from the plan
 
 - Workflow disabled IDs and bind-mode overrides with a `repo:` key are local too. The plan

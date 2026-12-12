@@ -2,7 +2,7 @@ import Foundation
 
 nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
   /// The save changes data that belongs to files that Prowl could not read. Those files stay
-  /// as they are; the other files are saved. The store reports a refused change one time.
+  /// as they are; the other files are saved.
   case unreadableFiles([URL])
   /// The file in a profile folder is for a different profile.
   case profileIDMismatch
@@ -16,10 +16,11 @@ nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
 /// Rules that make the portable folder safe to sync:
 /// - A save writes only the files whose content changed since the last load or save, so an
 ///   edit to one profile does not replace a file that a pull changed.
-/// - Each file is valid without the others, so a file that cannot be read stops only the
-///   changes to that file. The shared value keeps a refused change, and each later save
-///   contains it again: it must not stop the saves of the other files.
-/// - A write that fails puts back the files of that save.
+/// - Each file is valid without the others, and is stored by itself. A file that cannot be
+///   read, written or removed stops only its own change; the other files are stored. There
+///   is no transaction across files: the shared value keeps a change that was not stored,
+///   so each later save contains it again, and it must not stop the other files.
+/// - A change that was not stored is reported one time, and tried again with each save.
 /// - A profile folder is removed only when the store loaded that profile.
 /// - A file that cannot be read is never written and never removed.
 /// - The profile folders decide which profiles exist. The index is a hint for the order: an
@@ -44,8 +45,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// Local values with no loaded row: the profile or the row is not there (a sync in
   /// progress, a profile file with conflict markers), or the row has a different name now.
   private var retainedValues: LocalValues = [:]
-  /// The refused content that the store reported already, for each unreadable file.
-  private var reportedRefusals: [URL: Data] = [:]
+  /// The content that the last save could not store, for each file. Empty data is a removal.
+  /// A save reports only what is not in here, so that the same failure is reported one time.
+  private var notStored: [URL: Data] = [:]
 
   init(layout: UserGlobalSettingsLayout, storage: SettingsFileStorage) {
     self.layout = layout
@@ -85,7 +87,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     unreadable = []
     directoryNames = [:]
     retainedValues = [:]
-    reportedRefusals = [:]
+    notStored = [:]
     // The local file is the record that this Mac finished the migration: it is the last file
     // that the migration writes, and it is not in the portable folder. Thus a folder that a
     // sync tool removes or replaces for a moment never starts the migration again.
@@ -127,8 +129,17 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     let empty = try self.files(for: UserGlobalSettings.default, retaining: [:])
     for (url, data) in files.sorted(by: writeOrder)
     where url == layout.profilesIndexURL || url == layout.localURL || empty[url] != data {
-      guard !exists(url) else { continue }
-      try storage.save(data, url)
+      if let create = storage.create {
+        // An exclusive creation: a file that a sync client makes at this moment stays.
+        do {
+          try create(data, url, nil)
+        } catch {
+          guard exists(url) else { throw error }
+        }
+      } else {
+        guard !exists(url) else { continue }
+        try storage.save(data, url)
+      }
     }
   }
 
@@ -241,56 +252,54 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     let desired = try files(for: value, retaining: retained)
 
     let changes = desired.filter { baseline[$0.key] != $0.value }
-    let refused = changes.filter { unreadable.contains($0.key) }
-    let writes = changes.filter { !unreadable.contains($0.key) }
     // Only a profile file can go away.
     let removals = baseline.keys.filter { desired[$0] == nil }
+    let indexURL = layout.profilesIndexURL
 
-    var done: [(url: URL, previous: Data?)] = []
-    do {
-      for url in removals {
-        try storage.remove?(url)
-        done.append((url, baseline[url]))
-      }
-      for (url, data) in writes.sorted(by: writeOrder) {
-        try storage.save(data, url)
-        done.append((url, baseline[url]))
-      }
-    } catch {
-      // Put the files back, so that the next load does not show a part of this save.
-      for (url, previous) in done.reversed() {
-        if let previous {
-          try? storage.save(previous, url)
-        } else {
-          try? storage.remove?(url)
-        }
-      }
-      throw error
-    }
-
+    var pending: [URL: Data] = [:]
+    var refused: [URL] = []
+    var failure: (any Error)?
     for url in removals {
-      // The folder goes only when it holds no other file.
-      try? storage.remove?(url.deletingLastPathComponent())
-      baseline[url] = nil
+      do {
+        try storage.remove?(url)
+        // The folder goes only when it holds no other file.
+        try? storage.remove?(url.deletingLastPathComponent())
+        baseline[url] = nil
+      } catch {
+        pending[url] = Data()
+        if notStored[url] != Data() { failure = failure ?? error }
+      }
     }
-    for (url, data) in writes {
-      baseline[url] = data
+    for (url, data) in changes.sorted(by: writeOrder) {
+      let isNew = notStored[url] != data
+      if unreadable.contains(url) {
+        pending[url] = data
+        if url == indexURL {
+          // The index is a hint for the order, so this is not an error.
+          if isNew {
+            ProwlLogger("Settings").warning("The Agent Profile order is not saved: its index file cannot be read.")
+          }
+        } else if isNew {
+          refused.append(url)
+        }
+        continue
+      }
+      do {
+        try storage.save(data, url)
+        baseline[url] = data
+      } catch {
+        pending[url] = data
+        if isNew { failure = failure ?? error }
+      }
     }
     directoryNames = directoryNames.filter { liveIDs.contains($0.key) }
     retainedValues = retained
+    notStored = pending
 
-    // The index is a hint for the order, so its refusal is not an error. Report each other
-    // refusal one time: the shared value keeps the refused change, and the same error on
-    // each later save would hide whether that save was stored.
-    let indexURL = layout.profilesIndexURL
-    if refused[indexURL] != nil, reportedRefusals[indexURL] != refused[indexURL] {
-      ProwlLogger("Settings").warning("The Agent Profile order is not saved: its index file cannot be read.")
-    }
-    let unreported = refused.keys.filter { $0 != indexURL && reportedRefusals[$0] != refused[$0] }
-    reportedRefusals = refused
-    guard unreported.isEmpty else {
+    if let failure { throw failure }
+    guard refused.isEmpty else {
       throw UserGlobalSettingsStoreError.unreadableFiles(
-        unreported.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) })
+        refused.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) })
     }
   }
 

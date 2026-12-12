@@ -52,7 +52,9 @@ variable row, not in a command.
 Prowl writes only the files whose content changed, and removes a profile folder only
 for a profile that it loaded. A file that Prowl cannot read (for example, a file with
 Git conflict markers) is skipped: Prowl does not change or remove it, and does not
-save the changes that belong to it. Changes to the other files are saved. The profile
+save the changes that belong to it. Each file is saved by itself: a file that Prowl
+cannot read or cannot write (for example, a locked file) does not stop the other
+files, and Prowl tries it again with each later save. The profile
 folders decide which profiles exist; `index.json` gives only their order, so with an
 `index.json` that Prowl cannot read you can still add, edit and remove profiles, but
 a new order is not saved. A value in `global.local.json` stays there while its
