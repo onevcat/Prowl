@@ -116,6 +116,7 @@ nonisolated final class UserGlobalSettingsWatchSession: @unchecked Sendable {
     guard !lock.withLock({ isCancelled }) else { return }
     if let value = store.reloadIfChanged() {
       onValue(value)
+      store.didPublishReload()
     }
     start()
   }

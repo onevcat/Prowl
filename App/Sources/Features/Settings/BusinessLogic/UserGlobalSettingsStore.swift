@@ -4,6 +4,9 @@ nonisolated enum UserGlobalSettingsStoreError: Error, Equatable {
   /// The save changes data that belongs to files that Prowl could not read. Those files stay
   /// as they are; the other files are saved.
   case unreadableFiles([URL])
+  /// The files changed on disk, and the caller does not have the new value yet. The save
+  /// is dropped: to compare an old value with the new files would undo that change.
+  case changedOnDisk
   /// The file in a profile folder is for a different profile.
   case profileIDMismatch
   /// The profile has no name, so the settings model does not accept it.
@@ -51,6 +54,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
 
   /// The names of the profile folders that the last load found.
   private var profileFolderNames: [String] = []
+  /// True from a reload that found a different value until that value is published. A
+  /// save in that time has a value from before the reload.
+  private var hasUnpublishedReload = false
   /// The value of the last load or save.
   private var lastValue: UserGlobalSettings?
 
@@ -78,6 +84,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       // A transient load failure can clear before automatic seeding saves.
       // Only an explicit successful load can replace the in-memory defaults.
       if let loadFailure { throw loadFailure }
+      guard !hasUnpublishedReload else { throw UserGlobalSettingsStoreError.changedOnDisk }
       if !isLoaded {
         _ = try loadLocked(initialValue: value)
       }
@@ -103,14 +110,24 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   }
 
   /// Reads the files again after a change on disk. `nil` when the files give the value that
-  /// the store has: the store's own saves cause a change on disk too.
+  /// the store has: the store's own saves cause a change on disk too. After a value, call
+  /// `didPublishReload()` when the shared reference has it: until then the store refuses a
+  /// save, because its value is from before the reload.
   func reloadIfChanged() -> UserGlobalSettings? {
     lock.withLock {
       guard isLoaded, let previous = lastValue, let value = try? loadLocked(initialValue: previous) else {
         return nil
       }
-      return value == previous ? nil : value
+      guard value != previous else { return nil }
+      hasUnpublishedReload = true
+      return value
     }
+  }
+
+  /// The caller passed the value of `reloadIfChanged` to the shared reference. Saves are
+  /// possible again.
+  func didPublishReload() {
+    lock.withLock { hasUnpublishedReload = false }
   }
 
   // MARK: - Load
