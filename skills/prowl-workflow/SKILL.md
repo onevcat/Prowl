@@ -22,7 +22,7 @@ A workflow is a `.pwlworkflow` directory with `workflow.yaml` (`schema: prowl.wo
 and optional local script actions, helpers, schemas, and assets. It declares roles and
 sequential steps, typed state, nested conditions and loops. Prowl executes it; agent roles
 use real terminal panes. Sources, later shadowing earlier by ID: app bundle (`prowl.*`
-reserved), user (`~/.prowl/workflows/*.pwlworkflow`), repo
+reserved), user (`~/.prowl/config/workflows/*.pwlworkflow`; the old path `~/.prowl/workflows` is a link to it), repo
 (`<repo root>/.prowl/workflows/*.pwlworkflow`). Pass bundle directories, not loose YAML files.
 
 Pick the section for the task; load a reference file only when that task is at hand:

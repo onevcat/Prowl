@@ -43,11 +43,17 @@ struct WorkflowCommandExecutor {
     return WorkflowSchemaPayload(schema: RawJSON(Data(json.utf8)))
   }
 
-  /// `~/.prowl/workflows/*` is user scope; any other `.prowl/workflows/*` is repo scope (the
-  /// reserved-id rule applies to both); everything else is treated as a user file.
+  /// `~/.prowl/config/workflows/*` (and `~/.prowl/workflows/*` of earlier builds) is user
+  /// scope; any other `.prowl/workflows/*` is repo scope (the reserved-id rule applies to
+  /// both); everything else is treated as a user file.
   func inferredScope(of url: URL) -> WorkflowScope {
     let directory = url.deletingLastPathComponent()
-    if directory == WorkflowSources.userDirectory(home: homeDirectory).standardizedFileURL {
+    let prowlDirectory = homeDirectory.appending(path: ".prowl", directoryHint: .isDirectory)
+    let userDirectories = [
+      WorkflowSources.currentUserDirectory(prowlDirectory: prowlDirectory),
+      WorkflowSources.legacyUserDirectory(prowlDirectory: prowlDirectory),
+    ]
+    if userDirectories.contains(where: { $0.standardizedFileURL == directory }) {
       return .user
     }
     let components = directory.pathComponents

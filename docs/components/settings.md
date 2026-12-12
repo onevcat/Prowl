@@ -53,7 +53,7 @@ and opens that section's root.
   [settings-fields](../reference/settings-fields.md#portable-config-folder).
 - **Data for this Mac only:** `~/.prowl/global.local.json` — Agent Profile environment
   variable values and workflow settings for one repository path.
-- **Your workflow files:** `~/.prowl/workflows/*.pwlworkflow` (per repository: `<repo root>/.prowl/workflows/*.pwlworkflow`)
+- **Your workflow files:** `~/.prowl/config/workflows/*.pwlworkflow` (per repository: `<repo root>/.prowl/workflows/*.pwlworkflow`)
 - **Per-repo:** `~/.prowl/repo/<repo-name>-<hash>/prowl.json`
 - **Per-repo custom commands + agent profile default/memory:** `~/.prowl/repo/<repo-name>-<hash>/prowl.user.json`
 - **Dedicated agent profile homes:** `~/.prowl/agent-profiles/<uuid>/`

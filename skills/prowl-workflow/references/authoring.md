@@ -2,7 +2,7 @@
 
 Write `workflow.yaml` inside `<name>.pwlworkflow`. Validate the **directory** with
 `prowl workflow validate <name>.pwlworkflow`. `prowl workflow schema` prints the v1 schema.
-User bundles live at `~/.prowl/workflows/`; repository bundles at `.prowl/workflows/` under
+User bundles live at `~/.prowl/config/workflows/` (the old path `~/.prowl/workflows/` is a link to it); repository bundles at `.prowl/workflows/` under
 the repository root. Repository IDs shadow user IDs. `prowl.*` IDs are reserved for built-ins.
 There is no previously released workflow format or migration step.
 

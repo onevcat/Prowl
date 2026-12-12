@@ -47,9 +47,66 @@ nonisolated public struct WorkflowSources: Equatable, Sendable {
   public static let bundleDirectoryName = "workflows"
   public static let repoRelativePath = ".prowl/workflows"
 
+  /// The user's workflows: `~/.prowl/config/workflows`, in the portable config folder
+  /// (docs-ai 101). Earlier builds used `~/.prowl/workflows`; that folder is still the
+  /// answer while it exists and the new one does not (the move did not happen yet).
   public static func userDirectory(home: URL) -> URL {
-    home.appending(path: ".prowl", directoryHint: .isDirectory)
+    userDirectory(prowlDirectory: home.appending(path: ".prowl", directoryHint: .isDirectory))
+  }
+
+  public static func userDirectory(prowlDirectory: URL) -> URL {
+    let current = currentUserDirectory(prowlDirectory: prowlDirectory)
+    let legacy = legacyUserDirectory(prowlDirectory: prowlDirectory)
+    let fileManager = FileManager.default
+    if !fileManager.fileExists(atPath: current.path(percentEncoded: false)),
+      fileManager.fileExists(atPath: legacy.path(percentEncoded: false))
+    {
+      return legacy
+    }
+    return current
+  }
+
+  public static func currentUserDirectory(prowlDirectory: URL) -> URL {
+    prowlDirectory.appending(path: "config", directoryHint: .isDirectory)
       .appending(path: userDirectoryName, directoryHint: .isDirectory)
+  }
+
+  public static func legacyUserDirectory(prowlDirectory: URL) -> URL {
+    prowlDirectory.appending(path: userDirectoryName, directoryHint: .isDirectory)
+  }
+
+  private static func linkPath(_ url: URL) -> String {
+    var path = url.path(percentEncoded: false)
+    while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+    return path
+  }
+
+  /// Moves the user's workflows of earlier builds into the portable config folder, and
+  /// leaves a link at the old path so that old paths and scripts continue to work. A folder
+  /// that is a link already (to a dotfiles repository) is not moved: the new path becomes a
+  /// link to the same place. Does nothing when the new path exists.
+  public static func migrateUserDirectory(prowlDirectory: URL, fileManager: FileManager = .default) throws {
+    let current = currentUserDirectory(prowlDirectory: prowlDirectory)
+    let legacy = legacyUserDirectory(prowlDirectory: prowlDirectory)
+    // No trailing slash: with one, the calls below follow a link and do not read it.
+    let currentPath = linkPath(current)
+    let legacyPath = linkPath(legacy)
+    // `attributesOfItem` does not follow a link, so a dangling link counts as present.
+    guard (try? fileManager.attributesOfItem(atPath: currentPath)) == nil,
+      let legacyAttributes = try? fileManager.attributesOfItem(atPath: legacyPath)
+    else { return }
+    try fileManager.createDirectory(at: current.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if legacyAttributes[.type] as? FileAttributeType == .typeSymbolicLink {
+      let destination = try fileManager.destinationOfSymbolicLink(atPath: legacyPath)
+      let target = URL(
+        filePath: destination, directoryHint: .isDirectory, relativeTo: legacy.deletingLastPathComponent())
+      try fileManager.createSymbolicLink(
+        atPath: currentPath, withDestinationPath: target.standardizedFileURL.path(percentEncoded: false))
+      return
+    }
+    try fileManager.moveItem(at: legacy, to: current)
+    // A relative link: the `.prowl` folder can move.
+    try fileManager.createSymbolicLink(atPath: legacyPath, withDestinationPath: "config/\(userDirectoryName)")
   }
 
   public static func repoDirectory(root: URL) -> URL {
