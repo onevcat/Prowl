@@ -52,10 +52,9 @@ struct RepositorySettingsCleanupTests {
     #expect(RepositorySettingsCleanup.staleDirectories(in: root, knownLocations: [], now: now).isEmpty)
   }
 
-  @Test(.dependencies) func firstLiveLoadStartsTheCleanupOneTime() async {
+  @Test(.dependencies) func liveLoadStartsTheCleanupButTheSnapshotDoesNot() async {
     let root = URL(fileURLWithPath: "/tmp/cleanup-repo")
     let repository = Repository(id: root.path, rootURL: root, name: "cleanup-repo", kind: .plain, worktrees: [])
-    let hidden = PersistedRepositoryEntry(path: "/tmp/stored-only", kind: .git)
     let calls = LockIsolated<[[RepositoryLocation]]>([])
     let store = TestStore(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
@@ -63,23 +62,19 @@ struct RepositorySettingsCleanupTests {
       $0[RepositorySettingsCleanupClient.self].removeStaleDirectories = { locations in
         calls.withValue { $0.append(locations) }
       }
-      $0[RepositoryPersistenceClient.self].loadRepositoryEntries = { [hidden] }
     }
     store.exhaustivity = .off
 
-    // A normal launch shows the snapshot of the last launch first. That is not a live load.
+    // A normal launch shows the snapshot of the last launch first. Its list can be old, so
+    // it must not start the cleanup.
     await store.send(.repositorySnapshotLoaded([repository]))
     await store.finish()
     #expect(calls.value.isEmpty)
 
     await store.send(.repositoriesLoaded([repository], failures: [], roots: [repository.location], animated: false))
     await store.finish()
-    await store.send(.repositoriesLoaded([repository], failures: [], roots: [repository.location], animated: false))
-    await store.finish()
 
     #expect(calls.value.count == 1)
     #expect(calls.value.first?.contains(repository.location) == true)
-    // A stored entry that the app does not show keeps its settings too.
-    #expect(calls.value.first?.contains(hidden.location) == true)
   }
 }

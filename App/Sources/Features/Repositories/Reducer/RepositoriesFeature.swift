@@ -425,10 +425,6 @@ struct RepositoriesFeature {
     var worktreeOrderByRepository: [Repository.ID: [Worktree.ID]] = [:]
     var isOpenPanelPresented = false
     var isInitialLoadComplete = false
-    /// True after the first live load started the cleanup of stale settings folders. The
-    /// snapshot of the last launch also sets `isInitialLoadComplete`, so that flag cannot
-    /// tell the first live load.
-    var didStartRepositorySettingsCleanup = false
     var pendingWorktrees: [PendingWorktree] = []
     var pendingSetupScriptWorktreeIDs: Set<Worktree.ID> = []
     var pendingTerminalFocusWorktreeIDs: Set<Worktree.ID> = []

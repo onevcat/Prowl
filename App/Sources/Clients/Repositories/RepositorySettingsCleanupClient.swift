@@ -5,17 +5,27 @@ import Foundation
 /// Each repository that the user adds gets a folder there, and nothing removed it: temporary
 /// repositories left one folder each for ever.
 nonisolated struct RepositorySettingsCleanupClient: Sendable {
-  /// Moves the stale folders to the Trash. `knownLocations` are all the repositories of the
-  /// app at this moment.
+  /// Moves the stale folders to the Trash. `knownLocations` are the repositories of the app
+  /// after a live load. The live client does the work at the first call of a launch only.
   var removeStaleDirectories: @Sendable (_ knownLocations: [RepositoryLocation]) async -> Void
 }
 
 nonisolated extension RepositorySettingsCleanupClient: DependencyKey {
+  private static let didRun = LockIsolated(false)
+
   static var liveValue: RepositorySettingsCleanupClient {
     RepositorySettingsCleanupClient(removeStaleDirectories: { knownLocations in
+      let isFirstCall = didRun.withValue { didRun in
+        defer { didRun = true }
+        return !didRun
+      }
+      guard isFirstCall else { return }
+      // The stored entries include the remote folders that are hidden while remote folders
+      // are off. The app does not load them, but they keep their settings.
+      let stored = await RepositoryPersistenceClient.liveValue.loadRepositoryEntries().map(\.location)
       let fileManager = FileManager.default
       let stale = RepositorySettingsCleanup.staleDirectories(
-        in: ProwlPaths.repositorySettingsDirectory, knownLocations: knownLocations, now: Date())
+        in: ProwlPaths.repositorySettingsDirectory, knownLocations: knownLocations + stored, now: Date())
       for directory in stale {
         do {
           try fileManager.trashItem(at: directory, resultingItemURL: nil)
