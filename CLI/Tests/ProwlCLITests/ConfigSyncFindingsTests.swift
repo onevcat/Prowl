@@ -327,6 +327,42 @@ final class ConfigSyncFindingsTests: XCTestCase {
     XCTAssertEqual(setup.findings.map(\.kind), [.homePath])
   }
 
+  // MARK: - Review round 3
+
+  func testNoDiffAttributeDoesNotHideAddedLines() async throws {
+    try fixture.writeProfile("A")
+    try writeCommands("{}\n")
+    try Data("commands.json -diff\n".utf8).write(to: fixture.paths.config.appending(path: ".gitattributes"))
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    let before = try fixture.output(["rev-parse", "refs/heads/main"], in: remote)
+    try writeCommands("{\"command\":\"\(token)\"}\n")
+
+    let commitError = await syncError { _ = try await self.fixture.sync().transfer(.sync, dryRun: false) }
+    XCTAssertEqual(commitError?.code, ConfigSyncErrorCode.findingsBlockCommit)
+
+    try fixture.run(["commit", "-qam", "by hand"], in: fixture.paths.config)
+    let pushError = await syncError { _ = try await self.fixture.sync().transfer(.push, dryRun: false) }
+    XCTAssertEqual(pushError?.code, ConfigSyncErrorCode.findingsBlockPush)
+    XCTAssertEqual(try fixture.output(["rev-parse", "refs/heads/main"], in: remote), before)
+  }
+
+  func testCommitStopsWhenTheStagedTreeIsNotTheScannedTree() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let head = try fixture.output(["rev-parse", "HEAD"], in: fixture.paths.config)
+    try writeCommands("{\"command\":\"\(token)\"}\n")
+    let backend = GitConfigSyncBackend(paths: fixture.paths, shell: fixture.sync().shell)
+
+    // A file that changed after the scan: the scanned tree is not what `add -A` stages now.
+    let error = await syncError { try await backend.commitLocalChanges(expectedTree: "0000000000000000000000000000000000000000") }
+
+    XCTAssertEqual(error?.code, ConfigSyncErrorCode.changedDuringRun)
+    XCTAssertEqual(try fixture.output(["rev-parse", "HEAD"], in: fixture.paths.config), head)
+    XCTAssertEqual(try fixture.output(["diff", "--cached", "--name-only"], in: fixture.paths.config), [])
+    XCTAssertTrue(fixture.exists("commands.json"))
+  }
+
   func testCleanMergeOfAnAllowedRemoteValueIsNotBlocked() async throws {
     try fixture.writeProfile("A")
     _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))

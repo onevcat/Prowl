@@ -91,9 +91,10 @@ extension GitConfigSyncBackend {
         // Again on the repository itself, right before the commit: the files can change while
         // setup waits for the network (for example `gh repo create`).
         let repository = ConfigFolderDiscovery(kind: .repository(unborn: false), userEntryCount: 0, links: [])
-        plan.findings = try await scanLocalChanges(discovery: repository)
+        let candidate = try await scanLocalCandidate(discovery: repository)
+        plan.findings = candidate.findings
         try checkFindings(plan.findings, allowed: request.allowFindings, remoteTip: nil)
-        try await commitLocalChanges()
+        try await commitLocalChanges(expectedTree: candidate.tree)
       }
       if plan.existingOrigin == nil {
         try await require(git(["remote", "add", "origin", plan.remote.url]), "Cannot add the remote")
@@ -355,8 +356,23 @@ extension GitConfigSyncBackend {
     }
   }
 
-  func commitLocalChanges() async throws {
+  /// Stages everything and commits. With `expectedTree`, the staged tree must be the tree that the
+  /// scan checked: a file that changed in between would enter history unchecked, so the index goes
+  /// back to how it was and the run stops.
+  func commitLocalChanges(expectedTree: String? = nil) async throws {
+    let before = try await git(["write-tree"])
     try await require(git(["add", "-A"]), "Cannot stage the files of config/")
+    if let expectedTree {
+      let staged = try require(try await git(["write-tree"]), "Cannot read the staged files")
+      guard staged.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == expectedTree else {
+        if before.succeeded {
+          _ = try await git(["read-tree", before.stdout.trimmingCharacters(in: .whitespacesAndNewlines)])
+        }
+        throw ConfigSyncError(
+          ConfigSyncErrorCode.changedDuringRun,
+          "Files in config/ changed while Prowl checked them. Nothing is committed; run the command again.")
+      }
+    }
     let staged = try await git(["diff", "--cached", "--quiet"])
     guard !staged.succeeded else { return }
     try await require(git(["commit", "--quiet", "--no-edit", "-m", Self.commitMessage()]), "Cannot commit config/")

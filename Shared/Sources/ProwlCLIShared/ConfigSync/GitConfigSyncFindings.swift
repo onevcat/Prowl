@@ -8,10 +8,11 @@ extension GitConfigSyncBackend {
   static let diffOptions = [
     "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "core.quotePath=false",
   ]
-  /// `--inter-hunk-context=0` keeps `diff.interHunkContext` from joining hunks, `--no-textconv`
-  /// shows the stored bytes, not a configured conversion.
+  /// `--text`: a `-diff` attribute would show only "Binary files differ". `--inter-hunk-context=0`
+  /// keeps `diff.interHunkContext` from joining hunks, `--no-textconv` shows the stored bytes, not a
+  /// configured conversion.
   static let diffFormat = [
-    "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "-U0", "--text", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
     "--src-prefix=a/", "--dst-prefix=b/",
   ]
 
@@ -19,7 +20,13 @@ extension GitConfigSyncBackend {
   /// the same `add -A`, so ignored files and files that the user staged by force count as they
   /// will in the commit. The real index does not change, so a stop leaves nothing staged.
   func scanLocalChanges(discovery: ConfigFolderDiscovery) async throws -> [SyncFinding] {
-    guard case .repository = discovery.kind else { return try await scanFolderFiles() }
+    try await scanLocalCandidate(discovery: discovery).findings
+  }
+
+  /// The findings and the tree that the scan checked. The commit must be that tree
+  /// (`commitLocalChanges(expectedTree:)`).
+  func scanLocalCandidate(discovery: ConfigFolderDiscovery) async throws -> (findings: [SyncFinding], tree: String?) {
+    guard case .repository = discovery.kind else { return (try await scanFolderFiles(), nil) }
     let index = FileManager.default.temporaryDirectory.appending(path: "prowl-sync-scan-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: index) }
     let realIndex = config.appending(path: ".git/index")
@@ -40,7 +47,11 @@ extension GitConfigSyncBackend {
       try await shell.git(
         Self.diffOptions + ["diff", "--cached"] + Self.diffFormat + [base], repository: config, extra: extra),
       "Cannot scan")
-    return ConfigSyncScanner.scan(diff: diff.stdout, stage: .commit)
+    let tree = try require(try await shell.git(["write-tree"], repository: config, extra: extra), "Cannot scan")
+    return (
+      ConfigSyncScanner.scan(diff: diff.stdout, stage: .commit),
+      tree.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
   }
 
   /// A folder that is not a repository yet: the files that the first `git add -A` would take (a

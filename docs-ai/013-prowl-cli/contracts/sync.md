@@ -127,7 +127,8 @@ commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 `BRANCH_REQUIRED`, `BRANCH_NOT_FOUND`, `UNEXPECTED_BRANCH`, `ORIGIN_MISMATCH`,
 `PUSH_URL_UNSUPPORTED`, `CHOICE_REQUIRED`, `GIT_IDENTITY_MISSING`, `REPLACE_FAILED`,
 `SYNC_NOT_CONNECTED`, `MERGE_CONFLICT`, `RESOLUTION_NOT_STAGED`, `BEHIND_REMOTE`, `PUSH_REJECTED`,
-`REMOTE_BRANCH_MISSING`, `FINDINGS_BLOCK_COMMIT`, `FINDINGS_BLOCK_PUSH`, `IGNORED_FILE_IN_THE_WAY` (the remote tracks a path that Git ignores on this
+`REMOTE_BRANCH_MISSING`, `FINDINGS_BLOCK_COMMIT`, `FINDINGS_BLOCK_PUSH`, `CONFIG_CHANGED_DURING_RUN` (a file changed between the scan and
+the commit; nothing is committed), `IGNORED_FILE_IN_THE_WAY` (the remote tracks a path that Git ignores on this
 Mac; the pull stops before any checkout), `INVALID_ARGUMENT`.
 
 A real `pull`, `push`, `sync` or `abort` records `last_run` in `sync.json`, also when it fails.

@@ -80,11 +80,12 @@ extension GitConfigSyncBackend {
     } else {
       committed = try await changedPaths()
       if !committed.isEmpty {
-        run.add(try await scanLocalChanges(discovery: discovery))
+        let candidate = try await scanLocalCandidate(discovery: discovery)
+        run.add(candidate.findings)
         if !dryRun {
           try checkFindings(run.findings, allowed: allowFindings, remoteTip: nil)
           try await requireIdentityInRepository()
-          try await commitLocalChanges()
+          try await commitLocalChanges(expectedTree: candidate.tree)
         }
       }
     }

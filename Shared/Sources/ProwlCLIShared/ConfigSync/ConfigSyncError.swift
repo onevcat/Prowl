@@ -55,4 +55,5 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let ignoredFileInTheWay = "IGNORED_FILE_IN_THE_WAY"
   public static let findingsBlockCommit = "FINDINGS_BLOCK_COMMIT"
   public static let findingsBlockPush = "FINDINGS_BLOCK_PUSH"
+  public static let changedDuringRun = "CONFIG_CHANGED_DURING_RUN"
 }
