@@ -47,7 +47,7 @@ struct ActiveAgentEntry: Identifiable, Equatable, Sendable {
   /// The directory to resolve against this Mac's worktrees: nil for a remote agent, whose
   /// directory is a path on its host (docs-ai 084 C4).
   var localWorkingDirectory: URL? {
-    remote != nil ? nil : workingDirectory
+    remote == nil ? workingDirectory : nil
   }
 
   /// A remote agent's own worktree: its pane's remote folder, when the agent runs on that
