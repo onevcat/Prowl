@@ -55,7 +55,10 @@ wall time, first suite start and action end to locate a regression.
 | Build macro executables by hand | Replaying one module emission took 20.03 s with Debug tools and 11.91 s with optimized plugins. Xcode-built optimized tools reproduced the improvement at 21.12 to 12.44 s. Use the generated test xcconfig and let Xcode own the dependency graph. |
 | Start the full workspace in every host | Debug tests need AppKit and Ghostty. Skip repository startup. Check for a loaded XCTest class as well as the environment because shells can inherit session variables. |
 | Use real time for simulated deadlines | Move injected clocks past the deadline at the state transition under test. The late-save test still checks its error code. The watcher still crosses the 300 s safety refresh. Preserve real child processes, socket I/O and AppKit presentation frames. |
+| Run each CLI XCTest in a separate SwiftPM process | Batch methods to avoid hundreds of launches. A four-worker direct run of 117 socket cases took 6.92 s, down from 22.88 s serially. The old teardown removed other workers' sockets and caused five failures. Keep the process ownership check. |
+| Parse concatenated CLI logs as one report | The formatter counted only the last XCTest batch and Swift Testing. Format each process separately. Compare the multiset of completed XCTest methods to discovery, even on a zero exit status. |
 | Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
+| Poll the terminal with the parser deadline clock | The injected clock stayed still during real IO in `MirrorReplicaInputTests`. Both title variants timed out when the grid changed. Keep polling and deadline clocks separate. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
 | Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
 | Use one large cache for every PR revision | Large entries compete with the default branch's reusable entries. Only main publishes the large caches. Use distinct input timestamps for App and CLI builds. |
@@ -119,6 +122,11 @@ Measure the next real burst before estimating a queue-time improvement.
   `SUPPORT`. Co-locate internal fixture consumers. Compare the slowest hosts on
   both machines before moving a suite. Balance compile work as well as execution.
   Recheck tests that share ports, defaults, temporary files or the main executor.
+- **CLI discovery.** Check the SwiftPM product path, test identifier syntax,
+  `xctest -XCTest` selectors, completion lines and Swift Testing count after a
+  toolchain change. Compare `make test-cli` with the two separate targets.
+  Leave time for process startup on the hosted runner. Verify that concurrent
+  runs preserve each other's sockets and still clean up files after a failure.
 - **Runner image and Actions.** Check the Xcode build number, absolute workspace
   path, Metal toolchain path, PATH order and macro link count. Remove the Metal
   workaround when fresh images have a stable path. Recheck Node support for

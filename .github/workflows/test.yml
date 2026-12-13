@@ -73,6 +73,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PROWL_CLI_TEST_WORKERS: 4
       MISE_HTTP_TIMEOUT: 120
       MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -96,7 +97,7 @@ jobs:
             App/Resources/prowl-cli/prowl
             App/Resources/prowl-mirror-relay/prowl-mirror-relay
           key: ${{ env.TOOLS_KEY }}
-      - run: make -k test-cli-unit test-cli-integration
+      - run: make test-cli
       - name: Save CLI build input times
         run: python3 scripts/ci-source-mtimes.py save
       # Only main saves large caches (see save-macos-caches). This job has the test products.

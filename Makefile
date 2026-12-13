@@ -68,7 +68,7 @@ BUILD ?=
 XCODEBUILD_FLAGS ?=
 BUILD_BENCHMARK_SCENARIO ?= ci
 BUILD_BENCHMARK_SAMPLES ?= 1
-PROWL_CLI_TEST_WORKERS ?= 4
+PROWL_CLI_TEST_WORKERS ?= 8
 CLI_INTEGRATION_TEST_FILTER ?= ProwlCLIIntegrationTests
 FORMAT_BASE_REF ?= origin/main
 # The same source set as before the move to the product layout (docs-ai 074).
@@ -100,7 +100,7 @@ TEST_SIGNING_ARGS := CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: build-ghostty-xcframework ensure-ghostty sync-ghostty generate ensure-project ensure-mirror-ios-project build-app build-cli build-cli-release embed-cli-debug embed-cli embed-docs embed-skills run-app install-dev-build install-release archive export-archive archive-mirror-ios testflight-mirror-ios format format-changed format-lint lint check test test-all test-app test-mirror-ios test-mirror-ios-unit test-mirror-android test-scripts test-cli-smoke test-cli-unit test-cli-integration benchmark-build bump-version log-stream agent-versions
+.PHONY: build-ghostty-xcframework ensure-ghostty sync-ghostty generate ensure-project ensure-mirror-ios-project build-app build-cli build-cli-release embed-cli-debug embed-cli embed-docs embed-skills run-app install-dev-build install-release archive export-archive archive-mirror-ios testflight-mirror-ios format format-changed format-lint lint check test test-all test-app test-mirror-ios test-mirror-ios-unit test-mirror-android test-scripts test-cli test-cli-smoke test-cli-unit test-cli-integration benchmark-build bump-version log-stream agent-versions
 .PHONY: test-agent-contracts _test-agent-contract-codex _test-agent-contract-export
 
 help:  # Display this help.
@@ -412,9 +412,8 @@ test: ensure-ghostty embed-cli-debug embed-docs embed-skills test-app
 # `xcodebuild test` in the same checkout can hang. The quick suites run first.
 test-all: # Run every test suite: scripts, CLI, Mac app, iOS mirror (unit and UI), Android mirror
 	$(MAKE) test-scripts
-	$(MAKE) test-cli-unit
 	$(MAKE) test-cli-smoke
-	$(MAKE) test-cli-integration
+	$(MAKE) test-cli
 	$(MAKE) test
 	$(MAKE) test-mirror-ios
 	$(MAKE) test-mirror-android
@@ -516,36 +515,27 @@ test-cli-smoke: build-cli # Smoke test CLI executable
 		"$$bin" skills list --json >"$$skills_response"; \
 	jq -e '.ok and .data.action == "list" and (.data.skills | map(.id)) == ["prowl-cli"]' "$$skills_response" >/dev/null
 
-test-cli-unit: # Run CLI and mirror relay unit tests via SwiftPM
+# Batch XCTest methods from one SwiftPM discovery. The combined target lets CI
+# reuse the discovery and the workers for both unit and integration tests.
+define run_cli_tests
 	@set -eo pipefail; \
-	test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
-	matching_test_count="$$(printf '%s\n' "$$test_list" | grep -Evc '$(CLI_INTEGRATION_TEST_FILTER)' || true)"; \
-	if [ "$$matching_test_count" -eq 0 ]; then \
-		echo "error: CLI unit filter matched zero tests" >&2; \
-		exit 1; \
-	fi; \
-	echo "CLI unit filter matched $$matching_test_count test(s)."; \
-	swift test --package-path "$(CLI_PACKAGE)" --skip-build --parallel --num-workers "$(PROWL_CLI_TEST_WORKERS)" \
-		--skip '$(CLI_INTEGRATION_TEST_FILTER)' 2>&1 \
-		| tee >(PROWL_TEST_PROGRESS_LABEL=cli-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
-		| mise exec -- xcsift -w --format toon; \
-	swift test --package-path "$(RELAY_PACKAGE)" 2>&1 \
-		| tee >(PROWL_TEST_PROGRESS_LABEL=relay-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
-		| mise exec -- xcsift -w --format toon
+	python3 scripts/run-cli-tests.py --package "$(CLI_PACKAGE)" --workers "$(PROWL_CLI_TEST_WORKERS)" \
+		--scope "$(1)" --integration-filter '$(CLI_INTEGRATION_TEST_FILTER)'; \
+	if [ "$(1)" != integration ]; then \
+		swift test --package-path "$(RELAY_PACKAGE)" 2>&1 \
+			| tee >(PROWL_TEST_PROGRESS_LABEL=relay-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
+			| mise exec -- xcsift -w --format toon; \
+	fi
+endef
 
-# These start the CLI against real sockets with short deadlines. Keep them serial.
-test-cli-integration: # Run CLI integration tests via SwiftPM
-	@set -eo pipefail; \
-	test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
-	matching_test_count="$$(printf '%s\n' "$$test_list" | grep -Ec '$(CLI_INTEGRATION_TEST_FILTER)' || true)"; \
-	if [ "$$matching_test_count" -eq 0 ]; then \
-		echo "error: CLI integration filter matched zero tests: $(CLI_INTEGRATION_TEST_FILTER)" >&2; \
-		exit 1; \
-	fi; \
-	echo "CLI integration filter matched $$matching_test_count test(s)."; \
-	swift test --package-path "$(CLI_PACKAGE)" --skip-build --filter '$(CLI_INTEGRATION_TEST_FILTER)' 2>&1 \
-		| tee >(PROWL_TEST_PROGRESS_LABEL=cli-integration awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
-		| mise exec -- xcsift -w --format toon
+test-cli: # Run CLI and relay tests
+	$(call run_cli_tests,all)
+
+test-cli-unit: # Run CLI and relay unit tests
+	$(call run_cli_tests,unit)
+
+test-cli-integration: # Run CLI socket integration tests
+	$(call run_cli_tests,integration)
 
 benchmark-build: ensure-ghostty embed-cli-debug embed-docs embed-skills ensure-project # Benchmark clean and compilation-cache build/test time
 	@BUILD_BENCHMARK_ROOT="$(CURRENT_MAKEFILE_DIR)/.build-benchmark/build-time" \

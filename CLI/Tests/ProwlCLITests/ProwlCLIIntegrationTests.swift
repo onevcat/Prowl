@@ -19,19 +19,20 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       .deletingLastPathComponent()
   }
 
-  /// Backstop cleanup for mock-server socket files. `MockSocketServer.stop()`
-  /// (run via `defer`) covers the normal and throwing paths, but a test process
-  /// killed mid-run (timeout, Ctrl-C) skips both `defer` and `deinit` and leaks
-  /// the bound socket. Sweep any leftover `prowl-cli-*` from the socket
-  /// directory after each test so they cannot accumulate. Matched by prefix
-  /// only (no `.sock` suffix), so a truncated name would still be caught.
-  override func tearDownWithError() throws {
-    let dir = Self.socketDirectory
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-    where name.hasPrefix("prowl-cli-") {
-      unlink((dir as NSString).appendingPathComponent(name))
+  /// The server normally unlinks its socket in `defer`. A killed worker cannot.
+  /// Sweep once per suite and leave other workers' live sockets alone.
+  override class func setUp() {
+    super.setUp()
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: socketDirectory)) ?? []
+    where name.hasPrefix(socketPrefix) && name.hasSuffix(".sock") {
+      guard let owner = pid_t(name.dropFirst(socketPrefix.count).prefix(while: { $0 != "-" })),
+        owner > 0, kill(owner, 0) == -1, errno == ESRCH
+      else { continue }
+      let path = (socketDirectory as NSString).appendingPathComponent(name)
+      var info = stat()
+      guard lstat(path, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFSOCK else { continue }
+      unlink(path)
     }
-    try super.tearDownWithError()
   }
 
   func testHelpAndVersionSmoke() throws {
@@ -3897,15 +3898,16 @@ final class ProwlCLIIntegrationTests: XCTestCase {
 
   /// Directory for mock-server socket files, kept deliberately short. AF_UNIX
   /// `sun_path` is capped at ~104 bytes; `NSTemporaryDirectory()` alone is ~49,
-  /// so `prowl-cli-<suffix>-<uuid>.sock` overflows and `bind()` silently
+  /// so a descriptive filename can overflow and `bind()` silently
   /// truncates the path. A truncated path would not match the string we pass to
   /// `unlink()`, leaking the socket file. `/tmp` keeps the full path well under
   /// the limit (and matches the CLI's own socket convention).
   private static let socketDirectory = "/tmp"
+  private static let socketPrefix = "prowl-cli-test-"
 
   private func temporarySocketPath(suffix: String) -> String {
-    let uuid = UUID().uuidString.lowercased()
-    let filename = "prowl-cli-\(suffix)-\(uuid).sock"
+    let uuid = UUID().uuidString.prefix(18)
+    let filename = "\(Self.socketPrefix)\(getpid())-\(suffix)-\(uuid).sock"
     let path = (Self.socketDirectory as NSString).appendingPathComponent(filename)
     // Fail fast if a future suffix pushes the path past the sun_path limit,
     // rather than letting bind() truncate and leak the socket again.

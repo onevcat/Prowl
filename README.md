@@ -385,6 +385,7 @@ in `GROUPS` in `scripts/test-slices.py`. Only helpers can belong to multiple bun
 
 ```bash
 make build-cli             # Build `prowl` CLI via SwiftPM
+make test-cli              # Run CLI unit, socket and relay tests with one CLI discovery
 make test-cli-smoke        # Quick CLI smoke checks
 make test-cli-unit         # CLI unit tests
 make test-cli-integration  # End-to-end CLI socket integration tests

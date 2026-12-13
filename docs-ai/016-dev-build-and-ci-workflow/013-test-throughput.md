@@ -64,10 +64,20 @@ Only the test xcconfig optimizes SwiftSyntax and the compiler plugins that use i
 The compiler runs these tools when it emits Prowl, even after a function-body edit.
 The app, runtime libraries and tests keep their inherited optimization level.
 
-Use four SwiftPM workers for CLI unit tests. Five socket tests failed in a parallel
-integration trial, so integration tests remain serial. The late-save test advances its
-injected time at the start of an add. The remote watcher test still crosses the 300 s
-safety refresh without driving thousands of unnecessary poll cycles.
+The late-save test advances its injected time at the start of an add. The remote
+watcher test still crosses the 300 s safety refresh without driving thousands of
+unnecessary poll cycles.
+
+`make test-cli` builds and lists the package tests once. It distributes XCTest
+methods among a small number of processes and leaves Swift Testing to SwiftPM.
+Run eight workers locally and four on hosted Macs. Set `PROWL_CLI_TEST_WORKERS`
+to adjust the limit. The separate unit and integration targets still work.
+Check the actual XCTest method names against discovery and the Swift Testing
+count against its summary. The relay remains a separate package.
+
+Each mock server unlinks its own socket. The cleanup for a killed process checks
+the PID in the filename and the file type and owner. Removing all files with the
+same prefix can disconnect another worker during an active test.
 
 The real terminal tests also exposed a race in the Mac display replica. Ghostty
 reports a requested surface size before its IO thread has resized the terminal.
@@ -75,3 +85,5 @@ A large initial frame can scroll its first rows into history. The replica checks
 the viewport cell offsets on the first frame and grid changes under the existing
 parse deadline. A steady grid keeps the direct send path. The regression test
 enlarges a quiet host and compares the complete VT snapshot without another write.
+The parse timeout uses the injected clock. Polling a real terminal uses the real
+clock, so a test can keep its timeout clock still during a resize.
