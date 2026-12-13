@@ -42,50 +42,39 @@ runs:
         ) </dev/null >"$dir/log" 2>&1 &
         echo "PROWL_METAL_PID=$!" >> "$GITHUB_ENV"
 
-    - name: Ghostty cache key
+    - name: Select build cache keys
       shell: bash
       run: |
         set -euo pipefail
-        GHOSTTY_SHA="$(git rev-parse HEAD:ThirdParty/ghostty)"
-        printf '%s\n' "GHOSTTY_SHA=$GHOSTTY_SHA" >> "$GITHUB_ENV"
-    - name: Ghostty cache
-      id: ghostty_cache
-      uses: actions/cache/restore@v4
-      with:
-        path: |
-          App/Frameworks/GhosttyKit.xcframework
-          App/Resources/ghostty
-          App/Resources/terminfo
-          .ghostty_hash
-          .ghostty_build_stamp
-        key: ${{ runner.os }}-${{ runner.arch }}-ghostty-v2-${{ env.GHOSTTY_SHA }}
-    - name: SPM cache
-      id: spm_cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/Library/Caches/prowl-spm-cache/SourcePackages
-        key: ${{ runner.os }}-${{ runner.arch }}-spm-v3-${{ hashFiles('.package.resolved') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-spm-v3-
-          ${{ runner.os }}-${{ runner.arch }}-spm-v1-
+        ghostty="$(git rev-parse HEAD:ThirdParty/ghostty)"
+        platform="${{ runner.os }}-${{ runner.arch }}"
+        base="$platform-app-incremental-v3-$XCODE_CACHE_ID-$APP_WORKSPACE_ID-$ghostty-"
+        prefix="${base}${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-"
+        {
+          echo "GHOSTTY_SHA=$ghostty"
+          echo "PROWL_GHOSTTY_CACHE_KEY=$platform-ghostty-v2-$ghostty"
+          echo "SPM_CACHE_BASE=$platform-spm-"
+          echo "PROWL_SPM_CACHE_KEY=$platform-spm-v3-${{ hashFiles('.package.resolved') }}"
+          echo "APP_CACHE_BASE=$base"
+          echo "APP_CACHE_PREFIX=$prefix"
+          echo "PROWL_APP_CACHE_KEY=${prefix}slice-${PROWL_CI_TEST_SLICE:-}-${{ hashFiles('scripts/test-slices.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}"
+        } >> "$GITHUB_ENV"
 
-    - name: App incremental cache identity
-      shell: bash
-      run: |
-        set -euo pipefail
-        echo "APP_CACHE_PREFIX=${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-$APP_WORKSPACE_ID-${{ env.GHOSTTY_SHA }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-" >> "$GITHUB_ENV"
-    # Prefer this slice's test build. A different slice still has the same
-    # dependencies and app. Xcode rebuilds the test target for the new file list.
-    - name: App incremental build cache
-      id: app_cache
-      uses: actions/cache/restore@v4
+    - name: Restore the cache client
+      id: client
+      uses: actions/cache@v4
       with:
-        path: ${{ env.PROWL_DERIVED_DATA_PATH }}
-        key: ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-${{ hashFiles('scripts/test-slices.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}
-        restore-keys: |
-          ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-
-          ${{ env.APP_CACHE_PREFIX }}
-          ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-
+        path: .github/actions/restore-macos-caches/node_modules
+        key: mac-cache-client-v1-${{ hashFiles('.github/actions/restore-macos-caches/package-lock.json') }}
+    - name: Install the cache client
+      if: steps.client.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: .github/actions/restore-macos-caches
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - uses: ./.github/actions/restore-macos-caches
+      with:
+        stage-tools: ${{ inputs.stage-tools }}
+
     - name: Check the Metal toolchain path
       shell: bash
       run: |
@@ -98,7 +87,7 @@ runs:
         fi
 
     - name: Ensure ghostty
-      if: steps.ghostty_cache.outputs.cache-hit != 'true'
+      if: env.PROWL_GHOSTTY_CACHE_HIT != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -110,24 +99,12 @@ runs:
         printf '%s\n' "$GHOSTTY_SHA" > .ghostty_hash
         touch .ghostty_build_stamp
 
-    # Give the CLI job time to publish new tools while we restore the big entries.
+    # A CLI job might have published the tools during the longer downloads.
     - uses: ./.github/actions/restore-cli-cache
+      if: env.PROWL_TOOLS_CACHE_HIT != 'true'
       with:
         stage-tools: ${{ inputs.stage-tools }}
 
     - name: Restore unchanged App source times
       shell: bash
       run: python3 scripts/ci-source-mtimes.py restore --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"
-
-    - name: Cache keys for save-macos-caches
-      shell: bash
-      run: |
-        set -euo pipefail
-        {
-          echo "PROWL_GHOSTTY_CACHE_KEY=${{ steps.ghostty_cache.outputs.cache-primary-key }}"
-          echo "PROWL_GHOSTTY_CACHE_HIT=${{ steps.ghostty_cache.outputs.cache-hit }}"
-          echo "PROWL_SPM_CACHE_KEY=${{ steps.spm_cache.outputs.cache-primary-key }}"
-          echo "PROWL_SPM_CACHE_HIT=${{ steps.spm_cache.outputs.cache-hit }}"
-          echo "PROWL_APP_CACHE_KEY=${{ steps.app_cache.outputs.cache-primary-key }}"
-          echo "PROWL_APP_CACHE_HIT=${{ steps.app_cache.outputs.cache-hit }}"
-        } >> "$GITHUB_ENV"
