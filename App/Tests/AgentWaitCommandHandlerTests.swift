@@ -433,15 +433,11 @@ struct AgentWaitCommandHandlerTests {
         ))
     }
 
-    for _ in 0..<10 where store.subscriberCount(surfaceID: surfaceID) == 0 {
-      await Task.yield()
-    }
+    await waitUntil { store.subscriberCount(surfaceID: surfaceID) > 0 }
     #expect(store.subscriberCount(surfaceID: surfaceID) == 1)
     task.cancel()
     _ = await task.value
-    for _ in 0..<10 where store.subscriberCount(surfaceID: surfaceID) != 0 {
-      await Task.yield()
-    }
+    await waitUntil { store.subscriberCount(surfaceID: surfaceID) == 0 }
     #expect(store.subscriberCount(surfaceID: surfaceID) == 0)
   }
 
@@ -527,9 +523,7 @@ struct AgentWaitCommandHandlerTests {
         ))
     }
 
-    for _ in 0..<10 where subscriptionCount < 2 {
-      await Task.yield()
-    }
+    await waitUntil { subscriptionCount >= 2 }
     #expect(subscriptionCount == 2)
     task.cancel()
     _ = await task.value

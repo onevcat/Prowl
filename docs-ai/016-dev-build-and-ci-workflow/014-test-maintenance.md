@@ -266,6 +266,7 @@ do not use this wrapper.
 | Wait for a new animation on every layout callback | A callback that leaves hover unchanged creates no transaction. Assert the return value of each callback and keep the frames from the actual resize. Still drive AppKit through real hover and layout transitions. |
 | Reject any occurrence of the digits 7501 in plain-shell output | A working directory can contain those digits. A path ending in `/7501` reproduced the failure. Check for the OSC introducer, number and delimiter together. |
 | Use real time for simulated deadlines | Move injected clocks past the deadline at the state transition under test. The late-save test still checks its error code. The watcher still crosses the 300 s safety refresh. Preserve real child processes, socket I/O and AppKit presentation frames. |
+| Wait ten scheduler turns for a subscription | [Run 3779](https://github.com/onevcat/Prowl/actions/runs/49168315535/attempts/1) saw one subscription after an overflow instead of two. Delivering the overflow after 100 yields reproduced the failure five times. Use the existing bounded `waitUntil` helper for registration, resubscription and cancellation. Keep the exact count assertions. The delayed case passed 150 repetitions and the three ordinary cases passed 100 each. |
 | Run each CLI XCTest in a separate SwiftPM process | Batch methods to avoid hundreds of launches. A four-worker direct run of 117 socket cases took 6.92 s, down from 22.88 s serially. The old teardown removed other workers' sockets and caused five failures. Keep the process ownership check. |
 | Parse concatenated CLI logs as one report | The formatter counted only the last XCTest batch and Swift Testing. Format each process separately. Compare the multiset of completed XCTest methods to discovery, even on a zero exit status. |
 | Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
@@ -374,6 +375,13 @@ cache key includes the settings and the timestamp script. The Mac build
 still ignores the iOS client source files. Check the project list
 again when adding a workspace member or a configuration include. Keep the
 normal Xcode validation of a restored plan.
+
+In the second diagnostic attempt, the settings signature of ProwlMirror-iOS
+was the only change for each corresponding slice. [Run 3778](https://github.com/onevcat/Prowl/actions/runs/49167644942)
+prepared new app caches with the iOS settings timestamps. Restoring them
+on three new Macs reduced the build description tasks to 0.40, 0.26 and
+0.66 s with the same 3, 2 and 3 Swift compile tasks. That first run exposed
+the observation test above. Exclude it from successful workflow times.
 
 ## Cache restore order
 
