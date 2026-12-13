@@ -797,6 +797,7 @@ struct RepositoriesFeature {
   @Dependency(GithubIntegrationClient.self) var githubIntegration
   @Dependency(OpenURLClient.self) var openURLClient
   @Dependency(RepositoryPersistenceClient.self) var repositoryPersistence
+  @Dependency(RepositorySettingsCleanupClient.self) var repositorySettingsCleanup
   @Dependency(ShellClient.self) var shellClient
   @Dependency(\.date.now) var now
   @Dependency(\.continuousClock) var clock

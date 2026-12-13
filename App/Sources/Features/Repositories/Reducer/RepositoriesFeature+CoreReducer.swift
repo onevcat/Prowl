@@ -322,6 +322,19 @@ extension RepositoriesFeature {
       {
         allEffects.append(effect)
       }
+      // After a live load the list of repositories is complete. The client does the work
+      // one time for each launch. Every location that can key a settings folder must be in
+      // the list: a folder that is not goes to the Trash.
+      let knownLocations =
+        roots + state.repositories.map(\.location)
+        + state.repositories.flatMap { $0.worktrees.map(\.repositoryLocation) }
+        // A workspace child keeps the settings of its source repository, also when that
+        // repository is not in the sidebar by itself.
+        + state.allResolvedWorkspaceChildren().map { RepositoryLocation.local($0.repositoryRootURL) }
+      allEffects.append(
+        .run { _ in
+          await repositorySettingsCleanup.removeStaleDirectories(knownLocations)
+        })
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
       allEffects.append(effectAfterLoad(state: &state))
