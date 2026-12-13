@@ -146,6 +146,67 @@ struct UserGlobalSettingsStoreTests {
     #expect(try disk.store(layout).load(initialValue: .default).agentProfiles[1].name == "Beta from Git")
   }
 
+  // MARK: - Stale saves (docs-ai 102 S5)
+
+  @Test func saveBeforeTheReloadDoesNotRevertAPulledProfile() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    let alphaURL = layout.profileURL(directoryName: alphaID.uuidString)
+    // A pull changes Alpha; the watch has not reloaded yet.
+    let pulled = Data(#"{"id":"\#(alphaID.uuidString)","name":"Alpha from Git","runtime":"codex"}"#.utf8)
+    try disk.memory.save(pulled, alphaURL)
+
+    value.agentProfiles[0].model = "gpt"
+    #expect(throws: UserGlobalSettingsStoreError.changedOnDisk) { try store.save(value) }
+    #expect(try disk.memory.load(alphaURL) == pulled)
+  }
+
+  @Test func removalBeforeTheReloadDoesNotDropAPulledProfile() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    let betaURL = layout.profileURL(directoryName: betaID.uuidString)
+    let pulled = Data(#"{"id":"\#(betaID.uuidString)","name":"Beta from Git","runtime":"claude"}"#.utf8)
+    try disk.memory.save(pulled, betaURL)
+
+    value.agentProfiles.removeAll { $0.id == betaID }
+    #expect(throws: UserGlobalSettingsStoreError.changedOnDisk) { try store.save(value) }
+    #expect(try disk.memory.load(betaURL) == pulled)
+  }
+
+  @Test func firstCommandSaveOnAFreshMacWorks() throws {
+    let disk = RecordingStorage()
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+    value.customCommands = sample.customCommands
+    value.disabledWorkflowIDs = ["user/review"]
+
+    try store.save(value)
+
+    #expect(try disk.store(layout).load(initialValue: .default).customCommands == sample.customCommands)
+  }
+
+  @Test func editAndRemovalOfAFileThatIsNotNormalizedWork() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    // Compact JSON from another tool: the same value, other bytes.
+    let betaURL = layout.profileURL(directoryName: betaID.uuidString)
+    let compact = Data(#"{"id":"\#(betaID.uuidString)","name":"Beta","runtime":"claude"}"#.utf8)
+    try disk.memory.save(compact, betaURL)
+    let store = disk.store(layout)
+    var value = try store.load(initialValue: .default)
+
+    value.agentProfiles[1].model = "opus"
+    try store.save(value)
+    value.agentProfiles.removeAll { $0.id == betaID }
+    try store.save(value)
+
+    #expect(try disk.store(layout).load(initialValue: .default).agentProfiles.map(\.name) == ["Alpha"])
+  }
+
   @Test func removedProfileLosesItsFileButAnExternalProfileStays() throws {
     let disk = RecordingStorage()
     _ = try seedLegacy(sample, in: disk)
