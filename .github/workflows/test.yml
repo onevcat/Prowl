@@ -25,6 +25,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Limit Mac runner contention when several PRs arrive together. Compare the
+  # actual merge tree, including deletions. Main and unknown changes run all jobs.
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.scope.outputs.app }}
+      cli: ${{ steps.scope.outputs.cli }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: scripts/ci_test_scope.py
+          sparse-checkout-cone-mode: false
+      - id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_test_scope.py
+
   checks:
     runs-on: xcode-27
     timeout-minutes: 25
@@ -40,10 +62,12 @@ jobs:
       # format-lint is the swift-format half of `make check`; without it a change that fails
       # `make check` locally could still pass CI (#503, #575). `-k` runs every check after one
       # fails, so a single run reports all of them.
-      - run: make -k lint format-lint check-localization test-scripts
+      - run: make -k embed-docs lint format-lint check-localization test-scripts
 
   # SwiftPM tests and source checks have independent inputs and can run concurrently.
   cli:
+    needs: scope
+    if: needs.scope.outputs.cli != 'false'
     runs-on: xcode-27
     timeout-minutes: 25
     permissions:
@@ -85,6 +109,8 @@ jobs:
           key: ${{ env.PROWL_CLI_CACHE_KEY }}
 
   build:
+    needs: scope
+    if: needs.scope.outputs.app != 'false'
     # Each runner compiles and tests one disjoint set of files. The app and
     # dependencies use the same incremental inputs on every runner.
     strategy:
@@ -95,7 +121,7 @@ jobs:
     # so .package.resolved changes with the Xcode major version. Use the same Xcode as local
     # builds and releases. GitHub marks this image as a preview until a macos-27 label exists.
     runs-on: xcode-27
-    # A green run takes 6 to 11 minutes, and a cold App build takes 11 to 22. The test
+    # A warm run takes about 5 to 7 minutes. Cold builds can take much longer. The test
     # watchdog stops a hung test run sooner; this limit stops anything else that hangs. Without
     # it the default is 6 hours, so a stuck run had to be cancelled by hand.
     timeout-minutes: 45
