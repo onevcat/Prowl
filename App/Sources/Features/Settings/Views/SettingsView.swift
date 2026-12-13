@@ -39,6 +39,8 @@ struct SettingsView: View {
           .tag(SettingsSection.customCommands)
         Label("Remote Mirror", systemImage: "network")
           .tag(SettingsSection.remoteMirror)
+        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+          .tag(SettingsSection.sync)
         Label("Advanced", systemImage: "gearshape.2")
           .tag(SettingsSection.advanced)
 
@@ -140,6 +142,16 @@ struct SettingsView: View {
         SettingsDetailView {
           RemoteMirrorSettingsView(store: settingsStore)
             .navigationTitle("Remote Mirror")
+        }
+      case .sync:
+        SettingsDetailView {
+          if let syncStore = settingsStore.scope(state: \.sync, action: \.sync) {
+            SyncSettingsView(store: syncStore)
+              .navigationTitle("Sync")
+          } else {
+            ProgressView()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
         }
       case .agentDisplay:
         SettingsDetailView {

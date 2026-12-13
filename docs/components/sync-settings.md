@@ -73,6 +73,13 @@ that you can give to a coding agent. Resolve the files, stage them with
 
 See [cli](cli.md#prowl-sync) for every option.
 
+**In Settings.** Settings › **Sync** does the same without the command line: **Connect**,
+**Sync Now** (with **Only Bring In Changes** and **Only Send Changes**), **Stop Syncing…**,
+and for a conflict **Copy Prompt for an Agent**, **Undo the Pull** and **Finish Pull** /
+**Finish Sync**. Prowl syncs only when you choose **Sync Now** or run the command. It uses the same
+operations and lock as `prowl sync`, so a sync from the CLI and one from Settings never
+run at the same time.
+
 ## Put the folder in Git by hand
 
 ```bash

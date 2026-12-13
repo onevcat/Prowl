@@ -1,0 +1,138 @@
+import AppKit
+import ComposableArchitecture
+import Foundation
+import ProwlCLIShared
+
+/// A failure of a sync operation, for the Settings page. It keeps the data of a conflict and of a
+/// findings stop, which the page shows.
+nonisolated struct ConfigSyncFailure: Error, Equatable, Sendable {
+  let code: String
+  let message: String
+  var conflict: SyncConflictDetails?
+  var findings: SyncFindingsDetails?
+
+  init(code: String, message: String, conflict: SyncConflictDetails? = nil, findings: SyncFindingsDetails? = nil) {
+    self.code = code
+    self.message = message
+    self.conflict = conflict
+    self.findings = findings
+  }
+
+  init(_ error: any Error) {
+    if let failure = error as? ConfigSyncFailure {
+      self = failure
+    } else if let error = error as? ConfigSyncError {
+      self.init(code: error.code, message: error.message, conflict: error.conflict, findings: error.findings)
+    } else {
+      self.init(code: ConfigSyncErrorCode.failed, message: error.localizedDescription)
+    }
+  }
+}
+
+/// Settings › Sync (docs-ai 102 S4): the same shared operations, `sync.json` and lock as `prowl
+/// sync`. Every call runs Git off the main actor.
+struct ConfigSyncClient: Sendable {
+  var status: @Sendable () async throws -> SyncStatusPayload
+  /// `setup git`; with `dryRun` it is the probe that Connect runs first.
+  var setup: @Sendable (GitSyncSetupRequest) async throws -> SyncSetupPayload
+  var transfer: @Sendable (_ action: SyncTransferAction, _ allowFindings: Bool) async throws -> SyncTransferPayload
+  var abort: @Sendable () async throws -> SyncAbortPayload
+  var disconnect: @Sendable () async throws -> SyncDisconnectPayload
+  /// `gh` is installed and signed in, so **Create a private GitHub repository** can work.
+  var gitHubSignedIn: @Sendable () async -> Bool
+  /// Conflict details for paths that Git still has unmerged after the page opens again; the kinds
+  /// are not known then.
+  var conflictDetails: @Sendable (_ paths: [String], _ action: SyncTransferAction) -> SyncConflictDetails
+  var reveal: @Sendable (_ relativePath: String?) -> Void
+  var copy: @Sendable (String) -> Void
+}
+
+extension ConfigSyncClient: DependencyKey {
+  static let liveValue = ConfigSyncClient.live(root: ProwlPaths.baseDirectory)
+
+  static let testValue = ConfigSyncClient(
+    status: { unimplementedStatus() },
+    setup: { _ in throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "setup") },
+    transfer: { _, _ in throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "transfer") },
+    abort: { throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "abort") },
+    disconnect: { throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "disconnect") },
+    gitHubSignedIn: { false },
+    conflictDetails: { paths, action in
+      SyncConflictDetails(
+        paths: paths.map { SyncConflictPath(path: $0, kind: .other) }, continueCommand: "prowl sync \(action.rawValue)",
+        abortCommand: "prowl sync abort", resolvePrompt: "Resolve \(paths.joined(separator: ", ")).")
+    },
+    reveal: { _ in },
+    copy: { _ in }
+  )
+
+  private nonisolated static func unimplementedStatus() -> SyncStatusPayload {
+    SyncStatusPayload(
+      state: .notSetUp, configPath: "/", backend: nil, branch: nil, origin: nil, gitOperation: nil, unmergedPaths: [],
+      changedPaths: [], fileCount: 0, pending: nil, remote: nil, pendingConflict: nil, lastRun: nil, warnings: [])
+  }
+
+  /// The app's own process has the launchd `PATH`, which often misses Homebrew; the common tool
+  /// folders are added so that `git` and `gh` resolve as they do in a terminal.
+  nonisolated static func environment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String:
+    String]
+  {
+    var environment = base
+    let extra = ["/opt/homebrew/bin", "/usr/local/bin"]
+    let path = (base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+    environment["PATH"] = (extra.filter { !path.contains($0) } + path).joined(separator: ":")
+    return environment
+  }
+
+  nonisolated static func live(root: URL) -> ConfigSyncClient {
+    let paths = ConfigSyncPaths(root: root)
+    @Sendable func sync() throws -> ConfigSync {
+      ConfigSync(paths: paths, shell: try ConfigSyncShell.current(environment: environment()))
+    }
+    @Sendable func mapped<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
+      do {
+        return try await body()
+      } catch let error as CancellationError {
+        throw error
+      } catch {
+        throw ConfigSyncFailure(error)
+      }
+    }
+    return ConfigSyncClient(
+      status: { try await mapped { try await sync().status() } },
+      setup: { request in try await mapped { try await sync().setupGit(request) } },
+      transfer: { action, allow in
+        try await mapped { try await sync().transfer(action, dryRun: false, allowFindings: allow) }
+      },
+      abort: { try await mapped { try await sync().abort(dryRun: false) } },
+      disconnect: { try await mapped { try sync().disconnect(dryRun: false) } },
+      gitHubSignedIn: {
+        guard let shell = try? ConfigSyncShell.current(environment: environment()), shell.ghPath != nil else {
+          return false
+        }
+        return (try? await shell.gh(["auth", "status", "--hostname", "github.com"]).succeeded) ?? false
+      },
+      conflictDetails: { unmerged, action in
+        SyncConflictDetails.make(
+          paths: unmerged.map { SyncConflictPath(path: $0, kind: .other) }, action: action.rawValue, syncPaths: paths)
+      },
+      reveal: { relativePath in
+        let url = relativePath.map { paths.config.appending(path: $0) } ?? paths.config
+        Task { @MainActor in NSWorkspace.shared.activateFileViewerSelecting([url]) }
+      },
+      copy: { text in
+        Task { @MainActor in
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(text, forType: .string)
+        }
+      }
+    )
+  }
+}
+
+extension DependencyValues {
+  var configSyncClient: ConfigSyncClient {
+    get { self[ConfigSyncClient.self] }
+    set { self[ConfigSyncClient.self] = newValue }
+  }
+}
