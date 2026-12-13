@@ -506,34 +506,6 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 			bash "$(CURRENT_MAKEFILE_DIR)/scripts/assert-xcresult-tests.sh" "$$result_bundle"; \
 		fi; \
 	}; \
-	process_cancellation_tests=( \
-		"$(TEST_TARGET)/ShellClientStreamingTests/cancellingRunStreamConsumerTerminatesProcessAfterItIsReady()" \
-		"$(TEST_TARGET)/ShellClientStreamingTests/runTerminatesReadyProcessWhenCallingTaskIsCancelled()" \
-		"$(TEST_TARGET)/ShellClientProbeTests/cancellationStopsProbeAndItsChildren()" \
-		"$(TEST_TARGET)/CodexConfigReadProcessTests/cancellationTerminatesParserAndRemovesScratchHomeWithoutDispatchSleep()" \
-	); \
-	skip_args=(); \
-	only_args=(); \
-	for test_id in "$${process_cancellation_tests[@]}"; do \
-		skip_args+=("-skip-testing:$$test_id"); \
-		only_args+=("-only-testing:$$test_id"); \
-	done; \
-	mirror_suites=(MirrorHostTests MirrorDevicePairingTests MirrorConnectionTests MirrorTerminalIntegrationTests MirrorReplicaInputTests); \
-	mirror_args=(); \
-	for suite in "$${mirror_suites[@]}"; do \
-		skip_args+=("-skip-testing:$(TEST_TARGET)/$$suite"); \
-		mirror_args+=("-only-testing:$(TEST_TARGET)/$$suite"); \
-	done; \
-	event_monitor_tests=( \
-		"$(TEST_TARGET)/GitWorktreeRegistryMonitorTests" \
-		"$(TEST_TARGET)/CLISocketServerTests/disconnectMonitorActivatesDuringCreation()" \
-		"$(TEST_TARGET)/CLISocketServerTests/disconnectMonitorOutlivesOriginalDescriptor()" \
-	); \
-	event_args=(); \
-	for test_id in "$${event_monitor_tests[@]}"; do \
-		skip_args+=("-skip-testing:$$test_id"); \
-		event_args+=("-only-testing:$$test_id"); \
-	done; \
 	rm -rf "$$result_root"/prowl-tests*.xcresult*; \
 	run_xcode_tests "$$result_root/prowl-tests.xcresult" build-for-testing ""; \
 	shard_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/prowl-test-shards.XXXXXX")"; \
@@ -545,19 +517,15 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	fi; \
 	[ -f "$$spec" ] || { echo "error: missing test run specification: $$spec" >&2; exit 1; }; \
 	xcodebuild test-without-building -parallel-testing-enabled NO -xctestrun "$$spec" -destination "platform=macOS,arch=$$(uname -m)" -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
-	printf '%s\n' "$${process_cancellation_tests[@]}" "$${event_monitor_tests[@]}" "$${mirror_suites[@]/#/$(TEST_TARGET)/}" >"$$shard_dir/excluded.txt"; \
-	shard_count="$$(python3 "$(CURRENT_MAKEFILE_DIR)/scripts/test-shards.py" --enumeration "$$shard_dir/tests.json" --costs "$(CURRENT_MAKEFILE_DIR)/scripts/test-suite-costs.json" --excluded "$$shard_dir/excluded.txt" --shards "$(PROWL_TEST_SHARDS)" --out "$$shard_dir")"; \
+	python3 scripts/test-shards.py --enumeration "$$shard_dir/tests.json" \
+		--costs scripts/test-suite-costs.json --shards "$(PROWL_TEST_SHARDS)" --out "$$shard_dir"; \
 	shard_pids=(); \
-	run_xcode_tests "$$result_root/prowl-event-monitor-tests.xcresult" test-without-building "" "$${event_args[@]}" & \
-	shard_pids+=("$$!"); \
-	run_xcode_tests "$$result_root/prowl-mirror-tests.xcresult" test-without-building "" "$${mirror_args[@]}" & \
-	shard_pids+=("$$!"); \
-	run_xcode_tests "$$result_root/prowl-process-cancellation-tests.xcresult" test-without-building 4 "$${only_args[@]}" & \
-	shard_pids+=("$$!"); \
-	for ((shard = 0; shard < shard_count; shard++)); do \
+	for plan in "$$shard_dir"/*.args; do \
+		name="$${plan##*/}"; name="$${name%.args}"; \
 		shard_args=(); \
-		while IFS= read -r argument; do shard_args+=("$$argument"); done <"$$shard_dir/shard$$shard.args"; \
-		( run_xcode_tests "$$result_root/prowl-tests-shard$$shard.xcresult" test-without-building "$$(cat "$$shard_dir/shard$$shard.count")" "$${shard_args[@]}" "$${skip_args[@]}" ) & \
+		while IFS= read -r argument; do shard_args+=("$$argument"); done <"$$plan"; \
+		run_xcode_tests "$$result_root/prowl-$$name.xcresult" test-without-building \
+			"$$(cat "$$shard_dir/$$name.count")" "$${shard_args[@]}" & \
 		shard_pids+=("$$!"); \
 	done; \
 	shards_failed=0; \

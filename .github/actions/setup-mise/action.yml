@@ -29,15 +29,14 @@ runs:
     - name: Use cached tools
       shell: bash
       run: |
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
         echo "MISE_DISABLE_TOOLS=node,zig,npm:create-dmg" >> "$GITHUB_ENV"
         ~/.local/bin/mise --version
     # swift-format ships inside the Xcode toolchain, not in a standard bin directory, and the
     # Makefile calls it unqualified. Taking it from the selected Xcode keeps CI on the same
-    # swift-format as local builds instead of pinning a second copy. Link only swift-format:
-    # adding the toolchain bin directory would also put its swift and clang ahead of the
-    # /usr/bin shims for every later step.
+    # swift-format as local builds instead of pinning a second copy. Reuse this directory
+    # for mise. Moving ~/.local/bin to the front changes Xcode linker task signatures
+    # and rebuilds every macro plugin in a restored build.
     - name: Put swift-format on PATH
       shell: bash
       run: |
@@ -47,5 +46,6 @@ runs:
         bin_dir="$RUNNER_TEMP/swift-format-bin"
         mkdir -p "$bin_dir"
         ln -sf "$SWIFT_FORMAT" "$bin_dir/swift-format"
+        ln -sf "$HOME/.local/bin/mise" "$bin_dir/mise"
         echo "$bin_dir" >> "$GITHUB_PATH"
         echo "swift-format $SWIFT_FORMAT_VERSION at $SWIFT_FORMAT"

@@ -1,5 +1,4 @@
 import importlib.util
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -72,24 +71,27 @@ class TestShardsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.suites_from(enumeration())
 
-    def test_writes_arguments_and_the_expected_count_of_each_shard(self):
+    def test_isolated_groups_and_shards_account_for_every_case(self):
+        tests = enumeration("ProwlTests/A/one()", "ProwlTests/A/two()", "ProwlTests/B/one()",
+                            "ProwlTests/C/one()", "ProwlTests/C/two()")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = root / "tests.json"
-            source.write_text(json.dumps(enumeration("ProwlTests/A/one()", "ProwlTests/A/two()", "ProwlTests/B/one()")))
-            costs = root / "costs.json"
-            costs.write_text("{}")
-            excluded = root / "excluded.txt"
-            excluded.write_text("ProwlTests/A/two()\n")
-            output = root / "out"
-            count = module.main([
-                "--enumeration", str(source), "--costs", str(costs), "--excluded", str(excluded),
-                "--shards", "2", "--out", str(output),
-            ])
-            self.assertEqual(count, 2)
-            lines = sorted((output / f"shard{index}.args").read_text() for index in range(2))
-            self.assertEqual(lines, ["-only-testing:ProwlTests/A\n", "-only-testing:ProwlTests/B\n"])
-            self.assertEqual(sorted((output / f"shard{index}.count").read_text() for index in range(2)), ["1\n", "1\n"])
+            module.write_plan(tests, {}, 2, root, {"special": ["A/two()", "C"]})
+            self.assertEqual((root / "special.count").read_text().strip(), "3")
+            self.assertEqual((root / "special.args").read_text().splitlines(),
+                             ["-only-testing:ProwlTests/A/two()", "-only-testing:ProwlTests/C"])
+            for i, suite in enumerate(["A", "B"]):
+                self.assertEqual((root / f"tests-shard{i}.count").read_text().strip(), "1")
+                lines = (root / f"tests-shard{i}.args").read_text().splitlines()
+                self.assertEqual(lines, [f"-only-testing:ProwlTests/{suite}",
+                                         "-skip-testing:ProwlTests/A/two()", "-skip-testing:ProwlTests/C"])
+
+    def test_stale_or_overlapping_isolated_selections_fail(self):
+        tests = enumeration("ProwlTests/A/one()", "ProwlTests/B/two()")
+        with tempfile.TemporaryDirectory() as directory:
+            for groups in [{"special": ["C"]}, {"first": ["A"], "second": ["A/one()"]}]:
+                with self.subTest(groups=groups), self.assertRaises(ValueError):
+                    module.write_plan(tests, {}, 2, Path(directory), groups)
 
 
 if __name__ == "__main__":

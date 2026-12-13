@@ -57,6 +57,14 @@ class AppBuildPathTests(unittest.TestCase):
                 '    names = ["BulkA/one()", "BulkB/two()", "BulkC/three()", "MirrorHostTests/four()",\n'
                 '             "GitWorktreeRegistryMonitorTests/five()",\n'
                 '             "CLISocketServerTests/disconnectMonitorActivatesDuringCreation()",\n'
+                '             "MirrorDevicePairingTests/test()", "MirrorConnectionTests/test()",\n'
+                '             "MirrorTerminalIntegrationTests/test()", "MirrorReplicaInputTests/test()",\n'
+                '             "CLISocketServerTests/disconnectMonitorOutlivesOriginalDescriptor()",\n'
+                '             "ShellClientStreamingTests/cancellingRunStreamConsumerTerminatesProcessAfterItIsReady()",\n'
+                '             "ShellClientStreamingTests/runTerminatesReadyProcessWhenCallingTaskIsCancelled()",\n'
+                '             "CodexConfigReadProcessTests/cancellationTerminatesParserAndRemovesScratchHomeWithoutDispatchSleep()",\n'
+                '             "ShellClientProbeTests/test()", "RemoteCommandRunnerTests/test()",\n'
+                '             "CodexShellProbeProcessTests/test()",\n'
                 '             "CLISocketServerTests/other()"]\n'
                 '    tests = [{"identifier": "ProwlTests/" + name} for name in names]\n'
                 '    path = sys.argv[sys.argv.index("-test-enumeration-output-path") + 1]\n'
@@ -126,6 +134,15 @@ class AppBuildPathTests(unittest.TestCase):
             runs = [call for call in calls if f"-only-testing:{target}" in call]
             self.assertEqual(len(runs), 1)
             self.assertEqual(runs[0][0], "test-without-building")
+
+    def test_real_process_deadlines_run_together_outside_the_bulk_shards(self):
+        result, calls = self.run_grouped_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [call for call in calls if "-only-testing:ProwlTests/RemoteCommandRunnerTests" in call]
+        self.assertEqual(len(runs), 1)
+        self.assertIn("-only-testing:ProwlTests/ShellClientProbeTests", runs[0])
+        self.assertIn("-only-testing:ProwlTests/CodexShellProbeProcessTests", runs[0])
+        self.assertNotIn(runs[0], self.bulk_calls(calls))
 
     def test_network_suite_failure_fails_the_app_test_target(self):
         result, calls = self.run_grouped_build(fail_mirror=True)

@@ -9,7 +9,6 @@ bundle, so a new suite always runs. The costs file only balances the shards.
 import argparse
 import json
 from pathlib import Path
-import sys
 
 # The cost of a test in a suite that the costs file does not list. Most tests take about this.
 DEFAULT_TEST_COST = 0.01
@@ -52,30 +51,70 @@ def partition(suites, costs, shard_count):
     return [shard["suites"] for shard in shards if shard["suites"]]
 
 
+# Real I/O deadlines must not share an executor with a TCA TestStore.
+ISOLATED = {
+    "mirror-tests": [
+        "MirrorHostTests", "MirrorDevicePairingTests", "MirrorConnectionTests",
+        "MirrorTerminalIntegrationTests", "MirrorReplicaInputTests",
+    ],
+    "event-monitor-tests": [
+        "GitWorktreeRegistryMonitorTests",
+        "CLISocketServerTests/disconnectMonitorActivatesDuringCreation()",
+        "CLISocketServerTests/disconnectMonitorOutlivesOriginalDescriptor()",
+    ],
+    "process-cancellation-tests": [
+        "ShellClientStreamingTests/cancellingRunStreamConsumerTerminatesProcessAfterItIsReady()",
+        "ShellClientStreamingTests/runTerminatesReadyProcessWhenCallingTaskIsCancelled()",
+        "CodexConfigReadProcessTests/cancellationTerminatesParserAndRemovesScratchHomeWithoutDispatchSleep()",
+        "ShellClientProbeTests", "RemoteCommandRunnerTests", "CodexShellProbeProcessTests",
+    ],
+}
+
+
+def write_plan(enumeration, costs, shard_count, output, isolated):
+    """Use the same enumeration for selection and for each xcresult count check."""
+    def write(name, selected, count, skipped=()):
+        args = [f"-only-testing:ProwlTests/{item}" for item in selected]
+        args.extend(f"-skip-testing:ProwlTests/{item}" for item in skipped)
+        (output / f"{name}.args").write_text("".join(f"{arg}\n" for arg in args))
+        (output / f"{name}.count").write_text(f"{count}\n")
+
+    excluded = [item for group in isolated.values() for item in group]
+    suites = suites_from(enumeration, [f"ProwlTests/{item}" for item in excluded])
+    identifiers = [test["identifier"] for value in enumeration["values"] for test in value.get("enabledTests", [])]
+    counts = {}
+    for name, group in isolated.items():
+        counts[name] = 0
+        for item in group:
+            selector = f"ProwlTests/{item}"
+            count = sum(is_excluded(test, [selector]) for test in identifiers)
+            if not count:
+                raise ValueError(f"No tests match {selector}")
+            counts[name] += count
+        write(name, group, counts[name])
+    if sum(suites.values()) + sum(counts.values()) != len(identifiers):
+        raise ValueError("Overlapping test selections")
+
+    shards = partition(suites, costs, shard_count)
+    for index, shard in enumerate(shards):
+        write(f"tests-shard{index}", shard, sum(suites[suite] for suite in shard), excluded)
+    print(f"{len(identifiers)} test(s) in {len(shards)} bulk shard(s) and {len(isolated)} isolated groups.")
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--enumeration", type=Path, required=True)
     parser.add_argument("--costs", type=Path, required=True)
-    parser.add_argument("--excluded", type=Path, required=True, help="one test or suite identifier in each line")
     parser.add_argument("--shards", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--target", default="ProwlTests")
     options = parser.parse_args(arguments)
     if options.shards < 1:
         parser.error("--shards must be positive")
 
-    excluded = [line for line in options.excluded.read_text().splitlines() if line]
-    suites = suites_from(json.loads(options.enumeration.read_text()), excluded)
-    shards = partition(suites, json.loads(options.costs.read_text()), options.shards)
-
     options.out.mkdir(parents=True, exist_ok=True)
-    for index, shard in enumerate(shards):
-        arguments_text = "".join(f"-only-testing:{options.target}/{suite}\n" for suite in shard)
-        (options.out / f"shard{index}.args").write_text(arguments_text)
-        (options.out / f"shard{index}.count").write_text(f"{sum(suites[suite] for suite in shard)}\n")
-    print(f"{sum(suites.values())} test(s) in {len(suites)} suite(s), {len(shards)} shard(s).", file=sys.stderr)
-    return len(shards)
+    write_plan(json.loads(options.enumeration.read_text()), json.loads(options.costs.read_text()),
+               options.shards, options.out, ISOLATED)
 
 
 if __name__ == "__main__":
-    print(main())
+    main()

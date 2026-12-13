@@ -31,9 +31,9 @@ struct WorktreeInfoWatcherManagerTests {
     let localCalls = LockIsolated<[String]>([])
     let remote = RemoteRepositoryFixtures.gitRepository()
     let remoteWorktree = try #require(remote.worktrees.first)
+    // Keep the normal refresh cadence. The clock must cross the 300 s safety
+    // refresh, but the test only needs to observe a second pull request refresh.
     let manager = WorktreeInfoWatcherManager(
-      focusedInterval: .milliseconds(80),
-      unfocusedInterval: .milliseconds(80),
       lineChangePhaseOffset: { _, _ in .zero },
       pullRequestPhaseOffset: { _, _ in .zero },
       worktreeFileEventMonitorFactory: { _, _ in
