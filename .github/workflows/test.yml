@@ -25,8 +25,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # These checks and the CLI tests need no App build. In their own job they do not take cores
-  # from the App compiler or its tests.
   checks:
     runs-on: xcode-27
     timeout-minutes: 25
@@ -39,15 +37,29 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-mise
-      - uses: ./.github/actions/restore-cli-cache
       # format-lint is the swift-format half of `make check`; without it a change that fails
       # `make check` locally could still pass CI (#503, #575). `-k` runs every check after one
       # fails, so a single run reports all of them.
-      - run: make -k lint format-lint check-localization test-scripts test-cli-smoke test-cli-unit test-cli-integration
+      - run: make -k lint format-lint check-localization test-scripts
+
+  # SwiftPM tests and source checks have independent inputs and can run concurrently.
+  cli:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      MISE_HTTP_TIMEOUT: 120
+      MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-mise
+      - uses: ./.github/actions/restore-cli-cache
+      - run: make -k test-cli-smoke test-cli-unit test-cli-integration
       - name: Save CLI build input times
         run: python3 scripts/ci-source-mtimes.py save
-      # Only main saves large caches (see save-macos-caches). This job has the test products
-      # too, so the build job does not save this entry.
+      # Only main saves large caches (see save-macos-caches). This job has the test products.
       - if: env.PROWL_CLI_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
@@ -79,13 +91,43 @@ jobs:
       PROWL_CI_BUILD_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
     steps:
       - uses: actions/checkout@v6
-        with:
-          submodules: recursive
+      # GhosttyKit comes from a pinned artifact. The source fallback initializes its submodule.
+      - run: git submodule update --init ThirdParty/git-wt
       - uses: ./.github/actions/setup-macos
-      - name: Stage debug app resources
-        run: make embed-cli-debug embed-docs embed-skills
-      - name: Generate workspace
-        run: make ensure-project
+        with:
+          stage-tools: 'true'
+      - name: Stage resources and identify workspace inputs
+        run: |
+          make sync-cli-version embed-docs embed-skills
+          # Tuist expands Mirror globs. Xcode discovers App/Sources and App/Tests
+          # through synchronized folders. The lockfile symlink contains the checkout path.
+          inputs="$(git ls-tree -r HEAD -- Tuist.swift Workspace.swift .package.resolved mise.toml \
+            App/Project.swift App/Config App/Resources/Credits.rtf Mirror/iOS Mirror/Shared \
+            Mirror/Relay/Sources/MirrorRelayProtocol Mirror/Fixtures | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "WORKSPACE_KEY=workspace-v1-$XCODE_CACHE_ID-$APP_WORKSPACE_ID-$GHOSTTY_SHA-$inputs" >> "$GITHUB_ENV"
+      - name: Restore generated workspace
+        id: workspace
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Prowl.xcworkspace
+            App/Prowl.xcodeproj
+            Mirror/iOS/ProwlMirror-iOS.xcodeproj
+          key: ${{ env.WORKSPACE_KEY }}
+      - name: Generate workspace on a miss
+        run: |
+          if [[ "${{ steps.workspace.outputs.cache-hit }}" == true ]]; then
+            touch .tuist_generated_stamp
+          fi
+          make ensure-project
+      - if: steps.workspace.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Prowl.xcworkspace
+            App/Prowl.xcodeproj
+            Mirror/iOS/ProwlMirror-iOS.xcodeproj
+          key: ${{ env.WORKSPACE_KEY }}
       - name: Build app and run tests
         shell: bash
         run: |
@@ -149,7 +191,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       - name: Collect mirror diagnostics
-        if: always()
+        if: failure() || cancelled()
         shell: bash
         run: |
           mkdir -p build/ci-logs
@@ -157,6 +199,7 @@ jobs:
             --predicate 'category == "MirrorPairing" OR process == "mDNSResponder"' \
             > build/ci-logs/mirror-system.log 2>&1 || true
       - name: Save build input times
+        if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
         run: python3 scripts/ci-source-mtimes.py save --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"
       - uses: ./.github/actions/save-macos-caches
       - name: Upload build and test logs

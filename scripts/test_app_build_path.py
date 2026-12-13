@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ class AppBuildPathTests(unittest.TestCase):
             shutil.copyfile(Path(__file__).resolve().parents[1] / "Makefile", root / "Makefile")
             (root / "overrides.mk").write_text("ensure-ghostty ensure-project:\n\t@true\n")
             (root / "xcodebuild").write_text(
-                '#!/usr/bin/env python3\nimport json, pathlib, sys\n'
+                '#!/usr/bin/env python3\nimport json, pathlib, platform, sys\n'
                 'pathlib.Path("arguments.json").write_text(json.dumps(sys.argv[1:]))\n'
                 'sys.exit(23)\n'
             )
@@ -45,8 +46,12 @@ class AppBuildPathTests(unittest.TestCase):
             shutil.copyfile(repository / "scripts" / "test-shards.py", root / "scripts" / "test-shards.py")
             (root / "scripts" / "test-suite-costs.json").write_text("{}")
             (root / "xcodebuild").write_text(
-                '#!/usr/bin/env python3\nimport json, sys\n'
+                '#!/usr/bin/env python3\nimport json, pathlib, platform, sys\n'
                 'with open("calls.jsonl", "a") as out: out.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                'if "build-for-testing" in sys.argv and "-derivedDataPath" in sys.argv:\n'
+                '    products = pathlib.Path(sys.argv[sys.argv.index("-derivedDataPath") + 1]) / "Build/Products"\n'
+                '    products.mkdir(parents=True, exist_ok=True)\n'
+                '    (products / f"Prowl_macosx27.2-{platform.machine()}.xctestrun").touch()\n'
                 'if "-enumerate-tests" in sys.argv:\n'
                 f'    if {fail_enumeration!r}: sys.exit(23)\n'
                 '    names = ["BulkA/one()", "BulkB/two()", "BulkC/three()", "MirrorHostTests/four()",\n'
@@ -65,7 +70,7 @@ class AppBuildPathTests(unittest.TestCase):
             (root / "mise").write_text("#!/bin/sh\ncat\n")
             for name in ["xcodebuild", "mise"]:
                 (root / name).chmod(0o755)
-            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", PROWL_TEST_SHARDS="2")
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", HOME=str(root), PROWL_TEST_SHARDS="2")
             env.pop("PROWL_DERIVED_DATA_PATH", None)
             result = subprocess.run(
                 ["make", "-f", "Makefile", "-f", "overrides.mk", "test-app", "SHELL=/bin/bash"],
@@ -82,6 +87,15 @@ class AppBuildPathTests(unittest.TestCase):
         self.assertEqual(calls[0][0], "build-for-testing")
         self.assertFalse(any(call[0] == "test" for call in calls))
         self.assertEqual([call[0] for call in calls[1:]], ["test-without-building"] * (len(calls) - 1))
+
+    def test_all_test_passes_reuse_the_built_run_specification(self):
+        result, calls = self.run_grouped_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for call in calls[1:]:
+            self.assertNotIn("-workspace", call)
+            self.assertEqual(call[call.index("-parallel-testing-worker-count") + 1], "1")
+            expected = f"/Prowl_macosx27.2-{platform.machine()}.xctestrun"
+            self.assertTrue(call[call.index("-xctestrun") + 1].endswith(expected))
 
     def test_each_bulk_suite_runs_in_exactly_one_shard(self):
         result, calls = self.run_grouped_build()
@@ -142,7 +156,7 @@ class AppBuildPathTests(unittest.TestCase):
 
     def test_default_build_reaches_xcodebuild_with_bash_nounset(self):
         arguments = self.run_failed_build(None)
-        self.assertNotIn("-derivedDataPath", arguments)
+        self.assertIn("-derivedDataPath", arguments)
         self.assertEqual(arguments[0], "build-for-testing")
 
     def test_explicit_build_path_preserves_spaces_and_failure(self):

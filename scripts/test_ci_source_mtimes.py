@@ -29,8 +29,9 @@ class SourceMtimeTests(unittest.TestCase):
     def save(self):
         module.save(self.root, ["Source.swift"], self.manifest)
 
-    def test_app_scope_excludes_cli_owned_inputs(self):
+    def test_app_scope_includes_shared_build_inputs_but_not_cli_sources(self):
         files = ["CLI/Package.swift", "Shared/Sources/ProwlCLIShared/Model.swift",
+                 "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift", "Mirror/Relay/Tests/Sample.swift",
                  "App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"]
         for name in files:
             path = self.root / name
@@ -40,8 +41,9 @@ class SourceMtimeTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "add", "--", *files], check=True)
         app = set(module.tracked_inputs(self.root, "app"))
         cli = set(module.tracked_inputs(self.root, "cli"))
-        self.assertEqual(app, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"})
-        self.assertFalse(app & cli)
+        self.assertEqual(app & cli, {"Shared/Sources/ProwlCLIShared/Model.swift",
+                                     "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift"})
+        self.assertEqual(app - cli, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"})
 
     def test_restores_only_identical_content(self):
         self.save()

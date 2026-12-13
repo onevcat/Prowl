@@ -6,6 +6,10 @@ SHELL := bash
 MAKEFLAGS += --warn-undefined-variables
 MAKEFLAGS += --no-builtin-rules
 
+# A shell opened by a test host can inherit its XCTest session. SwiftPM's xctest
+# then waits for that IDE instead of running the package tests.
+unexport XCTestSessionIdentifier XCTestConfigurationFilePath XCTestBundlePath XCTestBundleInjectPath XCInjectBundleInto
+
 # Derived values (DO NOT TOUCH).
 CURRENT_MAKEFILE_PATH := $(abspath $(lastword $(MAKEFILE_LIST)))
 CURRENT_MAKEFILE_DIR := $(patsubst %/,%,$(dir $(CURRENT_MAKEFILE_PATH)))
@@ -24,6 +28,9 @@ SPM_CACHE_DIR := $(HOME)/Library/Caches/prowl-spm-cache/SourcePackages
 XCODE_WORKSPACE := $(CURRENT_MAKEFILE_DIR)/Prowl.xcworkspace
 APP_SCHEME := Prowl
 TEST_TARGET := ProwlTests
+# Keep the test build independent of the indexed Debug products used by Xcode.
+PROWL_DERIVED_DATA_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/Prowl-Tests-$(shell pwd -P | shasum | cut -c1-16)
+PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
 # Test processes for the bulk of the Mac app tests: two thirds of the cores, from 2 to 8.
 PROWL_TEST_SHARDS ?= $(shell cores=$$(sysctl -n hw.ncpu); shards=$$((cores * 2 / 3)); echo $$((shards < 2 ? 2 : (shards > 8 ? 8 : shards))))
 IOS_MIRROR_PROJECT := $(CURRENT_MAKEFILE_DIR)/Mirror/iOS/ProwlMirror-iOS.xcodeproj
@@ -465,8 +472,10 @@ test-scripts: # Run tests for the repository's scripts
 
 # Most suites run on the main actor, so one test process runs them nearly one at a time. The bulk
 # of the tests runs in several test-without-building processes, each with its own main thread.
-# Only `xcodebuild test` builds, and two builds in one checkout can hang.
+# Build once. The generated run specification includes the host, language and scheme environment.
 #
+# Each shard already has its own process. Limit Xcode to one worker per shard or it
+# starts extra app hosts for the same bundle. Swift Testing still schedules concurrent tests.
 # Real I/O deadlines run separately from the bulk suite's main-actor work. A TCA TestStore
 # enqueues all tasks of the process on the main thread while it lives, so in the bulk run a
 # task that blocks on a child process also blocks every test.
@@ -480,18 +489,22 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		local expected_test_count="$$3"; \
 		shift 3; \
 		rm -rf "$$result_bundle"; \
-		if [ -n "$${PROWL_DERIVED_DATA_PATH:-}" ]; then \
-			set -- -derivedDataPath "$$PROWL_DERIVED_DATA_PATH" "$$@"; \
+		if [ "$$action" = "build-for-testing" ]; then \
+			set -- -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" \
+				$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
+				-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@"; \
+		else \
+			set -- -parallel-testing-worker-count 1 -xctestrun "$$spec" "$$@"; \
 		fi; \
 		set +e; \
-		xcodebuild "$$action" -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -destination "platform=macOS" -resultBundlePath "$$result_bundle" $(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath $(SPM_CACHE_DIR) -showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@" 2>&1 | tee "$$result_bundle.log" | tee >(PROWL_TEST_PROGRESS_LABEL="$${result_bundle##*/}" awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) | mise exec -- xcsift -w --format toon; \
+		xcodebuild "$$action" -destination "platform=macOS,arch=$$(uname -m)" -resultBundlePath "$$result_bundle" "$$@" 2>&1 | tee "$$result_bundle.log" | tee >(PROWL_TEST_PROGRESS_LABEL="$${result_bundle##*/}" awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) | mise exec -- xcsift -w --format toon; \
 		local xcodebuild_status=$${PIPESTATUS[0]}; \
 		set -e; \
 		if [ "$$action" = "build-for-testing" ] && [ -d "$$result_bundle" ]; then \
 			xcrun xcresulttool get log --path "$$result_bundle" --type build --compact > "$$result_bundle.build.json" \
 				|| echo "warning: could not export Xcode build metrics" >&2; \
 		fi; \
-		if [ -d "$$result_bundle" ]; then \
+		if [ "$$action" != "build-for-testing" ] && [ -d "$$result_bundle" ]; then \
 			xcrun xcresulttool get log --path "$$result_bundle" --type action --compact > "$$result_bundle.action.json" \
 				|| echo "warning: could not export the Xcode test action log" >&2; \
 		fi; \
@@ -540,10 +553,22 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	run_xcode_tests "$$result_root/prowl-tests.xcresult" build-for-testing ""; \
 	shard_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/prowl-test-shards.XXXXXX")"; \
 	trap 'rm -rf "$$shard_dir"' EXIT; \
-	xcodebuild test-without-building -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -destination "platform=macOS" $(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath $(SPM_CACHE_DIR) SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) $${PROWL_DERIVED_DATA_PATH:+-derivedDataPath "$$PROWL_DERIVED_DATA_PATH"} -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
+	specs=("$(PROWL_DERIVED_DATA_PATH)"/Build/Products/$(APP_SCHEME)_macosx*-$$(uname -m).xctestrun); \
+	spec="$${specs[0]}"; \
+	if [ "$${#specs[@]}" -gt 1 ]; then \
+		spec="$(PROWL_DERIVED_DATA_PATH)/Build/Products/$(APP_SCHEME)_macosx$$(xcrun --sdk macosx --show-sdk-version)-$$(uname -m).xctestrun"; \
+	fi; \
+	[ -f "$$spec" ] || { echo "error: missing test run specification: $$spec" >&2; exit 1; }; \
+	xcodebuild test-without-building -parallel-testing-worker-count 1 -xctestrun "$$spec" -destination "platform=macOS,arch=$$(uname -m)" -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
 	printf '%s\n' "$${process_cancellation_tests[@]}" "$${event_monitor_tests[@]}" "$${mirror_suites[@]/#/$(TEST_TARGET)/}" >"$$shard_dir/excluded.txt"; \
 	shard_count="$$(python3 "$(CURRENT_MAKEFILE_DIR)/scripts/test-shards.py" --enumeration "$$shard_dir/tests.json" --costs "$(CURRENT_MAKEFILE_DIR)/scripts/test-suite-costs.json" --excluded "$$shard_dir/excluded.txt" --shards "$(PROWL_TEST_SHARDS)" --out "$$shard_dir")"; \
 	shard_pids=(); \
+	run_xcode_tests "$$result_root/prowl-event-monitor-tests.xcresult" test-without-building "" "$${event_args[@]}" & \
+	shard_pids+=("$$!"); \
+	run_xcode_tests "$$result_root/prowl-mirror-tests.xcresult" test-without-building "" "$${mirror_args[@]}" & \
+	shard_pids+=("$$!"); \
+	run_xcode_tests "$$result_root/prowl-process-cancellation-tests.xcresult" test-without-building 4 "$${only_args[@]}" & \
+	shard_pids+=("$$!"); \
 	for ((shard = 0; shard < shard_count; shard++)); do \
 		shard_args=(); \
 		while IFS= read -r argument; do shard_args+=("$$argument"); done <"$$shard_dir/shard$$shard.args"; \
@@ -552,10 +577,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	done; \
 	shards_failed=0; \
 	for pid in "$${shard_pids[@]}"; do wait "$$pid" || shards_failed=1; done; \
-	[ "$$shards_failed" -eq 0 ]; \
-	run_xcode_tests "$$result_root/prowl-event-monitor-tests.xcresult" test-without-building "" "$${event_args[@]}"; \
-	run_xcode_tests "$$result_root/prowl-mirror-tests.xcresult" test-without-building "" "$${mirror_args[@]}"; \
-	run_xcode_tests "$$result_root/prowl-process-cancellation-tests.xcresult" test-without-building 4 "$${only_args[@]}"
+	[ "$$shards_failed" -eq 0 ]
 
 test-cli-smoke: build-cli # Smoke test CLI executable
 	@set -euo pipefail; \
@@ -579,7 +601,8 @@ test-cli-smoke: build-cli # Smoke test CLI executable
 	jq -e '.ok and .data.action == "list" and (.data.skills | map(.id)) == ["prowl-cli"]' "$$skills_response" >/dev/null
 
 test-cli-unit: # Run CLI and mirror relay unit tests via SwiftPM
-	@test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
+	@set -eo pipefail; \
+	test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
 	matching_test_count="$$(printf '%s\n' "$$test_list" | grep -Evc '$(CLI_INTEGRATION_TEST_FILTER)' || true)"; \
 	if [ "$$matching_test_count" -eq 0 ]; then \
 		echo "error: CLI unit filter matched zero tests" >&2; \
@@ -594,7 +617,8 @@ test-cli-unit: # Run CLI and mirror relay unit tests via SwiftPM
 		| mise exec -- xcsift -w --format toon
 
 test-cli-integration: # Run CLI integration tests via SwiftPM
-	@test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
+	@set -eo pipefail; \
+	test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
 	matching_test_count="$$(printf '%s\n' "$$test_list" | grep -Ec '$(CLI_INTEGRATION_TEST_FILTER)' || true)"; \
 	if [ "$$matching_test_count" -eq 0 ]; then \
 		echo "error: CLI integration filter matched zero tests: $(CLI_INTEGRATION_TEST_FILTER)" >&2; \

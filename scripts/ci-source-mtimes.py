@@ -21,12 +21,11 @@ def tracked_inputs(root, scope):
         )
         return {name for name in output.split("\0") if name}
 
-    cli = listed(INPUTS)
+    # The app and CLI caches can come from different commits. Finish staging the CLI
+    # before restoring the times that Xcode saw when it built the app.
     if scope == "cli":
-        return sorted(cli)
-    # The CLI cache owns shared-source timestamps. Restoring a second timestamp
-    # for those files would invalidate SwiftPM's restored incremental state.
-    return sorted(listed(APP_INPUTS) - cli)
+        return sorted(listed(INPUTS))
+    return sorted(listed([*APP_INPUTS, "Shared", "Mirror/Relay/Sources/MirrorRelayProtocol"]))
 
 
 def regular_input(root, name):

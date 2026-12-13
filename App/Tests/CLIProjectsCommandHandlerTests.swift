@@ -537,15 +537,18 @@ struct CLIProjectsCommandHandlerTests {
   /// project, once, when the save ends; a local caller has no receiver.
   @Test func aSaveThatEndsAfterTheAnswerReachesTheRemoteReceiverOnce() async throws {
     let stub = AppStub()
+    let now = LockIsolated(ContinuousClock.now)
+    let addTimeout = Duration.seconds(30)
     let save = LockIsolated<(@MainActor @Sendable () -> Void)?>(nil)
     stub.onStart = { stub, id, entry in
+      now.withValue { $0 = $0.advanced(by: addTimeout) }
       save.setValue { @MainActor in
         let outcomes = [RepositoryAddOutcome(requestedPath: entry.path, status: .added(entry))]
         stub.outcomes[id] = outcomes
         BackgroundRepositoryAddEvents.saved(id, outcomes: outcomes)
       }
     }
-    let handler = makeHandler(stub, root: project)
+    let handler = makeHandler(stub, root: project, addTimeout: addTimeout, now: { now.value })
     let changes = LockIsolated<[MirrorRemoteChange]>([])
     let receiver: @Sendable (MirrorRemoteChange) -> Void = { change in changes.withValue { $0.append(change) } }
 

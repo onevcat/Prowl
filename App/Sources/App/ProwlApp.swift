@@ -132,6 +132,16 @@ enum ProwlMain {
     if GhosttyCLIEntry.isGhosttyInvocation(argv0: CommandLine.arguments.first) {
       GhosttyCLIEntry.run()
     }
+    #if DEBUG
+      // Each test shard needs AppKit and libghostty. Starting the workspace in every
+      // host also starts competing file watchers, socket servers and agent scans.
+      if GhosttyRuntime.isRunningInTestEnvironment(), NSClassFromString("XCTestCase") != nil {
+        GhosttyBundledResources.export()
+        ProwlApp.initializeGhostty(resolvedKeybindings: KeybindingResolver.resolve(schema: .appResolverSchema()))
+        NSApplication.shared.run()
+        return
+      }
+    #endif
     ProwlApp.main()
   }
 }
@@ -221,7 +231,7 @@ struct ProwlApp: App {
     )
   }
 
-  private static func initializeGhostty(resolvedKeybindings: ResolvedKeybindingMap) {
+  fileprivate static func initializeGhostty(resolvedKeybindings: ResolvedKeybindingMap) {
     // libghostty keeps the argv pointer and reads it again later
     // (`ghostty_config_load_cli_args`), so the array must live as long as the
     // process, like `CommandLine.unsafeArgv`. A Swift array's storage would be
