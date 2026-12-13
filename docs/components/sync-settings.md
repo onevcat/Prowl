@@ -87,7 +87,7 @@ open** on the Sync page. The CLI has no option for it: `prowl sync` runs only wh
 
 - An automatic sync never sends a value that looks like a secret, never finishes a merge, and does
   nothing while a Git operation is in progress in the folder. When the repository address of the
-  folder changes, it pauses.
+  folder changes, it pauses; **Resume Automatic Sync** accepts the new address.
 - When it cannot reach the repository, it tries again after 1, 5, 15 and then every 60 minutes,
   without a message. After 24 hours without a success, it pauses.
 - Any other problem (a conflict, a value that looks like a secret, a Git name that is not set)

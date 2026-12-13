@@ -105,6 +105,12 @@ final class ConfigSyncAutomaticTests: XCTestCase {
       let checked = try await fixture.sync().automaticSync()
       XCTAssertEqual(checked, .skipped(.paused))
     }
+
+    // Resume is the consent to the new address.
+    try await fixture.sync().resumeAutomaticSync()
+    XCTAssertEqual(try state()?.destination, other.path)
+    guard case .synced = try await fixture.sync().automaticSync() else { return XCTFail("Expected a sync") }
+    XCTAssertEqual(try fixture.remoteBranches(other), ["main"])
   }
 
   func testAStagedMergeIsNotFinished() async throws {

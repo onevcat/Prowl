@@ -189,7 +189,7 @@ extension ConfigSync {
     guard origin != nil, origin == auto.destination else {
       let outcome = Self.pause(
         &state, code: ConfigSyncErrorCode.originChanged,
-        message: "The repository address of the settings folder changed. Turn automatic sync on again to use it.",
+        message: "The repository address of the settings folder changed. Resume to sync with the new address.",
         now: now())
       try? state.save(to: paths.state)
       return outcome
@@ -228,7 +228,8 @@ extension ConfigSync {
   }
 
   /// **Resume Automatic Sync**: ends the pause, not the episode, so the episode does not notify again.
-  /// It checks the folder under the lock: while Git work is there, the pause stays.
+  /// It checks the folder under the lock: while Git work is there, the pause stays. Resume is also
+  /// the consent to the current origin, which `ORIGIN_CHANGED` asks for.
   public func resumeAutomaticSync() async throws {
     let lock = try ConfigSyncLock(paths: paths)
     defer { withExtendedLifetime(lock) {} }
@@ -241,6 +242,7 @@ extension ConfigSync {
         "A merge or another Git operation is in progress in the settings folder. Finish or undo it first.")
     }
     state.autoSync?.pause = nil
+    state.autoSync?.destination = try await backend.origin().map(ConfigSyncGitRemote.redacted)
     try state.save(to: paths.state)
   }
 
