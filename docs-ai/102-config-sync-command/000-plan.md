@@ -134,23 +134,50 @@ One table for all operations. "Writes" is the complete list of what an operation
 
 | Operation | Writes | Network | Steps |
 |---|---|---|---|
-| `probe` (`setup --dry-run`) | Nothing | `ls-remote`, `gh repo view` | Discovery, remote inventory, visibility; reports the setup row and the choice it needs |
-| `status` | Fetched objects and `refs/prowl-sync/*` (connected only) | `ls-remote`, `fetch` (connected only) | See Status. Never stages, commits or merges, also in a merge |
-| `setup` | `config/` (init, commit, clone), `config.sync-*`, `sync.json` | `ls-remote`, `fetch`, `clone`, `gh` | Gate, then see Setup. Never merges, never pushes |
-| `pull` | `config/`, `refs/prowl-sync/*`, `sync.json` | `ls-remote`, `fetch` | Preflight, gate (with continuation), commit local, fetch, merge (branch-pair table). Never pushes |
-| `push` | `config/` (commit), `refs/prowl-sync/*`, `sync.json`, remote branch | `ls-remote`, `fetch`, `push` | Preflight, gate, commit local, fetch, require the remote tip in `HEAD`'s history (else `BEHIND_REMOTE`), scan the outgoing range, push. Never merges |
+| `probe` (`setup --dry-run`) | Nothing outside a scratch workspace | `ls-remote`, `fetch` (into the scratch workspace), `gh repo view` | Discovery, remote inventory, visibility, ancestry; reports the setup row and the choice it needs |
+| `status` | The fetch cache (connected only) | `ls-remote`, `fetch` (connected only) | See Status. Never stages, commits or merges, also in a merge |
+| `setup` | `config/` (init, commit, clone), `config.sync-*`, `sync.json`, the fetch cache | `ls-remote`, `fetch`, `clone`, `gh` | Plan, then the setup row. Never merges, never pushes |
+| `pull` | `config/`, the fetch cache, `sync.json` | `ls-remote`, `fetch` | Plan (with continuation), commit local, merge (branch-pair table). Never pushes |
+| `push` | `config/` (commit), the fetch cache, `sync.json`, the push writes below, the remote branch | `ls-remote`, `fetch`, `push` | Plan, commit local, require the remote tip in `HEAD`'s history (else `BEHIND_REMOTE`), scan the outgoing range, conditional push. Never merges |
 | `sync` | Union of `pull` and `push` | Both | `pull`, then `push` when the pull ended without a conflict |
 | `abort` | `config/` (`merge --abort`), `sync.json` | None | Only when a merge is in progress; never commits |
 | `disconnect` | `sync.json` | None | Removes the file |
 
-"Fetched objects" are Git objects in `config/.git/objects`. No operation writes other refs,
-tags, `FETCH_HEAD` or remote-tracking refs (see Remote and destination).
+Each operation is in two phases. The **plan** phase is read-only: discovery, preflight, the
+gate decision, the remote check, the fetch (into the cache), and the simulation (below). The
+**execute** phase makes only the writes of the row that the plan selected, after all its checks
+passed. A dry run is the plan phase alone.
+
+Writes that are not the user's data, and their limits:
+
+- **The fetch cache**: `refs/prowl-sync/*` and the objects that the fetch brings into
+  `config/.git/objects`. It is a cache: no operation uses it as the record of the remote, because
+  each one checks the remote again first (Remote and destination). This is why `status` has no
+  `--dry-run`. The cache fetch writes no other refs, no tags and no `FETCH_HEAD`.
+- **Push writes**: a successful push can also update `refs/remotes/origin/<branch>` (Git does
+  this through `remote.origin.fetch`), and the first push writes `branch.<branch>.remote` and
+  `branch.<branch>.merge` (`--set-upstream`). These are expected and documented.
+- **Clone writes**: the clone of Replace is `clone --single-branch --branch <branch> --no-tags`,
+  so it has `refs/remotes/origin/<branch>` and no tags. It writes only in the `config.sync-*`
+  folder until the rename.
+
+### Scratch workspace
+
+The simulation never writes into the real object store, the index or the working tree. It uses a
+temporary folder (in `$TMPDIR`) with its own object directory and index:
+`GIT_OBJECT_DIRECTORY=<scratch>/objects`, `GIT_ALTERNATE_OBJECT_DIRECTORIES=<config>/.git/objects`
+(read-only use), and `GIT_INDEX_FILE=<scratch>/index`, set by the command (never inherited). In it
+the command can stage the working files, write a tree and a commit object, fetch a remote tip for
+an ancestry check, and run `git merge-tree --write-tree`. The folder is removed at the end, also on
+failure and on cancellation. The commit scan of a real commit also stages into the scratch
+workspace first, so a token that the scan blocks never becomes an object in `config/.git`.
 
 ### Dry run
 
-`--dry-run` runs discovery, preflight and the gate, and reports what the operation would do. It
-writes only what `status` writes (fetched objects and `refs/prowl-sync/*`), and only when
-connected. It never changes `config/` files, the index, branches, `sync.json` or the remote.
+`--dry-run` runs the plan phase and reports what the execute phase would do. It writes only the
+fetch cache (when connected) and the scratch workspace (removed at the end). It never changes
+`config/` files, the index, `HEAD`, branches, the real object store (except the fetch cache),
+`sync.json`, Git config or the remote.
 
 | Operation | The dry run reports |
 |---|---|
@@ -161,10 +188,8 @@ connected. It never changes `config/` files, the index, branches, `sync.json` or
 | `abort` | The merge that it would end, and the staged and resolved changes that it would discard |
 | `disconnect` | That `sync.json` goes away and that `config/` and `.git` stay |
 
-The prediction does not touch the index or the working tree: the local changes are staged into a
-temporary index file (`GIT_INDEX_FILE` set by the command, not inherited), written as a tree and
-a commit object with no ref, and merged in memory with `git merge-tree --write-tree` against the
-fetched remote tip.
+The prediction runs in the scratch workspace: the local changes become a tree and a commit object
+there, and `git merge-tree --write-tree` merges it with the fetched remote tip.
 
 ### Status
 
@@ -221,16 +246,25 @@ the JSON envelope; Git output goes to the error details.
   give the same single URL. Otherwise `PUSH_URL_UNSUPPORTED`. So the fetched ref, the scan base,
   the visibility check and the push destination are the same repository.
 - Each `pull`, `push`, `sync` and connected `status` first runs `ls-remote --heads origin
-  <branch>`. A failure is `REMOTE_UNREACHABLE`, and no older ref is used in its place. Success
-  with no result is a verified absent branch: the command deletes
-  `refs/prowl-sync/remote/<branch>` and does not fetch.
+  refs/heads/<branch>` and keeps only a line whose ref name is exactly `refs/heads/<branch>` (a
+  short pattern also matches `archive/<branch>`). A failure is `REMOTE_UNREACHABLE`, and no older
+  ref is used in its place. Success with no exact line is a verified absent branch: the command
+  deletes `refs/prowl-sync/remote/<branch>` and does not fetch. The same exact match applies to
+  the inventory in `probe` and `setup`.
 - When the branch exists, fetch writes only the private ref: `fetch --no-tags
   --no-write-fetch-head --no-auto-maintenance --refmap= origin
   +refs/heads/<branch>:refs/prowl-sync/remote/<branch>`. The empty `--refmap=` stops Git from also
   updating `refs/remotes/origin/*` through `remote.origin.fetch`. `push` fetches too, so a
   push-only run and a run after `set-url` use a current remote tip.
-- Push: `push origin HEAD:refs/heads/<branch>`, with `--set-upstream` the first time. No force.
-  A remote that moved after the fetch rejects the push; that is `PUSH_REJECTED`.
+- Push is conditional on the remote tip that the run checked and scanned. The command keeps the
+  expected old OID (or "absent") and the scanned local OID from the plan through the scan, the
+  approval and the push: `push --force-with-lease=refs/heads/<branch>:<expected old OID>
+  origin <scanned OID>:refs/heads/<branch>` (an empty expected value for "absent"), with
+  `--set-upstream` the first time. The lease is only a condition: the plan already checked that
+  the expected tip is in the scanned commit's history, so the update is a fast-forward. When the
+  remote branch moved, was deleted, was rewound or was created after the check, Git rejects the
+  push and the remote does not change; that is `PUSH_REJECTED`. The push sends the scanned OID,
+  never a later `HEAD`.
 - Remote inventory in `probe` and `setup`: `ls-remote --heads <url>` lists the branches, and
   `ls-remote --symref <url> HEAD` gives the default branch. No heads: an empty remote, and the
   branch is `--branch`, else `main`. With heads, the branch is `--branch`, else the default
@@ -280,8 +314,12 @@ to repeat, so a setup that stopped and runs again reaches the same state.
 | Has files (not a repo, unborn, or with commits) | Has the branch | Scan, `init` when needed, `.gitignore`, commit, set `origin` (`ORIGIN_MISMATCH` when it is a different URL), fetch. Then the choice rule below |
 
 **Choice rule.** It uses the pair of histories, not the steps that ran before, so it gives the
-same result on each retry. After the commit and the fetch: when local `HEAD` and the remote
-branch have a merge base, there is no choice to make. When they have none (two independent sets
+same result on each retry. The plan phase decides it, also in `probe`: a `config/` that is not a
+repository (or is unborn) has no history, so there is no merge base. For a repository with
+commits, the plan fetches the remote tip into the scratch workspace and computes the merge base
+with the local `HEAD`. When that fetch fails, the choice is "unknown": `probe` reports it, and
+setup stops with `REMOTE_UNREACHABLE` before any write. When local `HEAD` and the remote branch
+have a merge base, there is no choice to make. When they have none (two independent sets
 of settings, also a repository that the user made by hand):
 
 - without `--merge` or `--replace-local`: `CHOICE_REQUIRED`, and setup does not write `sync.json`;
@@ -319,15 +357,20 @@ watched paths and tests a replace while the store watches.
 
 ### Gate
 
-Every operation that can commit (`setup`, `pull`, `push`, `sync`) passes one gate before any
-change. `status`, `probe`, `abort` and `disconnect` never stage or commit.
+Every operation that can commit (`setup`, `pull`, `push`, `sync`) makes one gate decision in its
+plan phase. The gate is a decision only: it reads the Git state and gives **stop**, **continue**
+(a merge to finish) or **normal**. It never stages or commits. `status`, `probe`, `abort` and
+`disconnect` never stage or commit. A dry run reports the decision.
 
 - Another operation in progress (rebase, cherry-pick, revert, bisect): `GIT_OPERATION_IN_PROGRESS`.
 - A merge in progress (`MERGE_HEAD`) or unmerged entries in the index:
   - `setup` and `push`: `MERGE_IN_PROGRESS` (finish it with `pull` or `sync`, or abort it). No
     change, also not to `origin` or `sync.json`.
   - `pull` and `sync`: continuation, below.
-- No merge: stage with `git add -A` and commit when the tree changed.
+- No merge: **normal**. The "commit local" step of the operation's row then stages with `git add
+  -A` and commits when the tree changed, in the execute phase, after the row's checks (for
+  setup: origin, branch, scan) passed. A setup that stops with `ORIGIN_MISMATCH` or
+  `UNEXPECTED_BRANCH` has made no commit.
 
 ### Continuation
 
@@ -392,9 +435,8 @@ user allows it for that push. Content that came from the remote is already on th
 1. **Before each non-merge commit that the command makes**, it scans the added lines of the
    staged diff. A finding stops the commit, so nothing goes into history. The user removes the
    value and runs the command again.
-2. **Before each push**, it scans the outgoing range: `git log -p --remerge-diff
-   refs/prowl-sync/remote/<branch>..HEAD` from the fetch of the same run, or all of `HEAD` on a
-   first push. `--remerge-diff` shows what a merge commit adds beyond its parents (a conflict
+2. **Before each push**, it scans the outgoing range: `git log -p --remerge-diff <expected old
+   OID>..<scanned OID>` from the plan of the same run, or all of `<scanned OID>` on a first push. `--remerge-diff` shows what a merge commit adds beyond its parents (a conflict
    resolution). This also finds tokens in commits made by hand.
 
 A push finding is `FINDINGS_BLOCK_PUSH` with commit, file, line and kind (value masked), and the
@@ -432,7 +474,7 @@ gives `SYNC_BUSY`, and the reverse.
 | State | Content |
 |---|---|
 | Not connected | One paragraph about what syncs and what stays on this Mac (link to the guide). Backend picker (only **Git**). **Remote URL** and **Branch** fields, or **Create a private GitHub repository** with a name field (on when `gh` is signed in). **Connect** runs `probe` first |
-| Connect needs a choice | `probe` found data on both sides: **Connect and Merge** (default; `setup --merge`, then `sync`) and **Replace This Mac's Settings** (lists the profiles that go away). **Cancel** makes no change |
+| Connect needs a choice | `probe` reported that a choice is necessary (no merge base, not file presence): **Connect and Merge** (default; `setup --merge`, then `sync`) and **Replace This Mac's Settings** (lists the profiles that go away). **Cancel** makes no change |
 | Connected | Remote (no credentials), branch, visibility, `last_run`, ahead and behind counts, "not pushed yet" or "first merge pending", changed files (folded list), warnings (`LINKED_CONTENT`, home paths). **Sync Now** with a menu for **Pull Only** and **Push Only**; **Disconnect** |
 | Syncing | The current step and **Cancel** |
 | Conflict | From the index and a valid `pending_conflict`, also after the page or the app opens again and offline: the paths with **Show in Finder**, **Copy Prompt**, **Abort Pull**, and the continue button that matches the action (**Continue Pull** or **Continue Sync**) |
@@ -469,7 +511,7 @@ network). Each test checks the files, refs and remote tree, not only the exit co
   after the commit, and after a missing identity (same end state); `CHOICE_REQUIRED`; `--create`
   with a fake `gh` (exists, does not exist, public) and exactly one creation;
 - first sync after setup: empty and empty, then a first edit is pushed; independent roots with
-  `--merge` reach a merge or a conflict; independent roots without it give `UNRELATED_HISTORIES`;
+  `--merge` reach a merge or a conflict; independent roots without it give `CHOICE_REQUIRED`;
 - discovery: `config/` as a link; a non-repo `config/` and a missing `config/` under a dotfiles
   repository (refused, and the parent index, refs, remotes and files do not change); inherited
   `GIT_DIR` and `GIT_WORK_TREE`; a relative `config/workflows` link (`LINKED_CONTENT`);
@@ -499,8 +541,8 @@ network). Each test checks the files, refs and remote tree, not only the exit co
   first merge; `--create` with an existing private non-empty repository;
 - remote absent: an empty setup without `--branch` gives `main`; first sync; delete the remote
   branch; push again (no re-creation); an unreachable remote is not an absent branch;
-- fetch isolation: with the normal wildcard `remote.origin.fetch` and a custom one, only
-  `refs/prowl-sync/*` changes (no tags, no `FETCH_HEAD`, no `refs/remotes/*`);
+- fetch isolation: with the normal wildcard `remote.origin.fetch` and a custom one, a cache fetch
+  changes only `refs/prowl-sync/*` (no tags, no `FETCH_HEAD`, no `refs/remotes/*`);
 - conflict kinds: accept a deletion with `git rm`; an add/add `profiles/index.json` through JSON,
   prompt and continuation;
 - execution context: with a release `prowl` first on `PATH`, run the copied continue and abort
@@ -509,6 +551,17 @@ network). Each test checks the files, refs and remote tree, not only the exit co
   a conflict (local part and abort are there);
 - dry run: each operation with `--dry-run` leaves files, index, branches, `sync.json` and the
   remote unchanged; a predicted conflict matches the conflict of the real pull;
+- plan and execute: a fresh setup; a dirty repository with a wrong origin and one on a wrong branch
+  (no commit); each dry-run variant leaves the real index, `HEAD`, refs and Git config unchanged;
+- scratch workspace: preview and a blocked commit with a unique sentinel token blob; afterwards
+  `git cat-file -e` does not find it in `config/.git`; on success, refusal and cancellation;
+- setup ancestry: the same local repository against an unseen descendant of its history (no
+  choice) and an independent root (choice), with cancellation leaving no local writes;
+- exact ref: `archive/main` without `main`, and both present;
+- conditional push: delete or rewind the remote branch between the scan and the push, and create
+  it after an "absent" check; each push is rejected and the remote does not change;
+- clone and push writes: compare refs and config before and after a clone and a first push with
+  the documented list;
 - `last_run` after success and failure; the lock.
 
 ## Alternatives & decisions
