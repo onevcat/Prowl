@@ -523,7 +523,7 @@ struct AgentWaitCommandHandlerTests {
         ))
     }
 
-    await waitUntil { subscriptionCount >= 2 }
+    await waitUntil { 2 <= subscriptionCount }
     #expect(subscriptionCount == 2)
     task.cancel()
     _ = await task.value
