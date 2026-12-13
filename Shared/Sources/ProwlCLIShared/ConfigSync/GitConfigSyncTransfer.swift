@@ -17,12 +17,18 @@ nonisolated struct SyncTransferRun {
   /// A conflict that this run stopped in; it goes to `sync.json`.
   var newConflict: ConfigSyncPendingConflict?
   var findings: [SyncFinding] = []
+  /// The commit object that a dry run makes for the local changes. Its push findings repeat the
+  /// commit findings of the same changes.
+  var predictedCommit: String?
 
-  /// Keeps one finding for each place: a dry run of `sync` sees the predicted commit twice.
   mutating func add(_ found: [SyncFinding]) {
-    for finding in found
-    where !findings.contains(where: { $0.path == finding.path && $0.line == finding.line && $0.kind == finding.kind }) {
-      findings.append(finding)
+    for finding in found {
+      let repeated = findings.contains { known in
+        known.path == finding.path && known.line == finding.line && known.kind == finding.kind
+          && known.preview == finding.preview
+          && (known.commit == finding.commit || (known.stage == .commit && finding.commit == predictedCommit))
+      }
+      if !repeated { findings.append(finding) }
     }
   }
 }
@@ -90,6 +96,7 @@ extension GitConfigSyncBackend {
     }
 
     let local = try await localTip(includingChanges: dryRun && !committed.isEmpty)
+    if dryRun, !committed.isEmpty { run.predictedCommit = local }
     let remoteTip = try await fetchRemote(url: run.origin, connection: &run.connection, dryRun: dryRun)
 
     var pullResult: SyncPullResult?

@@ -46,6 +46,27 @@ final class ConfigSyncScannerTests: XCTestCase {
     XCTAssertFalse(finding.preview.contains(token))
   }
 
+  func testRuleGrammarFollowsThePlan() {
+    XCTAssertEqual(kinds("xoxb-" + String(repeating: "a_", count: 12)), [.slackToken])
+    XCTAssertEqual(kinds("ghp_" + String(repeating: "a-", count: 12)), [.githubToken])
+    XCTAssertEqual(kinds("-----BEGIN PRIVATE KEY----- is an example header in this text"), [])
+    XCTAssertEqual(kinds("  -----BEGIN RSA PRIVATE KEY-----  "), [.privateKey])
+  }
+
+  func testTwoValuesOnOneLineAreTwoFindings() {
+    let line = "{\"a\":\"ghp_\(String(repeating: "1", count: 30))\",\"b\":\"ghp_\(String(repeating: "2", count: 40))\"}"
+    XCTAssertEqual(kinds(line), [.githubToken, .githubToken])
+  }
+
+  func testCRLFQuotedPathsAndHeaderLikeContent() {
+    let token = "ghp_" + String(repeating: "c", count: 36)
+    let diff =
+      "diff --git a/x b/x\r\n--- a/x\r\n+++ \"b/w\\303\\244.txt\"\r\n@@ -1 +1,2 @@\r\n-old\r\n+++ heading\r\n+\(token)\r\n"
+    let findings = ConfigSyncScanner.scan(diff: diff, stage: .commit)
+    XCTAssertEqual(findings.map(\.path), ["wä.txt"])
+    XCTAssertEqual(findings.map(\.line), [2])
+  }
+
   func testDiffGivesPathLineAndCommit() {
     let token = "ghp_" + String(repeating: "q", count: 36)
     let diff = """
@@ -160,6 +181,75 @@ final class ConfigSyncFindingsTests: XCTestCase {
     let next = try await fixture.sync().transfer(.sync, dryRun: false)
     XCTAssertEqual(next.push?.result, .pushed)
     XCTAssertEqual(next.findings, [])
+  }
+
+  func testUnicodePathAndNoPrefixConfigStillBlockBothStages() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    let config = fixture.base.appending(path: "gitconfig-noprefix")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n")
+      .write(to: config, atomically: true, encoding: .utf8)
+    let sync = fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+    let path = "workflows/部署.pwlworkflow/workflow.yaml"
+    let url = fixture.paths.config.appending(path: path)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("token: \(token)\n".utf8).write(to: url)
+
+    let commitError = await syncError { _ = try await sync.transfer(.sync, dryRun: false) }
+    XCTAssertEqual(commitError?.findings?.findings.map(\.path), [path])
+
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
+    let pushError = await syncError { _ = try await sync.transfer(.push, dryRun: false) }
+    XCTAssertEqual(pushError?.code, ConfigSyncErrorCode.findingsBlockPush)
+    XCTAssertEqual(pushError?.findings?.findings.map(\.path), [path])
+  }
+
+  func testWindowsLineEndsAreScanned() async throws {
+    try fixture.writeProfile("A")
+    try writeCommands("echo old\r\n")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try writeCommands("echo \(token)\r\n")
+
+    let error = await syncError { _ = try await self.fixture.sync().transfer(.sync, dryRun: false) }
+    XCTAssertEqual(error?.code, ConfigSyncErrorCode.findingsBlockCommit)
+  }
+
+  func testFolderScanKeepsLineNumbersAndSkipsIgnoredFiles() async throws {
+    try fixture.writeProfile("A")
+    try writeCommands("\n\n\"\(token)\"\n")
+    try Data(".env\n".utf8).write(to: fixture.paths.config.appending(path: ".gitignore"))
+    try Data("TOKEN=\(token)\n".utf8).write(to: fixture.paths.config.appending(path: ".env"))
+
+    let preview = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+
+    XCTAssertEqual(preview.findings.map(\.path), ["commands.json"])
+    XCTAssertEqual(preview.findings.map(\.line), [3])
+  }
+
+  func testForceStagedIgnoredFileIsScanned() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try Data(".DS_Store\nsecret.txt\n".utf8).write(
+      to: fixture.paths.config.appending(path: ".git/info/exclude"), options: .atomic)
+    try Data("\(token)\n".utf8).write(to: fixture.paths.config.appending(path: "secret.txt"))
+    try fixture.run(["add", "-f", "secret.txt"], in: fixture.paths.config)
+
+    let error = await syncError { _ = try await self.fixture.sync().transfer(.sync, dryRun: false) }
+
+    XCTAssertEqual(error?.findings?.findings.map(\.path), ["secret.txt"])
+  }
+
+  func testDryRunSyncListsEachValueOnce() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    try writeCommands("\"\(token)\"\n")
+
+    let preview = try await fixture.sync().transfer(.sync, dryRun: true)
+
+    XCTAssertEqual(preview.findings.map(\.stage), [.commit])
   }
 
   func testCleanMergeOfAnAllowedRemoteValueIsNotBlocked() async throws {

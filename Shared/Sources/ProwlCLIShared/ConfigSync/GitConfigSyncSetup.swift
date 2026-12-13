@@ -87,7 +87,14 @@ extension GitConfigSyncBackend {
       try await initializeOrAdopt(discovery: plan.discovery, branch: plan.branch)
       // Before the commit, so that Finder files are not staged.
       try addLocalExclude(in: config)
-      if plan.commits { try await commitLocalChanges() }
+      if plan.commits {
+        // Again on the repository itself, right before the commit: the files can change while
+        // setup waits for the network (for example `gh repo create`).
+        let repository = ConfigFolderDiscovery(kind: .repository(unborn: false), userEntryCount: 0, links: [])
+        try checkFindings(
+          try await scanLocalChanges(discovery: repository), allowed: request.allowFindings, remoteTip: nil)
+        try await commitLocalChanges()
+      }
       if plan.existingOrigin == nil {
         try await require(git(["remote", "add", "origin", plan.remote.url]), "Cannot add the remote")
         // The plan checked the URL in a throwaway repository; a rule in config/.git/config can still differ.

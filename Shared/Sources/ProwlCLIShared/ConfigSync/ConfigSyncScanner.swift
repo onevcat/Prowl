@@ -60,13 +60,14 @@ nonisolated public enum ConfigSyncScanner {
   /// letter, digit, `_` or `-`) and a minimum length, so that `task-runner` or `risk-free` do not
   /// match.
   private static let tokenRules: [(SyncFinding.Kind, String)] = [
-    (.githubToken, #"(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}"#),
-    (.githubToken, #"(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{20,}"#),
+    (.githubToken, #"(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{20,}"#),
+    (.githubToken, #"(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_-]{20,}"#),
     (.anthropicKey, #"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}"#),
     (.openAIKey, #"(?<![A-Za-z0-9_-])sk-(?!ant-)[A-Za-z0-9_-]{20,}"#),
-    (.slackToken, #"(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{20,}"#),
+    (.slackToken, #"(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9_-]{20,}"#),
     (.awsKey, #"(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![0-9A-Z])"#),
-    (.privateKey, #"^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"#),
+    // A whole line: a sentence that only starts with the header is prose, not a key.
+    (.privateKey, #"^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*$"#),
     (.homePath, #"/Users/[^/\s"'`]+/"#),
   ]
 
@@ -77,47 +78,112 @@ nonisolated public enum ConfigSyncScanner {
 
   static var ruleCount: Int { tokenRules.count }
 
-  /// The findings in one line. At most one finding of each kind for each line.
+  /// Every finding in one line: two values on one line are two findings.
   public static func scan(
     line text: String, stage: SyncFinding.Stage, commit: String?, path: String, line: Int?
   ) -> [SyncFinding] {
     let range = NSRange(text.startIndex..., in: text)
     var findings: [SyncFinding] = []
-    for (kind, expression) in expressions where !findings.contains(where: { $0.kind == kind }) {
-      guard let match = expression.firstMatch(in: text, range: range), let found = Range(match.range, in: text) else {
-        continue
+    for (kind, expression) in expressions {
+      for match in expression.matches(in: text, range: range) {
+        guard let found = Range(match.range, in: text) else { continue }
+        let value = text[found].trimmingCharacters(in: .whitespaces)
+        let preview =
+          kind == .homePath || kind == .privateKey ? value : "\(value.prefix(6))… (\(value.count) characters)"
+        findings.append(SyncFinding(stage: stage, commit: commit, path: path, line: line, kind: kind, preview: preview))
       }
-      let value = text[found].trimmingCharacters(in: .whitespaces)
-      let preview = kind == .homePath || kind == .privateKey ? value : "\(value.prefix(6))… (\(value.count) characters)"
-      findings.append(SyncFinding(stage: stage, commit: commit, path: path, line: line, kind: kind, preview: preview))
     }
     return findings
   }
 
+  /// Physical lines: CRLF and LF both end a line (a Swift `Character` holds CRLF as one), and empty
+  /// lines stay, so line numbers are right.
+  static func lines(_ text: String) -> [Substring] {
+    text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+  }
+
   /// The findings in the added lines of a unified diff with zero context (`-U0`). With `git log -p`,
-  /// the `commit <id>` lines give the commit of each finding.
+  /// the `commit <id>` lines give the commit of each finding. The command runs Git with fixed
+  /// prefixes and `core.quotePath=false` (see `GitConfigSyncBackend.diffOptions`). Header lines
+  /// count only outside a hunk: the `@@` counts say where a hunk ends, so an added line that looks
+  /// like a header (`++ heading`) is content.
   public static func scan(diff: String, stage: SyncFinding.Stage) -> [SyncFinding] {
     var findings: [SyncFinding] = []
     var commit: String?
     var path: String?
     var line = 0
-    for raw in diff.split(separator: "\n", omittingEmptySubsequences: false) {
-      let text = raw.hasSuffix("\r") ? raw.dropLast() : raw
+    var oldLeft = 0
+    var newLeft = 0
+    for text in lines(diff) {
+      if oldLeft > 0 || newLeft > 0 {
+        if text.hasPrefix("+") {
+          newLeft -= 1
+          if let path {
+            findings += scan(line: String(text.dropFirst()), stage: stage, commit: commit, path: path, line: line)
+          }
+          line += 1
+        } else if text.hasPrefix("-") {
+          oldLeft -= 1
+        } else if text.hasPrefix("\\") {
+          // "\ No newline at end of file"
+        } else {
+          oldLeft = 0
+          newLeft = 0
+        }
+        continue
+      }
       if text.hasPrefix("commit ") {
         commit = String(text.dropFirst("commit ".count).prefix { !$0.isWhitespace })
         path = nil
       } else if text.hasPrefix("+++ ") {
-        let target = text.dropFirst("+++ ".count)
-        path = target.hasPrefix("b/") ? String(target.dropFirst(2)) : nil
+        path = decodedPath(text.dropFirst("+++ ".count))
       } else if text.hasPrefix("@@ ") {
-        // `@@ -a,b +c,d @@`: the added lines start at line c.
-        let added = text.split(separator: " ").first { $0.hasPrefix("+") }
-        line = added.flatMap { Int($0.dropFirst().split(separator: ",").first ?? "") } ?? 0
-      } else if text.hasPrefix("+"), let path {
-        findings += scan(line: String(text.dropFirst()), stage: stage, commit: commit, path: path, line: line)
-        line += 1
+        // `@@ -a,b +c,d @@`: b removed and d added lines (a missing count is 1), starting at line c.
+        let fields = text.split(separator: " ")
+        func counts(_ prefix: Character) -> (Int, Int) {
+          guard let field = fields.first(where: { $0.first == prefix }) else { return (0, 0) }
+          let parts = field.dropFirst().split(separator: ",")
+          return (Int(parts.first ?? "") ?? 0, parts.count > 1 ? Int(parts[1]) ?? 0 : 1)
+        }
+        let (_, removed) = counts("-")
+        let (start, added) = counts("+")
+        line = start
+        oldLeft = removed
+        newLeft = added
       }
     }
     return findings
+  }
+
+  /// `b/<path>`, or `"b/<path>"` with C escapes for names with special characters. `/dev/null` (a
+  /// deleted file) has no path.
+  static func decodedPath(_ raw: Substring) -> String? {
+    var text = String(raw)
+    if text.hasSuffix("\t") { text.removeLast() }
+    if text.hasPrefix("\""), text.hasSuffix("\""), text.count >= 2 {
+      var bytes: [UInt8] = []
+      var iterator = text.dropFirst().dropLast().utf8.makeIterator()
+      while let byte = iterator.next() {
+        guard byte == UInt8(ascii: "\\"), let next = iterator.next() else {
+          bytes.append(byte)
+          continue
+        }
+        switch next {
+        case UInt8(ascii: "n"): bytes.append(10)
+        case UInt8(ascii: "t"): bytes.append(9)
+        case UInt8(ascii: "0")...UInt8(ascii: "7"):
+          // Three octal digits.
+          var value = Int(next - UInt8(ascii: "0"))
+          for _ in 0..<2 {
+            if let digit = iterator.next() { value = value * 8 + Int(digit - UInt8(ascii: "0")) }
+          }
+          bytes.append(UInt8(truncatingIfNeeded: value))
+        default: bytes.append(next)
+        }
+      }
+      text = String(bytes: bytes, encoding: .utf8) ?? text
+    }
+    guard text.hasPrefix("b/") else { return nil }
+    return String(text.dropFirst(2))
   }
 }
