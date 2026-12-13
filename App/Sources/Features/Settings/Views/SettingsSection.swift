@@ -10,6 +10,7 @@ enum SettingsSection: Hashable {
   case github
   case customCommands
   case remoteMirror
+  case sync
   case agentDisplay
   case profiles
   case workflows

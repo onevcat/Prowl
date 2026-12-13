@@ -25,6 +25,7 @@ struct AppFeatureAppActivityTests {
     await store.receive(\.repositories.setRemoteRefreshActive) {
       $0.repositories.isRemoteRefreshPaused = false
     }
+    await store.receive(\.autoSync.appBecameActive)
     await store.receive(\.repositories.reloadRepositories)
     // No timer stays behind: the store must finish with no effect in flight.
     await store.finish()
@@ -101,6 +102,7 @@ struct AppFeatureAppActivityTests {
     await store.receive(\.repositories.setRemoteRefreshActive) {
       $0.repositories.isRemoteRefreshPaused = false
     }
+    await store.receive(\.autoSync.appBecameActive)
     await store.finish()
   }
 

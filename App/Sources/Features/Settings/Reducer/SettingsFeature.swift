@@ -99,6 +99,7 @@ struct SettingsFeature {
     var agentProfiles: AgentProfilesFeature.State?
     var agentSkills: AgentSkillsFeature.State?
     var workflows: WorkflowsSettingsFeature.State?
+    var sync: SyncSettingsFeature.State?
     @Presents var alert: AlertState<Alert>?
 
     init(
@@ -294,6 +295,7 @@ struct SettingsFeature {
     case agentProfiles(AgentProfilesFeature.Action)
     case agentSkills(AgentSkillsFeature.Action)
     case workflows(WorkflowsSettingsFeature.Action)
+    case sync(SyncSettingsFeature.Action)
     case alert(PresentationAction<Alert>)
     case delegate(Delegate)
     case binding(BindingAction<State>)
@@ -700,6 +702,9 @@ struct SettingsFeature {
         } else {
           state.workflows = nil
         }
+        // The page state outlives a switch to another page or a closed window: a request that the
+        // user started runs to its end, and the page reads the status again when it shows.
+        if resolvedSelection == .sync, state.sync == nil { state.sync = .init() }
         return .none
 
       case .alert(.presented(.openSystemNotificationSettings)):
@@ -741,6 +746,9 @@ struct SettingsFeature {
       case .workflows:
         return .none
 
+      case .sync:
+        return .none
+
       case .delegate:
         return .none
       }
@@ -759,6 +767,9 @@ struct SettingsFeature {
     }
     .ifLet(\.workflows, action: \.workflows) {
       WorkflowsSettingsFeature()
+    }
+    .ifLet(\.sync, action: \.sync) {
+      SyncSettingsFeature()
     }
     // Without this, alert state is only cleared by the view's dismiss
     // writeback: state set while the Settings window is closed (or closed

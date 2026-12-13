@@ -4,7 +4,7 @@
 > one folder, `~/.prowl/config/`, and back it up, put it in Git, or sync it. Prowl has no
 > sync service: you select the tool.
 
-**Keywords:** sync, backup, dotfiles, git, iCloud Drive, Syncthing, portable config, config folder, second Mac, migrate settings, conflict, global.local.json
+**Keywords:** sync, prowl sync, backup, dotfiles, git, iCloud Drive, Syncthing, portable config, config folder, second Mac, migrate settings, conflict, global.local.json
 
 **Related:** [settings](settings.md) · [agent-profiles](agent-profiles.md) · [workflows](workflows.md) · [settings-fields](../reference/settings-fields.md#portable-config-folder)
 
@@ -34,9 +34,75 @@ not change the text that you typed:
 - the files of your workflows.
 
 Look for tokens and for paths of your Mac in that text. Put a secret in an environment
-variable row of the profile, not in a command.
+variable row of the profile, not in a command. `prowl sync` scans the changes before each
+commit and push, and stops at a value that looks like a token or a private key; see
+[cli](cli.md#prowl-sync).
 
-## Put the folder in Git
+## Sync with `prowl sync`
+
+`prowl sync` puts the folder in a Git repository and keeps it in step with a private
+remote. It works with Prowl open or closed, and it never waits for input.
+
+**The first Mac.**
+
+```bash
+prowl sync setup git --create prowl-config     # a private GitHub repository, through gh
+# or: prowl sync setup git <your private repository URL>
+prowl sync                                     # the first push
+```
+
+**A second Mac.** Run the same setup. When the second Mac has its own settings, setup
+asks for a choice:
+
+```bash
+prowl sync setup git <URL> --dry-run           # see what setup would do
+prowl sync setup git <URL> --merge             # keep both; the first `prowl sync` merges them
+prowl sync setup git <URL> --replace-local     # use the remote; this Mac's config/ goes to the Trash
+prowl sync
+```
+
+**Every day.** `prowl sync` commits the changes of this Mac, pulls, and pushes.
+`prowl sync pull` and `prowl sync push` do one direction. `prowl sync status` shows the
+state. Each command that changes data takes `--dry-run`.
+
+**A conflict.** The first merge of two Macs usually conflicts in `profiles/index.json`.
+`prowl sync` does not resolve conflicts: it stops, lists the files, and prints a prompt
+that you can give to a coding agent. Resolve the files, stage them with
+`git -C ~/.prowl/config add <file>`, then run the continue command that the output gives
+(`prowl sync`, or `prowl sync pull` after a pull). `prowl sync abort` undoes the pull.
+
+See [cli](cli.md#prowl-sync) for every option.
+
+**In Settings.** Settings › **Sync** does the same without the command line: **Connect**,
+**Sync Now** (with **Only Bring In Changes** and **Only Send Changes**), **Stop Syncing…**,
+and for a conflict **Copy Prompt for an Agent**, **Undo the Pull** and **Finish Pull** /
+**Finish Sync**. It uses the same operations and lock as `prowl sync`, so a sync from the CLI
+and one from Settings never run at the same time.
+
+**Automatic sync.** While Prowl is open, it can sync by itself: once after it opens, about 20
+seconds after you change a setting (at most 2 minutes into a series of changes), and when you come
+back to Prowl after 5 minutes or more. A connection made in Settings has it on; a connection made
+with `prowl sync setup` has it off. Turn it on or off with **Sync automatically while Prowl is
+open** on the Sync page. The CLI has no option for it: `prowl sync` runs only when you run it.
+
+- An automatic sync never sends a value that looks like a secret, never finishes a merge, and does
+  nothing while a Git operation is in progress in the folder. When the repository address of the
+  folder changes, it pauses; **Resume Automatic Sync** accepts the new address.
+- When it cannot reach the repository, it tries again after 1, 5, 15 and then every 60 minutes,
+  without a message. After 24 hours without a success, it pauses.
+- Any other problem (a conflict, a value that looks like a secret, a Git name that is not set)
+  pauses it. Prowl sends one notification for the problem, and the **Sync** row in the Settings
+  sidebar shows a yellow mark until it is fixed. A conflict shows the mark too, whatever started
+  the sync.
+- **Undo the Pull** pauses it, so that it does not make the same conflict again.
+- **Only Bring In Changes** and `prowl sync pull` stay one-way: a change sends only an edit that is
+  not committed yet. Commits that a pull leaves to send go at the next launch or return to Prowl.
+- A successful **Sync Now**, **Finish Sync** or `prowl sync` ends the pause, and so does
+  **Resume Automatic Sync**.
+- When a sync changes a setting while you edit it, Prowl does not save your edit over the new
+  value: make the edit again.
+
+## Put the folder in Git by hand
 
 ```bash
 cd ~/.prowl/config

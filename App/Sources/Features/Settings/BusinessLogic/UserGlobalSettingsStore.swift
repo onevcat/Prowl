@@ -42,6 +42,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   private var baseline: [URL: Data] = [:]
   /// Files that exist but could not be read.
   private var unreadable: Set<URL> = []
+  /// What the last actual read found in each file (`nil`: no file), updated after each write and
+  /// removal. A save that finds other bytes on disk refuses: a sync wrote the file after the load
+  /// (docs-ai 102 S5), and the old value must not go over it. A file with no entry must be absent.
+  private var onDisk: [URL: Data?] = [:]
   /// The folder name of each loaded profile. A folder that the user renamed by hand keeps
   /// its name.
   private var directoryNames: [UUID: String] = [:]
@@ -120,7 +124,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       // make the folder first and the file later.
       let profileDirectories = profileFolderNames.map(layout.profileDirectory(named:))
       let profileFiles = profileFolderNames.map(layout.profileURL(directoryName:))
+      // The folder that holds config/ reports a config/ that a rename puts in place, for example
+      // `prowl sync setup --replace-local` (docs-ai 102); a watch on config/ follows the old one.
       return [
+        layout.configDirectory.deletingLastPathComponent(),
         layout.configDirectory, layout.profilesDirectory, layout.profilesIndexURL, layout.commandsURL,
         layout.workflowPreferencesURL, layout.localURL,
       ] + profileDirectories + profileFiles + unreadable
@@ -162,6 +169,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   private func loadLocked(initialValue: UserGlobalSettings) throws -> UserGlobalSettings {
     baseline = [:]
     unreadable = []
+    onDisk = [:]
     directoryNames = [:]
     retainedValues = [:]
     notStored = [:]
@@ -303,7 +311,9 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
   /// in `unreadable`.
   private func read<File: Decodable>(_ type: File.Type, at url: URL) -> File? {
     do {
-      guard let data = try StrictSettingsRead.data(at: url, load: storage.load) else { return nil }
+      let data = try StrictSettingsRead.data(at: url, load: storage.load)
+      onDisk[url] = .some(data)
+      guard let data else { return nil }
       return try JSONDecoder().decode(type, from: data)
     } catch {
       markUnreadable(url, error: error)
@@ -338,6 +348,12 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     let removals = baseline.keys.filter { desired[$0] == nil }
     let indexURL = layout.profilesIndexURL
 
+    // Nothing is written when one of the files changed on disk since the load: the watch reloads
+    // it, and the user makes the change again on the new value.
+    for url in removals + changes.keys where !unreadable.contains(url) && !matchesDisk(url) {
+      throw UserGlobalSettingsStoreError.changedOnDisk
+    }
+
     var pending: [URL: Data] = [:]
     var refused: [URL] = []
     var failure: (any Error)?
@@ -347,6 +363,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
         // The folder goes only when it holds no other file.
         try? storage.remove?(url.deletingLastPathComponent())
         baseline[url] = nil
+        onDisk[url] = .some(nil)
       } catch {
         pending[url] = Data()
         if notStored[url] != Data() { failure = failure ?? error }
@@ -369,6 +386,7 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       do {
         try storage.save(data, url)
         baseline[url] = data
+        onDisk[url] = .some(data)
       } catch {
         pending[url] = data
         if isNew { failure = failure ?? error }
@@ -383,6 +401,16 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
     guard refused.isEmpty else {
       throw UserGlobalSettingsStoreError.unreadableFiles(
         refused.sorted { $0.path(percentEncoded: false) < $1.path(percentEncoded: false) })
+    }
+  }
+
+  /// The file holds what the store last read or wrote there.
+  private func matchesDisk(_ url: URL) -> Bool {
+    let expected = onDisk[url] ?? nil
+    do {
+      return try StrictSettingsRead.data(at: url, load: storage.load) == expected
+    } catch {
+      return false
     }
   }
 

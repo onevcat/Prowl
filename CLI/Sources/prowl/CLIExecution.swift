@@ -15,7 +15,8 @@ enum CLIExecution {
         code: error.code,
         message: error.message,
         command: command,
-        mode: output
+        mode: output,
+        details: error.details
       )
       throw ExitCode.failure
     }

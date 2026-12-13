@@ -75,6 +75,20 @@ struct SettingsFeatureTests {
     }
   }
 
+  @Test(.dependencies) func selectingSyncMakesThePageStateAndLeavingKeepsIt() async {
+    let store = TestStore(initialState: SettingsFeature.State()) {
+      SettingsFeature()
+    }
+
+    await store.send(.setSelection(.sync)) {
+      $0.selection = .sync
+      $0.sync = .init()
+    }
+    // A request that the page started runs to its end.
+    await store.send(.setSelection(.general)) { $0.selection = .general }
+    await store.send(.setSelection(.sync)) { $0.selection = .sync }
+  }
+
   @Test(.dependencies) func refreshCLIServiceStatusReadsTheServer() async {
     let store = TestStore(initialState: SettingsFeature.State()) {
       SettingsFeature()
