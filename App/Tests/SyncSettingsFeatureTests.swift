@@ -202,7 +202,8 @@ struct SyncSettingsFeatureTests {
     let conflictFailure = ConfigSyncFailure(
       code: ConfigSyncErrorCode.mergeConflict, message: "Conflicts.", conflict: Self.conflict)
     let identity = ConfigSyncFailure(code: ConfigSyncErrorCode.identityMissing, message: "Set user.name.")
-    let merging = Self.status(.connected, unmerged: [], operation: "merge")
+    let record = ConfigSyncPendingConflict(action: "sync", paths: ["profiles/index.json"], head: "h", mergeHead: "m")
+    let merging = Self.status(.connected, unmerged: [], operation: "merge", pendingConflict: record)
     let store = makeStore(state) { client in
       client.transfer = { _, _ in
         calls.withValue { $0 += 1 }
@@ -217,10 +218,13 @@ struct SyncSettingsFeatureTests {
       $0.operation = .checking
       $0.conflict = Self.conflict
       $0.conflictAction = .sync
+      $0.conflictFromRun = true
     }
     await store.receive(\.statusLoaded.success) {
       $0.operation = nil
       $0.status = merging
+      $0.conflictRecord = record
+      $0.conflictFromRun = false
     }
 
     // Finish fails for another reason: the error shows, and the conflict stays.
@@ -247,6 +251,7 @@ struct SyncSettingsFeatureTests {
       $0.operation = nil
       $0.status = merging
       $0.conflictAction = .sync
+      $0.conflictRecord = pending
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["commands.json"], .sync)
     }
   }
@@ -352,8 +357,119 @@ struct SyncSettingsFeatureTests {
       $0.operation = nil
       $0.status = merging
       $0.conflictAction = .pull
+      $0.conflictRecord = pending
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["b.json"], .pull)
     }
+  }
+
+  @Test(.dependencies) func aConflictWhoseRecordIsGoneContinuesAsAPull() async {
+    // A sync conflict on A, then an external abort and a hand merge on the same file: the backend
+    // no longer has a valid record, so Finish must not push.
+    let record = ConfigSyncPendingConflict(action: "sync", paths: ["profiles/index.json"], head: "h1", mergeHead: "m1")
+    let unrecorded = Self.status(.connected, unmerged: ["profiles/index.json"], operation: "merge")
+    var state = SyncSettingsFeature.State()
+    state.conflict = Self.conflict
+    state.conflictAction = .sync
+    state.conflictRecord = record
+    let store = makeStore(state) { client in client.status = { unrecorded } }
+
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = unrecorded
+      $0.conflictAction = .pull
+      $0.conflictRecord = nil
+      $0.conflict = ConfigSyncClient.testValue.conflictDetails(["profiles/index.json"], .pull)
+    }
+  }
+
+  @Test(.dependencies) func aStagedMergeWithNewTipsIsAnotherConflict() async {
+    let old = ConfigSyncPendingConflict(action: "sync", paths: ["profiles/index.json"], head: "h1", mergeHead: "m1")
+    let new = ConfigSyncPendingConflict(action: "sync", paths: ["b.json"], head: "h2", mergeHead: "m2")
+    let staged = Self.status(.connected, operation: "merge", pendingConflict: new)
+    var state = SyncSettingsFeature.State()
+    state.conflict = Self.conflict
+    state.conflictAction = .sync
+    state.conflictRecord = old
+    let store = makeStore(state) { client in client.status = { staged } }
+
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = staged
+      $0.conflictRecord = new
+      $0.conflict = ConfigSyncClient.testValue.conflictDetails(["b.json"], .sync)
+    }
+  }
+
+  @Test(.dependencies) func aStoppedRunKeepsItsDetailsAndTakesItsRecord() async {
+    let record = ConfigSyncPendingConflict(action: "sync", paths: ["profiles/index.json"], head: "h1", mergeHead: "m1")
+    let merging = Self.status(
+      .connected, unmerged: ["profiles/index.json"], operation: "merge", pendingConflict: record)
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    let store = makeStore(state) { client in
+      client.transfer = { _, _ in
+        throw ConfigSyncFailure(code: ConfigSyncErrorCode.mergeConflict, message: "C.", conflict: Self.conflict)
+      }
+      client.status = { merging }
+    }
+
+    await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
+    await store.receive(\.transferCompleted.failure) {
+      $0.operation = .checking
+      $0.conflict = Self.conflict
+      $0.conflictAction = .sync
+      $0.conflictFromRun = true
+    }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = merging
+      $0.conflictRecord = record
+      $0.conflictFromRun = false
+    }
+  }
+
+  @Test(.dependencies) func aNewVisitDropsTheErrorOfAnEarlierRequest() async {
+    var state = SyncSettingsFeature.State()
+    state.failure = ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Another sync is running.")
+    let store = makeStore(state) { client in client.status = { Self.status(.connected) } }
+
+    await store.send(.task) { $0.failure = nil }
+    await store.receive(\.refresh) { $0.operation = .checking }
+    await store.receive(\.gitHubChecked)
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+  }
+
+  @Test(.dependencies) func aRebaseBlocksSyncNow() async {
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected, operation: "rebase")
+    let store = makeStore(state) { _ in }
+
+    await store.send(.syncTapped(.sync))
+  }
+
+  @Test func aStalledLoginShellDoesNotHoldTheGitHubLookup() async throws {
+    let folder = URL.temporaryDirectory.appending(path: "sync-gh-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let stalled = folder.appending(path: "zsh")
+    let fallback = folder.appending(path: "gh")
+    try Data("#!/bin/sh\nexec /bin/sleep 60\n".utf8).write(to: stalled)
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: fallback)
+    for file in [stalled, fallback] {
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path(percentEncoded: false))
+    }
+    var shell = ShellClient.probe(timeout: 0.1, userShell: stalled)
+    // gh is not on the process PATH.
+    shell.run = { _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 1) }
+    let resolver = GithubCLIExecutableResolver(fallbackExecutableURLs: [fallback])
+
+    let path = await ConfigSyncClient.gitHubCLIPath(shell: shell, resolver: resolver)
+    #expect(path == fallback.path(percentEncoded: false))
   }
 
   @Test(.dependencies) func cancelReadsTheStatusAfterTheCancelledRunLetGoOfTheLock() async {

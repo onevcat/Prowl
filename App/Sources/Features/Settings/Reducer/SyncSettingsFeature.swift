@@ -44,6 +44,10 @@ struct SyncSettingsFeature {
     /// The conflict of a merge in progress, and the action that stopped in it.
     var conflict: SyncConflictDetails?
     var conflictAction: SyncTransferAction = .pull
+    /// The validated record of the merge that `conflict` belongs to.
+    var conflictRecord: ConfigSyncPendingConflict?
+    /// `conflict` came from a run that just stopped; the next status gives its record.
+    var conflictFromRun = false
     /// The error of the last request; a status read does not replace it.
     var failure: ConfigSyncFailure?
     /// The status could not be read (for example another sync holds the lock).
@@ -132,6 +136,8 @@ struct SyncSettingsFeature {
         return .none
 
       case .task:
+        // A new visit: the feedback of an earlier request is old now, the status tells the rest.
+        if !state.isBusy { state.failure = nil }
         return .merge(
           .send(.refresh),
           .run { [client] send in await send(.gitHubChecked(await client.gitHubSignedIn())) }
@@ -197,7 +203,8 @@ struct SyncSettingsFeature {
         return refresh(&state)
 
       case .syncTapped(let action):
-        guard !state.isBusy else { return .none }
+        // Finish continues a merge; any other Git work blocks a sync.
+        guard !state.isBusy, !state.hasUnfinishedGitWork || state.conflict != nil else { return .none }
         state.operation = .syncing(action)
         state.failure = nil
         state.findingsPrompt = nil
@@ -214,6 +221,7 @@ struct SyncSettingsFeature {
         if let conflict = failure.conflict {
           state.conflict = conflict
           state.conflictAction = Self.action(of: conflict)
+          state.conflictFromRun = true
         } else if failure.code == ConfigSyncErrorCode.findingsBlockPush, let details = failure.findings {
           // A push finding can be sent after the user checked it; a commit finding cannot: the
           // user removes the value from the file.
@@ -323,26 +331,31 @@ struct SyncSettingsFeature {
   /// About 5 seconds for a cancelled Git process to end.
   private nonisolated static let busyRetries = 20
 
-  /// The conflict from the status: kept while the same merge is in progress (a staged resolution
-  /// empties the unmerged list but is still part of it), built again when the page has none or the
-  /// merge is another one (other files, another action), and dropped when no merge is in progress.
+  /// The conflict follows the backend's validated record (`HEAD` and `MERGE_HEAD` of the merge that
+  /// stopped), not the file names. The conflict of a run that just stopped keeps its details and
+  /// takes the record of its own merge. Any other record, or no record, makes the conflict again;
+  /// without a record the continuation is a pull, as in the backend. No merge drops it.
   private func reconcileConflict(_ state: inout State) {
     guard let status = state.status, status.state == .connected, status.gitOperation == "merge" else {
       state.conflict = nil
+      state.conflictRecord = nil
+      state.conflictFromRun = false
       return
     }
+    let record = status.pendingConflict
+    let action: SyncTransferAction = record?.action == SyncTransferAction.sync.rawValue ? .sync : .pull
     let knownPaths = Set(state.conflict?.paths.map(\.path) ?? [])
-    let recordAction: SyncTransferAction? = status.pendingConflict.map {
-      $0.action == SyncTransferAction.sync.rawValue ? .sync : .pull
+    let pathsKnown = Set(status.unmergedPaths).isSubset(of: knownPaths)
+    defer { state.conflictFromRun = false }
+    if state.conflict != nil, state.conflictFromRun, record != nil, action == state.conflictAction, pathsKnown {
+      state.conflictRecord = record
+      return
     }
-    let isAnotherMerge =
-      !Set(status.unmergedPaths).isSubset(of: knownPaths)
-      || (recordAction != nil && recordAction != state.conflictAction)
-    if state.conflict == nil || isAnotherMerge {
-      let paths = status.unmergedPaths.isEmpty ? status.pendingConflict?.paths ?? [] : status.unmergedPaths
-      state.conflictAction = status.pendingConflict?.action == SyncTransferAction.sync.rawValue ? .sync : .pull
-      state.conflict = client.conflictDetails(paths, state.conflictAction)
-    }
+    if state.conflict != nil, !state.conflictFromRun, record == state.conflictRecord, pathsKnown { return }
+    let paths = status.unmergedPaths.isEmpty ? record?.paths ?? [] : status.unmergedPaths
+    state.conflictAction = action
+    state.conflictRecord = record
+    state.conflict = client.conflictDetails(paths, action)
   }
 
   /// The action that a conflict hands off to: its continue command is the stopped action.

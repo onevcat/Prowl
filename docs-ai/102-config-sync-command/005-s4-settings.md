@@ -32,7 +32,11 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
   page state when the page opens first and keeps it: a request that the user started runs to its
   end when the user goes to another page or closes the window, and the page reads the status again
   when it shows.
-- `gh` is found with `GithubCLIExecutableResolver`, as for the other GitHub features.
+- `gh` is found with `GithubCLIExecutableResolver`, as for the other GitHub features, through the
+  bounded `ShellClient.probe()` runner, so a stalled login shell does not hold a sync.
+- The conflict follows the backend's validated record (`head`, `merge_head`), not the file names:
+  without a valid record, Finish is a pull, as in the backend. A new visit of the page drops the
+  error of an earlier request. The section for other Git work has **Check Again**.
 - Tests: `App/Tests/SyncSettingsFeatureTests.swift` and a selection test in
   `App/Tests/SettingsFeatureTests.swift`.
 - Docs: `docs/components/settings.md`, `docs/components/sync-settings.md`.

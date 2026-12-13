@@ -141,10 +141,14 @@ extension ConfigSyncClient {
     fallbackExecutableURLs: GithubCLIExecutableResolver.defaultFallbackExecutableURLs())
 
   /// The resolver rules of `GithubCLIClient`: process `PATH`, the login shell, then fixed folders.
+  /// The probe runner bounds each lookup (a stalled login shell ends after 5 seconds), so a missing
+  /// `gh` never holds a sync.
   nonisolated static func resolvedGitHubCLI() async -> String? {
-    let resolver = await gitHubResolver
-    let shell = await ShellClient.liveValue
-    return try? await resolver.executableURL(shell: shell).path(percentEncoded: false)
+    await gitHubCLIPath(shell: .probe(), resolver: await gitHubResolver)
+  }
+
+  nonisolated static func gitHubCLIPath(shell: ShellClient, resolver: GithubCLIExecutableResolver) async -> String? {
+    try? await resolver.executableURL(shell: shell).path(percentEncoded: false)
   }
 }
 

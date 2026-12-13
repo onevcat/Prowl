@@ -316,15 +316,40 @@ struct SyncSettingsView: View {
         title: "Git work is not finished in the settings folder",
         detail: String(
           localized: """
-            A \(store.status?.gitOperation ?? "merge") or a conflict is in progress there. Finish it or undo it \
-            with Git (for example git merge --abort), then sync again.
+            A \(Self.gitOperationName(store.status?.gitOperation)) is in progress there. Finish it with Git, or \
+            undo it with \(Self.gitAbortCommand(store.status?.gitOperation)), then check again.
             """),
         systemImage: "exclamationmark.triangle", isWarning: true)
       HStack {
         Spacer()
         Button("Show Settings Folder") { store.send(.showInFinderTapped(nil)) }
           .help("Show the folder that Prowl syncs in Finder")
+        Button("Check Again") { store.send(.refresh) }
+          .disabled(store.isBusy)
+          .help("Read the state of the settings folder again")
       }
+    }
+  }
+
+  static func gitOperationName(_ operation: String?) -> String {
+    switch operation {
+    case "rebase": String(localized: "rebase")
+    case "cherry_pick": String(localized: "cherry-pick")
+    case "revert": String(localized: "revert")
+    case "bisect": String(localized: "bisect")
+    case "merge": String(localized: "merge")
+    default: String(localized: "conflict")
+    }
+  }
+
+  static func gitAbortCommand(_ operation: String?) -> String {
+    switch operation {
+    case "rebase": "git rebase --abort"
+    case "cherry_pick": "git cherry-pick --abort"
+    case "revert": "git revert --abort"
+    case "bisect": "git bisect reset"
+    case "merge": "git merge --abort"
+    default: "git reset --merge"
     }
   }
 
