@@ -51,13 +51,14 @@ class TestSlices(unittest.TestCase):
         jobs = [module.bundles(names, i) for i in range(module.RUNNERS)]
         self.assertEqual(local, [part for job in jobs for part in job.values()])
 
-    def test_local_and_ci_optimize_macro_tools_only(self):
+    def test_local_and_ci_reuse_scans_and_optimize_only_macro_tools(self):
         names = [f"Test{i}.swift" for i in range(100)]
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "settings.xcconfig"
             for index in [None, *range(module.RUNNERS)]:
                 module.write_config(config, names, module.bundles(names, index))
                 text = config.read_text()
+                self.assertIn("SWIFT_ENABLE_INCREMENTAL_SCAN = YES\n", text)
                 self.assertIn("PROWL_OPT_swift_syntax = -O\n", text)
                 self.assertIn("PROWL_OPT_ComposableArchitectureMacros = -O\n", text)
                 self.assertNotIn("PROWL_OPT_Prowl", text)

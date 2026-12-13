@@ -10,6 +10,10 @@ MAKEFLAGS += --no-builtin-rules
 # then waits for that IDE instead of running the package tests.
 unexport XCTestSessionIdentifier XCTestConfigurationFilePath XCTestBundlePath XCTestBundleInjectPath XCInjectBundleInto
 
+# Xcode includes the process environment in the build description. The command
+# ID changes on every tool call. Keep the session identity available to Prowl.
+unexport CODEX_TOOL_CALL_ID
+
 # Derived values (DO NOT TOUCH).
 CURRENT_MAKEFILE_PATH := $(abspath $(lastword $(MAKEFILE_LIST)))
 CURRENT_MAKEFILE_DIR := $(patsubst %/,%,$(dir $(CURRENT_MAKEFILE_PATH)))

@@ -110,6 +110,7 @@ def write_config(path, names, selected):
     # Optimize those executables and SwiftSyntax. Keep the app and tests in Debug.
     lines = [
         "PROWL_TEST_FLAGS = -driver-batch-count 2",
+        "SWIFT_ENABLE_INCREMENTAL_SCAN = YES",
         "PROWL_OPT_swift_syntax = -O",
         "PROWL_OPT_ComposableArchitectureMacros = -O",
         "PROWL_OPT_DependenciesMacrosPlugin = -O",

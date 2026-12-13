@@ -60,6 +60,8 @@ import json, os, pathlib, platform, sys
 args = sys.argv[1:]
 with open('calls.jsonl', 'a') as out:
     out.write(json.dumps(args) + '\\n')
+assert "CODEX_TOOL_CALL_ID" not in os.environ, "The tool call ID invalidates the build plan"
+assert os.environ["CODEX_THREAD_ID"] == "test-session"
 suffix = os.environ['TEST_RUNNER_DIRHELPER_USER_DIR_SUFFIX']
 assert 0 < len(suffix) <= 7
 for folder in ['DARWIN_USER_TEMP_DIR', 'DARWIN_USER_CACHE_DIR', 'DARWIN_USER_DIR']:
@@ -92,6 +94,7 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
             for name in ["xcodebuild", "mise", "test formatter", "xcrun", "getconf"]:
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", HOME=str(root))
+            env.update(CODEX_TOOL_CALL_ID="one-call", CODEX_THREAD_ID="test-session")
             for name in ["PROWL_DERIVED_DATA_PATH", "PROWL_CI_TEST_SLICE", "PROWL_TEST_SHARDS", "GITHUB_ACTIONS"]:
                 env.pop(name, None)
             result = subprocess.run(
@@ -100,7 +103,7 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
             )
             calls = (root / "calls.jsonl").read_text().splitlines()
             self.assertEqual(len(calls), 1)
-            self.assertTrue((root / "isolated").exists(), result.stderr)
+            self.assertTrue((root / "isolated").exists(), result.stdout + result.stderr)
             for folder in root.glob("DARWIN_USER*"):
                 self.assertEqual(list(folder.iterdir()), [folder / "existing"])
             count = (root / "count").read_text().strip() if (root / "count").exists() else None
