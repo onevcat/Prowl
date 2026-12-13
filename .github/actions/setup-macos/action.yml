@@ -11,25 +11,36 @@ runs:
   steps:
     - uses: ./.github/actions/setup-mise
 
+    - name: Identify the toolchain and embedded tools
+      shell: bash
+      run: bash scripts/ci-cache-identity.sh
+
     # The system mounts the Metal toolchain at a path with a random suffix on each boot. The path
     # is in the command line of many build tasks, so each runner invalidated them. Their rerun
     # relinks the macro plugins, and that recompiles the App and its tests (docs-ai 016.010).
     # After the unmount, Xcode finds the toolchain at a path that depends only on its content.
     # The system mounts it on first use, so ask for it before the unmount too.
-    - name: Give the Metal toolchain a stable path
+    # Only cache downloads run during the unmount. Join before invoking any build tool.
+    - name: Prepare Metal during the cache downloads
       shell: bash
       run: |
-        xcodebuild -showComponent metalToolchain >/dev/null || true
-        for mount in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*; do
-          [ -e "$mount" ] || continue
-          sudo diskutil unmount force "$mount" || echo "Could not unmount $mount"
-        done
-        # A random path only makes the build slower, so report it and continue.
-        toolchain="$(xcodebuild -showComponent metalToolchain 2>&1 || true)"
-        echo "$toolchain"
-        if grep -q 'cryptexd' <<<"$toolchain"; then
-          echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
-        fi
+        dir="$(mktemp -d "$RUNNER_TEMP/prowl-metal.XXXXXX")"
+        echo "PROWL_METAL_DIR=$dir" >> "$GITHUB_ENV"
+        (
+          xcodebuild -showComponent metalToolchain >/dev/null || true
+          for mount in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*; do
+            [ -e "$mount" ] || continue
+            sudo diskutil unmount force "$mount" || echo "Could not unmount $mount"
+          done
+          # A random path only makes the build slower, so report it and continue.
+          toolchain="$(xcodebuild -showComponent metalToolchain 2>&1 || true)"
+          echo "$toolchain"
+          if grep -q 'cryptexd' <<<"$toolchain"; then
+            echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
+          fi
+          touch "$dir/done"
+        ) </dev/null >"$dir/log" 2>&1 &
+        echo "PROWL_METAL_PID=$!" >> "$GITHUB_ENV"
 
     - name: Ghostty cache key
       shell: bash
@@ -48,19 +59,6 @@ runs:
           .ghostty_hash
           .ghostty_build_stamp
         key: ${{ runner.os }}-${{ runner.arch }}-ghostty-v2-${{ env.GHOSTTY_SHA }}
-    - name: Ensure ghostty
-      if: steps.ghostty_cache.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
-    - name: Sync ghostty marker files
-      shell: bash
-      run: |
-        set -euo pipefail
-        printf '%s\n' "$GHOSTTY_SHA" > .ghostty_hash
-        touch .ghostty_build_stamp
-
     - name: SPM cache
       id: spm_cache
       uses: actions/cache/restore@v4
@@ -70,10 +68,6 @@ runs:
         restore-keys: |
           ${{ runner.os }}-${{ runner.arch }}-spm-v3-
           ${{ runner.os }}-${{ runner.arch }}-spm-v1-
-
-    - name: Identify the toolchain and embedded tools
-      shell: bash
-      run: bash scripts/ci-cache-identity.sh
 
     - name: App incremental cache identity
       shell: bash
@@ -94,6 +88,30 @@ runs:
           ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-
           ${{ env.APP_CACHE_PREFIX }}
           ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-
+    - name: Check the Metal toolchain path
+      shell: bash
+      run: |
+        while [[ ! -f "$PROWL_METAL_DIR/done" ]] && kill -0 "$PROWL_METAL_PID" 2>/dev/null; do
+          sleep 0.2
+        done
+        cat "$PROWL_METAL_DIR/log"
+        if [[ ! -f "$PROWL_METAL_DIR/done" ]]; then
+          echo "::warning::Metal preparation stopped before the path check."
+        fi
+
+    - name: Ensure ghostty
+      if: steps.ghostty_cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
+    - name: Sync ghostty marker files
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '%s\n' "$GHOSTTY_SHA" > .ghostty_hash
+        touch .ghostty_build_stamp
+
     # Give the CLI job time to publish new tools while we restore the big entries.
     - uses: ./.github/actions/restore-cli-cache
       with:

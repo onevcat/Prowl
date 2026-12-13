@@ -149,6 +149,13 @@ jobs:
             App/Prowl.xcodeproj
             Mirror/iOS/ProwlMirror-iOS.xcodeproj
           key: ${{ env.WORKSPACE_KEY }}
+      # SwiftPM keys parsed manifests by the environment as well as their inputs.
+      # Restore after workspace generation so that Tuist cannot invalidate the entry.
+      - name: Restore package manifests
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/manifests
+          key: manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ matrix.slice }}-${{ hashFiles('.package.resolved', 'Shared/Package.swift') }}
       - name: Build app and run tests
         shell: bash
         run: |
@@ -195,7 +202,13 @@ jobs:
             --out build/ci-logs/hang &
           pid_watchdog=$!
 
-          run_task app-tests make test-app &
+          # A different run ID, token or temporary command file would miss every
+          # manifest. Keep the runner's PATH in its original order for the linker.
+          run_task app-tests env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$RUNNER_TEMP/" \
+            LANG=en_US.UTF-8 CI=true GITHUB_ACTIONS=true DEVELOPER_DIR="$(xcode-select -p)" \
+            MISE_EXEC_AUTO_INSTALL=false MISE_DISABLE_TOOLS="$MISE_DISABLE_TOOLS" \
+            PROWL_DERIVED_DATA_PATH="$PROWL_DERIVED_DATA_PATH" PROWL_CI_TEST_SLICE="$PROWL_CI_TEST_SLICE" \
+            PROWL_CI_BUILD_SETTINGS="$PROWL_CI_BUILD_SETTINGS" make test-app &
           pid_app=$!
 
           failed=0
