@@ -247,6 +247,98 @@ final class ConfigSyncTransferTests: XCTestCase {
     XCTAssertEqual(done.pull?.result, .mergeCompleted)
   }
 
+  // MARK: - Review round 1
+
+  /// The second Mac as a clone of the first one, so the histories are related.
+  private func cloneSecondMac() async throws -> ConfigSync {
+    _ = try await fixture.sync(paths: mac2).setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    return fixture.sync(paths: mac2)
+  }
+
+  private func write(_ text: String, _ relative: String, in config: URL) throws {
+    let url = config.appending(path: relative)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(text.utf8).write(to: url)
+  }
+
+  func testIncomingPathsAreOnlyTheRemoteChanges() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    try fixture.writeProfile("B", in: mac2.config)
+    _ = try await second.transfer(.pull, dryRun: false)
+    try fixture.writeProfile("C")
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+
+    let preview = try await second.transfer(.pull, dryRun: true)
+    let pulled = try await second.transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(preview.pull?.incomingPaths, ["profiles/C/profile.json"])
+    XCTAssertEqual(pulled.pull?.incomingPaths, ["profiles/C/profile.json"])
+    XCTAssertEqual(pulled.pull?.result, .merged)
+  }
+
+  func testIgnoredLocalFileIsNotOverwritten() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    try Data("\nlocal.txt\n".utf8).write(to: mac2.config.appending(path: ".git/info/exclude"), options: .atomic)
+    try write("only copy", "local.txt", in: mac2.config)
+    try write("remote", "local.txt", in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+
+    await assertSyncError(ConfigSyncErrorCode.gitFailed) { _ = try await second.transfer(.pull, dryRun: false) }
+    XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "local.txt"), encoding: .utf8), "only copy")
+  }
+
+  func testStagedMarkersWithWindowsLineEndsAreRefused() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+    _ = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    try write("{\r\n<<<<<<< HEAD\r\n\"B\"\r\n=======\r\n\"A\"\r\n>>>>>>> remote\r\n}\r\n", "profiles/index.json", in: mac2.config)
+    try fixture.run(["add", "profiles/index.json"], in: mac2.config)
+    let before = try remoteHead()
+
+    let details = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+
+    XCTAssertEqual(details.paths.map(\.kind), [.markersStaged])
+    XCTAssertEqual(try remoteHead(), before)
+  }
+
+  func testFastForwardOnlyConfigDoesNotStopTheMerge() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    try fixture.writeProfile("B", in: mac2.config)
+    _ = try await second.transfer(.pull, dryRun: false)
+    try fixture.writeProfile("C")
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    let config = fixture.base.appending(path: "gitconfig-ff-only")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[merge]\n\tff = only\n[rerere]\n\tenabled = true\n")
+      .write(to: config, atomically: true, encoding: .utf8)
+
+    let pulled = try await fixture.sync(paths: mac2, extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+      .transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(pulled.pull?.result, .merged)
+  }
+
+  func testPredictedConflictPathsAreExact() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    let path = "workflows/部署.pwlworkflow/workflow.yaml"
+    try write("name: base\n", path, in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    _ = try await second.transfer(.pull, dryRun: false)
+    try write("name: first\n", path, in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    try write("name: second\n", path, in: mac2.config)
+
+    let preview = try await second.transfer(.pull, dryRun: true)
+    let details = try await conflict { _ = try await second.transfer(.pull, dryRun: false) }
+
+    XCTAssertEqual(preview.pull?.predictedConflicts, [path])
+    XCTAssertEqual(details.paths.map(\.path), [path])
+  }
+
   func testNotConnectedStops() async throws {
     try fixture.writeProfile("A")
     await assertSyncError(ConfigSyncErrorCode.notConnected) {

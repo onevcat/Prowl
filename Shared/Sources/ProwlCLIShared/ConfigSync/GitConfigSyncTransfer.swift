@@ -237,7 +237,7 @@ extension GitConfigSyncBackend {
         result: .fastForward, incomingCommits: try await count(remote),
         incomingPaths: try await paths(from: nil, to: remote))
       if !dryRun {
-        try require(try await git(["merge", "--ff-only", "--quiet", cache]), "Cannot take the remote branch")
+        try require(try await git(Self.mergePolicy + ["--ff-only", cache]), "Cannot take the remote branch")
       }
       return result
     }
@@ -248,7 +248,7 @@ extension GitConfigSyncBackend {
     if try await isAncestor(local, of: remote) {
       let result = SyncPullResult(
         result: .fastForward, incomingCommits: incomingCommits, incomingPaths: try await paths(from: local, to: remote))
-      if !dryRun { try require(try await git(["merge", "--ff-only", "--quiet", cache]), "Cannot fast-forward") }
+      if !dryRun { try require(try await git(Self.mergePolicy + ["--ff-only", cache]), "Cannot fast-forward") }
       return result
     }
     let related = try await hasMergeBase(local, remote)
@@ -259,18 +259,23 @@ extension GitConfigSyncBackend {
           + "with --merge to merge them, or with --replace-local to use the remote settings.")
     }
     let unrelated = related ? [] : ["--allow-unrelated-histories"]
-    let incomingPaths = try await paths(from: local, to: remote)
+    // Incoming changes are those from the merge base to the remote; local edits are not incoming.
+    // Unrelated histories have no base, so every remote file is incoming.
+    let base =
+      related
+      ? try await git(["merge-base", local, remote]).stdout.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    let incomingPaths = try await paths(from: base, to: remote)
     if dryRun {
       let predicted = try await git(
-        ["merge-tree", "--write-tree", "--name-only", "--no-messages"] + unrelated + [local, remote])
-      // Exit 1 means conflicts: the tree ID, then one conflicted path per line.
+        ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"] + unrelated + [local, remote])
+      // Exit 1 means conflicts: the tree ID, then each conflicted path, NUL-terminated (no quoting).
       let conflicts =
         predicted.succeeded
-        ? [] : Array(predicted.stdout.split(whereSeparator: \.isNewline).dropFirst().map(String.init))
+        ? [] : Array(predicted.stdout.split(separator: "\0").dropFirst().map(String.init))
       return SyncPullResult(
         result: .merged, incomingCommits: incomingCommits, incomingPaths: incomingPaths, predictedConflicts: conflicts)
     }
-    let merge = try await git(["merge", "--no-edit", "--quiet"] + unrelated + [cache])
+    let merge = try await git(Self.mergePolicy + ["--no-edit"] + unrelated + [cache])
     guard merge.succeeded else {
       let conflicted = try await conflictPaths()
       guard !conflicted.isEmpty else {
@@ -312,7 +317,8 @@ extension GitConfigSyncBackend {
     guard withMarkers.isEmpty else { throw conflictError(withMarkers, action: stoppedAction) }
     guard !dryRun else { return }
     try await requireIdentityInRepository()
-    try require(try await git(["commit", "--quiet", "--no-edit"]), "Cannot complete the merge")
+    try require(
+      try await git(["-c", "rerere.enabled=false", "commit", "--quiet", "--no-edit"]), "Cannot complete the merge")
     state.pendingConflict = nil
   }
 
@@ -346,8 +352,9 @@ extension GitConfigSyncBackend {
     guard blob.succeeded else {
       throw ConfigSyncError(ConfigSyncErrorCode.gitFailed, "Git cannot read the staged \(path): \(blob.detail)")
     }
-    return blob.stdout.split(separator: "\n", omittingEmptySubsequences: false).contains { line in
-      line.hasPrefix("<<<<<<<") || line.hasPrefix(">>>>>>>") || line == "======="
+    // `isNewline` also splits at CRLF, so a file with Windows line ends is checked too.
+    return blob.stdout.split(whereSeparator: \.isNewline).contains { line in
+      line.hasPrefix("<<<<<<<") || line.hasPrefix(">>>>>>>") || line.hasPrefix("=======")
     }
   }
 
@@ -364,6 +371,15 @@ extension GitConfigSyncBackend {
     }
     return stages.map { SyncConflictPath(path: $0.0, kind: SyncConflictPath.Kind(stages: $0.1)) }
   }
+
+  /// `git merge` with the policy of this command, whatever the user's Git config says: no rerere
+  /// (it could resolve or stage a conflict for the user), fast-forward when it can and a merge
+  /// commit when it cannot (`merge.ff=only` would stop every merge), and no overwrite of an
+  /// ignored local file that the remote tracks.
+  static let mergePolicy = [
+    "-c", "rerere.enabled=false", "-c", "rerere.autoUpdate=false", "-c", "merge.ff=true", "merge", "--quiet",
+    "--no-overwrite-ignore",
+  ]
 
   private func conflictError(_ paths: [SyncConflictPath], action: String) -> ConfigSyncError {
     let details = SyncConflictDetails.make(paths: paths, action: action, syncPaths: self.paths)
