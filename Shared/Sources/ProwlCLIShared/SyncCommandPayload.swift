@@ -59,6 +59,7 @@ public struct SyncWarning: Codable, Equatable, Sendable {
   }
 
   public static let linkedContent = "LINKED_CONTENT"
+  public static let embeddedRepository = "EMBEDDED_REPOSITORY"
   public static let unexpectedBranch = "UNEXPECTED_BRANCH"
   public static let pushURLUnsupported = "PUSH_URL_UNSUPPORTED"
   public static let visibilityUnknown = "VISIBILITY_UNKNOWN"

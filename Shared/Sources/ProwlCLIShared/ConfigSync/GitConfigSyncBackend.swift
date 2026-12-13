@@ -22,6 +22,9 @@ nonisolated struct ConfigFolderDiscovery: Equatable, Sendable {
   let userEntryCount: Int
   /// Links in the tree, relative to `config/`. Git stores a link, not its content.
   let links: [String]
+  /// Folders with their own repository (or gitlinks in the index). Git stores only a commit ID
+  /// for them, not their files.
+  var embedded: [String] = []
 
   var hasCommits: Bool { kind == .repository(unborn: false) }
   /// Nothing to keep: no commit and no files.
@@ -35,6 +38,13 @@ nonisolated struct ConfigFolderDiscovery: Equatable, Sendable {
           "\(link) is a link. Git stores the link, not the files that it points to, so they are not in the backup.",
         path: link)
     }
+      + embedded.map { folder in
+        SyncWarning(
+          code: SyncWarning.embeddedRepository,
+          message: "\(folder) is a Git repository of its own. Git stores only its commit, not its files, so they are "
+            + "not in the backup. Sync that repository by itself, or remove its .git folder.",
+          path: folder)
+      }
   }
 }
 
@@ -103,15 +113,28 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
     }
 
     guard exists else { return ConfigFolderDiscovery(kind: .missing, userEntryCount: 0, links: []) }
-    let entries = (try? fileManager.contentsOfDirectory(atPath: configPath)) ?? []
+    // A folder that cannot be read is not empty: an empty one can be replaced without a question.
+    let entries: [String]
+    do {
+      entries = try fileManager.contentsOfDirectory(atPath: configPath)
+    } catch {
+      throw ConfigSyncError(ConfigSyncErrorCode.failed, "Cannot read \(configPath): \(error.localizedDescription)")
+    }
     let userEntries = entries.filter { $0 != ".git" && $0 != ".DS_Store" }
-    let links = linkedPaths()
+    let (links, embedded) = specialEntries()
     guard isRepository else {
-      return ConfigFolderDiscovery(kind: .folder, userEntryCount: userEntries.count, links: links)
+      return ConfigFolderDiscovery(kind: .folder, userEntryCount: userEntries.count, links: links, embedded: embedded)
     }
     let head = try await git(["rev-parse", "--verify", "--quiet", "HEAD"])
+    // A cloned gitlink has an empty folder, so the index is the record of it.
+    let staged = try await git(["ls-files", "--stage", "-z"])
+    let gitlinks = staged.stdout.split(separator: "\0").compactMap { entry -> String? in
+      guard entry.hasPrefix("160000 "), let tab = entry.firstIndex(of: "\t") else { return nil }
+      return String(entry[entry.index(after: tab)...])
+    }
     return ConfigFolderDiscovery(
-      kind: .repository(unborn: !head.succeeded), userEntryCount: userEntries.count, links: links)
+      kind: .repository(unborn: !head.succeeded), userEntryCount: userEntries.count, links: links,
+      embedded: Array(Set(embedded + gitlinks)).sorted())
   }
 
   private func nearestExistingFolder(_ url: URL) -> URL {
@@ -122,19 +145,22 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
     return candidate
   }
 
-  private func linkedPaths() -> [String] {
+  /// Links and folders with their own `.git` in the tree, relative to `config/`.
+  private func specialEntries() -> (links: [String], embedded: [String]) {
     guard let enumerator = FileManager.default.enumerator(atPath: config.path(percentEncoded: false)) else {
-      return []
+      return ([], [])
     }
     var links: [String] = []
+    var embedded: [String] = []
     while let path = enumerator.nextObject() as? String {
-      if path == ".git" {
+      if path == ".git" || path.hasSuffix("/.git") {
+        if path != ".git" { embedded.append(String(path.dropLast("/.git".count))) }
         enumerator.skipDescendants()
         continue
       }
       if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink { links.append(path) }
     }
-    return links.sorted()
+    return (links.sorted(), embedded.sorted())
   }
 
   // MARK: - Git state

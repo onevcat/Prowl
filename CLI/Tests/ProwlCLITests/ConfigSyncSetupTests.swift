@@ -405,6 +405,128 @@ final class ConfigSyncSetupTests: XCTestCase {
     XCTAssertEqual(setup.warnings.compactMap(\.path), ["workflows"])
   }
 
+  // MARK: - Review round 2
+
+  func testUnreadableConfigFolderIsNotEmpty() async throws {
+    let remote = try fixture.populatedRemote("shared", profiles: ["A"])
+    try fixture.writeProfile("B")
+    let config = fixture.paths.config.path(percentEncoded: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: config)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: config) }
+
+    await assertSyncError(ConfigSyncErrorCode.failed) {
+      _ = try await self.fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+    }
+  }
+
+  func testExistingExcludeRulesStay() async throws {
+    try fixture.writeProfile("A")
+    try fixture.run(["init", "-q", "-b", "main"], in: fixture.paths.config)
+    let original = Data("# caf".utf8) + Data([0xE9]) + Data("\nlocal.json\n".utf8)
+    try original.write(to: fixture.paths.config.appending(path: ".git/info/exclude"))
+    try Data("secret".utf8).write(to: fixture.paths.config.appending(path: "local.json"))
+    let remote = try fixture.bareRemote("first")
+
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+
+    let exclude = try Data(contentsOf: fixture.paths.config.appending(path: ".git/info/exclude"))
+    XCTAssertEqual(exclude.prefix(original.count), original)
+    XCTAssertEqual(try fixture.output(["ls-files"], in: fixture.paths.config), ["profiles/A/profile.json"])
+  }
+
+  func testANewOriginIsANewDestination() async throws {
+    let first = try fixture.populatedRemote("first", profiles: ["A"])
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(first.path)))
+    try fixture.run(["remote", "remove", "origin"], in: fixture.paths.config)
+    let second = try fixture.bareRemote("second")
+
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(second.path)))
+
+    XCTAssertEqual(try ConfigSyncState.load(from: fixture.paths.state)?.git?.remoteBranchSeen, false)
+    let pending = try await fixture.sync().status().pending
+    XCTAssertEqual(pending, .firstPush)
+  }
+
+  func testEmbeddedRepositoriesAreReported() async throws {
+    try fixture.writeProfile("A")
+    let inner = fixture.paths.config.appending(path: "workflows/mine", directoryHint: .isDirectory)
+    try fixture.run(["init", "-q", "-b", "main"], in: inner)
+    try Data("x".utf8).write(to: inner.appending(path: "workflow.yaml"))
+    try fixture.run(["add", "-A"], in: inner)
+    try fixture.run(["commit", "-qm", "inner"], in: inner)
+    let remote = try fixture.bareRemote("first")
+
+    let setup = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(setup.warnings.filter { $0.path != nil }.map(\.code), [SyncWarning.embeddedRepository])
+    XCTAssertEqual(setup.warnings.compactMap(\.path), ["workflows/mine"])
+
+    // A clone has only the gitlink, an empty folder; the index still reports it.
+    try fixture.run(["push", "-q", "origin", "main"], in: fixture.paths.config)
+    try FileManager.default.removeItem(at: fixture.paths.config)
+    try FileManager.default.removeItem(at: fixture.paths.state)
+    let clone = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(clone.row, .clone)
+    XCTAssertEqual(clone.warnings.compactMap(\.path), ["workflows/mine"])
+  }
+
+  func testRewrittenURLsAreTheSameRemote() async throws {
+    try fixture.writeProfile("A")
+    let remote = try fixture.bareRemote("first")
+    let config = fixture.base.appending(path: "gitconfig-rewrite")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8)
+      + "[url \"\(remote.path(percentEncoded: false))\"]\n\tinsteadOf = https://example.invalid/me/conf.git\n")
+      .write(to: config, atomically: true, encoding: .utf8)
+    let sync = fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+    let request = GitSyncSetupRequest(remote: .url("https://example.invalid/me/conf.git"))
+
+    _ = try await sync.setupGit(request)
+    _ = try await sync.setupGit(request)
+
+    await assertSyncError(ConfigSyncErrorCode.originMismatch) {
+      _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(self.fixture.base.appending(path: "other.git").path)))
+    }
+  }
+
+  func testFailedCommitCanBeRetried() async throws {
+    try fixture.writeProfile("A")
+    let remote = try fixture.bareRemote("first")
+    let signing = fixture.base.appending(path: "gitconfig-signing")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+      .write(to: signing, atomically: true, encoding: .utf8)
+
+    await assertSyncError(ConfigSyncErrorCode.gitFailed) {
+      _ = try await self.fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": signing.path(percentEncoded: false)])
+        .setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.state.path(percentEncoded: false)))
+
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(try fixture.output(["log", "--format=%s"], in: fixture.paths.config).count, 1)
+    XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), ["origin"])
+  }
+
+  func testConflictOfACherryPickIsNotAMerge() async throws {
+    try fixture.writeProfile("A")
+    let config = fixture.paths.config
+    try fixture.run(["init", "-q", "-b", "main"], in: config)
+    try fixture.run(["add", "-A"], in: config)
+    try fixture.run(["commit", "-qm", "base"], in: config)
+    try fixture.run(["checkout", "-qb", "other"], in: config)
+    try "{\"name\":\"other\"}\n".write(to: config.appending(path: "profiles/A/profile.json"), atomically: true, encoding: .utf8)
+    try fixture.run(["commit", "-qam", "other"], in: config)
+    try fixture.run(["checkout", "-q", "main"], in: config)
+    try "{\"name\":\"main\"}\n".write(to: config.appending(path: "profiles/A/profile.json"), atomically: true, encoding: .utf8)
+    try fixture.run(["commit", "-qam", "main"], in: config)
+    _ = try? fixture.run(["cherry-pick", "other"], in: config)
+    let index = try Data(contentsOf: config.appending(path: ".git/index"))
+    let remote = try fixture.bareRemote("first")
+
+    await assertSyncError(ConfigSyncErrorCode.gitOperationInProgress) {
+      _ = try await self.fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    }
+    XCTAssertEqual(try Data(contentsOf: config.appending(path: ".git/index")), index)
+  }
+
   // MARK: - GitHub through gh
 
   func testCreateUsesAnExistingPrivateRepository() async throws {

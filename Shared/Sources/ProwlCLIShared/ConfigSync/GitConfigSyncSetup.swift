@@ -85,9 +85,10 @@ extension GitConfigSyncBackend {
       }
     }
 
-    // A branch that a status or an earlier setup saw stays seen: its absence is a deletion.
+    // A branch that an earlier setup saw stays seen, so its absence is a deletion. That holds only
+    // for the same connection: an `origin` that setup adds now is a new destination.
     let seenBefore =
-      previous?.backend == Self.id && previous?.git?.branch == plan.branch
+      plan.existingOrigin != nil && previous?.backend == Self.id && previous?.git?.branch == plan.branch
       && previous?.git?.remoteBranchSeen == true
     let state = ConfigSyncState(
       backend: Self.id,
@@ -153,7 +154,11 @@ extension GitConfigSyncBackend {
   /// The current `origin` of a repository; it must be the setup URL and its only push URL.
   private func checkOrigin(discovery: ConfigFolderDiscovery, remote: ResolvedRemote) async throws -> String? {
     guard case .repository = discovery.kind, let origin = try await origin() else { return nil }
-    guard !remote.createsRepository, origin == remote.url else {
+    // `remote get-url` applies `url.*.insteadOf`, so the setup URL is compared after the same rewrite.
+    let requested = try await shell.gitOutside(
+      ["ls-remote", "--get-url", remote.url], timeout: ConfigSyncShell.localTimeout)
+    let expanded = requested.succeeded ? requested.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : remote.url
+    guard !remote.createsRepository, origin == remote.url || origin == expanded else {
       throw ConfigSyncError(
         ConfigSyncErrorCode.originMismatch,
         "config/ has the remote \(ConfigSyncGitRemote.redacted(origin)), not "
@@ -196,16 +201,17 @@ extension GitConfigSyncBackend {
   func gate(_ discovery: ConfigFolderDiscovery) async throws {
     guard case .repository = discovery.kind else { return }
     let operation = gitOperation()
+    // A rebase, cherry-pick or revert also leaves unmerged paths; its own recovery applies to them.
+    if let operation, operation != "merge" {
+      throw ConfigSyncError(
+        ConfigSyncErrorCode.gitOperationInProgress,
+        "config/ has a \(operation.replacing("_", with: "-")) in progress. Finish or abort it with Git first.")
+    }
     let unmerged = try await unmergedPaths()
     if operation == "merge" || !unmerged.isEmpty {
       throw ConfigSyncError(
         ConfigSyncErrorCode.mergeInProgress,
         "config/ has a merge in progress. Finish it with `prowl sync pull`, or undo it with `prowl sync abort`.")
-    }
-    if let operation {
-      throw ConfigSyncError(
-        ConfigSyncErrorCode.gitOperationInProgress,
-        "config/ has a \(operation.replacing("_", with: "-")) in progress. Finish or abort it with Git first.")
     }
   }
 
@@ -347,10 +353,18 @@ extension GitConfigSyncBackend {
     let info = repository.appending(path: ".git/info", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: info, withIntermediateDirectories: true)
     let exclude = info.appending(path: "exclude")
-    let current = (try? String(contentsOf: exclude, encoding: .utf8)) ?? ""
-    guard !current.split(whereSeparator: \.isNewline).contains(".DS_Store") else { return }
-    let separator = current.isEmpty || current.hasSuffix("\n") ? "" : "\n"
-    try (current + separator + ".DS_Store\n").write(to: exclude, atomically: true, encoding: .utf8)
+    // Bytes, not text: the file can hold comments in any encoding, and its rules must stay.
+    var current: Data
+    do {
+      current = try Data(contentsOf: exclude)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      current = Data()
+    }
+    let lines = current.split(separator: UInt8(ascii: "\n")).map { Data($0) }
+    guard !lines.contains(Data(".DS_Store".utf8)) else { return }
+    if let last = current.last, last != UInt8(ascii: "\n") { current.append(UInt8(ascii: "\n")) }
+    current.append(Data(".DS_Store\n".utf8))
+    try current.write(to: exclude, options: [.atomic])
   }
 
   /// Clones into a temporary folder, checks the clone, and only then swaps it with `config/`. A

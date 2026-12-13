@@ -54,7 +54,8 @@ apply: `backend` (`git`), `branch`, `origin` (credentials removed), `git_operati
 ### Warnings
 
 `warnings[]` items have `code`, `message` and optional `path`: `LINKED_CONTENT` (a link inside
-`config/`), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
+`config/`), `EMBEDDED_REPOSITORY` (a folder with its own repository, or a gitlink: Git stores only its
+commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 
 ## Errors
 
@@ -63,5 +64,10 @@ apply: `backend` (`git`), `branch`, `origin` (credentials removed), `git_operati
 `GIT_OPERATION_IN_PROGRESS`, `MERGE_IN_PROGRESS`, `REMOTE_UNREACHABLE`, `REMOTE_PUBLIC`,
 `BRANCH_REQUIRED`, `BRANCH_NOT_FOUND`, `UNEXPECTED_BRANCH`, `ORIGIN_MISMATCH`,
 `PUSH_URL_UNSUPPORTED`, `CHOICE_REQUIRED`, `GIT_IDENTITY_MISSING`, `REPLACE_FAILED`,
-`INVALID_ARGUMENT`. A failed operation changes nothing, except the fetch cache and a repository
-that `--create` made before the failure.
+`INVALID_ARGUMENT`.
+
+A failure in the checks changes nothing, except the fetch cache. A failure during the writes (for
+example a commit that a signing helper refuses) can leave part of the setup: a repository without
+a commit, or without `origin`, and no `sync.json`. Run setup again: each step is safe to repeat,
+and setup continues from the state that it finds. A repository that `--create` made stays, and a
+repeated setup uses it.
