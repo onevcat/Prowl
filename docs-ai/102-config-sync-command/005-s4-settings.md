@@ -45,10 +45,10 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
 
 ## Verification
 
-Debug visual check in an isolated instance (`PROWL_DEBUG_DATA_DIRECTORY`): not connected,
-connect to a local bare remote (setup and first push), connected, a conflict from **Sync Now**
-(with **Continue Sync**), **Abort Pull**, and the findings sheet for a token in an outgoing merge
-commit.
+Debug visual check in an isolated instance (`PROWL_DEBUG_DATA_DIRECTORY`): not connected; connect to
+a local bare repository (setup and first push); connected ("Up to date"); a conflict from **Sync
+Now** (with **Finish Sync** and the yellow warning icon); the conflict again after the page and the
+app opened again; **Undo the Pull**; and the findings sheet for a token in an outgoing merge commit.
 
 ## Refs
 
