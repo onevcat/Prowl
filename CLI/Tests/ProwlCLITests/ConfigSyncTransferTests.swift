@@ -285,8 +285,49 @@ final class ConfigSyncTransferTests: XCTestCase {
     try write("remote", "local.txt", in: fixture.paths.config)
     _ = try await fixture.sync().transfer(.sync, dryRun: false)
 
-    await assertSyncError(ConfigSyncErrorCode.gitFailed) { _ = try await second.transfer(.pull, dryRun: false) }
+    // A fast-forward, then a divergent merge (a local profile on this Mac), each with a dry run.
+    for divergent in [false, true] {
+      if divergent { try fixture.writeProfile("D", in: mac2.config) }
+      for dryRun in [true, false] {
+        await assertSyncError(ConfigSyncErrorCode.ignoredFileInTheWay) {
+          _ = try await second.transfer(.pull, dryRun: dryRun)
+        }
+      }
+      XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "local.txt"), encoding: .utf8), "only copy")
+    }
+  }
+
+  func testIgnoredLocalFileIsNotOverwrittenOnAnUnbornBranch() async throws {
+    _ = try await fixture.sync(paths: mac2).setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try Data("\nlocal.txt\n".utf8).write(to: mac2.config.appending(path: ".git/info/exclude"), options: .atomic)
+    try write("only copy", "local.txt", in: mac2.config)
+    try write("remote", "local.txt", in: fixture.paths.config)
+    try await connectFirstMac()
+
+    await assertSyncError(ConfigSyncErrorCode.ignoredFileInTheWay) {
+      _ = try await self.fixture.sync(paths: self.mac2).transfer(.pull, dryRun: false)
+    }
     XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "local.txt"), encoding: .utf8), "only copy")
+  }
+
+  func testRecordOfAnotherMergeDoesNotPublish() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+    _ = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    // The user aborts with Git, and starts a different merge of a newer remote tip by hand.
+    try fixture.run(["merge", "--abort"], in: mac2.config)
+    try writeIndex(["A", "C"], in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    try fixture.run(["fetch", "-q", "origin", "main"], in: mac2.config)
+    _ = try? fixture.run(["merge", "--allow-unrelated-histories", "FETCH_HEAD"], in: mac2.config)
+    let before = try remoteHead()
+
+    let details = try await conflict { _ = try await second.transfer(.pull, dryRun: false) }
+    XCTAssertTrue(details.continueCommand.hasSuffix("prowl sync pull"))
+    let status = try await second.status()
+    XCTAssertNil(status.pendingConflict)
+    XCTAssertEqual(try remoteHead(), before)
   }
 
   func testStagedMarkersWithWindowsLineEndsAreRefused() async throws {

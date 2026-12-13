@@ -68,6 +68,8 @@ Rules:
 - A merge in progress: `push` stops with `MERGE_IN_PROGRESS`. `pull` and `sync` continue it
   only when the user staged every resolution and no staged file has conflict markers; they never
   stage.
+- `pending_conflict` in `sync.json` and in `status` has `merge_head`; it counts only while that
+  merge is in progress. Otherwise the continue command is the pull.
 - A dry run writes no files, no index, no branch, no `sync.json` and nothing on the remote.
   It can add the fetch cache and unreferenced objects. A dry run during a merge reports only
   whether the merge can be completed.
@@ -108,7 +110,8 @@ commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 `BRANCH_REQUIRED`, `BRANCH_NOT_FOUND`, `UNEXPECTED_BRANCH`, `ORIGIN_MISMATCH`,
 `PUSH_URL_UNSUPPORTED`, `CHOICE_REQUIRED`, `GIT_IDENTITY_MISSING`, `REPLACE_FAILED`,
 `SYNC_NOT_CONNECTED`, `MERGE_CONFLICT`, `RESOLUTION_NOT_STAGED`, `BEHIND_REMOTE`, `PUSH_REJECTED`,
-`REMOTE_BRANCH_MISSING`, `INVALID_ARGUMENT`.
+`REMOTE_BRANCH_MISSING`, `IGNORED_FILE_IN_THE_WAY` (the remote tracks a path that Git ignores on this
+Mac; the pull stops before any checkout), `INVALID_ARGUMENT`.
 
 A real `pull`, `push`, `sync` or `abort` records `last_run` in `sync.json`, also when it fails.
 

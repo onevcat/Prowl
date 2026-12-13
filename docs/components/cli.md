@@ -1257,6 +1257,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `RESOLUTION_NOT_STAGED` (`sync`) | A merge is in progress, and a resolved file is not staged. Stage it with `git add` (or `git rm`), then run the continue command again. |
 | `BEHIND_REMOTE` / `PUSH_REJECTED` (`sync`) | `push`: the remote has commits that this Mac does not have, or it changed during the push. Run `prowl sync` to pull them first. |
 | `REMOTE_BRANCH_MISSING` (`sync`) | The remote branch was deleted. Prowl does not create it again; run `sync setup git` again to start a new backup there. |
+| `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |
 | `SYNC_BUSY` (`sync`) | Another sync operation (CLI or Settings) holds `~/.prowl/sync.lock`. Try again when it ends. |
 | `SKILL_NOT_INSTALLABLE` | The skill is a workflow skill; it is materialized by workflow runs, not installed. Use `prowl skills path`. |

@@ -47,4 +47,5 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let remoteBranchMissing = "REMOTE_BRANCH_MISSING"
   public static let behindRemote = "BEHIND_REMOTE"
   public static let pushRejected = "PUSH_REJECTED"
+  public static let ignoredFileInTheWay = "IGNORED_FILE_IN_THE_WAY"
 }

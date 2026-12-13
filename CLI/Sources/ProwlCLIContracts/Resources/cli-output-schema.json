@@ -5663,6 +5663,10 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "merge_head": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
