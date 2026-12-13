@@ -81,6 +81,37 @@ The naming and localization checks use the same worker pool. Two samples took
 27.02 and 26.63 s, down from about 70 s. `make check-ci` stages the manual
 and runs the previous read-only checks with three workers.
 
+## Growth across local runs
+
+The temporary directory on the development Mac grew past 108,000 entries.
+More than 91,000 were `co.pointfree.Sharing.*.plist` files. Swift Sharing
+2.10.1 creates a file-backed suite for `UserDefaults.inMemory` on this OS.
+One test run produced 849 such files. No prior files were removed.
+
+Two costs compounded. Git discovery enumerated every ancestor directory to
+check three names. Two plain-folder tests took 10.86 and 9.94 s in a loaded
+run. Opening each directory and calling `fstatat` on just the marker names
+reduced them to 0.001 and 0.002 s on the same machine. Keep the checks for a
+dangling `.git` link, a bare repository, a missing directory and a symlinked
+ancestor. An error other than a missing marker is inconclusive.
+
+The test hosts now use a new directory for every local run.
+`TMPDIR` alone did not change `NSTemporaryDirectory()` on macOS 27.
+`scripts/with-test-temp.sh` sends both `TMPDIR` and
+`DIRHELPER_USER_DIR_SUFFIX` through Xcode's `TEST_RUNNER_` environment.
+The suffix also moves the Darwin user and cache directories. The wrapper
+creates all three children and removes only the ones it created. A nine-byte
+suffix made the SSH control path plus the SSH suffix reach 105 bytes. The
+seven-byte suffix fits the 104-byte socket field including its terminator.
+Hosted Macs already get a fresh user, so they bypass the wrapper.
+
+Recheck this OS-specific behavior after an SDK, macOS or Swift Sharing update.
+Count the matching files in `getconf DARWIN_USER_TEMP_DIR` before and after two
+complete runs. The count stayed at 93,933 across the two verification runs.
+Check the socket limit and the cleanup path after an intentional failure.
+Do not sweep the user's temporary directory. Xcode runs started outside Make
+do not use this wrapper.
+
 ## Decisions and experiments
 
 | Experiment | Result and decision |
@@ -102,6 +133,7 @@ and runs the previous read-only checks with three workers.
 | Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
 | Poll the terminal with the parser deadline clock | The injected clock stayed still during real IO in `MirrorReplicaInputTests`. Both title variants timed out when the grid changed. Keep polling and deadline clocks separate. |
 | Let mock workflow scripts exit without reading the request | A delay of 50 ms before process registration reproduced the empty output logs. The child could exit before the app recorded its identity. Read the request in the fixture and verify both the error type and raw output. The registration delay was only a diagnostic. |
+| Use live Git discovery with synthetic repository roots | A hosted selection test waited five seconds for `repositoriesLoaded`. The action arrived after the assertion. Supply root lookup, pruning and web URL results for these synthetic paths. The real Git tests still exercise plain, linked, bare and damaged repositories. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
 | Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
 | Rebuild both package products before every smoke test | With empty build directories, CLI test discovery produced the CLI executable and the relay tests built the relay. On a binary cache hit, run smoke against those tested products. A miss still builds and smoke-tests the tools early so the app jobs can reuse them. |

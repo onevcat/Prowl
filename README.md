@@ -377,6 +377,10 @@ to limit concurrent workers. Each checkout has its own test DerivedData director
 Set `PROWL_DERIVED_DATA_PATH` to override it. The Prowl scheme in Xcode keeps the
 single `ProwlTests` bundle for debugging and `-only-testing`.
 
+Local `make test` also isolates the test hosts' temporary files, including
+Swift Sharing preferences. It removes its own temporary directories after
+the run. Test results and logs stay in `build/test-results/`.
+
 New Swift test files join a bundle automatically. When tests share a fixture across
 files, put the fixture in a helper listed in `SUPPORT` or keep the files together
 in `GROUPS` in `scripts/test-slices.py`. Only helpers can belong to multiple bundles.

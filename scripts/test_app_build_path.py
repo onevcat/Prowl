@@ -17,6 +17,7 @@ class AppBuildPathTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy(repo / "scripts/test-slices.py", scripts)
+            shutil.copy(repo / "scripts/with-test-temp.sh", scripts)
             (scripts / "test-progress.awk").write_text("{ next }\n")
             (scripts / "print-xcresult-failures.sh").write_text("exit 0\n")
             (scripts / "assert-xcresult-tests.sh").write_text('echo "$2" > count\n')
@@ -24,11 +25,22 @@ class AppBuildPathTests(unittest.TestCase):
             tests.mkdir(parents=True)
             for i in range(100):
                 (tests / f"File{i}.swift").touch()
+            for folder in ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR"]:
+                (root / folder).mkdir()
+                (root / folder / "existing").touch()
+            (root / "getconf").write_text('#!/bin/sh\necho "$PWD/$1/"\n')
             (root / "xcodebuild").write_text("""#!/usr/bin/env python3
-import json, pathlib, platform, sys
+import json, os, pathlib, platform, sys
 args = sys.argv[1:]
 with open('calls.jsonl', 'a') as out:
     out.write(json.dumps(args) + '\\n')
+suffix = os.environ['TEST_RUNNER_DIRHELPER_USER_DIR_SUFFIX']
+assert 0 < len(suffix) <= 7
+for folder in ['DARWIN_USER_TEMP_DIR', 'DARWIN_USER_CACHE_DIR', 'DARWIN_USER_DIR']:
+    path = pathlib.Path(folder) / suffix
+    (path / 'fixture').touch()
+assert pathlib.Path(os.environ['TEST_RUNNER_TMPDIR']) == pathlib.Path.cwd() / 'DARWIN_USER_TEMP_DIR' / suffix
+pathlib.Path('isolated').touch()
 def arg(name):
     return pathlib.Path(args[args.index(name) + 1])
 arg('-resultBundlePath').mkdir()
@@ -50,10 +62,10 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
 """)
             (root / "xcrun").write_text("#!/bin/sh\ncat report\n")
             (root / "mise").write_text("#!/bin/sh\ncat\n")
-            for name in ["xcodebuild", "mise", "xcrun"]:
+            for name in ["xcodebuild", "mise", "xcrun", "getconf"]:
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", HOME=str(root))
-            for name in ["PROWL_DERIVED_DATA_PATH", "PROWL_CI_TEST_SLICE", "PROWL_TEST_SHARDS"]:
+            for name in ["PROWL_DERIVED_DATA_PATH", "PROWL_CI_TEST_SLICE", "PROWL_TEST_SHARDS", "GITHUB_ACTIONS"]:
                 env.pop(name, None)
             result = subprocess.run(
                 ["make", "-f", "Makefile", "-f", "overrides.mk", "test-app", "SHELL=/bin/bash", *settings],
@@ -61,6 +73,9 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
             )
             calls = (root / "calls.jsonl").read_text().splitlines()
             self.assertEqual(len(calls), 1)
+            self.assertTrue((root / "isolated").exists(), result.stderr)
+            for folder in root.glob("DARWIN_USER*"):
+                self.assertEqual(list(folder.iterdir()), [folder / "existing"])
             count = (root / "count").read_text().strip() if (root / "count").exists() else None
             return result, json.loads(calls[0]), count
 

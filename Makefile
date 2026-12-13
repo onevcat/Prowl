@@ -492,7 +492,8 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	fi; \
 	python3 scripts/test-slices.py "$$@" --config "$$config"; \
 	status=0; \
-	xcodebuild test -workspace "$(XCODE_WORKSPACE)" -scheme "$$scheme" -destination "platform=macOS,arch=$$(uname -m)" \
+	bash scripts/with-test-temp.sh xcodebuild test -workspace "$(XCODE_WORKSPACE)" \
+		-scheme "$$scheme" -destination "platform=macOS,arch=$$(uname -m)" \
 		-derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" -resultBundlePath "$$result" -xcconfig "$$config" \
 		-parallel-testing-enabled YES -parallel-testing-worker-count "$(PROWL_TEST_SHARDS)" \
 		$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
