@@ -155,7 +155,7 @@ final class MirrorReplica {
     _ packet: MirrorRelayPacket, frame: MirrorFrame, marker: String, peer: MirrorRelayConnection
   ) {
     presentationTask?.cancel()
-    presentationTask = Task { @MainActor [weak self, weak peer, clock] in
+    presentationTask = Task { @MainActor [weak self, weak peer] in
       while !Task.isCancelled {
         guard let self, !self.needsRestart, self.presentationMarker == marker,
           let peer, self.peer === peer, let surface = self.view?.surface
@@ -165,7 +165,8 @@ final class MirrorReplica {
           peer.send(packet)
           return
         }
-        do { try await clock.sleep(for: .milliseconds(5)) } catch { return }
+        // The real IO thread advances independently of the injected parse deadline.
+        do { try await ContinuousClock().sleep(for: .milliseconds(5)) } catch { return }
       }
     }
   }

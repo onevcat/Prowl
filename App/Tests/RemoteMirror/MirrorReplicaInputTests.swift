@@ -44,11 +44,13 @@ struct MirrorReplicaInputTests {
     defer { window.close() }
     for sequence in 1...3 {
       if staticTitle, sequence == 2 { try reloadTitle("Reloaded fixed title") }
+      // A real PTY resize must finish while the parser deadline clock stays still.
+      let rows: UInt32 = sequence == 2 ? 40 : 24
       replica.display(
         .frame(
           .init(
             frame: .init(
-              columns: 80, rows: 24,
+              columns: 80, rows: rows,
               bytes: Data("\u{1b}[?1004h\u{1b}[?2031h\u{1b}[?2048h\u{1b}[?2004hSCREEN \(sequence)".utf8)),
             sequence: UInt64(sequence), subscriptionID: lease)))
       try await wait { acknowledged == UInt64(sequence) }
