@@ -259,7 +259,7 @@ jobs:
             --predicate 'category == "MirrorPairing" OR process == "mDNSResponder"' \
             > build/ci-logs/mirror-system.log 2>&1 || true
       - name: Save build input times
-        if: env.PROWL_APP_CACHE_HIT != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/build-test-throughput')
+        if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
         run: python3 scripts/ci-source-mtimes.py save --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"
       - uses: ./.github/actions/save-macos-caches
       - name: Upload build and test logs
