@@ -62,6 +62,11 @@ runs at the same time (`SYNC_BUSY`).
 A run is scheduled only when all are true: connected, `enabled`, no `pause`, no Git work in the
 folder, and no retry wait (see Triggers). Git work:
 
+All of the automatic state (pause, badge, Resume, `PULL_UNDONE`) applies only while
+`auto_sync.enabled` is true, and comes from one function of `enabled`, `pause` and the validated
+conflict. The manual Finish and Undo controls of S4 stay as they are, also with automatic sync
+off.
+
 - **A sync conflict** (a valid `pending_conflict`), also one from Connect, Sync Now or the CLI,
   counts as a pause for the badge and the page. It sends a notification only when an automatic run
   made it.
@@ -82,11 +87,20 @@ Undo show for a conflict that the engine made.
 | Back to the app | `appActivityChanged(isActive: true)` starts a run when the last run that reached the remote is older than 5 min |
 | Retry | After a transient failure: 1, 5, 15, then every 60 min. While a retry waits, the other triggers wait for it too; a success resets it |
 
-The local-change trigger first does a local check without the network and without the lock. It
-uses the backend's `changedPaths()` (which runs `git --no-optional-locks status`) and counts
-commits ahead of the cache ref. When `HEAD` is unborn, or the cache ref is missing (a first push,
-or a branch that the remote does not have), the check gives "maybe" and the run happens; the run
-itself decides. A failed check also gives "maybe", never a pause. The FSEvents watch is new: the
+The local check runs without the network and without the lock. It uses the backend's
+`changedPaths()` (which runs `git --no-optional-locks status`) and counts commits ahead of the
+cache ref. It gives one of three answers:
+
+- **yes**: a changed path, or commits ahead of the cache ref;
+- **no**: a clean tree and no commit ahead, also a clean tree with an unborn `HEAD` (nothing to
+  send);
+- **maybe**: commits but no cache ref (a first push, or a branch that the remote does not have),
+  or a failed check.
+
+An external trigger (a change event, a launch, a return to the app) runs on **yes** or **maybe**:
+the run decides. The check at the end of a run's own window (below) runs again only on **yes**:
+a run never starts the next run on uncertainty, so a clean empty folder makes one launch run and
+then waits for an edit. The FSEvents watch is new: the
 store watch of 101 watches named files, not the folder tree.
 
 ### Loop avoidance
@@ -105,10 +119,14 @@ store watch of 101 watches named files, not the folder tree.
 
 The stores of 101 refuse a save while a reload is not published, but the reload comes 300 ms after
 the change on disk. In that window a save writes the store's old value over the pulled file, and
-the next run pushes the reversal. S5 makes this window frequent, so S5 closes it:
-`UserGlobalSettingsStore` reads each file again before it writes or removes it, and refuses with
-`changedOnDisk` when the bytes differ from its baseline (the bytes that it last read or wrote).
-This also covers a manual or CLI pull.
+the next run pushes the reversal. S5 makes this window frequent, so S5 closes it.
+
+`baseline` cannot be the reference: it is the encoded model (defaults for a missing commands file,
+normalized JSON), not the bytes on disk. `UserGlobalSettingsStore` gets a second record, `onDisk`:
+for each file, what the last actual read found (the bytes, *absent*, or *unreadable*), updated
+after each successful write or removal. Before it writes or removes a file, the store reads it
+again and refuses with `changedOnDisk` when the result differs from `onDisk`. `baseline` still
+selects which files to write. This also covers a manual or CLI pull.
 
 ### Pause, notification, badge
 
@@ -169,8 +187,16 @@ Shared tests, with real Git:
 - the local check with an unborn `HEAD`, a missing cache ref and a dirty tree;
 - a recovery written while the app is closed, and an episode older than 24 h at launch.
 
-Store test: replace a profile file after load, save another field before the watcher callback, and
-get `changedOnDisk` with the pulled file unchanged. One test drives the FSEvents watch on a
+- an empty local folder and an empty remote: one launch run, then no run through several windows
+  and debounce periods, until an edit, which is sent.
+
+Store tests: replace a profile file after load, save another field before the watcher callback,
+and get `changedOnDisk` with the pulled file unchanged. The first save of commands and workflow
+preferences on a fresh Mac works (the files are absent on disk and in `onDisk`). An edit and a
+removal of a valid file that is not in the normalized form work.
+
+Reducer tests also cover a CLI connection (automatic sync off): a conflict, then Undo, and turning
+automatic sync off during a conflict. The manual controls stay; no pause, badge or Resume shows. One test drives the FSEvents watch on a
 temporary folder. Debug visual check: the toggle, the paused headline, and the badge.
 
 ### Alternatives
