@@ -225,9 +225,11 @@ assert_snapshot_inside_sample() {
   }
 }
 
-# Nothing runs between confirming the spike and launching sample.
+# Nothing runs between confirming the spike and launching sample. In the positive
+# cases wait for the sample's timestamp: a loaded runner can start the CLI first.
 CALLS="$TEST_ROOT/calls"
-SPIKE_OUTPUT=$(run_spike "$MEASUREMENTS" PROWL_FAKE_CALLS="$CALLS" PERL5LIB="$PERL_LIB" PERL5OPT=-MCallLog)
+SPIKE_OUTPUT=$(run_spike "$MEASUREMENTS" PROWL_FAKE_CALLS="$CALLS" \
+  PROWL_FAKE_TIMES_DIR="$MEASUREMENTS" PROWL_FAKE_LIST_DELAY=0 PERL5LIB="$PERL_LIB" PERL5OPT=-MCallLog)
 test -f "$(spike_dir "$MEASUREMENTS")/panes.json"
 expect_grep -F \
   'pane mix: total=3   visible=2   focused=1   tabs=2   selected_tabs=2   worktrees=2' \
@@ -260,7 +262,7 @@ expect_grep -F 'pane mix: CLI unavailable (no answer within 6s)' <<< "$STALL_OUT
 TIMES="$TEST_ROOT/times"
 mkdir -p "$TIMES"
 SLOW_AGENTS_OUTPUT=$(run_spike "$TEST_ROOT/slow-agents-measurements" \
-  PROWL_FAKE_AGENTS_STALLS=1 PROWL_FAKE_TIMES_DIR="$TIMES")
+  PROWL_FAKE_AGENTS_STALLS=1 PROWL_FAKE_LIST_DELAY=0 PROWL_FAKE_TIMES_DIR="$TIMES")
 SLOW_AGENTS_DIR=$(spike_dir "$TEST_ROOT/slow-agents-measurements")
 expect_grep -F '"ok":false' "$SLOW_AGENTS_DIR/agents.json"
 expect_grep -F '"ok":true' "$SLOW_AGENTS_DIR/panes.json"
@@ -332,6 +334,7 @@ expect_grep -F "is not served by pid $$" "$(spike_dir "$TEST_ROOT/other-owner-me
 
 # A socket override that the sampled process serves is honored.
 OVERRIDE_OUTPUT=$(run_spike "$TEST_ROOT/override-measurements" \
+  PROWL_FAKE_TIMES_DIR="$TEST_ROOT/override-measurements" PROWL_FAKE_LIST_DELAY=0 \
   PROWL_CLI_SOCKET="$FOREIGN_SOCKET" PROWL_FAKE_SERVED_SOCKET="$FOREIGN_SOCKET")
 expect_grep -F 'pane mix: total=3' <<< "$OVERRIDE_OUTPUT"
 
