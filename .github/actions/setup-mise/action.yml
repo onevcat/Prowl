@@ -1,13 +1,18 @@
 name: Setup Mise tools
 description: Install the Mise tools and put swift-format on PATH. Jobs that build nothing need only this action.
 
+inputs:
+  xcsift-only:
+    description: The app already has a workspace, Ghostty and the test formatter
+    default: 'false'
+
 runs:
   using: composite
   steps:
     # Only the build tools are needed here. Ghostty's source fallback installs
     # Zig on demand. Do not download the release packaging tools for each job.
     - name: Restore CI tools
-      if: env.PROWL_MISE_CACHE_HIT != 'true'
+      if: inputs.xcsift-only != 'true' && env.PROWL_MISE_CACHE_HIT != 'true'
       id: tools
       uses: actions/cache@v4
       with:
@@ -19,7 +24,7 @@ runs:
           ~/.local/share/mise/installs/github-ldomaradzki-xcsift
         key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}
     - name: Install CI tools
-      if: env.PROWL_MISE_CACHE_HIT != 'true' && steps.tools.outputs.cache-hit != 'true'
+      if: inputs.xcsift-only != 'true' && env.PROWL_MISE_CACHE_HIT != 'true' && steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -27,26 +32,27 @@ runs:
         mkdir -p ~/.local/bin
         cp -L "$(brew --prefix mise)/bin/mise" ~/.local/bin/mise
         ~/.local/bin/mise install tuist swiftlint github:ldomaradzki/xcsift
-    - name: Use cached tools
-      shell: bash
-      run: |
-        echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
-        echo "MISE_DISABLE_TOOLS=node,zig,npm:create-dmg" >> "$GITHUB_ENV"
-        ~/.local/bin/mise --version
     # swift-format ships inside the Xcode toolchain, not in a standard bin directory, and the
     # Makefile calls it unqualified. Taking it from the selected Xcode keeps CI on the same
     # swift-format as local builds instead of pinning a second copy. Reuse this directory
     # for mise. Moving ~/.local/bin to the front changes Xcode linker task signatures
     # and rebuilds every macro plugin in a restored build.
-    - name: Put swift-format on PATH
+    - name: Configure the build tools
       shell: bash
+      env:
+        XCSIFT_ONLY: ${{ inputs.xcsift-only }}
       run: |
         set -euo pipefail
+        echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
+        echo "MISE_DISABLE_TOOLS=node,zig,npm:create-dmg" >> "$GITHUB_ENV"
         SWIFT_FORMAT="$(xcrun --find swift-format)"
         SWIFT_FORMAT_VERSION="$("$SWIFT_FORMAT" --version)"
         bin_dir="$RUNNER_TEMP/swift-format-bin"
         mkdir -p "$bin_dir"
         ln -sf "$SWIFT_FORMAT" "$bin_dir/swift-format"
-        ln -sf "$HOME/.local/bin/mise" "$bin_dir/mise"
+        if [[ "$XCSIFT_ONLY" != true ]]; then
+          ~/.local/bin/mise --version
+          ln -sf "$HOME/.local/bin/mise" "$bin_dir/mise"
+        fi
         echo "$bin_dir" >> "$GITHUB_PATH"
         echo "swift-format $SWIFT_FORMAT_VERSION at $SWIFT_FORMAT"

@@ -155,31 +155,14 @@ jobs:
       - uses: ./.github/actions/setup-macos
         with:
           stage-tools: 'true'
-      - name: Stage resources and identify workspace inputs
-        run: |
-          make sync-cli-version embed-docs embed-skills
-          # Tuist expands Mirror globs. Xcode discovers App/Sources and App/Tests
-          # through synchronized folders. The lockfile symlink contains the checkout path.
-          inputs="$(git ls-tree -r HEAD -- Tuist.swift Workspace.swift .package.resolved mise.toml \
-            App/Project.swift App/Config App/Resources/Credits.rtf Mirror/iOS Mirror/Shared \
-            Mirror/Relay/Sources/MirrorRelayProtocol Mirror/Fixtures | shasum -a 256 | cut -d ' ' -f 1)"
-          echo "WORKSPACE_KEY=workspace-v1-$XCODE_CACHE_ID-$APP_WORKSPACE_ID-$GHOSTTY_SHA-$inputs" >> "$GITHUB_ENV"
-      - name: Restore generated workspace
-        id: workspace
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            Prowl.xcworkspace
-            App/Prowl.xcodeproj
-            Mirror/iOS/ProwlMirror-iOS.xcodeproj
-          key: ${{ env.WORKSPACE_KEY }}
+      - run: make sync-cli-version embed-docs embed-skills
       - name: Generate workspace on a miss
         run: |
-          if [[ "${{ steps.workspace.outputs.cache-hit }}" == true ]]; then
+          if [[ "$PROWL_WORKSPACE_CACHE_HIT" == true ]]; then
             touch .tuist_generated_stamp
           fi
           make ensure-project
-      - if: steps.workspace.outputs.cache-hit != 'true'
+      - if: env.PROWL_WORKSPACE_CACHE_HIT != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -241,7 +224,7 @@ jobs:
             --out build/ci-logs/hang &
           pid_watchdog=$!
 
-          run_task app-tests bash scripts/ci-swift-env.sh make test-app &
+          run_task app-tests bash scripts/ci-swift-env.sh make test-app PROWL_TEST_XCSIFT="$HOME/.local/bin/prowl-xcsift" &
           pid_app=$!
 
           failed=0

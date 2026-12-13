@@ -82,6 +82,7 @@ run_case() {
   local case_dir="$BENCHMARK_ROOT/$RUN_ID/$name-$sample"
   local raw_log="$case_dir/xcodebuild.log"
   local toon_log="$case_dir/xcodebuild.toon"
+  local results="$BENCHMARK_ROOT/ci/test-results"
   local result_bundle=""
   local status start end wall cas_bytes
 
@@ -114,7 +115,7 @@ run_case() {
       make test
       "SPM_CACHE_DIR=$SOURCE_PACKAGES"
       "PROWL_DERIVED_DATA_PATH=$DERIVED_DATA_PATH"
-      "PROWL_TEST_RESULTS_DIR=$case_dir"
+      "PROWL_TEST_RESULTS_DIR=$results"
       "PROWL_TEST_CACHE=$caching"
       "PROWL_TEST_CACHE_PATH=$CAS_PATH"
       PROWL_CI_TEST_SLICE=
@@ -167,6 +168,15 @@ import sys
 print(f"{float(sys.argv[2]) - float(sys.argv[1]):.3f}")
 PY
 )"
+
+  # Changing the output path also changes Make's environment and makes
+  # Xcode recreate the build description. Archive each sample after timing.
+  if [[ "$action" == "test" ]]; then
+    local file
+    for file in "$results"/prowl-tests.xcresult{,.log,.ids,.build.json,.action.json}; do
+      if [[ -e "$file" ]]; then mv "$file" "$case_dir/"; fi
+    done
+  fi
 
   cas_bytes=0
   if [[ "$cache_mode" != "disabled" && -d "$CAS_PATH" ]]; then

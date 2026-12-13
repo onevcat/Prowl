@@ -77,6 +77,7 @@ cases stayed disabled. The baseline commit was `8b5741bc9`.
 | Same changes, compiler cache on | 163.98 | 65.51 | 40.83 | 72.70 |
 | Local Git probes and isolated test hosts with stable paths | 163.08 | 61.09 | 37.59 | 66.52 |
 | Repeat after the styled terminal capture fix | 160.17 | 60.69 | 38.35 | 67.50 |
+| Process notifications, rebalanced hosts and no local system log archive | 152.22 | 57.51 | 36.80 | 61.04 |
 
 Keep the local compiler cache. In the paired cache trials it cost about 8 s on a cold
 build and less than 2 s on the edit. It saved about 90 s when test build
@@ -89,7 +90,8 @@ for the remaining wall time.
 An additional trial used the default `make test` paths and different edits to
 the same files. It took 61.70 s after the edits, 44.18 s when restoring the
 earlier contents and 38.06 s with no edits. The 120 s cold and 45 s edited
-goals remain open. The two cold Xcode builds alone took 121.8 and 119.3 s.
+goals remain open. In the last row the cold Xcode build alone took 118.6 s.
+The edited build took 28.0 s, including 11.6 s to emit the app module.
 
 Adding a computed property to `ActiveAgentEntry` in the same edit triggered
 545 test source compilations, including repeated support files. That trial
@@ -142,7 +144,8 @@ Only three Swift files compiled for the fresh edit.
 A different sequence first removed DerivedData and reused the compiler
 cache. The next three-file edit took 92.95 s. The driver scheduled all 711
 app sources and the 61 inputs of the edited test bundle. This measurement
-preceded the system log change below. To reproduce the scheduling decision,
+preceded the system log change below. Repeating with fresh source contents
+after that change took 79.33 s. To reproduce the scheduling decision,
 add `-driver-show-incremental` to the Swift flags of Prowl and ProwlTests
 for the rebuild and both edits. Inspect the raw Xcode log and cache counts.
 
@@ -177,11 +180,12 @@ Hosted runners kept a short interval, so they retain the extra diagnostics.
 Keep the test failure details, case inventory and build and action logs in
 both modes. Repeat the comparison after an Xcode upgrade.
 
-Keep the generated test xcconfig at a stable location inside the test
-DerivedData directory. Putting it under a new results directory for every
-benchmark sample made Xcode recreate its build description even with no
-source changes. That step took 2.4 s. The results themselves can go to a
-different directory on each run.
+Keep the generated test xcconfig inside test DerivedData. Use a stable
+result path too. Changing just the results directory still caused Xcode
+to recreate the build description even with no source changes. That step
+took 2.4 s. Reusing both paths reduced a repeated no-change build from
+7.3 to 5.0 s. The benchmark moves the finished bundle and logs into the
+sample directory after it stops the clock.
 
 ## Short-lived child processes
 
@@ -327,9 +331,28 @@ changed test must compile. The setup run includes a miss for the embedded
 tools and the time to write all three archives. Report it separately.
 After a merge, main supplies the reusable state for ordinary PRs.
 
+Before moving the SDK scan and changing the tool downloads, the next
+three attempts took [5m27s](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/1),
+[5m29s](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/2)
+and [4m45s](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/3).
+Each compiled the two changed app sources on every Mac and the one changed
+test on slice 0. The three app jobs in the first attempt took 311, 212
+and 132 s. The slowest Mac spent 39 s emitting the app module. The fastest
+one took 15 s for that task.
+
 ## Cache restore order
 
-The app runners download more than 1 GB each. One [sequential restore](https://github.com/onevcat/Prowl/actions/runs/49149810387)
+On the first [matched edit](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/1)
+the SDK file scan took 7.8, 11.4 and 15.3 s on the three Macs. The build
+database included a stat cache, but the file system was different on the
+new runner. Run the selected Xcode's `clang-stat-cache` while the archives
+download. Use a separate directory until the scan and restores finish.
+Replace only one matching cache for the selected SDK version and build.
+Keep Xcode's own check. A failed scan, missing path or ambiguous match
+leaves preparation to Xcode. On the development Mac a separate 1.59 s
+scan produced a cache that the same tool validated in 0.02 s.
+
+The app runners previously downloaded more than 1 GB each. One [sequential restore](https://github.com/onevcat/Prowl/actions/runs/49149810387)
 took 80–91 s per Mac. The local Node action uses the
 [Actions cache library](https://github.com/actions/toolkit/tree/main/packages/cache)
 to start independent restores together. In the [first trial](https://github.com/onevcat/Prowl/actions/runs/49151178634/attempts/1)
@@ -337,6 +360,15 @@ one runner restored the executables, Ghostty, package checkouts and build
 state in 2.2, 4.5, 25.4 and 39.9 s respectively. These times overlap.
 The full setup still took 63 s including the initial client install, and
 the workflow took 6m24s. Include the whole workflow when judging a change.
+
+The full Mise archive was 136 MB on the runner. After restoring the
+workspace and Ghostty, the test command needs only xcsift. Fetch the
+generated projects and a copy of xcsift alongside the other archives.
+Require exact hits and check the files before skipping the tool install.
+Keep the PATH entry for swift-format in place even on this path. Project
+generation needs Tuist, and a Ghostty source build needs Zig. Both cases
+must be able to use the regular setup. The two-revision comparison still
+uses the full tool archive because each checkout can change the project.
 
 The tool archives can also overlap these downloads. Keep the cache keys and
 ordered path lists identical to the save steps. A prefix match for build state

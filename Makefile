@@ -30,6 +30,7 @@ APP_SCHEME := Prowl
 TEST_TARGET := ProwlTests
 # Keep the test build independent of the indexed Debug products used by Xcode.
 PROWL_DERIVED_DATA_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/Prowl-Tests-$(shell pwd -P | shasum | cut -c1-16)
+PROWL_TEST_XCSIFT ?=
 PROWL_TEST_RESULTS_DIR ?= $(CURRENT_MAKEFILE_DIR)/build/test-results
 # A fresh test build can reuse compiler outputs even after its DerivedData is removed.
 # CI restores incremental state and overrides these settings to avoid transferring the CAS.
@@ -509,7 +510,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) 2>&1 \
 		| tee "$$result.log" \
 		| tee >(PROWL_TEST_PROGRESS_LABEL=prowl-tests awk -f scripts/test-progress.awk >&2) \
-		| mise exec -- xcsift -w --format toon || status=$$?; \
+		| $(if $(PROWL_TEST_XCSIFT),"$(PROWL_TEST_XCSIFT)",mise exec -- xcsift) -w --format toon || status=$$?; \
 	if [ -d "$$result" ]; then \
 		for kind in build action; do \
 			xcrun xcresulttool get log --path "$$result" --type "$$kind" --compact > "$$result.$$kind.json" \

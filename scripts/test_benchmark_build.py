@@ -29,6 +29,8 @@ assert settings['PROWL_CI_TEST_SLICE'] == ''
 build = pathlib.Path(settings['PROWL_DERIVED_DATA_PATH']) / 'Build'
 cache = pathlib.Path(settings['PROWL_TEST_CACHE_PATH'])
 result = pathlib.Path(settings['PROWL_TEST_RESULTS_DIR']) / 'prowl-tests.xcresult'
+with (pathlib.Path(os.environ['BUILD_BENCHMARK_ROOT']) / 'locations').open('a') as f:
+    print(result, file=f)
 with (pathlib.Path(os.environ['BUILD_BENCHMARK_ROOT']) / 'states').open('a') as f:
     print(json.dumps([build.exists(), cache.exists(), settings['PROWL_TEST_CACHE']]), file=f)
 build.mkdir(exist_ok=True, parents=True)
@@ -59,8 +61,10 @@ sys.exit(int(os.getenv('FAKE_STATUS', '0')))
                                   [True, True, "YES"], [False, True, "NO"]])
         records = [json.loads(line) for line in (self.root / "results.jsonl").read_text().splitlines()]
         self.assertEqual(len(records), 4)
+        self.assertEqual(len(set((self.root / "locations").read_text().splitlines())), 1)
         self.assertEqual(len({record["raw_log"] for record in records}), 4)
         for record in records:
+            self.assertTrue(Path(record["result_bundle"]).is_dir())
             self.assertEqual(Path(record["raw_log"]).read_text(), "raw build log")
 
     def test_failed_validation_is_a_failed_sample(self):

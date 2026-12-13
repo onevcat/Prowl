@@ -88,7 +88,8 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
 """)
             (root / "xcrun").write_text("#!/bin/sh\ncat report\n")
             (root / "mise").write_text("#!/bin/sh\ncat\n")
-            for name in ["xcodebuild", "mise", "xcrun", "getconf"]:
+            (root / "test formatter").write_text("#!/bin/sh\necho 'Used cached formatter'\ncat\n")
+            for name in ["xcodebuild", "mise", "test formatter", "xcrun", "getconf"]:
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", HOME=str(root))
             for name in ["PROWL_DERIVED_DATA_PATH", "PROWL_CI_TEST_SLICE", "PROWL_TEST_SHARDS", "GITHUB_ACTIONS"]:
@@ -128,6 +129,12 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unexpected test bundles", result.stderr)
         self.assertIsNone(count)
+
+    def test_app_job_can_use_the_standalone_formatter(self):
+        result, _, count = self.run_build("PROWL_CI_TEST_SLICE=0", "PROWL_TEST_XCSIFT=./test formatter")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Used cached formatter", result.stdout)
+        self.assertEqual(count, "3")
 
     def test_exported_metrics_do_not_hide_a_failed_count_check(self):
         result, _, count = self.run_build(bad_count=True)
