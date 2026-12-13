@@ -33,6 +33,8 @@ struct ConfigAutoSyncFeatureTests {
     let check = LockIsolated(SyncLocalCheck.nothing)
     let notified = LockIsolated<[String]>([])
     let loopPauses = LockIsolated(0)
+    /// Fails the loop pause write this many times first (the lock is taken).
+    let busyPauseWrites = LockIsolated(0)
     let snapshot = LockIsolated(ConfigAutoSyncFeatureTests.enabled)
 
     func advance(_ seconds: Int) async {
@@ -50,6 +52,10 @@ struct ConfigAutoSyncFeatureTests {
     client.localCheck = { world.check.value }
     client.automaticSnapshot = { world.snapshot.value }
     client.pauseAutomaticSync = { _, _ in
+      if world.busyPauseWrites.value > 0 {
+        world.busyPauseWrites.withValue { $0 -= 1 }
+        throw ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Busy.")
+      }
       world.loopPauses.withValue { $0 += 1 }
       return true
     }
@@ -220,6 +226,100 @@ struct ConfigAutoSyncFeatureTests {
     await store.receive(\.snapshotLoaded)
     await store.send(.run(.receive))
     #expect(world.runs.value == 0)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  @Test(.dependencies) func theWritesOfAManualPullAreNotSent() async {
+    let world = World()
+    let store = await launched(world)
+    // Only Bring In Changes writes files; then the run records itself in sync.json.
+    world.check.setValue(.something)
+    await store.send(.changed(.config))
+    await world.advance(2)
+    world.snapshot.withValue {
+      $0.lastRun = SyncLastRun(action: "pull", finishedAt: world.time.value, result: "ok", errorCode: nil)
+    }
+    await store.send(.changed(.state))
+    await store.receive(\.snapshotLoaded)
+    await world.advance(60)
+    #expect(world.runs.value == 1)
+
+    // An edit after it is sent.
+    await store.send(.changed(.config))
+    await world.advance(20)
+    await store.receive(\.runFinished)
+    #expect(world.runs.value == 2)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  @Test(.dependencies) func aManualSyncEndsTheRetryWait() async {
+    let world = World()
+    world.outcomes.setValue([
+      .retry(code: ConfigSyncErrorCode.remoteUnreachable), .retry(code: ConfigSyncErrorCode.remoteUnreachable),
+      .retry(code: ConfigSyncErrorCode.remoteUnreachable), .retry(code: ConfigSyncErrorCode.remoteUnreachable),
+    ])
+    let store = await launched(world)
+    for delay in [60, 300, 900] {
+      await world.advance(delay)
+      await store.receive(\.runFinished)
+    }
+    #expect(store.state.isWaitingForRetry)
+    // Sync Now works; the engine sees it in sync.json.
+    world.snapshot.withValue {
+      $0.lastRun = SyncLastRun(action: "sync", finishedAt: world.time.value, result: "ok", errorCode: nil)
+    }
+    await store.send(.changed(.state))
+    await store.receive(\.snapshotLoaded)
+    #expect(!store.state.isWaitingForRetry)
+    world.check.setValue(.something)
+    await world.advance(5)
+    await store.send(.changed(.config))
+    await world.advance(20)
+    await store.receive(\.runFinished)
+    #expect(world.runs.value == 5)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  @Test(.dependencies) func anOldGitWorkSnapshotDoesNotStopARun() async {
+    let world = World()
+    let store = await launched(world)
+    // The engine saw a rebase; it ended in a terminal, which changes only `.git`.
+    world.snapshot.withValue { $0.hasGitWork = true }
+    await store.send(.changed(.state))
+    await store.receive(\.snapshotLoaded)
+    world.snapshot.withValue { $0.hasGitWork = false }
+    await world.advance(5 * 60)
+    await store.send(.appBecameActive)
+    await store.receive(\.runFinished)
+    #expect(world.runs.value == 2)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  @Test(.dependencies) func aBreakerPauseWaitsForTheLockAndStopsRunsMeanwhile() async {
+    let world = World()
+    world.busyPauseWrites.setValue(2)
+    let store = await launched(world)
+    for _ in 0..<5 {
+      world.outcomes.setValue([.synced(Self.payload(pull: .fastForward)), .synced(Self.payload(push: .pushed))])
+      world.check.setValue(.nothing)
+      await store.send(.run(.receive))
+      await store.receive(\.runFinished)
+      world.check.setValue(.something)
+      await world.advance(3)
+      await store.receive(\.ownWindowEnded)
+      await store.receive(\.localChecked)
+      await store.receive(\.runFinished)
+      world.check.setValue(.nothing)
+    }
+    #expect(store.state.isBreakerTripped)
+    let runs = world.runs.value
+    await store.send(.run(.receive))
+    #expect(world.runs.value == runs)
+    await world.advance(3)
+    await store.receive(\.loopPauseWritten)
+    #expect(world.loopPauses.value == 1)
+    #expect(world.notified.value.count == 1)
+    #expect(!store.state.isBreakerTripped)
     await store.skipInFlightEffects(strict: false)
   }
 

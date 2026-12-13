@@ -36,9 +36,10 @@ struct SyncSettingsView: View {
         introSection
         connectSection
       case .connected:
-        if let pause = store.automaticPause { automaticPauseSection(pause) }
+        if store.automaticSyncNeedsAttention { automaticPauseSection(store.automaticPause) }
         if store.conflict == nil, store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         if store.conflict == nil { stateSection }
+        Section { automaticSyncToggle }
         repositorySection
         stopSection
       }
@@ -158,10 +159,12 @@ struct SyncSettingsView: View {
     .help("Sync without Sync Now while Prowl is open")
   }
 
-  private func automaticPauseSection(_ pause: ConfigSyncAutoSync.Pause) -> some View {
+  private func automaticPauseSection(_ pause: ConfigSyncAutoSync.Pause?) -> some View {
     Section {
       SyncHeadline(
-        title: "Automatic sync is paused", detail: pause.message, systemImage: "pause.circle", isWarning: true)
+        title: "Automatic sync is paused",
+        detail: pause?.message ?? String(localized: "It waits until you finish or undo the pull."),
+        systemImage: "pause.circle", isWarning: true)
       HStack(alignment: .firstTextBaseline) {
         if store.hasUnfinishedGitWork {
           Text("Finish or undo the pull first.").font(.callout).foregroundStyle(.secondary)
@@ -223,7 +226,6 @@ struct SyncSettingsView: View {
         .disabled(store.isBusy || store.hasUnfinishedGitWork)
         .help("Send this Mac's changes and bring in the changes of your other Macs")
       }
-      automaticSyncToggle
     }
   }
 

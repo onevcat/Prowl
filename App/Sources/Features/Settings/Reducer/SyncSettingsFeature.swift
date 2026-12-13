@@ -66,6 +66,8 @@ struct SyncSettingsFeature {
     /// A request of this page, or an automatic run: both hold the lock.
     var isBusy: Bool { operation != nil || autoSync.isRunning }
     var isAutomaticSyncOn: Bool { autoSync.snapshot.isEnabled }
+    /// The same predicate as the sidebar mark: a stored pause, or a sync conflict, with it on.
+    var automaticSyncNeedsAttention: Bool { autoSync.needsAttention }
     var automaticPause: ConfigSyncAutoSync.Pause? { isAutomaticSyncOn ? autoSync.snapshot.autoSync?.pause : nil }
 
     mutating func report(_ failure: ConfigSyncFailure) {

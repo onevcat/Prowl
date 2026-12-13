@@ -99,6 +99,18 @@ struct SyncSettingsFeatureTests {
     #expect(enabled.value == [false])
   }
 
+  @Test(.dependencies) func aConflictWithAutomaticSyncOnNeedsAttentionWithoutAStoredPause() {
+    var state = SyncSettingsFeature.State()
+    state.$autoSync.withLock {
+      $0.snapshot = AutomaticSyncSnapshot(
+        isConnected: true, autoSync: ConfigSyncAutoSync(enabled: true), hasSyncConflict: true, hasGitWork: true)
+    }
+    #expect(state.automaticSyncNeedsAttention)
+    #expect(state.automaticPause == nil)
+    state.$autoSync.withLock { $0.snapshot.autoSync = ConfigSyncAutoSync(enabled: false) }
+    #expect(!state.automaticSyncNeedsAttention)
+  }
+
   @Test(.dependencies) func resumeWaitsForGitWork() async {
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.connected, unmerged: ["a.json"], operation: "merge")

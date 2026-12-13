@@ -127,12 +127,18 @@ nonisolated public struct AutomaticSyncSnapshot: Equatable, Sendable {
   public var hasSyncConflict: Bool
   /// Any Git operation or unmerged file in the folder.
   public var hasGitWork: Bool
+  /// The last run from the app or the CLI: the engine sees manual runs and recoveries in it.
+  public var lastRun: SyncLastRun?
 
-  public init(isConnected: Bool, autoSync: ConfigSyncAutoSync?, hasSyncConflict: Bool, hasGitWork: Bool) {
+  public init(
+    isConnected: Bool, autoSync: ConfigSyncAutoSync?, hasSyncConflict: Bool, hasGitWork: Bool,
+    lastRun: SyncLastRun? = nil
+  ) {
     self.isConnected = isConnected
     self.autoSync = autoSync
     self.hasSyncConflict = hasSyncConflict
     self.hasGitWork = hasGitWork
+    self.lastRun = lastRun
   }
 
   public static let notConnected = Self(isConnected: false, autoSync: nil, hasSyncConflict: false, hasGitWork: false)
@@ -247,7 +253,7 @@ extension ConfigSync {
     let conflict = operation == "merge" ? (try? await backend.validPendingConflict(state.pendingConflict)) ?? nil : nil
     return AutomaticSyncSnapshot(
       isConnected: true, autoSync: state.autoSync, hasSyncConflict: conflict != nil,
-      hasGitWork: operation != nil || !unmerged.isEmpty)
+      hasGitWork: operation != nil || !unmerged.isEmpty, lastRun: state.lastRun)
   }
 
   /// Whether a change in `config/` left something to send.
@@ -270,16 +276,19 @@ extension ConfigSync {
   /// pause; Undo the Pull with automatic sync on pauses it, so that it does not make the same
   /// conflict again.
   static func applyAutomaticRules(action: String, succeeded: Bool, state: inout ConfigSyncState) {
-    guard var auto = state.autoSync else { return }
-    if succeeded, action == SyncTransferAction.sync.rawValue {
-      auto.pause = nil
-      auto.episode = nil
-    } else if succeeded, action == "abort", auto.enabled, auto.pause == nil {
-      auto.pause = ConfigSyncAutoSync.Pause(
-        code: ConfigSyncErrorCode.pullUndone,
-        message: "You undid a pull. Automatic sync waits until you sync again or resume it.", since: Date())
-    }
-    state.autoSync = auto
+    guard succeeded, action == SyncTransferAction.sync.rawValue, state.autoSync != nil else { return }
+    state.autoSync?.pause = nil
+    state.autoSync?.episode = nil
+  }
+
+  /// An abort that ended a merge, with automatic sync on: the pause says so (it replaces the
+  /// conflict reason), and the episode keeps its one notification. An abort with no merge changes
+  /// nothing.
+  static func pauseAfterUndo(_ state: inout ConfigSyncState) {
+    guard state.autoSync?.enabled == true else { return }
+    state.autoSync?.pause = ConfigSyncAutoSync.Pause(
+      code: ConfigSyncErrorCode.pullUndone,
+      message: "You undid a pull. Automatic sync waits until you sync again or resume it.", since: Date())
   }
 
   private static func failed(

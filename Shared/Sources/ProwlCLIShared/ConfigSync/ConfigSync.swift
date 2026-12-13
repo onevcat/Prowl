@@ -47,9 +47,22 @@ nonisolated public struct ConfigSync: Sendable {
   }
 
   public func abort(dryRun: Bool) async throws -> SyncAbortPayload {
-    try await recording("abort", dryRun: dryRun) { state in
-      try await git.abort(dryRun: dryRun, state: &state)
+    let lock = try ConfigSyncLock(paths: paths)
+    defer { withExtendedLifetime(lock) {} }
+    guard var state = try loadState(), state.backend == GitConfigSyncBackend.id, state.git != nil else {
+      throw GitConfigSyncBackend.notConnected()
     }
+    var aborted = false
+    return try await recordingLocked(
+      "abort", dryRun: dryRun, state: &state,
+      adjust: { state, error in
+        if error == nil, aborted { Self.pauseAfterUndo(&state) }
+      },
+      { state in
+        let payload = try await git.abort(dryRun: dryRun, state: &state)
+        aborted = payload.aborted
+        return payload
+      })
   }
 
   private func recording<T: Sendable>(

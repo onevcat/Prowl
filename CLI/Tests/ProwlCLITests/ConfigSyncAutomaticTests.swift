@@ -134,9 +134,10 @@ final class ConfigSyncAutomaticTests: XCTestCase {
     let first = try await second.automaticSync()
     XCTAssertEqual(first, .paused(code: ConfigSyncErrorCode.mergeConflict, message: messageOf(first), notify: true))
 
-    // Undo keeps the pause; Resume ends it, and the same conflict does not notify again.
+    // Undo says so in the pause; Resume ends it, and the same conflict does not notify again.
     _ = try await second.abort(dryRun: false)
-    XCTAssertEqual(try state(mac2)?.pause?.code, ConfigSyncErrorCode.mergeConflict)
+    XCTAssertEqual(try state(mac2)?.pause?.code, ConfigSyncErrorCode.pullUndone)
+    XCTAssertEqual(try state(mac2)?.episode?.notified, true)
     try second.resumeAutomaticSync()
     let again = try await second.automaticSync()
     guard case .paused(_, _, let notify) = again else { return XCTFail("Expected a pause, got \(again)") }
@@ -165,6 +166,14 @@ final class ConfigSyncAutomaticTests: XCTestCase {
       let checked = try await second.automaticSync()
       XCTAssertEqual(checked, .skipped(.paused))
     }
+  }
+
+  func testAnAbortWithNoMergeDoesNotPause() async throws {
+    try fixture.writeProfile("A")
+    try await appSetup()
+    _ = try await fixture.sync().automaticSync()
+    _ = try await fixture.sync().abort(dryRun: false)
+    XCTAssertNil(try state()?.pause)
   }
 
   func testATransientFailureRetriesAndPausesAfterADay() async throws {

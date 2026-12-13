@@ -53,6 +53,8 @@ struct ConfigAutoSyncFeature {
     var echoPushes: [Date] = []
     var retryAttempt = 0
     var isWaitingForRetry = false
+    /// The loop breaker tripped and its pause is not stored yet: no run until it is.
+    var isBreakerTripped = false
   }
 
   enum Action: Equatable {
@@ -69,6 +71,7 @@ struct ConfigAutoSyncFeature {
     case runFinished(Result<AutomaticSyncOutcome, ConfigSyncFailure>, Intent)
     case ownWindowEnded
     case loopPauseWritten(notify: Bool)
+    case loopPauseFailed
   }
 
   static let launchDelay = Duration.seconds(15)
@@ -127,8 +130,25 @@ struct ConfigAutoSyncFeature {
         .cancellable(id: CancelID.debounce, cancelInFlight: true)
 
       case .snapshotLoaded(let snapshot):
+        let previous = state.status.snapshot
         state.$status.withLock { $0.snapshot = snapshot }
-        return .none
+        var effects: [Effect<Action>] = []
+        if let run = snapshot.lastRun, run != previous.lastRun, !state.isRunning {
+          // A run of the page or the CLI. Its own writes are not an edit: Only Bring In Changes
+          // must not turn into a push. An edit after it is a new burst.
+          if let start = state.burstStartedAt, start <= run.finishedAt.addingTimeInterval(1) {
+            state.burstStartedAt = nil
+            effects.append(.cancel(id: CancelID.debounce))
+          }
+          // A successful sync ends the episode, so the retry wait ends too.
+          if run.result == "ok", run.action == SyncTransferAction.sync.rawValue {
+            effects.append(resetRetry(&state))
+          }
+        }
+        if snapshot.isConnected != previous.isConnected || snapshot.isEnabled != previous.isEnabled {
+          effects.append(resetRetry(&state))
+        }
+        return .merge(effects)
 
       case .launchDelayEnded:
         state.hasLaunchRun = true
@@ -161,8 +181,9 @@ struct ConfigAutoSyncFeature {
           .send(.run(.resume)))
 
       case .run(let intent):
+        // Git work changes only `.git`, so the snapshot can be old: the check under the lock decides.
         let snapshot = state.status.snapshot
-        guard snapshot.isEnabled, snapshot.autoSync?.pause == nil, !snapshot.hasGitWork else { return .none }
+        guard snapshot.isEnabled, snapshot.autoSync?.pause == nil, !state.isBreakerTripped else { return .none }
         guard !state.isWaitingForRetry || intent.passesRetryWait else { return .none }
         guard !state.isRunning else {
           // A remote refresh covers a send too: the run commits and pushes what it finds.
@@ -222,7 +243,12 @@ struct ConfigAutoSyncFeature {
         state.runChangeAt = now
         return check(.followUp)
 
+      case .loopPauseFailed:
+        // The lock was taken (the page, the CLI): try again; no run until the pause is stored.
+        return writeLoopPause(after: .seconds(1))
+
       case .loopPauseWritten(let notify):
+        state.isBreakerTripped = false
         return .merge(
           loadSnapshot(),
           notify
@@ -245,19 +271,33 @@ struct ConfigAutoSyncFeature {
       state.echoPushes = state.echoPushes.filter { now.timeIntervalSince($0) < Self.echoPeriod } + [now]
       if state.echoPushes.count >= Self.echoLimit {
         state.echoPushes = []
-        effects.append(
-          .run { [client] send in
-            let notify =
-              (try? await client.pauseAutomaticSync(
-                ConfigSyncErrorCode.autoSyncLoop,
-                "Your settings keep changing: two writers change the same files again and again.")) ?? false
-            await send(.loopPauseWritten(notify: notify))
-          })
+        state.isBreakerTripped = true
+        effects.append(writeLoopPause(after: .zero))
       }
     }
     let incoming: Set<SyncPullResult.Result> = [.fastForward, .merged, .mergeCompleted]
     if let pull = payload.pull, incoming.contains(pull.result) { state.lastIncomingAt = now }
     return .merge(effects)
+  }
+
+  private func writeLoopPause(after delay: Duration) -> Effect<Action> {
+    .run { [client, clock] send in
+      if delay > .zero { try await clock.sleep(for: delay) }
+      do {
+        let notify = try await client.pauseAutomaticSync(
+          ConfigSyncErrorCode.autoSyncLoop,
+          "Your settings keep changing: two writers change the same files again and again.")
+        await send(.loopPauseWritten(notify: notify))
+      } catch {
+        await send(.loopPauseFailed)
+      }
+    }
+  }
+
+  private func resetRetry(_ state: inout State) -> Effect<Action> {
+    state.retryAttempt = 0
+    state.isWaitingForRetry = false
+    return .cancel(id: CancelID.retry)
   }
 
   private func scheduleRetry(_ state: inout State) -> Effect<Action> {
