@@ -224,12 +224,7 @@ jobs:
             --out build/ci-logs/hang &
           pid_watchdog=$!
 
-          # One-time diagnostic for PR 1233.
-          diagnostic=(env)
-          if [[ "$GITHUB_REF" == refs/pull/1233/merge ]]; then
-            diagnostic+=(EnableDebugActivityLogs=YES)
-          fi
-          run_task app-tests bash scripts/ci-swift-env.sh "${diagnostic[@]}" make test-app PROWL_TEST_XCSIFT="$HOME/.local/bin/prowl-xcsift" &
+          run_task app-tests bash scripts/ci-swift-env.sh make test-app PROWL_TEST_XCSIFT="$HOME/.local/bin/prowl-xcsift" &
           pid_app=$!
 
           failed=0
@@ -245,37 +240,6 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
-      - name: Compare build plan inputs
-        if: github.ref == 'refs/pull/1233/merge'
-        shell: bash
-        run: |
-          python3 - > build/ci-logs/plan-hashes.json <<'PYTHON'
-          # Compare the build plan inputs without recording environment or build setting values.
-          from pathlib import Path
-          import hashlib
-          import json
-          import os
-          def digest(value):
-              data = json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
-              return hashlib.sha256(data).hexdigest()[:20]
-          def hashed(mapping):
-              return {k: digest(v) for k, v in mapping.items()}
-          root = Path(os.environ['PROWL_DERIVED_DATA_PATH'])/'Build/Intermediates.noindex/XCBuildData'
-          files = list(root.glob('*.xcbuilddata/description.signature'))
-          if files:
-              plan = json.loads(max(files, key=lambda p: p.stat().st_mtime_ns).read_bytes())
-              data = {'sections': hashed(plan)}
-              user = plan.get('userInfo', {})
-              data['user'] = hashed(user)
-              for group in ['processEnvironment', 'buildSystemEnvironment']:
-                  data[group] = hashed(user.get(group, {}))
-              data['parameters'] = hashed(plan['buildRequestParameters'])
-              data['projects'] = {p['name']:digest(p.get('macroConfigSignature')) for p in plan['projects']}
-              data['targets'] = {t['name']:hashed(t) for t in plan['targets']}
-              data['order'] = digest([t['name'] for t in plan['targets']])
-              data['sdk'] = [digest(s) for s in plan.get('sdkVersions', [])]
-              print(json.dumps(data, sort_keys=True))
-          PYTHON
       - name: Collect mirror diagnostics
         if: failure() || cancelled()
         shell: bash
