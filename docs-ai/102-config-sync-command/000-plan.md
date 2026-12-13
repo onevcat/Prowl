@@ -32,7 +32,8 @@ push. A coding agent that runs in Prowl cannot do the steps safely without these
 
 - Automatic conflict resolution, also for `profiles/index.json` (decision of onevcat,
   2026-12-13).
-- Automatic or scheduled sync (for example, sync at launch).
+- Automatic or scheduled sync from the CLI. The app syncs automatically while it is open (S5,
+  amendment 006); the CLI syncs only when it runs.
 - Backends other than Git. iCloud Drive and Syncthing sync a folder without a command; the
   guide covers them.
 - Sync of anything outside `~/.prowl/config/`, and a `config/` that is a link or that is
@@ -405,6 +406,7 @@ page closes).
 | S2 | Sync: `pull`, `push`, `sync`, `abort` with `--dry-run`, branch pairs, gate and continuation, conflict handoff, conditional push, `sync-settings.md`, the `prowl-cli` skill |
 | S3 | Findings: commit scan and push scan |
 | S4 | Settings › Sync, `ConfigSyncClient`, reducer tests, `docs/components/settings.md`, Debug visual check of each state |
+| S5 | Automatic sync while the app is open: triggers, loop avoidance, pause, one notification, sidebar badge ([006-s5-auto-sync-plan.md](006-s5-auto-sync-plan.md)) |
 
 S1 to S3 ship as one release: until S3, a push has no scan. S4 needs S3: the GUI must not push
 without the scan.
@@ -485,3 +487,5 @@ network). Each test checks the files, refs and remote tree, not only the exit co
 - Updated 2026-12-13: S2 ships `pull`, `push`, `sync` and `abort` — see [003-s2-sync.md](003-s2-sync.md)
 - Updated 2026-12-13: S3 ships the findings scan — see [004-s3-findings.md](004-s3-findings.md)
 - Updated 2026-12-13: S4 ships Settings › Sync — see [005-s4-settings.md](005-s4-settings.md)
+- Updated 2026-12-13: S5 plan, automatic sync while the app is open (replaces the non-goal for the
+  app) — see [006-s5-auto-sync-plan.md](006-s5-auto-sync-plan.md)
