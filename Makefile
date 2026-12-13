@@ -35,8 +35,9 @@ PROWL_DERIVED_DATA_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/Prowl-Tes
 PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=YES \
 	COMPILATION_CACHE_CAS_PATH="$(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex" \
 	COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
-# Test processes for the bulk of the Mac app tests: two thirds of the cores, from 2 to 8.
-PROWL_TEST_SHARDS ?= $(shell cores=$$(sysctl -n hw.ncpu); shards=$$((cores * 2 / 3)); echo $$((shards < 2 ? 2 : (shards > 8 ? 8 : shards))))
+# The check schemes contain nine local bundles or three bundles per CI runner.
+PROWL_CI_TEST_SLICE ?=
+PROWL_TEST_SHARDS ?= $(if $(PROWL_CI_TEST_SLICE),3,$(shell cores=$$(sysctl -n hw.ncpu); echo $$((cores < 9 ? cores : 9))))
 IOS_MIRROR_PROJECT := $(CURRENT_MAKEFILE_DIR)/Mirror/iOS/ProwlMirror-iOS.xcodeproj
 IOS_MIRROR_SCHEME := ProwlMirror-iOS
 # Regular expression for the full simulator name. Each Xcode release renames the models,
@@ -67,7 +68,6 @@ BUILD ?=
 XCODEBUILD_FLAGS ?=
 BUILD_BENCHMARK_SCENARIO ?= ci
 BUILD_BENCHMARK_SAMPLES ?= 1
-PROWL_CI_TEST_SLICE ?=
 PROWL_CLI_TEST_WORKERS ?= 4
 CLI_INTEGRATION_TEST_FILTER ?= ProwlCLIIntegrationTests
 FORMAT_BASE_REF ?= origin/main
@@ -457,92 +457,43 @@ test-scripts: # Run tests for the repository's scripts
 	@python3 -m unittest discover -s "$(CURRENT_MAKEFILE_DIR)/scripts" -p 'test_*.py'
 	@bash "$(CURRENT_MAKEFILE_DIR)/scripts/test-performance-measurement-scripts.sh"
 
-# Most suites run on the main actor, so one test process runs them nearly one at a time. The bulk
-# of the tests runs in several test-without-building processes, each with its own main thread.
-# Build once. The generated run specification includes the host, language and scheme environment.
-#
-# Each shard already has a host. Keep the test cases serial except in the process
-# group, where Swift Testing can overlap independent timeouts in a single worker.
-# Real I/O deadlines run separately from the bulk suite's main-actor work. A TCA TestStore
-# enqueues all tasks of the process on the main thread while it lives, so in the bulk run a
-# task that blocks on a child process also blocks every test.
+# Each bundle has an independent host. The scheme runs tests serially inside a host
+# because a TCA TestStore can direct unrelated work to its main thread.
 test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	@set -euo pipefail; \
-	result_root="$(CURRENT_MAKEFILE_DIR)/build/test-results"; \
-	mkdir -p "$$result_root"; \
-	run_xcode_tests() { \
-		local result_bundle="$$1"; \
-		local action="$$2"; \
-		local expected_test_count="$$3"; \
-		shift 3; \
-		rm -rf "$$result_bundle"; \
-		if [ "$$action" != "test-without-building" ]; then \
-			set -- -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" \
-				$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
-				-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@"; \
-		elif [[ "$$result_bundle" == *prowl-process-cancellation-tests.xcresult ]]; then \
-			set -- -parallel-testing-worker-count 1 -xctestrun "$$spec" "$$@"; \
-		else \
-			set -- -parallel-testing-enabled NO -xctestrun "$$spec" "$$@"; \
-		fi; \
-		set +e; \
-		xcodebuild "$$action" -destination "platform=macOS,arch=$$(uname -m)" -resultBundlePath "$$result_bundle" "$$@" 2>&1 | tee "$$result_bundle.log" | tee >(PROWL_TEST_PROGRESS_LABEL="$${result_bundle##*/}" awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) | mise exec -- xcsift -w --format toon; \
-		local xcodebuild_status=$${PIPESTATUS[0]}; \
-		set -e; \
-		if [ "$$action" != "test-without-building" ] && [ -d "$$result_bundle" ]; then \
-			xcrun xcresulttool get log --path "$$result_bundle" --type build --compact > "$$result_bundle.build.json" \
-				|| echo "warning: could not export Xcode build metrics" >&2; \
-		fi; \
-		if [ "$$action" != "build-for-testing" ] && [ -d "$$result_bundle" ]; then \
-			xcrun xcresulttool get log --path "$$result_bundle" --type action --compact > "$$result_bundle.action.json" \
-				|| echo "warning: could not export the Xcode test action log" >&2; \
-		fi; \
-		if [ "$$xcodebuild_status" -ne 0 ]; then \
-			bash "$(CURRENT_MAKEFILE_DIR)/scripts/print-xcresult-failures.sh" "$$result_bundle" || true; \
-			return "$$xcodebuild_status"; \
-		fi; \
-		if [ "$$action" = "build-for-testing" ]; then \
-			return 0; \
-		fi; \
-		if [ -n "$$expected_test_count" ]; then \
-			bash "$(CURRENT_MAKEFILE_DIR)/scripts/assert-xcresult-tests.sh" "$$result_bundle" "$$expected_test_count"; \
-		else \
-			bash "$(CURRENT_MAKEFILE_DIR)/scripts/assert-xcresult-tests.sh" "$$result_bundle"; \
-		fi; \
-	}; \
-	rm -rf "$$result_root"/prowl-tests*.xcresult*; \
+	root="$(CURRENT_MAKEFILE_DIR)/build/test-results"; \
+	mkdir -p "$$root"; \
+	result="$$root/prowl-tests.xcresult"; \
+	rm -rf "$$result"; \
+	config="$$root/slices.xcconfig"; \
+	scheme=ProwlChecks; \
+	set --; \
 	if [ -n "$(PROWL_CI_TEST_SLICE)" ]; then \
-		config="$$result_root/slice.xcconfig"; \
-		python3 scripts/ci-test-slices.py "$(PROWL_CI_TEST_SLICE)" --config "$$config"; \
-		run_xcode_tests "$$result_root/prowl-tests.xcresult" test "" -xcconfig "$$config" -parallel-testing-enabled NO; \
-		objects="$(PROWL_DERIVED_DATA_PATH)/Build/Intermediates.noindex/Prowl.build/Debug/ProwlTests.build/Objects-normal"; \
-		python3 scripts/ci-test-slices.py "$(PROWL_CI_TEST_SLICE)" --verify "$$objects/$$(uname -m)/ProwlTests.SwiftFileList"; \
-		exit 0; \
+		scheme=ProwlCIChecks; \
+		set -- --slice "$(PROWL_CI_TEST_SLICE)"; \
 	fi; \
-	run_xcode_tests "$$result_root/prowl-tests.xcresult" build-for-testing ""; \
-	shard_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/prowl-test-shards.XXXXXX")"; \
-	trap 'rm -rf "$$shard_dir"' EXIT; \
-	specs=("$(PROWL_DERIVED_DATA_PATH)"/Build/Products/$(APP_SCHEME)_macosx*-$$(uname -m).xctestrun); \
-	spec="$${specs[0]}"; \
-	if [ "$${#specs[@]}" -gt 1 ]; then \
-		spec="$(PROWL_DERIVED_DATA_PATH)/Build/Products/$(APP_SCHEME)_macosx$$(xcrun --sdk macosx --show-sdk-version)-$$(uname -m).xctestrun"; \
+	python3 scripts/test-slices.py "$$@" --config "$$config"; \
+	status=0; \
+	xcodebuild test -workspace "$(XCODE_WORKSPACE)" -scheme "$$scheme" -destination "platform=macOS,arch=$$(uname -m)" \
+		-derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" -resultBundlePath "$$result" -xcconfig "$$config" \
+		-parallel-testing-enabled YES -parallel-testing-worker-count "$(PROWL_TEST_SHARDS)" \
+		$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
+		-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) 2>&1 \
+		| tee "$$result.log" \
+		| tee >(PROWL_TEST_PROGRESS_LABEL=prowl-tests awk -f scripts/test-progress.awk >&2) \
+		| mise exec -- xcsift -w --format toon || status=$$?; \
+	if [ -d "$$result" ]; then \
+		for kind in build action; do \
+			xcrun xcresulttool get log --path "$$result" --type "$$kind" --compact > "$$result.$$kind.json" \
+				|| echo "warning: could not export Xcode $$kind metrics" >&2; \
+		done; \
 	fi; \
-	[ -f "$$spec" ] || { echo "error: missing test run specification: $$spec" >&2; exit 1; }; \
-	xcodebuild test-without-building -parallel-testing-enabled NO -xctestrun "$$spec" -destination "platform=macOS,arch=$$(uname -m)" -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
-	python3 scripts/test-shards.py --enumeration "$$shard_dir/tests.json" \
-		--costs scripts/test-suite-costs.json --shards "$(PROWL_TEST_SHARDS)" --out "$$shard_dir"; \
-	shard_pids=(); \
-	for plan in "$$shard_dir"/*.args; do \
-		name="$${plan##*/}"; name="$${name%.args}"; \
-		shard_args=(); \
-		while IFS= read -r argument; do shard_args+=("$$argument"); done <"$$plan"; \
-		run_xcode_tests "$$result_root/prowl-$$name.xcresult" test-without-building \
-			"$$(cat "$$shard_dir/$$name.count")" "$${shard_args[@]}" & \
-		shard_pids+=("$$!"); \
-	done; \
-	shards_failed=0; \
-	for pid in "$${shard_pids[@]}"; do wait "$$pid" || shards_failed=1; done; \
-	[ "$$shards_failed" -eq 0 ]
+	if [ "$$status" -ne 0 ]; then \
+		bash scripts/print-xcresult-failures.sh "$$result" || true; \
+		exit "$$status"; \
+	fi; \
+	python3 scripts/test-slices.py "$$@" --derived-data "$(PROWL_DERIVED_DATA_PATH)" --result "$$result"; \
+	bash scripts/assert-xcresult-tests.sh "$$result" "$$(wc -l < "$$result.ids" | tr -d ' ')"
 
 test-cli-smoke: build-cli # Smoke test CLI executable
 	@set -euo pipefail; \

@@ -13,9 +13,7 @@ class DebugToolStagingTests(unittest.TestCase):
             repository = Path(__file__).resolve().parents[1]
             shutil.copyfile(repository / "Makefile", root / "Makefile")
             (root / "scripts").mkdir()
-            script = repository / "scripts/stage-debug-tool.py"
-            if script.exists():
-                shutil.copy(script, root / "scripts")
+            shutil.copy(repository / "scripts/stage-debug-tool.py", root / "scripts")
             for package in ["CLI", "Shared", "Mirror/Relay"]:
                 (root / package / "Sources").mkdir(parents=True)
                 (root / package / "Package.swift").touch()

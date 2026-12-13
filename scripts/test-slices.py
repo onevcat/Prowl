@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Plan disjoint test bundles and check what Xcode built and ran."""
+
+import argparse
+import hashlib
+import json
+import platform
+import subprocess
+from pathlib import Path
+import re
+
+
+# Only helpers are compiled more than once. A new file is a test by default.
+SUPPORT = {
+    "GitExecutable+Testing.swift", "MirrorTestDefaults.swift",
+    "MirrorTestPort.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
+    "SkillInstallFixture.swift", "TemporaryProjectDirectory.swift", "TestStoreRealWork.swift",
+    "TestWaiting.swift", "WritableKeyPath+Sendable.swift",
+}
+
+# Keep files that share internal fixtures together. Spread the slow suites across
+# the runners. Hash the rest so adding a file does not invalidate other slices.
+RUNNERS = 3
+GROUPS = (
+    {
+        "GitClientCreateWorktreeStreamTests", "GlobalCustomCommandsFeatureTests", "MirrorHostConversationTests",
+        "ProwlLoggerErrorIdentityTests", "RemoteRepositoryHostTests", "UserGlobalSettingsKeyTests",
+        "WorkflowStartFeatureTests",
+    },
+    {
+        "AgentDetectionPipelineTests", "AgentScreenFixtureCorpusTests", "AgentScreenRuleCoverageTests",
+        "AgentSkillsFeatureTests", "AppFeatureAgentSkillsTests", "BenchmarkMeasurement", "ClaudeScreenProfileTests",
+        "CodexScreenProfileTests", "FingerprintNormalizeBenchmarks", "GitClientLineChangesTests",
+        "LineCountScanBenchmarks", "MirrorTranscriptLineBenchmarks", "RemoteLauncherTests",
+        "ScreenHeuristicsBenchmarks", "SessionScoringBenchmarks", "WorktreeDirectoryIndexBenchmarks",
+    },
+    {
+        "MirrorHostTests", "RemoteConnectionOwnerTests", "RemoteProbeParserTests",
+    },
+    {
+        "RemoteAgentDetectionTests", "RemoteCommandRunnerTests", "WorkflowNativeActionsTests",
+    },
+    {
+        "ReviewLoopWorkflowTests", "WorkflowDeliveryValidatorTests", "WorkflowRunAdmissionTests",
+        "WorkflowRunHarnessTests", "WorkflowRunMachineTests", "WorkflowRunStoreTests", "WorkflowRunsFeatureTests",
+        "WorkflowRuntimeCoordinatorTests",
+    },
+    {
+        "AgentIslandHoverAnimationTests", "AppFeatureAppActivityTests", "AppFeatureSettingsSelectionTests",
+        "CodexShellProbeProcessTests", "RepositoriesBackgroundAddTests", "RepositoriesOpenReloadRaceTests",
+        "WorkflowRoleBadgeTests", "WorkflowStartContextTests",
+    },
+    {
+        "GitClientBranchRefsTests", "GitClientRemoveWorktreeTests", "GitWorktreeRegistryMonitorTests",
+        "GithubCLIClientTests", "PullRequestCheckCountsTests",
+    },
+    {
+        "AppFeatureCommandPaletteTests", "RepositoriesFeatureTests", "ShellClientProbeTests",
+    },
+    {
+        "AgentProfilesFeatureTests", "AppFeatureAgentProfileTests", "AppFeatureDefaultEditorTests",
+        "AppFeaturePlainFolderTerminalTests", "BatchedPullRequestRefreshReducerTests", "GithubRateLimitTests",
+        "MirrorTerminalIntegrationTests", "PullRequestRefreshCadenceTests", "PullRequestRefreshCoordinatorTests",
+        "RepositorySettingsFeatureTests", "RepositorySettingsKeyTests", "UserRepositorySettingsKeyTests",
+        "WorkflowStatusCenterPresentationTests",
+    },
+)
+
+
+def partition(names):
+    parts = [set() for _ in GROUPS]
+    seen = set()
+    for name in names:
+        if name in seen or not re.fullmatch(r"[a-zA-Z0-9_.+-]+\.swift", name):
+            raise ValueError(f"Need an unambiguous source name for Xcode: {name}")
+        seen.add(name)
+        if name in SUPPORT:
+            for part in parts:
+                part.add(name)
+            continue
+        stem = Path(name).stem
+        key = int(hashlib.sha256(stem.encode()).hexdigest(), 16)
+        index = next((i for i, group in enumerate(GROUPS) if stem in group), key % len(parts))
+        parts[index].add(name)
+    return parts
+
+
+def verify(root, inputs, expected):
+    actual = {
+        path.name for path in map(Path, inputs.read_text().splitlines())
+        if root in path.parents
+    }
+    if actual != expected:
+        raise ValueError(f"Unexpected Xcode test inputs: missing {expected - actual}, extra {actual - expected}")
+
+
+def bundles(names, index):
+    parts = partition(names)
+    if index is not None:
+        width = len(parts) // RUNNERS
+        parts = parts[index * width:(index + 1) * width]
+    return {"ProwlTests" if i == 0 else f"ProwlTests{i}": part for i, part in enumerate(parts)}
+
+
+def write_config(path, names, selected):
+    lines = ["PROWL_TEST_FLAGS = -driver-batch-count 2"]
+    for target, part in selected.items():
+        if not part - SUPPORT:
+            raise ValueError(f"No tests for {target}")
+        excluded = " ".join(sorted(set(names) - part))
+        lines.append(f"PROWL_SKIP_{target} = {excluded}")
+    config = "\n".join(lines) + "\n"
+    if not path.is_file() or path.read_text() != config:
+        path.write_text(config)
+
+
+def verify_results(report, selected):
+    def cases(node):
+        if node["nodeType"] == "Test Case":
+            yield node["nodeIdentifier"]
+        else:
+            for child in node.get("children", []):
+                yield from cases(child)
+
+    identifiers = []
+    found = set()
+    for plan in report["testNodes"]:
+        for bundle in plan["children"]:
+            name = bundle["name"]
+            tests = list(cases(bundle))
+            if not tests or bundle.get("result") != "Passed" or name in found:
+                raise ValueError(f"Empty, unsuccessful or repeated test bundle: {name}")
+            found.add(name)
+            identifiers.extend(tests)
+    if found != set(selected):
+        raise ValueError(f"Unexpected test bundles: {found} (expected {set(selected)})")
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("Duplicate test identifiers")
+    return sorted(identifiers)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--slice", type=int, choices=range(RUNNERS))
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--derived-data", type=Path)
+    parser.add_argument("--result", type=Path)
+    args = parser.parse_args()
+    root = Path("App/Tests").resolve()
+    names = [p.name for p in root.rglob("*.swift") if root / "Fixtures" not in p.parents]
+    selected = bundles(names, args.slice)
+    if args.config:
+        write_config(args.config, names, selected)
+        return
+    if not args.derived_data or not args.result:
+        parser.error("Verification needs --derived-data and --result")
+    build = args.derived_data / "Build/Intermediates.noindex/Prowl.build/Debug"
+    for target, part in selected.items():
+        inputs = build / f"{target}.build/Objects-normal" / platform.machine() / f"{target}.SwiftFileList"
+        verify(root, inputs, part)
+    report = subprocess.check_output([
+        "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", args.result, "--compact",
+    ])
+    identifiers = verify_results(json.loads(report), selected)
+    Path(f"{args.result}.ids").write_text("".join(f"{test}\n" for test in identifiers))
+    print(f"Verified the Swift inputs and results of {len(selected)} test bundles.")
+
+
+if __name__ == "__main__":
+    main()

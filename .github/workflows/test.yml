@@ -215,6 +215,7 @@ jobs:
           path: |
             build/ci-logs/
             build/test-results/*.log
+            build/test-results/*.ids
             build/test-results/*.build.json
             build/test-results/*.action.json
           if-no-files-found: ignore

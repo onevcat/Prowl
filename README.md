@@ -372,11 +372,14 @@ make test-all              # Run every test suite, including the CLI and both mi
 make log-stream            # Stream app logs (subsystem: com.onevcat.prowl)
 ```
 
-`make test` keeps its own DerivedData per checkout and uses the local compiler cache.
-Set `PROWL_DERIVED_DATA_PATH` to select a different build directory. Set
-`PROWL_TEST_SHARDS` to change the number of bulk test processes. The event monitor,
-mirror and cancellation tests each have a separate process. For source debugging,
-use the Prowl scheme in Xcode.
+`make test` builds nine test bundles and runs them in parallel. Set `PROWL_TEST_SHARDS`
+to limit concurrent workers. Each checkout has its own test DerivedData directory.
+Set `PROWL_DERIVED_DATA_PATH` to override it. The Prowl scheme in Xcode keeps the
+single `ProwlTests` bundle for debugging and `-only-testing`.
+
+New Swift test files join a bundle automatically. When tests share a fixture across
+files, put the fixture in a helper listed in `SUPPORT` or keep the files together
+in `GROUPS` in `scripts/test-slices.py`. Only helpers can belong to multiple bundles.
 
 ### CLI
 

@@ -89,10 +89,11 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ env.PROWL_DERIVED_DATA_PATH }}
-        key: ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-${{ hashFiles('scripts/ci-test-slices.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}
+        key: ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-${{ hashFiles('scripts/test-slices.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}
         restore-keys: |
           ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-
           ${{ env.APP_CACHE_PREFIX }}
+          ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-
     - name: Restore unchanged App source times
       shell: bash
       run: python3 scripts/ci-source-mtimes.py restore --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"

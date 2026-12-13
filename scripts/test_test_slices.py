@@ -6,11 +6,11 @@ import tempfile
 import unittest
 
 
-spec = importlib.util.spec_from_file_location("ci_slices", Path(__file__).with_name("ci-test-slices.py"))
+spec = importlib.util.spec_from_file_location("ci_slices", Path(__file__).with_name("test-slices.py"))
 module = importlib.util.module_from_spec(spec)
 
 
-class CITestSlices(unittest.TestCase):
+class TestSlices(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         spec.loader.exec_module(module)
@@ -20,7 +20,7 @@ class CITestSlices(unittest.TestCase):
         parts = module.partition(names)
         self.assertEqual(set.union(*parts), names)
         for name in names:
-            self.assertEqual(sum(name in part for part in parts), 3 if name == "TestWaiting.swift" else 1)
+            self.assertEqual(sum(name in part for part in parts), len(parts) if name == "TestWaiting.swift" else 1)
         bigger = module.partition(names | {"BrandNew.swift"})
         self.assertEqual([part & names for part in bigger], parts)
 
@@ -31,7 +31,7 @@ class CITestSlices(unittest.TestCase):
 
     def test_all_real_test_files_run_once(self):
         root = Path(__file__).resolve().parents[1] / "App/Tests"
-        files = list(root.rglob("*.swift"))
+        files = [p for p in root.rglob("*.swift") if root / "Fixtures" not in p.parents]
         parts = module.partition([p.name for p in files])
         for p in files:
             text = p.read_text()
@@ -42,8 +42,23 @@ class CITestSlices(unittest.TestCase):
     def test_matrix_runs_every_slice_once(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/test.yml").read_text()
         indices = json.loads(re.search(r"^ +slice: (\[.*\])$", workflow, re.MULTILINE).group(1))
-        self.assertCountEqual(indices, range(len(module.GROUPS)))
+        self.assertCountEqual(indices, range(module.RUNNERS))
         self.assertIn("PROWL_CI_TEST_SLICE: ${{ matrix.slice }}", workflow)
+
+    def test_ci_bundles_partition_the_local_build(self):
+        names = [f"Test{i}.swift" for i in range(100)]
+        local = list(module.bundles(names, None).values())
+        jobs = [module.bundles(names, i) for i in range(module.RUNNERS)]
+        self.assertEqual(local, [part for job in jobs for part in job.values()])
+
+    def test_duplicate_cases_in_two_bundles_fail(self):
+        case = {"nodeType": "Test Case", "nodeIdentifier": "A/one()"}
+        bundles = [
+            {"name": key, "nodeType": "Unit test bundle", "result": "Passed", "children": [case]}
+            for key in ("One", "Two")
+        ]
+        with self.assertRaisesRegex(ValueError, "Duplicate test identifiers"):
+            module.verify_results({"testNodes": [{"children": bundles}]}, ["One", "Two"])
 
     def test_explicit_groups_are_disjoint(self):
         self.assertEqual(len(set.union(*module.GROUPS)), sum(map(len, module.GROUPS)))
