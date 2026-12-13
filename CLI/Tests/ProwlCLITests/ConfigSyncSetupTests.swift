@@ -556,14 +556,42 @@ final class ConfigSyncSetupTests: XCTestCase {
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.config.path(percentEncoded: false)))
 
-    // The commit row: no origin and no connection stay behind.
+    // A fresh commit row: the check comes before any write, also in a dry run.
     try fixture.writeProfile("B")
     let empty = try fixture.bareRemote("empty")
+    for dryRun in [true, false] {
+      await assertSyncError(ConfigSyncErrorCode.pushURLUnsupported) {
+        _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(empty.path), dryRun: dryRun))
+      }
+    }
+    XCTAssertFalse(fixture.exists(".git"))
+
+    // A dirty repository without origin: no new commit.
+    try fixture.run(["init", "-q", "-b", "main"], in: fixture.paths.config)
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "base"], in: fixture.paths.config)
+    try fixture.writeProfile("C")
+    let head = try fixture.output(["rev-parse", "HEAD"], in: fixture.paths.config)
     await assertSyncError(ConfigSyncErrorCode.pushURLUnsupported) {
       _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(empty.path)))
     }
+    XCTAssertEqual(try fixture.output(["rev-parse", "HEAD"], in: fixture.paths.config), head)
     XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), [])
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.state.path(percentEncoded: false)))
+  }
+
+  func testCloneNamesItsRemoteOrigin() async throws {
+    let remote = try fixture.populatedRemote("shared", profiles: ["A"])
+    let config = fixture.base.appending(path: "gitconfig-remote-name")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[clone]\n\tdefaultRemoteName = upstream\n")
+      .write(to: config, atomically: true, encoding: .utf8)
+    let sync = fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+
+    _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+
+    XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), ["origin"])
+    let status = try await sync.status()
+    XCTAssertEqual(status.remote?.state, .reachable)
   }
 
   func testEmbeddedRepositoryAdviceKeepsItsHistory() async throws {

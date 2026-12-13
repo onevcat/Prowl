@@ -70,6 +70,8 @@ extension GitConfigSyncBackend {
       guard !plan.remote.createsRepository else {
         throw ConfigSyncError(ConfigSyncErrorCode.ghFailed, "gh created \(name), but cannot find it.")
       }
+      // The URL of a new repository is known only now; check it before the local writes.
+      try await checkProspectiveEndpoint(plan.remote.url)
     }
     switch plan.row {
     case .clone:
@@ -82,7 +84,7 @@ extension GitConfigSyncBackend {
       if plan.commits { try await commitLocalChanges() }
       if plan.existingOrigin == nil {
         try await require(git(["remote", "add", "origin", plan.remote.url]), "Cannot add the remote")
-        // A `url.*.pushInsteadOf` rule can send pushes elsewhere; Git applies it only to a remote.
+        // The plan checked the URL in a throwaway repository; a rule in config/.git/config can still differ.
         guard let added = try await origin(), try await originHasOneEndpoint(added) else {
           _ = try await git(["remote", "remove", "origin"])
           throw Self.pushURLUnsupported()
@@ -115,6 +117,7 @@ extension GitConfigSyncBackend {
     let (remoteBranches, defaultBranch) = try await inventory(remote)
     let branch = try ConfigSyncGitRemote.selectBranch(
       requested: request.branch, remoteBranches: remoteBranches, defaultBranch: defaultBranch)
+    if existingOrigin == nil, !remote.createsRepository { try await checkProspectiveEndpoint(remote.url) }
     let visibility: SyncRemoteVisibility = remote.createsRepository ? .private : try await visibility(of: remote.url)
     if visibility == .public {
       throw ConfigSyncError(
@@ -377,7 +380,10 @@ extension GitConfigSyncBackend {
     defer { if !cloneInPlace { try? fileManager.removeItem(at: clone) } }
 
     let cloned = try await shell.gitOutside(
-      ["clone", "--quiet", "--single-branch", "--branch", branch, "--no-tags", url, clone.path(percentEncoded: false)],
+      [
+        "clone", "--quiet", "--origin", "origin", "--single-branch", "--branch", branch, "--no-tags", url,
+        clone.path(percentEncoded: false),
+      ],
       directory: paths.root)
     guard cloned.succeeded else { throw unreachable(url, cloned) }
     let head = try await shell.git(["symbolic-ref", "--quiet", "--short", "HEAD"], repository: clone)
@@ -404,6 +410,29 @@ extension GitConfigSyncBackend {
     }
     // The old folder stays next to config/ when the Trash is not available.
     if hadConfig { try? trash(old) }
+  }
+
+  /// Git applies `url.*.pushInsteadOf` only to a configured remote, so a new origin is tried in a
+  /// throwaway repository before any write to `config/`.
+  private func checkProspectiveEndpoint(_ url: String) async throws {
+    let scratch = FileManager.default.temporaryDirectory
+      .appending(path: "prowl-sync-endpoint-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    try await require(
+      shell.gitOutside(
+        ["init", "--quiet", "--bare", scratch.path(percentEncoded: false)], timeout: ConfigSyncShell.localTimeout),
+      "Cannot check the remote URL")
+    let path = scratch.path(percentEncoded: false)
+    let added = try await shell.gitOutside(
+      ["--git-dir=\(path)", "remote", "add", "origin", url], timeout: ConfigSyncShell.localTimeout)
+    try require(added, "Cannot check the remote URL")
+    let fetch = try await shell.gitOutside(
+      ["--git-dir=\(path)", "remote", "get-url", "origin"], timeout: ConfigSyncShell.localTimeout)
+    let push = try await shell.gitOutside(
+      ["--git-dir=\(path)", "remote", "get-url", "--push", "--all", "origin"], timeout: ConfigSyncShell.localTimeout)
+    let fetchURL = fetch.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    let pushURLs = push.stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    guard fetch.succeeded, push.succeeded, pushURLs == [fetchURL] else { throw Self.pushURLUnsupported() }
   }
 
   static func pushURLUnsupported() -> ConfigSyncError {
