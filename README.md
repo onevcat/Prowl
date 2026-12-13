@@ -372,6 +372,12 @@ make test-all              # Run every test suite, including the CLI and both mi
 make log-stream            # Stream app logs (subsystem: com.onevcat.prowl)
 ```
 
+`make test` keeps its own DerivedData per checkout and uses the local compiler cache.
+Set `PROWL_DERIVED_DATA_PATH` to select a different build directory. Set
+`PROWL_TEST_SHARDS` to change the number of bulk test processes. The event monitor,
+mirror and cancellation tests each have a separate process. For source debugging,
+use the Prowl scheme in Xcode.
+
 ### CLI
 
 ```bash

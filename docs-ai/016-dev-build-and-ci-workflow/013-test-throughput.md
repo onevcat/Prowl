@@ -21,10 +21,11 @@ inputs that produced them and keep a working miss path.
 - The Debug XCTest host initializes AppKit and libghostty without launching a workspace in
   every test process. The host checks for a loaded XCTest class because child shells can
   inherit the session environment. Make also removes the parent session from its commands.
-- The test build uses its own DerivedData directory per checkout. Indexing, debug symbols
-  and compilation caching stay off there. Normal Debug builds keep their Xcode settings.
-  Enumerate and execute from the generated run specification. Give each shard one Xcode
-  worker and let Swift Testing schedule cases within it. The three isolated passes can run
+- The test build uses its own DerivedData directory per checkout. It omits indexing and
+  debug symbols. The local compilation cache survives removal of that directory. CI
+  disables it to keep the transferred state small. Normal Debug builds keep their settings.
+  Enumerate and execute from the generated run specification. Disable Xcode worker pools inside
+  the shards. The three isolated passes can run
   beside the bulk shards. Wait for every process and fail if any pass fails.
 - The late-save test advances the injected time when the add starts. It previously polled
   for 30 s of real time. The timeout response and subsequent notification are still checked.
@@ -32,3 +33,7 @@ inputs that produced them and keep a working miss path.
   embedded tools and generated workspace. On a miss it builds the tools or runs Tuist.
   Xcode restores its own Shared and relay input times after SwiftPM finishes. The CLI
   job keeps its separate history. Each restore checks file content against its manifest.
+- Make checks the source names, contents, compiler and embedded executable before starting
+  SwiftPM. A source deletion or a Release copy invalidates the debug stamp.
+- Use four SwiftPM workers for CLI unit tests. Keep real socket integration tests serial.
+  A four-worker trial missed five socket requests on this Mac.
