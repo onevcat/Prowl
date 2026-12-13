@@ -188,6 +188,61 @@ took 2.4 s. Reusing both paths reduced a repeated no-change build from
 7.3 to 5.0 s. The benchmark moves the finished bundle and logs into the
 sample directory after it stops the clock.
 
+## Local build environment
+
+Compare runs from separate commands as well as a loop in one shell.
+Xcode 27.2 included `CODEX_TOOL_CALL_ID` in both environment maps in
+`description.signature`. In a controlled replay those were the only fields
+that changed. A new identifier created a new plan. Restoring the earlier
+identifier reused the original plan. Make omits this per-command value
+and preserves `CODEX_THREAD_ID`, which identifies the session to Prowl.
+
+Four pairs of warm `make build-app` runs used the same checkout and the
+same embedded executables. With a different command ID on each invocation
+the times were 12.21, 13.21, 12.28 and 11.78 s. With that variable absent
+they were 9.10, 8.79, 8.62 and 8.58 s. None built a SwiftPM executable.
+After the Make change, four fresh IDs gave 8.42, 8.35, 8.32 and 8.32 s.
+The first run after changing the Makefile took 26.62 s and restaged both
+tools. Keep that sample separate from the warm comparison.
+
+For the full test command, three edited runs with a fresh ID took
+57.84–59.21 s. Three interleaved edits with that variable absent took
+52.75–54.02 s. Four new edits with Make removing the ID took 54.16,
+54.26, 56.59 and 52.91 s. Each used new function bodies, a new test string
+and the existing build directory. The median was 54.21 s. Preparing the
+build description fell from 2.32 s to 0.23 s at the median. The build
+still took 25.61 s, including 11.57 s for the app module. The tests took
+another 20.68 s. All four runs kept the original 5,433 identifiers.
+
+Recheck the fields when the launcher or Xcode changes. Compare hashes
+without printing the environment. Preserve variables that select tools,
+build inputs, signing, or session identity.
+
+## Incremental dependency scans
+
+Test `SWIFT_ENABLE_INCREMENTAL_SCAN` with the same command environment
+in both runs. An early trial took 57.93 and 56.64 s with the setting on,
+compared with 57.10 and 55.83 s with it off. The first pair also
+recreated the build description. The second pair reused it.
+
+After controlling the environment, repeat the four edits from the
+previous section with a separate build directory and compiler cache.
+The same edits took 53.49, 52.39, 53.54 and 52.27 s with the setting on.
+The median fell from 54.21 to 52.94 s. The median planning tasks for
+the app and the edited test bundle fell from 3.00 and 1.27 s to 2.54
+and 0.93 s. A cold run took 157.17 s with the setting on and 153.34 s
+with it off. Prefer the saving on repeated edits.
+
+The Swift driver validates earlier dependency information. On Xcode 27.2,
+look for `-incremental-dependency-scan` in the app driver invocation and
+`Prowl-primary.swiftmoduledeps` in the target's object directory. Repeat
+the experiment with a new import. Adding `import NaturalLanguage` to
+`ProwlPaths.swift` scheduled 588 Swift inputs with either setting. Removing
+it also scheduled 588. The two additions took 95.32 and 98.41 s, the
+removals 91.96 and 90.63 s. Only a body edit can be expected to keep
+the small input set in this comparison. Check the input counts and
+invalidation behavior again after a Swift or Xcode upgrade.
+
 ## Short-lived child processes
 
 Measure both the command and the wait for its exit. A loop of 45 calls to
@@ -418,6 +473,14 @@ Xcode or catalog layout change. Also check a real asset edit and the
 same-size, new file, removed file and symlink cases in
 `scripts/test_ci_source_mtimes.py`.
 
+The [matched hosted comparison](https://github.com/onevcat/Prowl/actions/runs/49171918153)
+ran the asset tasks on zero of nine Macs, down from nine of nine.
+Each attempt compiled 3, 4 and 3 Swift inputs on the three runners.
+The workflows took 5m10s, 4m50s and 4m43s, including queue time.
+The push to the first green result took 5m15s. The median increased
+from 4m45s to 4m50s. The task logs establish less work. They do not
+establish an elapsed-time improvement for this particular change.
+
 ## Cache restore order
 
 On the first [matched edit](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/1)
@@ -486,6 +549,26 @@ waited 338 and 689 s. Replaying the four file lists with the scope rules selects
 5, 4, 4 and 1 Mac jobs instead of 5 each. This is a job-count comparison.
 Measure the next real burst before estimating a queue-time improvement.
 
+## Optional interaction comparison
+
+Keep the [interaction workflow](../057-performance-benchmark-suite/003-interaction-call-path-counts.md)
+separate from ordinary PR measurements. In the
+[two-revision comparison](https://github.com/onevcat/Prowl/actions/runs/49173621652)
+the two apps finished building at 22:49:33 UTC. After the artifact upload,
+the job spent another 127 s saving the full tool archive. The progress log
+stayed at 50.9% for most of that interval. A slow cache upload can delay
+dependent jobs even after both builds succeeded.
+
+Time the first sample separately. LLDB used to handle breakpoints for
+all 16 warm-up switches before each app's first sample. In the same run
+that sample arrived 284 s into the measurement step on macOS 26 and
+187 s into it on macOS 27. The two jobs took 24m51s and 20m45s. Attach after
+those switches and keep the settling period. Run the LLDB and timing
+comparisons in parallel on separate machines. Keep all timing blocks for
+one OS on the same machine. Check for five count samples and twelve
+timing samples per interaction and revision. Confirm the revision in
+each JSON report against the build artifact.
+
 ## Upgrade checks
 
 - **Xcode and Swift Testing.** Inspect the Swift driver command lines for
@@ -518,8 +601,10 @@ Measure the next real burst before estimating a queue-time improvement.
   timing of `Process.waitUntilExit()` and exit notifications after macOS updates.
 - **Runner image and Actions.** Check the Xcode build number, absolute workspace
   path, Metal toolchain path, PATH order and macro link count. Remove the Metal
-  workaround when fresh images have a stable path. Recheck Node support for
-  cache and artifact actions. Confirm that restored archives preserve executable
+  workaround when fresh images have a stable path. The December runners
+  reported that they ran the v4 cache and artifact actions on Node 24
+  despite those actions declaring Node 20. Recheck the action runtimes and
+  the Node override when updating them. Confirm that restored archives preserve executable
   bits, symlinks, modification times and the expected SwiftPM checkout layout.
 - **Cache keys.** Update the generated workspace inputs for new Tuist globs,
   project manifests or generated resources. Update both the local staging
