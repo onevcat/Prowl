@@ -8,7 +8,12 @@ extension GitConfigSyncBackend {
   static let diffOptions = [
     "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "core.quotePath=false",
   ]
-  static let diffFormat = ["-U0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"]
+  /// `--inter-hunk-context=0` keeps `diff.interHunkContext` from joining hunks, `--no-textconv`
+  /// shows the stored bytes, not a configured conversion.
+  static let diffFormat = [
+    "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "--src-prefix=a/", "--dst-prefix=b/",
+  ]
 
   /// The added lines of the changes that `git add -A` would commit: a copy of the real index gets
   /// the same `add -A`, so ignored files and files that the user staged by force count as they
@@ -58,7 +63,13 @@ extension GitConfigSyncBackend {
     var findings: [SyncFinding] = []
     for path in listed.stdout.split(separator: "\0").map(String.init)
     where (path as NSString).lastPathComponent != ".DS_Store" {
-      guard let data = FileManager.default.contents(atPath: (root as NSString).appendingPathComponent(path)),
+      let full = (root as NSString).appendingPathComponent(path)
+      // Git stores a link as its destination text, not as the file that it points to.
+      if let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: full) {
+        findings += ConfigSyncScanner.scan(line: destination, stage: .commit, commit: nil, path: path, line: 1)
+        continue
+      }
+      guard let data = FileManager.default.contents(atPath: full),
         !data.contains(0), let text = String(bytes: data, encoding: .utf8)
       else { continue }
       for (offset, line) in ConfigSyncScanner.lines(text).enumerated() {
@@ -74,8 +85,9 @@ extension GitConfigSyncBackend {
   func scanOutgoing(local: String, remote: String?) async throws -> [SyncFinding] {
     let range = remote.map { "\($0)..\(local)" } ?? local
     let log = try require(
+      // `--root`: `log.showRoot=false` would hide the patch of a first commit on a first push.
       try await git(
-        Self.diffOptions + ["log", "-p"] + Self.diffFormat + ["--remerge-diff", "--format=commit %H", range]),
+        Self.diffOptions + ["log", "-p", "--root"] + Self.diffFormat + ["--remerge-diff", "--format=commit %H", range]),
       "Cannot scan the outgoing commits")
     return ConfigSyncScanner.scan(diff: log.stdout, stage: .push)
   }

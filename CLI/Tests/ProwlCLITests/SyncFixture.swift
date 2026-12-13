@@ -150,7 +150,9 @@ final class SyncFixture: @unchecked Sendable {
 
   /// A fake `gh` that knows one repository. With `existsAfterCreate`, the repository appears only
   /// after `gh repo create`.
-  func fakeGH(repositoryURL: String, visibility: String, existsAfterCreate: Bool = false) throws -> String {
+  func fakeGH(
+    repositoryURL: String, visibility: String, existsAfterCreate: Bool = false, onCreate: String = ""
+  ) throws -> String {
     let script = base.appending(path: "bin/gh")
     let created = base.appending(path: "gh.created").path(percentEncoded: false)
     try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -165,7 +167,7 @@ final class SyncFixture: @unchecked Sendable {
             echo 'GraphQL: Could not resolve to a Repository with the name' >&2
             exit 1
           fi ;;
-        "repo create") touch '\(created)' ;;
+        "repo create") touch '\(created)'; \(onCreate) ;;
         "config get") echo https ;;
       esac
       """

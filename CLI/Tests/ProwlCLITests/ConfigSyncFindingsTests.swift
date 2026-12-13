@@ -252,6 +252,81 @@ final class ConfigSyncFindingsTests: XCTestCase {
     XCTAssertEqual(preview.findings.map(\.stage), [.commit])
   }
 
+  // MARK: - Review round 2
+
+  private func withConfig(_ extra: String) throws -> ConfigSync {
+    let config = fixture.base.appending(path: "gitconfig-\(UUID().uuidString)")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + extra).write(
+      to: config, atomically: true, encoding: .utf8)
+    return fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+  }
+
+  func testJoinedHunksAndHiddenRootPatchesAreScanned() async throws {
+    try fixture.writeProfile("A")
+    try writeCommands("line 1\nline 2\nline 3\n")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let sync = try withConfig("[diff]\n\tinterHunkContext = 10\n[log]\n\tshowRoot = false\n")
+    // Two edits with one unchanged line between them; the second holds the value.
+    try writeCommands("line 1 changed\nline 2\n\(token)\n")
+
+    let commitError = await syncError { _ = try await sync.transfer(.sync, dryRun: false) }
+    XCTAssertEqual(commitError?.findings?.findings.map(\.line), [3])
+
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
+    let pushError = await syncError { _ = try await sync.transfer(.push, dryRun: false) }
+    XCTAssertEqual(pushError?.code, ConfigSyncErrorCode.findingsBlockPush)
+  }
+
+  func testFirstPushShowsTheRootPatch() async throws {
+    try fixture.writeProfile("A")
+    try writeCommands("\"\(token)\"\n")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), allowFindings: true))
+    let sync = try withConfig("[log]\n\tshowRoot = false\n")
+
+    let error = await syncError { _ = try await sync.transfer(.sync, dryRun: false) }
+
+    XCTAssertEqual(error?.code, ConfigSyncErrorCode.findingsBlockPush)
+  }
+
+  func testLinkIsScannedAsItsDestination() async throws {
+    try fixture.writeProfile("A")
+    let outside = fixture.base.appending(path: "outside.env")
+    try Data("TOKEN=\(token)\n".utf8).write(to: outside)
+    try FileManager.default.createSymbolicLink(
+      at: fixture.paths.config.appending(path: "local.env"), withDestinationURL: outside)
+
+    let preview = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+
+    XCTAssertFalse(preview.findings.contains { $0.blocks })
+    XCTAssertTrue(preview.warnings.contains { $0.code == SyncWarning.linkedContent })
+  }
+
+  func testTwoKeysOfTheSameShapeAreTwoFindings() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let first = "sk-proj-" + String(repeating: "1", count: 30)
+    let second = "sk-proj-" + String(repeating: "2", count: 30)
+    try writeCommands("{\"a\":\"\(first)\",\"b\":\"\(second)\"}\n")
+
+    let preview = try await fixture.sync().transfer(.sync, dryRun: true)
+
+    XCTAssertEqual(preview.findings.filter { $0.kind == .openAIKey }.count, 2)
+  }
+
+  func testSetupReportsWhatItCommitsAfterTheCreateWait() async throws {
+    try fixture.writeProfile("A")
+    let late = fixture.paths.config.appending(path: "late.json").path(percentEncoded: false)
+    let gh = try fixture.fakeGH(
+      repositoryURL: String(remote.path(percentEncoded: false).dropLast(4)), visibility: "PRIVATE",
+      existsAfterCreate: true, onCreate: "echo '/Users/someone/work' > '\(late)'")
+
+    let setup = try await fixture.sync(ghPath: gh).setupGit(GitSyncSetupRequest(remote: .create("me/new")))
+
+    XCTAssertEqual(setup.findings.map(\.path), ["late.json"])
+    XCTAssertEqual(setup.findings.map(\.kind), [.homePath])
+  }
+
   func testCleanMergeOfAnAllowedRemoteValueIsNotBlocked() async throws {
     try fixture.writeProfile("A")
     _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))

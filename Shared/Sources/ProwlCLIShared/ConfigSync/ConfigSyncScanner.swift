@@ -124,6 +124,11 @@ nonisolated public enum ConfigSyncScanner {
           line += 1
         } else if text.hasPrefix("-") {
           oldLeft -= 1
+        } else if text.hasPrefix(" ") {
+          // A context line (the command asks for none, but a joined hunk can have some).
+          oldLeft -= 1
+          newLeft -= 1
+          line += 1
         } else if text.hasPrefix("\\") {
           // "\ No newline at end of file"
         } else {

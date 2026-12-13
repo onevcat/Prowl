@@ -22,14 +22,8 @@ nonisolated struct SyncTransferRun {
   var predictedCommit: String?
 
   mutating func add(_ found: [SyncFinding]) {
-    for finding in found {
-      let repeated = findings.contains { known in
-        known.path == finding.path && known.line == finding.line && known.kind == finding.kind
-          && known.preview == finding.preview
-          && (known.commit == finding.commit || (known.stage == .commit && finding.commit == predictedCommit))
-      }
-      if !repeated { findings.append(finding) }
-    }
+    // Each scan keeps all its occurrences; only the push scan of the predicted commit is a repeat.
+    findings += found.filter { predictedCommit == nil || $0.commit != predictedCommit }
   }
 }
 

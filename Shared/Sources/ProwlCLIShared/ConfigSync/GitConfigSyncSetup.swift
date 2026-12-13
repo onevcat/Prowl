@@ -91,8 +91,8 @@ extension GitConfigSyncBackend {
         // Again on the repository itself, right before the commit: the files can change while
         // setup waits for the network (for example `gh repo create`).
         let repository = ConfigFolderDiscovery(kind: .repository(unborn: false), userEntryCount: 0, links: [])
-        try checkFindings(
-          try await scanLocalChanges(discovery: repository), allowed: request.allowFindings, remoteTip: nil)
+        plan.findings = try await scanLocalChanges(discovery: repository)
+        try checkFindings(plan.findings, allowed: request.allowFindings, remoteTip: nil)
         try await commitLocalChanges()
       }
       if plan.existingOrigin == nil {
