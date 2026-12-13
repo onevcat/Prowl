@@ -382,6 +382,41 @@ prepared new app caches with the iOS settings timestamps. Restoring them
 on three new Macs reduced the build description tasks to 0.40, 0.26 and
 0.66 s with the same 3, 2 and 3 Swift compile tasks. That first run exposed
 the observation test above. Exclude it from successful workflow times.
+The [repeat](https://github.com/onevcat/Prowl/actions/runs/49168315535/attempts/2)
+took 4m29s. Each build description task took 0.50–0.65 s.
+
+## Asset catalog inputs
+
+The last comparison before this optimization changed two implementation
+files and four test files. The three app jobs ran 3, 4 and 3 Swift compile
+tasks. The full workflows took
+[5m09s](https://github.com/onevcat/Prowl/actions/runs/49169481623/attempts/1),
+[4m35s](https://github.com/onevcat/Prowl/actions/runs/49169481623/attempts/2)
+and [4m45s](https://github.com/onevcat/Prowl/actions/runs/49169481623/attempts/3).
+The median was 4m45s. Each Mac waited 2–8 s for a runner.
+
+Restoring only regular files left one repeated input change. In the first
+two [runs with the subscription fix](https://github.com/onevcat/Prowl/actions/runs/49169481623),
+Xcode still generated symbols for the same asset catalog in 2.38–7.26 s and
+compiled it in 2.08–6.36 s. The tasks can overlap other build work.
+
+Changing only the timestamp of `Assets.xcassets` reproduced both tasks on
+the development Mac. Changing just the timestamp of a nested color set did
+the same. The timestamp manifest now fingerprints the tracked file paths,
+contents and directory names of each catalog. Restore directory times only
+when the entire tree matches. Skip the directory restore for additional
+files, links and changed, missing or renamed assets. This also lets the
+normal Xcode rules detect changes inside an existing group.
+
+In the local experiment, changing all 54 directory timestamps and restoring
+them against the same 113 files eliminated both tasks. A color edit that
+kept the file size constant ran both tasks and changed `Assets.car`.
+Restoring the original color restored the original compiled asset hash.
+Check the raw build
+log for `GenerateAssetSymbols` and `CompileAssetCatalogVariant` after an
+Xcode or catalog layout change. Also check a real asset edit and the
+same-size, new file, removed file and symlink cases in
+`scripts/test_ci_source_mtimes.py`.
 
 ## Cache restore order
 
