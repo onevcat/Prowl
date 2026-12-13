@@ -24,30 +24,54 @@ daemon for the CLI stays a non-goal.
 ```json
 "auto_sync": {
   "enabled": true,
+  "destination": "github.com/me/prowl-settings",
   "pause": { "code": "MERGE_CONFLICT", "message": "…", "since": "2026-12-13T10:00:00Z" },
-  "notified_code": "MERGE_CONFLICT"
+  "episode": { "since": "2026-12-13T09:00:00Z", "notified": true }
 }
 ```
 
 - Setup in the app writes `enabled: true`; `prowl sync setup` writes `enabled: false`. A new setup
   replaces the object. Disconnect removes the file, so the setting with it.
+- `destination` is the redacted origin (no credentials) at the time automatic sync was turned on.
 - `ConfigSyncState` decodes and writes the object, so a CLI run keeps it. The CLI never shows it:
   not in `status`, not in the contract. A missing object means off (connections from S1–S4).
-- `pause` is the stopped state; it survives a relaunch. `notified_code` is the code of the last
-  notification; only a successful run clears it (see Notification).
+- `pause` is the stopped state. `episode` is one failure episode: it starts at the first failed
+  automatic run (transient or not), holds the one notification latch, and ends only at a recovery
+  (see Recovery). Both survive a relaunch, and the engine reads them at launch.
+- Only the shared library changes `auto_sync`, under the operation lock, in the same `recording`
+  step as `last_run`: the app never saves a snapshot that it read earlier.
 
 ### Engine
 
-`ConfigAutoSyncFeature`, a child of `AppFeature`, starts from `AppFeature.task`. It uses
-`ConfigSyncClient` (`transfer(.sync, [])`: an automatic run never approves a finding) and the
-injected clock. The Settings page and the engine read one in-memory state with
+`ConfigAutoSyncFeature`, a child of `AppFeature`, starts from `AppFeature.task`. It uses the
+injected clock and a new `ConfigSync.automaticSync()`: an automatic run never approves a finding.
+`automaticSync()` checks again under the operation lock, after the delay, and stops without a
+change when one is false:
+
+- `auto_sync.enabled` is true and `pause` is empty (a CLI setup in the meantime turns it off);
+- the redacted origin equals `destination`; otherwise it pauses with `ORIGIN_CHANGED` (a remote
+  that was pointed to another repository gets nothing without the user);
+- no Git work is in the folder: an automatic run never finishes a merge or touches another
+  operation.
+
+It then runs the normal `sync` and writes the result, the pause and the episode in one step. The Settings page and the engine read one in-memory state with
 `@Shared(.inMemory("configAutoSync"))`: `idle`, `running`, `waiting(retryAt)`, `paused(code)`. The
 page shows "Syncing…" and turns off its buttons while the engine runs; the lock already stops two
 runs at the same time (`SYNC_BUSY`).
 
-A run happens only when all are true: connected, `enabled`, no `pause`, and no Git work in the
-folder (`git_operation` empty, no unmerged path). Git work makes the engine skip without a pause
-or a notification: the user is in the middle of it, and the page already shows it.
+A run is scheduled only when all are true: connected, `enabled`, no `pause`, no Git work in the
+folder, and no retry wait (see Triggers). Git work:
+
+- **A sync conflict** (a valid `pending_conflict`), also one from Connect, Sync Now or the CLI,
+  counts as a pause for the badge and the page. It sends a notification only when an automatic run
+  made it.
+- **Other Git work** (a rebase, a merge without a record) makes the engine skip without a pause or a
+  notification: the user is in the middle of it.
+- **Undo the Pull** of a sync conflict writes the pause `PULL_UNDONE` without a notification:
+  otherwise the next run makes the same conflict again. The user runs Sync Now or Resume when ready.
+
+When an engine run ends, an open Settings › Sync page reads the status again, so that Finish and
+Undo show for a conflict that the engine made.
 
 ### Triggers
 
@@ -56,45 +80,61 @@ or a notification: the user is in the middle of it, and the page already shows i
 | Launch | One run 15 s after `AppFeature.task`, so that the run does not compete with the start of the app |
 | Local change | An FSEvents stream on `<root>` reports a change in `config/` (not in `config/.git/`, not `.DS_Store`). The run starts after 20 s with no new change, and at most 2 min after the first change of a burst |
 | Back to the app | `appActivityChanged(isActive: true)` starts a run when the last run that reached the remote is older than 5 min |
-| Retry | After a transient failure: 1, 5, 15, then every 60 min; a success resets it |
+| Retry | After a transient failure: 1, 5, 15, then every 60 min. While a retry waits, the other triggers wait for it too; a success resets it |
 
-The local-change trigger first does a local check without the network and without the lock
-(`git status --porcelain --no-optional-locks`, `git rev-list --count <cache>..HEAD`). It starts a
-run only when there is something to send. The FSEvents watch is new: the store watch of 101
-watches named files, not the folder tree.
+The local-change trigger first does a local check without the network and without the lock. It
+uses the backend's `changedPaths()` (which runs `git --no-optional-locks status`) and counts
+commits ahead of the cache ref. When `HEAD` is unborn, or the cache ref is missing (a first push,
+or a branch that the remote does not have), the check gives "maybe" and the run happens; the run
+itself decides. A failed check also gives "maybe", never a pause. The FSEvents watch is new: the
+store watch of 101 watches named files, not the folder tree.
 
 ### Loop avoidance
 
-- **Own writes.** Events from the start of a run to 3 s after its end are dropped. The run commits
-  what it saw, and the local check then decides whether a change is left.
+- **Own writes.** Events from the start of a run to 3 s after its end are not triggers. At the end
+  of that window the engine always does the local check once, so a user edit during the run is not
+  lost.
 - **Echo of a pull.** After a pull, the app's stores read the new files. A store that writes them
   again with other bytes makes a real change, and the next run sends it once. When both Macs write
   the same bytes, this ends after one round.
-- **Breaker.** More than 12 automatic pushes in 60 min pause automatic sync with
-  `AUTO_SYNC_LOOP` ("Your settings keep changing"). Manual runs do not count.
+- **Breaker.** An *echo push* is an automatic push whose change arrived less than 60 s after a run
+  that brought in changes. Five echo pushes in 60 min pause automatic sync with `AUTO_SYNC_LOOP`
+  ("Your settings keep changing"). Ordinary edits, however many, do not count.
+
+### Stale saves after an automatic pull
+
+The stores of 101 refuse a save while a reload is not published, but the reload comes 300 ms after
+the change on disk. In that window a save writes the store's old value over the pulled file, and
+the next run pushes the reversal. S5 makes this window frequent, so S5 closes it:
+`UserGlobalSettingsStore` reads each file again before it writes or removes it, and refuses with
+`changedOnDisk` when the bytes differ from its baseline (the bytes that it last read or wrote).
+This also covers a manual or CLI pull.
 
 ### Pause, notification, badge
 
 | Failure | Result |
 |---|---|
 | `REMOTE_UNREACHABLE`, `TIMED_OUT`, `SYNC_BUSY`, `CHANGED_DURING_RUN`, `PUSH_REJECTED`, `BEHIND_REMOTE` | Transient: retry, no notification, no badge. After 24 h without a success, it becomes a pause with the last code (a revoked key looks like an unreachable remote) |
-| Any other code (conflict, findings, identity, public remote, missing branch, origin mismatch, ignored file in the way, …) and `AUTO_SYNC_LOOP` | Pause |
+| Any other code (conflict, findings, identity, public remote, missing branch, ignored file in the way, …), `ORIGIN_CHANGED` and `AUTO_SYNC_LOOP` | Pause |
 
-- **Notification.** A pause sends one system notification ("Automatic sync is paused", with the
-  reason), through `SystemNotificationClient`, only when `pause.code != notified_code`. A pause
-  that comes back with the same code, after **Resume** without a fix or after a relaunch, sends
-  none. Without notification permission, nothing is sent and nothing is asked.
-- **Badge.** While `pause` is set, the **Sync** row of the Settings sidebar shows a badge, and the
-  page shows a yellow headline with the reason and **Resume Automatic Sync**.
-- **Resume.** A pause ends with:
-  - any successful run from the page or the CLI (a `last_run` with `result: ok`, action `sync`,
-    `pull` or `push`, after `pause.since`; the engine sees it through the FSEvents stream on
-    `<root>`);
-  - **Resume Automatic Sync**, which clears `pause` and runs once now;
-  - turning automatic sync off.
+The 24 h count starts at `episode.since`, which survives a relaunch, so daily restarts do not
+reset it.
 
-  A success also clears `notified_code`. Finish Pull or Finish Sync after a conflict is such a
-  success.
+- **Notification.** An episode sends at most one system notification ("Automatic sync is paused",
+  with the reason), through `SystemNotificationClient`, when it first becomes a pause. A later
+  pause in the same episode, with the same code or another one, sends none. Without notification
+  permission, nothing is sent and nothing is asked. The tap opens Prowl.
+- **Badge.** While a pause is set or a sync conflict is in progress, the **Sync** row of the
+  Settings sidebar shows a badge, and the page shows a yellow headline with the reason and
+  **Resume Automatic Sync**. Resume is off while Git work is in the folder ("Finish or undo the
+  pull first").
+- **Recovery.** A successful `sync` (from the page, Finish Sync, `prowl sync`, or an automatic
+  run) ends the episode and the pause: only `sync` both brings in changes and sends with the
+  outgoing scan. A pull or push alone does not end it. The engine finds a recovery that happened
+  while Prowl was closed when it reads `sync.json` at launch, and a live one through the FSEvents
+  stream on `<root>`.
+- **Resume Automatic Sync** clears the pause (not the episode) and runs once now. Turning automatic
+  sync off clears both.
 
 ### Settings › Sync
 
@@ -104,19 +144,34 @@ you change a setting, and when you come back to Prowl." The state headline says
 
 ### Known limits
 
-- An automatic pull while the user edits a setting: the stores refuse a save over a file that
-  changed on disk (101), and the user saves again. S5 makes this case more frequent, not new.
+- An automatic pull while the user edits a setting: the store refuses the save (see Stale saves),
+  and the user makes the edit again on the new value.
 - A Mac that stays in front for hours brings in remote changes only on a local change, a return to
   the app, or a launch.
 
 ### Tests
 
-Reducer tests with `TestClock`: the launch delay, debounce and the 2 min limit, dropped own
-events, the local check, the activation rule, the backoff and the 24 h rule, pause per code,
-notify once per code, resume by success, Resume and toggle, and the breaker. Shared tests:
-`auto_sync` survives a CLI run, setup from the CLI writes `enabled: false`, and the local check.
-One test drives the FSEvents watch on a temporary folder. Debug visual check: the toggle, the
-paused headline, and the badge.
+Reducer tests with `TestClock`:
+- the launch delay, the debounce and the 2 min limit;
+- dropped own events, and a single edit during a run that the end-of-window check still sends;
+- the activation rule, and a retry wait that gates activation and local changes;
+- a conflict from the first Connect, an automatic conflict with the page open, Resume before the
+  fix, Undo and then the debounce and activation, and Finish Sync;
+- one notification per episode with codes that change (A → B → A), and a pull that does not end
+  a push-finding episode;
+- the breaker with 13 ordinary edits (no pause) and with repeated echo pushes (pause), then
+  Resume.
+
+Shared tests, with real Git:
+- `auto_sync` survives a CLI run, and a CLI setup writes `enabled: false`;
+- `automaticSync()` makes no commit and no push after a CLI setup in the meantime, with a staged
+  merge, and with an origin that points to another repository;
+- the local check with an unborn `HEAD`, a missing cache ref and a dirty tree;
+- a recovery written while the app is closed, and an episode older than 24 h at launch.
+
+Store test: replace a profile file after load, save another field before the watcher callback, and
+get `changedOnDisk` with the pulled file unchanged. One test drives the FSEvents watch on a
+temporary folder. Debug visual check: the toggle, the paused headline, and the badge.
 
 ### Alternatives
 
@@ -125,6 +180,8 @@ paused headline, and the badge.
 | Where the setting lives | `sync.json` | Global settings: those sync to the other Macs, and this setting is per Mac |
 | Periodic pull while in front | No | A timer that runs Git all day for a change that the next return to the app brings |
 | Transient failures | Silent retry, pause after 24 h | Badge on each offline run: a laptop is offline often |
+| Unattended authority | Check again under the lock in `automaticSync()` | The app checks before it calls `transfer`: a CLI setup or an origin change can come between the check and the run |
+| Loop breaker | Count echo pushes only | Count all pushes: a user who edits often would trip it |
 | Watch | FSEvents on `<root>` | The 101 store watch: it reports only the files of the stores |
 
 ## Refs
