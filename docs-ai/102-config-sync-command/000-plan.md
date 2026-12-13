@@ -482,3 +482,4 @@ network). Each test checks the files, refs and remote tree, not only the exit co
 
 ## Amendments
 - Updated 2026-12-13: four slices instead of three, and `.DS_Store` goes in `.git/info/exclude` instead of a committed `.gitignore` — see [002-s1-connect.md](002-s1-connect.md)
+- Updated 2026-12-13: S2 ships `pull`, `push`, `sync` and `abort` — see [003-s2-sync.md](003-s2-sync.md)

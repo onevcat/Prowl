@@ -36,6 +36,47 @@ final class SyncSchemaTests: XCTestCase {
     try assertValidity(error, expected: true)
   }
 
+  func testTransferAbortAndConflictMatchTheSchema() async throws {
+    let fixture = try SyncFixture()
+    defer { fixture.remove() }
+    let remote = try fixture.bareRemote("schema")
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    var payloads: [SyncCommandPayload] = [
+      .sync(try await fixture.sync().transfer(.sync, dryRun: true)),
+      .sync(try await fixture.sync().transfer(.sync, dryRun: false)),
+    ]
+    let mac2 = fixture.otherMac()
+    try fixture.writeProfile("A", in: mac2.config)
+    try "{\"name\":\"other\"}\n".write(
+      to: mac2.config.appending(path: "profiles/A/profile.json"), atomically: true, encoding: .utf8)
+    let second = fixture.sync(paths: mac2)
+    _ = try await second.setupGit(GitSyncSetupRequest(remote: .url(remote.path), choice: .merge))
+    payloads.append(.pull(try await second.transfer(.pull, dryRun: true)))
+    payloads.append(.push(try await fixture.sync().transfer(.push, dryRun: false)))
+
+    var conflict: ConfigSyncError?
+    do { _ = try await second.transfer(.pull, dryRun: false) } catch let error as ConfigSyncError { conflict = error }
+    let error = try XCTUnwrap(conflict)
+    XCTAssertEqual(error.code, ConfigSyncErrorCode.mergeConflict)
+    payloads.append(.abort(try await second.abort(dryRun: true)))
+
+    for payload in payloads {
+      let response = CommandResponse(
+        ok: true, command: "sync", schemaVersion: SyncCommandPayload.schemaVersion, data: try RawJSON(encoding: payload))
+      try assertValidity(response, expected: true)
+      XCTAssertEqual(try JSONDecoder().decode(SyncCommandPayload.self, from: JSONEncoder().encode(payload)), payload)
+    }
+    let envelope = CommandResponse(
+      ok: false, command: "sync", schemaVersion: SyncCommandPayload.schemaVersion,
+      error: CommandError(code: error.code, message: error.message, details: try error.conflict.map(RawJSON.init(encoding:))))
+    try assertValidity(envelope, expected: true)
+    let withoutDetails = CommandResponse(
+      ok: false, command: "sync", schemaVersion: SyncCommandPayload.schemaVersion,
+      error: CommandError(code: error.code, message: error.message))
+    try assertValidity(withoutDetails, expected: false)
+  }
+
   func testSchemaRejectsUnknownFields() throws {
     let instance =
       #"{"ok":true,"command":"sync","schema_version":"prowl.cli.sync.v1","data":{"action":"disconnect","dry_run":false,"config_path":"/x","removed":true,"extra":1}}"#

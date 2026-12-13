@@ -34,6 +34,45 @@ nonisolated public struct ConfigSync: Sendable {
     return try await git.setup(request, previous: try loadState(), trash: trash)
   }
 
+  /// `pull`, `push` or `sync`. A real run records `last_run` and the state that it changed (also a
+  /// conflict) in `sync.json`, also when it fails; a dry run writes nothing.
+  public func transfer(_ action: SyncTransferAction, dryRun: Bool) async throws -> SyncTransferPayload {
+    try await recording(action.rawValue, dryRun: dryRun) { state in
+      try await git.transfer(action, dryRun: dryRun, state: &state)
+    }
+  }
+
+  public func abort(dryRun: Bool) async throws -> SyncAbortPayload {
+    try await recording("abort", dryRun: dryRun) { state in
+      try await git.abort(dryRun: dryRun, state: &state)
+    }
+  }
+
+  private func recording<T: Sendable>(
+    _ action: String, dryRun: Bool, _ body: (inout ConfigSyncState) async throws -> T
+  ) async throws -> T {
+    let lock = try ConfigSyncLock(paths: paths)
+    defer { withExtendedLifetime(lock) {} }
+    guard var state = try loadState(), state.backend == GitConfigSyncBackend.id, state.git != nil else {
+      throw GitConfigSyncBackend.notConnected()
+    }
+    do {
+      let value = try await body(&state)
+      if !dryRun {
+        state.lastRun = SyncLastRun(action: action, finishedAt: Date(), result: "ok", errorCode: nil)
+        try state.save(to: paths.state)
+      }
+      return value
+    } catch {
+      if !dryRun, !(error is CancellationError) {
+        let code = (error as? ConfigSyncError)?.code ?? ConfigSyncErrorCode.failed
+        state.lastRun = SyncLastRun(action: action, finishedAt: Date(), result: "failed", errorCode: code)
+        try? state.save(to: paths.state)
+      }
+      throw error
+    }
+  }
+
   public func disconnect(dryRun: Bool) throws -> SyncDisconnectPayload {
     let lock = try ConfigSyncLock(paths: paths)
     defer { withExtendedLifetime(lock) {} }

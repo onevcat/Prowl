@@ -7,12 +7,20 @@ public enum SyncCommandPayload: Codable, Equatable, Sendable {
   case status(SyncStatusPayload)
   case setup(SyncSetupPayload)
   case disconnect(SyncDisconnectPayload)
+  case pull(SyncTransferPayload)
+  case push(SyncTransferPayload)
+  case sync(SyncTransferPayload)
+  case abort(SyncAbortPayload)
 
   public var action: SyncCommandAction {
     switch self {
     case .status: .status
     case .setup: .setup
     case .disconnect: .disconnect
+    case .pull: .pull
+    case .push: .push
+    case .sync: .sync
+    case .abort: .abort
     }
   }
 
@@ -26,6 +34,10 @@ public enum SyncCommandPayload: Codable, Equatable, Sendable {
     case .status: self = .status(try SyncStatusPayload(from: decoder))
     case .setup: self = .setup(try SyncSetupPayload(from: decoder))
     case .disconnect: self = .disconnect(try SyncDisconnectPayload(from: decoder))
+    case .pull: self = .pull(try SyncTransferPayload(from: decoder))
+    case .push: self = .push(try SyncTransferPayload(from: decoder))
+    case .sync: self = .sync(try SyncTransferPayload(from: decoder))
+    case .abort: self = .abort(try SyncAbortPayload(from: decoder))
     }
   }
 
@@ -36,6 +48,8 @@ public enum SyncCommandPayload: Codable, Equatable, Sendable {
     case .status(let payload): try payload.encode(to: encoder)
     case .setup(let payload): try payload.encode(to: encoder)
     case .disconnect(let payload): try payload.encode(to: encoder)
+    case .pull(let payload), .push(let payload), .sync(let payload): try payload.encode(to: encoder)
+    case .abort(let payload): try payload.encode(to: encoder)
     }
   }
 }
@@ -44,6 +58,10 @@ public enum SyncCommandAction: String, Codable, Equatable, Sendable {
   case status
   case setup
   case disconnect
+  case pull
+  case push
+  case sync
+  case abort
 }
 
 /// A condition that does not stop the operation but that the user must know.
@@ -258,5 +276,125 @@ public struct SyncDisconnectPayload: Codable, Equatable, Sendable {
     case dryRun = "dry_run"
     case configPath = "config_path"
     case removed
+  }
+}
+
+/// What a pull did, or with `dry_run` would do.
+public struct SyncPullResult: Codable, Equatable, Sendable {
+  public enum Result: String, Codable, Equatable, Sendable {
+    /// The remote branch does not exist yet.
+    case remoteEmpty = "remote_empty"
+    case upToDate = "up_to_date"
+    case fastForward = "fast_forward"
+    case merged
+    /// A merge that stopped with conflicts was completed after the user resolved them.
+    case mergeCompleted = "merge_completed"
+  }
+
+  public let result: Result
+  public let incomingCommits: Int
+  public let incomingPaths: [String]
+  /// With `dry_run`: the paths that the merge would leave in conflict.
+  public let predictedConflicts: [String]
+
+  public init(result: Result, incomingCommits: Int, incomingPaths: [String], predictedConflicts: [String] = []) {
+    self.result = result
+    self.incomingCommits = incomingCommits
+    self.incomingPaths = incomingPaths
+    self.predictedConflicts = predictedConflicts
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case result
+    case incomingCommits = "incoming_commits"
+    case incomingPaths = "incoming_paths"
+    case predictedConflicts = "predicted_conflicts"
+  }
+}
+
+/// What a push did, or with `dry_run` would do.
+public struct SyncPushResult: Codable, Equatable, Sendable {
+  public enum Result: String, Codable, Equatable, Sendable {
+    case pushed
+    case upToDate = "up_to_date"
+    /// Nothing is committed on this Mac yet.
+    case nothingToPush = "nothing_to_push"
+  }
+
+  public let result: Result
+  public let destination: String
+  public let branch: String
+  public let outgoingCommits: Int
+  public let firstPush: Bool
+
+  public init(result: Result, destination: String, branch: String, outgoingCommits: Int, firstPush: Bool) {
+    self.result = result
+    self.destination = destination
+    self.branch = branch
+    self.outgoingCommits = outgoingCommits
+    self.firstPush = firstPush
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case result
+    case destination
+    case branch
+    case outgoingCommits = "outgoing_commits"
+    case firstPush = "first_push"
+  }
+}
+
+/// `pull`, `push` and `sync`: the local commit, then the pull and the push parts that ran.
+public struct SyncTransferPayload: Codable, Equatable, Sendable {
+  public let dryRun: Bool
+  public let configPath: String
+  /// The local changes that were (or would be) committed before the transfer.
+  public let committedPaths: [String]
+  public let pull: SyncPullResult?
+  public let push: SyncPushResult?
+  public let warnings: [SyncWarning]
+
+  public init(
+    dryRun: Bool, configPath: String, committedPaths: [String], pull: SyncPullResult?, push: SyncPushResult?,
+    warnings: [SyncWarning]
+  ) {
+    self.dryRun = dryRun
+    self.configPath = configPath
+    self.committedPaths = committedPaths
+    self.pull = pull
+    self.push = push
+    self.warnings = warnings
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case dryRun = "dry_run"
+    case configPath = "config_path"
+    case committedPaths = "committed_paths"
+    case pull
+    case push
+    case warnings
+  }
+}
+
+public struct SyncAbortPayload: Codable, Equatable, Sendable {
+  public let dryRun: Bool
+  public let configPath: String
+  /// A merge was in progress and was (or would be) ended.
+  public let aborted: Bool
+  /// Paths whose merge result or resolution the abort discards.
+  public let discardedPaths: [String]
+
+  public init(dryRun: Bool, configPath: String, aborted: Bool, discardedPaths: [String]) {
+    self.dryRun = dryRun
+    self.configPath = configPath
+    self.aborted = aborted
+    self.discardedPaths = discardedPaths
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case dryRun = "dry_run"
+    case configPath = "config_path"
+    case aborted
+    case discardedPaths = "discarded_paths"
   }
 }

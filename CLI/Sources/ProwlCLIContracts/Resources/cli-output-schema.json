@@ -5907,6 +5907,12 @@
         },
         {
           "$ref": "#/$defs/syncDisconnectData"
+        },
+        {
+          "$ref": "#/$defs/syncTransferData"
+        },
+        {
+          "$ref": "#/$defs/syncAbortData"
         }
       ]
     },
@@ -5956,11 +5962,259 @@
               "const": "prowl.cli.sync.v1"
             },
             "error": {
-              "$ref": "#/$defs/error"
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "message",
+                    "details"
+                  ],
+                  "properties": {
+                    "code": {
+                      "const": "MERGE_CONFLICT"
+                    },
+                    "message": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "details": {
+                      "$ref": "#/$defs/syncConflictDetails"
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/error"
+                    },
+                    {
+                      "not": {
+                        "properties": {
+                          "code": {
+                            "const": "MERGE_CONFLICT"
+                          }
+                        },
+                        "required": [
+                          "code"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
             }
           }
         }
       ]
+    },
+    "syncPullResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "incoming_commits",
+        "incoming_paths",
+        "predicted_conflicts"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "remote_empty",
+            "up_to_date",
+            "fast_forward",
+            "merged",
+            "merge_completed"
+          ]
+        },
+        "incoming_commits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "incoming_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "predicted_conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "syncPushResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "destination",
+        "branch",
+        "outgoing_commits",
+        "first_push"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "pushed",
+            "up_to_date",
+            "nothing_to_push"
+          ]
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outgoing_commits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_push": {
+          "type": "boolean"
+        }
+      }
+    },
+    "syncTransferData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "dry_run",
+        "config_path",
+        "committed_paths",
+        "warnings"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "pull",
+            "push",
+            "sync"
+          ]
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "config_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "committed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "pull": {
+          "$ref": "#/$defs/syncPullResult"
+        },
+        "push": {
+          "$ref": "#/$defs/syncPushResult"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/syncWarning"
+          }
+        }
+      }
+    },
+    "syncAbortData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "dry_run",
+        "config_path",
+        "aborted",
+        "discarded_paths"
+      ],
+      "properties": {
+        "action": {
+          "const": "abort"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "config_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aborted": {
+          "type": "boolean"
+        },
+        "discarded_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "syncConflictDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths",
+        "continue_command",
+        "abort_command",
+        "resolve_prompt"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "kind"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "enum": [
+                  "both_modified",
+                  "both_added",
+                  "deleted_by_us",
+                  "deleted_by_them",
+                  "added_by_us",
+                  "added_by_them",
+                  "markers_staged",
+                  "other"
+                ]
+              }
+            }
+          }
+        },
+        "continue_command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "abort_command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resolve_prompt": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
   }
 }

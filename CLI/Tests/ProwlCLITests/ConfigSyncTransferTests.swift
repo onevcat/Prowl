@@ -1,0 +1,256 @@
+import Foundation
+import ProwlCLIShared
+import XCTest
+
+/// `prowl sync`, `pull`, `push` and `abort` with two data roots (two Macs) and a local bare remote
+/// (docs-ai 102 S2). Each test checks files, refs and the remote, not only the result.
+final class ConfigSyncTransferTests: XCTestCase {
+  private var fixture: SyncFixture!
+  private var remote: URL!
+  private var mac2: ConfigSyncPaths!
+
+  override func setUpWithError() throws {
+    fixture = try SyncFixture()
+    remote = try fixture.bareRemote("shared")
+    mac2 = fixture.otherMac()
+  }
+
+  override func tearDownWithError() throws {
+    fixture.remove()
+  }
+
+  private func connectFirstMac(profiles: [String] = ["A"]) async throws {
+    for profile in profiles { try fixture.writeProfile(profile) }
+    try writeIndex(profiles, in: fixture.paths.config)
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+  }
+
+  private func writeIndex(_ order: [String], in config: URL) throws {
+    let folder = config.appending(path: "profiles", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let text = "{\"did_seed\":true,\"order\":[\(order.map { "\"\($0)\"" }.joined(separator: ","))]}\n"
+    try text.write(to: folder.appending(path: "index.json"), atomically: true, encoding: .utf8)
+  }
+
+  private func remoteHead() throws -> [String] {
+    try fixture.output(["rev-parse", "refs/heads/main"], in: remote)
+  }
+
+  /// The second Mac with its own profile `B`, connected with `--merge`.
+  private func connectSecondMacWithMerge() async throws {
+    try fixture.writeProfile("B", in: mac2.config)
+    try writeIndex(["B"], in: mac2.config)
+    _ = try await fixture.sync(paths: mac2).setupGit(GitSyncSetupRequest(remote: .url(remote.path), choice: .merge))
+  }
+
+  private func conflict(_ body: () async throws -> Void) async throws -> SyncConflictDetails {
+    do {
+      try await body()
+    } catch let error as ConfigSyncError where error.code == ConfigSyncErrorCode.mergeConflict {
+      return try XCTUnwrap(error.conflict)
+    }
+    XCTFail("Expected MERGE_CONFLICT")
+    throw CancellationError()
+  }
+
+  private func assertSyncError(
+    _ code: String, file: StaticString = #filePath, line: UInt = #line, _ body: () async throws -> Void
+  ) async {
+    do {
+      try await body()
+      XCTFail("Expected \(code)", file: file, line: line)
+    } catch let error as ConfigSyncError {
+      XCTAssertEqual(error.code, code, error.message, file: file, line: line)
+    } catch {
+      XCTFail("Unexpected error \(error)", file: file, line: line)
+    }
+  }
+
+  // MARK: - First push and first merge
+
+  func testFirstSyncPushesAndRecordsTheBranch() async throws {
+    try await connectFirstMac()
+
+    XCTAssertEqual(try fixture.remoteBranches(remote), ["main"])
+    let state = try XCTUnwrap(ConfigSyncState.load(from: fixture.paths.state))
+    XCTAssertEqual(state.git?.remoteBranchSeen, true)
+    XCTAssertEqual(state.lastRun?.result, "ok")
+    let status = try await fixture.sync().status()
+    XCTAssertNil(status.pending)
+    XCTAssertEqual(status.remote?.ahead, 0)
+  }
+
+  func testSecondMacMergesThroughAConflictThatTheUserResolves() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+
+    let prediction = try await second.transfer(.sync, dryRun: true)
+    XCTAssertEqual(prediction.pull?.predictedConflicts, ["profiles/index.json"])
+
+    let details = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    XCTAssertEqual(details.paths, [SyncConflictPath(path: "profiles/index.json", kind: .bothAdded)])
+    XCTAssertTrue(details.continueCommand.hasSuffix("prowl sync"))
+    XCTAssertTrue(details.resolvePrompt.contains(mac2.config.path(percentEncoded: false).trimmingCharacters(in: ["/"])))
+    XCTAssertEqual(try ConfigSyncState.load(from: mac2.state)?.pendingConflict?.action, "sync")
+
+    // Untouched: still the conflict. Staged with markers: refused. Not staged: refused.
+    _ = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    try fixture.run(["add", "profiles/index.json"], in: mac2.config)
+    let markers = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    XCTAssertEqual(markers.paths.map(\.kind), [.markersStaged])
+    try writeIndex(["A", "B"], in: mac2.config)
+    await assertSyncError(ConfigSyncErrorCode.resolutionNotStaged) {
+      _ = try await second.transfer(.sync, dryRun: false)
+    }
+
+    try fixture.run(["add", "profiles/index.json"], in: mac2.config)
+    let done = try await second.transfer(.sync, dryRun: false)
+    XCTAssertEqual(done.pull?.result, .mergeCompleted)
+    XCTAssertEqual(done.push?.result, .pushed)
+    XCTAssertNil(try ConfigSyncState.load(from: mac2.state)?.pendingConflict)
+    XCTAssertEqual(try ConfigSyncState.load(from: mac2.state)?.git?.firstMerge, false)
+
+    let first = try await fixture.sync().transfer(.sync, dryRun: false)
+    XCTAssertEqual(first.pull?.result, .fastForward)
+    XCTAssertTrue(fixture.profileExists("B"))
+  }
+
+  func testUnrelatedHistoriesWithoutAChoiceStop() async throws {
+    try await connectFirstMac()
+    // The remote is replaced with a new root (for example by a force push from elsewhere).
+    let seed = fixture.base.appending(path: "seeds/other", directoryHint: .isDirectory)
+    try fixture.run(["init", "-q", "-b", "main"], in: seed)
+    try fixture.writeProfile("Z", in: seed)
+    try fixture.run(["add", "-A"], in: seed)
+    try fixture.run(["commit", "-qm", "other root"], in: seed)
+    try fixture.run(["push", "-qf", remote.path(percentEncoded: false), "main"], in: seed)
+
+    await assertSyncError(ConfigSyncErrorCode.choiceRequired) {
+      _ = try await self.fixture.sync().transfer(.pull, dryRun: false)
+    }
+    XCTAssertFalse(fixture.profileExists("Z"))
+  }
+
+  // MARK: - Directions
+
+  func testPullNeverPushes() async throws {
+    try await connectFirstMac()
+    let before = try remoteHead()
+    try fixture.writeProfile("C")
+
+    let pull = try await fixture.sync().transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(pull.committedPaths, ["profiles/C/profile.json"])
+    XCTAssertNil(pull.push)
+    XCTAssertEqual(try remoteHead(), before)
+  }
+
+  func testPullOnlyConflictContinuesWithPull() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+
+    let details = try await conflict { _ = try await self.fixture.sync(paths: self.mac2).transfer(.pull, dryRun: false) }
+
+    XCTAssertTrue(details.continueCommand.hasSuffix("prowl sync pull"))
+    XCTAssertTrue(details.continueCommand.hasPrefix(ConfigSyncPaths.debugDataDirectoryVariable))
+  }
+
+  func testPushBehindTheRemoteStopsAndLeavesTheRemote() async throws {
+    try await connectFirstMac()
+    _ = try await fixture.sync(paths: mac2).setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try fixture.writeProfile("B", in: mac2.config)
+    _ = try await fixture.sync(paths: mac2).transfer(.sync, dryRun: false)
+    let before = try remoteHead()
+    try fixture.writeProfile("C")
+
+    await assertSyncError(ConfigSyncErrorCode.behindRemote) {
+      _ = try await self.fixture.sync().transfer(.push, dryRun: false)
+    }
+    XCTAssertEqual(try remoteHead(), before)
+    XCTAssertEqual(try ConfigSyncState.load(from: fixture.paths.state)?.lastRun?.errorCode, ConfigSyncErrorCode.behindRemote)
+  }
+
+  func testUnbornBranchTakesTheRemote() async throws {
+    _ = try await fixture.sync(paths: mac2).setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try await connectFirstMac()
+
+    let pull = try await fixture.sync(paths: mac2).transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(pull.pull?.result, .fastForward)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: mac2.config.appending(path: "profiles/A/profile.json").path))
+  }
+
+  func testDeletedRemoteBranchIsNotCreatedAgain() async throws {
+    try await connectFirstMac()
+    try fixture.run(["update-ref", "-d", "refs/heads/main"], in: remote)
+    try fixture.writeProfile("C")
+
+    await assertSyncError(ConfigSyncErrorCode.remoteBranchMissing) {
+      _ = try await self.fixture.sync().transfer(.sync, dryRun: false)
+    }
+    XCTAssertEqual(try fixture.remoteBranches(remote), [])
+  }
+
+  // MARK: - Dry run, abort, gate
+
+  func testDryRunChangesNothing() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let config = mac2.config
+    let index = try Data(contentsOf: config.appending(path: ".git/index"))
+    let head = try fixture.output(["rev-parse", "HEAD"], in: config)
+    let state = try Data(contentsOf: mac2.state)
+    let before = try remoteHead()
+    try fixture.writeProfile("D", in: config)
+
+    for action in [SyncTransferAction.pull, .push, .sync] {
+      _ = try? await fixture.sync(paths: mac2).transfer(action, dryRun: true)
+    }
+
+    XCTAssertEqual(try Data(contentsOf: config.appending(path: ".git/index")), index)
+    XCTAssertEqual(try fixture.output(["rev-parse", "HEAD"], in: config), head)
+    XCTAssertEqual(try Data(contentsOf: mac2.state), state)
+    XCTAssertEqual(try remoteHead(), before)
+  }
+
+  func testAbortUndoesTheMerge() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+    let head = try fixture.output(["rev-parse", "HEAD"], in: mac2.config)
+    _ = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+
+    let preview = try await second.abort(dryRun: true)
+    XCTAssertTrue(preview.aborted)
+    XCTAssertTrue(preview.discardedPaths.contains("profiles/index.json"))
+    let status = try await second.status()
+    XCTAssertEqual(status.gitOperation, "merge")
+
+    _ = try await second.abort(dryRun: false)
+    XCTAssertEqual(try fixture.output(["rev-parse", "HEAD"], in: mac2.config), head)
+    XCTAssertNil(try ConfigSyncState.load(from: mac2.state)?.pendingConflict)
+    let again = try await second.abort(dryRun: false)
+    XCTAssertFalse(again.aborted)
+  }
+
+  func testAcceptingADeletionIsAResolution() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+    _ = try await conflict { _ = try await second.transfer(.pull, dryRun: false) }
+
+    try fixture.run(["rm", "-q", "profiles/index.json"], in: mac2.config)
+    let done = try await second.transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(done.pull?.result, .mergeCompleted)
+  }
+
+  func testNotConnectedStops() async throws {
+    try fixture.writeProfile("A")
+    await assertSyncError(ConfigSyncErrorCode.notConnected) {
+      _ = try await self.fixture.sync().transfer(.sync, dryRun: false)
+    }
+  }
+}

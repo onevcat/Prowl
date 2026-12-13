@@ -12,13 +12,20 @@ struct SyncCommand: ParsableCommand {
     discussion: """
       Runs locally; it never contacts or launches the app. Connect this Mac once with \
       `prowl sync setup git <remote-url>`; `prowl sync status` shows the state. Use a private \
-      repository. Commands that change data take --dry-run.
+      repository. `prowl sync` commits this Mac's changes, pulls and pushes; `pull` and `push` do one \
+      direction. A conflict stops the command with the files and a prompt for a coding agent. \
+      Commands that change data take --dry-run.
       """,
     subcommands: [
+      SyncRunCommand.self,
       SyncSetupCommand.self,
       SyncStatusCommand.self,
+      SyncPullCommand.self,
+      SyncPushCommand.self,
+      SyncAbortCommand.self,
       SyncDisconnectCommand.self,
-    ]
+    ],
+    defaultSubcommand: SyncRunCommand.self
   )
 }
 
@@ -99,6 +106,84 @@ struct SyncStatusCommand: ParsableCommand {
   }
 }
 
+/// Bare `prowl sync`.
+struct SyncRunCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "run",
+    abstract: "Commit this Mac's changes, pull, and push (the default of `prowl sync`).",
+    shouldDisplay: false
+  )
+
+  @Flag(name: .long, help: "Report what the command would do, and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    let dryRun = dryRun
+    try SyncCommandRunner.run(options: options) { sync, _ in
+      .sync(try await sync.transfer(.sync, dryRun: dryRun))
+    }
+  }
+}
+
+struct SyncPullCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "pull",
+    abstract: "Commit this Mac's changes and take the changes of the remote. Never pushes."
+  )
+
+  @Flag(name: .long, help: "Report what pull would do (with the conflicts it would give), and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    let dryRun = dryRun
+    try SyncCommandRunner.run(options: options) { sync, _ in
+      .pull(try await sync.transfer(.pull, dryRun: dryRun))
+    }
+  }
+}
+
+struct SyncPushCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "push",
+    abstract: "Commit this Mac's changes and send them. Never merges: pull first when the remote moved."
+  )
+
+  @Flag(name: .long, help: "Report what push would do, and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    let dryRun = dryRun
+    try SyncCommandRunner.run(options: options) { sync, _ in
+      .push(try await sync.transfer(.push, dryRun: dryRun))
+    }
+  }
+}
+
+struct SyncAbortCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "abort",
+    abstract: "Undo a pull that stopped with a conflict (git merge --abort)."
+  )
+
+  @Flag(name: .long, help: "Report what abort would discard, and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    let dryRun = dryRun
+    try SyncCommandRunner.run(options: options) { sync, _ in
+      .abort(try await sync.abort(dryRun: dryRun))
+    }
+  }
+}
+
 struct SyncDisconnectCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "disconnect",
@@ -138,7 +223,7 @@ enum SyncCommandRunner {
       } catch let error as ExitError {
         throw error
       } catch let error as ConfigSyncError {
-        throw ExitError(code: error.code, message: error.message)
+        throw ExitError(code: error.code, message: error.message, details: try error.conflict.map(RawJSON.init(encoding:)))
       } catch {
         throw ExitError(code: ConfigSyncErrorCode.failed, message: error.localizedDescription)
       }

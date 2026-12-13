@@ -344,6 +344,29 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE`: the dispatch remains pending; use the intervention sequencing in **Reading Agent Output** before waiting again.
 - `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED`: fix the path given to `open`, `create tab --path`, `projects` or `folders list`.
 
+## Syncing Prowl Settings
+
+`prowl sync` backs up and syncs `~/.prowl/config/` (profiles, Global custom commands,
+workflow settings and workflows) through a private Git remote. It is local-only: it works
+with Prowl closed and never waits for input.
+
+1. Run `prowl sync status --json` first. `.data.state` is `not_set_up`, `not_connected` or
+   `connected`.
+2. Before a `pull`, `push` or `sync` that the user did not ask for by name, run it with
+   `--dry-run` and report what it would do (`predicted_conflicts`, `outgoing_commits`).
+3. Never pass `--merge`, `--replace-local` (it moves `config/` to the Trash) or `--create`
+   without the user's consent.
+4. On `MERGE_CONFLICT`, read `.error.details`. Show `paths` and `resolve_prompt` to the user,
+   or resolve the files when the user asks you to: keep valid JSON, remove every conflict
+   marker, stage each file with `git -C ~/.prowl/config add <file>`, and do not commit. Then
+   run `continue_command` exactly. Never run a command that pushes when the stopped action
+   was a pull. `abort_command` undoes the pull.
+5. `BEHIND_REMOTE` from `push`: run `prowl sync` (it pulls first) only when the user wants
+   both directions.
+
+See `components/sync-settings.md` and the `prowl sync` section of `components/cli.md` in the
+docs folder.
+
 ## Handing Off Your Task
 
 Use the built-in `prowl.handoff` workflow: it requests a briefing from you and saves
@@ -358,4 +381,4 @@ the required briefing through the workflow protocol. See `components/handoff.md`
 
 ## Command Set
 
-`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `skills list|install|uninstall|path` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.
+`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.

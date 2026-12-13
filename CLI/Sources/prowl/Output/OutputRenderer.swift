@@ -15,13 +15,15 @@ enum OutputRenderer {
     }
   }
 
-  static func renderError(code: String, message: String, command: String, mode: OutputMode) {
+  static func renderError(
+    code: String, message: String, command: String, mode: OutputMode, details: RawJSON? = nil
+  ) {
     let schemaVersion = "prowl.cli.\(command).v1"
     let response = CommandResponse(
       ok: false,
       command: command,
       schemaVersion: schemaVersion,
-      error: CommandError(code: code, message: message)
+      error: CommandError(code: code, message: message, details: details)
     )
     render(response, mode: mode)
   }
@@ -475,6 +477,9 @@ enum OutputRenderer {
 
   static func errorText(_ error: CommandError, command: String) -> String {
     var lines = ["error [\(error.code)]: \(error.message)"]
+    if command == "sync", let details = try? error.details?.decode(as: SyncConflictDetails.self) {
+      return (lines + [syncConflictText(details)]).joined(separator: "\n")
+    }
     if command == "agents.dispatch",
       let details = try? error.details?.decode(as: AgentDispatchErrorDetails.self)
     {

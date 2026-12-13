@@ -97,13 +97,15 @@ nonisolated public struct ConfigSyncShell: Sendable {
 
   /// `git` with `--git-dir` and `--work-tree` of `repository`, and a ceiling at its parent, so that
   /// Git never finds a different repository.
+  /// `extra` sets variables after the inherited `GIT_*` ones are removed (for example a temporary
+  /// `GIT_INDEX_FILE` of a dry run).
   public func git(
-    _ arguments: [String], repository: URL, timeout: TimeInterval = Self.localTimeout
+    _ arguments: [String], repository: URL, timeout: TimeInterval = Self.localTimeout, extra: [String: String] = [:]
   ) async throws -> ConfigSyncProcessOutput {
     let path = repository.path(percentEncoded: false).trimmingSuffix("/")
     return try await run(
       gitPath, ["--git-dir=\(path)/.git", "--work-tree=\(path)"] + arguments, directory: repository,
-      ceiling: repository.deletingLastPathComponent(), timeout: timeout)
+      ceiling: repository.deletingLastPathComponent(), timeout: timeout, extra: extra)
   }
 
   /// `git` outside a repository (`ls-remote`, `clone`, `init`), from a folder that is not in one.
@@ -132,10 +134,12 @@ nonisolated public struct ConfigSyncShell: Sendable {
   }
 
   private func run(
-    _ executable: String, _ arguments: [String], directory: URL, ceiling: URL?, timeout: TimeInterval
+    _ executable: String, _ arguments: [String], directory: URL, ceiling: URL?, timeout: TimeInterval,
+    extra: [String: String] = [:]
   ) async throws -> ConfigSyncProcessOutput {
     let configuration = WorkflowScriptExecutor.Configuration(
-      executable: executable, arguments: arguments, directory: directory, environment: environment(ceiling: ceiling)
+      executable: executable, arguments: arguments, directory: directory,
+      environment: environment(ceiling: ceiling).merging(extra) { $1 }
     ).limits(timeout: timeout)
     do {
       let result = try await WorkflowScriptExecutor.run(configuration, request: Data())

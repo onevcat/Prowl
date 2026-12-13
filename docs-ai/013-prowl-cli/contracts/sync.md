@@ -7,8 +7,6 @@ Current version: `prowl.cli.sync.v1`. Design: [102-config-sync-command](../../10
 `sync` connects `~/.prowl/config/` to a backend and moves changes between Macs. The whole
 command group is **local-only**: it never opens the CLI socket and works with Prowl closed.
 Every response uses `command: "sync"` and one closed `data` object discriminated by `action`.
-This version has `setup`, `status` and `disconnect`; `pull`, `push`, `sync` and `abort` come
-in a later slice of 102.
 
 ## Input
 
@@ -16,6 +14,10 @@ in a later slice of 102.
 prowl sync setup git <remote-url> [--branch <name>] [--merge | --replace-local] [--dry-run] [--json]
 prowl sync setup git --create <repo-name> [--merge | --replace-local] [--dry-run] [--json]
 prowl sync status [--json]
+prowl sync [--dry-run] [--json]          # action "sync": commit, pull, push
+prowl sync pull [--dry-run] [--json]
+prowl sync push [--dry-run] [--json]
+prowl sync abort [--dry-run] [--json]
 prowl sync disconnect [--dry-run] [--json]
 ```
 
@@ -47,6 +49,47 @@ apply: `backend` (`git`), `branch`, `origin` (credentials removed), `git_operati
 `remote_empty`, `visibility`, `row` (`clone` | `initialize` | `commit`), `choice` (`none` |
 `merge` | `replace`), `creates_repository`, `steps[]` (text), `warnings[]`.
 
+### `pull`, `push` and `sync`
+
+`data`: `action` (`pull` | `push` | `sync`), `dry_run`, `config_path`, `committed_paths[]`, `warnings[]`,
+and the parts that ran:
+
+- `pull`: `result` (`remote_empty` | `up_to_date` | `fast_forward` | `merged` | `merge_completed`),
+  `incoming_commits`, `incoming_paths[]`, `predicted_conflicts[]` (only a dry run fills it).
+- `push`: `result` (`pushed` | `up_to_date` | `nothing_to_push`), `destination` (credentials
+  removed), `branch`, `outgoing_commits`, `first_push`.
+
+Rules:
+
+- Each run commits the local changes first (not during a merge), then checks the remote branch
+  again with `ls-remote` and fetches it into `refs/prowl-sync/remote/<branch>`.
+- `pull` never pushes. `push` never merges, and pushes with `--force-with-lease` set to the tip
+  that the run checked: a remote that changed in between rejects it (`PUSH_REJECTED`).
+- A merge in progress: `push` stops with `MERGE_IN_PROGRESS`. `pull` and `sync` continue it
+  only when the user staged every resolution and no staged file has conflict markers; they never
+  stage.
+- A dry run writes no files, no index, no branch, no `sync.json` and nothing on the remote.
+  It can add the fetch cache and unreferenced objects. A dry run during a merge reports only
+  whether the merge can be completed.
+
+### `abort`
+
+`data`: `action: "abort"`, `dry_run`, `config_path`, `aborted` (a merge was in progress),
+`discarded_paths[]`.
+
+### `MERGE_CONFLICT`
+
+A failure envelope (`ok: false`, exit status 1). `error.details`:
+
+- `paths[]`: `path` and `kind` (`both_modified` | `both_added` | `deleted_by_us` |
+  `deleted_by_them` | `added_by_us` | `added_by_them` | `markers_staged` | `other`);
+- `continue_command`: the action that stopped (`prowl sync pull` after a pull, `prowl sync`
+  after a sync; `prowl sync pull` when it is not known), with `PROWL_DEBUG_DATA_DIRECTORY` when
+  the root is not `~/.prowl`;
+- `abort_command`;
+- `resolve_prompt`: text for a coding agent that names the folder, the files, their format and
+  the rules.
+
 ### `disconnect`
 
 `data`: `action: "disconnect"`, `dry_run`, `config_path`, `removed` (`sync.json` existed).
@@ -64,7 +107,10 @@ commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 `GIT_OPERATION_IN_PROGRESS`, `MERGE_IN_PROGRESS`, `REMOTE_UNREACHABLE`, `REMOTE_PUBLIC`,
 `BRANCH_REQUIRED`, `BRANCH_NOT_FOUND`, `UNEXPECTED_BRANCH`, `ORIGIN_MISMATCH`,
 `PUSH_URL_UNSUPPORTED`, `CHOICE_REQUIRED`, `GIT_IDENTITY_MISSING`, `REPLACE_FAILED`,
-`INVALID_ARGUMENT`.
+`SYNC_NOT_CONNECTED`, `MERGE_CONFLICT`, `RESOLUTION_NOT_STAGED`, `BEHIND_REMOTE`, `PUSH_REJECTED`,
+`REMOTE_BRANCH_MISSING`, `INVALID_ARGUMENT`.
+
+A real `pull`, `push`, `sync` or `abort` records `last_run` in `sync.json`, also when it fails.
 
 A failure in the checks changes nothing, except the fetch cache. A failure during the writes (for
 example a commit that a signing helper refuses) can leave part of the setup: a repository without

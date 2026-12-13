@@ -4,7 +4,7 @@
 > one folder, `~/.prowl/config/`, and back it up, put it in Git, or sync it. Prowl has no
 > sync service: you select the tool.
 
-**Keywords:** sync, backup, dotfiles, git, iCloud Drive, Syncthing, portable config, config folder, second Mac, migrate settings, conflict, global.local.json
+**Keywords:** sync, prowl sync, backup, dotfiles, git, iCloud Drive, Syncthing, portable config, config folder, second Mac, migrate settings, conflict, global.local.json
 
 **Related:** [settings](settings.md) · [agent-profiles](agent-profiles.md) · [workflows](workflows.md) · [settings-fields](../reference/settings-fields.md#portable-config-folder)
 
@@ -36,7 +36,42 @@ not change the text that you typed:
 Look for tokens and for paths of your Mac in that text. Put a secret in an environment
 variable row of the profile, not in a command.
 
-## Put the folder in Git
+## Sync with `prowl sync`
+
+`prowl sync` puts the folder in a Git repository and keeps it in step with a private
+remote. It works with Prowl open or closed, and it never waits for input.
+
+**The first Mac.**
+
+```bash
+prowl sync setup git --create prowl-config     # a private GitHub repository, through gh
+# or: prowl sync setup git <your private repository URL>
+prowl sync                                     # the first push
+```
+
+**A second Mac.** Run the same setup. When the second Mac has its own settings, setup
+asks for a choice:
+
+```bash
+prowl sync setup git <URL> --dry-run           # see what setup would do
+prowl sync setup git <URL> --merge             # keep both; the first `prowl sync` merges them
+prowl sync setup git <URL> --replace-local     # use the remote; this Mac's config/ goes to the Trash
+prowl sync
+```
+
+**Every day.** `prowl sync` commits the changes of this Mac, pulls, and pushes.
+`prowl sync pull` and `prowl sync push` do one direction. `prowl sync status` shows the
+state. Each command that changes data takes `--dry-run`.
+
+**A conflict.** The first merge of two Macs usually conflicts in `profiles/index.json`.
+`prowl sync` does not resolve conflicts: it stops, lists the files, and prints a prompt
+that you can give to a coding agent. Resolve the files, stage them with
+`git -C ~/.prowl/config add <file>`, then run the continue command that the output gives
+(`prowl sync`, or `prowl sync pull` after a pull). `prowl sync abort` undoes the pull.
+
+See [cli](cli.md#prowl-sync) for every option.
+
+## Put the folder in Git by hand
 
 ```bash
 cd ~/.prowl/config

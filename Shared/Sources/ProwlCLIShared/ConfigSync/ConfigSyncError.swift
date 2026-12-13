@@ -5,10 +5,13 @@ import Foundation
 nonisolated public struct ConfigSyncError: Error, Equatable, Sendable, CustomStringConvertible {
   public let code: String
   public let message: String
+  /// The data of a `MERGE_CONFLICT`: `error.details` in the `prowl.cli.sync.v1` envelope.
+  public let conflict: SyncConflictDetails?
 
-  public init(_ code: String, _ message: String) {
+  public init(_ code: String, _ message: String, conflict: SyncConflictDetails? = nil) {
     self.code = code
     self.message = message
+    self.conflict = conflict
   }
 
   public var description: String { message }
@@ -39,4 +42,9 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let choiceRequired = "CHOICE_REQUIRED"
   public static let identityMissing = "GIT_IDENTITY_MISSING"
   public static let replaceFailed = "REPLACE_FAILED"
+  public static let mergeConflict = "MERGE_CONFLICT"
+  public static let resolutionNotStaged = "RESOLUTION_NOT_STAGED"
+  public static let remoteBranchMissing = "REMOTE_BRANCH_MISSING"
+  public static let behindRemote = "BEHIND_REMOTE"
+  public static let pushRejected = "PUSH_REJECTED"
 }

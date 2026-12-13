@@ -10,6 +10,8 @@ extension OutputRenderer {
     case .status(let status): syncStatusText(status)
     case .setup(let setup): syncSetupText(setup)
     case .disconnect(let disconnect): syncDisconnectText(disconnect)
+    case .pull(let transfer), .push(let transfer), .sync(let transfer): syncTransferText(transfer)
+    case .abort(let abort): syncAbortText(abort)
     }
   }
 
@@ -95,5 +97,65 @@ extension OutputRenderer {
     guard disconnect.removed else { return "Not connected: there is nothing to forget." }
     let verb = disconnect.dryRun ? "Would forget" : "Forgot"
     return "\(verb) the sync connection. \(disconnect.configPath) and its .git folder stay as they are."
+  }
+
+  static func syncTransferText(_ transfer: SyncTransferPayload) -> String {
+    var lines: [String] = []
+    let verb = transfer.dryRun ? "Would commit" : "Committed"
+    if !transfer.committedPaths.isEmpty {
+      lines.append("\(verb) \(plural(transfer.committedPaths.count, "changed file")).")
+    }
+    if let pull = transfer.pull {
+      let would = transfer.dryRun ? "would " : ""
+      switch pull.result {
+      case .remoteEmpty: lines.append("Pull: the remote branch does not exist yet.")
+      case .upToDate: lines.append("Pull: up to date.")
+      case .fastForward:
+        lines.append("Pull: \(would)take \(plural(pull.incomingCommits, "commit")) (\(plural(pull.incomingPaths.count, "file"))).")
+      case .merged:
+        lines.append("Pull: \(would)merge \(plural(pull.incomingCommits, "commit")) (\(plural(pull.incomingPaths.count, "file"))).")
+      case .mergeCompleted: lines.append("Pull: \(transfer.dryRun ? "would complete" : "completed") the merge.")
+      }
+      if !pull.predictedConflicts.isEmpty {
+        lines.append("Conflicts the merge would give:".yellow)
+        lines += pull.predictedConflicts.map { "  \($0)" }
+      }
+    }
+    if let push = transfer.push {
+      switch push.result {
+      case .pushed:
+        let would = transfer.dryRun ? "Would push" : "Pushed"
+        let first = push.firstPush ? " (first push)" : ""
+        lines.append("Push: \(would) \(plural(push.outgoingCommits, "commit")) to \(push.destination) \(push.branch)\(first).")
+      case .upToDate: lines.append("Push: up to date.")
+      case .nothingToPush: lines.append("Push: nothing to push.")
+      }
+    }
+    lines += transfer.warnings.map { "warning: \($0.message)".yellow }
+    return lines.isEmpty ? "Nothing to do." : lines.joined(separator: "\n")
+  }
+
+  static func syncAbortText(_ abort: SyncAbortPayload) -> String {
+    guard abort.aborted else { return "No merge is in progress: there is nothing to undo." }
+    let verb = abort.dryRun ? "Would undo" : "Undid"
+    var lines = ["\(verb) the merge."]
+    if !abort.discardedPaths.isEmpty {
+      lines.append(abort.dryRun ? "It would discard the merge result of:" : "Discarded the merge result of:")
+      lines += abort.discardedPaths.map { "  \($0)" }
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  static func syncConflictText(_ details: SyncConflictDetails) -> String {
+    var lines = ["Conflicts:"]
+    lines += details.paths.map { "  \($0.path)  \($0.kind.rawValue.replacing("_", with: " "))" }
+    lines.append("")
+    lines.append("Prompt for a coding agent:")
+    lines.append(details.resolvePrompt)
+    return lines.joined(separator: "\n")
+  }
+
+  private static func plural(_ count: Int, _ noun: String) -> String {
+    "\(count) \(noun)\(count == 1 ? "" : "s")"
   }
 }

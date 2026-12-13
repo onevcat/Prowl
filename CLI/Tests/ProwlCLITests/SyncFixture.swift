@@ -41,9 +41,16 @@ final class SyncFixture: @unchecked Sendable {
     ]
   }
 
+  /// A second data root next to the first one: another Mac.
+  func otherMac(_ name: String = "mac2") -> ConfigSyncPaths {
+    ConfigSyncPaths(root: base.appending(path: name, directoryHint: .isDirectory))
+  }
+
   func sync(
-    extraEnvironment: [String: String] = [:], ghPath: String? = nil, networkTimeout: TimeInterval = 120
+    paths: ConfigSyncPaths? = nil, extraEnvironment: [String: String] = [:], ghPath: String? = nil,
+    networkTimeout: TimeInterval = 120
   ) -> ConfigSync {
+    let paths = paths ?? self.paths
     let environment = environment.merging(extraEnvironment) { $1 }
     let gitPath = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
       .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/git"
