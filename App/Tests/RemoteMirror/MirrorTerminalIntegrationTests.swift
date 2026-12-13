@@ -586,14 +586,10 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     try await fixture.wait("Host program ready") { fixture.hostText.contains("READY") }
     try fixture.send("hint")
-    try await fixture.wait("Dim hint rendered") {
-      fixture.hostText.contains("Ask Codex to do anything")
-    }
-    let dim = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let dim = try await fixture.styledSnapshot(containing: "Ask Codex to do anything", footer: "~/work")
     #expect(CodexScreenProfile.composerHasNoDraft(styledSnapshot: dim))
     try fixture.send("draft")
-    try await fixture.wait("Draft rendered") { fixture.hostText.contains("DRAFT") }
-    let draft = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let draft = try await fixture.styledSnapshot(containing: "DRAFT", footer: "~/work")
     #expect(!CodexScreenProfile.composerHasNoDraft(styledSnapshot: draft))
   }
 
@@ -602,14 +598,10 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     try await fixture.wait("Host program ready") { fixture.hostText.contains("READY") }
     try fixture.send("claude-hint")
-    try await fixture.wait("Dim hint rendered") {
-      fixture.hostText.contains("HINT") && fixture.hostText.contains("status")
-    }
-    let hint = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let hint = try await fixture.styledSnapshot(containing: "HINT", footer: "status")
     #expect(ClaudeScreenProfile.composerContents(styledSnapshot: hint) == "")
     try fixture.send("claude-draft")
-    try await fixture.wait("Draft rendered") { fixture.hostText.contains("DRAFT") }
-    let draft = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let draft = try await fixture.styledSnapshot(containing: "DRAFT", footer: "status")
     // Claude positions each word of a paste marker; the gaps are never-written cells.
     #expect(ClaudeScreenProfile.composerContents(styledSnapshot: draft) == "[Pasted text #1 +9 lines]")
   }
@@ -989,6 +981,20 @@ struct MirrorTerminalIntegrationTests {
     }
 
     var hostText: String { hostView.readScreenContentsForCLI() ?? "" }
+
+    // The PTY can deliver the first row before the rest of the screen. Check
+    // both markers in the same styled capture that the assertions will parse.
+    func styledSnapshot(containing text: String, footer: String) async throws -> String {
+      var captured: String?
+      try await wait("Styled screen with \(text) and \(footer)") {
+        guard let screen = hostView.readStyledSnapshotForCLI(),
+          screen.contains(text), screen.contains(footer)
+        else { return false }
+        captured = screen
+        return true
+      }
+      return try #require(captured)
+    }
 
     static var liveAgentEnvironment: [String: String] {
       let environment = ProcessInfo.processInfo.environment
