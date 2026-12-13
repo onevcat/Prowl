@@ -63,6 +63,24 @@ took 27.5 s, including 12.4 s to emit Prowl. Executing the tests and closing
 the action took another 29.1 s. Staging, resolution and result checks accounted
 for the remaining wall time.
 
+Adding a computed property to `ActiveAgentEntry` in the same edit triggered
+545 test source compilations, including repeated support files. That trial
+took 112.23 s with the compiler cache and 106.65 s without it. Both settings
+invalidated every bundle. Keep a declaration change in the benchmark set to
+detect a change in Swift's dependency tracking.
+
+The separate CLI build, smoke, unit and integration commands took 36–44 s in
+two warm trials. The combined `make test-cli` target took 22–31 s, excluding
+smoke. The initial separate commands took 187 s under a different machine load.
+Both command sequences verified 373 XCTest units, 75 Swift Testing tests,
+117 socket tests and 8 relay tests.
+
+`make check` first formats changed files. It then runs the Python tests,
+measurement fixtures, parallel swift-format lint and SwiftLint concurrently.
+The naming and localization checks use the same worker pool. Two samples took
+27.02 and 26.63 s, down from about 70 s. `make check-ci` stages the manual
+and runs the previous read-only checks with three workers.
+
 ## Decisions and experiments
 
 | Experiment | Result and decision |
@@ -71,6 +89,7 @@ for the remaining wall time.
 | Compile tests into a static library behind one bundle | Enumeration looked correct. A focused suite ran zero tests and returned success. Keep native test bundles and the single-target Prowl scheme for focused runs. |
 | Vary process count, batch size and Swift Testing concurrency | A wide in-process pool interfered with process cancellation and TCA tests. Nine independent hosts with one Swift Testing worker each let real I/O proceed independently. Two compiler batches per test bundle reduced repeated imports. |
 | Increase to twelve native bundles | All four runs matched the inventory. The edited Xcode command alone took 60.01 s. Adding three targets gave little benefit after result checks. Two in-process workers still caused cancellation failures after 30 and 60 s. A mixed-width trial took 34.08 s for execution alone. |
+| Compile the app in twelve batches and each test bundle in one | The clean Xcode build took 116.6 s, compared with 112.7 s using the default app batches and two per test bundle. Keep the smaller test batches. |
 | Enable cross-module incremental imports | An added app member still scheduled 472 of 473 test files. Narrow modules limit the cost of test edits. The app interface remains a broad dependency. |
 | Disable explicit modules or request partial module emission | Disabling explicit modules did not improve the edited build. The integrated driver appended its own separate emission flag after the override. Keep Xcode defaults. |
 | Skip more non-inlinable function bodies during module emission | A direct replay took 12.48 s against 12.03 s with the standard setting. Keep the default. |
@@ -82,8 +101,10 @@ for the remaining wall time.
 | Parse concatenated CLI logs as one report | The formatter counted only the last XCTest batch and Swift Testing. Format each process separately. Compare the multiset of completed XCTest methods to discovery, even on a zero exit status. |
 | Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
 | Poll the terminal with the parser deadline clock | The injected clock stayed still during real IO in `MirrorReplicaInputTests`. Both title variants timed out when the grid changed. Keep polling and deadline clocks separate. |
+| Let mock workflow scripts exit without reading the request | A delay of 50 ms before process registration reproduced the empty output logs. The child could exit before the app recorded its identity. Read the request in the fixture and verify both the error type and raw output. The registration delay was only a diagnostic. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
 | Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
+| Rebuild both package products before every smoke test | With empty build directories, CLI test discovery produced the CLI executable and the relay tests built the relay. On a binary cache hit, run smoke against those tested products. A miss still builds and smoke-tests the tools early so the app jobs can reuse them. |
 | Use one large cache for every PR revision | Large entries compete with the default branch's reusable entries. Only main publishes the large caches. Use distinct input timestamps for App and CLI builds. |
 
 ## Inspect a hosted attempt
@@ -119,6 +140,15 @@ The four attempts used the first native bundle configuration. The PR temporarily
 populated its own three large caches to model builds after a merge. An unrelated
 PR cannot populate the default branch's cache. Budget for the first build after
 a merge, eviction, a toolchain change or a dependency change.
+
+After optimizing the macro tools, [the last cache fill](https://github.com/onevcat/Prowl/actions/runs/49142046916)
+took 8m33s, including a tools miss and compilation of a missing slice.
+[Run 3763](https://github.com/onevcat/Prowl/actions/runs/49143326254/attempts/1)
+changed the terminal grid check and an input test. It took 4m25s from creation
+to success, or 4m30s from the end of the push. The
+[repeat](https://github.com/onevcat/Prowl/actions/runs/49143326254/attempts/2)
+took 5m31s. The three build jobs on that attempt took 151, 298 and 321 s.
+The slowest job sets the wait, even with matching cache keys.
 
 Concurrent PRs can queue for much longer. Across PRs #1220, #1222, #1223 and
 #1224, the last [build and checks](https://github.com/onevcat/Prowl/actions/runs/49051198269)

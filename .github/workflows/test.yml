@@ -62,7 +62,7 @@ jobs:
       # format-lint is the swift-format half of `make check`; without it a change that fails
       # `make check` locally could still pass CI (#503, #575). `-k` runs every check after one
       # fails, so a single run reports all of them.
-      - run: make -k embed-docs lint format-lint check-localization test-scripts
+      - run: make check-ci
 
   # SwiftPM tests and source checks have independent inputs and can run concurrently.
   cli:

@@ -212,15 +212,25 @@ sync-cli-version: # Sync app MARKETING_VERSION into ProwlCLIShared/ProwlVersion.
 		echo "synced CLI version $$version"; \
 	fi
 
-build-cli: sync-cli-version # Build Swift CLI binary (SPM)
+# The CLI and relay have independent SwiftPM build directories.
+.PHONY: _build-cli-debug _build-relay-debug _embed-cli-debug
+build-cli: # Build Swift CLI binary (SPM)
+	@$(MAKE) -j2 _build-cli-debug _build-relay-debug
+
+_build-cli-debug: sync-cli-version
 	swift build --package-path "$(CLI_PACKAGE)" --product prowl
+
+_build-relay-debug:
 	swift build --package-path "$(RELAY_PACKAGE)" --product prowl-mirror-relay
 
 build-cli-release: sync-cli-version # Build universal CLI binary in release mode
 	swift build --package-path "$(CLI_PACKAGE)" -c release --arch arm64 --arch x86_64 --product prowl
 	swift build --package-path "$(RELAY_PACKAGE)" -c release --arch arm64 --arch x86_64 --product prowl-mirror-relay
 
-embed-cli-debug: sync-cli-version embed-mirror-relay-debug # Stage the debug CLI and relay
+embed-cli-debug: # Stage the debug CLI and relay
+	@$(MAKE) -j2 _embed-cli-debug embed-mirror-relay-debug
+
+_embed-cli-debug: sync-cli-version
 	@python3 scripts/stage-debug-tool.py prowl App/Resources/prowl-cli CLI Shared
 
 embed-cli: embed-mirror-relay-release build-cli-release # Build release CLI and copy into App/Resources for distribution
@@ -452,8 +462,16 @@ test-mirror-ios-unit: ensure-mirror-ios-project # Run the iOS mirror unit tests 
 test-mirror-android: # Build, unit test and lint the Android mirror (needs JDK 17 and Android SDK 34)
 	cd "$(CURRENT_MAKEFILE_DIR)/Mirror/Android" && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
+.PHONY: _test-python _test-measurements
+SCRIPT_TESTS := _test-measurements _test-python
+
 test-scripts: # Run tests for the repository's scripts
+	@$(MAKE) -k -j2 $(SCRIPT_TESTS)
+
+_test-python:
 	@python3 -m unittest discover -s "$(CURRENT_MAKEFILE_DIR)/scripts" -p 'test_*.py'
+
+_test-measurements:
 	@bash "$(CURRENT_MAKEFILE_DIR)/scripts/test-performance-measurement-scripts.sh"
 
 # Each bundle has an independent host. The scheme runs tests serially inside a host
@@ -464,6 +482,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	mkdir -p "$$root"; \
 	result="$$root/prowl-tests.xcresult"; \
 	rm -rf "$$result"; \
+	rm -f "$$result.ids" "$$result.build.json" "$$result.action.json"; \
 	config="$$root/slices.xcconfig"; \
 	scheme=ProwlChecks; \
 	set --; \
@@ -484,8 +503,9 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	if [ -d "$$result" ]; then \
 		for kind in build action; do \
 			xcrun xcresulttool get log --path "$$result" --type "$$kind" --compact > "$$result.$$kind.json" \
-				|| echo "warning: could not export Xcode $$kind metrics" >&2; \
+				|| echo "warning: could not export Xcode $$kind metrics" >&2 & \
 		done; \
+		wait; \
 	fi; \
 	if [ "$$status" -ne 0 ]; then \
 		bash scripts/print-xcresult-failures.sh "$$result" || true; \
@@ -632,7 +652,7 @@ format-changed: # Format Swift files changed from FORMAT_BASE_REF (default: orig
 	fi
 
 format-lint: # Check Swift formatting without rewriting files
-	swift-format lint --strict --recursive --configuration ./.swift-format.json $(SWIFT_FORMAT_PATHS)
+	swift-format lint --parallel --strict --recursive --configuration ./.swift-format.json $(SWIFT_FORMAT_PATHS)
 
 lint: # Lint code with swiftlint
 	mise exec -- swiftlint lint --quiet --config .swiftlint.yml
@@ -652,7 +672,13 @@ check-localization: # Check that the string catalog is not broken (no build need
 audit-localization: build-app # Release check: missing, unused, and untranslated strings, and unlocalized UI copy (see the sync-l10n skill)
 	python3 scripts/localization.py audit
 
-check: format-changed format-lint lint test-scripts check-workflow-naming check-legacy-naming check-localization # Format changed Swift files, then run linters and checks
+# Finish all rewrites before running readers in parallel. Start the real-time fixtures first.
+check: format-changed # Format changed Swift files, then run linters and checks
+	@$(MAKE) -k -j4 $(SCRIPT_TESTS) format-lint lint check-workflow-naming check-legacy-naming check-localization
+
+.PHONY: check-ci
+check-ci: embed-docs # Run read-only checks on the hosted Mac
+	@$(MAKE) -k -j3 $(SCRIPT_TESTS) format-lint lint check-localization
 
 log-stream: # Stream logs from the app via log stream
 	log stream --predicate 'subsystem == "com.onevcat.prowl"' --style compact --color always
