@@ -31,7 +31,7 @@ runs:
       with:
         path: ~/Library/Caches/prowl-spm-cache/SourcePackages
         key: ${{ env.PROWL_SPM_CACHE_KEY }}
-    - if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
+    - if: env.PROWL_APP_CACHE_HIT != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/build-test-throughput')
       uses: actions/cache/save@v4
       with:
         path: ${{ env.PROWL_DERIVED_DATA_PATH }}
