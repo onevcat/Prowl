@@ -86,7 +86,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/org.swift.swiftpm/manifests
-          key: cli-manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift') }}
+          key: cli-manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', 'Makefile', 'scripts/ci-swift-env.sh') }}
       - if: env.PROWL_TOOLS_CACHE_HIT != 'true'
         run: bash scripts/ci-swift-env.sh make test-cli-smoke
       # Publish the exact debug executables from the smoke build before the
@@ -187,13 +187,14 @@ jobs:
             App/Prowl.xcodeproj
             Mirror/iOS/ProwlMirror-iOS.xcodeproj
           key: ${{ env.WORKSPACE_KEY }}
-      # SwiftPM keys parsed manifests by the environment as well as their inputs.
+      # SwiftPM keys parsed manifests by the environment. Rotate the immutable
+      # entry if the launch scripts change, even when the packages are identical.
       # Restore after workspace generation so that Tuist cannot invalidate the entry.
       - name: Restore package manifests
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/org.swift.swiftpm/manifests
-          key: manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ matrix.slice }}-${{ hashFiles('.package.resolved', 'Shared/Package.swift') }}
+          key: manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ matrix.slice }}-${{ hashFiles('.package.resolved', 'Shared/Package.swift', 'Makefile', 'scripts/ci-swift-env.sh', 'scripts/with-test-temp.sh') }}
       - name: Build app and run tests
         shell: bash
         run: |

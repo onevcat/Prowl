@@ -9,8 +9,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-mise
-
     - name: Identify the toolchain and embedded tools
       shell: bash
       run: bash scripts/ci-cache-identity.sh
@@ -52,6 +50,7 @@ runs:
         prefix="${base}${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-"
         {
           echo "GHOSTTY_SHA=$ghostty"
+          echo "PROWL_MISE_CACHE_KEY=$platform-ci-tools-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}"
           echo "PROWL_GHOSTTY_CACHE_KEY=$platform-ghostty-v2-$ghostty"
           echo "SPM_CACHE_BASE=$platform-spm-"
           echo "PROWL_SPM_CACHE_KEY=$platform-spm-v3-${{ hashFiles('.package.resolved') }}"
@@ -86,6 +85,7 @@ runs:
           echo "::warning::Metal preparation stopped before the path check."
         fi
 
+    - uses: ./.github/actions/setup-mise
     - name: Ensure ghostty
       if: env.PROWL_GHOSTTY_CACHE_HIT != 'true'
       shell: bash

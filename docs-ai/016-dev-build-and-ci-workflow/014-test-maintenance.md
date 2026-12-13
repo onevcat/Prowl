@@ -54,14 +54,20 @@ cases stayed disabled. The baseline commit was `8b5741bc9`.
 | Nine native bundles | 190.14 | 85.24 | 49.66 | 80.43 |
 | Optimized macros, new suite distribution, compiler cache off | 156.42 | 63.94 | 40.88 | — |
 | Same changes, compiler cache on | 163.98 | 65.51 | 40.83 | 72.70 |
+| Local Git probes and isolated test hosts with stable paths | 163.08 | 61.09 | 37.59 | 66.52 |
 
-Keep the local compiler cache. In the last pair it cost about 8 s on a cold
+Keep the local compiler cache. In the paired cache trials it cost about 8 s on a cold
 build and less than 2 s on the edit. It saved about 90 s when test build
 state was lost. Restoring a previous source revision took 50.65 s. That
 result used existing compiler entries. In the edited trial the Xcode build
 took 27.5 s, including 12.4 s to emit Prowl. Executing the tests and closing
 the action took another 29.1 s. Staging, resolution and result checks accounted
 for the remaining wall time.
+
+An additional trial used the default `make test` paths and different edits to
+the same files. It took 61.70 s after the edits, 44.18 s when restoring the
+earlier contents and 38.06 s with no edits. The 120 s cold and 45 s edited
+goals remain open. The final cold Xcode build alone took 121.8 s.
 
 Adding a computed property to `ActiveAgentEntry` in the same edit triggered
 545 test source compilations, including repeated support files. That trial
@@ -194,6 +200,33 @@ to success, or 4m30s from the end of the push. The
 took 5m31s. The three build jobs on that attempt took 151, 298 and 321 s.
 The slowest job sets the wait, even with matching cache keys.
 
+## Cache restore order
+
+The app runners download more than 1 GB each. One [sequential restore](https://github.com/onevcat/Prowl/actions/runs/49149810387)
+took 80–91 s per Mac. The local Node action uses the
+[Actions cache library](https://github.com/actions/toolkit/tree/main/packages/cache)
+to start independent restores together. In the [first trial](https://github.com/onevcat/Prowl/actions/runs/49151178634/attempts/1)
+one runner restored the executables, Ghostty, package checkouts and build
+state in 2.2, 4.5, 25.4 and 39.9 s respectively. These times overlap.
+The full setup still took 63 s including the initial client install, and
+the workflow took 6m24s. Include the whole workflow when judging a change.
+
+The tool archives can also overlap these downloads. Keep the cache keys and
+ordered path lists identical to the save steps. A prefix match for build state
+is useful, but it must leave the exact-hit flag false. Use only exact matches
+for executables. Retain the CLI retry when another worker publishes the
+products after the first lookup. The comparison workflow builds two revisions,
+so it skips the early binary lookup. A cold runner needs Node and npm for
+`npm ci --ignore-scripts`. The checked-in lockfile is local to the action.
+
+When package resolution slows down despite a manifest cache hit, compare the
+time from the start of the test step to the start of the Xcode action. After
+introducing a shell wrapper, this rose from about 10–20 s to 41–48 s on some
+runners. The local resolution probe took 2.51 s on a hit, 4.32 s on switching
+launchers and 2.54 s on the next invocation through the wrapper. A restored
+SwiftPM database can contain entries for an old environment. Include the
+launch scripts and Makefile in the cache key so the new entries can be saved.
+
 Concurrent PRs can queue for much longer. Across PRs #1220, #1222, #1223 and
 #1224, the last [build and checks](https://github.com/onevcat/Prowl/actions/runs/49051198269)
 waited 338 and 689 s. Replaying the four file lists with the scope rules selects
@@ -234,6 +267,9 @@ Measure the next real burst before estimating a queue-time improvement.
   script and CI tree hash for new package or tool inputs. Use exact keys for
   executable products and generated projects. On a prefix hit for build state,
   restore timestamps only for unchanged content. Test misses as well as hits.
+  Check the Node runtime and run
+  `node --test .github/actions/restore-macos-caches/restore.test.mjs` when
+  updating the cache client. Confirm each restore key in the hosted logs.
 - **Job selection.** Revisit `scripts/ci_test_scope.py` if CLI tests read app
   sources, app tests read CLI fixtures, documentation becomes executable, or
   another job embeds a new resource. Preserve both sides of renames. Unknown

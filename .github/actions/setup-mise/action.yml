@@ -7,6 +7,7 @@ runs:
     # Only the build tools are needed here. Ghostty's source fallback installs
     # Zig on demand. Do not download the release packaging tools for each job.
     - name: Restore CI tools
+      if: env.PROWL_MISE_CACHE_HIT != 'true'
       id: tools
       uses: actions/cache@v4
       with:
@@ -18,7 +19,7 @@ runs:
           ~/.local/share/mise/installs/github-ldomaradzki-xcsift
         key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}
     - name: Install CI tools
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: env.PROWL_MISE_CACHE_HIT != 'true' && steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail

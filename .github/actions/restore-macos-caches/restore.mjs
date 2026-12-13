@@ -3,6 +3,13 @@
 // own destination, so another restore can download while tar is running.
 export async function restore(env, stageTools, restoreCache) {
   const entries = [
+    ['MISE', env.PROWL_MISE_CACHE_KEY, [
+      '~/.local/bin/mise',
+      '~/.local/share/mise/plugins',
+      '~/.local/share/mise/installs/tuist',
+      '~/.local/share/mise/installs/swiftlint',
+      '~/.local/share/mise/installs/github-ldomaradzki-xcsift',
+    ]],
     ['GHOSTTY', env.PROWL_GHOSTTY_CACHE_KEY, [
       'App/Frameworks/GhosttyKit.xcframework',
       'App/Resources/ghostty',
