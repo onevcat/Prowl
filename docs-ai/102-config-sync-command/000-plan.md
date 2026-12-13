@@ -299,8 +299,8 @@ A merge that stops with conflicts records `pending_conflict` and ends with `MERG
 
 ### Setup
 
-Setup passes the gate first (see Gate), so it never commits during a merge or another Git
-operation. Setup never merges and never pushes. Every row ends in the same state, **connected**: a
+Setup makes the gate decision in its plan phase (see Gate), so it never commits during a merge
+or another Git operation. Setup never merges and never pushes. Every row ends in the same state, **connected**: a
 dedicated repository on `<branch>`, `origin` set, `.gitignore` present, local files committed,
 `sync.json` written. What is still to do (a first push, a first merge) is the work of the next
 `prowl sync`, and `status` shows it ("not pushed yet", "first merge pending"). Each step is safe
