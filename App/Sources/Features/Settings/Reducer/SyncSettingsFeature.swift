@@ -224,7 +224,8 @@ struct SyncSettingsFeature {
         }
 
       case .resumeAutomaticSyncTapped:
-        guard !state.isBusy, !state.hasUnfinishedGitWork, !state.autoSync.snapshot.hasGitWork else { return .none }
+        // The page status is fresh; the shared library checks the folder again under the lock.
+        guard !state.isBusy, !state.hasUnfinishedGitWork else { return .none }
         return .run { [client] send in
           await send(.automaticSyncChanged(await Self.catching { try await client.resumeAutomaticSync() }.map { true }))
         }
@@ -253,7 +254,11 @@ struct SyncSettingsFeature {
         state.loadFailure = nil
         state.status = status
         reconcileConflict(&state)
-        return .none
+        // Git work changes only `.git`, which the engine does not watch: a fresh read that differs
+        // from the engine's snapshot makes the engine read it again (the badge, Resume).
+        let hasGitWork = status.gitOperation != nil || !status.unmergedPaths.isEmpty
+        guard status.state == .connected, hasGitWork != state.autoSync.snapshot.hasGitWork else { return .none }
+        return .send(.delegate(.automaticSyncChanged(resumed: false)))
 
       case .statusLoaded(.failure(let failure)):
         state.operation = nil

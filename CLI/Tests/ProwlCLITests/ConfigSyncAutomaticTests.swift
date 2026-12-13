@@ -138,7 +138,7 @@ final class ConfigSyncAutomaticTests: XCTestCase {
     _ = try await second.abort(dryRun: false)
     XCTAssertEqual(try state(mac2)?.pause?.code, ConfigSyncErrorCode.pullUndone)
     XCTAssertEqual(try state(mac2)?.episode?.notified, true)
-    try second.resumeAutomaticSync()
+    try await second.resumeAutomaticSync()
     let again = try await second.automaticSync()
     guard case .paused(_, _, let notify) = again else { return XCTFail("Expected a pause, got \(again)") }
     XCTAssertFalse(notify)
@@ -166,6 +166,23 @@ final class ConfigSyncAutomaticTests: XCTestCase {
       let checked = try await second.automaticSync()
       XCTAssertEqual(checked, .skipped(.paused))
     }
+  }
+
+  func testResumeChecksTheFolderUnderTheLock() async throws {
+    try await secondMacWithAConflictToCome()
+    let second = fixture.sync(paths: mac2)
+    _ = try await second.automaticSync()
+    do {
+      try await second.resumeAutomaticSync()
+      XCTFail("Expected a refusal during the merge")
+    } catch let error as ConfigSyncError {
+      XCTAssertEqual(error.code, ConfigSyncErrorCode.gitOperationInProgress)
+    }
+    XCTAssertNotNil(try state(mac2)?.pause)
+    // The merge ends with Git only (no sync.json write): Resume works.
+    _ = try fixture.run(["merge", "--abort"], in: mac2.config)
+    try await second.resumeAutomaticSync()
+    XCTAssertNil(try state(mac2)?.pause)
   }
 
   func testAnAbortWithNoMergeDoesNotPause() async throws {

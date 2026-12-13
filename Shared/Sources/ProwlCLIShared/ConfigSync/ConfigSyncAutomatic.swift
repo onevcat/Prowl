@@ -228,10 +228,18 @@ extension ConfigSync {
   }
 
   /// **Resume Automatic Sync**: ends the pause, not the episode, so the episode does not notify again.
-  public func resumeAutomaticSync() throws {
+  /// It checks the folder under the lock: while Git work is there, the pause stays.
+  public func resumeAutomaticSync() async throws {
     let lock = try ConfigSyncLock(paths: paths)
     defer { withExtendedLifetime(lock) {} }
     guard var state = try loadState(), state.autoSync?.pause != nil else { return }
+    let backend = git
+    let unmerged = try await backend.unmergedPaths()
+    guard backend.gitOperation() == nil, unmerged.isEmpty else {
+      throw ConfigSyncError(
+        ConfigSyncErrorCode.gitOperationInProgress,
+        "A merge or another Git operation is in progress in the settings folder. Finish or undo it first.")
+    }
     state.autoSync?.pause = nil
     try state.save(to: paths.state)
   }

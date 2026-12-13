@@ -143,6 +143,35 @@ struct SyncSettingsFeatureTests {
     await store.send(.pageDisappeared) { $0.isPageShown = false }
   }
 
+  @Test(.dependencies) func aFreshCleanStatusLetsResumeRunAfterGitWorkEndedOutsideProwl() async {
+    let resumed = LockIsolated(0)
+    var state = SyncSettingsFeature.State()
+    // The engine saw the merge; it ended with Git in a terminal, without a sync.json write.
+    state.$autoSync.withLock {
+      $0.snapshot = AutomaticSyncSnapshot(
+        isConnected: true,
+        autoSync: ConfigSyncAutoSync(
+          enabled: true, pause: .init(code: ConfigSyncErrorCode.mergeConflict, message: "Conflict.", since: Date())),
+        hasSyncConflict: true, hasGitWork: true)
+    }
+    let store = makeStore(state) { client in
+      client.status = { Self.status(.connected) }
+      client.resumeAutomaticSync = { resumed.withValue { $0 += 1 } }
+    }
+
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    // The engine reads its snapshot again.
+    await store.receive(\.delegate.automaticSyncChanged)
+    await store.send(.resumeAutomaticSyncTapped)
+    await store.receive(\.automaticSyncChanged.success)
+    await store.receive(\.delegate.automaticSyncChanged)
+    #expect(resumed.value == 1)
+  }
+
   @Test(.dependencies) func theToggleAndResumeTellTheEngine() async {
     let enabled = LockIsolated<[Bool]>([])
     var state = SyncSettingsFeature.State()
@@ -341,6 +370,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = record
       $0.conflictFromRun = false
     }
+    await store.receive(\.delegate.automaticSyncChanged)
 
     // Finish fails for another reason: the error shows, and the conflict stays.
     await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
@@ -349,6 +379,7 @@ struct SyncSettingsFeatureTests {
       $0.failure = identity
     }
     await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    await store.receive(\.delegate.automaticSyncChanged)
     #expect(store.state.conflict == Self.conflict)
 
     await store.send(.copyPromptTapped)
@@ -369,6 +400,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = pending
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["commands.json"], .sync)
     }
+    await store.receive(\.delegate.automaticSyncChanged)
   }
 
   @Test(.dependencies) func sendAnywayAllowsOnlyTheFindingsThatTheSheetShowed() async {
@@ -475,6 +507,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = pending
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["b.json"], .pull)
     }
+    await store.receive(\.delegate.automaticSyncChanged)
   }
 
   @Test(.dependencies) func aConflictWhoseRecordIsGoneContinuesAsAPull() async {
@@ -496,6 +529,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = nil
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["profiles/index.json"], .pull)
     }
+    await store.receive(\.delegate.automaticSyncChanged)
   }
 
   @Test(.dependencies) func aStagedMergeWithNewTipsIsAnotherConflict() async {
@@ -515,6 +549,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = new
       $0.conflict = ConfigSyncClient.testValue.conflictDetails(["b.json"], .sync)
     }
+    await store.receive(\.delegate.automaticSyncChanged)
   }
 
   @Test(.dependencies) func aStoppedRunKeepsItsDetailsAndTakesItsRecord() async {
@@ -543,6 +578,7 @@ struct SyncSettingsFeatureTests {
       $0.conflictRecord = record
       $0.conflictFromRun = false
     }
+    await store.receive(\.delegate.automaticSyncChanged)
   }
 
   @Test(.dependencies) func anErrorShowsOnceAndTheNextVisitDropsIt() async {
@@ -625,6 +661,7 @@ struct SyncSettingsFeatureTests {
       $0.operation = nil
       $0.conflictFromRun = false
     }
+    await store.receive(\.delegate.automaticSyncChanged)
     #expect(store.state.conflict?.paths.first?.kind == .markersStaged)
   }
 
