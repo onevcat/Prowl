@@ -310,6 +310,55 @@ final class ConfigSyncTransferTests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "local.txt"), encoding: .utf8), "only copy")
   }
 
+  func testFinderFilesInAFolderDoNotBlockItsRemoteFiles() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    try Data(".DS_Store\nlocal.txt\n".utf8).write(to: mac2.config.appending(path: ".git/info/exclude"), options: .atomic)
+    try write("finder", "workflows/.DS_Store", in: mac2.config)
+    try write("only copy", "workflows/local.txt", in: mac2.config)
+    try write("name: demo\n", "workflows/demo.pwlworkflow/workflow.yaml", in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+
+    _ = try await second.transfer(.pull, dryRun: true)
+    let pulled = try await second.transfer(.pull, dryRun: false)
+
+    XCTAssertEqual(pulled.pull?.result, .fastForward)
+    XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "workflows/local.txt"), encoding: .utf8), "only copy")
+  }
+
+  func testIgnoredFileWithAnotherCaseIsInTheWay() async throws {
+    try await connectFirstMac()
+    let second = try await cloneSecondMac()
+    try Data("\nLocal.txt\n".utf8).write(to: mac2.config.appending(path: ".git/info/exclude"), options: .atomic)
+    try write("only copy", "Local.txt", in: mac2.config)
+    try write("remote", "local.txt", in: fixture.paths.config)
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    try fixture.writeProfile("D", in: mac2.config)
+    let ignoresCase = try fixture.output(["config", "--bool", "core.ignorecase"], in: mac2.config) == ["true"]
+    try XCTSkipUnless(ignoresCase, "The temporary volume is case-sensitive.")
+
+    await assertSyncError(ConfigSyncErrorCode.ignoredFileInTheWay) { _ = try await second.transfer(.pull, dryRun: false) }
+    XCTAssertEqual(try String(contentsOf: mac2.config.appending(path: "Local.txt"), encoding: .utf8), "only copy")
+  }
+
+  func testRecordOfTheSameRemoteTipWithANewLocalCommitDoesNotPublish() async throws {
+    try await connectFirstMac()
+    try await connectSecondMacWithMerge()
+    let second = fixture.sync(paths: mac2)
+    _ = try await conflict { _ = try await second.transfer(.sync, dryRun: false) }
+    try fixture.run(["merge", "--abort"], in: mac2.config)
+    try fixture.writeProfile("E", in: mac2.config)
+    try fixture.run(["add", "-A"], in: mac2.config)
+    try fixture.run(["commit", "-qm", "local fix"], in: mac2.config)
+    _ = try? fixture.run(
+      ["merge", "--allow-unrelated-histories", "refs/prowl-sync/remote/main"], in: mac2.config)
+    let before = try remoteHead()
+
+    let details = try await conflict { _ = try await second.transfer(.pull, dryRun: false) }
+    XCTAssertTrue(details.continueCommand.hasSuffix("prowl sync pull"))
+    XCTAssertEqual(try remoteHead(), before)
+  }
+
   func testRecordOfAnotherMergeDoesNotPublish() async throws {
     try await connectFirstMac()
     try await connectSecondMacWithMerge()

@@ -68,8 +68,8 @@ Rules:
 - A merge in progress: `push` stops with `MERGE_IN_PROGRESS`. `pull` and `sync` continue it
   only when the user staged every resolution and no staged file has conflict markers; they never
   stage.
-- `pending_conflict` in `sync.json` and in `status` has `merge_head`; it counts only while that
-  merge is in progress. Otherwise the continue command is the pull.
+- `pending_conflict` in `sync.json` and in `status` has `head` and `merge_head`; it counts only
+  while that same merge (both parents) is in progress. Otherwise the continue command is the pull.
 - A dry run writes no files, no index, no branch, no `sync.json` and nothing on the remote.
   It can add the fetch cache and unreferenced objects. A dry run during a merge reports only
   whether the merge can be completed.

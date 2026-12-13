@@ -125,19 +125,22 @@ nonisolated public struct ConfigSyncGitState: Codable, Equatable, Sendable {
 nonisolated public struct ConfigSyncPendingConflict: Codable, Equatable, Sendable {
   public var action: String
   public var paths: [String]
-  /// `MERGE_HEAD` of the merge that stopped. The record is valid only for that merge: after an
-  /// external abort and a different merge, the continue command falls back to a pull.
+  /// `HEAD` and `MERGE_HEAD` of the merge that stopped. The record is valid only for that merge:
+  /// after an external abort and a different merge, the continue command falls back to a pull.
+  public var head: String?
   public var mergeHead: String?
 
-  public init(action: String, paths: [String], mergeHead: String? = nil) {
+  public init(action: String, paths: [String], head: String? = nil, mergeHead: String? = nil) {
     self.action = action
     self.paths = paths
+    self.head = head
     self.mergeHead = mergeHead
   }
 
   enum CodingKeys: String, CodingKey {
     case action
     case paths
+    case head
     case mergeHead = "merge_head"
   }
 }

@@ -284,7 +284,7 @@ extension GitConfigSyncBackend {
         throw ConfigSyncError(ConfigSyncErrorCode.gitFailed, "Cannot merge: \(merge.detail)")
       }
       run.newConflict = ConfigSyncPendingConflict(
-        action: run.action.rawValue, paths: conflicted.map(\.path), mergeHead: mergeHead())
+        action: run.action.rawValue, paths: conflicted.map(\.path), head: local, mergeHead: mergeHead())
       throw conflictError(conflicted, action: run.action.rawValue)
     }
     run.connection.firstMerge = false
@@ -295,14 +295,25 @@ extension GitConfigSyncBackend {
   /// a plain fast-forward, but not for the checkout of a merge or of an unborn branch. So the pull
   /// stops before any checkout when an ignored file is in the way (also a file/folder collision).
   private func refuseIgnoredCollisions(remote: String) async throws {
-    let ignored = try await git(
-      ["--no-optional-locks", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
-    let ignoredPaths = ignored.stdout.split(separator: "\0").map { String($0).trimmingSuffix("/") }
+    // Files, not `--directory` summaries: a folder that holds only an ignored `.DS_Store` is not
+    // in the way of the remote files in it.
+    let ignored = try await git([
+      "--no-optional-locks", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+    ])
+    let ignoredPaths = ignored.stdout.split(separator: "\0").map(String.init)
       .filter { ($0 as NSString).lastPathComponent != ".DS_Store" }
     guard !ignoredPaths.isEmpty else { return }
     let remotePaths = try await paths(from: nil, to: remote)
+    // On a case-insensitive volume, `Local.json` and `local.json` are one file.
+    let ignoresCase =
+      try await git(["config", "--bool", "core.ignorecase"]).stdout
+      .trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+    let key = { (path: String) in ignoresCase ? path.lowercased() : path }
+    let incoming = remotePaths.map(key)
     let collisions = ignoredPaths.filter { ignored in
-      remotePaths.contains { $0 == ignored || $0.hasPrefix(ignored + "/") || ignored.hasPrefix($0 + "/") }
+      let local = key(ignored)
+      // The same file, a remote file at the place of a local folder, or the reverse.
+      return incoming.contains { $0 == local || local.hasPrefix($0 + "/") || $0.hasPrefix(local + "/") }
     }
     guard collisions.isEmpty else {
       throw ConfigSyncError(
@@ -319,7 +330,7 @@ extension GitConfigSyncBackend {
   private func continueMerge(
     unmerged: [String], action: SyncTransferAction, dryRun: Bool, state: inout ConfigSyncState
   ) async throws {
-    let recorded = validPendingConflict(state.pendingConflict)
+    let recorded = try await validPendingConflict(state.pendingConflict)
     // A record from a different merge (for example after an external `git merge --abort`) does not
     // decide the continue command: the safe default is a pull.
     let stoppedAction = recorded?.action ?? SyncTransferAction.pull.rawValue

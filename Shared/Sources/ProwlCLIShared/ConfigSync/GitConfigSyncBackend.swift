@@ -179,8 +179,12 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
   }
 
   /// The record of the merge that a sync run stopped in, only while that same merge is in progress.
-  func validPendingConflict(_ record: ConfigSyncPendingConflict?) -> ConfigSyncPendingConflict? {
-    guard let record, let head = mergeHead(), record.mergeHead == head else { return nil }
+  func validPendingConflict(_ record: ConfigSyncPendingConflict?) async throws -> ConfigSyncPendingConflict? {
+    guard let record, let mergeHead = mergeHead(), record.mergeHead == mergeHead else { return nil }
+    let head = try await git(["rev-parse", "--verify", "--quiet", "HEAD"])
+    guard head.succeeded, record.head == head.stdout.trimmingCharacters(in: .whitespacesAndNewlines) else {
+      return nil
+    }
     return record
   }
 
@@ -313,7 +317,7 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
           message: "config/ is on \(branch ?? "a detached HEAD"), not on \(connected.branch). Sync commands stop "
             + "until you check out \(connected.branch)."))
     }
-    let pendingConflict = operation == "merge" ? validPendingConflict(state?.pendingConflict) : nil
+    let pendingConflict = operation == "merge" ? try await validPendingConflict(state?.pendingConflict) : nil
 
     guard let connected else {
       return SyncStatusPayload(

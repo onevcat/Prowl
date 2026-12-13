@@ -5667,6 +5667,10 @@
         "merge_head": {
           "type": "string",
           "minLength": 1
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
