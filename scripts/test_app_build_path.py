@@ -8,6 +8,30 @@ import unittest
 
 
 class AppBuildPathTests(unittest.TestCase):
+    def test_stable_host_environment_never_reuses_an_existing_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR"]:
+                (root / name).mkdir()
+            (root / "getconf").write_text('#!/bin/sh\necho "$PWD/$1/"\n')
+            (root / "getconf").chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", GITHUB_ACTIONS="false")
+            wrapper = Path(__file__).with_name("with-test-temp.sh").resolve()
+
+            def run():
+                return Path(subprocess.check_output(
+                    ["/bin/bash", wrapper, "/bin/bash", "-c", 'echo "$TEST_RUNNER_TMPDIR"'],
+                    cwd=root, env=env, text=True,
+                ).strip())
+
+            first = run()
+            self.assertEqual(run(), first)
+            self.assertFalse(first.exists())
+            first.mkdir()
+            (first / "other-run").touch()
+            self.assertNotEqual(run(), first)
+            self.assertTrue((first / "other-run").exists())
+
     def run_build(self, *settings, fail=False, missing=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

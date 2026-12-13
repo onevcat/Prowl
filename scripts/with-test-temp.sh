@@ -11,9 +11,15 @@ fi
 temporary_root="$(getconf DARWIN_USER_TEMP_DIR)"
 cache_root="$(getconf DARWIN_USER_CACHE_DIR)"
 user_root="$(getconf DARWIN_USER_DIR)"
-# SSH adds a suffix to its control socket. A longer name exceeds sun_path.
-temporary="$(mktemp -d "${temporary_root%/}/pXXXXXX")"
-suffix="${temporary##*/}"
+# Keep the build description stable across runs. SSH also appends a suffix
+# to its control socket, so the directory name must fit in seven bytes.
+suffix="p$(pwd -P | shasum -a 256 | cut -c1-6)"
+temporary="${temporary_root%/}/$suffix"
+if [[ -e "${cache_root%/}/$suffix" || -e "${user_root%/}/$suffix" ]] || ! mkdir -m 700 "$temporary" 2>/dev/null; then
+  # A concurrent or interrupted run owns its directories.
+  temporary="$(mktemp -d "${temporary_root%/}/pXXXXXX")"
+  suffix="${temporary##*/}"
+fi
 created=("$temporary")
 trap 'rm -rf -- "${created[@]}"' EXIT
 for parent in "$cache_root" "$user_root"; do

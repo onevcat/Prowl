@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import Sentry
 
@@ -21,6 +20,19 @@ nonisolated func isConfirmedNonRepository(_ error: Error, at directory: URL) -> 
   else {
     return false
   }
+  // Ancestors such as the system temporary directory can contain hundreds of
+  // thousands of entries. Probe only Git's markers. A dangling symlink counts
+  // as metadata, and only ENOENT confirms that a marker is absent.
+  func lacksGitMetadata(_ directory: URL) -> Bool {
+    let descriptor = open(directory.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard descriptor >= 0 else { return false }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstatat(descriptor, ".git", &info, AT_SYMLINK_NOFOLLOW) == -1, errno == ENOENT else { return false }
+    if fstatat(descriptor, "HEAD", &info, AT_SYMLINK_NOFOLLOW) == -1 { return errno == ENOENT }
+    return fstatat(descriptor, "objects", &info, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
+  }
+
   var current = directory.resolvingSymlinksInPath().standardizedFileURL
   while true {
     guard lacksGitMetadata(current) else { return false }
@@ -28,19 +40,6 @@ nonisolated func isConfirmedNonRepository(_ error: Error, at directory: URL) -> 
     if parent.path == current.path { return true }
     current = parent
   }
-}
-
-// Ancestors such as the system temporary directory can contain hundreds of
-// thousands of entries. Probe only Git's markers. A dangling symlink counts
-// as metadata, and only ENOENT confirms that a marker is absent.
-nonisolated private func lacksGitMetadata(_ directory: URL) -> Bool {
-  let descriptor = open(directory.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-  guard descriptor >= 0 else { return false }
-  defer { close(descriptor) }
-  var info = stat()
-  guard fstatat(descriptor, ".git", &info, AT_SYMLINK_NOFOLLOW) == -1, errno == ENOENT else { return false }
-  if fstatat(descriptor, "HEAD", &info, AT_SYMLINK_NOFOLLOW) == -1 { return errno == ENOENT }
-  return fstatat(descriptor, "objects", &info, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
 }
 
 /// The most output lines per stream that a Git error message keeps.

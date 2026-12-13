@@ -69,6 +69,14 @@ took 112.23 s with the compiler cache and 106.65 s without it. Both settings
 invalidated every bundle. Keep a declaration change in the benchmark set to
 detect a change in Swift's dependency tracking.
 
+A private declaration can matter too. Adding a file-level Git marker helper and
+an import changed the emitted module. The hosted jobs compiled 200, 176 and
+169 test sources. On the same Mac, the helper alone had one caller. Moving it
+inside that function and using the existing imports made `Prowl.swiftmodule`
+byte-for-byte identical to the build before the Git change. Compare module
+hashes from the same path, Xcode build and flags before drawing this conclusion
+for another edit. Keep helpers at file scope if several callers need them.
+
 The separate CLI build, smoke, unit and integration commands took 36–44 s in
 two warm trials. The combined `make test-cli` target took 22–31 s, excluding
 smoke. The initial separate commands took 187 s under a different machine load.
@@ -100,7 +108,9 @@ The test hosts now use a new directory for every local run.
 `scripts/with-test-temp.sh` sends both `TMPDIR` and
 `DIRHELPER_USER_DIR_SUFFIX` through Xcode's `TEST_RUNNER_` environment.
 The suffix also moves the Darwin user and cache directories. The wrapper
-creates all three children and removes only the ones it created. A nine-byte
+creates all three children and removes only the ones it created. Reuse the
+name for one checkout so the build environment stays stable. If a directory
+already exists, leave it intact and use a fresh name instead. A nine-byte
 suffix made the SSH control path plus the SSH suffix reach 105 bytes. The
 seven-byte suffix fits the 104-byte socket field including its terminator.
 Hosted Macs already get a fresh user, so they bypass the wrapper.
@@ -133,6 +143,8 @@ do not use this wrapper.
 | Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
 | Poll the terminal with the parser deadline clock | The injected clock stayed still during real IO in `MirrorReplicaInputTests`. Both title variants timed out when the grid changed. Keep polling and deadline clocks separate. |
 | Let mock workflow scripts exit without reading the request | A delay of 50 ms before process registration reproduced the empty output logs. The child could exit before the app recorded its identity. Read the request in the fixture and verify both the error type and raw output. The registration delay was only a diagnostic. |
+| Close the replica as soon as its text matches | Local reflow can show the expected text before the new frame has arrived. A thread sample showed the main thread waiting in `ghostty_surface_free`. Wait for the larger frame's acknowledgement and compare the full VT bytes before forcing the disconnect. The focused case passed 100 repetitions. |
+| Test late sample attachment with a 0.4 s scheduling margin | Delaying the mock CLI by 0.85 s reproduced the runner failure. Set the fake sample header relative to the capture script's actual answer marker for this case. The separate early and late cases must still reject the response. |
 | Use live Git discovery with synthetic repository roots | A hosted selection test waited five seconds for `repositoriesLoaded`. The action arrived after the assertion. Supply root lookup, pruning and web URL results for these synthetic paths. The real Git tests still exercise plain, linked, bare and damaged repositories. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
 | Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
