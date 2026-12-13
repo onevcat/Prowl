@@ -35,7 +35,7 @@ runs:
     # implicit Clang cache costs about 140 MB per archive and almost all of it
     # goes unused during an incremental Swift build.
     - name: Exclude implicit Clang modules from the upload
-      if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
+      if: env.PROWL_APP_CACHE_HIT != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1233/merge')
       shell: bash
       run: |
         set -euo pipefail
@@ -43,7 +43,7 @@ runs:
         if [[ -d "$modules" ]]; then
           mv "$modules" "$(mktemp -d "$RUNNER_TEMP/unused-modules.XXXXXX")/"
         fi
-    - if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
+    - if: env.PROWL_APP_CACHE_HIT != 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/pull/1233/merge')
       uses: actions/cache/save@v4
       with:
         path: ${{ env.PROWL_DERIVED_DATA_PATH }}
