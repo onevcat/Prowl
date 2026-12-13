@@ -69,6 +69,12 @@ jobs:
           key: ${{ env.PROWL_CLI_CACHE_KEY }}
 
   build:
+    # Each runner compiles and tests one disjoint set of files. The app and
+    # dependencies use the same incremental inputs on every runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [0, 1, 2]
     # The Swift 6.4 toolchain selects different package manifests than Swift 6.3 and earlier,
     # so .package.resolved changes with the Xcode major version. Use the same Xcode as local
     # builds and releases. GitHub marks this image as a preview until a macos-27 label exists.
@@ -86,8 +92,7 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       # CI reads no index or debug info, so it does not pay to write them. The compilation cache
       # needs a long validation in each run and doubles the App cache (docs-ai 016.010).
-      # Each test process has its own main thread, which is the limit on test speed.
-      PROWL_TEST_SHARDS: 3
+      PROWL_CI_TEST_SLICE: ${{ matrix.slice }}
       PROWL_CI_BUILD_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
     steps:
       - uses: actions/checkout@v6
@@ -206,7 +211,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-test-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: build-test-logs-${{ matrix.slice }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             build/ci-logs/
             build/test-results/*.log
@@ -219,7 +224,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
-          name: xcresult-${{ github.run_id }}-${{ github.run_attempt }}
+          name: xcresult-${{ matrix.slice }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/test-results/**/*.xcresult
           if-no-files-found: ignore
           retention-days: 7

@@ -67,6 +67,7 @@ BUILD ?=
 XCODEBUILD_FLAGS ?=
 BUILD_BENCHMARK_SCENARIO ?= ci
 BUILD_BENCHMARK_SAMPLES ?= 1
+PROWL_CI_TEST_SLICE ?=
 PROWL_CLI_TEST_WORKERS ?= 4
 CLI_INTEGRATION_TEST_FILTER ?= ProwlCLIIntegrationTests
 FORMAT_BASE_REF ?= origin/main
@@ -475,7 +476,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		local expected_test_count="$$3"; \
 		shift 3; \
 		rm -rf "$$result_bundle"; \
-		if [ "$$action" = "build-for-testing" ]; then \
+		if [ "$$action" != "test-without-building" ]; then \
 			set -- -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" \
 				$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
 				-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@"; \
@@ -488,7 +489,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		xcodebuild "$$action" -destination "platform=macOS,arch=$$(uname -m)" -resultBundlePath "$$result_bundle" "$$@" 2>&1 | tee "$$result_bundle.log" | tee >(PROWL_TEST_PROGRESS_LABEL="$${result_bundle##*/}" awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) | mise exec -- xcsift -w --format toon; \
 		local xcodebuild_status=$${PIPESTATUS[0]}; \
 		set -e; \
-		if [ "$$action" = "build-for-testing" ] && [ -d "$$result_bundle" ]; then \
+		if [ "$$action" != "test-without-building" ] && [ -d "$$result_bundle" ]; then \
 			xcrun xcresulttool get log --path "$$result_bundle" --type build --compact > "$$result_bundle.build.json" \
 				|| echo "warning: could not export Xcode build metrics" >&2; \
 		fi; \
@@ -510,6 +511,14 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		fi; \
 	}; \
 	rm -rf "$$result_root"/prowl-tests*.xcresult*; \
+	if [ -n "$(PROWL_CI_TEST_SLICE)" ]; then \
+		config="$$result_root/slice.xcconfig"; \
+		python3 scripts/ci-test-slices.py "$(PROWL_CI_TEST_SLICE)" --config "$$config"; \
+		run_xcode_tests "$$result_root/prowl-tests.xcresult" test "" -xcconfig "$$config" -parallel-testing-enabled NO; \
+		objects="$(PROWL_DERIVED_DATA_PATH)/Build/Intermediates.noindex/Prowl.build/Debug/ProwlTests.build/Objects-normal"; \
+		python3 scripts/ci-test-slices.py "$(PROWL_CI_TEST_SLICE)" --verify "$$objects/$$(uname -m)/ProwlTests.SwiftFileList"; \
+		exit 0; \
+	fi; \
 	run_xcode_tests "$$result_root/prowl-tests.xcresult" build-for-testing ""; \
 	shard_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/prowl-test-shards.XXXXXX")"; \
 	trap 'rm -rf "$$shard_dir"' EXIT; \
