@@ -31,6 +31,18 @@ runs:
       with:
         path: ~/Library/Caches/prowl-spm-cache/SourcePackages
         key: ${{ env.PROWL_SPM_CACHE_KEY }}
+    # Keep SDKExplicitPrecompiledModules and the incremental build graph. The
+    # implicit Clang cache costs about 140 MB per archive and almost all of it
+    # goes unused during an incremental Swift build.
+    - name: Exclude implicit Clang modules from the upload
+      if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        set -euo pipefail
+        modules="$PROWL_DERIVED_DATA_PATH/ModuleCache.noindex"
+        if [[ -d "$modules" ]]; then
+          mv "$modules" "$(mktemp -d "$RUNNER_TEMP/unused-modules.XXXXXX")/"
+        fi
     - if: env.PROWL_APP_CACHE_HIT != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@v4
       with:

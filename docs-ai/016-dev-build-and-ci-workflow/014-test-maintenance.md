@@ -150,6 +150,7 @@ do not use this wrapper.
 | Poll the terminal with the parser deadline clock | The injected clock stayed still during real IO in `MirrorReplicaInputTests`. Both title variants timed out when the grid changed. Keep polling and deadline clocks separate. |
 | Let mock workflow scripts exit without reading the request | A delay of 50 ms before process registration reproduced the empty output logs. The child could exit before the app recorded its identity. Read the request in the fixture and verify both the error type and raw output. The registration delay was only a diagnostic. |
 | Close the replica as soon as its text matches | Local reflow can show the expected text before the new frame has arrived. A thread sample showed the main thread waiting in `ghostty_surface_free`. Wait for the larger frame's acknowledgement and compare the full VT bytes before forcing the disconnect. The focused case passed 100 repetitions. |
+| Read a styled snapshot after seeing the first row | A 200 ms gap between PTY writes reproduced the missing paste marker from a hosted run. Wait for the header and footer in the same styled capture, then pass that capture to the real parser. Both cases passed 80 repetitions. |
 | Test late sample attachment with a 0.4 s scheduling margin | Delaying the mock CLI by 0.85 s reproduced the runner failure. Set the fake sample header relative to the capture script's actual answer marker for this case. The separate early and late cases must still reject the response. |
 | Use live Git discovery with synthetic repository roots | A hosted selection test waited five seconds for `repositoriesLoaded`. The action arrived after the assertion. Supply root lookup, pruning and web URL results for these synthetic paths. The real Git tests still exercise plain, linked, bare and damaged repositories. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
@@ -218,6 +219,13 @@ for executables. Retain the CLI retry when another worker publishes the
 products after the first lookup. The comparison workflow builds two revisions,
 so it skips the early binary lookup. A cold runner needs Node and npm for
 `npm ci --ignore-scripts`. The checked-in lockfile is local to the action.
+
+The implicit Clang module directory was 310 MB on one Mac, about 146 MB
+compressed. Without it a two-file app edit and one test edit regenerated
+16 MB and passed the full suite. The trial took 60.76 s. The reverse edit
+with the cache restored took 57.73 s. Keep the explicit SDK modules, Swift
+products and build database. Check the size and recompilation cost again
+if the SDK, module format or C dependencies change.
 
 When package resolution slows down despite a manifest cache hit, compare the
 time from the start of the test step to the start of the Xcode action. After
