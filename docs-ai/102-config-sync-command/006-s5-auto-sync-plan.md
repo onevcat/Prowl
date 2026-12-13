@@ -43,7 +43,7 @@ daemon for the CLI stays a non-goal.
 
 ### Engine
 
-`ConfigAutoSyncFeature`, a child of `AppFeature`, starts from `AppFeature.task`. It uses the
+`ConfigAutoSyncFeature`, a child of `AppFeature`, starts from `AppFeature` `.appLaunched`. It uses the
 injected clock and a new `ConfigSync.automaticSync()`: an automatic run never approves a finding.
 `automaticSync()` checks again under the operation lock, after the delay, and stops without a
 change when one is false:
@@ -82,7 +82,7 @@ Undo show for a conflict that the engine made.
 
 | Trigger | Rule |
 |---|---|
-| Launch | One run 15 s after `AppFeature.task`, so that the run does not compete with the start of the app |
+| Launch | One run 15 s after `.appLaunched`, so that the run does not compete with the start of the app |
 | Local change | An FSEvents stream on `<root>` reports a change in `config/` (not in `config/.git/`, not `.DS_Store`). The run starts after 20 s with no new change, and at most 2 min after the first change of a burst |
 | Back to the app | `appActivityChanged(isActive: true)` starts a run when the last run that reached the remote is older than 5 min |
 | Retry | After a transient failure: 1, 5, 15, then every 60 min. While a retry waits, the other triggers wait for it too; a success resets it |
