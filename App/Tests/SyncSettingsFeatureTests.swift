@@ -77,8 +77,69 @@ struct SyncSettingsFeatureTests {
       $0.status = Self.status(.connected)
     }
     store.state.$autoSync.withLock { $0.finishedRuns += 1 }
-    await store.receive(\.engineRunFinished) { $0.operation = .checking }
+    await store.receive(\.engineChanged) { $0.operation = .checking }
     await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+  }
+
+  @Test(.dependencies) func aReadThatWaitedForASkipHappensOnceItEnds() async {
+    let reads = LockIsolated(0)
+    let store = makeStore { client in
+      client.status = {
+        reads.withValue { $0 += 1 }
+        return Self.status(.connected)
+      }
+    }
+    store.state.$autoSync.withLock { $0.isRunning = true }
+
+    await store.send(.task) { $0.isPageShown = true }
+    await store.receive(\.refresh) { $0.hasDeferredRead = true }
+    await store.receive(\.gitHubChecked)
+    // The run was a skip: no finished run, only the end of the run.
+    store.state.$autoSync.withLock { $0.isRunning = false }
+    await store.receive(\.engineChanged) {
+      $0.hasDeferredRead = false
+      $0.operation = .checking
+    }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    // Another skip, with nothing waiting: no read.
+    store.state.$autoSync.withLock { $0.isRunning = true }
+    await store.receive(\.engineChanged)
+    store.state.$autoSync.withLock { $0.isRunning = false }
+    await store.receive(\.engineChanged)
+    #expect(reads.value == 1)
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+  }
+
+  @Test(.dependencies) func aConflictFromTheCLIMakesThePageReadTheStatus() async {
+    let merging = Self.status(.connected, unmerged: ["a.json"], operation: "merge")
+    let current = LockIsolated(Self.status(.connected))
+    let store = makeStore { client in client.status = { current.value } }
+
+    await store.send(.task) { $0.isPageShown = true }
+    await store.receive(\.refresh) { $0.operation = .checking }
+    await store.receive(\.gitHubChecked)
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    current.setValue(merging)
+    store.state.$autoSync.withLock {
+      $0.snapshot = AutomaticSyncSnapshot(
+        isConnected: true, autoSync: ConfigSyncAutoSync(enabled: true), hasSyncConflict: true, hasGitWork: true)
+    }
+    await store.receive(\.engineChanged) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = merging
+      $0.conflictAction = .pull
+      $0.conflict = ConfigSyncClient.testValue.conflictDetails(["a.json"], .pull)
+    }
+    // Resume waits for the Git work.
+    await store.send(.resumeAutomaticSyncTapped)
     await store.send(.pageDisappeared) { $0.isPageShown = false }
   }
 

@@ -63,6 +63,8 @@ struct SyncSettingsFeature {
 
     /// Automatic sync (S5), from the engine of `AppFeature`.
     @Shared(.configAutoSync) var autoSync
+    /// A status read waits for the end of an automatic run, which holds the lock.
+    var hasDeferredRead = false
     /// A request of this page, or an automatic run: both hold the lock.
     var isBusy: Bool { operation != nil || autoSync.isRunning }
     var isAutomaticSyncOn: Bool { autoSync.snapshot.isEnabled }
@@ -134,9 +136,25 @@ struct SyncSettingsFeature {
     case automaticSyncToggled(Bool)
     case resumeAutomaticSyncTapped
     case automaticSyncChanged(Result<Bool, ConfigSyncFailure>)
-    case engineRunFinished
+    case engineChanged(previous: EngineSignal, current: EngineSignal)
     case delegate(Delegate)
     case alert(PresentationAction<Alert>)
+  }
+
+  /// What of the engine state makes the page read the status: a finished run that wrote, the end
+  /// of a run (for a deferred read), or a sync conflict or Git work that came or went (a CLI run).
+  nonisolated struct EngineSignal: Equatable, Sendable {
+    var finishedRuns: Int
+    var isRunning: Bool
+    var hasSyncConflict: Bool
+    var hasGitWork: Bool
+
+    init(_ status: ConfigAutoSyncStatus) {
+      finishedRuns = status.finishedRuns
+      isRunning = status.isRunning
+      hasSyncConflict = status.snapshot.hasSyncConflict
+      hasGitWork = status.snapshot.hasGitWork
+    }
   }
 
   @CasePathable
@@ -177,16 +195,25 @@ struct SyncSettingsFeature {
           .send(.refresh),
           .run { [client] send in await send(.gitHubChecked(await client.gitHubSignedIn())) },
           .run { [autoSync = state.$autoSync] send in
-            for await _ in autoSync.publisher.map(\.finishedRuns).removeDuplicates().dropFirst().values {
-              await send(.engineRunFinished)
+            var previous = EngineSignal(autoSync.wrappedValue)
+            for await signal in autoSync.publisher.map(EngineSignal.init).removeDuplicates().values {
+              guard signal != previous else { continue }
+              defer { previous = signal }
+              await send(.engineChanged(previous: previous, current: signal))
             }
           }
           .cancellable(id: CancelID.engine, cancelInFlight: true)
         )
 
-      case .engineRunFinished:
-        // The engine may have made a conflict: Finish and Undo come from the status.
-        guard state.operation == nil else { return .none }
+      case .engineChanged(let previous, let signal):
+        guard state.operation == nil, !signal.isRunning else { return .none }
+        // A run that wrote, or a conflict or Git work that came or went (also from the CLI). The
+        // end of a skip reads only when a read waited for it.
+        let changed =
+          signal.finishedRuns != previous.finishedRuns || signal.hasSyncConflict != previous.hasSyncConflict
+          || signal.hasGitWork != previous.hasGitWork
+        guard changed || state.hasDeferredRead else { return .none }
+        state.hasDeferredRead = false
         return refresh(&state)
 
       case .automaticSyncToggled(let enabled):
@@ -197,7 +224,7 @@ struct SyncSettingsFeature {
         }
 
       case .resumeAutomaticSyncTapped:
-        guard !state.isBusy, !state.hasUnfinishedGitWork else { return .none }
+        guard !state.isBusy, !state.hasUnfinishedGitWork, !state.autoSync.snapshot.hasGitWork else { return .none }
         return .run { [client] send in
           await send(.automaticSyncChanged(await Self.catching { try await client.resumeAutomaticSync() }.map { true }))
         }
@@ -214,7 +241,11 @@ struct SyncSettingsFeature {
 
       case .refresh:
         // During an automatic run the lock is taken; the page reads the status when it ends.
-        guard state.operation == nil, !state.autoSync.isRunning else { return .none }
+        guard state.operation == nil else { return .none }
+        guard !state.autoSync.isRunning else {
+          state.hasDeferredRead = true
+          return .none
+        }
         return refresh(&state)
 
       case .statusLoaded(.success(let status)):
