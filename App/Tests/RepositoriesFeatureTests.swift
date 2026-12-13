@@ -5879,8 +5879,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.mergePullRequest = { _, number, _, _ in
+      $0.githubCLI.mergePullRequest = { remoteInfo, number, _, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         mergedNumbers.withValue { $0.append(number) }
       }
     }
@@ -5934,8 +5936,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.mergePullRequest = { _, _, strategy, _ in
+      $0.githubCLI.mergePullRequest = { remoteInfo, _, strategy, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         mergedStrategies.withValue { $0.append(strategy) }
       }
     }
@@ -6296,8 +6300,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.closePullRequest = { _, number, _ in
+      $0.githubCLI.closePullRequest = { remoteInfo, number, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         closedNumbers.withValue { $0.append(number) }
       }
     }

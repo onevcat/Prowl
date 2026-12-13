@@ -78,6 +78,7 @@ cases stayed disabled. The baseline commit was `8b5741bc9`.
 | Local Git probes and isolated test hosts with stable paths | 163.08 | 61.09 | 37.59 | 66.52 |
 | Repeat after the styled terminal capture fix | 160.17 | 60.69 | 38.35 | 67.50 |
 | Process notifications, rebalanced hosts and no local system log archive | 152.22 | 57.51 | 36.80 | 61.04 |
+| Repeat with a stable benchmark output path | 155.96 | 58.14 | 32.83 | 61.51 |
 
 Keep the local compiler cache. In the paired cache trials it cost about 8 s on a cold
 build and less than 2 s on the edit. It saved about 90 s when test build
@@ -90,8 +91,8 @@ for the remaining wall time.
 An additional trial used the default `make test` paths and different edits to
 the same files. It took 61.70 s after the edits, 44.18 s when restoring the
 earlier contents and 38.06 s with no edits. The 120 s cold and 45 s edited
-goals remain open. In the last row the cold Xcode build alone took 118.6 s.
-The edited build took 28.0 s, including 11.6 s to emit the app module.
+goals remain open. In the last two rows the cold Xcode builds alone took
+118.6 and 119.3 s. The edited builds took 28.0 and 27.8 s.
 
 Adding a computed property to `ActiveAgentEntry` in the same edit triggered
 545 test source compilations, including repeated support files. That trial
@@ -274,6 +275,7 @@ do not use this wrapper.
 | Read a styled snapshot after seeing the first row | A 200 ms gap between PTY writes reproduced the missing paste marker from a hosted run. Wait for the header and footer in the same styled capture, then pass that capture to the real parser. Both cases passed 80 repetitions. |
 | Test late sample attachment with a 0.4 s scheduling margin | Delaying the mock CLI by 0.85 s reproduced the runner failure. Set the fake sample header relative to the capture script's actual answer marker for this case. The separate early and late cases must still reject the response. |
 | Use live Git discovery with synthetic repository roots | A hosted selection test waited five seconds for `repositoriesLoaded`. The action arrived after the assertion. Supply root lookup, pruning and web URL results for these synthetic paths. The real Git tests still exercise plain, linked, bare and damaged repositories. |
+| Mock only the GitHub CLI when testing pull request mutations | [Run 3775](https://github.com/onevcat/Prowl/actions/runs/49163059966/attempts/1) timed out waiting for the success toast. A six-second delay in `git -C /tmp/repo remote` reproduced the same assertion and two similar failures. Return no Git remote for the synthetic directory, exercise the CLI fallback and check its value in the mutation. All three cases passed 100 repetitions each with no Git process. |
 | Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
 | Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
 | Rebuild both package products before every smoke test | With empty build directories, CLI test discovery produced the CLI executable and the relay tests built the relay. On a binary cache hit, run smoke against those tested products. A miss still builds and smoke-tests the tools early so the app jobs can reuse them. |
@@ -361,7 +363,8 @@ state in 2.2, 4.5, 25.4 and 39.9 s respectively. These times overlap.
 The full setup still took 63 s including the initial client install, and
 the workflow took 6m24s. Include the whole workflow when judging a change.
 
-The full Mise archive was 136 MB on the runner. After restoring the
+The full Mise archive was 136.8 MB on the runner. The standalone xcsift
+archive was 1.11 MB. After restoring the
 workspace and Ghostty, the test command needs only xcsift. Fetch the
 generated projects and a copy of xcsift alongside the other archives.
 Require exact hits and check the files before skipping the tool install.
