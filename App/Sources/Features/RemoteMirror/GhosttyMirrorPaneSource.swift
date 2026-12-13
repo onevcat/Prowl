@@ -551,20 +551,21 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
       mouseCaptured: ghostty_surface_mouse_captured(terminal))
   }
 
-  // Surface dimensions change before the IO thread applies a resize. The last
-  // viewport cell gives the area. The second row distinguishes grids of equal area.
+  // The surface can resize before the IO thread. The last viewport cell gives the
+  // area. On equal-area grids, only the matching shape puts our last cell there.
   static func gridMatches(_ terminal: ghostty_surface_t, columns: UInt32, rows: UInt32) throws -> Bool {
     let bottom = try probe(terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_BOTTOM_RIGHT)
-    guard bottom.pixelY >= 0, bottom.offset == columns * rows - 1 else { return false }
-    guard rows > 1 else { return true }
-    return try probe(terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_EXACT, row: 1)
-      .offset == columns
+    guard bottom.pixelY >= 0, UInt64(bottom.offset) + 1 == UInt64(columns) * UInt64(rows) else { return false }
+    let last = try probe(
+      terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_EXACT, column: columns - 1, row: rows - 1)
+    return last.offset == bottom.offset
   }
 
   private static func probe(
-    _ terminal: ghostty_surface_t, tag: ghostty_point_tag_e, coordinate: ghostty_point_coord_e, row: UInt32 = 0
+    _ terminal: ghostty_surface_t, tag: ghostty_point_tag_e, coordinate: ghostty_point_coord_e,
+    column: UInt32 = 0, row: UInt32 = 0
   ) throws -> Probe {
-    let point = ghostty_point_s(tag: tag, coord: coordinate, x: 0, y: row)
+    let point = ghostty_point_s(tag: tag, coord: coordinate, x: column, y: row)
     var text = ghostty_text_s()
     guard ghostty_surface_read_text(terminal, .init(top_left: point, bottom_right: point, rectangle: false), &text)
     else {

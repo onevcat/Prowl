@@ -42,6 +42,27 @@ aside for a rebuild. For an uncached incremental comparison set
 list and timing JSON before the next run. Task durations overlap. Use the build
 wall time, first suite start and action end to locate a regression.
 
+## Local results
+
+These are elapsed seconds from individual whole-command trials on the same Mac.
+Each configuration ran 5,433 unique test identifiers. The normal 12 disabled
+cases stayed disabled. The baseline commit was `8b5741bc9`.
+
+| Configuration | Cold | Edited | No edit | Rebuild |
+| --- | ---: | ---: | ---: | ---: |
+| Previous test launcher | 282.17 | 175.70 | — | — |
+| Nine native bundles | 190.14 | 85.24 | 49.66 | 80.43 |
+| Optimized macros, new suite distribution, compiler cache off | 156.42 | 63.94 | 40.88 | — |
+| Same changes, compiler cache on | 163.98 | 65.51 | 40.83 | 72.70 |
+
+Keep the local compiler cache. In the last pair it cost about 8 s on a cold
+build and less than 2 s on the edit. It saved about 90 s when test build
+state was lost. Restoring a previous source revision took 50.65 s. That
+result used existing compiler entries. In the edited trial the Xcode build
+took 27.5 s, including 12.4 s to emit Prowl. Executing the tests and closing
+the action took another 29.1 s. Staging, resolution and result checks accounted
+for the remaining wall time.
+
 ## Decisions and experiments
 
 | Experiment | Result and decision |
@@ -49,8 +70,10 @@ wall time, first suite start and action end to locate a regression.
 | Run the previous Xcode passes concurrently | On a hosted Mac, each pass took 46–67 s to reach its first suite, then 89–130 s on a repeat. One mirror test timed out. Keep one action per Mac. |
 | Compile tests into a static library behind one bundle | Enumeration looked correct. A focused suite ran zero tests and returned success. Keep native test bundles and the single-target Prowl scheme for focused runs. |
 | Vary process count, batch size and Swift Testing concurrency | A wide in-process pool interfered with process cancellation and TCA tests. Nine independent hosts with one Swift Testing worker each let real I/O proceed independently. Two compiler batches per test bundle reduced repeated imports. |
+| Increase to twelve native bundles | All four runs matched the inventory. The edited Xcode command alone took 60.01 s. Adding three targets gave little benefit after result checks. Two in-process workers still caused cancellation failures after 30 and 60 s. A mixed-width trial took 34.08 s for execution alone. |
 | Enable cross-module incremental imports | An added app member still scheduled 472 of 473 test files. Narrow modules limit the cost of test edits. The app interface remains a broad dependency. |
 | Disable explicit modules or request partial module emission | Disabling explicit modules did not improve the edited build. The integrated driver appended its own separate emission flag after the override. Keep Xcode defaults. |
+| Skip more non-inlinable function bodies during module emission | A direct replay took 12.48 s against 12.03 s with the standard setting. Keep the default. |
 | Upgrade SwiftSyntax 602 to 604 for its prebuilt library | SwiftPM staged MacroSupport, but the Xcode graph still compiled SwiftSyntax from source. The cold and edited runs took 195 and 86 s. Keep the existing pin. |
 | Build macro executables by hand | Replaying one module emission took 20.03 s with Debug tools and 11.91 s with optimized plugins. Xcode-built optimized tools reproduced the improvement at 21.12 to 12.44 s. Use the generated test xcconfig and let Xcode own the dependency graph. |
 | Start the full workspace in every host | Debug tests need AppKit and Ghostty. Skip repository startup. Check for a loaded XCTest class as well as the environment because shells can inherit session variables. |
