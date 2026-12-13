@@ -23,19 +23,20 @@ SUPPORT = {
 RUNNERS = 3
 GROUPS = (
     {
-        "GitClientCreateWorktreeStreamTests", "GlobalCustomCommandsFeatureTests", "MirrorHostConversationTests",
+        "GitClientCreateWorktreeStreamTests", "GlobalCustomCommandsFeatureTests",
         "ProwlLoggerErrorIdentityTests", "RemoteRepositoryHostTests", "UserGlobalSettingsKeyTests",
         "WorkflowStartFeatureTests",
     },
     {
         "AgentDetectionPipelineTests", "AgentScreenFixtureCorpusTests", "AgentScreenRuleCoverageTests",
         "AgentSkillsFeatureTests", "AppFeatureAgentSkillsTests", "BenchmarkMeasurement", "ClaudeScreenProfileTests",
-        "CodexScreenProfileTests", "FingerprintNormalizeBenchmarks", "GitClientLineChangesTests",
+        "CodexScreenProfileTests", "FingerprintNormalizeBenchmarks", "GitAutomaticBaseRefIntegrationTests",
+        "GitClientLineChangesTests",
         "LineCountScanBenchmarks", "MirrorTranscriptLineBenchmarks", "RemoteLauncherTests",
         "ScreenHeuristicsBenchmarks", "SessionScoringBenchmarks", "WorktreeDirectoryIndexBenchmarks",
     },
     {
-        "MirrorHostTests", "RemoteConnectionOwnerTests", "RemoteProbeParserTests",
+        "MirrorHostTests", "RemoteConnectionOwnerTests", "RemoteProbeParserTests", "ShellClientProbeTests",
     },
     {
         "RemoteAgentDetectionTests", "RemoteCommandRunnerTests", "WorkflowNativeActionsTests",
@@ -47,15 +48,16 @@ GROUPS = (
     },
     {
         "AgentIslandHoverAnimationTests", "AppFeatureAppActivityTests", "AppFeatureSettingsSelectionTests",
-        "CodexShellProbeProcessTests", "RepositoriesBackgroundAddTests", "RepositoriesOpenReloadRaceTests",
+        "CLIProjectsCommandHandlerTests", "CodexConfigReadProcessTests", "CodexShellProbeProcessTests",
+        "RepositoriesBackgroundAddTests", "RepositoriesOpenReloadRaceTests",
         "WorkflowRoleBadgeTests", "WorkflowStartContextTests",
     },
     {
         "GitClientBranchRefsTests", "GitClientRemoveWorktreeTests", "GitWorktreeRegistryMonitorTests",
-        "GithubCLIClientTests", "PullRequestCheckCountsTests",
+        "GithubCLIClientTests", "MirrorHostConversationTests", "PullRequestCheckCountsTests",
     },
     {
-        "AppFeatureCommandPaletteTests", "RepositoriesFeatureTests", "ShellClientProbeTests",
+        "AppFeatureCommandPaletteTests", "RepositoriesFeatureTests",
     },
     {
         "AgentProfilesFeatureTests", "AppFeatureAgentProfileTests", "AppFeatureDefaultEditorTests",
@@ -103,7 +105,20 @@ def bundles(names, index):
 
 
 def write_config(path, names, selected):
-    lines = ["PROWL_TEST_FLAGS = -driver-batch-count 2"]
+    # The compiler runs the macro tools each time it emits the app module.
+    # Optimize those executables and SwiftSyntax. Keep the app and tests in Debug.
+    lines = [
+        "PROWL_TEST_FLAGS = -driver-batch-count 2",
+        "PROWL_OPT_swift_syntax = -O",
+        "PROWL_OPT_ComposableArchitectureMacros = -O",
+        "PROWL_OPT_DependenciesMacrosPlugin = -O",
+        "PROWL_OPT_PerceptionMacros = -O",
+        "PROWL_OPT_CasePathsMacrosSupport = -O",
+        "PROWL_OPT_CasePathsMacros = -O",
+        "PROWL_OPT_SwiftNavigationMacros = -O",
+        "SWIFT_OPTIMIZATION_LEVEL = $(PROWL_OPT_$(PROJECT_NAME:c99extidentifier)"
+        ":default=$(PROWL_OPT_$(TARGET_NAME):default=$(inherited)))",
+    ]
     for target, part in selected.items():
         if not part - SUPPORT:
             raise ValueError(f"No tests for {target}")
