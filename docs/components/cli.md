@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl profiles list, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl profiles list, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -700,6 +700,48 @@ Settings › Agents › CLI & Skills › **Agent Skills** offers the same user-s
 from the GUI (Install / Remove / Repair / Replace per skill × detected target) and shows
 the same status as `prowl skills list` — see [settings](settings.md#agent-skills).
 
+### `prowl sync`
+Back up and sync `~/.prowl/config/` (Agent Profiles, Global custom commands, workflow
+settings and workflows) through a Git remote. The command is **local-only**: it never
+opens the socket and works with Prowl closed. A running Prowl follows the changed files.
+The design is in `docs-ai/102-config-sync-command`.
+
+```bash
+prowl sync setup git <remote-url> [--branch <name>] [--merge | --replace-local] [--dry-run]
+prowl sync setup git --create <repo-name> [--merge | --replace-local] [--dry-run]   # private GitHub repo, through gh
+prowl sync status                                   # works offline for the local part
+prowl sync disconnect [--dry-run]                   # forget the connection; config/ and .git stay
+```
+
+- **Setup connects; it never merges and never pushes.** It ends with `config/` as a Git
+  repository on the branch, `origin` set, the local files committed, and
+  `~/.prowl/sync.json` written. A first push or a first merge is the next sync.
+- **The branch** is `--branch`, else the default branch of the remote, else `main`.
+- **Two different sets of settings** (this Mac and the remote have no common history) stop
+  setup with `CHOICE_REQUIRED`. Run it again with `--merge` (the first sync merges them) or
+  `--replace-local` (this Mac's `config/` goes to the Trash, and a clone of the remote
+  takes its place). Do not pass either one without the user's consent.
+- **`--create <name>`** uses the private GitHub repository `name` (or `owner/name`) when it
+  exists and creates it with `gh repo create --private` when it does not. A public
+  repository is refused.
+- **`--dry-run`** reports the setup row, the branch, the visibility and the steps, and
+  changes nothing.
+- `config/` must be a folder, not a link, and not inside another Git repository (for
+  example a dotfiles repository). A link inside `config/` (for example `workflows`) is a
+  warning: Git stores the link, not its files.
+- The command never waits for input: Git and `gh` run without prompts, and an
+  authentication failure is an error.
+
+JSON is `prowl.cli.sync.v1` with `data.action` = `status` | `setup` | `disconnect`.
+`status` → `.data.state` (`not_set_up` | `not_connected` | `connected`), `.data.branch`,
+`.data.origin` (no credentials), `.data.git_operation`, `.data.unmerged_paths[]`,
+`.data.changed_paths[]`, `.data.pending` (`first_push` | `first_merge`), `.data.remote`
+(`state`, `branch_exists`, `ahead`, `behind`, `visibility`), `.data.last_run` and
+`.data.warnings[]`. When the remote cannot be reached, `status` still succeeds with
+`.data.remote.state` = `unreachable`. `setup` → `.data.row` (`clone` | `initialize` |
+`commit`), `.data.choice` (`none` | `merge` | `replace`), `.data.branch`, `.data.remote`,
+`.data.visibility`, `.data.steps[]`, `.data.dry_run`. `disconnect` → `.data.removed`.
+
 ### `prowl workflow`
 Discover, validate, and **run** Agent Workflow definitions — `.pwlworkflow` bundles
 (`schema: prowl.workflow/v1`) that declare a multi-agent flow Prowl runs (roles, `message` /
@@ -1175,6 +1217,13 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |
 | `SESSION_UNRESOLVED` / `RESULT_NOT_FOUND` / `RESULT_INCOMPLETE` / `RESULT_TOO_LARGE` | `agents read --result-only` could not provide one trustworthy complete result. Drop `--result-only` to retain the live snapshot and inspect `.data.result`. |
 | `SKILL_NOT_FOUND` / `TARGET_NOT_FOUND` (`skills`) | No bundled skill or supported target with that id — re-run `prowl skills list`. A bare `skills install` also reports `TARGET_NOT_FOUND` when no target directory is detected; pass `--target`. |
+| `CHOICE_REQUIRED` (`sync`) | This Mac and the remote have different settings. Ask the user, then run `sync setup` again with `--merge` or `--replace-local`. |
+| `CONFIG_NOT_DEDICATED` / `CONFIG_IN_OTHER_REPOSITORY` (`sync`) | `~/.prowl/config` is a link, has a `.git` file instead of a folder, or is inside another repository. Sync it with that repository by hand. |
+| `ORIGIN_MISMATCH` / `PUSH_URL_UNSUPPORTED` (`sync`) | `config/` already has a different `origin`, or a push URL that is not its fetch URL. Fix it with `git remote set-url`. |
+| `MERGE_IN_PROGRESS` / `GIT_OPERATION_IN_PROGRESS` (`sync`) | `config/` has an unfinished merge or another Git operation. Finish or abort it first. |
+| `REMOTE_UNREACHABLE` / `REMOTE_PUBLIC` / `BRANCH_NOT_FOUND` / `BRANCH_REQUIRED` (`sync`) | The remote cannot be reached (network, authentication), is public, does not have `--branch`, or has no default branch: pass `--branch`. |
+| `GIT_IDENTITY_MISSING` / `GIT_NOT_FOUND` / `GH_NOT_FOUND` (`sync`) | Set `user.name` and `user.email` with `git config --global`, install the Command Line Tools, or install `gh` (only for `--create`). |
+| `SYNC_BUSY` (`sync`) | Another sync operation (CLI or Settings) holds `~/.prowl/sync.lock`. Try again when it ends. |
 | `SKILL_NOT_INSTALLABLE` | The skill is a workflow skill; it is materialized by workflow runs, not installed. Use `prowl skills path`. |
 | `INSTALL_CONFLICT` | A real file or directory occupies a skill link slot, or a project-scope target folder is a symlink leading outside the repository; nothing was changed. Remove or fix it manually, or choose other targets. |
 | `BUNDLE_NOT_FOUND` | The `prowl` binary is not inside a Prowl app bundle and `PROWL_SKILLS_DIR` is unset or invalid — run the installed `prowl` or set the override. |

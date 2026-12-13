@@ -1,0 +1,40 @@
+import Foundation
+
+/// A failure of a config sync operation (docs-ai 102). `code` is the stable error code of the
+/// `prowl.cli.sync.v1` contract; `message` tells the user what to do.
+nonisolated public struct ConfigSyncError: Error, Equatable, Sendable, CustomStringConvertible {
+  public let code: String
+  public let message: String
+
+  public init(_ code: String, _ message: String) {
+    self.code = code
+    self.message = message
+  }
+
+  public var description: String { message }
+}
+
+nonisolated public enum ConfigSyncErrorCode {
+  public static let busy = "SYNC_BUSY"
+  public static let notConnected = "SYNC_NOT_CONNECTED"
+  public static let stateUnreadable = "SYNC_STATE_UNREADABLE"
+  public static let gitNotFound = "GIT_NOT_FOUND"
+  public static let gitFailed = "GIT_FAILED"
+  public static let ghNotFound = "GH_NOT_FOUND"
+  public static let ghFailed = "GH_FAILED"
+  public static let timedOut = "SYNC_TIMED_OUT"
+  public static let configNotDedicated = "CONFIG_NOT_DEDICATED"
+  public static let configInOtherRepository = "CONFIG_IN_OTHER_REPOSITORY"
+  public static let gitOperationInProgress = "GIT_OPERATION_IN_PROGRESS"
+  public static let mergeInProgress = "MERGE_IN_PROGRESS"
+  public static let remoteUnreachable = "REMOTE_UNREACHABLE"
+  public static let remotePublic = "REMOTE_PUBLIC"
+  public static let branchRequired = "BRANCH_REQUIRED"
+  public static let branchNotFound = "BRANCH_NOT_FOUND"
+  public static let unexpectedBranch = "UNEXPECTED_BRANCH"
+  public static let originMismatch = "ORIGIN_MISMATCH"
+  public static let pushURLUnsupported = "PUSH_URL_UNSUPPORTED"
+  public static let choiceRequired = "CHOICE_REQUIRED"
+  public static let identityMissing = "GIT_IDENTITY_MISSING"
+  public static let replaceFailed = "REPLACE_FAILED"
+}

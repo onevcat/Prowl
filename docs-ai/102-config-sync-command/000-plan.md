@@ -239,7 +239,7 @@ A merge that stops with conflicts records `pending_conflict` and ends with `MERG
 ### Setup
 
 Setup never merges and never pushes. Every row ends in the same state, **connected**: a
-dedicated repository on `<branch>`, `origin` set, `.gitignore` (with `.DS_Store`) present, local
+dedicated repository on `<branch>`, `origin` set, `.DS_Store` in `.git/info/exclude`, local
 files committed, `sync.json` written. A first push or a first merge is the work of the next
 `prowl sync`, and `status` shows it ("not pushed yet", "first merge pending"). Each step is safe
 to repeat, so a setup that stopped and runs again reaches the same state.
@@ -247,9 +247,9 @@ to repeat, so a setup that stopped and runs again reaches the same state.
 | `config/` | Remote | Action |
 |---|---|---|
 | Missing or empty | Has the branch | Clone (see Replace) |
-| Missing or empty | Empty | `init -b <branch>`, set `origin`, `.gitignore` |
-| Has files | Empty | Scan, `init -b <branch>` when needed, `.gitignore`, commit, set `origin` |
-| Has files | Has the branch | Scan, `init` when needed, `.gitignore`, commit, set `origin` (`ORIGIN_MISMATCH` when it is a different URL), fetch, then the choice rule |
+| Missing or empty | Empty | `init -b <branch>`, set `origin` |
+| Has files | Empty | Scan, `init -b <branch>` when needed, commit, set `origin` |
+| Has files | Has the branch | Scan, `init` when needed, commit, set `origin` (`ORIGIN_MISMATCH` when it is a different URL), fetch, then the choice rule |
 
 **Choice rule.** It uses the pair of histories, so it gives the same result on each retry. A
 `config/` with no commits has no merge base with the remote. For a repository with commits,
@@ -312,7 +312,7 @@ Continuation, for `pull` and `sync` in a merge (the command never stages during 
   `pending_conflict`, and continue the requested action.
 
 Git's index is the list of conflicts. The 101 notice in Settings shows only the settings files
-that the store cannot read: workflow files and `.gitignore` can conflict too, and a
+that the store cannot read: workflow files can conflict too, and a
 modify/delete conflict leaves a readable file.
 
 `abort` runs `git merge --abort` when a merge is in progress, clears `pending_conflict`, and does
@@ -401,12 +401,13 @@ page closes).
 
 | Slice | Content |
 |---|---|
-| S1 | Backend interface, Git backend, all operations of the table, discovery and boundary, no-prompt rules, remote and branch-pair rules, setup (all rows, `--create`, `--merge`, `--replace-local`, `--dry-run`), Replace, gate and continuation, dry run, status states, conflict handoff, lock, `sync.json`, the root watched by the store, contract (`docs-ai/013-prowl-cli/contracts/sync.md`, `cli-output-schema.json`, version `prowl.cli.sync.v1`), `docs/components/cli.md`, `sync-settings.md`, the `prowl-cli` skill |
-| S2 | Findings: commit scan and push scan |
-| S3 | Settings › Sync, `ConfigSyncClient`, reducer tests, `docs/components/settings.md`, Debug visual check of each state |
+| S1 | Connect: backend interface, Git backend, discovery and boundary, no-prompt rules, setup (all rows, `--create`, `--merge`, `--replace-local`, `--dry-run`), Replace, `status`, `disconnect`, lock, `sync.json`, the root watched by the store, contract (`docs-ai/013-prowl-cli/contracts/sync.md`, `cli-output-schema.json`, `prowl.cli.sync.v1`), `docs/components/cli.md` |
+| S2 | Sync: `pull`, `push`, `sync`, `abort` with `--dry-run`, branch pairs, gate and continuation, conflict handoff, conditional push, `sync-settings.md`, the `prowl-cli` skill |
+| S3 | Findings: commit scan and push scan |
+| S4 | Settings › Sync, `ConfigSyncClient`, reducer tests, `docs/components/settings.md`, Debug visual check of each state |
 
-Until S2 ships, the docs say that S1 does not scan. S3 needs S2: the GUI must not push without
-the scan.
+S1 to S3 ship as one release: until S3, a push has no scan. S4 needs S3: the GUI must not push
+without the scan.
 
 The `prowl-cli` skill gets `sync` in the command set (local-only) and a recipe: run
 `prowl sync status --json` first, and `--dry-run` before a pull, push or sync that the user did not
@@ -442,7 +443,7 @@ network). Each test checks the files, refs and remote tree, not only the exit co
 - dry run: each operation leaves files, index, branches, `sync.json` and the remote unchanged;
   a predicted conflict matches the conflict of the real pull;
 - fetch: the cache fetch changes only `refs/prowl-sync/*`;
-- findings (S2): a token added, then removed and retried; a PEM key; a token in a hand-made commit;
+- findings (S3): a token added, then removed and retried; a PEM key; a token in a hand-made commit;
   a blocked push, then the advice keeps a remote-only file; normal workflow text with `-` words;
 - `last_run` after success and failure; the lock.
 
@@ -472,11 +473,12 @@ network). Each test checks the files, refs and remote tree, not only the exit co
 - **Resolve with Agent** in the Conflict state: choose an Agent Profile and send the conflict
   prompt to a new agent in `<root>/config`. An agent tab opens in a repository or plain
   folder of the sidebar (not checked in code), so this probably adds the folder to the
-  sidebar. Decide in S3 whether that
+  sidebar. Decide in S4 whether that
   is acceptable, or whether a launch in a folder that is not in the sidebar is necessary.
 - Edits in Prowl during a pull (101 known limit). A sync from Settings runs in the app, so the
   app knows when the merge writes files and can turn off the editors for that time. A CLI run
-  cannot do this without a socket call. Decide in S3.
+  cannot do this without a socket call. Decide in S4.
 - Whether `--create` should also support hosts other than GitHub (for example `glab`).
 
 ## Amendments
+- Updated 2026-12-13: four slices instead of three, and `.DS_Store` goes in `.git/info/exclude` instead of a committed `.gitignore` — see [002-s1-connect.md](002-s1-connect.md)

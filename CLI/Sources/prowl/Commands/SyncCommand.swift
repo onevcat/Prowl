@@ -1,0 +1,164 @@
+// ProwlCLI/Commands/SyncCommand.swift
+// Local-only sync of ~/.prowl/config through a backend (docs-ai 102). Never opens the socket.
+
+import ArgumentParser
+import Foundation
+import ProwlCLIShared
+
+struct SyncCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "sync",
+    abstract: "Back up and sync ~/.prowl/config (profiles, commands, workflows) through Git.",
+    discussion: """
+      Runs locally; it never contacts or launches the app. Connect this Mac once with \
+      `prowl sync setup git <remote-url>`; `prowl sync status` shows the state. Use a private \
+      repository. Commands that change data take --dry-run.
+      """,
+    subcommands: [
+      SyncSetupCommand.self,
+      SyncStatusCommand.self,
+      SyncDisconnectCommand.self,
+    ]
+  )
+}
+
+struct SyncSetupCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "setup",
+    abstract: "Connect this Mac's config folder to a backend.",
+    subcommands: [SyncSetupGitCommand.self]
+  )
+}
+
+struct SyncSetupGitCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "git",
+    abstract: "Connect config to a Git remote. Setup never merges and never pushes.",
+    discussion: """
+      Give the remote URL, or --create <name> to use or create a private GitHub repository \
+      through gh. When this Mac and the remote both have settings with unrelated histories, \
+      choose --merge (the first `prowl sync` merges them) or --replace-local (this Mac's \
+      config folder goes to the Trash and the remote is cloned).
+      """
+  )
+
+  @Argument(help: "The remote URL. Leave it out with --create.")
+  var remoteURL: String?
+
+  @Option(name: .long, help: "Use or create this private GitHub repository through gh (name or owner/name).")
+  var create: String?
+
+  @Option(name: .long, help: "The branch. Defaults to the default branch of the remote, or main.")
+  var branch: String?
+
+  @Flag(name: .long, help: "Merge this Mac's settings with the remote in the first `prowl sync`.")
+  var merge = false
+
+  @Flag(name: .long, help: "Replace this Mac's config folder with a clone of the remote (the old one goes to the Trash).")
+  var replaceLocal = false
+
+  @Flag(name: .long, help: "Report what setup would do, and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  func makeRequest() throws -> GitSyncSetupRequest {
+    let remote: GitSyncSetupRequest.Remote
+    switch (remoteURL, create) {
+    case (let url?, nil): remote = .url(url)
+    case (nil, let name?): remote = .create(name)
+    default:
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "Give a remote URL or --create <name>, not both.")
+    }
+    guard !(merge && replaceLocal) else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --merge or --replace-local, not both.")
+    }
+    let choice: GitSyncSetupRequest.Choice? = merge ? .merge : replaceLocal ? .replaceLocal : nil
+    return GitSyncSetupRequest(remote: remote, branch: branch, choice: choice, dryRun: dryRun)
+  }
+
+  mutating func run() throws {
+    let request = try makeRequest()
+    try SyncCommandRunner.run(options: options) { sync in
+      .setup(try await sync.setupGit(request))
+    }
+  }
+}
+
+struct SyncStatusCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "status",
+    abstract: "Show the sync state of this Mac. Works offline for the local part."
+  )
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    try SyncCommandRunner.run(options: options) { sync in
+      .status(try await sync.status())
+    }
+  }
+}
+
+struct SyncDisconnectCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "disconnect",
+    abstract: "Forget the sync connection. The config folder and its .git folder stay."
+  )
+
+  @Flag(name: .long, help: "Report what disconnect would do, and change nothing.")
+  var dryRun = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    let dryRun = dryRun
+    try SyncCommandRunner.run(options: options) { sync in
+      .disconnect(try sync.disconnect(dryRun: dryRun))
+    }
+  }
+}
+
+enum SyncCommandRunner {
+  static let commandName = "sync"
+
+  static func run(
+    options: GlobalOptions,
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    _ body: @escaping @Sendable (ConfigSync) async throws -> SyncCommandPayload
+  ) throws {
+    try CLIExecution.run(command: commandName, output: options.outputMode, colorEnabled: options.colorEnabled) {
+      let payload: SyncCommandPayload
+      do {
+        let sync = ConfigSync(paths: .current(environment: environment), shell: try .current(environment: environment))
+        payload = try blockingAwait { try await body(sync) }
+      } catch let error as ConfigSyncError {
+        throw ExitError(code: error.code, message: error.message)
+      }
+      let response = CommandResponse(
+        ok: true,
+        command: commandName,
+        schemaVersion: SyncCommandPayload.schemaVersion,
+        data: try RawJSON(encoding: payload)
+      )
+      OutputRenderer.render(response, mode: options.outputMode)
+    }
+  }
+
+  /// The commands are synchronous; the shared backend is async so that Settings can run it off the
+  /// main actor.
+  private static func blockingAwait<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
+    let box = SyncResultBox<T>()
+    let semaphore = DispatchSemaphore(value: 0)
+    Task.detached {
+      do { box.result = .success(try await operation()) } catch { box.result = .failure(error) }
+      semaphore.signal()
+    }
+    semaphore.wait()
+    return try box.result!.get()
+  }
+}
+
+private final class SyncResultBox<T: Sendable>: @unchecked Sendable {
+  var result: Result<T, Error>?
+}

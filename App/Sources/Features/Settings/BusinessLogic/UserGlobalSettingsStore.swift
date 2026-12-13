@@ -120,7 +120,10 @@ nonisolated final class UserGlobalSettingsStore: @unchecked Sendable {
       // make the folder first and the file later.
       let profileDirectories = profileFolderNames.map(layout.profileDirectory(named:))
       let profileFiles = profileFolderNames.map(layout.profileURL(directoryName:))
+      // The folder that holds config/ reports a config/ that a rename puts in place, for example
+      // `prowl sync setup --replace-local` (docs-ai 102); a watch on config/ follows the old one.
       return [
+        layout.configDirectory.deletingLastPathComponent(),
         layout.configDirectory, layout.profilesDirectory, layout.profilesIndexURL, layout.commandsURL,
         layout.workflowPreferencesURL, layout.localURL,
       ] + profileDirectories + profileFiles + unreadable

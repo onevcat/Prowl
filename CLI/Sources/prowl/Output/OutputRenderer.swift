@@ -181,6 +181,14 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "sync",
+         let data = response.data,
+         let payload = try? data.decode(as: SyncCommandPayload.self)
+      {
+        print(syncText(payload))
+        return
+      }
+
       if response.command == "workflow",
          let data = response.data,
          let payload = try? data.decode(as: WorkflowCommandPayload.self)

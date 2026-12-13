@@ -59,6 +59,9 @@
       "$ref": "#/$defs/skillsResponse"
     },
     {
+      "$ref": "#/$defs/syncResponse"
+    },
+    {
       "$ref": "#/$defs/focusResponse"
     },
     {
@@ -5582,6 +5585,375 @@
             },
             "schema_version": {
               "const": "prowl.cli.canvas.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "syncWarning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "syncLastRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "finished_at",
+        "result"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "syncPendingConflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "paths"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "syncRemoteStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "reachable",
+            "unreachable",
+            "no_origin"
+          ]
+        },
+        "error_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch_exists": {
+          "type": "boolean"
+        },
+        "ahead": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visibility": {
+          "enum": [
+            "private",
+            "internal",
+            "public",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "syncStatusData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "state",
+        "config_path",
+        "unmerged_paths",
+        "changed_paths",
+        "file_count",
+        "warnings"
+      ],
+      "properties": {
+        "action": {
+          "const": "status"
+        },
+        "state": {
+          "enum": [
+            "not_set_up",
+            "not_connected",
+            "connected"
+          ]
+        },
+        "config_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "backend": {
+          "const": "git"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "git_operation": {
+          "enum": [
+            "merge",
+            "rebase",
+            "cherry_pick",
+            "revert",
+            "bisect"
+          ]
+        },
+        "unmerged_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending": {
+          "enum": [
+            "first_push",
+            "first_merge"
+          ]
+        },
+        "remote": {
+          "$ref": "#/$defs/syncRemoteStatus"
+        },
+        "pending_conflict": {
+          "$ref": "#/$defs/syncPendingConflict"
+        },
+        "last_run": {
+          "$ref": "#/$defs/syncLastRun"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/syncWarning"
+          }
+        }
+      }
+    },
+    "syncSetupData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "dry_run",
+        "config_path",
+        "remote",
+        "branch",
+        "remote_empty",
+        "visibility",
+        "row",
+        "choice",
+        "creates_repository",
+        "steps",
+        "warnings"
+      ],
+      "properties": {
+        "action": {
+          "const": "setup"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "config_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "remote_empty": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "enum": [
+            "private",
+            "internal",
+            "public",
+            "unknown"
+          ]
+        },
+        "row": {
+          "enum": [
+            "clone",
+            "initialize",
+            "commit"
+          ]
+        },
+        "choice": {
+          "enum": [
+            "none",
+            "merge",
+            "replace"
+          ]
+        },
+        "creates_repository": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/syncWarning"
+          }
+        }
+      }
+    },
+    "syncDisconnectData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "dry_run",
+        "config_path",
+        "removed"
+      ],
+      "properties": {
+        "action": {
+          "const": "disconnect"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "config_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "syncData": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/syncStatusData"
+        },
+        {
+          "$ref": "#/$defs/syncSetupData"
+        },
+        {
+          "$ref": "#/$defs/syncDisconnectData"
+        }
+      ]
+    },
+    "syncResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "sync"
+            },
+            "schema_version": {
+              "const": "prowl.cli.sync.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/syncData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "sync"
+            },
+            "schema_version": {
+              "const": "prowl.cli.sync.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

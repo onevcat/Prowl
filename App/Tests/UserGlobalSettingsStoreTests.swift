@@ -261,6 +261,16 @@ struct UserGlobalSettingsStoreTests {
     #expect(store.watchedPaths().contains(layout.profileURL(directoryName: gammaID.uuidString)))
   }
 
+  @Test func folderThatHoldsConfigIsWatched() throws {
+    let disk = RecordingStorage()
+    _ = try seedLegacy(sample, in: disk)
+    let store = disk.store(layout)
+    _ = try store.load(initialValue: .default)
+
+    // A rename that puts a new config folder in place changes only the parent folder.
+    #expect(store.watchedPaths().contains(layout.configDirectory.deletingLastPathComponent()))
+  }
+
   // MARK: - Order
 
   @Test func indexOrderIsAHint() throws {
