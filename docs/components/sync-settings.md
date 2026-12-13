@@ -95,6 +95,8 @@ open** on the Sync page. The CLI has no option for it: `prowl sync` runs only wh
   sidebar shows a yellow mark until it is fixed. A conflict shows the mark too, whatever started
   the sync.
 - **Undo the Pull** pauses it, so that it does not make the same conflict again.
+- **Only Bring In Changes** and `prowl sync pull` stay one-way: a change sends only an edit that is
+  not committed yet. Commits that a pull leaves to send go at the next launch or return to Prowl.
 - A successful **Sync Now**, **Finish Sync** or `prowl sync` ends the pause, and so does
   **Resume Automatic Sync**.
 - When a sync changes a setting while you edit it, Prowl does not save your edit over the new

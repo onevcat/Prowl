@@ -212,7 +212,7 @@ final class ConfigSyncAutomaticTests: XCTestCase {
     try fixture.writeProfile("A")
     do {
       let checked = await sync.localCheck()
-      XCTAssertEqual(checked, .something)
+      XCTAssertEqual(checked, .edited)
     }
     _ = try fixture.run(["add", "-A"], in: fixture.paths.config)
     _ = try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
@@ -225,6 +225,14 @@ final class ConfigSyncAutomaticTests: XCTestCase {
     do {
       let checked = await sync.localCheck()
       XCTAssertEqual(checked, .nothing)
+    }
+    // A commit after the sync (by hand, or the merge of a manual pull): clean, but ahead.
+    try fixture.writeProfile("B")
+    _ = try fixture.run(["add", "-A"], in: fixture.paths.config)
+    _ = try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
+    do {
+      let checked = await sync.localCheck()
+      XCTAssertEqual(checked, .committed)
     }
   }
 

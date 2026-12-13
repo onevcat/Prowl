@@ -95,7 +95,7 @@ struct ConfigAutoSyncFeatureTests {
     await world.advance(300)
     #expect(world.runs.value == 1)
 
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     await store.send(.changed(.config))
     await world.advance(20)
     await store.receive(\.debounceEnded)
@@ -108,7 +108,7 @@ struct ConfigAutoSyncFeatureTests {
   @Test(.dependencies) func aBurstOfChangesRunsAtMostTwoMinutesAfterItsStart() async {
     let world = World()
     let store = await launched(world)
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     for _ in 0..<12 {
       await store.send(.changed(.config))
       await world.advance(10)
@@ -130,7 +130,7 @@ struct ConfigAutoSyncFeatureTests {
     // A change in the window (the run's own write, or a user edit): no debounce.
     await store.send(.changed(.config))
     #expect(store.state.burstStartedAt == nil)
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     await world.advance(3)
     await store.receive(\.ownWindowEnded)
     await store.receive(\.localChecked)
@@ -168,7 +168,7 @@ struct ConfigAutoSyncFeatureTests {
     let store = await launched(world)
     #expect(store.state.isWaitingForRetry)
 
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     await store.send(.changed(.config))
     await world.advance(20)
     await store.send(.appBecameActive)
@@ -232,22 +232,61 @@ struct ConfigAutoSyncFeatureTests {
   @Test(.dependencies) func theWritesOfAManualPullAreNotSent() async {
     let world = World()
     let store = await launched(world)
-    // Only Bring In Changes writes files; then the run records itself in sync.json.
-    world.check.setValue(.something)
+    // Only Bring In Changes merged: a clean tree with commits ahead. Its writes come as change
+    // events, before or after its record in sync.json.
+    world.check.setValue(.committed)
     await store.send(.changed(.config))
-    await world.advance(2)
+    await world.advance(20)
+    await store.receive(\.localChecked)
     world.snapshot.withValue {
       $0.lastRun = SyncLastRun(action: "pull", finishedAt: world.time.value, result: "ok", errorCode: nil)
     }
     await store.send(.changed(.state))
     await store.receive(\.snapshotLoaded)
+    await store.send(.changed(.config))
     await world.advance(60)
     #expect(world.runs.value == 1)
 
-    // An edit after it is sent.
+    // The pull reached the remote: a return to the app soon after does not push.
+    await store.send(.appBecameActive)
+    await store.receive(\.activationChecked)
+    #expect(world.runs.value == 1)
+
+    // An edit is sent; the run commits it, so the tree is clean after it.
+    world.check.setValue(.edited)
     await store.send(.changed(.config))
     await world.advance(20)
     await store.receive(\.runFinished)
+    world.check.setValue(.nothing)
+    #expect(world.runs.value == 2)
+
+    // Five minutes after the pull, a return to the app brings in and sends.
+    await world.advance(5 * 60)
+    await store.send(.appBecameActive)
+    await store.receive(\.runFinished)
+    #expect(world.runs.value == 3)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  @Test(.dependencies) func aSkipDoesNotScheduleTheNextAttempt() async {
+    let world = World()
+    // A conflict from Sync Now is open: unmerged files are edits, and every run is a skip.
+    world.outcomes.setValue(Array(repeating: .skipped(.gitWork), count: 10))
+    world.check.setValue(.edited)
+    let store = makeStore(world)
+    await store.send(.start)
+    await store.receive(\.snapshotLoaded)
+    await world.advance(15)
+    await store.receive(\.runFinished)
+    await world.advance(30)
+    #expect(world.runs.value == 1)
+    #expect(store.state.status.finishedRuns == 0)
+
+    // The user resolves a file: one more attempt, then quiet again.
+    await store.send(.changed(.config))
+    await world.advance(20)
+    await store.receive(\.runFinished)
+    await world.advance(30)
     #expect(world.runs.value == 2)
     await store.skipInFlightEffects(strict: false)
   }
@@ -271,7 +310,7 @@ struct ConfigAutoSyncFeatureTests {
     await store.send(.changed(.state))
     await store.receive(\.snapshotLoaded)
     #expect(!store.state.isWaitingForRetry)
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     await world.advance(5)
     await store.send(.changed(.config))
     await world.advance(20)
@@ -304,7 +343,7 @@ struct ConfigAutoSyncFeatureTests {
       world.check.setValue(.nothing)
       await store.send(.run(.receive))
       await store.receive(\.runFinished)
-      world.check.setValue(.something)
+      world.check.setValue(.edited)
       await world.advance(3)
       await store.receive(\.ownWindowEnded)
       await store.receive(\.localChecked)
@@ -325,7 +364,7 @@ struct ConfigAutoSyncFeatureTests {
 
   @Test(.dependencies) func ordinaryEditsDoNotTripTheBreaker() async {
     let world = World()
-    world.check.setValue(.something)
+    world.check.setValue(.edited)
     let store = await launched(world)
     world.outcomes.setValue(Array(repeating: .synced(Self.payload(push: .pushed)), count: 13))
     for _ in 0..<13 {
@@ -335,7 +374,7 @@ struct ConfigAutoSyncFeatureTests {
       await world.advance(3)
       await store.receive(\.ownWindowEnded)
       await store.receive(\.localChecked)
-      world.check.setValue(.something)
+      world.check.setValue(.edited)
       await world.advance(40)
     }
     #expect(world.loopPauses.value == 0)
@@ -352,7 +391,7 @@ struct ConfigAutoSyncFeatureTests {
       world.check.setValue(.nothing)
       await store.send(.run(.receive))
       await store.receive(\.runFinished)
-      world.check.setValue(.something)
+      world.check.setValue(.edited)
       await world.advance(3)
       await store.receive(\.ownWindowEnded)
       await store.receive(\.localChecked)

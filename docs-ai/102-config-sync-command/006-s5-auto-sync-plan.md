@@ -236,6 +236,13 @@ paused headline, and the badge.
   Tests: `App/Tests/ConfigAutoSyncFeatureTests.swift`.
 - The automatic pause codes `ORIGIN_CHANGED`, `AUTO_SYNC_LOOP` and `PULL_UNDONE` are app-only:
   they are not in the CLI contract.
+- Change in the review of the code: the local check tells an edit (`edited`, not committed) from a
+  clean tree with commits ahead (`committed`). A change event sends only `edited` (or `unknown`);
+  the follow-up only `edited`. A clean tree with commits ahead is also what a manual pull leaves, so
+  it waits for the next remote refresh. This replaces a time window around manual runs. A skipped
+  run (Git work, off, paused) has no own window and no follow-up. A successful manual pull, push
+  or sync counts as a remote contact for the 5 min rule, and the engine reads the snapshot before
+  it decides on a return to the app.
 
 ## Refs
 

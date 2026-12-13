@@ -109,10 +109,14 @@ nonisolated public enum AutomaticSyncOutcome: Equatable, Sendable {
   case paused(code: String, message: String, notify: Bool)
 }
 
-/// What the local check finds to send, without the network and without the lock.
+/// What the local check finds to send, without the network and without the lock. Only an edit
+/// that is not committed yet is the work of the user for sure: a clean tree with commits ahead is
+/// also what a manual pull leaves, so a change event does not send it (the next remote refresh does).
 nonisolated public enum SyncLocalCheck: Equatable, Sendable {
-  /// A changed path, or commits ahead of the cache ref.
-  case something
+  /// A changed path that is not committed.
+  case edited
+  /// A clean tree with commits ahead of the cache ref.
+  case committed
   /// A clean tree with no commit ahead, also a clean tree without a commit.
   case nothing
   /// Commits without a cache ref to compare with, or a failed check: only a run can tell.
@@ -261,7 +265,7 @@ extension ConfigSync {
     guard let state = try? loadState(), let branch = state.git?.branch else { return .nothing }
     let backend = git
     guard let changed = try? await backend.changedPaths() else { return .unknown }
-    if !changed.isEmpty { return .something }
+    if !changed.isEmpty { return .edited }
     guard let head = try? await backend.git(["rev-parse", "--verify", "--quiet", "HEAD"]) else { return .unknown }
     // A clean folder without a commit has nothing to send.
     guard head.succeeded else { return .nothing }
@@ -269,7 +273,7 @@ extension ConfigSync {
     guard let ahead = try? await backend.git(["rev-list", "--count", "\(cache)..HEAD"]), ahead.succeeded else {
       return .unknown
     }
-    return (Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 ? .something : .nothing
+    return (Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 ? .committed : .nothing
   }
 
   /// Rules of `sync.json` after each recorded run: a successful `sync` ends the episode and the

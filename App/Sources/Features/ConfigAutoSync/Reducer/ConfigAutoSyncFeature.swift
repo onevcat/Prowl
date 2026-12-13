@@ -53,6 +53,8 @@ struct ConfigAutoSyncFeature {
     var echoPushes: [Date] = []
     var retryAttempt = 0
     var isWaitingForRetry = false
+    /// A change event came during a run that turned out to be a skip: it is a new burst then.
+    var changedWhileRunning = false
     /// The loop breaker tripped and its pause is not stored yet: no run until it is.
     var isBreakerTripped = false
   }
@@ -65,6 +67,7 @@ struct ConfigAutoSyncFeature {
     case debounceEnded
     case localChecked(SyncLocalCheck, Intent)
     case appBecameActive
+    case activationChecked
     case retryDelayEnded
     case resumed
     case run(Intent)
@@ -119,6 +122,7 @@ struct ConfigAutoSyncFeature {
 
       case .changed(.config):
         // The run's own writes; the check at the end of the window finds a change that is left.
+        if state.isRunning { state.changedWhileRunning = true }
         guard !state.isRunning, !state.isInOwnWindow else { return .none }
         let start = state.burstStartedAt ?? now
         state.burstStartedAt = start
@@ -133,17 +137,16 @@ struct ConfigAutoSyncFeature {
         let previous = state.status.snapshot
         state.$status.withLock { $0.snapshot = snapshot }
         var effects: [Effect<Action>] = []
-        if let run = snapshot.lastRun, run != previous.lastRun, !state.isRunning {
-          // A run of the page or the CLI. Its own writes are not an edit: Only Bring In Changes
-          // must not turn into a push. An edit after it is a new burst.
-          if let start = state.burstStartedAt, start <= run.finishedAt.addingTimeInterval(1) {
-            state.burstStartedAt = nil
-            effects.append(.cancel(id: CancelID.debounce))
+        if let run = snapshot.lastRun, run != previous.lastRun, run.result == "ok" {
+          // A pull, push or sync of the page or the CLI reached the remote too.
+          let transfers: Set<String> = [
+            SyncTransferAction.sync.rawValue, SyncTransferAction.pull.rawValue, SyncTransferAction.push.rawValue,
+          ]
+          if transfers.contains(run.action) {
+            state.lastRemoteRunAt = max(state.lastRemoteRunAt ?? run.finishedAt, run.finishedAt)
           }
           // A successful sync ends the episode, so the retry wait ends too.
-          if run.result == "ok", run.action == SyncTransferAction.sync.rawValue {
-            effects.append(resetRetry(&state))
-          }
+          if run.action == SyncTransferAction.sync.rawValue { effects.append(resetRetry(&state)) }
         }
         if snapshot.isConnected != previous.isConnected || snapshot.isEnabled != previous.isEnabled {
           effects.append(resetRetry(&state))
@@ -160,15 +163,20 @@ struct ConfigAutoSyncFeature {
         return check(.send)
 
       case .localChecked(let result, let intent):
-        let runs = intent == .followUp ? result == .something : result != .nothing
+        // An edit is sent; a clean tree with commits ahead (a manual pull's merge) waits for the
+        // next remote refresh. The follow-up of a run sends only an edit.
+        let runs = result == .edited || (intent == .send && result == .unknown)
         return runs ? .send(.run(intent)) : .none
 
       case .appBecameActive:
-        // Git work in a terminal changes only `.git`, so the snapshot is read again here.
-        // Before the launch run, `.start` reads it and the launch run follows.
+        // Before the launch run, `.start` reads the snapshot and the launch run follows. After it,
+        // the snapshot is read first: a manual run in the meantime is a remote contact.
         guard state.hasLaunchRun else { return .none }
+        return .concatenate(loadSnapshot(), .send(.activationChecked))
+
+      case .activationChecked:
         let isOld = state.lastRemoteRunAt.map { now.timeIntervalSince($0) >= Self.activationAge } ?? true
-        return .merge(loadSnapshot(), isOld ? .send(.run(.receive)) : .none)
+        return isOld ? .send(.run(.receive)) : .none
 
       case .retryDelayEnded:
         state.isWaitingForRetry = false
@@ -192,6 +200,7 @@ struct ConfigAutoSyncFeature {
         }
         state.isRunning = true
         state.isInOwnWindow = true
+        state.changedWhileRunning = false
         state.$status.withLock { $0.isRunning = true }
         return .merge(
           .cancel(id: CancelID.window),
@@ -205,6 +214,23 @@ struct ConfigAutoSyncFeature {
             }
             await send(.runFinished(result, intent))
           })
+
+      case .runFinished(.success(.skipped), _):
+        // Nothing was written and the remote was not reached: no own window, no follow-up, and
+        // no refresh of the page. The next independent trigger tries again.
+        state.isRunning = false
+        state.isInOwnWindow = false
+        state.$status.withLock { $0.isRunning = false }
+        var effects: [Effect<Action>] = [loadSnapshot()]
+        if state.changedWhileRunning {
+          state.changedWhileRunning = false
+          effects.append(.send(.changed(.config)))
+        }
+        if let queued = state.queued {
+          state.queued = nil
+          effects.append(.send(.run(queued)))
+        }
+        return .merge(effects)
 
       case .runFinished(let result, let intent):
         state.isRunning = false
