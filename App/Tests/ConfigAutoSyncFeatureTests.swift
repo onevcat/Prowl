@@ -47,7 +47,10 @@ struct ConfigAutoSyncFeatureTests {
     var client = ConfigSyncClient.testValue
     client.automaticSync = {
       world.runs.withValue { $0 += 1 }
-      return world.outcomes.withValue { $0.isEmpty ? .synced(Self.payload()) : $0.removeFirst() }
+      let outcome = world.outcomes.withValue { $0.isEmpty ? .synced(Self.payload()) : $0.removeFirst() }
+      // A sync commits the edits, so the tree is clean after it (a skip writes nothing).
+      if case .synced = outcome { world.check.setValue(.nothing) }
+      return outcome
     }
     client.localCheck = { world.check.value }
     client.automaticSnapshot = { world.snapshot.value }
@@ -368,15 +371,17 @@ struct ConfigAutoSyncFeatureTests {
     let store = await launched(world)
     world.outcomes.setValue(Array(repeating: .synced(Self.payload(push: .pushed)), count: 13))
     for _ in 0..<13 {
+      world.check.setValue(.edited)
       await store.send(.changed(.config))
       await world.advance(20)
       await store.receive(\.runFinished)
       await world.advance(3)
       await store.receive(\.ownWindowEnded)
       await store.receive(\.localChecked)
-      world.check.setValue(.edited)
       await world.advance(40)
     }
+    // One run for each edit, and no run that follows a run by itself.
+    #expect(world.runs.value == 14)
     #expect(world.loopPauses.value == 0)
     await store.skipInFlightEffects(strict: false)
   }
