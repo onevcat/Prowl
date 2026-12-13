@@ -155,24 +155,6 @@ jobs:
       - uses: ./.github/actions/setup-macos
         with:
           stage-tools: 'true'
-      # Measure a smaller archive without priming any changed source files.
-      # Preserve the original build and its source times before running Xcode.
-      - name: Measure the implicit module cache
-        if: github.ref == 'refs/pull/1233/merge'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -s "$PROWL_DERIVED_DATA_PATH/source-times.json"
-          modules="$PROWL_DERIVED_DATA_PATH/ModuleCache.noindex"
-          du -sh "$PROWL_DERIVED_DATA_PATH" "$modules" || true
-          mv "$modules" "$(mktemp -d "$RUNNER_TEMP/unused-modules.XXXXXX")/"
-          du -sh "$PROWL_DERIVED_DATA_PATH"
-      - name: Repack the incoming test slice
-        if: github.ref == 'refs/pull/1233/merge'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PROWL_DERIVED_DATA_PATH }}
-          key: ${{ env.APP_CACHE_PREFIX }}slice-${{ matrix.slice }}-lean-${{ github.run_id }}
       - name: Stage resources and identify workspace inputs
         run: |
           make sync-cli-version embed-docs embed-skills
