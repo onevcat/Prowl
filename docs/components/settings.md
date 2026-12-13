@@ -45,8 +45,14 @@ and opens that section's root.
 ## Where settings live on disk
 
 - **Global:** `~/.prowl/settings.json`
-- **Global custom commands + agent profiles + workflow settings:** `~/.prowl/global.user.json`
-- **Your workflow files:** `~/.prowl/workflows/*.pwlworkflow` (per repository: `<repo root>/.prowl/workflows/*.pwlworkflow`)
+- **Portable user data:** `~/.prowl/config/` — one folder per Agent Profile
+  (`profiles/<uuid>/profile.json`, order in `profiles/index.json`), Global custom commands
+  (`commands.json`), and workflow settings (`workflow-preferences.json`). You can back up,
+  commit, or sync this folder. Commands and Extra Arguments are copied as you typed them, so
+  look for tokens and paths before you share it. See [sync-settings](sync-settings.md).
+- **Data for this Mac only:** `~/.prowl/global.local.json` — Agent Profile environment
+  variable values and workflow settings for one repository path.
+- **Your workflow files:** `~/.prowl/config/workflows/*.pwlworkflow` (per repository: `<repo root>/.prowl/workflows/*.pwlworkflow`)
 - **Per-repo:** `~/.prowl/repo/<repo-name>-<hash>/prowl.json`
 - **Per-repo custom commands + agent profile default/memory:** `~/.prowl/repo/<repo-name>-<hash>/prowl.user.json`
 - **Dedicated agent profile homes:** `~/.prowl/agent-profiles/<uuid>/`

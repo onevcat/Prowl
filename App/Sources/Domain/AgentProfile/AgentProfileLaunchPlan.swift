@@ -446,6 +446,8 @@ nonisolated enum AgentProfileEnvironmentPolicy {
     case invalidName
     case reservedName
     case invalidValue
+    /// The row has no value on this Mac (docs-ai 101).
+    case missingValue
   }
 
   /// Account-home variables come from the adapters, not a hardcoded list; the
@@ -492,6 +494,7 @@ nonisolated enum AgentProfileEnvironmentPolicy {
     if !isValidName(name) { return .invalidName }
     if isReserved(name) { return .reservedName }
     if !isValidValue(override.value) { return .invalidValue }
+    if !override.hasValue { return .missingValue }
     return nil
   }
 

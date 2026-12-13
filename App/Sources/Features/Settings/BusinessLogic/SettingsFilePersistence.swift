@@ -6,6 +6,18 @@ nonisolated struct SettingsFileStorage: Sendable {
   var load: @Sendable (URL) throws -> Data
   var save: @Sendable (Data, URL) throws -> Void
   var create: (@Sendable (Data, URL, URL?) throws -> Void)?
+  /// The names of the items in a directory; empty when the directory does not exist.
+  /// A storage without it cannot find files that it did not write (docs-ai 101).
+  var list: (@Sendable (URL) throws -> [String])?
+  /// Removes one file, or one empty directory. A missing item is not an error.
+  var remove: (@Sendable (URL) throws -> Void)?
+  /// Calls `onChange` after one of the paths changes on disk, until the watch is cancelled.
+  /// A storage without it does not see external changes.
+  var watch: (@Sendable (_ paths: [URL], _ onChange: @escaping @Sendable () -> Void) -> SettingsFileWatch)?
+}
+
+nonisolated struct SettingsFileWatch: Sendable {
+  var cancel: @Sendable () -> Void
 }
 
 nonisolated enum SettingsFileStorageKey: DependencyKey {
@@ -25,6 +37,37 @@ nonisolated enum SettingsFileStorageKey: DependencyKey {
       save: { data, url in try SymlinkPreservingFileWriter.write(data, to: url) },
       create: { data, url, source in
         try SymlinkPreservingFileWriter.create(data, to: url, preservingLinkAt: source)
+      },
+      list: { url in
+        do {
+          return try FileManager.default.contentsOfDirectory(atPath: url.path(percentEncoded: false))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+          return []
+        }
+      },
+      remove: { url in
+        // `rmdir`/`unlink` semantics: a directory that still holds files stays.
+        let path = url.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0 else {
+          guard errno == ENOENT else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+          }
+          return
+        }
+        let result = (info.st_mode & S_IFMT) == S_IFDIR ? rmdir(path) : unlink(path)
+        guard result == 0 || errno == ENOENT else {
+          throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path])
+        }
+      },
+      watch: { paths, onChange in
+        // A sync tool or a Git checkout writes many files in a short time: wait for a pause.
+        let debounce = SettingsFileChangeDebounce(onChange: onChange)
+        let watcher = WorkflowChangeWatcher(paths: paths) { debounce.signal() }
+        return SettingsFileWatch {
+          watcher.cancel()
+          debounce.cancel()
+        }
       }
     )
   }
@@ -55,7 +98,9 @@ extension SettingsFileStorage {
     let storage = InMemorySettingsFileStorage()
     return SettingsFileStorage(
       load: { try storage.load($0) },
-      save: { try storage.save($0, $1) }
+      save: { try storage.save($0, $1) },
+      list: { storage.list($0) },
+      remove: { storage.remove($0) }
     )
   }
 }
@@ -83,6 +128,26 @@ nonisolated final class InMemorySettingsFileStorage: @unchecked Sendable {
     dataByURL[url] = data
   }
 
+  /// The names of the files and folders directly in `directory`.
+  func list(_ directory: URL) -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    let prefix = directory.standardizedFileURL.pathComponents
+    var names: Set<String> = []
+    for url in dataByURL.keys {
+      let components = url.standardizedFileURL.pathComponents
+      guard components.count > prefix.count, Array(components.prefix(prefix.count)) == prefix else { continue }
+      names.insert(components[prefix.count])
+    }
+    return names.sorted()
+  }
+
+  /// Removes a file. Folders are implicit, so the removal of a folder does nothing.
+  func remove(_ url: URL) {
+    lock.lock()
+    defer { lock.unlock() }
+    dataByURL[url] = nil
+  }
 }
 
 nonisolated struct SettingsFileKeyID: Hashable, Sendable {
@@ -156,5 +221,33 @@ nonisolated struct SettingsFileKey: SharedKey {
 nonisolated extension SharedReaderKey where Self == SettingsFileKey.Default {
   static var settingsFile: Self {
     Self[SettingsFileKey(), default: .default]
+  }
+}
+
+/// Calls `onChange` one time after the signals stop for `delay`.
+nonisolated final class SettingsFileChangeDebounce: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "com.onevcat.prowl.settings-file-watch", qos: .utility)
+  private let delay: DispatchTimeInterval
+  private let onChange: @Sendable () -> Void
+  private var generation = 0
+
+  init(delay: DispatchTimeInterval = .milliseconds(300), onChange: @escaping @Sendable () -> Void) {
+    self.delay = delay
+    self.onChange = onChange
+  }
+
+  func signal() {
+    queue.async {
+      self.generation += 1
+      let generation = self.generation
+      self.queue.asyncAfter(deadline: .now() + self.delay) {
+        guard generation == self.generation else { return }
+        self.onChange()
+      }
+    }
+  }
+
+  func cancel() {
+    queue.async { self.generation += 1 }
   }
 }

@@ -10,7 +10,7 @@ struct WorkflowCommand: ParsableCommand {
     commandName: "workflow",
     abstract: "Discover, validate, and run Agent Workflow definitions.",
     discussion: """
-      Definitions are .pwlworkflow bundles (`prowl.workflow/v1`) found in the app bundle, ~/.prowl/workflows, \
+      Definitions are .pwlworkflow bundles (`prowl.workflow/v1`) found in the app bundle, ~/.prowl/config/workflows, \
       and <repo>/.prowl/workflows. `validate` and `schema` work with Prowl closed; every other \
       subcommand needs the running app.
       """,

@@ -217,9 +217,12 @@ appears in the typed command, shell history, or scrollback. Rules:
   `COPILOT_HOME`, `QWEN_HOME`, `PI_CODING_AGENT_DIR`, and `CLINE_DATA_DIR`) — a custom home must go
   through **Use Dedicated Home**, which always wins over a same-named row.
 - Later duplicate names win (shell-export semantics).
-- Values are stored in plaintext in `~/.prowl/global.user.json` (kept
-  owner-only, `0600`); the Launch Preview shows only the `$PROWL_ENV_*`
-  references, never the values.
+- Values are stored in plaintext in `~/.prowl/global.local.json` (kept
+  owner-only, `0600`), not in the portable `~/.prowl/config/` folder; the Launch
+  Preview shows only the `$PROWL_ENV_*` references, never the values.
+- A profile that comes from the config folder of another Mac has the variable
+  names but no values. Such a row shows a warning and is not applied at launch
+  until you enter a value on this Mac.
 - Launch-scoped by design: manual launches, resumed sessions, and restored
   panes intentionally run with your default environment. Re-launch through
   the Agents menu to get the profile's environment again.
@@ -318,7 +321,9 @@ still work; `create … --profile <amp-profile> --prompt -` fails without creati
 
 | What | Where |
 |------|-------|
-| Profiles + seeding flag | `~/.prowl/global.user.json` |
+| One profile (no environment values) | `~/.prowl/config/profiles/<uuid>/profile.json` |
+| Menu order + seeding flag | `~/.prowl/config/profiles/index.json` |
+| Environment variable values | `~/.prowl/global.local.json` |
 | Per-repo default + launch memory | `~/.prowl/repo/<name>-<hash>/prowl.user.json` |
 | Dedicated profile homes | `~/.prowl/agent-profiles/<uuid>/` |
 

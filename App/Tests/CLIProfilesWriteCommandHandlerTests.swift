@@ -473,8 +473,7 @@ struct CLIProfilesWriteCommandHandlerTests {
         settings.agentProfiles
           == [expected, AgentProfile(id: id, name: "Deep", runtime: .claude, model: "opus")])
       #expect(settings.disabledWorkflowIDs == ["user/review"])
-      let saved = try JSONDecoder().decode(
-        UserGlobalSettings.self, from: disk.storage.load(ProwlPaths.userGlobalSettingsURL))
+      let saved = try storedUserGlobalSettings(anchoredAt: ProwlPaths.userGlobalSettingsURL, in: disk.storage)
       #expect(saved == settings)
     }
   }

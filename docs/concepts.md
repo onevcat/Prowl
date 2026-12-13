@@ -77,10 +77,12 @@ all agents and their statuses is the
 ## Where Prowl stores things
 
 - **Global settings:** `~/.prowl/settings.json`
+- **Portable user data:** `~/.prowl/config/` (Agent Profiles, Global custom commands, workflow
+  settings) — the folder to back up, commit, or sync, after a look for secrets in your commands
 - **Per-repository settings:** `~/.prowl/repo/<repo-name>-<hash>/prowl.json`
 - **Per-repository user custom commands:** `~/.prowl/repo/<repo-name>-<hash>/prowl.user.json`
 - **Per-workspace metadata:** `<workspace>/.prowl/workspace.json`
-- **Workflow files:** `~/.prowl/workflows/*.pwlworkflow` and `<repo root>/.prowl/workflows/*.pwlworkflow`;
+- **Workflow files:** `~/.prowl/config/workflows/*.pwlworkflow` and `<repo root>/.prowl/workflows/*.pwlworkflow`;
   runs leave `~/.prowl/logs/workflow-runs/<root-name>-<root-hash>/YYYY-MM/<run-id>/`
 - **CLI socket:** `~/Library/Application Support/com.onevcat.prowl/cli.sock`
   (overridable with `PROWL_CLI_SOCKET`)

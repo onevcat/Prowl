@@ -58,7 +58,9 @@ struct AgentProfilesFeature {
         // Dismissing returns the split view to the Agents root before the
         // trash effect runs, so it cannot be cancelled with the destination.
         state.path.removeAll()
-        guard trashFiles else { return .none }
+        // Do not trash the files of a profile that is still stored: a removal that was not
+        // saved comes back at the next launch, and would then have no home.
+        guard trashFiles, state.$settings.saveError == nil else { return .none }
         let client = homeClient
         return .run { _ in
           do {

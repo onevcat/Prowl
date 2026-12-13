@@ -31,8 +31,7 @@ struct WorkflowsSettingsFeature {
 
     init(
       scope: WorkflowSettingsScope = .global,
-      userDirectory: URL = WorkflowSources.userDirectory(
-        home: FileManager.default.homeDirectoryForCurrentUser)
+      userDirectory: URL = ProwlPaths.userWorkflowsDirectory
     ) {
       settingsScope = scope
       catalog = .empty(userDirectory: userDirectory)

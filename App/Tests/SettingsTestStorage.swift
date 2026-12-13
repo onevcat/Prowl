@@ -28,3 +28,9 @@ nonisolated final class SettingsTestStorage: @unchecked Sendable {
     dataByURL[url] = data
   }
 }
+
+/// The user-global settings as a new launch reads them from `storage` (docs-ai 101).
+func storedUserGlobalSettings(anchoredAt url: URL, in storage: SettingsFileStorage) throws -> UserGlobalSettings {
+  try UserGlobalSettingsStore(layout: UserGlobalSettingsLayout(legacyURL: url), storage: storage)
+    .load(initialValue: .default)
+}

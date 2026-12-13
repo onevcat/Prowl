@@ -57,6 +57,8 @@ final class WorkflowCommandExecutorTests: XCTestCase {
     let executor = executor()
 
     XCTAssertEqual(executor.inferredScope(of: root.appending(path: "home/.prowl/workflows/review.pwlworkflow")), .user)
+    XCTAssertEqual(
+      executor.inferredScope(of: root.appending(path: "home/.prowl/config/workflows/review.pwlworkflow")), .user)
     XCTAssertEqual(executor.inferredScope(of: root.appending(path: "repo/.prowl/workflows/review.pwlworkflow")), .repo)
     XCTAssertEqual(executor.inferredScope(of: root.appending(path: "elsewhere/review.pwlworkflow")), .user)
 

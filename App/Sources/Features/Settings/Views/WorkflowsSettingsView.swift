@@ -111,6 +111,8 @@ struct WorkflowSettingsSections: View {
       }
     }
 
+    UserSettingsProblemsSection()
+
     if let blocker = store.cliBlocker {
       cliSection(blocker)
     }

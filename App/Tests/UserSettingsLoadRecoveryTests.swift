@@ -31,7 +31,8 @@ struct UserSettingsLoadRecoveryTests {
       #expect($settings.saveError == nil)
       var expected = recovered
       expected.didSeedAgentProfiles = true
-      #expect(try JSONDecoder().decode(UserGlobalSettings.self, from: storage.load(url)) == expected)
+      #expect(try storedUserGlobalSettings(anchoredAt: url, in: storage) == expected)
+      #expect(try storage.load(url) == data)
     }
   }
 }

@@ -809,7 +809,7 @@ prowl workflow schema [--action] [--json]                          # workflow or
   with `WORKFLOW_INVALID`; in JSON the full validate payload (`path`, `valid`, `workflow`,
   `diagnostics[]` with `severity`, `code`, `message`, optional `line`/`column`) is under
   `.error.details`, and a valid file returns it under `.data`. The scope decides whether a
-  `prowl.*` id is allowed; it is inferred from the file's directory (`~/.prowl/workflows` →
+  `prowl.*` id is allowed; it is inferred from the file's directory (`~/.prowl/config/workflows` or the old `~/.prowl/workflows` →
   user, any other `.prowl/workflows` → repo, elsewhere → user) unless `--scope` says
   otherwise. When the `prowl` binary is not inside an app bundle (a development build with
   `PROWL_SKILLS_DIR` unset), `skill:` references cannot be checked and are reported as
