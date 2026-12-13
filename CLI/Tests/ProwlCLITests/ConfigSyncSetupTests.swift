@@ -527,6 +527,56 @@ final class ConfigSyncSetupTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: config.appending(path: ".git/index")), index)
   }
 
+  // MARK: - Review round 3
+
+  func testChangedOriginIsANewDestination() async throws {
+    let first = try fixture.populatedRemote("first", profiles: ["A"])
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(first.path)))
+    let second = try fixture.bareRemote("second")
+    try fixture.run(["remote", "set-url", "origin", second.path], in: fixture.paths.config)
+
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(second.path)))
+
+    XCTAssertEqual(try ConfigSyncState.load(from: fixture.paths.state)?.git?.remoteBranchSeen, false)
+    let pending = try await fixture.sync().status().pending
+    XCTAssertEqual(pending, .firstPush)
+  }
+
+  func testPushRewriteToAnotherURLStopsSetupBeforeItConnects() async throws {
+    let remote = try fixture.populatedRemote("shared", profiles: ["A"])
+    let config = fixture.base.appending(path: "gitconfig-push-rewrite")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8)
+      + "[url \"/elsewhere/\"]\n\tpushInsteadOf = \(fixture.base.path(percentEncoded: false))\n")
+      .write(to: config, atomically: true, encoding: .utf8)
+    let sync = fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": config.path(percentEncoded: false)])
+
+    // The clone row: config/ is not replaced.
+    await assertSyncError(ConfigSyncErrorCode.pushURLUnsupported) {
+      _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.config.path(percentEncoded: false)))
+
+    // The commit row: no origin and no connection stay behind.
+    try fixture.writeProfile("B")
+    let empty = try fixture.bareRemote("empty")
+    await assertSyncError(ConfigSyncErrorCode.pushURLUnsupported) {
+      _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(empty.path)))
+    }
+    XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), [])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.state.path(percentEncoded: false)))
+  }
+
+  func testEmbeddedRepositoryAdviceKeepsItsHistory() async throws {
+    try fixture.writeProfile("A")
+    let inner = fixture.paths.config.appending(path: "workflows/mine", directoryHint: .isDirectory)
+    try fixture.run(["init", "-q", "-b", "main"], in: inner)
+
+    let status = try await fixture.sync().status()
+
+    let message = try XCTUnwrap(status.warnings.first { $0.code == SyncWarning.embeddedRepository }?.message)
+    XCTAssertFalse(message.contains("remove"))
+  }
+
   // MARK: - GitHub through gh
 
   func testCreateUsesAnExistingPrivateRepository() async throws {

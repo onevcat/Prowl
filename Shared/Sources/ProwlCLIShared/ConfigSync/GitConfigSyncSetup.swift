@@ -82,18 +82,18 @@ extension GitConfigSyncBackend {
       if plan.commits { try await commitLocalChanges() }
       if plan.existingOrigin == nil {
         try await require(git(["remote", "add", "origin", plan.remote.url]), "Cannot add the remote")
+        // A `url.*.pushInsteadOf` rule can send pushes elsewhere; Git applies it only to a remote.
+        guard let added = try await origin(), try await originHasOneEndpoint(added) else {
+          _ = try await git(["remote", "remove", "origin"])
+          throw Self.pushURLUnsupported()
+        }
       }
     }
 
-    // A branch that an earlier setup saw stays seen, so its absence is a deletion. That holds only
-    // for the same connection: an `origin` that setup adds now is a new destination.
-    let seenBefore =
-      plan.existingOrigin != nil && previous?.backend == Self.id && previous?.git?.branch == plan.branch
-      && previous?.git?.remoteBranchSeen == true
     let state = ConfigSyncState(
       backend: Self.id,
       git: ConfigSyncGitState(
-        branch: plan.branch, remoteBranchSeen: plan.remoteHasBranch || seenBefore, firstMerge: plan.choice == .merge),
+        branch: plan.branch, remoteBranchSeen: plan.remoteHasBranch, firstMerge: plan.choice == .merge),
       lastRun: previous?.lastRun)
     try state.save(to: paths.state)
     return payload(plan, dryRun: false)
@@ -168,7 +168,7 @@ extension GitConfigSyncBackend {
     guard try await originHasOneEndpoint(origin) else {
       throw ConfigSyncError(
         ConfigSyncErrorCode.pushURLUnsupported,
-        "origin has a push URL that is not its fetch URL. Remove it with `git remote set-url --delete --push`.")
+        Self.pushURLUnsupported().message)
     }
     return origin
   }
@@ -385,6 +385,11 @@ extension GitConfigSyncBackend {
     guard head.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == branch, !files.stdout.isEmpty else {
       throw ConfigSyncError(ConfigSyncErrorCode.replaceFailed, "The clone of \(branch) is empty or incomplete.")
     }
+    let cloneOrigin = try await shell.git(["remote", "get-url", "origin"], repository: clone)
+    guard
+      try await originHasOneEndpoint(
+        cloneOrigin.stdout.trimmingCharacters(in: .whitespacesAndNewlines), repository: clone)
+    else { throw Self.pushURLUnsupported() }
     try addLocalExclude(in: clone)
 
     let old = paths.root.appending(path: "config.sync-old-\(token)", directoryHint: .isDirectory)
@@ -399,6 +404,13 @@ extension GitConfigSyncBackend {
     }
     // The old folder stays next to config/ when the Trash is not available.
     if hadConfig { try? trash(old) }
+  }
+
+  static func pushURLUnsupported() -> ConfigSyncError {
+    ConfigSyncError(
+      ConfigSyncErrorCode.pushURLUnsupported,
+      "Git pushes to a different URL than it fetches from (a push URL of origin, or a url.*.pushInsteadOf rule in "
+        + "your Git config). Prowl syncs only when the two are the same repository URL.")
   }
 
   @discardableResult

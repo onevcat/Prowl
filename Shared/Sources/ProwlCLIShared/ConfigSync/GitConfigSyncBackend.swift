@@ -42,7 +42,7 @@ nonisolated struct ConfigFolderDiscovery: Equatable, Sendable {
         SyncWarning(
           code: SyncWarning.embeddedRepository,
           message: "\(folder) is a Git repository of its own. Git stores only its commit, not its files, so they are "
-            + "not in the backup. Sync that repository by itself, or remove its .git folder.",
+            + "not in the backup. Sync that repository by itself.",
           path: folder)
       }
   }
@@ -223,8 +223,9 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
 
   /// The fetch URL and the push URLs of `origin` must be the same single URL, so the fetch, the
   /// checks and the push use one repository.
-  func originHasOneEndpoint(_ fetchURL: String) async throws -> Bool {
-    let push = try await git(["remote", "get-url", "--push", "--all", "origin"])
+  func originHasOneEndpoint(_ fetchURL: String, repository: URL? = nil) async throws -> Bool {
+    let push = try await shell.git(
+      ["remote", "get-url", "--push", "--all", "origin"], repository: repository ?? config)
     let urls = push.stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
     return urls == [fetchURL]
   }
