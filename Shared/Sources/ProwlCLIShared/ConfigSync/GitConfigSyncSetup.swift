@@ -20,15 +20,19 @@ nonisolated public struct GitSyncSetupRequest: Equatable, Sendable {
   public var dryRun: Bool
   /// The user checked the findings, and the commit may contain them.
   public var allowFindings: Bool
+  /// Settings connects with automatic sync on; `prowl sync setup` connects with it off (S5).
+  public var enablesAutomaticSync: Bool
 
   public init(
-    remote: Remote, branch: String? = nil, choice: Choice? = nil, dryRun: Bool = false, allowFindings: Bool = false
+    remote: Remote, branch: String? = nil, choice: Choice? = nil, dryRun: Bool = false, allowFindings: Bool = false,
+    enablesAutomaticSync: Bool = false
   ) {
     self.remote = remote
     self.branch = branch
     self.choice = choice
     self.dryRun = dryRun
     self.allowFindings = allowFindings
+    self.enablesAutomaticSync = enablesAutomaticSync
   }
 }
 
@@ -110,7 +114,10 @@ extension GitConfigSyncBackend {
       backend: Self.id,
       git: ConfigSyncGitState(
         branch: plan.branch, remoteBranchSeen: plan.remoteHasBranch, firstMerge: plan.choice == .merge),
-      lastRun: previous?.lastRun)
+      lastRun: previous?.lastRun,
+      autoSync: ConfigSyncAutoSync(
+        enabled: request.enablesAutomaticSync,
+        destination: request.enablesAutomaticSync ? try await origin().map(ConfigSyncGitRemote.redacted) : nil))
     try state.save(to: paths.state)
     return payload(plan, dryRun: false)
   }

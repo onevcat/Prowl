@@ -60,10 +60,22 @@ nonisolated public struct ConfigSync: Sendable {
     guard var state = try loadState(), state.backend == GitConfigSyncBackend.id, state.git != nil else {
       throw GitConfigSyncBackend.notConnected()
     }
+    return try await recordingLocked(action, dryRun: dryRun, state: &state, body)
+  }
+
+  /// The caller holds the lock. `adjust` changes the state before the one save of the run: with
+  /// `nil` after a success, with the error after a failure.
+  func recordingLocked<T: Sendable>(
+    _ action: String, dryRun: Bool, state: inout ConfigSyncState,
+    adjust: (inout ConfigSyncState, (any Error)?) -> Void = { _, _ in },
+    _ body: (inout ConfigSyncState) async throws -> T
+  ) async throws -> T {
     do {
       let value = try await body(&state)
       if !dryRun {
         state.lastRun = SyncLastRun(action: action, finishedAt: Date(), result: "ok", errorCode: nil)
+        Self.applyAutomaticRules(action: action, succeeded: true, state: &state)
+        adjust(&state, nil)
         try state.save(to: paths.state)
       }
       return value
@@ -71,6 +83,7 @@ nonisolated public struct ConfigSync: Sendable {
       if !dryRun, !(error is CancellationError) {
         let code = (error as? ConfigSyncError)?.code ?? ConfigSyncErrorCode.failed
         state.lastRun = SyncLastRun(action: action, finishedAt: Date(), result: "failed", errorCode: code)
+        adjust(&state, error)
         try? state.save(to: paths.state)
       }
       throw error
@@ -85,7 +98,7 @@ nonisolated public struct ConfigSync: Sendable {
     return SyncDisconnectPayload(dryRun: dryRun, configPath: paths.config.path(percentEncoded: false), removed: exists)
   }
 
-  private func loadState() throws -> ConfigSyncState? {
+  func loadState() throws -> ConfigSyncState? {
     try ConfigSyncState.load(from: paths.state)
   }
 

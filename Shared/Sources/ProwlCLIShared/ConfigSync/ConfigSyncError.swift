@@ -56,4 +56,11 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let findingsBlockCommit = "FINDINGS_BLOCK_COMMIT"
   public static let findingsBlockPush = "FINDINGS_BLOCK_PUSH"
   public static let changedDuringRun = "CONFIG_CHANGED_DURING_RUN"
+  /// Automatic sync (app only, never in the CLI contract): the origin is not the one that automatic
+  /// sync was turned on for.
+  public static let originChanged = "ORIGIN_CHANGED"
+  /// Automatic sync: echo pushes repeat, so two writers keep changing the settings.
+  public static let autoSyncLoop = "AUTO_SYNC_LOOP"
+  /// Automatic sync: the user undid a pull, so it waits for them.
+  public static let pullUndone = "PULL_UNDONE"
 }

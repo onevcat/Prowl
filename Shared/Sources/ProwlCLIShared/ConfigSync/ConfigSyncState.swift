@@ -46,17 +46,20 @@ nonisolated public struct ConfigSyncState: Codable, Equatable, Sendable {
   public var git: ConfigSyncGitState?
   public var pendingConflict: ConfigSyncPendingConflict?
   public var lastRun: SyncLastRun?
+  /// Automatic sync of the app (S5). A CLI run keeps it and never shows it.
+  public var autoSync: ConfigSyncAutoSync?
 
   public init(
     version: Int = Self.currentVersion, backend: String, git: ConfigSyncGitState?,
     pendingConflict: ConfigSyncPendingConflict? = nil,
-    lastRun: SyncLastRun? = nil
+    lastRun: SyncLastRun? = nil, autoSync: ConfigSyncAutoSync? = nil
   ) {
     self.version = version
     self.backend = backend
     self.git = git
     self.pendingConflict = pendingConflict
     self.lastRun = lastRun
+    self.autoSync = autoSync
   }
 
   enum CodingKeys: String, CodingKey {
@@ -65,6 +68,7 @@ nonisolated public struct ConfigSyncState: Codable, Equatable, Sendable {
     case git
     case pendingConflict = "pending_conflict"
     case lastRun = "last_run"
+    case autoSync = "auto_sync"
   }
 
   /// `nil` when the file does not exist. A file that exists but cannot be read is an error: the
