@@ -39,11 +39,13 @@ identifiers, timing data and its own result bundle. Check the JSONL
 `status` before comparing times.
 
 ```bash
-make benchmark-build
+make benchmark-build BUILD_BENCHMARK_SCENARIO=test-cas-cold
 # Change two implementation files and one test, then measure the first build.
 make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental
 # Keep the same input for three more samples.
 make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental BUILD_BENCHMARK_SAMPLES=3
+# Measure a compiler-cache rebuild separately.
+make benchmark-build BUILD_BENCHMARK_SCENARIO=test-cas-warm
 ```
 
 To isolate one trial without the benchmark driver, use a disposable directory.
@@ -103,8 +105,8 @@ byte-for-byte identical to the build before the Git change. Compare module
 hashes from the same path, Xcode build and flags before drawing this conclusion
 for another edit. Keep helpers at file scope if several callers need them.
 
-The separate CLI build, smoke, unit and integration commands took 36–44 s in
-two warm trials. The combined `make test-cli` target took 22–31 s, excluding
+The separate CLI build, smoke, unit and integration commands took 31–44 s in
+warm trials. The combined `make test-cli` target initially took 22–31 s, excluding
 smoke. The initial separate commands took 187 s under a different machine load.
 Both command sequences verified 373 XCTest units, 75 Swift Testing tests,
 117 socket tests and 8 relay tests.
@@ -129,6 +131,34 @@ measurement fixtures, parallel swift-format lint and SwiftLint concurrently.
 The naming and localization checks use the same worker pool. Two samples took
 27.02 and 26.63 s, down from about 70 s. `make check-ci` stages the manual
 and runs the previous read-only checks with three workers.
+
+## The first edit after a compiler-cache rebuild
+
+Do the edit before discarding DerivedData if the question is how long an
+ordinary edit takes. On the default paths a fresh three-file edit took 59.76 s,
+restoring earlier contents took 42.93 s and the next no-edit run took 34.14 s.
+Only three Swift files compiled for the fresh edit.
+
+A different sequence first removed DerivedData and reused the compiler
+cache. The next three-file edit took 92.95 s. The driver scheduled all 711
+app sources and the 61 inputs of the edited test bundle. This measurement
+preceded the system log change below. To reproduce the scheduling decision,
+add `-driver-show-incremental` to the Swift flags of Prowl and ProwlTests
+for the rebuild and both edits. Inspect the raw Xcode log and cache counts.
+
+In the traced rebuild we counted 985 Swift cache hits. The next edit and its
+reverse each reported 772 noncascading inputs. In that experiment the compiler
+had already seen both versions. All 33 Swift jobs hit the cache on each edit
+and the commands took 46.75 and 47.86 s. A scheduled input does not always
+mean the compiler ran its frontend.
+
+The open-source Swift driver records the
+[input status](https://github.com/swiftlang/swift-driver/blob/680a1c2f45c7055e770ce03fde69ba7f0157e2d1/Sources/SwiftDriver/IncrementalCompilation/InputInfo.swift#L102-L113)
+separately from its timestamp. The [first scheduling pass](https://github.com/swiftlang/swift-driver/blob/680a1c2f45c7055e770ce03fde69ba7f0157e2d1/Sources/SwiftDriver/IncrementalCompilation/FirstWaveComputer.swift#L362-L379)
+can skip an unchanged input only when its status is up to date.
+Recheck this distinction on the installed Xcode after an upgrade. Do not
+edit the driver's build records. Preserve the checkout's test DerivedData
+between edits.
 
 ## After the last test
 
@@ -287,6 +317,15 @@ to success, or 4m30s from the end of the push. The
 [repeat](https://github.com/onevcat/Prowl/actions/runs/49143326254/attempts/2)
 took 5m31s. The three build jobs on that attempt took 151, 298 and 321 s.
 The slowest job sets the wait, even with matching cache keys.
+
+For a matched incremental comparison, [run 3773](https://github.com/onevcat/Prowl/actions/runs/49160284471)
+built a variation of the same two function bodies and one test used on the
+development Mac. A temporary rule let only this PR populate its own three
+app caches. The next commit restored the previous source and cache policy.
+Check for the preceding slice key in each restore log. The app and the
+changed test must compile. The setup run includes a miss for the embedded
+tools and the time to write all three archives. Report it separately.
+After a merge, main supplies the reusable state for ordinary PRs.
 
 ## Cache restore order
 

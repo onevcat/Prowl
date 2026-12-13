@@ -385,9 +385,11 @@ Xcode diagnostics, including the system log archive, use
 `make test PROWL_TEST_DIAGNOSTICS=on-failure`. CI already uses this setting.
 
 `make benchmark-build` keeps separate build state and results under
-`.build-benchmark/build-time/native/`. After the first run, edit the code and run
-`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental` to time the edit.
-Run the same command again to measure the cost with no changes.
+`.build-benchmark/build-time/native/`. To measure an ordinary edit, first run
+`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-cas-cold`. Edit the code, then run
+`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental`. Run the same command
+again to measure the cost with no changes. The first edit after a compiler-cache
+rebuild can be slower. See the [measurement guide](docs-ai/016-dev-build-and-ci-workflow/014-test-maintenance.md).
 
 New Swift test files join a bundle automatically. When tests share a fixture across
 files, put the fixture in a helper listed in `SUPPORT` or keep the files together
