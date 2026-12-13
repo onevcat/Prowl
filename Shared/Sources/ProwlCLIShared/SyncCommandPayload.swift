@@ -226,12 +226,15 @@ public struct SyncSetupPayload: Codable, Equatable, Sendable {
   public let createsRepository: Bool
   public let steps: [String]
   public let warnings: [SyncWarning]
+  /// Findings in the files that setup commits (`--allow-findings` let the blocking ones pass).
+  public let findings: [SyncFinding]
 
   public init(
     dryRun: Bool, configPath: String, remote: String, branch: String, remoteEmpty: Bool,
     visibility: SyncRemoteVisibility, row: Row, choice: Choice, createsRepository: Bool, steps: [String],
-    warnings: [SyncWarning]
+    warnings: [SyncWarning], findings: [SyncFinding] = []
   ) {
+    self.findings = findings
     self.dryRun = dryRun
     self.configPath = configPath
     self.remote = remote
@@ -257,6 +260,7 @@ public struct SyncSetupPayload: Codable, Equatable, Sendable {
     case createsRepository = "creates_repository"
     case steps
     case warnings
+    case findings
   }
 }
 
@@ -353,11 +357,15 @@ public struct SyncTransferPayload: Codable, Equatable, Sendable {
   public let pull: SyncPullResult?
   public let push: SyncPushResult?
   public let warnings: [SyncWarning]
+  /// Findings in the committed changes and in the outgoing commits. A dry run lists the blocking
+  /// ones that a real run would stop at.
+  public let findings: [SyncFinding]
 
   public init(
     dryRun: Bool, configPath: String, committedPaths: [String], pull: SyncPullResult?, push: SyncPushResult?,
-    warnings: [SyncWarning]
+    warnings: [SyncWarning], findings: [SyncFinding] = []
   ) {
+    self.findings = findings
     self.dryRun = dryRun
     self.configPath = configPath
     self.committedPaths = committedPaths
@@ -373,6 +381,7 @@ public struct SyncTransferPayload: Codable, Equatable, Sendable {
     case pull
     case push
     case warnings
+    case findings
   }
 }
 

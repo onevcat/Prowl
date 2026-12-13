@@ -480,6 +480,9 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncConflictDetails.self) {
       return (lines + [syncConflictText(details)]).joined(separator: "\n")
     }
+    if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
+      return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
+    }
     if command == "agents.dispatch",
       let details = try? error.details?.decode(as: AgentDispatchErrorDetails.self)
     {

@@ -10,11 +10,21 @@ nonisolated public enum SyncTransferAction: String, Equatable, Sendable {
 nonisolated struct SyncTransferRun {
   let action: SyncTransferAction
   let dryRun: Bool
+  let allowFindings: Bool
   let origin: String
   var connection: ConfigSyncGitState
   var warnings: [SyncWarning]
   /// A conflict that this run stopped in; it goes to `sync.json`.
   var newConflict: ConfigSyncPendingConflict?
+  var findings: [SyncFinding] = []
+
+  /// Keeps one finding for each place: a dry run of `sync` sees the predicted commit twice.
+  mutating func add(_ found: [SyncFinding]) {
+    for finding in found
+    where !findings.contains(where: { $0.path == finding.path && $0.line == finding.line && $0.kind == finding.kind }) {
+      findings.append(finding)
+    }
+  }
 }
 
 /// `prowl sync pull|push` and bare `prowl sync` (docs-ai 102, "Branch pairs", "Gate and
@@ -22,7 +32,7 @@ nonisolated struct SyncTransferRun {
 /// only on top of the remote tip that it checked.
 extension GitConfigSyncBackend {
   func transfer(
-    _ action: SyncTransferAction, dryRun: Bool, state: inout ConfigSyncState
+    _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false, state: inout ConfigSyncState
   ) async throws -> SyncTransferPayload {
     guard let connection = state.git else { throw Self.notConnected() }
     let discovery = try await discover()
@@ -31,7 +41,8 @@ extension GitConfigSyncBackend {
         ConfigSyncErrorCode.notConnected, "config/ is not a Git repository. Run `prowl sync setup git` again.")
     }
     var run = SyncTransferRun(
-      action: action, dryRun: dryRun, origin: try await preflight(branch: connection.branch),
+      action: action, dryRun: dryRun, allowFindings: allowFindings,
+      origin: try await preflight(branch: connection.branch),
       connection: connection, warnings: discovery.warnings)
     defer {
       state.git = run.connection
@@ -68,9 +79,13 @@ extension GitConfigSyncBackend {
       completedMerge = true
     } else {
       committed = try await changedPaths()
-      if !committed.isEmpty, !dryRun {
-        try await requireIdentityInRepository()
-        try await commitLocalChanges()
+      if !committed.isEmpty {
+        run.add(try await scanLocalChanges(discovery: discovery))
+        if !dryRun {
+          try checkFindings(run.findings, allowed: allowFindings, remoteTip: nil)
+          try await requireIdentityInRepository()
+          try await commitLocalChanges()
+        }
       }
     }
 
@@ -94,7 +109,7 @@ extension GitConfigSyncBackend {
     }
     return SyncTransferPayload(
       dryRun: dryRun, configPath: config.path(percentEncoded: false), committedPaths: committed, pull: pullResult,
-      push: pushResult, warnings: run.warnings)
+      push: pushResult, warnings: run.warnings, findings: run.findings)
   }
 
   func abort(dryRun: Bool, state: inout ConfigSyncState) async throws -> SyncAbortPayload {
@@ -462,6 +477,9 @@ extension GitConfigSyncBackend {
       outgoing = try await count(local)
     }
     let firstPush = remote == nil
+    let outgoingFindings = try await scanOutgoing(local: local, remote: remote)
+    run.add(outgoingFindings)
+    if !dryRun { try checkFindings(outgoingFindings, allowed: run.allowFindings, remoteTip: remote) }
     switch try await visibility(of: origin) {
     case .public:
       throw ConfigSyncError(

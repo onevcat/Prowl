@@ -18,12 +18,17 @@ nonisolated public struct GitSyncSetupRequest: Equatable, Sendable {
   public var branch: String?
   public var choice: Choice?
   public var dryRun: Bool
+  /// The user checked the findings, and the commit may contain them.
+  public var allowFindings: Bool
 
-  public init(remote: Remote, branch: String? = nil, choice: Choice? = nil, dryRun: Bool = false) {
+  public init(
+    remote: Remote, branch: String? = nil, choice: Choice? = nil, dryRun: Bool = false, allowFindings: Bool = false
+  ) {
     self.remote = remote
     self.branch = branch
     self.choice = choice
     self.dryRun = dryRun
+    self.allowFindings = allowFindings
   }
 }
 
@@ -47,6 +52,7 @@ extension GitConfigSyncBackend {
     var commits: Bool
     /// Links in the final `config/`; a clone replaces them with the links of the remote tree.
     var warnings: [SyncWarning]
+    var findings: [SyncFinding] = []
     /// `--create` names a repository that does not exist yet.
     var createsRepository: Bool { createName != nil }
     var createName: String?
@@ -129,11 +135,14 @@ extension GitConfigSyncBackend {
       discovery: discovery, request: request, url: remote.url, branch: branch,
       remoteHasBranch: remoteBranches.contains(branch))
     let commits = row == .commit ? try await hasSomethingToCommit(discovery) : false
+    let findings = commits ? try await scanLocalChanges(discovery: discovery) : []
+    // Before any write, also before `--create`. A dry run reports the findings instead.
+    if !request.dryRun { try checkFindings(findings, allowed: request.allowFindings, remoteTip: nil) }
     if commits { try await requireIdentity(discovery) }
     return SetupPlan(
       discovery: discovery, remote: remote, existingOrigin: existingOrigin, branch: branch,
       remoteBranches: remoteBranches, visibility: visibility, row: row, choice: choice, commits: commits,
-      warnings: discovery.warnings, createName: remote.createName)
+      warnings: discovery.warnings, findings: findings, createName: remote.createName)
   }
 
   private func payload(_ plan: SetupPlan, dryRun: Bool) -> SyncSetupPayload {
@@ -149,7 +158,7 @@ extension GitConfigSyncBackend {
       remote: ConfigSyncGitRemote.redacted(plan.remote.url), branch: plan.branch,
       remoteEmpty: plan.remoteBranches.isEmpty, visibility: plan.visibility, row: plan.row, choice: plan.choice,
       createsRepository: plan.createsRepository,
-      steps: plannedSteps(plan), warnings: warnings)
+      steps: plannedSteps(plan), warnings: warnings, findings: plan.findings)
   }
 
   // MARK: - Checks

@@ -7,11 +7,16 @@ nonisolated public struct ConfigSyncError: Error, Equatable, Sendable, CustomStr
   public let message: String
   /// The data of a `MERGE_CONFLICT`: `error.details` in the `prowl.cli.sync.v1` envelope.
   public let conflict: SyncConflictDetails?
+  /// The data of `FINDINGS_BLOCK_COMMIT` and `FINDINGS_BLOCK_PUSH`.
+  public let findings: SyncFindingsDetails?
 
-  public init(_ code: String, _ message: String, conflict: SyncConflictDetails? = nil) {
+  public init(
+    _ code: String, _ message: String, conflict: SyncConflictDetails? = nil, findings: SyncFindingsDetails? = nil
+  ) {
     self.code = code
     self.message = message
     self.conflict = conflict
+    self.findings = findings
   }
 
   public var description: String { message }
@@ -48,4 +53,6 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let behindRemote = "BEHIND_REMOTE"
   public static let pushRejected = "PUSH_REJECTED"
   public static let ignoredFileInTheWay = "IGNORED_FILE_IN_THE_WAY"
+  public static let findingsBlockCommit = "FINDINGS_BLOCK_COMMIT"
+  public static let findingsBlockPush = "FINDINGS_BLOCK_PUSH"
 }

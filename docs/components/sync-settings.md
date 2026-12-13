@@ -34,7 +34,9 @@ not change the text that you typed:
 - the files of your workflows.
 
 Look for tokens and for paths of your Mac in that text. Put a secret in an environment
-variable row of the profile, not in a command.
+variable row of the profile, not in a command. `prowl sync` scans the changes before each
+commit and push, and stops at a value that looks like a token or a private key; see
+[cli](cli.md#prowl-sync).
 
 ## Sync with `prowl sync`
 

@@ -354,8 +354,9 @@ with Prowl closed and never waits for input.
    `connected`.
 2. Before a `pull`, `push` or `sync` that the user did not ask for by name, run it with
    `--dry-run` and report what it would do (`predicted_conflicts`, `outgoing_commits`).
-3. Never pass `--merge`, `--replace-local` (it moves `config/` to the Trash) or `--create`
-   without the user's consent.
+3. Never pass `--merge`, `--replace-local` (it moves `config/` to the Trash), `--create` or
+   `--allow-findings` without the user's consent. On `FINDINGS_BLOCK_COMMIT` or
+   `FINDINGS_BLOCK_PUSH`, show `.error.details.findings` and `.error.details.advice` to the user.
 4. On `MERGE_CONFLICT`, read `.error.details`. Show `paths` and `resolve_prompt` to the user,
    or resolve the files when the user asks you to: keep valid JSON, remove every conflict
    marker, stage each file with `git -C ~/.prowl/config add <file>`, and do not commit. Then

@@ -708,12 +708,12 @@ The design is in `docs-ai/102-config-sync-command`; the user guide is
 [sync-settings](sync-settings.md).
 
 ```bash
-prowl sync setup git <remote-url> [--branch <name>] [--merge | --replace-local] [--dry-run]
-prowl sync setup git --create <repo-name> [--merge | --replace-local] [--dry-run]   # private GitHub repo, through gh
+prowl sync setup git <remote-url> [--branch <name>] [--merge | --replace-local] [--allow-findings] [--dry-run]
+prowl sync setup git --create <repo-name> [--merge | --replace-local] [--allow-findings] [--dry-run]
 prowl sync status                                   # works offline for the local part
-prowl sync [--dry-run]                              # commit this Mac's changes, pull, push
-prowl sync pull [--dry-run]                         # commit, pull; never pushes
-prowl sync push [--dry-run]                         # commit, push; never merges
+prowl sync [--allow-findings] [--dry-run]           # commit this Mac's changes, pull, push
+prowl sync pull [--allow-findings] [--dry-run]      # commit, pull; never pushes
+prowl sync push [--allow-findings] [--dry-run]      # commit, push; never merges
 prowl sync abort [--dry-run]                        # undo a pull that stopped with a conflict
 prowl sync disconnect [--dry-run]                   # forget the connection; config/ and .git stay
 ```
@@ -741,6 +741,13 @@ prowl sync disconnect [--dry-run]                   # forget the connection; con
   a pull, `prowl sync` after a sync. `prowl sync abort` undoes the pull instead. The command
   never stages during a merge: a file with conflict markers, or a resolution that is not
   staged, stops it again.
+- **Findings.** Before each commit that it makes, and before each push, the command scans the
+  added lines for GitHub, OpenAI, Anthropic, Slack and AWS tokens and for private keys. A
+  finding stops the commit (`FINDINGS_BLOCK_COMMIT`, nothing is committed or staged) or the
+  push (`FINDINGS_BLOCK_PUSH`, with safe advice to remove the value from the local commits).
+  After you checked a value, `--allow-findings` lets that run commit or push it. A home path
+  (`/Users/<name>/`) is a note, not a stop. Do not pass `--allow-findings` without the
+  user's consent.
 - **`--dry-run`** reports what the command would do and changes nothing. For a pull it also
   lists the conflicts that the merge would give.
 - `config/` must be a folder, not a link, and not inside another Git repository (for
@@ -760,7 +767,8 @@ JSON is `prowl.cli.sync.v1` with `data.action` = `status` | `setup` | `pull` | `
   succeeds with `.data.remote.state` = `unreachable`.
 - `setup` → `.data.row` (`clone` | `initialize` | `commit`), `.data.choice` (`none` | `merge`
   | `replace`), `.data.branch`, `.data.remote`, `.data.visibility`, `.data.steps[]`.
-- `pull` / `push` / `sync` → `.data.committed_paths[]`, `.data.pull` (`result`:
+- `pull` / `push` / `sync` → `.data.committed_paths[]`, `.data.findings[]` (`stage`, `commit`, `path`, `line`, `kind`,
+  `preview`; the value itself is never shown), `.data.pull` (`result`:
   `remote_empty` | `up_to_date` | `fast_forward` | `merged` | `merge_completed`;
   `incoming_commits`, `incoming_paths[]`, `predicted_conflicts[]`) and `.data.push`
   (`result`: `pushed` | `up_to_date` | `nothing_to_push`; `destination`, `branch`,
@@ -1258,6 +1266,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `BEHIND_REMOTE` / `PUSH_REJECTED` (`sync`) | `push`: the remote has commits that this Mac does not have, or it changed during the push. Run `prowl sync` to pull them first. |
 | `REMOTE_BRANCH_MISSING` (`sync`) | The remote branch was deleted. Prowl does not create it again; run `sync setup git` again to start a new backup there. |
 | `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
+| `FINDINGS_BLOCK_COMMIT` / `FINDINGS_BLOCK_PUSH` (`sync`) | A value that looks like a token or a private key is in the changes or in an outgoing commit. `.error.details.findings[]` names the file and line, and `.error.details.advice` says how to remove it. Ask the user; repeat with `--allow-findings` only when the user confirms that it is not a secret. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |
 | `SYNC_BUSY` (`sync`) | Another sync operation (CLI or Settings) holds `~/.prowl/sync.lock`. Try again when it ends. |
 | `SKILL_NOT_INSTALLABLE` | The skill is a workflow skill; it is materialized by workflow runs, not installed. Use `prowl skills path`. |

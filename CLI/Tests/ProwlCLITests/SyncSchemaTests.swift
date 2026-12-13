@@ -77,6 +77,32 @@ final class SyncSchemaTests: XCTestCase {
     try assertValidity(withoutDetails, expected: false)
   }
 
+  func testFindingsMatchTheSchema() async throws {
+    let fixture = try SyncFixture()
+    defer { fixture.remove() }
+    let remote = try fixture.bareRemote("schema")
+    try fixture.writeProfile("A")
+    let token = "ghp_" + String(repeating: "s", count: 36)
+    try Data("{\"command\":\"\(token) /Users/me/x\"}\n".utf8).write(to: fixture.paths.config.appending(path: "commands.json"))
+
+    let preview = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+    try assertValidity(
+      CommandResponse(
+        ok: true, command: "sync", schemaVersion: SyncCommandPayload.schemaVersion,
+        data: try RawJSON(encoding: SyncCommandPayload.setup(preview))),
+      expected: true)
+    var blocked: ConfigSyncError?
+    do {
+      _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    } catch let error as ConfigSyncError { blocked = error }
+    let error = try XCTUnwrap(blocked)
+    try assertValidity(
+      CommandResponse(
+        ok: false, command: "sync", schemaVersion: SyncCommandPayload.schemaVersion,
+        error: CommandError(code: error.code, message: error.message, details: try error.findings.map(RawJSON.init(encoding:)))),
+      expected: true)
+  }
+
   func testSchemaRejectsUnknownFields() throws {
     let instance =
       #"{"ok":true,"command":"sync","schema_version":"prowl.cli.sync.v1","data":{"action":"disconnect","dry_run":false,"config_path":"/x","removed":true,"extra":1}}"#

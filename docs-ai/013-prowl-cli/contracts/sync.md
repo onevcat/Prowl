@@ -74,6 +74,23 @@ Rules:
   It can add the fetch cache and unreferenced objects. A dry run during a merge reports only
   whether the merge can be completed.
 
+### Findings
+
+`setup`, `pull`, `push` and `sync` take `--allow-findings`. Before each commit that the command
+makes, it scans the added lines of the changes (through a temporary index, so a stop leaves
+nothing staged). Before each push, it scans each outgoing commit (`git log -p --remerge-diff
+<remote tip>..<commit>`, or all commits on a first push).
+
+- `data.findings[]` of `setup` and of `pull`/`push`/`sync`: `stage` (`commit` | `push`), `commit`
+  (push only), `path`, `line`, `kind` (`github_token` | `openai_key` | `anthropic_key` |
+  `slack_token` | `aws_key` | `private_key` | `home_path`), `preview` (the start of the value and its
+  length, never the value).
+- A blocking finding without `--allow-findings` is `FINDINGS_BLOCK_COMMIT` or `FINDINGS_BLOCK_PUSH`.
+  `error.details` holds `findings[]` (the blocking ones) and `advice`. A dry run lists the findings
+  and does not stop.
+- `home_path` never blocks.
+- An allowance is for one run. A pushed value is not in later ranges, so it does not block again.
+
 ### `abort`
 
 `data`: `action: "abort"`, `dry_run`, `config_path`, `aborted` (a merge was in progress),
@@ -110,7 +127,7 @@ commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 `BRANCH_REQUIRED`, `BRANCH_NOT_FOUND`, `UNEXPECTED_BRANCH`, `ORIGIN_MISMATCH`,
 `PUSH_URL_UNSUPPORTED`, `CHOICE_REQUIRED`, `GIT_IDENTITY_MISSING`, `REPLACE_FAILED`,
 `SYNC_NOT_CONNECTED`, `MERGE_CONFLICT`, `RESOLUTION_NOT_STAGED`, `BEHIND_REMOTE`, `PUSH_REJECTED`,
-`REMOTE_BRANCH_MISSING`, `IGNORED_FILE_IN_THE_WAY` (the remote tracks a path that Git ignores on this
+`REMOTE_BRANCH_MISSING`, `FINDINGS_BLOCK_COMMIT`, `FINDINGS_BLOCK_PUSH`, `IGNORED_FILE_IN_THE_WAY` (the remote tracks a path that Git ignores on this
 Mac; the pull stops before any checkout), `INVALID_ARGUMENT`.
 
 A real `pull`, `push`, `sync` or `abort` records `last_run` in `sync.json`, also when it fails.

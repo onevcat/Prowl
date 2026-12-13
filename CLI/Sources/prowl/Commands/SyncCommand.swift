@@ -67,6 +67,9 @@ struct SyncSetupGitCommand: ParsableCommand {
   @Flag(name: .long, help: "Report what setup would do, and change nothing.")
   var dryRun = false
 
+  @Flag(name: .long, help: "Commit or push values that look like tokens or keys, after you checked them.")
+  var allowFindings = false
+
   @OptionGroup var options: GlobalOptions
 
   func makeRequest() throws -> GitSyncSetupRequest {
@@ -81,7 +84,8 @@ struct SyncSetupGitCommand: ParsableCommand {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --merge or --replace-local, not both.")
     }
     let choice: GitSyncSetupRequest.Choice? = merge ? .merge : replaceLocal ? .replaceLocal : nil
-    return GitSyncSetupRequest(remote: remote, branch: branch, choice: choice, dryRun: dryRun)
+    return GitSyncSetupRequest(
+      remote: remote, branch: branch, choice: choice, dryRun: dryRun, allowFindings: allowFindings)
   }
 
   mutating func run() throws {
@@ -117,12 +121,16 @@ struct SyncRunCommand: ParsableCommand {
   @Flag(name: .long, help: "Report what the command would do, and change nothing.")
   var dryRun = false
 
+  @Flag(name: .long, help: "Commit or push values that look like tokens or keys, after you checked them.")
+  var allowFindings = false
+
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
     let dryRun = dryRun
+    let allowFindings = allowFindings
     try SyncCommandRunner.run(options: options) { sync, _ in
-      .sync(try await sync.transfer(.sync, dryRun: dryRun))
+      .sync(try await sync.transfer(.sync, dryRun: dryRun, allowFindings: allowFindings))
     }
   }
 }
@@ -136,12 +144,16 @@ struct SyncPullCommand: ParsableCommand {
   @Flag(name: .long, help: "Report what pull would do (with the conflicts it would give), and change nothing.")
   var dryRun = false
 
+  @Flag(name: .long, help: "Commit or push values that look like tokens or keys, after you checked them.")
+  var allowFindings = false
+
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
     let dryRun = dryRun
+    let allowFindings = allowFindings
     try SyncCommandRunner.run(options: options) { sync, _ in
-      .pull(try await sync.transfer(.pull, dryRun: dryRun))
+      .pull(try await sync.transfer(.pull, dryRun: dryRun, allowFindings: allowFindings))
     }
   }
 }
@@ -155,12 +167,16 @@ struct SyncPushCommand: ParsableCommand {
   @Flag(name: .long, help: "Report what push would do, and change nothing.")
   var dryRun = false
 
+  @Flag(name: .long, help: "Commit or push values that look like tokens or keys, after you checked them.")
+  var allowFindings = false
+
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
     let dryRun = dryRun
+    let allowFindings = allowFindings
     try SyncCommandRunner.run(options: options) { sync, _ in
-      .push(try await sync.transfer(.push, dryRun: dryRun))
+      .push(try await sync.transfer(.push, dryRun: dryRun, allowFindings: allowFindings))
     }
   }
 }
@@ -223,7 +239,8 @@ enum SyncCommandRunner {
       } catch let error as ExitError {
         throw error
       } catch let error as ConfigSyncError {
-        throw ExitError(code: error.code, message: error.message, details: try error.conflict.map(RawJSON.init(encoding:)))
+        let details = try error.conflict.map(RawJSON.init(encoding:)) ?? error.findings.map(RawJSON.init(encoding:))
+        throw ExitError(code: error.code, message: error.message, details: details)
       } catch {
         throw ExitError(code: ConfigSyncErrorCode.failed, message: error.localizedDescription)
       }

@@ -83,6 +83,7 @@ extension OutputRenderer {
       lines.append(setup.dryRun ? "  - \(step)" : "  ✓ \(step)")
     }
     lines += setup.warnings.map { "warning: \($0.message)".yellow }
+    lines += syncFindingsLines(setup.findings, dryRun: setup.dryRun)
     if !setup.dryRun {
       switch (setup.choice, setup.remoteEmpty) {
       case (.merge, _): lines.append("Next: `prowl sync` merges this Mac's settings with the remote.")
@@ -132,6 +133,7 @@ extension OutputRenderer {
       }
     }
     lines += transfer.warnings.map { "warning: \($0.message)".yellow }
+    lines += syncFindingsLines(transfer.findings, dryRun: transfer.dryRun)
     return lines.isEmpty ? "Nothing to do." : lines.joined(separator: "\n")
   }
 
@@ -157,5 +159,25 @@ extension OutputRenderer {
 
   private static func plural(_ count: Int, _ noun: String) -> String {
     "\(count) \(noun)\(count == 1 ? "" : "s")"
+  }
+
+  private static func syncFindingsLines(_ findings: [SyncFinding], dryRun: Bool) -> [String] {
+    var lines: [String] = []
+    let blocking = findings.filter(\.blocks)
+    if !blocking.isEmpty {
+      lines.append(
+        (dryRun
+          ? "Findings that stop a real run (pass --allow-findings after you check them):"
+          : "Allowed findings:").yellow)
+      lines += blocking.map { "  \(syncFindingText($0))" }
+    }
+    lines += findings.filter { !$0.blocks }.map { "note: \(syncFindingText($0))".dim }
+    return lines
+  }
+
+  static func syncFindingText(_ finding: SyncFinding) -> String {
+    let place = finding.path + (finding.line.map { ":\($0)" } ?? "")
+    let commit = finding.commit.map { " in \($0.prefix(9))" } ?? ""
+    return "\(place)\(commit)  \(finding.kind.rawValue.replacing("_", with: " "))  \(finding.preview)"
   }
 }
