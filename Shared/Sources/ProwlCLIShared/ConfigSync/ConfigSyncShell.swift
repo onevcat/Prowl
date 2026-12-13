@@ -27,9 +27,10 @@ nonisolated public struct ConfigSyncShell: Sendable {
   public let gitPath: String
   public let ghPath: String?
   public let baseEnvironment: [String: String]
+  /// The time limit of a step that uses the network (`ls-remote`, `fetch`, `clone`, `gh`).
+  public var networkTimeout: TimeInterval = 120
 
   public static let localTimeout: TimeInterval = 30
-  public static let networkTimeout: TimeInterval = 120
 
   public init(gitPath: String, ghPath: String?, baseEnvironment: [String: String]) {
     self.gitPath = gitPath
@@ -107,11 +108,12 @@ nonisolated public struct ConfigSyncShell: Sendable {
 
   /// `git` outside a repository (`ls-remote`, `clone`, `init`), from a folder that is not in one.
   public func gitOutside(
-    _ arguments: [String], directory: URL? = nil, timeout: TimeInterval = Self.networkTimeout
+    _ arguments: [String], directory: URL? = nil, timeout: TimeInterval? = nil
   ) async throws -> ConfigSyncProcessOutput {
     let directory = directory ?? FileManager.default.temporaryDirectory
     return try await run(
-      gitPath, arguments, directory: directory, ceiling: directory.deletingLastPathComponent(), timeout: timeout)
+      gitPath, arguments, directory: directory, ceiling: directory.deletingLastPathComponent(),
+      timeout: timeout ?? networkTimeout)
   }
 
   /// `git` without a ceiling, for discovery only: it must see an enclosing repository.
@@ -126,7 +128,7 @@ nonisolated public struct ConfigSyncShell: Sendable {
     }
     return try await run(
       ghPath, arguments, directory: FileManager.default.temporaryDirectory, ceiling: nil,
-      timeout: Self.networkTimeout)
+      timeout: networkTimeout)
   }
 
   private func run(

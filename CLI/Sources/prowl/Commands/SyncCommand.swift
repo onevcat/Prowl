@@ -78,8 +78,7 @@ struct SyncSetupGitCommand: ParsableCommand {
   }
 
   mutating func run() throws {
-    let request = try makeRequest()
-    try SyncCommandRunner.run(options: options) { sync in
+    try SyncCommandRunner.run(options: options, input: makeRequest) { sync, request in
       .setup(try await sync.setupGit(request))
     }
   }
@@ -94,7 +93,7 @@ struct SyncStatusCommand: ParsableCommand {
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
-    try SyncCommandRunner.run(options: options) { sync in
+    try SyncCommandRunner.run(options: options) { sync, _ in
       .status(try await sync.status())
     }
   }
@@ -113,7 +112,7 @@ struct SyncDisconnectCommand: ParsableCommand {
 
   mutating func run() throws {
     let dryRun = dryRun
-    try SyncCommandRunner.run(options: options) { sync in
+    try SyncCommandRunner.run(options: options) { sync, _ in
       .disconnect(try sync.disconnect(dryRun: dryRun))
     }
   }
@@ -122,18 +121,26 @@ struct SyncDisconnectCommand: ParsableCommand {
 enum SyncCommandRunner {
   static let commandName = "sync"
 
-  static func run(
+  /// Runs `body` inside `CLIExecution`, so that every failure (also an argument check in `input`)
+  /// gives the `prowl.cli.sync.v1` error envelope.
+  static func run<Input: Sendable>(
     options: GlobalOptions,
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    _ body: @escaping @Sendable (ConfigSync) async throws -> SyncCommandPayload
+    input: () throws -> Input,
+    _ body: @escaping @Sendable (ConfigSync, Input) async throws -> SyncCommandPayload
   ) throws {
     try CLIExecution.run(command: commandName, output: options.outputMode, colorEnabled: options.colorEnabled) {
       let payload: SyncCommandPayload
       do {
+        let value = try input()
         let sync = ConfigSync(paths: .current(environment: environment), shell: try .current(environment: environment))
-        payload = try blockingAwait { try await body(sync) }
+        payload = try blockingAwait { try await body(sync, value) }
+      } catch let error as ExitError {
+        throw error
       } catch let error as ConfigSyncError {
         throw ExitError(code: error.code, message: error.message)
+      } catch {
+        throw ExitError(code: ConfigSyncErrorCode.failed, message: error.localizedDescription)
       }
       let response = CommandResponse(
         ok: true,
@@ -143,6 +150,13 @@ enum SyncCommandRunner {
       )
       OutputRenderer.render(response, mode: options.outputMode)
     }
+  }
+
+  static func run(
+    options: GlobalOptions,
+    _ body: @escaping @Sendable (ConfigSync, Void) async throws -> SyncCommandPayload
+  ) throws {
+    try run(options: options, input: {}, body)
   }
 
   /// The commands are synchronous; the shared backend is async so that Settings can run it off the

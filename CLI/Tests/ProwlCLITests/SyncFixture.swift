@@ -41,13 +41,17 @@ final class SyncFixture: @unchecked Sendable {
     ]
   }
 
-  func sync(extraEnvironment: [String: String] = [:], ghPath: String? = nil) -> ConfigSync {
+  func sync(
+    extraEnvironment: [String: String] = [:], ghPath: String? = nil, networkTimeout: TimeInterval = 120
+  ) -> ConfigSync {
     let environment = environment.merging(extraEnvironment) { $1 }
     let gitPath = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
       .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/git"
     let trashed = trashed
+    var shell = ConfigSyncShell(gitPath: gitPath, ghPath: ghPath, baseEnvironment: environment)
+    shell.networkTimeout = networkTimeout
     return ConfigSync(
-      paths: paths, shell: ConfigSyncShell(gitPath: gitPath, ghPath: ghPath, baseEnvironment: environment),
+      paths: paths, shell: shell,
       trash: { url in
         trashed.append(url)
         try FileManager.default.removeItem(at: url)
@@ -114,11 +118,14 @@ final class SyncFixture: @unchecked Sendable {
   }
 
   /// A bare remote with one commit of `profiles` on `branch`, which is also its default branch.
-  func populatedRemote(_ name: String, profiles: [String], branch: String = "main") throws -> URL {
+  func populatedRemote(
+    _ name: String, profiles: [String], branch: String = "main", prepare: (URL) throws -> Void = { _ in }
+  ) throws -> URL {
     let remote = try bareRemote(name)
     let seed = base.appending(path: "seeds/\(name)", directoryHint: .isDirectory)
     try run(["init", "-q", "-b", branch], in: seed)
     for profile in profiles { try writeProfile(profile, in: seed) }
+    try prepare(seed)
     try run(["add", "-A"], in: seed)
     try run(["commit", "-qm", "seed"], in: seed)
     try run(["push", "-q", remote.path(percentEncoded: false), "\(branch):\(branch)"], in: seed)

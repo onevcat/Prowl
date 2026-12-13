@@ -296,6 +296,115 @@ final class ConfigSyncSetupTests: XCTestCase {
     XCTAssertEqual(state, .notConnected)
   }
 
+  // MARK: - Review round 1
+
+  func testReplaceLocalWithACommonHistoryKeepsLocalCommits() async throws {
+    let remote = try fixture.populatedRemote("shared", profiles: ["A"])
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try fixture.writeProfile("C")
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "local"], in: fixture.paths.config)
+
+    let setup = try await fixture.sync().setupGit(
+      GitSyncSetupRequest(remote: .url(remote.path), choice: .replaceLocal))
+
+    XCTAssertEqual(setup.row, .commit)
+    XCTAssertEqual(setup.choice, .none)
+    XCTAssertEqual(fixture.trashed.value, [])
+    XCTAssertTrue(fixture.profileExists("C"))
+  }
+
+  func testFinderFilesAreNotCommitted() async throws {
+    try fixture.writeProfile("A")
+    try Data().write(to: fixture.paths.config.appending(path: ".DS_Store"))
+    try Data().write(to: fixture.paths.config.appending(path: "profiles/A/.DS_Store"))
+    let remote = try fixture.bareRemote("first")
+
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+
+    XCTAssertEqual(try fixture.output(["ls-files"], in: fixture.paths.config), ["profiles/A/profile.json"])
+  }
+
+  func testRemoteTimeoutKeepsTheLocalStatus() async throws {
+    let remote = try fixture.bareRemote("first")
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try fixture.run(["remote", "set-url", "origin", "ssh://example.invalid/r.git"], in: fixture.paths.config)
+    try fixture.writeProfile("B")
+
+    let status = try await fixture.sync(extraEnvironment: ["GIT_SSH_COMMAND": "sleep 10; :"], networkTimeout: 1).status()
+
+    XCTAssertEqual(status.remote?.state, .unreachable)
+    XCTAssertEqual(status.remote?.errorCode, ConfigSyncErrorCode.timedOut)
+    XCTAssertEqual(status.changedPaths, ["profiles/B/profile.json"])
+  }
+
+  func testGitFileInsteadOfAFolderIsRefused() async throws {
+    try fixture.writeProfile("A")
+    try "gitdir: /nonexistent/worktree\n".write(
+      to: fixture.paths.config.appending(path: ".git"), atomically: true, encoding: .utf8)
+    let remote = try fixture.bareRemote("first")
+
+    await assertSyncError(ConfigSyncErrorCode.configNotDedicated) { _ = try await self.fixture.sync().status() }
+    await assertSyncError(ConfigSyncErrorCode.configNotDedicated) {
+      _ = try await self.fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+    }
+  }
+
+  func testDamagedIndexIsAnErrorNotACleanTree() async throws {
+    let remote = try fixture.bareRemote("first")
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    try Data("damaged".utf8).write(to: fixture.paths.config.appending(path: ".git/index"))
+
+    await assertSyncError(ConfigSyncErrorCode.gitFailed) { _ = try await self.fixture.sync().status() }
+  }
+
+  func testReadsDoNotRefreshTheIndex() async throws {
+    let remote = try fixture.bareRemote("first")
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let profile = fixture.paths.config.appending(path: "profiles/A/profile.json")
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: profile.path(percentEncoded: false))
+    let index = fixture.paths.config.appending(path: ".git/index")
+    let before = try Data(contentsOf: index)
+
+    _ = try await fixture.sync().status()
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), dryRun: true))
+
+    XCTAssertEqual(try Data(contentsOf: index), before)
+  }
+
+  func testInvalidBranchNameIsRefusedBeforeAnyWrite() async throws {
+    try fixture.writeProfile("A")
+    let remote = try fixture.bareRemote("first")
+    let gh = try fixture.fakeGH(
+      repositoryURL: String(remote.path(percentEncoded: false).dropLast(4)), visibility: "PRIVATE",
+      existsAfterCreate: true)
+
+    await assertSyncError(CLIErrorCode.invalidArgument) {
+      _ = try await self.fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path), branch: "bad name"))
+    }
+    await assertSyncError(CLIErrorCode.invalidArgument) {
+      _ = try await self.fixture.sync(ghPath: gh).setupGit(
+        GitSyncSetupRequest(remote: .create("me/new"), branch: "bad..name"))
+    }
+    XCTAssertFalse(fixture.exists(".git"))
+    XCTAssertEqual(try fixture.ghLog(), [])
+  }
+
+  func testCloneReportsTheLinksOfTheClonedTree() async throws {
+    let remote = try fixture.populatedRemote("linked", profiles: ["A"]) { seed in
+      try FileManager.default.createSymbolicLink(
+        atPath: seed.appending(path: "workflows").path(percentEncoded: false), withDestinationPath: "../elsewhere")
+    }
+
+    let setup = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+
+    XCTAssertEqual(setup.warnings.compactMap(\.path), ["workflows"])
+  }
+
   // MARK: - GitHub through gh
 
   func testCreateUsesAnExistingPrivateRepository() async throws {

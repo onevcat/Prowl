@@ -15,6 +15,8 @@ nonisolated public struct ConfigSyncError: Error, Equatable, Sendable, CustomStr
 }
 
 nonisolated public enum ConfigSyncErrorCode {
+  /// A file or folder operation failed (for example a root that cannot be written).
+  public static let failed = "SYNC_FAILED"
   public static let busy = "SYNC_BUSY"
   public static let notConnected = "SYNC_NOT_CONNECTED"
   public static let stateUnreadable = "SYNC_STATE_UNREADABLE"

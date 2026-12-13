@@ -45,6 +45,8 @@ extension GitConfigSyncBackend {
     var row: SyncSetupPayload.Row
     var choice: SyncSetupPayload.Choice
     var commits: Bool
+    /// Links in the final `config/`; a clone replaces them with the links of the remote tree.
+    var warnings: [SyncWarning]
     /// `--create` names a repository that does not exist yet.
     var createsRepository: Bool { createName != nil }
     var createName: String?
@@ -72,19 +74,25 @@ extension GitConfigSyncBackend {
     switch plan.row {
     case .clone:
       try await replace(url: plan.remote.url, branch: plan.branch, trash: trash)
+      plan.warnings = try await discover().warnings
     case .initialize, .commit:
       try await initializeOrAdopt(discovery: plan.discovery, branch: plan.branch)
+      // Before the commit, so that Finder files are not staged.
+      try addLocalExclude(in: config)
       if plan.commits { try await commitLocalChanges() }
       if plan.existingOrigin == nil {
         try await require(git(["remote", "add", "origin", plan.remote.url]), "Cannot add the remote")
       }
     }
-    try addLocalExclude(in: config)
 
+    // A branch that a status or an earlier setup saw stays seen: its absence is a deletion.
+    let seenBefore =
+      previous?.backend == Self.id && previous?.git?.branch == plan.branch
+      && previous?.git?.remoteBranchSeen == true
     let state = ConfigSyncState(
       backend: Self.id,
       git: ConfigSyncGitState(
-        branch: plan.branch, remoteBranchSeen: plan.remoteHasBranch, firstMerge: plan.choice == .merge),
+        branch: plan.branch, remoteBranchSeen: plan.remoteHasBranch || seenBefore, firstMerge: plan.choice == .merge),
       lastRun: previous?.lastRun)
     try state.save(to: paths.state)
     return payload(plan, dryRun: false)
@@ -92,6 +100,13 @@ extension GitConfigSyncBackend {
 
   /// All checks of setup, before any write except the fetch cache.
   private func planSetup(_ request: GitSyncSetupRequest) async throws -> SetupPlan {
+    if let branch = request.branch {
+      let valid = try await shell.gitOutside(
+        ["check-ref-format", "--branch", branch], timeout: ConfigSyncShell.localTimeout)
+      guard valid.succeeded else {
+        throw ConfigSyncError(CLIErrorCode.invalidArgument, "\(branch) is not a valid branch name.")
+      }
+    }
     let discovery = try await discover()
     try await gate(discovery)
     let remote = try await resolveRemote(request.remote)
@@ -114,11 +129,11 @@ extension GitConfigSyncBackend {
     return SetupPlan(
       discovery: discovery, remote: remote, existingOrigin: existingOrigin, branch: branch,
       remoteBranches: remoteBranches, visibility: visibility, row: row, choice: choice, commits: commits,
-      createName: remote.createName)
+      warnings: discovery.warnings, createName: remote.createName)
   }
 
   private func payload(_ plan: SetupPlan, dryRun: Bool) -> SyncSetupPayload {
-    var warnings = plan.discovery.warnings
+    var warnings = plan.warnings
     if plan.visibility == .unknown {
       warnings.append(
         SyncWarning(
@@ -231,13 +246,14 @@ extension GitConfigSyncBackend {
   ) async throws -> (SyncSetupPayload.Row, SyncSetupPayload.Choice) {
     if discovery.isEmpty { return (remoteHasBranch ? .clone : .initialize, .none) }
     guard remoteHasBranch else { return (.commit, .none) }
-    if request.choice == .replaceLocal { return (.clone, .replace) }
-    // The choice comes from the pair of histories, so a retry gives the same answer.
+    // The choice comes from the pair of histories, so a retry gives the same answer. With a common
+    // history there is nothing to choose: `--replace-local` does not throw away local commits.
     if discovery.hasCommits {
       let fetch = try await fetchIntoCache(url: url, branch: branch)
       guard fetch.succeeded else { throw unreachable(url, fetch) }
       if try await hasMergeBase("HEAD", Self.cacheRef(branch)) { return (.commit, .none) }
     }
+    if request.choice == .replaceLocal { return (.clone, .replace) }
     guard request.choice == .merge else {
       throw ConfigSyncError(
         ConfigSyncErrorCode.choiceRequired,

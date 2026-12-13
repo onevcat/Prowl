@@ -67,6 +67,16 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
       throw ConfigSyncError(ConfigSyncErrorCode.configNotDedicated, "\(configPath) is not a folder.")
     }
 
+    // A `.git` that is not a folder (for example the `gitdir:` file of a moved worktree) is
+    // refused before Git runs: Git can fail on it, and a failure must not read as "no repository".
+    let dotGit = config.appending(path: ".git").path(percentEncoded: false)
+    let dotGitAttributes = exists ? try? fileManager.attributesOfItem(atPath: dotGit) : nil
+    if let dotGitAttributes, dotGitAttributes[.type] as? FileAttributeType != .typeDirectory {
+      throw ConfigSyncError(
+        ConfigSyncErrorCode.configNotDedicated,
+        "\(configPath)/.git is not a folder. Prowl syncs only a repository that has its own .git folder.")
+    }
+
     // Without a ceiling, Git finds an enclosing repository: a `config/` inside one (for example a
     // dotfiles repository) stays with that repository.
     let probeDirectory = exists ? config : nearestExistingFolder(config)
@@ -80,17 +90,16 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
           "\(configPath) is inside the repository \(found.path(percentEncoded: false)). Sync it with that "
             + "repository, or move it out.")
       }
-      var isDirectory: ObjCBool = false
-      let dotGit = config.appending(path: ".git").path(percentEncoded: false)
-      let dotGitAttributes = try? fileManager.attributesOfItem(atPath: dotGit)
-      guard fileManager.fileExists(atPath: dotGit, isDirectory: &isDirectory), isDirectory.boolValue,
-        dotGitAttributes?[.type] as? FileAttributeType == .typeDirectory
-      else {
+      guard dotGitAttributes != nil else {
         throw ConfigSyncError(
           ConfigSyncErrorCode.configNotDedicated,
           "\(configPath)/.git is not a folder. Prowl syncs only a repository that has its own .git folder.")
       }
       isRepository = true
+    } else if dotGitAttributes != nil {
+      throw ConfigSyncError(
+        ConfigSyncErrorCode.configNotDedicated,
+        "Git cannot read the repository in \(configPath): \(toplevel.detail)")
     }
 
     guard exists else { return ConfigFolderDiscovery(kind: .missing, userEntryCount: 0, links: []) }
@@ -148,13 +157,24 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
     }?.1
   }
 
+  /// Reads the index only: `git diff` refreshes the index as a side effect, and a read must not
+  /// change it (docs-ai 102, dry run and status).
   func unmergedPaths() async throws -> [String] {
-    let output = try await git(["diff", "--name-only", "--diff-filter=U", "-z"])
-    return output.stdout.split(separator: "\0").map(String.init)
+    let output = try await git(["--no-optional-locks", "ls-files", "--unmerged", "-z"])
+    guard output.succeeded else { throw readFailure("the conflicts", output) }
+    var paths: [String] = []
+    for entry in output.stdout.split(separator: "\0") {
+      // `<mode> <object> <stage>\t<path>`, one line for each stage of a path.
+      guard let tab = entry.firstIndex(of: "\t") else { continue }
+      let path = String(entry[entry.index(after: tab)...])
+      if paths.last != path { paths.append(path) }
+    }
+    return paths
   }
 
   func changedPaths() async throws -> [String] {
-    let output = try await git(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    let output = try await git(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    guard output.succeeded else { throw readFailure("the changed files", output) }
     var paths: [String] = []
     var entries = output.stdout.split(separator: "\0", omittingEmptySubsequences: true).makeIterator()
     while let entry = entries.next() {
@@ -164,6 +184,10 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
       if entry.first == "R" || entry.first == "C" { _ = entries.next() }
     }
     return paths
+  }
+
+  private func readFailure(_ what: String, _ output: ConfigSyncProcessOutput) -> ConfigSyncError {
+    ConfigSyncError(ConfigSyncErrorCode.gitFailed, "Git cannot read \(what) of config/: \(output.detail)")
   }
 
   func origin() async throws -> String? {
@@ -202,7 +226,7 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
       [
         "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", url,
         "+refs/heads/\(branch):\(Self.cacheRef(branch))",
-      ], timeout: ConfigSyncShell.networkTimeout)
+      ], timeout: shell.networkTimeout)
   }
 
   func dropCache(branch: String) async throws {
@@ -268,7 +292,12 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
             code: SyncWarning.pushURLUnsupported,
             message: "origin has a push URL that is not its fetch URL. Sync commands stop until they are the same."))
       }
-      remote = try await remoteStatus(url: origin, connected: connected, unborn: unborn, pending: &pending)
+      // A remote failure (also a time-out) must not hide the local part, which can hold conflicts.
+      do {
+        remote = try await remoteStatus(url: origin, connected: connected, unborn: unborn, pending: &pending)
+      } catch let error as ConfigSyncError {
+        remote = SyncRemoteStatus(state: .unreachable, errorCode: error.code)
+      }
     } else {
       remote = SyncRemoteStatus(state: .noOrigin)
     }
@@ -285,7 +314,12 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
     guard let tip = try await remoteTip(url: url, branch: connected.branch) else {
       return SyncRemoteStatus(state: .unreachable, errorCode: ConfigSyncErrorCode.remoteUnreachable)
     }
-    let visibility = try await visibility(of: url)
+    let visibility: SyncRemoteVisibility
+    do {
+      visibility = try await self.visibility(of: url)
+    } catch is ConfigSyncError {
+      visibility = .unknown
+    }
     guard tip != nil else {
       try await dropCache(branch: connected.branch)
       if !connected.remoteBranchSeen, !unborn { pending = .firstPush }
