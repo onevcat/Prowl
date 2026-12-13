@@ -557,6 +557,7 @@ struct CLIProjectsCommandHandlerTests {
       operation: {
         await send(handler, .projectsAdd(ProjectsAddInput(path: project)))
       })
+    #expect(response.error?.code == CLIErrorCode.projectsFailed)
     #expect(response.error?.message == "Timed out while waiting for the add.")
     #expect(changes.value.isEmpty)
 
