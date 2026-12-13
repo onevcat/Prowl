@@ -92,9 +92,13 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
   }
 
   let manager: WorktreeTerminalManager
+  private let uptime: () -> TimeInterval
 
-  init(manager: WorktreeTerminalManager) {
+  init(
+    manager: WorktreeTerminalManager, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+  ) {
     self.manager = manager
+    self.uptime = uptime
   }
 
   /// The worktree folder shown on the mirror. A remote worktree shows its path on its host;
@@ -232,7 +236,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     else { return closed }
     var guardrail = AgentKeySequenceGuard(
       hasMarkedText: surface.hasMarkedText(), lastEditingAt: surface.lastEditingAt,
-      now: ProcessInfo.processInfo.systemUptime)
+      now: uptime())
     if let refusal = guardrail.refusal { return .refused(code: "HOST_EDITING", message: refusal) }
     var moved = false
     var prompt = (try? activeText(pane)).flatMap(MirrorScreenPrompt.parse)
@@ -300,7 +304,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     let agent = agentState(pane)?.detectedAgent
     var guardrail = AgentKeySequenceGuard(
       hasMarkedText: surface.hasMarkedText(), lastEditingAt: surface.lastEditingAt,
-      now: ProcessInfo.processInfo.systemUptime)
+      now: uptime())
     if let refusal = guardrail.refusal { return refusal }
     for (index, key) in keys.enumerated() {
       if index > 0 { try? await Task.sleep(for: .milliseconds(60)) }
@@ -339,7 +343,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     }
     var guardrail = AgentKeySequenceGuard(
       hasMarkedText: surface.hasMarkedText(), lastEditingAt: surface.lastEditingAt,
-      now: ProcessInfo.processInfo.systemUptime)
+      now: uptime())
     if let refusal = guardrail.refusal { return refusal }
     func shellRefusal() -> String? {
       MirrorShellPrompt.refusal(
@@ -535,23 +539,32 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     guard (1...1000).contains(size.columns), (1...1000).contains(size.rows) else {
       throw MirrorProtocolError.invalidMessage
     }
-    let active = try probe(terminal, tag: GHOSTTY_POINT_ACTIVE, coordinate: GHOSTTY_POINT_COORD_EXACT)
-    let screen = try probe(terminal, tag: GHOSTTY_POINT_SCREEN, coordinate: GHOSTTY_POINT_COORD_EXACT)
-    let bottom = try probe(terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_BOTTOM_RIGHT)
+    let active = try Self.probe(terminal, tag: GHOSTTY_POINT_ACTIVE, coordinate: GHOSTTY_POINT_COORD_EXACT)
+    let screen = try Self.probe(terminal, tag: GHOSTTY_POINT_SCREEN, coordinate: GHOSTTY_POINT_COORD_EXACT)
     let columns = UInt32(size.columns)
     let rows = UInt32(size.rows)
-    // Surface dimensions can advance before the terminal IO thread applies a
-    // resize. The viewport's final cell verifies the terminal grid itself.
-    guard bottom.pixelY >= 0, bottom.offset == columns * rows - 1 else { throw MirrorPaneSourceError.captureChanged }
+    guard try Self.gridMatches(terminal, columns: columns, rows: rows) else {
+      throw MirrorPaneSourceError.captureChanged
+    }
     return .init(
       columns: columns, rows: rows, active: active, screen: screen,
       mouseCaptured: ghostty_surface_mouse_captured(terminal))
   }
 
-  private func probe(
-    _ terminal: ghostty_surface_t, tag: ghostty_point_tag_e, coordinate: ghostty_point_coord_e
+  // Surface dimensions change before the IO thread applies a resize. The last
+  // viewport cell gives the area. The second row distinguishes grids of equal area.
+  static func gridMatches(_ terminal: ghostty_surface_t, columns: UInt32, rows: UInt32) throws -> Bool {
+    let bottom = try probe(terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_BOTTOM_RIGHT)
+    guard bottom.pixelY >= 0, bottom.offset == columns * rows - 1 else { return false }
+    guard rows > 1 else { return true }
+    return try probe(terminal, tag: GHOSTTY_POINT_VIEWPORT, coordinate: GHOSTTY_POINT_COORD_EXACT, row: 1)
+      .offset == columns
+  }
+
+  private static func probe(
+    _ terminal: ghostty_surface_t, tag: ghostty_point_tag_e, coordinate: ghostty_point_coord_e, row: UInt32 = 0
   ) throws -> Probe {
-    let point = ghostty_point_s(tag: tag, coord: coordinate, x: 0, y: 0)
+    let point = ghostty_point_s(tag: tag, coord: coordinate, x: 0, y: row)
     var text = ghostty_text_s()
     guard ghostty_surface_read_text(terminal, .init(top_left: point, bottom_right: point, rectangle: false), &text)
     else {

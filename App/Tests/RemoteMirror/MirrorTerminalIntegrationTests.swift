@@ -31,34 +31,31 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     let pane = fixture.hostView.id
     func primary() -> Bool { fixture.hostView.bridge.inputState()?.primaryPrompt == true }
-    func waitForQuietMac() async throws {
-      try await fixture.wait("No recent local edit") {
-        ProcessInfo.processInfo.systemUptime - (fixture.hostView.lastEditingAt ?? 0) > 2.2
-      }
+    // Exercise the real prompt checks after the local editing window has elapsed.
+    let idleSource = GhosttyMirrorPaneSource(manager: fixture.manager) {
+      (fixture.hostView.lastEditingAt ?? 0) + AgentDispatchInputProtection.recentEditingWindow + 1
     }
     try await fixture.wait("Primary prompt") { primary() }
 
     // A continuation prompt of a pending command.
     try fixture.source.write(Data("echo OLD \\\n".utf8), to: pane)
     try await fixture.wait("Continuation prompt") { fixture.hostText.contains("> ") && !primary() }
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
+    #expect(idleSource.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
     try fixture.source.write(Data([0x03]), to: pane)
     try await fixture.wait("Prompt after interrupt") { primary() }
 
     // A builtin waiting for input.
     try fixture.source.write(Data("read answer\n".utf8), to: pane)
     try await fixture.wait("read waits") { !primary() }
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
+    #expect(idleSource.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
     try fixture.source.write(Data([0x03]), to: pane)
     try await fixture.wait("Prompt after read") { primary() }
     #expect(!fixture.hostText.contains("SAFE"))
 
     // At the primary prompt, an old draft is cleared and only the mirror's command runs.
     try fixture.source.write(Data("echo DRAFT".utf8), to: pane)
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
+    try await fixture.wait("Draft visible") { fixture.hostText.contains("echo DRAFT") && primary() }
+    #expect(idleSource.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
     try await fixture.wait("Command output") {
       fixture.hostText.components(separatedBy: "\n").contains {
         $0.trimmingCharacters(in: .whitespaces) == "MIRROR-RAN"
@@ -474,6 +471,12 @@ struct MirrorTerminalIntegrationTests {
     try await fixture.wait("Host program ready") { fixture.hostText.contains("READY") }
     try await fixture.startHost()
     let client = try await fixture.connect()
+    try await fixture.waitForMirror(client, containing: "READY")
+    // A taller frame must keep its first row even when the host sends no more output.
+    let rows = try fixture.sourceFrame().rows
+    fixture.hostView.setFrameSize(NSSize(width: 800, height: 800))
+    fixture.hostView.updateSurfaceSize()
+    try await fixture.wait("Larger host grid") { (try? fixture.sourceFrame().rows) ?? 0 > rows }
     try await fixture.waitForMirror(client, containing: "READY")
     let oldView = try #require(client.replica.view)
     oldView.closeSurface()
