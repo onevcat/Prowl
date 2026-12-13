@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Foundation
 import Testing
 
@@ -11,24 +12,25 @@ struct WorkflowChangeWatcherTests {
     return url
   }
 
-  /// Blocks the test thread on a real vnode event — the watcher is DispatchSource-backed, so no
-  /// injected clock can stand in for the kernel here.
-  private func expectChange(within seconds: Double = 10, _ body: (@escaping @Sendable () -> Void) throws -> Void) throws
-    -> Bool
-  {
-    let fired = DispatchSemaphore(value: 0)
-    try body { fired.signal() }
-    return fired.wait(timeout: .now() + seconds) == .success
+  /// Let the utility queue deliver the vnode event without blocking a higher-priority thread.
+  private func expectChange(
+    sourceLocation: SourceLocation = #_sourceLocation,
+    _ body: (@escaping @Sendable () -> Void) throws -> Void
+  ) async throws {
+    let fired = LockIsolated(false)
+    try body { fired.setValue(true) }
+    await waitUntil(minimumPolls: 0, timeout: .seconds(10), sourceLocation: sourceLocation) { fired.value }
   }
 
-  @Test func editingAWatchedFileInPlaceReportsAChange() throws {
+  @Test func editingAWatchedFileInPlaceReportsAChange() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let file = directory.appending(path: "review.yaml", directoryHint: .notDirectory)
     try Data("schema: prowl.workflow/v1\n".utf8).write(to: file)
 
     var watcher: WorkflowChangeWatcher?
-    let fired = try expectChange { onChange in
+    defer { watcher?.cancel() }
+    try await expectChange { onChange in
       watcher = WorkflowChangeWatcher(paths: [directory, file], onChange: onChange)
       // An in-place write touches the file's vnode only, never the directory's.
       let handle = try FileHandle(forWritingTo: file)
@@ -36,23 +38,20 @@ struct WorkflowChangeWatcherTests {
       try handle.write(contentsOf: Data("id: review\n".utf8))
       try handle.close()
     }
-    watcher?.cancel()
-    #expect(fired)
   }
 
-  @Test func aMissingDirectoryIsWatchedThroughItsNearestAncestor() throws {
+  @Test func aMissingDirectoryIsWatchedThroughItsNearestAncestor() async throws {
     let root = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root) }
     let workflows = root.appending(path: ".prowl/workflows", directoryHint: .isDirectory)
 
     var watcher: WorkflowChangeWatcher?
-    let fired = try expectChange { onChange in
+    defer { watcher?.cancel() }
+    try await expectChange { onChange in
       watcher = WorkflowChangeWatcher(paths: [workflows], onChange: onChange)
       try FileManager.default.createDirectory(
         at: root.appending(path: ".prowl", directoryHint: .isDirectory), withIntermediateDirectories: true)
     }
-    watcher?.cancel()
-    #expect(fired)
     #expect(
       WorkflowChangeWatcher.existingPath(for: workflows, fileManager: .default)
         == root.appending(path: ".prowl", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false))

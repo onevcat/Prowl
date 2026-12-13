@@ -558,8 +558,7 @@ struct AgentDispatchCommandHandlerTests {
     #expect(delivered == 1)
   }
 
-  @Test func dispatchRefusesWhenTheDetectorNeverCorroboratesWithinTheGrace() async throws {
-    let clock = TestClock()
+  @Test(.timeLimit(.minutes(1))) func dispatchRefusesWhenTheDetectorNeverCorroboratesWithinTheGrace() async throws {
     let target = resolvedTarget()
     var issued = 0
     let handler = AgentDispatchCommandHandler(
@@ -572,11 +571,10 @@ struct AgentDispatchCommandHandlerTests {
         issued += 1
         return .failure(.bindingMissing)
       },
-      clock: clock,
+      clock: YieldingClock(),
       now: { Self.start }
     )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
+    let response = await handler.handle(envelope: dispatch(pane: target.paneID))
     #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
     #expect(issued == 0)
     let details = try #require(response.error?.details).decode(as: AgentDispatchErrorDetails.self)

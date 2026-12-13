@@ -460,7 +460,8 @@ test-scripts: # Run tests for the repository's scripts
 # of the tests runs in several test-without-building processes, each with its own main thread.
 # Build once. The generated run specification includes the host, language and scheme environment.
 #
-# Each shard already has a host. Disable the second layer of Xcode workers.
+# Each shard already has a host. Keep the test cases serial except in the process
+# group, where Swift Testing can overlap independent timeouts in a single worker.
 # Real I/O deadlines run separately from the bulk suite's main-actor work. A TCA TestStore
 # enqueues all tasks of the process on the main thread while it lives, so in the bulk run a
 # task that blocks on a child process also blocks every test.
@@ -478,6 +479,8 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 			set -- -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" \
 				$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
 				-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@"; \
+		elif [[ "$$result_bundle" == *prowl-process-cancellation-tests.xcresult ]]; then \
+			set -- -parallel-testing-worker-count 1 -xctestrun "$$spec" "$$@"; \
 		else \
 			set -- -parallel-testing-enabled NO -xctestrun "$$spec" "$$@"; \
 		fi; \
