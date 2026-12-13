@@ -10,8 +10,9 @@ import subprocess
 
 # The SwiftPM packages. The app also compiles `Shared` and the relay wire types.
 INPUTS = ["CLI", "Shared", "Mirror/Relay"]
-# The Xcode projects are generated; the manifests and xcconfig files are their tracked inputs.
-APP_INPUTS = ["App", "Mirror/Shared", "Workspace.swift", "Tuist.swift", ".package.resolved"]
+# Xcode includes both projects' settings in the workspace build description,
+# even when the selected scheme builds only the Mac app.
+APP_INPUTS = ["App", "Mirror/Shared", "Mirror/iOS/Config", "Workspace.swift", "Tuist.swift", ".package.resolved"]
 
 
 def tracked_inputs(root, scope):

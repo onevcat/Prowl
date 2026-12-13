@@ -342,6 +342,39 @@ test on slice 0. The three app jobs in the first attempt took 311, 212
 and 132 s. The slowest Mac spent 39 s emitting the app module. The fastest
 one took 15 s for that task.
 
+## Reusing the Xcode build description
+
+The next comparison included the PR mutation fixture change. Run 3776 took
+[5m00s](https://github.com/onevcat/Prowl/actions/runs/49164465136/attempts/1),
+[5m39s](https://github.com/onevcat/Prowl/actions/runs/49164465136/attempts/2)
+and [4m40s](https://github.com/onevcat/Prowl/actions/runs/49164465136/attempts/3).
+The three jobs ran 3, 2 and 3 Swift compile tasks.
+The build description took 9.1–15.5 s to create on each runner.
+
+[Run 3777](https://github.com/onevcat/Prowl/actions/runs/49166299052)
+temporarily enabled `EnableDebugActivityLogs=YES` for the build process.
+The extra log output makes this a diagnostic run. Compare hashes of the
+fields in `XCBuildData/*.xcbuilddata/description.signature` across jobs.
+Keep the raw contents private. They include process environment values.
+See the [Swift Build signature inputs](https://github.com/swiftlang/swift-build/blob/f73113b154a7a06bbbaf1d3166562befd34914ec/Sources/SWBTaskExecution/BuildDescriptionSignature.swift).
+The schema and setting can change between Xcode releases.
+
+Even a Mac-only scheme includes the project settings of the iOS client.
+In the first trace, the only differences were the expected test slice and
+the settings signature for ProwlMirror-iOS. In a local build, changing only
+the timestamp of `Mirror/iOS/Config/Project-Debug.xcconfig` invalidated
+the build description. Restoring that timestamp brought back the original
+signature and Xcode reused the description from disk. A separate probe
+changed the inode of the generated test xcconfig without changing its
+contents. Xcode reused the description.
+
+Include `Mirror/iOS/Config` among the app's timestamp inputs. Only restore
+times for regular tracked files that match the saved content hash. The app
+cache key includes the settings and the timestamp script. The Mac build
+still ignores the iOS client source files. Check the project list
+again when adding a workspace member or a configuration include. Keep the
+normal Xcode validation of a restored plan.
+
 ## Cache restore order
 
 On the first [matched edit](https://github.com/onevcat/Prowl/actions/runs/49161079672/attempts/1)

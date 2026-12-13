@@ -68,7 +68,7 @@ runs:
           echo "PROWL_SPM_CACHE_KEY=$platform-spm-v3-${{ hashFiles('.package.resolved') }}"
           echo "APP_CACHE_BASE=$base"
           echo "APP_CACHE_PREFIX=$prefix"
-          echo "PROWL_APP_CACHE_KEY=${prefix}slice-${PROWL_CI_TEST_SLICE:-}-${{ hashFiles('scripts/test-slices.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}"
+          echo "PROWL_APP_CACHE_KEY=${prefix}slice-${PROWL_CI_TEST_SLICE:-}-${{ hashFiles('scripts/test-slices.py', 'scripts/ci-source-mtimes.py', 'App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/iOS/Config/**', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}"
         } >> "$GITHUB_ENV"
 
     - name: Restore the cache client

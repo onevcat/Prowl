@@ -32,6 +32,7 @@ class SourceMtimeTests(unittest.TestCase):
     def test_app_scope_includes_shared_build_inputs_but_not_cli_sources(self):
         files = ["CLI/Package.swift", "Shared/Sources/ProwlCLIShared/Model.swift",
                  "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift", "Mirror/Relay/Tests/Sample.swift",
+                 "Mirror/iOS/Config/Project-Debug.xcconfig", "Mirror/iOS/ProwlMirror-iOS/Screen.swift",
                  "App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"]
         for name in files:
             path = self.root / name
@@ -43,7 +44,9 @@ class SourceMtimeTests(unittest.TestCase):
         cli = set(module.tracked_inputs(self.root, "cli"))
         self.assertEqual(app & cli, {"Shared/Sources/ProwlCLIShared/Model.swift",
                                      "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift"})
-        self.assertEqual(app - cli, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"})
+        self.assertEqual(app - cli, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift",
+                                     "Mirror/iOS/Config/Project-Debug.xcconfig"})
+        self.assertNotIn("Mirror/iOS/ProwlMirror-iOS/Screen.swift", app | cli)
 
     def test_restores_only_identical_content(self):
         self.save()
