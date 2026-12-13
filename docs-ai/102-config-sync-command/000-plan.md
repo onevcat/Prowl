@@ -44,81 +44,100 @@ push. A coding agent that runs in Prowl cannot do the steps safely without these
 ### Command surface
 
 ```bash
-prowl sync setup git <remote-url> [--branch <name>] [--replace-local] [--allow-findings] [--dry-run] [--json]
+prowl sync setup git <remote-url> [--branch <name>] [--merge | --replace-local] [--allow-findings] [--dry-run] [--json]
 prowl sync setup git --create <repo-name> [--allow-findings] [--dry-run] [--json]   # private GitHub repo, through gh
 prowl sync status [--json]
 prowl sync [--allow-findings] [--json]       # commit, pull, push
-prowl sync pull [--json]                     # commit, pull
-prowl sync push [--allow-findings] [--json]  # commit, push
-prowl sync abort [--json]                    # undo a pull that stopped with a conflict (git merge --abort)
+prowl sync pull [--json]                     # commit, pull; never pushes
+prowl sync push [--allow-findings] [--json]  # commit, push; never merges
+prowl sync abort [--json]                    # undo a pull that stopped with a conflict
 prowl sync disconnect [--json]               # forget the backend; keep the files and .git
 ```
 
 - The backend is a subcommand of `setup`. Options that belong to one backend are only on its
   subcommand. `prowl sync setup` without a backend lists the backends and fails.
-- `status`, bare `sync`, `pull`, `push`, `abort` and `disconnect` do not name a backend. They
-  read the stored choice and call the backend.
+- The other commands do not name a backend. They read the stored choice and call the backend.
 - All `sync` commands are local-only, as `prowl skills`: they never open the CLI socket.
-- `--dry-run` on setup makes no change. It reports what setup would do: the local state, the
-  remote state (empty, has the branch, unreachable), the default branch, the visibility, and
-  the action from the table below. Settings uses it before **Connect** (see Settings › Sync).
+
+### Data root
+
+The root is `~/.prowl`. In a Debug build of the CLI only (`#if DEBUG`, as
+`ProwlPaths.debugDataDirectory`), an absolute `PROWL_DEBUG_DATA_DIRECTORY` wins, so the Debug app
+and the Debug CLI that it embeds use the same `config/`, `sync.json` and lock. A release CLI
+ignores the variable, as the release app does. All output that names a folder or a command
+(text, JSON, Settings, the conflict prompt) uses the resolved root, and adds the variable to a
+command when the root is not `~/.prowl`.
 
 ### Stored state
 
-`~/.prowl/sync.json` is machine-local (outside `config/`): the way this Mac syncs is not
-portable.
+`<root>/sync.json` is machine-local (outside `config/`): the way this Mac syncs is not portable.
 
 ```json
 {
   "version": 1,
   "backend": "git",
-  "git": { "branch": "main" },
+  "git": { "branch": "main", "remote_branch_seen": true, "first_merge": "allowed" },
+  "pending_conflict": { "action": "pull", "paths": ["profiles/index.json"] },
   "last_run": { "action": "sync", "finished_at": "2026-12-13T05:00:00Z", "result": "ok", "error_code": null }
 }
 ```
 
-- Setup writes the file as its last step, only after it succeeded. A setup that stopped
-  leaves no file, so the Mac stays "not connected" and the next setup starts again. Each setup
-  step is safe to repeat (see the table below).
-- The Git remote URL is not stored here. `.git/config` is the record, so a remote that the user
-  changes with `git remote set-url` shows in `status`, and the push checks apply to it.
-- CLI and Settings both write `last_run` at the end of each `sync`, `pull`, `push` and
-  `abort`, so each one shows the result of the other.
+- `setup` writes the file as its last step, only after it succeeded. A setup that stopped leaves
+  no file; the Mac stays "not connected".
+- The Git remote URL is not stored. `.git/config` is the record.
+- `remote_branch_seen` becomes true after the first fetch that finds the branch. It tells an
+  empty remote (push creates the branch) from a branch that was deleted later (stop).
+- `first_merge` is `allowed` when the user chose to merge two independent sets of settings in
+  setup (`--merge`, or **Connect and Merge**). It allows one merge of unrelated histories and is
+  cleared after it.
+- `pending_conflict` records the action that stopped in a conflict and Git's unmerged paths at
+  that time. It is cleared when the merge completes or is aborted.
+- CLI and Settings both write `last_run`, so each one shows the result of the other.
 - When `config/` is a Git repository and `sync.json` does not exist, `status` reports "Git
   repository, not connected". The command never adopts a repository silently.
-- Data directory: `~/.prowl`. In a Debug build of the CLI only (`#if DEBUG`, as
-  `ProwlPaths.debugDataDirectory`), an absolute `PROWL_DEBUG_DATA_DIRECTORY` wins, so the Debug
-  app and the Debug CLI that it embeds use the same folder, `sync.json` and lock. A release CLI
-  ignores the variable, as the release app does.
 
 ### Backend interface
 
 `Shared/Sources/ProwlCLIShared/ConfigSync/` holds a `ConfigSyncBackend` protocol (`probe`,
 `status`, `setup`, `pull`, `push`, `abort`) and `GitConfigSyncBackend`. It is in the shared
 module so that Settings uses the same code. `GitConfigSyncBackend` runs `git` through a
-`GitRunner` seam (replaceable in tests). The `gh` executable path is a parameter: the CLI
-finds it on `PATH`; the app passes the path that `GithubCLIClient` resolves with the login-shell
-rules (#951). The same module holds the conflict prompt text (below), so that CLI and Settings
-give the same prompt.
+`GitRunner` seam (replaceable in tests). The `gh` executable path is a parameter: the CLI finds
+it on `PATH`; the app passes the path that `GithubCLIClient` resolves with the login-shell rules
+(#951). The same module makes the conflict prompt, so CLI and Settings give the same text.
 
-### Git boundary
+### Operations
 
-Each run checks the boundary before any Git operation, and stops with `CONFIG_NOT_DEDICATED`
-when one check fails:
+One table for all operations. "Writes" is the complete list of what an operation can change.
 
-- `config/` is a real folder, not a link (`lstat`).
-- When `config/` is a repository, `config/.git` is a real folder (not a `gitdir:` file), and
-  `git rev-parse --show-toplevel` is `config/` itself.
+| Operation | Writes | Network | Steps |
+|---|---|---|---|
+| `probe` (`setup --dry-run`) | Nothing | `ls-remote`, `gh repo view` | Discovery, remote inventory, visibility; reports the setup row and the choice it needs |
+| `status` | `refs/prowl-sync/*` only | `fetch` | Discovery, preflight, fetch, report. Never stages, commits or merges, also in a merge |
+| `setup` | `config/` (init, commit, clone), `config.sync-*`, `sync.json` | `ls-remote`, `fetch`, `clone`, `gh` | See Setup. Never merges, never pushes |
+| `pull` | `config/`, `refs/prowl-sync/*`, `sync.json` | `fetch` | Preflight, merge state, commit local, fetch, merge (branch-pair table). Never pushes |
+| `push` | `config/` (commit), `refs/prowl-sync/*`, `sync.json`, remote branch | `fetch`, `push` | Preflight, merge state, commit local, fetch, require the remote tip in `HEAD`'s history (else `BEHIND_REMOTE`), scan the outgoing range, push. Never merges |
+| `sync` | Union of `pull` and `push` | Both | `pull`, then `push` when the pull ended without a conflict |
+| `abort` | `config/` (`merge --abort`), `sync.json` | None | Only when a merge is in progress; never commits |
+| `disconnect` | `sync.json` | None | Removes the file |
 
-Then each Git call:
+### Discovery and Git boundary
 
-- has an environment with all inherited `GIT_*` variables removed (`GIT_DIR`, `GIT_WORK_TREE`,
-  `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, and the others), and with
-  `GIT_CEILING_DIRECTORIES` set to the parent of `config/`, so that Git never finds an
-  enclosing repository;
-- gets `--git-dir=<config>/.git --work-tree=<config>` explicitly, after the checks.
+Discovery runs first, without Git ceilings, and makes no change:
 
-`--replace-local` refuses a `config/` that is a link, so it never moves a link target.
+1. `lstat(config/)`: a link is `CONFIG_NOT_DEDICATED`. Missing is a valid state for setup.
+2. Enclosing repository: `git rev-parse --show-toplevel`, run in `config/` or, when it is
+   missing, in its nearest folder that exists. A result that is not `config/` itself is
+   `CONFIG_IN_OTHER_REPOSITORY`: the dotfiles setup of the guide stays manual. This check is
+   also for a `config/` that is not a repository yet.
+3. A repository in `config/` must have a real `config/.git` folder (not a `gitdir:` file).
+4. Every link in the `config/` tree (for example the `config/workflows` link that 101 makes for
+   a linked install, also a relative one) is a `LINKED_CONTENT` warning. Git stores the link,
+   not the content, so the backup is incomplete. `probe`, `setup` and `status` report it, and
+   Settings shows it.
+
+After discovery, each Git call has an environment with all inherited `GIT_*` variables
+removed, `GIT_CEILING_DIRECTORIES` set to the parent of `config/` (or of the clone folder), and
+explicit `--git-dir=<repo>/.git --work-tree=<repo>`.
 
 ### No prompts, ever
 
@@ -128,142 +147,184 @@ The command never waits for input, in a terminal, with `--json`, or in the app:
 - `GIT_TERMINAL_PROMPT=0`, `GIT_MERGE_AUTOEDIT=no`, `GH_PROMPT_DISABLED=1`,
   `SSH_ASKPASS_REQUIRE=never`, and `GIT_ASKPASS` / `SSH_ASKPASS` removed;
 - `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` unless the user set `GIT_SSH_COMMAND`;
-- merges use `--no-edit`, and the merge commit of a resumed merge uses `commit --no-edit`;
-- each network step (`ls-remote`, `fetch`, `push`, `gh`) has a time limit (120 s) and can be
-  cancelled (Settings cancels when the page closes).
+- merges and merge commits use `--no-edit`;
+- each network step has a time limit (120 s) and can be cancelled (Settings cancels when the
+  page closes).
 
 The Keychain credential helper and a loaded `ssh-agent` work without a prompt. An
-authentication failure is `AUTH_FAILED`, with the Git message, never a wait. Git output goes
-to the error detail; with `--json`, stdout holds only the JSON envelope.
+authentication failure is `AUTH_FAILED` with the Git message. With `--json`, stdout holds only
+the JSON envelope; Git output goes to the error details.
 
-### Branch and remote
+### Remote and destination
 
-- Setup finds the branch: `--branch` when given, else the default branch of the remote
-  (`git ls-remote --symref <url> HEAD`), else `main` for an empty remote.
-- `ls-remote` fails: `REMOTE_UNREACHABLE`. It succeeds with no refs: an empty remote. A given
-  `--branch` that a non-empty remote does not have: `BRANCH_NOT_FOUND` with the remote branches.
-- Each later run uses explicit refs only: `fetch origin <branch>`, `merge --no-edit
-  refs/remotes/origin/<branch>`, `push origin HEAD:refs/heads/<branch>`. The first push adds
-  `--set-upstream`. Upstream, `pushRemote`, `remote.pushDefault` and `push.default` do not
-  change where data goes.
-- Preflight on each run: `HEAD` is `refs/heads/<branch>` (else `UNEXPECTED_BRANCH`), and
-  `git remote get-url --push --all origin` gives exactly one URL (else `PUSH_URL_UNSUPPORTED`).
-- Visibility of the push URL: for a GitHub URL with `gh` available, `gh repo view --json
-  visibility` before each push; public is `REMOTE_PUBLIC`. With no way to check (other hosts, no
-  `gh`), the visibility is "unknown": `status` and the setup report say so, and the push
-  continues.
-- URLs in all output (text, JSON, Settings, errors) have credentials removed
-  (`https://user:token@host` becomes `https://host`).
+- One endpoint: `git remote get-url origin` and `git remote get-url --push --all origin` must
+  give the same single URL. Otherwise `PUSH_URL_UNSUPPORTED`. So the fetched ref, the scan base,
+  the visibility check and the push destination are the same repository.
+- Fetch uses an explicit refspec into a private ref, independent of `remote.origin.fetch`:
+  `fetch origin +refs/heads/<branch>:refs/prowl-sync/remote/<branch>`. `push` fetches too, so a
+  push-only run and a run after `set-url` use a current remote tip.
+- Push: `push origin HEAD:refs/heads/<branch>`, with `--set-upstream` the first time. No force.
+  A remote that moved after the fetch rejects the push; that is `PUSH_REJECTED`.
+- Remote inventory in `probe` and `setup`: `ls-remote --heads <url>` lists the branches, and
+  `ls-remote --symref <url> HEAD` gives the default branch. No heads: an empty remote. The
+  branch is `--branch`, else the default branch, else `main` when it is in the list, else
+  `BRANCH_REQUIRED` with the list (a remote with branches and a broken `HEAD`). A given
+  `--branch` that a non-empty remote does not have is `BRANCH_NOT_FOUND`. `ls-remote` that
+  fails is `REMOTE_UNREACHABLE`.
+- Preflight in each operation after setup: `HEAD` is `refs/heads/<branch>` (unborn is allowed),
+  else `UNEXPECTED_BRANCH`.
+- Visibility: for a GitHub URL with `gh` available, `gh repo view --json visibility` before each
+  push; public is `REMOTE_PUBLIC`. Without a way to check, visibility is "unknown" (reported,
+  not a block).
+- Credentials are removed from URLs in all output.
 
-### Setup by the state of this Mac
+### Branch pairs in pull and push
 
-Setup never merges and never pushes, except the first push to an empty remote. A merge is
-always the work of a later `prowl sync` or `pull`, with its own conflict rules.
+`L` is the local branch, `R` is the fetched remote branch.
+
+| `L` | `R` | `pull` | `push` |
+|---|---|---|---|
+| Unborn (no commit) | Absent | Nothing | Nothing (commit first when there are files) |
+| Has commits | Absent, `remote_branch_seen` false | Nothing | First push; the outgoing range is all of `L` |
+| Any | Absent, `remote_branch_seen` true | `REMOTE_BRANCH_MISSING` | `REMOTE_BRANCH_MISSING` (no push re-creates a deleted branch) |
+| Unborn | Present | Check out `R` (fast-forward of an unborn branch) | Nothing to push |
+| Has commits | `R` in `L`'s history | Nothing | Push `R..L` |
+| Has commits | `L` in `R`'s history | Fast-forward | `BEHIND_REMOTE` |
+| Has commits | Both moved, with a merge base | `merge --no-edit` | `BEHIND_REMOTE` |
+| Has commits | No merge base, `first_merge` allowed | `merge --no-edit --allow-unrelated-histories`, then clear `first_merge` | `BEHIND_REMOTE` |
+| Has commits | No merge base, `first_merge` not allowed | `UNRELATED_HISTORIES` | `BEHIND_REMOTE` |
+
+A merge that stops with conflicts records `pending_conflict` and ends with `MERGE_CONFLICT`.
+
+### Setup
+
+Setup never merges and never pushes. Every row ends in the same state, **connected**: a
+dedicated repository on `<branch>`, `origin` set, `.gitignore` present, local files committed,
+`sync.json` written. What is still to do (a first push, a first merge) is the work of the next
+`prowl sync`, and `status` shows it ("not pushed yet", "first merge pending"). Each step is safe
+to repeat, so a setup that stopped and runs again reaches the same state.
 
 | `config/` | Remote | Action |
 |---|---|---|
-| Missing or empty | Has the branch | Clone into a temporary folder, then move it into place (see Replace) |
-| Missing or empty | Empty | `init -b <branch>`, set `origin`, write `.gitignore`, connected (nothing to push) |
-| Has files, not a repo | Empty | Scan, `init -b <branch>`, `.gitignore`, commit, set `origin`, first push |
-| Has files, not a repo | Has the branch | Scan, `init -b <branch>`, `.gitignore`, commit, set `origin`, `fetch`. Connected; the report says that `prowl sync` merges the two sets of settings |
-| Has files, not a repo | Has the branch, with `--replace-local` | Clone, then replace (see Replace) |
-| Is a dedicated repo | Any | Check `origin` (set it when absent; `ORIGIN_MISMATCH` when it is a different URL), check the branch, write `.gitignore` when absent |
+| Missing or empty | Has the branch | Clone (see Replace) |
+| Missing or empty | Empty | `init -b <branch>`, set `origin`, `.gitignore` |
+| Has files, not a repo or unborn | Empty | Scan, `init -b <branch>` when needed, `.gitignore`, commit, set `origin` |
+| Has files, not a repo or unborn | Has the branch | Needs a choice: `CHOICE_REQUIRED` without `--merge` or `--replace-local` |
+| ″ with `--merge` | Has the branch | As the row with an empty remote, then `first_merge: allowed` |
+| ″ with `--replace-local` | Has the branch | Clone (see Replace) |
+| Dedicated repo with commits | Any | Set `origin` when absent (`ORIGIN_MISMATCH` when it is a different URL), check the branch, `.gitignore` when absent, commit local changes |
 
-- Each step is safe to repeat. A setup that stopped after `init` finds a dedicated repo the
-  next time; one that stopped after the commit finds nothing to commit.
-- `--create <name>`: setup first runs `gh repo view <name>`. When the repository exists, setup
-  uses it as `setup git <its URL>` would (only when it is private; else `REMOTE_PUBLIC`).
-  When it does not exist, setup runs `gh repo create <name> --private`. So a repeated setup
-  never makes a second repository. Without `gh`: `GH_NOT_FOUND`.
-- Scan findings stop setup before any change (also before `--create`), unless
-  `--allow-findings`.
-- `.gitignore` gets `.DS_Store` when the file is absent.
+- The `.gitignore` has `.DS_Store`.
+- `--create <name>`: setup first runs `gh repo view <name>`. An existing private repository is
+  used as `setup git <its URL>` would; a public one is `REMOTE_PUBLIC`. Else `gh repo create
+  <name> --private`. A repeated setup never makes a second repository. Without `gh`:
+  `GH_NOT_FOUND`.
+- Scan findings stop setup before any change (also before `--create`), unless `--allow-findings`.
 
 ### Replace
 
-A clone (for an empty `config/` or with `--replace-local`) never makes `config/` missing or
-partial while it runs:
+A clone never makes `config/` missing or partial while it runs:
 
-1. Clone into `~/.prowl/config.sync-<uuid>/` (same volume), at the branch.
+1. Clone into `<root>/config.sync-<uuid>/` (same volume) at the branch, with the boundary rules.
 2. Check the clone: the branch is checked out, and the clone is not empty.
-3. Rename `config/` to `~/.prowl/config.sync-old-<uuid>/`, rename the clone to `config/`. The two
-   renames are the only time when `config/` is absent.
-4. Move the old folder to the Trash. Write `sync.json`.
+3. When `config/` exists, rename it to `<root>/config.sync-old-<uuid>/`. Rename the clone to
+   `config/`. The renames are the only time when `config/` is absent.
+4. Move the old folder (when there is one) to the Trash. Write `sync.json`.
 
 A failure in step 1 or 2 removes the temporary folder and leaves `config/` and `sync.json` as
-they were. A failure between the renames moves the old folder back. The command can write only
-in `config/`, the `config.sync-*` folders, `sync.json`, and `sync.lock`.
+they were. A failure between the renames moves the old folder back.
 
 The app must follow the replaced folder. Today `UserGlobalSettingsStore.watchedPaths()` does not
-include `~/.prowl/`, so a `config/` that comes into place by a rename is not seen until a restart.
-S1 adds `~/.prowl/` to the watched paths and tests a replace while the store watches.
+include the root (`UserGlobalSettingsKey.swift:124` re-arms with those paths only), so a
+`config/` that comes into place by a rename is not seen until a restart. S1 adds the root to the
+watched paths and tests a replace while the store watches.
 
-### Merge state
+### Merge state and continuation
 
-Before any staging, each run checks the Git state:
+Only `pull`, `push` and `sync` check this, before any staging. `status`, `probe`, `abort` and
+`disconnect` never stage or commit.
 
 - Another operation in progress (rebase, cherry-pick, revert, bisect): `GIT_OPERATION_IN_PROGRESS`.
 - A merge in progress (`MERGE_HEAD`):
-  - with unmerged paths (`git diff --name-only --diff-filter=U`): `MERGE_CONFLICT` with the
-    files and the prompt. The command does not stage, commit or push.
-  - with no unmerged paths: the command does not stage. It checks that the files that had a
-    conflict have no conflict markers (`<<<<<<<`, `=======`, `>>>>>>>` at a line start), then
-    completes the merge with `commit --no-edit` and continues with the requested action. A file
-    with markers is `MERGE_CONFLICT` again.
-- No merge: the command stages with `git add -A` and commits when the tree changed.
+  - Unmerged entries in the index: `MERGE_CONFLICT`, with the paths and the prompt. No staging.
+  - No unmerged entries, but working files differ from the index: `RESOLUTION_NOT_STAGED` with
+    the paths. No staging: the command never stages during a merge.
+  - No unmerged entries and a clean working tree: check the **staged** blobs (`git show :<path>`)
+    of the `pending_conflict` paths and of every staged path that differs from `HEAD` for
+    conflict markers (`<<<<<<<`, `=======`, `>>>>>>>` at a line start). A path with markers is
+    `MERGE_CONFLICT` with that path. Else complete the merge with `commit --no-edit`, clear
+    `pending_conflict`, and continue the requested action.
+  - `push` in a merge does not complete it: `MERGE_IN_PROGRESS` (finish with `pull` or `sync`).
+- No merge: stage with `git add -A` and commit when the tree changed.
 
-Git's unmerged paths are the list of conflicts. The 101 notice in Settings shows only the
-settings files that the store cannot read, so it is not the list (workflow files and
-`.gitignore` can conflict too, and a modify/delete conflict leaves a readable file).
+Git's index is the list of conflicts. The 101 notice in Settings shows only the settings files
+that the store cannot read: workflow files and `.gitignore` can conflict too, and a
+modify/delete conflict leaves a readable file.
 
-`prowl sync abort` runs `git merge --abort` when a merge is in progress, and does nothing
-otherwise.
+`abort` runs `git merge --abort` when a merge is in progress, clears `pending_conflict`, and does
+nothing otherwise.
 
-### Conflict prompt
+### Conflict handoff
 
-On `MERGE_CONFLICT`, the text output ends with a prompt, and `--json` has it in
-`data.resolve_prompt`. The prompt says:
+`MERGE_CONFLICT` is a failure: the exit code is not zero, and with `--json` the envelope has
+`ok: false` and `error.code: "MERGE_CONFLICT"`. `error.details` holds `paths` (each with its
+conflict kind: both changed, deleted by us, deleted by them), `continue_command`,
+`abort_command` and `resolve_prompt`. The text output lists the paths and ends with the prompt.
 
-- the folder (`~/.prowl/config`) and the conflicted files, with the conflict kind of each
-  (both changed, deleted on one side);
+The continue command is the action in `pending_conflict`: `prowl sync pull` after a pull, `prowl
+sync` after a sync. When the action is unknown, it is `prowl sync pull`, so a resolution never
+publishes without a request. Both commands use the resolved root (see Data root).
+
+The prompt says:
+
+- the folder (`<root>/config`) and the paths with their conflict kinds;
 - what the files are: one Agent Profile per `profiles/<uuid>/profile.json` (JSON),
   `profiles/index.json` with `order` (a hint for the menu order; each ID once) and `did_seed`,
   `commands.json`, `workflow-preferences.json`, and the workflow bundles;
-- the rules: keep valid JSON; do not change files outside the folder; do not commit with a
-  new identity; stage each resolved file with `git add <file>`; then run `prowl sync`;
-- `prowl sync abort` to undo the pull.
+- the rules: keep valid JSON; remove all conflict markers; do not change files outside the
+  folder; do not commit; stage each resolved file with `git add <file>`;
+- the continue command, and the abort command to undo the pull.
 
 ### Commit
 
-- The commit message is `Sync from <computer name>`. The commit uses the user's Git identity.
-  When `user.name` or `user.email` is not set, the command fails with `GIT_IDENTITY_MISSING` and
-  the commands to set it. It does not invent an identity.
+The message is `Sync from <computer name>`. The commit uses the user's Git identity. When
+`user.name` or `user.email` is not set, the command fails with `GIT_IDENTITY_MISSING` and the
+commands to set it. It does not invent an identity.
 
 ### Findings
 
-The scan has two parts.
+**Guarantee.** No content that comes from this Mac goes to the remote with a token, unless the
+user allows it for that push. Content that came from the remote is already on the remote.
 
-1. **Before each commit that the command makes**, it scans the added lines of the staged diff.
-   A finding stops the commit, so nothing goes into history. The user removes the value and runs
-   the command again. This is the usual case, and it needs no history rewrite.
-2. **Before each push**, it scans the added lines of each outgoing commit:
-   `git log -p --remerge-diff <remote-ref>..HEAD`, or all commits that the remote does not have
-   on a first push. This finds tokens in commits that the user made by hand. A finding stops the
-   push with `FINDINGS_BLOCK_PUSH`, lists the commit, file, line and kind (value masked), and
-   tells the user how to remove the commit before a push (`git reset --soft <remote-ref>` and a
-   new commit). The command does not rewrite history itself.
+1. **Before each non-merge commit that the command makes**, it scans the added lines of the
+   staged diff. A finding stops the commit, so nothing goes into history. The user removes the
+   value and runs the command again.
+2. **Before each push**, it scans the outgoing range: `git log -p --remerge-diff
+   refs/prowl-sync/remote/<branch>..HEAD` from the fetch of the same run, or all of `HEAD` on a
+   first push. `--remerge-diff` shows what a merge commit adds beyond its parents (a conflict
+   resolution). This also finds tokens in commits made by hand.
+
+A push finding is `FINDINGS_BLOCK_PUSH` with commit, file, line and kind (value masked), and the
+outgoing range (`<remote tip>..<HEAD>`). Recovery advice:
+
+- When the remote tip is in `HEAD`'s history (always true at this point, else the push stopped
+  with `BEHIND_REMOTE`): `git reset --soft <remote tip>`, remove the value, run the command
+  again. The working tree keeps the remote's changes, because `HEAD` already contains them.
+- On a first push: there is no remote tip. The advice is a prompt for an agent (or the user)
+  to rewrite the local commits that hold the value without other changes. The command does not
+  rewrite history itself.
 
 Rules:
 
-- Tokens block: `ghp_`, `gho_`, `ghu_`, `ghs_`, `github_pat_`, `sk-ant-`, `sk-` (OpenAI form),
-  `xox[abprs]-`, `AKIA`, `-----BEGIN … PRIVATE KEY-----`. Each pattern needs a token boundary
-  before it (start or a character that is not a letter, digit, `_` or `-`) and a minimum length
-  after the prefix (20 characters from `[A-Za-z0-9_-]`; 16 upper-case letters and digits for
-  `AKIA`). So `task-runner` and `risk-free` do not match.
+- Token patterns block. Each one needs a token boundary before it (start, or a character that
+  is not a letter, digit, `_` or `-`) and a minimum length after the prefix: `ghp_`, `gho_`,
+  `ghu_`, `ghs_`, `github_pat_`, `sk-ant-`, `sk-`, `xox[abprs]-` (20 characters from
+  `[A-Za-z0-9_-]`); `AKIA` (16 upper-case letters and digits).
+- A private key header is a separate whole-line rule: `-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----`.
 - Home paths (`/Users/<name>/`) are warnings, not blocks: a workflow can need a path.
-- `--allow-findings` applies to one run, for the findings of that run only. A later run scans
-  only what is new since the remote ref, so a pushed and allowed line does not block again; a
-  line that is still unpushed blocks again.
+- An allowance is for one outgoing range. The CLI `--allow-findings` applies inside the run that
+  scanned. Settings passes the range that its sheet showed; when `HEAD` or the remote tip changed
+  since then, the push stops and the sheet shows the new scan.
 
 ### Settings › Sync
 
@@ -271,27 +332,27 @@ A new section `SettingsSection.sync`, label **Sync**, `arrow.triangle.2.circlepa
 group after **Remote Mirror**. `SyncSettingsFeature` owns the page. It calls the shared backend
 through a `ConfigSyncClient` dependency (the client runs Git and file work off the main actor;
 it does not wrap `@Shared`). The app does not start the `prowl` CLI: it links `ProwlCLIShared`,
-so both use the same code, `sync.json` and `sync.lock`. A CLI run while the page syncs gives
-`SYNC_BUSY`, and the reverse.
+so both use the same operations, `sync.json` and `sync.lock`. A CLI run while the page syncs
+gives `SYNC_BUSY`, and the reverse.
 
 | State | Content |
 |---|---|
-| Not connected | One paragraph about what syncs and what stays on this Mac (link to the guide). Backend picker (only **Git**). **Remote URL** and **Branch** fields, or **Create a private GitHub repository** with a name field (on when `gh` is signed in). **Connect** runs the setup dry run first |
-| Connect needs a choice | The dry run found data on both sides: **Connect and Merge** (default; setup, then the first sync) and **Replace This Mac's Settings** (lists the profiles that go away). **Cancel** makes no change |
-| Connected | Remote (no credentials), branch, visibility, `last_run`, ahead and behind counts, changed files (folded list), warnings. **Sync Now** with a menu for **Pull Only** and **Push Only**; **Disconnect** |
-| Syncing | The current step (commit, fetch, merge, push) and **Cancel** |
-| Conflict | Git's conflicted files with **Show in Finder**, **Copy Prompt**, and **Abort Pull**. Text tells the user to resolve, stage, and sync again |
-| Findings | A sheet with commit, file, line, kind and masked value; **Push Anyway** and **Cancel**. Commit findings have no **Anyway**: the user removes the value |
+| Not connected | One paragraph about what syncs and what stays on this Mac (link to the guide). Backend picker (only **Git**). **Remote URL** and **Branch** fields, or **Create a private GitHub repository** with a name field (on when `gh` is signed in). **Connect** runs `probe` first |
+| Connect needs a choice | `probe` found data on both sides: **Connect and Merge** (default; `setup --merge`, then `sync`) and **Replace This Mac's Settings** (lists the profiles that go away). **Cancel** makes no change |
+| Connected | Remote (no credentials), branch, visibility, `last_run`, ahead and behind counts, "not pushed yet" or "first merge pending", changed files (folded list), warnings (`LINKED_CONTENT`, home paths). **Sync Now** with a menu for **Pull Only** and **Push Only**; **Disconnect** |
+| Syncing | The current step and **Cancel** |
+| Conflict | From `pending_conflict` and the index, also after the page or the app opens again: the paths with **Show in Finder**, **Copy Prompt**, **Abort Pull**, and the continue button that matches the action (**Continue Pull** or **Continue Sync**) |
+| Findings | A sheet with commit, file, line, kind and masked value, for one outgoing range; **Push Anyway** and **Cancel**. Commit findings have no **Anyway**: the user removes the value |
 | Error | The message and the fix for each error code |
 
-Each button has a tooltip. The page reads the status when it opens and refreshes the remote
-state with a `fetch` (shown as "Checking…", cancelled when the page closes).
+Each button has a tooltip. The page runs `status` when it opens ("Checking…", cancelled when the
+page closes). One lock (`<root>/sync.lock`) serializes all operations of CLI and app.
 
 ## Slices
 
 | Slice | Content |
 |---|---|
-| S1 | Backend interface, Git backend, boundary and no-prompt rules, branch and remote rules, setup (all rows, `--create`, `--replace-local`, `--dry-run`), Replace, merge state, `status`, `sync`, `pull`, `push`, `abort`, `disconnect`, conflict prompt, lock, `last_run`, `~/.prowl/` watched by the store, contract (`docs-ai/013-prowl-cli/contracts/sync.md`, `cli-output-schema.json`, version `prowl.cli.sync.v1`), `docs/components/cli.md`, `sync-settings.md`, the `prowl-cli` skill |
+| S1 | Backend interface, Git backend, all operations of the table, discovery and boundary, no-prompt rules, remote and branch-pair rules, setup (all rows, `--create`, `--merge`, `--replace-local`, `--dry-run`), Replace, merge state and continuation, conflict handoff, lock, `sync.json`, the root watched by the store, contract (`docs-ai/013-prowl-cli/contracts/sync.md`, `cli-output-schema.json`, version `prowl.cli.sync.v1`), `docs/components/cli.md`, `sync-settings.md`, the `prowl-cli` skill |
 | S2 | Findings: commit scan and push scan |
 | S3 | Settings › Sync, `ConfigSyncClient`, reducer tests, `docs/components/settings.md`, Debug visual check of each state |
 
@@ -300,30 +361,40 @@ the scan.
 
 The `prowl-cli` skill gets `sync` in the command set (local-only) and a recipe: run
 `prowl sync status --json` first; never pass `--allow-findings` or `--replace-local` without the
-user's consent; on `MERGE_CONFLICT`, show the files and `resolve_prompt` to the user, or resolve
-the files when the user asks for it.
+user's consent; on `MERGE_CONFLICT`, read `error.details`, show the paths and `resolve_prompt` to the user,
+or resolve the files when the user asks for it, and then run `continue_command` (never a
+command that pushes when the stopped action was a pull).
 
 ### Tests
 
 CLI unit tests with real `git` in temporary folders and local bare repositories as remotes (no
-network):
+network). Each test checks the files, refs and remote tree, not only the exit code:
 
-- each setup row; repeated setup after a stop at each step; `--create` with a fake `gh` (exists,
-  does not exist, public) and exactly one creation;
-- boundary: `config/` as a link; `config/` in an enclosing repository with staged and unstaged
-  changes (the parent index, refs, remotes and files do not change); inherited `GIT_DIR` and
-  `GIT_WORK_TREE`;
-- branch: empty remote, a remote with `trunk`, a missing `--branch`, detached `HEAD`, a separate
-  push URL, a URL with credentials (redacted);
-- merge state: a conflict; a retry with the conflict untouched; partly resolved; resolved but
-  with markers; resolved and staged; a workflow-only conflict; `abort`; no accidental commit or
-  push in each case;
-- replace: failure in the clone with the store watching (old files and `sync.json` stay), success
-  (the store reloads);
-- no prompts: divergent histories with a sentinel `GIT_EDITOR`, a prompting askpass helper, under
-  a TTY with `--json` and without a TTY;
-- findings (S2): a token added, then removed and retried; a token in a hand-made commit; an
-  allowed and pushed line, then an unrelated edit; normal workflow text with `-` words;
+- setup: each row; a fresh root with no `config/`; a repeated setup after a stop after `init`,
+  after the commit, and after a missing identity (same end state); `CHOICE_REQUIRED`; `--create`
+  with a fake `gh` (exists, does not exist, public) and exactly one creation;
+- first sync after setup: empty and empty, then a first edit is pushed; independent roots with
+  `--merge` reach a merge or a conflict; independent roots without it give `UNRELATED_HISTORIES`;
+- discovery: `config/` as a link; a non-repo `config/` and a missing `config/` under a dotfiles
+  repository (refused, and the parent index, refs, remotes and files do not change); inherited
+  `GIT_DIR` and `GIT_WORK_TREE`; a relative `config/workflows` link (`LINKED_CONTENT`);
+- remote: a remote with `trunk`; a bare remote whose `HEAD` points to a missing branch; a missing
+  `--branch`; detached `HEAD`; a different push URL; a narrow `remote.origin.fetch`; `set-url`
+  then push only; a deleted remote branch; a URL with credentials (redacted);
+- merge state: a conflict; `status` and `abort` before and after staging (no commit); a retry
+  with the conflict untouched; partly resolved; staged markers with a clean working copy; a
+  staged resolution edited again; a workflow-only conflict; push in a merge;
+- conflict handoff: a conflict from pull only gives `continue_command` `prowl sync pull`; following
+  it leaves the remote refs unchanged; JSON `ok: false` with `error.details` that validates
+  against the schema; a Debug root shows in the prompt and the commands;
+- replace: a failure in the clone with the store watching (old files and `sync.json` stay), and a
+  success (the store reloads);
+- no prompts: divergent histories with a sentinel `GIT_EDITOR` and a prompting askpass helper,
+  under a TTY with `--json` and without a TTY;
+- findings (S2): a token added, then removed and retried; a PEM key at setup, in a later commit,
+  and in a hand-made commit; a clean divergent merge (no false block); a resolution that adds a
+  token; an allowed and pushed line, then an unrelated edit; a blocked push with a remote-only
+  file, then the recovery advice keeps that file; normal workflow text with `-` words;
 - `last_run` after success and failure; the lock.
 
 ## Alternatives & decisions
@@ -333,11 +404,13 @@ network):
 | Name | `sync` | `backup`: the command goes in both directions |
 | Backend selection | Subcommand of `setup` | `--backend git --remote …`: options of all backends on one command, checked only at run time. A guess from the URL: still implicit, and a local path can be a bare repository or a folder target |
 | Conflicts | Stop, list, give a prompt | Resolve `profiles/index.json` automatically: onevcat chose to leave all resolution to the user (and an agent) |
-| Setup and merge | Setup never merges | Merge in setup: a setup that stops in a conflict has no clear state to resume |
+| Setup and merge | Setup never merges or pushes; one end state | Merge or push in setup: a setup that stops has no clear state to resume |
+| Unrelated histories | One merge, only after the user chose it in setup | Always allow: a remote that was replaced with a new root would merge without a question |
 | Remote URL storage | `.git/config` only | A copy in `sync.json`: two records that can disagree |
 | Bare `prowl sync` | Commit, pull, push | Show the status: `status` already does that |
 | Merge strategy | `merge` | `rebase`: rewrites local commits of each Mac; a conflict mid-rebase is harder to report |
-| Findings | Scan before the commit and before the push | Scan the files before the push: a blocked push has already committed the token |
+| Findings | Scan before the commit and the outgoing range before the push | Scan the files before the push: a blocked push has already committed the token |
+| Conflict output | `error.details` in a failure envelope | `data` in a success envelope: `MERGE_CONFLICT` is a failure, and the envelope has `data` only when `ok` is true |
 | Missing Git identity | Fail with a hint | A made-up identity: commits that the user did not expect in their own repository |
 | Linked or nested `config/` | Refuse | Operate on the enclosing repository: `add -A` and a push can publish unrelated files |
 | GUI calls the backend | Link `ProwlCLIShared` | Start the bundled CLI with `--json`: a second process and a parse step for no gain |
@@ -346,8 +419,9 @@ network):
 ## Open questions
 
 - **Resolve with Agent** in the Conflict state: choose an Agent Profile and send the conflict
-  prompt to a new agent in `~/.prowl/config`. An agent tab opens in a repository or plain
-  folder of the sidebar (not checked in code), so this probably adds `~/.prowl/config` to the sidebar. Decide in S3 whether that
+  prompt to a new agent in `<root>/config`. An agent tab opens in a repository or plain
+  folder of the sidebar (not checked in code), so this probably adds the folder to the
+  sidebar. Decide in S3 whether that
   is acceptable, or whether a launch in a folder that is not in the sidebar is necessary.
 - Edits in Prowl during a pull (101 known limit). A sync from Settings runs in the app, so the
   app knows when the merge writes files and can turn off the editors for that time. A CLI run
