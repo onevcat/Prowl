@@ -185,8 +185,7 @@ Shared tests, with real Git:
 - `automaticSync()` makes no commit and no push after a CLI setup in the meantime, with a staged
   merge, and with an origin that points to another repository;
 - the local check with an unborn `HEAD`, a missing cache ref and a dirty tree;
-- a recovery written while the app is closed, and an episode older than 24 h at launch.
-
+- a recovery written while the app is closed, and an episode older than 24 h at launch;
 - an empty local folder and an empty remote: one launch run, then no run through several windows
   and debounce periods, until an edit, which is sent.
 
@@ -196,8 +195,10 @@ preferences on a fresh Mac works (the files are absent on disk and in `onDisk`).
 removal of a valid file that is not in the normalized form work.
 
 Reducer tests also cover a CLI connection (automatic sync off): a conflict, then Undo, and turning
-automatic sync off during a conflict. The manual controls stay; no pause, badge or Resume shows. One test drives the FSEvents watch on a
-temporary folder. Debug visual check: the toggle, the paused headline, and the badge.
+automatic sync off during a conflict. The manual controls stay; no pause, badge or Resume shows.
+
+One test drives the FSEvents watch on a temporary folder. Debug visual check: the toggle, the
+paused headline, and the badge.
 
 ### Alternatives
 
