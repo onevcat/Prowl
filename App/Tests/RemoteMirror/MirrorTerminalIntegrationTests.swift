@@ -472,13 +472,23 @@ struct MirrorTerminalIntegrationTests {
     try await fixture.startHost()
     let client = try await fixture.connect()
     try await fixture.waitForMirror(client, containing: "READY")
-    // A taller frame must keep its first row even when the host sends no more output.
+    let oldView = try #require(client.replica.view)
+    // Local reflow can already show READY before the PTY has parsed the taller
+    // frame. Wait for its acknowledgement before comparing bytes or closing it.
     let rows = try fixture.sourceFrame().rows
+    let forward = client.replica.onMessage
+    var presented = false
+    client.replica.onMessage = { message in
+      if message.kind == .acknowledge, let grid = oldView.mirrorGrid, grid.rows > rows {
+        presented = true
+      }
+      forward?(message)
+    }
     fixture.hostView.setFrameSize(NSSize(width: 800, height: 800))
     fixture.hostView.updateSurfaceSize()
-    try await fixture.wait("Larger host grid") { (try? fixture.sourceFrame().rows) ?? 0 > rows }
+    try await fixture.wait("Larger frame presented") { presented }
+    client.replica.onMessage = forward
     try await fixture.waitForMirror(client, containing: "READY")
-    let oldView = try #require(client.replica.view)
     oldView.closeSurface()
     try await fixture.wait("Display failure disconnect") { !client.isConnected }
     client.retry()

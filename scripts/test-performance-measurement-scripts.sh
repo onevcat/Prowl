@@ -88,9 +88,9 @@ case "$1" in
     if [ -n "${PROWL_FAKE_LIST_STALLS:-}" ]; then exec /bin/sleep 30; fi
     # Answer only once sampling has ended.
     if [ -n "${PROWL_FAKE_LIST_AFTER_SAMPLE:-}" ]; then wait_for "$PROWL_FAKE_TIMES_DIR/sample-ended"; fi
-    # Answer this many seconds after sampling began.
+    # Wait until the fake sample has attached.
     if [ -n "${PROWL_FAKE_LIST_DELAY:-}" ]; then
-      wait_for "$PROWL_FAKE_TIMES_DIR/sample-started"
+      wait_for "$PROWL_FAKE_TIMES_DIR/attached"
       /bin/sleep "$PROWL_FAKE_LIST_DELAY"
     fi
     if [ -n "${PROWL_FAKE_TIMES_DIR:-}" ]; then
@@ -149,23 +149,38 @@ while [ "$#" -gt 0 ]; do
     shift
   fi
 done
+# In the slow-attach case the CLI waits for attach, then delays its answer.
+# The two delays exceed the sample duration measured from process launch.
+if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
+  /bin/sleep "$PROWL_FAKE_SAMPLE_ATTACH"
+  : > "$PROWL_FAKE_TIMES_DIR/attached"
+fi
 # The capture script records the answer after the CLI exits. Its timestamp
 # can be much later than the fake CLI's own timestamp on a loaded runner.
-if [ -n "${PROWL_FAKE_SAMPLE_AFTER_LIST:-}" ]; then
+received=
+if [ -n "${PROWL_FAKE_SAMPLE_AFTER_LIST:-}${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
   deadline=$((SECONDS + 10))
   while [ ! -f "${output%/*}/panes.json.answered" ]; do
     [ "$SECONDS" -lt "$deadline" ] || exit 1
     /bin/sleep 0.01
   done
+  if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
+    # Place the actual answer 0.6 s into the simulated one-second window.
+    # Scheduling the CLI must not consume the remaining 0.4 s of that window.
+    received=$(/usr/bin/stat -f %Fm "${output%/*}/panes.json.answered")
+    echo "$received" > "$PROWL_FAKE_TIMES_DIR/list-received"
+  fi
 fi
-if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then /bin/sleep "$PROWL_FAKE_SAMPLE_ATTACH"; fi
 stamp=$(/usr/bin/perl -MPOSIX=strftime -MTime::HiRes=time -e '
-  my $t = time;
+  my $t = length($ARGV[0]) ? $ARGV[0] - $ARGV[1] : time;
   printf "%.3f|%s.%03d %s\n", $t, strftime("%Y-%m-%d %H:%M:%S", localtime $t),
-    ($t - int $t) * 1000, strftime("%z", localtime $t);')
+    ($t - int $t) * 1000, strftime("%z", localtime $t);' "$received" "${PROWL_FAKE_LIST_DELAY:-0}")
 if [ -n "${PROWL_FAKE_TIMES_DIR:-}" ]; then
   echo "${stamp%%|*}" > "$PROWL_FAKE_TIMES_DIR/sample-started"
-  /bin/sleep "$seconds"
+  if [ -z "$received" ]; then
+    : > "$PROWL_FAKE_TIMES_DIR/attached"
+    /bin/sleep "$seconds"
+  fi
 fi
 {
   echo "Date/Time:       ${stamp#*|}"
@@ -226,7 +241,11 @@ assert_snapshot_inside_sample() {
   local started ended answered
   started=$(cat "$times/sample-started")
   ended=$(cat "$times/sample-ended")
-  answered=$(cat "$times/list-answered")
+  if [ -f "$times/list-received" ]; then
+    answered=$(cat "$times/list-received")
+  else
+    answered=$(cat "$times/list-answered")
+  fi
   awk -v start="$started" -v end="$ended" -v answered="$answered" \
     'BEGIN { exit !(answered >= start && answered <= end) }' || {
     echo "pane snapshot answered at $answered, outside the sample from $started to $ended" >&2
