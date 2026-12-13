@@ -76,9 +76,29 @@ See [cli](cli.md#prowl-sync) for every option.
 **In Settings.** Settings › **Sync** does the same without the command line: **Connect**,
 **Sync Now** (with **Only Bring In Changes** and **Only Send Changes**), **Stop Syncing…**,
 and for a conflict **Copy Prompt for an Agent**, **Undo the Pull** and **Finish Pull** /
-**Finish Sync**. Prowl syncs only when you choose **Connect** or **Sync Now**, or run the command. It uses the same
-operations and lock as `prowl sync`, so a sync from the CLI and one from Settings never
-run at the same time.
+**Finish Sync**. It uses the same operations and lock as `prowl sync`, so a sync from the CLI
+and one from Settings never run at the same time.
+
+**Automatic sync.** While Prowl is open, it can sync by itself: once after it opens, about 20
+seconds after you change a setting (at most 2 minutes into a series of changes), and when you come
+back to Prowl after 5 minutes or more. A connection made in Settings has it on; a connection made
+with `prowl sync setup` has it off. Turn it on or off with **Sync automatically while Prowl is
+open** on the Sync page. The CLI has no option for it: `prowl sync` runs only when you run it.
+
+- An automatic sync never sends a value that looks like a secret, never finishes a merge, and does
+  nothing while a Git operation is in progress in the folder. When the repository address of the
+  folder changes, it pauses.
+- When it cannot reach the repository, it tries again after 1, 5, 15 and then every 60 minutes,
+  without a message. After 24 hours without a success, it pauses.
+- Any other problem (a conflict, a value that looks like a secret, a Git name that is not set)
+  pauses it. Prowl sends one notification for the problem, and the **Sync** row in the Settings
+  sidebar shows a yellow mark until it is fixed. A conflict shows the mark too, whatever started
+  the sync.
+- **Undo the Pull** pauses it, so that it does not make the same conflict again.
+- A successful **Sync Now**, **Finish Sync** or `prowl sync` ends the pause, and so does
+  **Resume Automatic Sync**.
+- When a sync changes a setting while you edit it, Prowl does not save your edit over the new
+  value: make the edit again.
 
 ## Put the folder in Git by hand
 

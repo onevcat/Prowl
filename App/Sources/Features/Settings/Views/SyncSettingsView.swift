@@ -36,6 +36,7 @@ struct SyncSettingsView: View {
         introSection
         connectSection
       case .connected:
+        if let pause = store.automaticPause { automaticPauseSection(pause) }
         if store.conflict == nil, store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         if store.conflict == nil { stateSection }
         repositorySection
@@ -145,6 +146,34 @@ struct SyncSettingsView: View {
 
   // MARK: - Connected
 
+  private var automaticSyncToggle: some View {
+    Toggle(
+      isOn: Binding(
+        get: { store.isAutomaticSyncOn }, set: { store.send(.automaticSyncToggled($0)) })
+    ) {
+      Text("Sync automatically while Prowl is open")
+      Text("When Prowl opens, after you change a setting, and when you come back to Prowl.")
+    }
+    .disabled(store.isBusy)
+    .help("Sync without Sync Now while Prowl is open")
+  }
+
+  private func automaticPauseSection(_ pause: ConfigSyncAutoSync.Pause) -> some View {
+    Section {
+      SyncHeadline(
+        title: "Automatic sync is paused", detail: pause.message, systemImage: "pause.circle", isWarning: true)
+      HStack(alignment: .firstTextBaseline) {
+        if store.hasUnfinishedGitWork {
+          Text("Finish or undo the pull first.").font(.callout).foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button("Resume Automatic Sync") { store.send(.resumeAutomaticSyncTapped) }
+          .disabled(store.isBusy || store.hasUnfinishedGitWork)
+          .help("Sync now, and again by itself after each change")
+      }
+    }
+  }
+
   private var stateSection: some View {
     Section {
       let headline = Self.headline(store.status, operation: store.operation)
@@ -167,7 +196,7 @@ struct SyncSettingsView: View {
       }
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {
-          Text("Prowl syncs only when you ask.")
+          Text(store.isAutomaticSyncOn ? "Prowl also syncs by itself." : "Prowl syncs only when you ask.")
           Text("Sync Now sends this Mac's changes and brings in the changes of your other Macs.")
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -194,6 +223,7 @@ struct SyncSettingsView: View {
         .disabled(store.isBusy || store.hasUnfinishedGitWork)
         .help("Send this Mac's changes and bring in the changes of your other Macs")
       }
+      automaticSyncToggle
     }
   }
 

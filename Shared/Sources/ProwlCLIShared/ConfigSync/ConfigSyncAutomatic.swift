@@ -4,67 +4,8 @@ import Foundation
 /// `prowl sync setup` turns it off, and the CLI never shows it. Only the shared library changes it,
 /// under the operation lock.
 nonisolated public struct ConfigSyncAutoSync: Codable, Equatable, Sendable {
-  /// Automatic sync stopped and waits for the user.
-  public struct Pause: Codable, Equatable, Sendable {
-    public var code: String
-    public var message: String
-    public var since: Date
-
-    public init(code: String, message: String, since: Date) {
-      self.code = code
-      self.message = message
-      self.since = since
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case code
-      case message
-      case since
-    }
-
-    public init(from decoder: Decoder) throws {
-      let container = try decoder.container(keyedBy: CodingKeys.self)
-      code = try container.decode(String.self, forKey: .code)
-      message = try container.decode(String.self, forKey: .message)
-      since = try ConfigSyncDate.decode(container, .since)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encode(code, forKey: .code)
-      try container.encode(message, forKey: .message)
-      try container.encode(ConfigSyncDate.string(since), forKey: .since)
-    }
-  }
-
-  /// One failure episode: from the first failed automatic run to a successful `sync`. It holds the
-  /// one notification of the episode.
-  public struct Episode: Codable, Equatable, Sendable {
-    public var since: Date
-    public var notified: Bool
-
-    public init(since: Date, notified: Bool) {
-      self.since = since
-      self.notified = notified
-    }
-
-    enum CodingKeys: String, CodingKey {
-      case since
-      case notified
-    }
-
-    public init(from decoder: Decoder) throws {
-      let container = try decoder.container(keyedBy: CodingKeys.self)
-      since = try ConfigSyncDate.decode(container, .since)
-      notified = try container.decode(Bool.self, forKey: .notified)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-      var container = encoder.container(keyedBy: CodingKeys.self)
-      try container.encode(ConfigSyncDate.string(since), forKey: .since)
-      try container.encode(notified, forKey: .notified)
-    }
-  }
+  public typealias Pause = ConfigSyncAutoSyncPause
+  public typealias Episode = ConfigSyncAutoSyncEpisode
 
   public var enabled: Bool
   /// The redacted origin when automatic sync was turned on: a run to another repository pauses.
@@ -88,6 +29,68 @@ nonisolated public struct ConfigSyncAutoSync: Codable, Equatable, Sendable {
   public static let transientLimit: TimeInterval = 24 * 60 * 60
 }
 
+/// Automatic sync stopped and waits for the user.
+nonisolated public struct ConfigSyncAutoSyncPause: Codable, Equatable, Sendable {
+  public var code: String
+  public var message: String
+  public var since: Date
+
+  public init(code: String, message: String, since: Date) {
+    self.code = code
+    self.message = message
+    self.since = since
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case code
+    case message
+    case since
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    code = try container.decode(String.self, forKey: .code)
+    message = try container.decode(String.self, forKey: .message)
+    since = try ConfigSyncDate.decode(container, .since)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(code, forKey: .code)
+    try container.encode(message, forKey: .message)
+    try container.encode(ConfigSyncDate.string(since), forKey: .since)
+  }
+}
+
+/// One failure episode: from the first failed automatic run to a successful `sync`. It holds the
+/// one notification of the episode.
+nonisolated public struct ConfigSyncAutoSyncEpisode: Codable, Equatable, Sendable {
+  public var since: Date
+  public var notified: Bool
+
+  public init(since: Date, notified: Bool) {
+    self.since = since
+    self.notified = notified
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case since
+    case notified
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    since = try ConfigSyncDate.decode(container, .since)
+    notified = try container.decode(Bool.self, forKey: .notified)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(ConfigSyncDate.string(since), forKey: .since)
+    try container.encode(notified, forKey: .notified)
+  }
+}
+
 /// The result of one automatic run.
 nonisolated public enum AutomaticSyncOutcome: Equatable, Sendable {
   public enum SkipReason: Equatable, Sendable {
@@ -108,10 +111,36 @@ nonisolated public enum AutomaticSyncOutcome: Equatable, Sendable {
 
 /// What the local check finds to send, without the network and without the lock.
 nonisolated public enum SyncLocalCheck: Equatable, Sendable {
-  case yes
-  case no
+  /// A changed path, or commits ahead of the cache ref.
+  case something
+  /// A clean tree with no commit ahead, also a clean tree without a commit.
+  case nothing
   /// Commits without a cache ref to compare with, or a failed check: only a run can tell.
-  case maybe
+  case unknown
+}
+
+/// The automatic sync state of `sync.json` and the folder, read without the network and the lock.
+nonisolated public struct AutomaticSyncSnapshot: Equatable, Sendable {
+  public var isConnected: Bool
+  public var autoSync: ConfigSyncAutoSync?
+  /// A merge that a sync stopped in, with a valid record.
+  public var hasSyncConflict: Bool
+  /// Any Git operation or unmerged file in the folder.
+  public var hasGitWork: Bool
+
+  public init(isConnected: Bool, autoSync: ConfigSyncAutoSync?, hasSyncConflict: Bool, hasGitWork: Bool) {
+    self.isConnected = isConnected
+    self.autoSync = autoSync
+    self.hasSyncConflict = hasSyncConflict
+    self.hasGitWork = hasGitWork
+  }
+
+  public static let notConnected = Self(isConnected: false, autoSync: nil, hasSyncConflict: false, hasGitWork: false)
+
+  public var isEnabled: Bool { isConnected && autoSync?.enabled == true }
+
+  /// The Settings badge and the paused headline: only with automatic sync on (S5, R8).
+  public var needsAttention: Bool { isEnabled && (autoSync?.pause != nil || hasSyncConflict) }
 }
 
 nonisolated enum ConfigSyncDate {
@@ -166,10 +195,8 @@ extension ConfigSync {
           let code = failure?.code ?? ConfigSyncErrorCode.failed
           let message = failure?.message ?? "The sync did not finish."
           outcome = Self.failed(&state, code: code, message: message, now: now())
-        }
-      ) { state in
-        try await backend.transfer(.sync, dryRun: false, allowFindings: false, state: &state)
-      }
+        },
+        { state in try await backend.transfer(.sync, dryRun: false, allowFindings: false, state: &state) })
       return .synced(payload)
     } catch is CancellationError {
       throw CancellationError()
@@ -210,20 +237,33 @@ extension ConfigSync {
     return false
   }
 
+  public func automaticSnapshot() async -> AutomaticSyncSnapshot {
+    guard let state = try? loadState(), state.backend == GitConfigSyncBackend.id, state.git != nil else {
+      return .notConnected
+    }
+    let backend = git
+    let unmerged = (try? await backend.unmergedPaths()) ?? []
+    let operation = backend.gitOperation()
+    let conflict = operation == "merge" ? (try? await backend.validPendingConflict(state.pendingConflict)) ?? nil : nil
+    return AutomaticSyncSnapshot(
+      isConnected: true, autoSync: state.autoSync, hasSyncConflict: conflict != nil,
+      hasGitWork: operation != nil || !unmerged.isEmpty)
+  }
+
   /// Whether a change in `config/` left something to send.
   public func localCheck() async -> SyncLocalCheck {
-    guard let state = try? loadState(), let branch = state.git?.branch else { return .no }
+    guard let state = try? loadState(), let branch = state.git?.branch else { return .nothing }
     let backend = git
-    guard let changed = try? await backend.changedPaths() else { return .maybe }
-    if !changed.isEmpty { return .yes }
-    guard let head = try? await backend.git(["rev-parse", "--verify", "--quiet", "HEAD"]) else { return .maybe }
+    guard let changed = try? await backend.changedPaths() else { return .unknown }
+    if !changed.isEmpty { return .something }
+    guard let head = try? await backend.git(["rev-parse", "--verify", "--quiet", "HEAD"]) else { return .unknown }
     // A clean folder without a commit has nothing to send.
-    guard head.succeeded else { return .no }
+    guard head.succeeded else { return .nothing }
     let cache = GitConfigSyncBackend.cacheRef(branch)
     guard let ahead = try? await backend.git(["rev-list", "--count", "\(cache)..HEAD"]), ahead.succeeded else {
-      return .maybe
+      return .unknown
     }
-    return (Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 ? .yes : .no
+    return (Int(ahead.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 ? .something : .nothing
   }
 
   /// Rules of `sync.json` after each recorded run: a successful `sync` ends the episode and the

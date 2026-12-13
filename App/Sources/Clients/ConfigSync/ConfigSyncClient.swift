@@ -46,6 +46,16 @@ struct ConfigSyncClient: Sendable {
   var conflictDetails: @Sendable (_ paths: [String], _ action: SyncTransferAction) -> SyncConflictDetails
   var reveal: @Sendable (_ relativePath: String?) -> Void
   var copy: @Sendable (String) -> Void
+
+  // Automatic sync (docs-ai 102 S5).
+  var automaticSync: @Sendable () async throws -> AutomaticSyncOutcome
+  var setAutomaticSync: @Sendable (_ enabled: Bool) async throws -> Void
+  var resumeAutomaticSync: @Sendable () async throws -> Void
+  /// `true` when the pause is the first of its episode, so it notifies.
+  var pauseAutomaticSync: @Sendable (_ code: String, _ message: String) async throws -> Bool
+  var automaticSnapshot: @Sendable () async -> AutomaticSyncSnapshot
+  var localCheck: @Sendable () async -> SyncLocalCheck
+  var changes: @Sendable () -> AsyncStream<ConfigSyncChange>
 }
 
 extension ConfigSyncClient: DependencyKey {
@@ -64,7 +74,14 @@ extension ConfigSyncClient: DependencyKey {
         abortCommand: "prowl sync abort", resolvePrompt: "Resolve \(paths.joined(separator: ", ")).")
     },
     reveal: { _ in },
-    copy: { _ in }
+    copy: { _ in },
+    automaticSync: { .skipped(.notConnected) },
+    setAutomaticSync: { _ in },
+    resumeAutomaticSync: {},
+    pauseAutomaticSync: { _, _ in false },
+    automaticSnapshot: { .notConnected },
+    localCheck: { .nothing },
+    changes: { AsyncStream { $0.finish() } }
   )
 
   private nonisolated static func unimplementedStatus() -> SyncStatusPayload {
@@ -96,6 +113,10 @@ extension ConfigSyncClient: DependencyKey {
     }
     @Sendable func sync() async throws -> ConfigSync {
       ConfigSync(paths: paths, shell: try await shell())
+    }
+    /// For local reads that never use `gh`: no lookup, which can take a login shell.
+    @Sendable func localSync() throws -> ConfigSync {
+      ConfigSync(paths: paths, shell: try ConfigSyncShell.current(environment: environment()))
     }
     @Sendable func mapped<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
       do {
@@ -131,7 +152,16 @@ extension ConfigSyncClient: DependencyKey {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(text, forType: .string)
         }
-      }
+      },
+      automaticSync: { try await mapped { try await sync().automaticSync() } },
+      setAutomaticSync: { enabled in try await mapped { try await sync().setAutomaticSync(enabled) } },
+      resumeAutomaticSync: { try await mapped { try await sync().resumeAutomaticSync() } },
+      pauseAutomaticSync: { code, message in
+        try await mapped { try await sync().pauseAutomaticSync(code: code, message: message) }
+      },
+      automaticSnapshot: { (try? await localSync().automaticSnapshot()) ?? .notConnected },
+      localCheck: { (try? await localSync().localCheck()) ?? .unknown },
+      changes: { ConfigSyncWatch.changes(root: root) }
     )
   }
 }

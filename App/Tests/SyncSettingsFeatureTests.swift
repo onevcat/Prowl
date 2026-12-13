@@ -63,6 +63,48 @@ struct SyncSettingsFeatureTests {
       $0.operation = nil
       $0.status = Self.status(.notSetUp)
     }
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+  }
+
+  @Test(.dependencies) func anAutomaticRunMakesThePageReadTheStatusAgain() async {
+    let store = makeStore { client in client.status = { Self.status(.connected) } }
+
+    await store.send(.task) { $0.isPageShown = true }
+    await store.receive(\.refresh) { $0.operation = .checking }
+    await store.receive(\.gitHubChecked)
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    store.state.$autoSync.withLock { $0.finishedRuns += 1 }
+    await store.receive(\.engineRunFinished) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+  }
+
+  @Test(.dependencies) func theToggleAndResumeTellTheEngine() async {
+    let enabled = LockIsolated<[Bool]>([])
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    let store = makeStore(state) { client in
+      client.setAutomaticSync = { value in enabled.withValue { $0.append(value) } }
+      client.resumeAutomaticSync = {}
+    }
+    store.exhaustivity = .off
+
+    await store.send(.automaticSyncToggled(false))
+    await store.receive(\.delegate.automaticSyncChanged)
+    await store.send(.resumeAutomaticSyncTapped)
+    await store.receive(\.delegate.automaticSyncChanged)
+    #expect(enabled.value == [false])
+  }
+
+  @Test(.dependencies) func resumeWaitsForGitWork() async {
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected, unmerged: ["a.json"], operation: "merge")
+    let store = makeStore(state) { _ in }
+
+    await store.send(.resumeAutomaticSyncTapped)
   }
 
   @Test(.dependencies) func aStatusThatCannotBeReadCanBeTriedAgain() async {
@@ -111,7 +153,7 @@ struct SyncSettingsFeatureTests {
       }
       client.status = { Self.status(.connected) }
     }
-    let submitted = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+    let submitted = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"), enablesAutomaticSync: true)
 
     await store.send(.connectTapped) {
       $0.operation = .connecting
@@ -155,7 +197,7 @@ struct SyncSettingsFeatureTests {
 
     await store.send(.connectTapped) {
       $0.operation = .connecting
-      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"), enablesAutomaticSync: true)
     }
     await store.receive(\.probeCompleted.failure) { $0.alert = SyncSettingsFeature.choiceAlert }
     #expect(store.state.isBusy)
@@ -184,7 +226,7 @@ struct SyncSettingsFeatureTests {
 
     await store.send(.connectTapped) {
       $0.operation = .connecting
-      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"), enablesAutomaticSync: true)
     }
     await store.receive(\.probeCompleted.failure) { $0.alert = SyncSettingsFeature.choiceAlert }
     await store.send(.alert(.dismiss)) {
@@ -448,7 +490,7 @@ struct SyncSettingsFeatureTests {
 
     await store.send(.connectTapped) {
       $0.operation = .connecting
-      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"), enablesAutomaticSync: true)
     }
     await store.send(.pageDisappeared) { $0.isPageShown = false }
     open.yield()
@@ -479,6 +521,7 @@ struct SyncSettingsFeatureTests {
     await store.receive(\.refresh) { $0.operation = .checking }
     await store.receive(\.gitHubChecked)
     await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
   }
 
   @Test(.dependencies) func aStagedMarkerDiagnosisOfAPullSurvivesTheStatus() async {

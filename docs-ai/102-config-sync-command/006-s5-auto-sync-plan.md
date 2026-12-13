@@ -220,6 +220,23 @@ paused headline, and the badge.
 | Loop breaker | Count echo pushes only | Count all pushes: a user who edits often would trip it |
 | Watch | FSEvents on `<root>` | The 101 store watch: it reports only the files of the stores |
 
+## Implementation notes
+
+- Shared: `Shared/Sources/ProwlCLIShared/ConfigSync/ConfigSyncAutomatic.swift` (`ConfigSyncAutoSync`,
+  `automaticSync()`, `setAutomaticSync`, `resumeAutomaticSync`, `pauseAutomaticSync`,
+  `automaticSnapshot()`, `localCheck()`); `ConfigSync.recordingLocked` applies the episode rules
+  in the one save of each run. Tests: `CLI/Tests/ProwlCLITests/ConfigSyncAutomaticTests.swift`.
+- Store: `UserGlobalSettingsStore.onDisk` and the check before a write or removal. Tests in
+  `App/Tests/UserGlobalSettingsStoreTests.swift`.
+- App: `App/Sources/Features/ConfigAutoSync/Reducer/ConfigAutoSyncFeature.swift` (a child of
+  `AppFeature`, started on `.appLaunched`, told on `appActivityChanged(isActive: true)`),
+  `App/Sources/Clients/ConfigSync/ConfigSyncWatch.swift` (FSEvents; the root goes through
+  `realpath`, because FSEvents reports `/private/var/…`). The page and the sidebar read
+  `@Shared(.inMemory("configAutoSync"))`; the page reads the status again after each engine run.
+  Tests: `App/Tests/ConfigAutoSyncFeatureTests.swift`.
+- The automatic pause codes `ORIGIN_CHANGED`, `AUTO_SYNC_LOOP` and `PULL_UNDONE` are app-only:
+  they are not in the CLI contract.
+
 ## Refs
 
 PR (S5): to be opened, stacked on #1231.

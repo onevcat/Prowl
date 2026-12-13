@@ -198,24 +198,24 @@ final class ConfigSyncAutomaticTests: XCTestCase {
     // A clean folder without a commit has nothing to send.
     do {
       let checked = await sync.localCheck()
-      XCTAssertEqual(checked, .no)
+      XCTAssertEqual(checked, .nothing)
     }
     try fixture.writeProfile("A")
     do {
       let checked = await sync.localCheck()
-      XCTAssertEqual(checked, .yes)
+      XCTAssertEqual(checked, .something)
     }
     _ = try fixture.run(["add", "-A"], in: fixture.paths.config)
     _ = try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
     // A commit without a cache ref: only a run can tell.
     do {
       let checked = await sync.localCheck()
-      XCTAssertEqual(checked, .maybe)
+      XCTAssertEqual(checked, .unknown)
     }
     _ = try await sync.automaticSync()
     do {
       let checked = await sync.localCheck()
-      XCTAssertEqual(checked, .no)
+      XCTAssertEqual(checked, .nothing)
     }
   }
 

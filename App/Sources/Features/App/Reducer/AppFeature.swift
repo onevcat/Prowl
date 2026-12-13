@@ -12,6 +12,7 @@ struct AppFeature {
     var repositories: RepositoriesFeature.State
     var settings: SettingsFeature.State
     var updates = UpdatesFeature.State()
+    var autoSync = ConfigAutoSyncFeature.State()
     var commandPalette = CommandPaletteFeature.State()
     var workflowRuns = WorkflowRunsFeature.State()
     var openActionSelection: OpenWorktreeAction = .finder
@@ -69,6 +70,7 @@ struct AppFeature {
     case repositories(RepositoriesFeature.Action)
     case settings(SettingsFeature.Action)
     case updates(UpdatesFeature.Action)
+    case autoSync(ConfigAutoSyncFeature.Action)
     case commandPalette(CommandPaletteFeature.Action)
     case workflowRuns(WorkflowRunsFeature.Action)
     case openActionSelectionChanged(OpenWorktreeAction)
@@ -172,6 +174,7 @@ struct AppFeature {
           .send(.repositories(.task)),
           .send(.settings(.task)),
           .send(.updates(.task)),
+          .send(.autoSync(.start)),
           .run { _ in
             await dockClient.setNotificationBadge(0)
           },
@@ -204,7 +207,9 @@ struct AppFeature {
         }
         // Catch up with changes that the watchers may have missed while Prowl was in the
         // background. Before the first live load, that load is the catch-up.
-        var effects: [Effect<Action>] = [.send(.repositories(.setRemoteRefreshActive(true)))]
+        var effects: [Effect<Action>] = [
+          .send(.repositories(.setRemoteRefreshActive(true))), .send(.autoSync(.appBecameActive)),
+        ]
         if state.repositories.isInitialLoadComplete {
           effects.append(.send(.repositories(.reloadRepositories(animated: false))))
         }
@@ -1245,7 +1250,13 @@ struct AppFeature {
       case .repositories:
         return .none
 
+      case .settings(.sync(.delegate(.automaticSyncChanged(let resumed)))):
+        return .send(.autoSync(resumed ? .resumed : .changed(.state)))
+
       case .settings:
+        return .none
+
+      case .autoSync:
         return .none
 
       case .updates:
@@ -1336,6 +1347,9 @@ struct AppFeature {
     }
     Scope(state: \.updates, action: \.updates) {
       UpdatesFeature()
+    }
+    Scope(state: \.autoSync, action: \.autoSync) {
+      ConfigAutoSyncFeature()
     }
     Scope(state: \.commandPalette, action: \.commandPalette) {
       CommandPaletteFeature()

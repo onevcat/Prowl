@@ -1,3 +1,4 @@
+import Combine
 import ComposableArchitecture
 import Foundation
 import ProwlCLIShared
@@ -60,7 +61,12 @@ struct SyncSettingsFeature {
     var findingsPrompt: FindingsPrompt?
     @Presents var alert: AlertState<Alert>?
 
-    var isBusy: Bool { operation != nil }
+    /// Automatic sync (S5), from the engine of `AppFeature`.
+    @Shared(.configAutoSync) var autoSync
+    /// A request of this page, or an automatic run: both hold the lock.
+    var isBusy: Bool { operation != nil || autoSync.isRunning }
+    var isAutomaticSyncOn: Bool { autoSync.snapshot.isEnabled }
+    var automaticPause: ConfigSyncAutoSync.Pause? { isAutomaticSyncOn ? autoSync.snapshot.autoSync?.pause : nil }
 
     mutating func report(_ failure: ConfigSyncFailure) {
       self.failure = failure
@@ -97,7 +103,8 @@ struct SyncSettingsFeature {
         case .url: .url(remoteURL.trimmingCharacters(in: .whitespaces))
         case .create: .create(repositoryName.trimmingCharacters(in: .whitespaces))
         }
-      return GitSyncSetupRequest(remote: remote, branch: branch.isEmpty ? nil : branch)
+      // A connection made here syncs automatically while Prowl is open (S5).
+      return GitSyncSetupRequest(remote: remote, branch: branch.isEmpty ? nil : branch, enablesAutomaticSync: true)
     }
   }
 
@@ -122,7 +129,18 @@ struct SyncSettingsFeature {
     case copyPromptTapped
     case showInFinderTapped(String?)
     case cancelTapped
+    case automaticSyncToggled(Bool)
+    case resumeAutomaticSyncTapped
+    case automaticSyncChanged(Result<Bool, ConfigSyncFailure>)
+    case engineRunFinished
+    case delegate(Delegate)
     case alert(PresentationAction<Alert>)
+  }
+
+  @CasePathable
+  enum Delegate: Equatable {
+    /// The engine reads `sync.json` again; after a resume it also runs once now.
+    case automaticSyncChanged(resumed: Bool)
   }
 
   enum Alert: Equatable {
@@ -133,6 +151,7 @@ struct SyncSettingsFeature {
 
   private nonisolated enum CancelID {
     case operation
+    case engine
   }
 
   @Dependency(ConfigSyncClient.self) private var client
@@ -154,11 +173,46 @@ struct SyncSettingsFeature {
         }
         return .merge(
           .send(.refresh),
-          .run { [client] send in await send(.gitHubChecked(await client.gitHubSignedIn())) }
+          .run { [client] send in await send(.gitHubChecked(await client.gitHubSignedIn())) },
+          .run { [autoSync = state.$autoSync] send in
+            for await _ in autoSync.publisher.map(\.finishedRuns).removeDuplicates().dropFirst().values {
+              await send(.engineRunFinished)
+            }
+          }
+          .cancellable(id: CancelID.engine, cancelInFlight: true)
         )
 
-      case .refresh:
+      case .engineRunFinished:
+        // The engine may have made a conflict: Finish and Undo come from the status.
         guard state.operation == nil else { return .none }
+        return refresh(&state)
+
+      case .automaticSyncToggled(let enabled):
+        guard !state.isBusy else { return .none }
+        return .run { [client] send in
+          await send(
+            .automaticSyncChanged(await Self.catching { try await client.setAutomaticSync(enabled) }.map { false }))
+        }
+
+      case .resumeAutomaticSyncTapped:
+        guard !state.isBusy, !state.hasUnfinishedGitWork else { return .none }
+        return .run { [client] send in
+          await send(.automaticSyncChanged(await Self.catching { try await client.resumeAutomaticSync() }.map { true }))
+        }
+
+      case .automaticSyncChanged(.success(let resumed)):
+        return .send(.delegate(.automaticSyncChanged(resumed: resumed)))
+
+      case .automaticSyncChanged(.failure(let failure)):
+        state.report(failure)
+        return .none
+
+      case .delegate:
+        return .none
+
+      case .refresh:
+        // During an automatic run the lock is taken; the page reads the status when it ends.
+        guard state.operation == nil, !state.autoSync.isRunning else { return .none }
         return refresh(&state)
 
       case .statusLoaded(.success(let status)):
@@ -175,7 +229,7 @@ struct SyncSettingsFeature {
 
       case .pageDisappeared:
         state.isPageShown = false
-        return .none
+        return .cancel(id: CancelID.engine)
 
       case .gitHubChecked(let signedIn):
         state.gitHubSignedIn = signedIn

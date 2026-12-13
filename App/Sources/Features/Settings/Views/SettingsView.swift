@@ -39,8 +39,22 @@ struct SettingsView: View {
           .tag(SettingsSection.customCommands)
         Label("Remote Mirror", systemImage: "network")
           .tag(SettingsSection.remoteMirror)
-        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-          .tag(SettingsSection.sync)
+        Label {
+          HStack {
+            Text("Sync")
+            // Automatic sync is paused or waits for a conflict (docs-ai 102 S5).
+            if store.autoSync.status.needsAttention {
+              Spacer()
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+                .accessibilityLabel("Automatic sync needs attention")
+            }
+          }
+        } icon: {
+          Image(systemName: "arrow.triangle.2.circlepath")
+            .accessibilityHidden(true)
+        }
+        .tag(SettingsSection.sync)
         Label("Advanced", systemImage: "gearshape.2")
           .tag(SettingsSection.advanced)
 
