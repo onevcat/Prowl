@@ -135,6 +135,18 @@ final class WorkflowDiscoveryTests: XCTestCase {
     XCTAssertEqual(catalog, [])
   }
 
+  func testADirectoryThatIsALinkGivesItsFiles() throws {
+    let target = try directory("target")
+    try write(WorkflowFixtures.minimal(id: "demo"), to: target, name: "demo.pwlworkflow")
+    let link = root.appending(path: "user", directoryHint: .isDirectory)
+    try FileManager.default.createSymbolicLink(atPath: linkPath(link), withDestinationPath: "target")
+
+    let files = try WorkflowDiscovery.files(in: link, scope: .user, context: context(.user))
+    XCTAssertEqual(files.map(\.id), ["demo"])
+    XCTAssertEqual(
+      files.map(\.url), [link.appending(path: "demo.pwlworkflow", directoryHint: .isDirectory)])
+  }
+
   func testFilesAreParsedValidatedAndOrderedByName() throws {
     let user = try directory("user")
     try write(WorkflowFixtures.minimal(id: "zeta"), to: user, name: "zeta.pwlworkflow")

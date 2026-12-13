@@ -144,10 +144,16 @@ nonisolated public enum WorkflowDiscovery {
     fileManager: FileManager = .default
   ) throws -> [WorkflowSourceFile] {
     guard let directory, fileManager.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
+    // The URL-based listing does not follow a link in the last path component. The user
+    // directory can be a link (docs-ai 101), so list its target and keep the given paths.
     let contents = try fileManager.contentsOfDirectory(
-      at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+      at: directory.resolvingSymlinksInPath(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
     return
       contents
+      .map {
+        directory.appending(
+          path: $0.lastPathComponent, directoryHint: $0.hasDirectoryPath ? .isDirectory : .notDirectory)
+      }
       .filter { $0.pathExtension == "pwlworkflow" || fileExtensions.contains($0.pathExtension.lowercased()) }
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
       .map { url in load(url: url, scope: scope, context: context) }
