@@ -702,8 +702,9 @@ struct SettingsFeature {
         } else {
           state.workflows = nil
         }
-        // A new page reads the state again; leaving it cancels a running sync request.
-        state.sync = resolvedSelection == .sync ? (state.sync ?? .init()) : nil
+        // The page state outlives a switch to another page or a closed window: a request that the
+        // user started runs to its end, and the page reads the status again when it shows.
+        if resolvedSelection == .sync, state.sync == nil { state.sync = .init() }
         return .none
 
       case .alert(.presented(.openSystemNotificationSettings)):

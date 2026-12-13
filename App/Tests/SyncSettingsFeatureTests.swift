@@ -313,6 +313,87 @@ struct SyncSettingsFeatureTests {
     await store.send(.disconnectTapped)
   }
 
+  @Test(.dependencies) func stopSyncingWaitsWhileAConflictHasNoReliableStatus() async {
+    // The conflict arrived, but the status read after it failed: the old clean status must not
+    // allow Stop Syncing.
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    state.conflict = Self.conflict
+    state.loadFailure = ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Busy.")
+    let store = makeStore(state) { _ in }
+
+    #expect(!store.state.canDisconnect)
+    await store.send(.disconnectTapped)
+  }
+
+  @Test(.dependencies) func aRebaseInProgressBlocksConnectAndStop() async {
+    var state = SyncSettingsFeature.State()
+    state.remoteURL = "git@example.com:me/conf.git"
+    state.status = Self.status(.notConnected, unmerged: ["a.json"], operation: "rebase")
+    #expect(state.hasUnfinishedGitWork)
+    #expect(!state.canConnect)
+    state.status = Self.status(.connected, operation: "rebase")
+    #expect(!state.canDisconnect)
+    let store = makeStore(state) { _ in }
+    await store.send(.connectTapped)
+    await store.send(.disconnectTapped)
+  }
+
+  @Test(.dependencies) func anotherMergeReplacesTheKnownConflict() async {
+    let pending = ConfigSyncPendingConflict(action: "pull", paths: ["b.json"])
+    let merging = Self.status(.connected, unmerged: ["b.json"], operation: "merge", pendingConflict: pending)
+    var state = SyncSettingsFeature.State()
+    state.conflict = Self.conflict
+    state.conflictAction = .sync
+    let store = makeStore(state) { client in client.status = { merging } }
+
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = merging
+      $0.conflictAction = .pull
+      $0.conflict = ConfigSyncClient.testValue.conflictDetails(["b.json"], .pull)
+    }
+  }
+
+  @Test(.dependencies) func cancelReadsTheStatusAfterTheCancelledRunLetGoOfTheLock() async {
+    let clock = TestClock()
+    let reads = LockIsolated(0)
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    let store = makeStore(state) { client in
+      client.transfer = { _, _ in
+        try await Task.never()
+        return Self.transferResult
+      }
+      client.status = {
+        reads.withValue { $0 += 1 }
+        if reads.value == 1 { throw ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Busy.") }
+        return Self.status(.connected)
+      }
+    }
+    store.dependencies.continuousClock = clock
+
+    await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
+    await store.send(.cancelTapped) { $0.operation = .checking }
+    await clock.advance(by: .milliseconds(250))
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(reads.value == 2)
+  }
+
+  @Test func gitHubSignInUsesTheResolvedCLI() async throws {
+    // gh is only where the resolver finds it, not on the process PATH.
+    let folder = URL.temporaryDirectory.appending(path: "sync-gh-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let fakeGH = folder.appending(path: "gh")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: fakeGH)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeGH.path(percentEncoded: false))
+    let client = ConfigSyncClient.live(root: folder, gitHubCLI: { fakeGH.path(percentEncoded: false) })
+
+    #expect(await client.gitHubSignedIn())
+  }
+
   @Test(.dependencies) func disconnectAsksFirst() async {
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.connected)

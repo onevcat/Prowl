@@ -24,19 +24,24 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
   - **Stop Syncing…** asks first.
 - The page is busy from the first request of a chain (Connect, a sync, an abort) to the status read
   at its end, so its own status read never holds the lock when a button can start the next request.
-  Connect fixes its request when it is pressed. A failed status read shows **Try Again**. Stop Syncing
-  is not offered while a merge is in progress.
+  Connect fixes its request when it is pressed. A failed status read shows **Try Again**. Cancel
+  reads the status again and waits (up to about 5 seconds) while the cancelled run still holds the
+  lock. Connect, Sync Now and Stop Syncing are not offered while any Git operation or unmerged file
+  is in the folder; Stop Syncing also waits while a conflict has no reliable status.
 - `SettingsSection.sync` is in the top group after **Remote Mirror**. `SettingsFeature` makes the
-  page state when the page opens and removes it when the page closes, which cancels a running
-  request.
+  page state when the page opens first and keeps it: a request that the user started runs to its
+  end when the user goes to another page or closes the window, and the page reads the status again
+  when it shows.
+- `gh` is found with `GithubCLIExecutableResolver`, as for the other GitHub features.
 - Tests: `App/Tests/SyncSettingsFeatureTests.swift` and a selection test in
   `App/Tests/SettingsFeatureTests.swift`.
 - Docs: `docs/components/settings.md`, `docs/components/sync-settings.md`.
 
 **Deviations from the plan.**
 
-- **Send Anyway** repeats the run with exactly the findings that the sheet showed
-  (`approvedPushFindings`): a finding that entered later, and any commit finding, still stop it. It
+- **Send Anyway** repeats the run with the findings that the sheet showed (`approvedPushFindings`).
+  When a finding entered later, the run stops again and lists the complete set; a commit finding
+  always stops it. It
   is not bound to the remote tip; a push that the remote moved under is rejected anyway.
 - The replace choice does not list the profiles that go away. Its text says that this Mac's
   settings folder goes to the Trash.

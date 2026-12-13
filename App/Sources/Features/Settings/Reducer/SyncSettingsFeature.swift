@@ -57,12 +57,20 @@ struct SyncSettingsFeature {
 
     var continueAction: SyncTransferAction { conflictAction }
 
-    var hasUnresolvedMerge: Bool {
-      status?.gitOperation == "merge" || !(status?.unmergedPaths.isEmpty ?? true)
+    /// A merge, rebase or other Git operation is in progress, or a file is unmerged: Prowl does not
+    /// sync, connect or disconnect until the user finished it.
+    var hasUnfinishedGitWork: Bool {
+      status?.gitOperation != nil || !(status?.unmergedPaths.isEmpty ?? true)
+    }
+
+    /// Stop Syncing would leave a conflict that only the connection can finish, so it waits for a
+    /// reliable status without one.
+    var canDisconnect: Bool {
+      !isBusy && conflict == nil && loadFailure == nil && !hasUnfinishedGitWork
     }
 
     var canConnect: Bool {
-      guard !isBusy else { return false }
+      guard !isBusy, !hasUnfinishedGitWork else { return false }
       switch remoteMode {
       case .url: return !remoteURL.trimmingCharacters(in: .whitespaces).isEmpty
       case .create: return gitHubSignedIn && !repositoryName.trimmingCharacters(in: .whitespaces).isEmpty
@@ -114,6 +122,7 @@ struct SyncSettingsFeature {
   }
 
   @Dependency(ConfigSyncClient.self) private var client
+  @Dependency(\.continuousClock) private var clock
 
   var body: some Reducer<State, Action> {
     BindingReducer()
@@ -243,7 +252,7 @@ struct SyncSettingsFeature {
 
       case .disconnectTapped:
         // Without the connection, a merge in progress could not be finished or undone here.
-        guard !state.isBusy, !state.hasUnresolvedMerge else { return .none }
+        guard state.canDisconnect else { return .none }
         state.alert = Self.disconnectAlert
         return .none
 
@@ -264,9 +273,21 @@ struct SyncSettingsFeature {
         return .run { [client] _ in client.reveal(path) }
 
       case .cancelTapped:
-        // A step that already finished (a local commit, a merge) stays; the status shows it.
+        // A step that already finished (a local commit, a merge) stays; the status shows it. The
+        // cancelled run holds the lock until its Git process ended, so the read waits for it.
         state.submittedRequest = nil
-        return .concatenate(.cancel(id: CancelID.operation), refresh(&state))
+        state.operation = .checking
+        return .concatenate(
+          .cancel(id: CancelID.operation),
+          .run { [client, clock] send in
+            var result = await Self.catching { try await client.status() }
+            for _ in 0..<Self.busyRetries {
+              guard case .failure(let failure) = result, failure.code == ConfigSyncErrorCode.busy else { break }
+              try await clock.sleep(for: .milliseconds(250))
+              result = await Self.catching { try await client.status() }
+            }
+            await send(.statusLoaded(result))
+          })
 
       case .alert(.presented(.merge)):
         guard var request = state.submittedRequest else { return .none }
@@ -299,15 +320,25 @@ struct SyncSettingsFeature {
     .ifLet(\.$alert, action: \.alert)
   }
 
+  /// About 5 seconds for a cancelled Git process to end.
+  private nonisolated static let busyRetries = 20
+
   /// The conflict from the status: kept while the same merge is in progress (a staged resolution
-  /// empties the unmerged list but is still part of it), built again after the page opens again,
-  /// and dropped when no merge is in progress.
+  /// empties the unmerged list but is still part of it), built again when the page has none or the
+  /// merge is another one (other files, another action), and dropped when no merge is in progress.
   private func reconcileConflict(_ state: inout State) {
     guard let status = state.status, status.state == .connected, status.gitOperation == "merge" else {
       state.conflict = nil
       return
     }
-    if state.conflict == nil {
+    let knownPaths = Set(state.conflict?.paths.map(\.path) ?? [])
+    let recordAction: SyncTransferAction? = status.pendingConflict.map {
+      $0.action == SyncTransferAction.sync.rawValue ? .sync : .pull
+    }
+    let isAnotherMerge =
+      !Set(status.unmergedPaths).isSubset(of: knownPaths)
+      || (recordAction != nil && recordAction != state.conflictAction)
+    if state.conflict == nil || isAnotherMerge {
       let paths = status.unmergedPaths.isEmpty ? status.pendingConflict?.paths ?? [] : status.unmergedPaths
       state.conflictAction = status.pendingConflict?.action == SyncTransferAction.sync.rawValue ? .sync : .pull
       state.conflict = client.conflictDetails(paths, state.conflictAction)

@@ -32,10 +32,11 @@ struct SyncSettingsView: View {
           }
         }
       case .notSetUp, .notConnected:
-        if store.hasUnresolvedMerge { unfinishedGitWorkSection }
+        if store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         introSection
         connectSection
       case .connected:
+        if store.conflict == nil, store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         if store.conflict == nil { stateSection }
         repositorySection
         stopSection
@@ -47,7 +48,7 @@ struct SyncSettingsView: View {
     .alert($store.scope(state: \.alert, action: \.alert))
     .sheet(item: findingsBinding) { prompt in
       SyncFindingsSheet(
-        prompt: prompt,
+        prompt: prompt, isBusy: store.isBusy,
         pushAnyway: { store.send(.pushAnywayTapped) },
         cancel: { store.send(.findingsDismissed) })
     }
@@ -78,7 +79,7 @@ struct SyncSettingsView: View {
         Text("Create a new one on GitHub").tag(SyncSettingsFeature.RemoteMode.create)
       } label: {
         Text("Repository")
-        Text("Keep it private: it holds your settings.")
+        Text("Make sure that it is private: it holds your settings. Prowl can check this only on GitHub.")
       }
       .pickerStyle(.radioGroup)
       .disabled(store.isBusy)
@@ -189,7 +190,7 @@ struct SyncSettingsView: View {
           store.send(.syncTapped(.sync))
         }
         .fixedSize()
-        .disabled(store.isBusy || store.hasUnresolvedMerge)
+        .disabled(store.isBusy || store.hasUnfinishedGitWork)
         .help("Send this Mac's changes and bring in the changes of your other Macs")
       }
     }
@@ -220,16 +221,16 @@ struct SyncSettingsView: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("Stop syncing this Mac")
           Text(
-            store.hasUnresolvedMerge
-              ? "Finish or undo the pull first."
-              : "Your settings stay on this Mac and in the repository. You can connect again later."
+            store.canDisconnect || store.isBusy
+              ? "Your settings stay on this Mac and in the repository. You can connect again later."
+              : "Finish or undo the Git work in the settings folder first."
           )
           .font(.callout)
           .foregroundStyle(.secondary)
         }
         Spacer()
         Button("Stop Syncing…") { store.send(.disconnectTapped) }
-          .disabled(store.isBusy || store.hasUnresolvedMerge)
+          .disabled(!store.canDisconnect)
           .help("Forget the connection to the repository")
       }
     }
@@ -242,8 +243,7 @@ struct SyncSettingsView: View {
       SyncHeadline(
         title: "Some settings changed on two Macs",
         detail: """
-          These files now hold both versions, between conflict markers. Choose what to keep in each one, or \
-          let a coding agent do it, then finish.
+          Choose what to keep in each of these files, or let a coding agent do it, then finish.
           """,
         systemImage: "exclamationmark.triangle", isWarning: true)
       ForEach(conflict.paths, id: \.path) { path in
@@ -260,7 +260,7 @@ struct SyncSettingsView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text("To finish:")
         Group {
-          Text("1. Edit each file: keep the lines that you want and remove the conflict markers.")
+          Text("1. Edit each file: keep what you want, and remove any conflict markers.")
           Text("2. Mark it as resolved with git add (an agent does this when it follows the prompt).")
           Text(
             store.continueAction == .sync
@@ -274,6 +274,14 @@ struct SyncSettingsView: View {
         Button("Copy Prompt for an Agent") { store.send(.copyPromptTapped) }
           .help("Copy instructions that a coding agent can follow to resolve these files")
         Spacer()
+        if let progress = Self.progressText(store.operation) {
+          ProgressView().controlSize(.small)
+          Text(progress).foregroundStyle(.secondary)
+        }
+        if case .syncing = store.operation {
+          Button("Cancel") { store.send(.cancelTapped) }
+            .help("Stop finishing. A step that already finished stays.")
+        }
         Button("Undo the Pull") { store.send(.abortTapped) }
           .disabled(store.isBusy)
           .help("Go back to how this Mac was before the pull (git merge --abort)")
@@ -305,9 +313,12 @@ struct SyncSettingsView: View {
   private var unfinishedGitWorkSection: some View {
     Section {
       SyncHeadline(
-        title: "A merge is not finished in the settings folder",
+        title: "Git work is not finished in the settings folder",
         detail: String(
-          localized: "Finish it or undo it with Git (git merge --abort), then connect. Show the folder to start."),
+          localized: """
+            A \(store.status?.gitOperation ?? "merge") or a conflict is in progress there. Finish it or undo it \
+            with Git (for example git merge --abort), then sync again.
+            """),
         systemImage: "exclamationmark.triangle", isWarning: true)
       HStack {
         Spacer()
@@ -347,7 +358,9 @@ struct SyncSettingsView: View {
 
   static func headline(_ status: SyncStatusPayload?, operation: SyncSettingsFeature.Operation?) -> Headline {
     // Only a sync that finished counts as "last synced"; a failed run says so.
-    let lastSync = status?.lastRun.map { run in
+    let lastSync = status?.lastRun.flatMap { run -> String? in
+      // Undo the Pull is a run too, but it is not a sync.
+      guard run.action != "abort" else { return nil }
       let date = run.finishedAt.formatted(date: .abbreviated, time: .shortened)
       return run.result == "ok"
         ? String(localized: "Last synced \(date).") : String(localized: "The last sync did not finish (\(date)).")
@@ -373,7 +386,9 @@ struct SyncSettingsView: View {
     case .reachable:
       break
     }
-    if remote.branchExists == false, status.pending == nil {
+    // A branch that was never pushed has no first push to do while the folder has no commit
+    // (`ahead` is 0 then); only a branch that Prowl saw is gone.
+    if remote.branchExists == false, status.pending == nil, remote.ahead == nil {
       return Headline(
         title: "The branch is gone from the repository",
         detail: String(localized: "Prowl does not create it again. Stop syncing, then connect again to start over."),
@@ -434,7 +449,8 @@ struct SyncSettingsView: View {
     case .private?: String(localized: "Private")
     case .internal?: String(localized: "Internal to your organization")
     case .public?: String(localized: "Public")
-    case .unknown?, nil: nil
+    case .unknown?: String(localized: "Not known: make sure that the repository is private")
+    case nil: nil
     }
   }
 
@@ -498,6 +514,8 @@ extension SyncSettingsFeature.FindingsPrompt: Identifiable {
 /// The values that stopped a push, with their masked previews.
 private struct SyncFindingsSheet: View {
   let prompt: SyncSettingsFeature.FindingsPrompt
+  /// The status read after the stop still runs: Send Anyway waits for it.
+  let isBusy: Bool
   let pushAnyway: () -> Void
   let cancel: () -> Void
 
@@ -539,11 +557,13 @@ private struct SyncFindingsSheet: View {
         Text(prompt.details.advice).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
       }
       HStack {
+        if isBusy { ProgressView().controlSize(.small) }
         Spacer()
         Button("Don't Send", action: cancel)
           .keyboardShortcut(.cancelAction)
           .help("Keep the values on this Mac")
         Button("Send Anyway", action: pushAnyway)
+          .disabled(isBusy)
           .help("Send these values after you checked that they are not secrets")
       }
     }

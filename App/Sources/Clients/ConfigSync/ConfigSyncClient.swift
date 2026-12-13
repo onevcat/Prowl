@@ -85,10 +85,17 @@ extension ConfigSyncClient: DependencyKey {
     return environment
   }
 
-  nonisolated static func live(root: URL) -> ConfigSyncClient {
+  /// `gitHubCLI` finds `gh` as the other GitHub features do (the login shell `PATH` too), so a
+  /// Finder-launched app finds the same `gh` as a terminal.
+  nonisolated static func live(
+    root: URL, gitHubCLI: @escaping @Sendable () async -> String? = { await resolvedGitHubCLI() }
+  ) -> ConfigSyncClient {
     let paths = ConfigSyncPaths(root: root)
-    @Sendable func sync() throws -> ConfigSync {
-      ConfigSync(paths: paths, shell: try ConfigSyncShell.current(environment: environment()))
+    @Sendable func shell() async throws -> ConfigSyncShell {
+      try ConfigSyncShell.current(environment: environment(), ghPath: await gitHubCLI())
+    }
+    @Sendable func sync() async throws -> ConfigSync {
+      ConfigSync(paths: paths, shell: try await shell())
     }
     @Sendable func mapped<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
       do {
@@ -106,11 +113,9 @@ extension ConfigSyncClient: DependencyKey {
         try await mapped { try await sync().transfer(action, dryRun: false, approvedPushFindings: approved) }
       },
       abort: { try await mapped { try await sync().abort(dryRun: false) } },
-      disconnect: { try await mapped { try sync().disconnect(dryRun: false) } },
+      disconnect: { try await mapped { try await sync().disconnect(dryRun: false) } },
       gitHubSignedIn: {
-        guard let shell = try? ConfigSyncShell.current(environment: environment()), shell.ghPath != nil else {
-          return false
-        }
+        guard let shell = try? await shell(), shell.ghPath != nil else { return false }
         return (try? await shell.gh(["auth", "status", "--hostname", "github.com"]).succeeded) ?? false
       },
       conflictDetails: { unmerged, action in
@@ -128,6 +133,18 @@ extension ConfigSyncClient: DependencyKey {
         }
       }
     )
+  }
+}
+
+extension ConfigSyncClient {
+  @MainActor private static let gitHubResolver = GithubCLIExecutableResolver(
+    fallbackExecutableURLs: GithubCLIExecutableResolver.defaultFallbackExecutableURLs())
+
+  /// The resolver rules of `GithubCLIClient`: process `PATH`, the login shell, then fixed folders.
+  nonisolated static func resolvedGitHubCLI() async -> String? {
+    let resolver = await gitHubResolver
+    let shell = await ShellClient.liveValue
+    return try? await resolver.executableURL(shell: shell).path(percentEncoded: false)
   }
 }
 

@@ -382,7 +382,12 @@ final class ConfigSyncFindingsTests: XCTestCase {
       _ = try await self.fixture.sync().transfer(.push, dryRun: false, approvedPushFindings: approved)
     }
     XCTAssertEqual(again?.code, ConfigSyncErrorCode.findingsBlockPush)
-    XCTAssertEqual(again?.findings?.findings.map(\.path), ["other.json"])
+    // The error lists the complete set, so the next approval covers both.
+    let complete = try XCTUnwrap(again?.findings?.findings)
+    XCTAssertEqual(Set(complete.map(\.path)), ["commands.json", "other.json"])
+
+    let pushed = try await fixture.sync().transfer(.push, dryRun: false, approvedPushFindings: complete)
+    XCTAssertEqual(pushed.push?.result, .pushed)
 
     // A commit finding is never covered by an approval.
     try writeCommands("{\"command\":\"\(other)\"}\n")
