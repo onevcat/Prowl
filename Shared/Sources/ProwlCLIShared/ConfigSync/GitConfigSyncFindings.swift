@@ -104,8 +104,12 @@ extension GitConfigSyncBackend {
   }
 
   /// `FINDINGS_BLOCK_COMMIT` or `FINDINGS_BLOCK_PUSH` when a finding blocks and the user did not allow it.
-  func checkFindings(_ findings: [SyncFinding], allowed: Bool, remoteTip: String?) throws {
-    let blocking = findings.filter(\.blocks)
+  /// `approved` lets exactly these findings pass (Settings › Send Anyway): a finding that the
+  /// user did not see still stops the run.
+  func checkFindings(
+    _ findings: [SyncFinding], allowed: Bool, remoteTip: String?, approved: [SyncFinding] = []
+  ) throws {
+    let blocking = findings.filter(\.blocks).filter { !approved.contains($0) }
     guard !blocking.isEmpty, !allowed else { return }
     let list = blocking.prefix(5).map { finding in
       "\(finding.path)\(finding.line.map { ":\($0)" } ?? "") (\(finding.kind.rawValue.replacing("_", with: " ")))"

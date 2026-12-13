@@ -22,6 +22,10 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
   - `FINDINGS_BLOCK_PUSH` gives a sheet with **Send Anyway**. A commit finding has no
     "anyway": the page shows the error, and the user removes the value.
   - **Stop Syncing…** asks first.
+- The page is busy from the first request of a chain (Connect, a sync, an abort) to the status read
+  at its end, so its own status read never holds the lock when a button can start the next request.
+  Connect fixes its request when it is pressed. A failed status read shows **Try Again**. Stop Syncing
+  is not offered while a merge is in progress.
 - `SettingsSection.sync` is in the top group after **Remote Mirror**. `SettingsFeature` makes the
   page state when the page opens and removes it when the page closes, which cancels a running
   request.
@@ -31,9 +35,9 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
 
 **Deviations from the plan.**
 
-- **Send Anyway** repeats the run with the findings allowed. It does not bind the allowance to
-  the remote tip and `HEAD` that the sheet showed. Only one sync operation runs at a time, and a
-  new commit after the sheet would need a new edit.
+- **Send Anyway** repeats the run with exactly the findings that the sheet showed
+  (`approvedPushFindings`): a finding that entered later, and any commit finding, still stop it. It
+  is not bound to the remote tip; a push that the remote moved under is rejected anyway.
 - The replace choice does not list the profiles that go away. Its text says that this Mac's
   settings folder goes to the Trash.
 - The page has no backend picker while Git is the only backend, and **Branch** is under

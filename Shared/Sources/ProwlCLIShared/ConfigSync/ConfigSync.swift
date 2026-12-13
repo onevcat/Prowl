@@ -37,10 +37,12 @@ nonisolated public struct ConfigSync: Sendable {
   /// `pull`, `push` or `sync`. A real run records `last_run` and the state that it changed (also a
   /// conflict) in `sync.json`, also when it fails; a dry run writes nothing.
   public func transfer(
-    _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false
+    _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false, approvedPushFindings: [SyncFinding] = []
   ) async throws -> SyncTransferPayload {
     try await recording(action.rawValue, dryRun: dryRun) { state in
-      try await git.transfer(action, dryRun: dryRun, allowFindings: allowFindings, state: &state)
+      try await git.transfer(
+        action, dryRun: dryRun, allowFindings: allowFindings, approvedPushFindings: approvedPushFindings,
+        state: &state)
     }
   }
 

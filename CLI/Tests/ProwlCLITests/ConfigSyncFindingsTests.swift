@@ -363,6 +363,35 @@ final class ConfigSyncFindingsTests: XCTestCase {
     XCTAssertTrue(fixture.exists("commands.json"))
   }
 
+  func testApprovedFindingsPassButANewOneStillStops() async throws {
+    try fixture.writeProfile("A")
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    _ = try await fixture.sync().transfer(.sync, dryRun: false)
+    try writeCommands("{\"command\":\"\(token)\"}\n")
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "by hand"], in: fixture.paths.config)
+    let shown = await syncError { _ = try await self.fixture.sync().transfer(.push, dryRun: false) }
+    let approved = try XCTUnwrap(shown?.findings?.findings)
+
+    // Another value enters after the sheet was shown: it was not approved.
+    let other = "ghp_" + String(repeating: "z", count: 36)
+    try Data("{\"other\":\"\(other)\"}\n".utf8).write(to: fixture.paths.config.appending(path: "other.json"))
+    try fixture.run(["add", "-A"], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "another"], in: fixture.paths.config)
+    let again = await syncError {
+      _ = try await self.fixture.sync().transfer(.push, dryRun: false, approvedPushFindings: approved)
+    }
+    XCTAssertEqual(again?.code, ConfigSyncErrorCode.findingsBlockPush)
+    XCTAssertEqual(again?.findings?.findings.map(\.path), ["other.json"])
+
+    // A commit finding is never covered by an approval.
+    try writeCommands("{\"command\":\"\(other)\"}\n")
+    let commit = await syncError {
+      _ = try await self.fixture.sync().transfer(.sync, dryRun: false, approvedPushFindings: approved)
+    }
+    XCTAssertEqual(commit?.code, ConfigSyncErrorCode.findingsBlockCommit)
+  }
+
   func testCleanMergeOfAnAllowedRemoteValueIsNotBlocked() async throws {
     try fixture.writeProfile("A")
     _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))

@@ -2,9 +2,12 @@ import ComposableArchitecture
 import Foundation
 import ProwlCLIShared
 
-/// Settings › Sync (docs-ai 102 S4): connect `config/` to a Git remote, show the state, sync, and
-/// hand off a conflict. The page calls the same shared operations as `prowl sync`, so the two never
-/// disagree, and one lock keeps them from running at the same time.
+/// Settings › Sync (docs-ai 102 S4): connect `config/` to a Git repository, show the state, sync,
+/// and hand off a conflict. The page calls the same shared operations as `prowl sync`, and one lock
+/// keeps the two from running at the same time.
+///
+/// The page is busy from the first request of a chain to the status read at its end, so its own
+/// status read never holds the lock when the user can start the next request.
 @Reducer
 struct SyncSettingsFeature {
   enum Operation: Equatable {
@@ -20,7 +23,7 @@ struct SyncSettingsFeature {
     case create
   }
 
-  /// A push that stopped at findings; **Push Anyway** repeats it with them allowed.
+  /// A push that stopped at findings. **Send Anyway** repeats it, and only these findings may pass.
   struct FindingsPrompt: Equatable {
     let details: SyncFindingsDetails
     let action: SyncTransferAction
@@ -33,9 +36,18 @@ struct SyncSettingsFeature {
     var remoteMode: RemoteMode = .url
     var remoteURL = ""
     var branch = ""
-    var repositoryName = "prowl-config"
+    var repositoryName = "prowl-settings"
     var gitHubSignedIn = false
+    /// The request of Connect, fixed when the user pressed it: later edits of the fields do not
+    /// change where the probe, the choice and the setup go.
+    var submittedRequest: GitSyncSetupRequest?
+    /// The conflict of a merge in progress, and the action that stopped in it.
+    var conflict: SyncConflictDetails?
+    var conflictAction: SyncTransferAction = .pull
+    /// The error of the last request; a status read does not replace it.
     var failure: ConfigSyncFailure?
+    /// The status could not be read (for example another sync holds the lock).
+    var loadFailure: ConfigSyncFailure?
     var lastResult: SyncTransferPayload?
     var findingsPrompt: FindingsPrompt?
     @Presents var alert: AlertState<Alert>?
@@ -43,37 +55,28 @@ struct SyncSettingsFeature {
     var isBusy: Bool { operation != nil }
     var isConnected: Bool { status?.state == .connected }
 
-    /// The conflict to show: from the last run, or (after the page or the app opened again) from
-    /// the paths that Git still has unmerged.
-    var conflict: SyncConflictDetails? {
-      if let conflict = failure?.conflict { return conflict }
-      return nil
-    }
-
-    /// The action that stopped in the conflict. Without a record of it, the safe default is a pull.
-    var continueAction: SyncTransferAction {
-      status?.pendingConflict?.action == SyncTransferAction.sync.rawValue ? .sync : .pull
-    }
+    var continueAction: SyncTransferAction { conflictAction }
 
     var hasUnresolvedMerge: Bool {
       status?.gitOperation == "merge" || !(status?.unmergedPaths.isEmpty ?? true)
     }
 
     var canConnect: Bool {
+      guard !isBusy else { return false }
       switch remoteMode {
-      case .url: !remoteURL.trimmingCharacters(in: .whitespaces).isEmpty
-      case .create: gitHubSignedIn && !repositoryName.trimmingCharacters(in: .whitespaces).isEmpty
+      case .url: return !remoteURL.trimmingCharacters(in: .whitespaces).isEmpty
+      case .create: return gitHubSignedIn && !repositoryName.trimmingCharacters(in: .whitespaces).isEmpty
       }
     }
 
-    fileprivate func request(choice: GitSyncSetupRequest.Choice? = nil, dryRun: Bool) -> GitSyncSetupRequest {
+    fileprivate func request() -> GitSyncSetupRequest {
       let branch = branch.trimmingCharacters(in: .whitespaces)
       let remote: GitSyncSetupRequest.Remote =
         switch remoteMode {
         case .url: .url(remoteURL.trimmingCharacters(in: .whitespaces))
         case .create: .create(repositoryName.trimmingCharacters(in: .whitespaces))
         }
-      return GitSyncSetupRequest(remote: remote, branch: branch.isEmpty ? nil : branch, choice: choice, dryRun: dryRun)
+      return GitSyncSetupRequest(remote: remote, branch: branch.isEmpty ? nil : branch)
     }
   }
 
@@ -127,25 +130,18 @@ struct SyncSettingsFeature {
 
       case .refresh:
         guard state.operation == nil else { return .none }
-        state.operation = .checking
-        return status()
+        return refresh(&state)
 
       case .statusLoaded(.success(let status)):
-        if state.operation == .checking { state.operation = nil }
+        state.operation = nil
+        state.loadFailure = nil
         state.status = status
-        // A conflict that a run reported stays until Git has no merge in progress.
-        if !state.hasUnresolvedMerge, state.failure?.conflict != nil { state.failure = nil }
-        if state.hasUnresolvedMerge, state.failure?.conflict == nil {
-          state.failure = ConfigSyncFailure(
-            code: ConfigSyncErrorCode.mergeConflict,
-            message: String(localized: "Some settings changed on two Macs."),
-            conflict: client.conflictDetails(status.unmergedPaths, state.continueAction))
-        }
+        reconcileConflict(&state)
         return .none
 
       case .statusLoaded(.failure(let failure)):
-        if state.operation == .checking { state.operation = nil }
-        state.failure = failure
+        state.operation = nil
+        state.loadFailure = failure
         return .none
 
       case .gitHubChecked(let signedIn):
@@ -153,67 +149,76 @@ struct SyncSettingsFeature {
         return .none
 
       case .connectTapped:
-        guard state.canConnect, !state.isBusy else { return .none }
+        guard state.canConnect else { return .none }
+        let request = state.request()
+        state.submittedRequest = request
         state.operation = .connecting
         state.failure = nil
-        let request = state.request(dryRun: true)
+        var dryRun = request
+        dryRun.dryRun = true
+        let probe = dryRun
         return .run { [client] send in
-          await send(.probeCompleted(await Self.catching { try await client.setup(request) }))
+          await send(.probeCompleted(await Self.catching { try await client.setup(probe) }))
         }
         .cancellable(id: CancelID.operation, cancelInFlight: true)
 
       case .probeCompleted(.success):
-        return setup(state.request(dryRun: false))
+        guard let request = state.submittedRequest else { return .none }
+        return setup(request)
 
       case .probeCompleted(.failure(let failure)):
-        state.operation = nil
         guard failure.code == ConfigSyncErrorCode.choiceRequired else {
           state.failure = failure
-          return .none
+          state.submittedRequest = nil
+          return refresh(&state)
         }
+        // The page stays busy until the user chose: nothing else may start meanwhile.
         state.alert = Self.choiceAlert
         return .none
 
       case .setupCompleted(.success):
+        state.submittedRequest = nil
         // The first sync: a first push, or the first merge of the two sets of settings.
         state.operation = .syncing(.sync)
-        return transfer(.sync, allowFindings: false)
+        return transfer(.sync, approved: [])
 
       case .setupCompleted(.failure(let failure)):
-        state.operation = nil
+        state.submittedRequest = nil
         state.failure = failure
-        return status()
+        return refresh(&state)
 
       case .syncTapped(let action):
         guard !state.isBusy else { return .none }
         state.operation = .syncing(action)
         state.failure = nil
         state.findingsPrompt = nil
-        return transfer(action, allowFindings: false)
+        return transfer(action, approved: [])
 
       case .transferCompleted(.success(let result)):
-        state.operation = nil
         state.lastResult = result
-        return status()
+        state.failure = nil
+        return refresh(&state)
 
       case .transferCompleted(.failure(let failure)):
         let action: SyncTransferAction = if case .syncing(let action) = state.operation { action } else { .sync }
-        state.operation = nil
         state.lastResult = nil
-        // A push finding can be allowed after the user checked it; a commit finding cannot: the
-        // user removes the value from the file.
-        if failure.code == ConfigSyncErrorCode.findingsBlockPush, let details = failure.findings {
+        if let conflict = failure.conflict {
+          state.conflict = conflict
+          state.conflictAction = Self.action(of: conflict)
+        } else if failure.code == ConfigSyncErrorCode.findingsBlockPush, let details = failure.findings {
+          // A push finding can be sent after the user checked it; a commit finding cannot: the
+          // user removes the value from the file.
           state.findingsPrompt = FindingsPrompt(details: details, action: action)
         } else {
           state.failure = failure
         }
-        return status()
+        return refresh(&state)
 
       case .pushAnywayTapped:
         guard let prompt = state.findingsPrompt, !state.isBusy else { return .none }
         state.findingsPrompt = nil
         state.operation = .syncing(prompt.action)
-        return transfer(prompt.action, allowFindings: true)
+        return transfer(prompt.action, approved: prompt.details.findings)
 
       case .findingsDismissed:
         state.findingsPrompt = nil
@@ -222,35 +227,34 @@ struct SyncSettingsFeature {
       case .abortTapped:
         guard !state.isBusy else { return .none }
         state.operation = .aborting
+        state.failure = nil
         return .run { [client] send in
           await send(.abortCompleted(await Self.catching { try await client.abort() }))
         }
         .cancellable(id: CancelID.operation, cancelInFlight: true)
 
       case .abortCompleted(.success):
-        state.operation = nil
-        state.failure = nil
-        return status()
+        state.conflict = nil
+        return refresh(&state)
 
       case .abortCompleted(.failure(let failure)):
-        state.operation = nil
         state.failure = failure
-        return status()
+        return refresh(&state)
 
       case .disconnectTapped:
+        // Without the connection, a merge in progress could not be finished or undone here.
+        guard !state.isBusy, !state.hasUnresolvedMerge else { return .none }
         state.alert = Self.disconnectAlert
         return .none
 
       case .disconnectCompleted(.success):
-        state.operation = nil
         state.lastResult = nil
         state.failure = nil
-        return status()
+        return refresh(&state)
 
       case .disconnectCompleted(.failure(let failure)):
-        state.operation = nil
         state.failure = failure
-        return .none
+        return refresh(&state)
 
       case .copyPromptTapped:
         guard let prompt = state.conflict?.resolvePrompt else { return .none }
@@ -260,14 +264,19 @@ struct SyncSettingsFeature {
         return .run { [client] _ in client.reveal(path) }
 
       case .cancelTapped:
-        state.operation = nil
-        return .cancel(id: CancelID.operation)
+        // A step that already finished (a local commit, a merge) stays; the status shows it.
+        state.submittedRequest = nil
+        return .concatenate(.cancel(id: CancelID.operation), refresh(&state))
 
       case .alert(.presented(.merge)):
-        return setup(state.request(choice: .merge, dryRun: false))
+        guard var request = state.submittedRequest else { return .none }
+        request.choice = .merge
+        return setup(request)
 
       case .alert(.presented(.replaceLocal)):
-        return setup(state.request(choice: .replaceLocal, dryRun: false))
+        guard var request = state.submittedRequest else { return .none }
+        request.choice = .replaceLocal
+        return setup(request)
 
       case .alert(.presented(.disconnect)):
         state.operation = .disconnecting
@@ -275,11 +284,39 @@ struct SyncSettingsFeature {
           await send(.disconnectCompleted(await Self.catching { try await client.disconnect() }))
         }
 
+      case .alert(.dismiss):
+        // The choice alert was cancelled: the Connect request ends without a change.
+        if state.operation == .connecting {
+          state.submittedRequest = nil
+          state.operation = nil
+        }
+        return .none
+
       case .alert:
         return .none
       }
     }
     .ifLet(\.$alert, action: \.alert)
+  }
+
+  /// The conflict from the status: kept while the same merge is in progress (a staged resolution
+  /// empties the unmerged list but is still part of it), built again after the page opens again,
+  /// and dropped when no merge is in progress.
+  private func reconcileConflict(_ state: inout State) {
+    guard let status = state.status, status.state == .connected, status.gitOperation == "merge" else {
+      state.conflict = nil
+      return
+    }
+    if state.conflict == nil {
+      let paths = status.unmergedPaths.isEmpty ? status.pendingConflict?.paths ?? [] : status.unmergedPaths
+      state.conflictAction = status.pendingConflict?.action == SyncTransferAction.sync.rawValue ? .sync : .pull
+      state.conflict = client.conflictDetails(paths, state.conflictAction)
+    }
+  }
+
+  /// The action that a conflict hands off to: its continue command is the stopped action.
+  private static func action(of conflict: SyncConflictDetails) -> SyncTransferAction {
+    conflict.continueCommand.hasSuffix("prowl sync") ? .sync : .pull
   }
 
   private nonisolated static func catching<T: Sendable>(
@@ -292,8 +329,10 @@ struct SyncSettingsFeature {
     }
   }
 
-  private func status() -> Effect<Action> {
-    .run { [client] send in
+  /// Reads the status as the last step of a chain; the page stays busy until it arrives.
+  private func refresh(_ state: inout State) -> Effect<Action> {
+    state.operation = .checking
+    return .run { [client] send in
       await send(.statusLoaded(await Self.catching { try await client.status() }))
     }
   }
@@ -305,11 +344,9 @@ struct SyncSettingsFeature {
     .cancellable(id: CancelID.operation, cancelInFlight: true)
   }
 
-  private func transfer(_ action: SyncTransferAction, allowFindings: Bool) -> Effect<Action> {
+  private func transfer(_ action: SyncTransferAction, approved: [SyncFinding]) -> Effect<Action> {
     .run { [client] send in
-      await send(
-        .transferCompleted(
-          await Self.catching { try await client.transfer(action, allowFindings) }))
+      await send(.transferCompleted(await Self.catching { try await client.transfer(action, approved) }))
     }
     .cancellable(id: CancelID.operation, cancelInFlight: true)
   }

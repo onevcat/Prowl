@@ -17,15 +17,22 @@ struct SyncSettingsView: View {
         conflictSection(conflict)
       }
 
+      if let loadFailure = store.loadFailure {
+        loadFailureSection(loadFailure)
+      }
+
       switch store.status?.state {
       case nil:
-        Section {
-          HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Checking…").foregroundStyle(.secondary)
+        if store.loadFailure == nil {
+          Section {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("Checking…").foregroundStyle(.secondary)
+            }
           }
         }
       case .notSetUp, .notConnected:
+        if store.hasUnresolvedMerge { unfinishedGitWorkSection }
         introSection
         connectSection
       case .connected:
@@ -58,7 +65,7 @@ struct SyncSettingsView: View {
         title: "Use the same settings on all your Macs",
         detail: """
           Prowl keeps your Agent Profiles, custom commands and workflows in a private Git repository. \
-          Secrets, sign-ins and the paths of this Mac stay on this Mac.
+          The values of environment variables and your agent sign-ins stay on this Mac.
           """,
         systemImage: "arrow.triangle.2.circlepath")
     }
@@ -74,6 +81,7 @@ struct SyncSettingsView: View {
         Text("Keep it private: it holds your settings.")
       }
       .pickerStyle(.radioGroup)
+      .disabled(store.isBusy)
 
       switch store.remoteMode {
       case .url:
@@ -82,15 +90,17 @@ struct SyncSettingsView: View {
           Text("The SSH or HTTPS address that you would give to git clone.")
         }
         .help("The address of a private Git repository")
+        .disabled(store.isBusy)
       case .create:
         TextField(text: $store.repositoryName) {
           Text("Repository name")
           Text(
             store.gitHubSignedIn
-              ? "Prowl creates a private repository with this name in your GitHub account."
+              ? "Prowl uses your private GitHub repository with this name, or creates it."
               : "Install the GitHub CLI and run gh auth login to create a repository from here.")
         }
         .help("The name of the private GitHub repository")
+        .disabled(store.isBusy)
       }
 
       DisclosureGroup("Options", isExpanded: $showsOptions) {
@@ -99,22 +109,27 @@ struct SyncSettingsView: View {
           Text("Leave empty to use the repository's default branch.")
         }
         .help("The branch that holds your settings")
+        .disabled(store.isBusy)
       }
 
-      HStack {
-        if store.operation == .connecting {
+      HStack(alignment: .firstTextBaseline) {
+        if let progress = Self.progressText(store.operation) {
           ProgressView().controlSize(.small)
-          Text("Connecting…").foregroundStyle(.secondary)
+          Text(progress).foregroundStyle(.secondary)
+        } else {
+          Text("Connect sends this Mac's settings to the repository right away, or merges them with the ones there.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
         Spacer()
-        if store.operation == .connecting {
+        if store.operation == .connecting || store.operation == .syncing(.sync) {
           Button("Cancel") { store.send(.cancelTapped) }
-            .help("Stop connecting")
+            .help("Stop connecting. A step that already finished stays.")
         }
         Button("Connect") { store.send(.connectTapped) }
-          .disabled(!store.canConnect || store.isBusy)
+          .disabled(!store.canConnect)
           .keyboardShortcut(.defaultAction)
-          .help("Connect this Mac to the repository, then sync for the first time")
+          .help("Connect this Mac to the repository and sync for the first time")
       }
     } header: {
       Text("Connect")
@@ -156,8 +171,10 @@ struct SyncSettingsView: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
-        if case .syncing = store.operation {
+        if store.isBusy {
           ProgressView().controlSize(.small)
+        }
+        if case .syncing = store.operation {
           Button("Cancel") { store.send(.cancelTapped) }
             .help("Stop syncing. A step that already finished stays.")
         }
@@ -202,13 +219,17 @@ struct SyncSettingsView: View {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {
           Text("Stop syncing this Mac")
-          Text("Your settings stay on this Mac and in the repository. You can connect again later.")
-            .font(.callout)
-            .foregroundStyle(.secondary)
+          Text(
+            store.hasUnresolvedMerge
+              ? "Finish or undo the pull first."
+              : "Your settings stay on this Mac and in the repository. You can connect again later."
+          )
+          .font(.callout)
+          .foregroundStyle(.secondary)
         }
         Spacer()
         Button("Stop Syncing…") { store.send(.disconnectTapped) }
-          .disabled(store.isBusy)
+          .disabled(store.isBusy || store.hasUnresolvedMerge)
           .help("Forget the connection to the repository")
       }
     }
@@ -221,8 +242,8 @@ struct SyncSettingsView: View {
       SyncHeadline(
         title: "Some settings changed on two Macs",
         detail: """
-          Prowl stopped before it changed these files. Choose what to keep in each one, or let a coding \
-          agent do it, then finish the sync.
+          These files now hold both versions, between conflict markers. Choose what to keep in each one, or \
+          let a coding agent do it, then finish.
           """,
         systemImage: "exclamationmark.triangle", isWarning: true)
       ForEach(conflict.paths, id: \.path) { path in
@@ -267,6 +288,35 @@ struct SyncSettingsView: View {
 
   // MARK: - Failure
 
+  private func loadFailureSection(_ failure: ConfigSyncFailure) -> some View {
+    Section {
+      SyncHeadline(
+        title: "Prowl can't read the sync state", detail: failure.message, systemImage: "exclamationmark.triangle",
+        isWarning: true)
+      HStack {
+        Spacer()
+        Button("Try Again") { store.send(.refresh) }
+          .disabled(store.isBusy)
+          .help("Read the sync state again")
+      }
+    }
+  }
+
+  private var unfinishedGitWorkSection: some View {
+    Section {
+      SyncHeadline(
+        title: "A merge is not finished in the settings folder",
+        detail: String(
+          localized: "Finish it or undo it with Git (git merge --abort), then connect. Show the folder to start."),
+        systemImage: "exclamationmark.triangle", isWarning: true)
+      HStack {
+        Spacer()
+        Button("Show Settings Folder") { store.send(.showInFinderTapped(nil)) }
+          .help("Show the folder that Prowl syncs in Finder")
+      }
+    }
+  }
+
   private func failureSection(_ failure: ConfigSyncFailure) -> some View {
     Section {
       SyncHeadline(
@@ -284,9 +334,23 @@ struct SyncSettingsView: View {
     var isWarning = false
   }
 
+  static func progressText(_ operation: SyncSettingsFeature.Operation?) -> String? {
+    switch operation {
+    case .connecting?: String(localized: "Connecting…")
+    case .syncing?: String(localized: "Syncing…")
+    case .checking?: String(localized: "Checking…")
+    case .aborting?: String(localized: "Undoing the pull…")
+    case .disconnecting?: String(localized: "Stopping…")
+    case nil: nil
+    }
+  }
+
   static func headline(_ status: SyncStatusPayload?, operation: SyncSettingsFeature.Operation?) -> Headline {
-    let lastSync = status?.lastRun.map {
-      String(localized: "Last synced \($0.finishedAt.formatted(date: .abbreviated, time: .shortened)).")
+    // Only a sync that finished counts as "last synced"; a failed run says so.
+    let lastSync = status?.lastRun.map { run in
+      let date = run.finishedAt.formatted(date: .abbreviated, time: .shortened)
+      return run.result == "ok"
+        ? String(localized: "Last synced \(date).") : String(localized: "The last sync did not finish (\(date)).")
     }
     if case .syncing = operation {
       return Headline(title: "Syncing…", detail: "", systemImage: "arrow.triangle.2.circlepath")
@@ -308,6 +372,12 @@ struct SyncSettingsView: View {
         isWarning: true)
     case .reachable:
       break
+    }
+    if remote.branchExists == false, status.pending == nil {
+      return Headline(
+        title: "The branch is gone from the repository",
+        detail: String(localized: "Prowl does not create it again. Stop syncing, then connect again to start over."),
+        systemImage: "exclamationmark.triangle", isWarning: true)
     }
     switch status.pending {
     case .firstPush:
@@ -431,6 +501,22 @@ private struct SyncFindingsSheet: View {
   let pushAnyway: () -> Void
   let cancel: () -> Void
 
+  /// The kind, the commit and the masked value: two findings in one file stay apart.
+  static func findingText(_ finding: SyncFinding) -> String {
+    let kind =
+      switch finding.kind {
+      case .githubToken: String(localized: "GitHub token")
+      case .openAIKey: String(localized: "OpenAI key")
+      case .anthropicKey: String(localized: "Anthropic key")
+      case .slackToken: String(localized: "Slack token")
+      case .awsKey: String(localized: "AWS key")
+      case .privateKey: String(localized: "Private key")
+      case .homePath: String(localized: "Path of this Mac")
+      }
+    let commit = finding.commit.map { " · \(String($0.prefix(7)))" } ?? ""
+    return "\(kind)\(commit) · \(finding.preview)"
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       SyncHeadline(
@@ -440,11 +526,11 @@ private struct SyncFindingsSheet: View {
             Prowl stopped before it sent these values to the repository. Send them only if you are sure \
             that they are not passwords, tokens or keys.
             """),
-        systemImage: "key")
+        systemImage: "key", isWarning: true)
       List(Array(prompt.details.findings.enumerated()), id: \.offset) { _, finding in
         VStack(alignment: .leading, spacing: 2) {
           Text("\(finding.path)\(finding.line.map { ":\($0)" } ?? "")").font(.body.monospaced())
-          Text(finding.preview).font(.callout).foregroundStyle(.secondary)
+          Text(Self.findingText(finding)).font(.callout).foregroundStyle(.secondary)
         }
       }
       .frame(minHeight: 120)

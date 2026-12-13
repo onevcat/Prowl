@@ -33,6 +33,9 @@ struct SyncSettingsFeatureTests {
     paths: [SyncConflictPath(path: "profiles/index.json", kind: .bothAdded)], continueCommand: "prowl sync",
     abortCommand: "prowl sync abort", resolvePrompt: "Resolve profiles/index.json.")
 
+  private nonisolated static let finding = SyncFinding(
+    stage: .push, commit: "abc", path: "commands.json", line: 1, kind: .githubToken, preview: "ghp_xx… (40 characters)")
+
   private func makeStore(
     _ state: SyncSettingsFeature.State = .init(), _ configure: (inout ConfigSyncClient) -> Void
   ) -> TestStoreOf<SyncSettingsFeature> {
@@ -62,36 +65,81 @@ struct SyncSettingsFeatureTests {
     }
   }
 
-  @Test(.dependencies) func connectProbesThenSetsUpThenSyncs() async {
+  @Test(.dependencies) func aStatusThatCannotBeReadCanBeTriedAgain() async {
+    let fails = LockIsolated(true)
+    let busy = ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Another sync is running.")
+    let store = makeStore { client in
+      client.status = {
+        if fails.value { throw busy }
+        return Self.status(.notSetUp)
+      }
+    }
+
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.failure) {
+      $0.operation = nil
+      $0.loadFailure = busy
+    }
+    fails.setValue(false)
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.loadFailure = nil
+      $0.status = Self.status(.notSetUp)
+    }
+  }
+
+  @Test(.dependencies) func connectUsesTheRequestOfTheTapAndStaysBusyToTheEnd() async {
     let requests = LockIsolated<[GitSyncSetupRequest]>([])
+    // The probe waits until the test has edited the field.
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.notSetUp)
     state.remoteURL = "git@example.com:me/conf.git"
     let store = makeStore(state) { client in
       client.setup = { request in
         requests.withValue { $0.append(request) }
+        if request.dryRun {
+          for await _ in gate { break }
+        }
         return Self.setupResult
       }
-      client.transfer = { action, allow in
+      client.transfer = { action, approved in
         #expect(action == .sync)
-        #expect(!allow)
+        #expect(approved.isEmpty)
         return Self.transferResult
       }
       client.status = { Self.status(.connected) }
     }
+    let submitted = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
 
-    await store.send(.connectTapped) { $0.operation = .connecting }
+    await store.send(.connectTapped) {
+      $0.operation = .connecting
+      $0.submittedRequest = submitted
+    }
+    // An edit while the probe runs does not change where the setup goes.
+    await store.send(.binding(.set(\.remoteURL, "git@example.com:me/other.git"))) {
+      $0.remoteURL = "git@example.com:me/other.git"
+    }
+    open.yield()
     await store.receive(\.probeCompleted.success)
-    await store.receive(\.setupCompleted.success) { $0.operation = .syncing(.sync) }
+    await store.receive(\.setupCompleted.success) {
+      $0.submittedRequest = nil
+      $0.operation = .syncing(.sync)
+    }
     await store.receive(\.transferCompleted.success) {
-      $0.operation = nil
+      $0.operation = .checking
       $0.lastResult = Self.transferResult
     }
-    await store.receive(\.statusLoaded.success) { $0.status = Self.status(.connected) }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
     #expect(requests.value.map(\.dryRun) == [true, false])
+    #expect(requests.value.map(\.remote) == [submitted.remote, submitted.remote])
   }
 
-  @Test(.dependencies) func differentSettingsAskForAChoiceAndMergeUsesIt() async {
+  @Test(.dependencies) func differentSettingsAskForAChoiceWhileThePageStaysBusy() async {
     let choices = LockIsolated<[GitSyncSetupRequest.Choice?]>([])
     var state = SyncSettingsFeature.State()
     state.remoteURL = "git@example.com:me/conf.git"
@@ -105,47 +153,84 @@ struct SyncSettingsFeatureTests {
       client.status = { Self.status(.connected) }
     }
 
-    await store.send(.connectTapped) { $0.operation = .connecting }
-    await store.receive(\.probeCompleted.failure) {
-      $0.operation = nil
-      $0.alert = SyncSettingsFeature.choiceAlert
+    await store.send(.connectTapped) {
+      $0.operation = .connecting
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
     }
+    await store.receive(\.probeCompleted.failure) { $0.alert = SyncSettingsFeature.choiceAlert }
+    #expect(store.state.isBusy)
     await store.send(.alert(.presented(.merge))) { $0.alert = nil }
-    await store.receive(\.setupCompleted.success) { $0.operation = .syncing(.sync) }
+    await store.receive(\.setupCompleted.success) {
+      $0.submittedRequest = nil
+      $0.operation = .syncing(.sync)
+    }
     await store.receive(\.transferCompleted.success) {
-      $0.operation = nil
+      $0.operation = .checking
       $0.lastResult = Self.transferResult
     }
-    await store.receive(\.statusLoaded.success) { $0.status = Self.status(.connected) }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
     #expect(choices.value == [nil, .merge])
   }
 
-  @Test(.dependencies) func conflictShowsItsPromptAndContinuesTheSameAction() async {
+  @Test(.dependencies) func cancellingTheChoiceEndsTheConnectWithoutAChange() async {
+    var state = SyncSettingsFeature.State()
+    state.remoteURL = "git@example.com:me/conf.git"
+    let store = makeStore(state) { client in
+      client.setup = { _ in throw ConfigSyncFailure(code: ConfigSyncErrorCode.choiceRequired, message: "Choose.") }
+    }
+
+    await store.send(.connectTapped) {
+      $0.operation = .connecting
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+    }
+    await store.receive(\.probeCompleted.failure) { $0.alert = SyncSettingsFeature.choiceAlert }
+    await store.send(.alert(.dismiss)) {
+      $0.alert = nil
+      $0.operation = nil
+      $0.submittedRequest = nil
+    }
+  }
+
+  @Test(.dependencies) func conflictKeepsItsActionAndAnErrorIsNotReplacedByTheStatus() async {
     let copied = LockIsolated<[String]>([])
+    let calls = LockIsolated(0)
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.connected)
-    let failure = ConfigSyncFailure(
+    let conflictFailure = ConfigSyncFailure(
       code: ConfigSyncErrorCode.mergeConflict, message: "Conflicts.", conflict: Self.conflict)
-    let pending = ConfigSyncPendingConflict(action: "pull", paths: ["profiles/index.json"])
+    let identity = ConfigSyncFailure(code: ConfigSyncErrorCode.identityMissing, message: "Set user.name.")
+    let merging = Self.status(.connected, unmerged: [], operation: "merge")
     let store = makeStore(state) { client in
-      client.transfer = { _, _ in throw failure }
-      client.status = {
-        Self.status(.connected, unmerged: ["profiles/index.json"], operation: "merge", pendingConflict: pending)
+      client.transfer = { _, _ in
+        calls.withValue { $0 += 1 }
+        throw calls.value == 1 ? conflictFailure : identity
       }
+      client.status = { merging }
       client.copy = { text in copied.withValue { $0.append(text) } }
     }
 
-    await store.send(.syncTapped(.pull)) { $0.operation = .syncing(.pull) }
+    await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
     await store.receive(\.transferCompleted.failure) {
-      $0.operation = nil
-      $0.failure = failure
+      $0.operation = .checking
+      $0.conflict = Self.conflict
+      $0.conflictAction = .sync
     }
     await store.receive(\.statusLoaded.success) {
-      $0.status = Self.status(
-        .connected, unmerged: ["profiles/index.json"], operation: "merge", pendingConflict: pending)
+      $0.operation = nil
+      $0.status = merging
     }
+
+    // Finish fails for another reason: the error shows, and the conflict stays.
+    await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
+    await store.receive(\.transferCompleted.failure) {
+      $0.operation = .checking
+      $0.failure = identity
+    }
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
     #expect(store.state.conflict == Self.conflict)
-    #expect(store.state.continueAction == .pull)
 
     await store.send(.copyPromptTapped)
     await store.finish()
@@ -153,32 +238,28 @@ struct SyncSettingsFeatureTests {
   }
 
   @Test(.dependencies) func reopeningThePageInAMergeRebuildsTheConflict() async {
-    let store = makeStore { client in
-      client.status = { Self.status(.connected, unmerged: ["commands.json"], operation: "merge") }
-    }
+    let pending = ConfigSyncPendingConflict(action: "sync", paths: ["commands.json"])
+    let merging = Self.status(.connected, unmerged: [], operation: "merge", pendingConflict: pending)
+    let store = makeStore { client in client.status = { merging } }
 
     await store.send(.refresh) { $0.operation = .checking }
     await store.receive(\.statusLoaded.success) {
       $0.operation = nil
-      $0.status = Self.status(.connected, unmerged: ["commands.json"], operation: "merge")
-      $0.failure = ConfigSyncFailure(
-        code: ConfigSyncErrorCode.mergeConflict, message: "Some settings changed on two Macs.",
-        conflict: ConfigSyncClient.testValue.conflictDetails(["commands.json"], .pull))
+      $0.status = merging
+      $0.conflictAction = .sync
+      $0.conflict = ConfigSyncClient.testValue.conflictDetails(["commands.json"], .sync)
     }
   }
 
-  @Test(.dependencies) func pushFindingsCanBeAllowedButCommitFindingsCannot() async {
-    let allowed = LockIsolated<[Bool]>([])
+  @Test(.dependencies) func sendAnywayAllowsOnlyTheFindingsThatTheSheetShowed() async {
+    let approvals = LockIsolated<[[SyncFinding]]>([])
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.connected)
-    let finding = SyncFinding(
-      stage: .push, commit: "abc", path: "commands.json", line: 1, kind: .githubToken,
-      preview: "ghp_xx… (40 characters)")
-    let details = SyncFindingsDetails(findings: [finding], advice: "Remove it.")
+    let details = SyncFindingsDetails(findings: [Self.finding], advice: "Remove it.")
     let store = makeStore(state) { client in
-      client.transfer = { _, allow in
-        allowed.withValue { $0.append(allow) }
-        if !allow {
+      client.transfer = { _, approved in
+        approvals.withValue { $0.append(approved) }
+        if approved.isEmpty {
           throw ConfigSyncFailure(code: ConfigSyncErrorCode.findingsBlockPush, message: "Found.", findings: details)
         }
         return Self.transferResult
@@ -188,34 +269,48 @@ struct SyncSettingsFeatureTests {
 
     await store.send(.syncTapped(.push)) { $0.operation = .syncing(.push) }
     await store.receive(\.transferCompleted.failure) {
-      $0.operation = nil
+      $0.operation = .checking
       $0.findingsPrompt = .init(details: details, action: .push)
     }
-    await store.receive(\.statusLoaded.success)
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
     await store.send(.pushAnywayTapped) {
       $0.findingsPrompt = nil
       $0.operation = .syncing(.push)
     }
     await store.receive(\.transferCompleted.success) {
-      $0.operation = nil
+      $0.operation = .checking
       $0.lastResult = Self.transferResult
     }
-    await store.receive(\.statusLoaded.success)
-    #expect(allowed.value == [false, true])
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(approvals.value == [[], [Self.finding]])
+  }
 
-    let commitFailure = ConfigSyncFailure(
+  @Test(.dependencies) func commitFindingsCannotBeSentAnyway() async {
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    let failure = ConfigSyncFailure(
       code: ConfigSyncErrorCode.findingsBlockCommit, message: "Not committed.",
-      findings: SyncFindingsDetails(findings: [finding], advice: "Remove it."))
-    let commitStore = makeStore(state) { client in
-      client.transfer = { _, _ in throw commitFailure }
+      findings: SyncFindingsDetails(findings: [Self.finding], advice: "Remove it."))
+    let store = makeStore(state) { client in
+      client.transfer = { _, _ in throw failure }
       client.status = { Self.status(.connected) }
     }
-    await commitStore.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
-    await commitStore.receive(\.transferCompleted.failure) {
-      $0.operation = nil
-      $0.failure = commitFailure
+
+    await store.send(.syncTapped(.sync)) { $0.operation = .syncing(.sync) }
+    await store.receive(\.transferCompleted.failure) {
+      $0.operation = .checking
+      $0.failure = failure
     }
-    await commitStore.receive(\.statusLoaded.success)
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(store.state.findingsPrompt == nil)
+  }
+
+  @Test(.dependencies) func stopSyncingIsNotOfferedDuringAMerge() async {
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected, unmerged: ["commands.json"], operation: "merge")
+    let store = makeStore(state) { _ in }
+
+    await store.send(.disconnectTapped)
   }
 
   @Test(.dependencies) func disconnectAsksFirst() async {
@@ -231,7 +326,10 @@ struct SyncSettingsFeatureTests {
       $0.alert = nil
       $0.operation = .disconnecting
     }
-    await store.receive(\.disconnectCompleted.success) { $0.operation = nil }
-    await store.receive(\.statusLoaded.success) { $0.status = Self.status(.notConnected) }
+    await store.receive(\.disconnectCompleted.success) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.notConnected)
+    }
   }
 }

@@ -11,6 +11,8 @@ nonisolated struct SyncTransferRun {
   let action: SyncTransferAction
   let dryRun: Bool
   let allowFindings: Bool
+  /// Push findings that the user saw and allowed; they never cover a commit finding.
+  let approvedPushFindings: [SyncFinding]
   let origin: String
   var connection: ConfigSyncGitState
   var warnings: [SyncWarning]
@@ -32,7 +34,8 @@ nonisolated struct SyncTransferRun {
 /// only on top of the remote tip that it checked.
 extension GitConfigSyncBackend {
   func transfer(
-    _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false, state: inout ConfigSyncState
+    _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false,
+    approvedPushFindings: [SyncFinding] = [], state: inout ConfigSyncState
   ) async throws -> SyncTransferPayload {
     guard let connection = state.git else { throw Self.notConnected() }
     let discovery = try await discover()
@@ -41,7 +44,7 @@ extension GitConfigSyncBackend {
         ConfigSyncErrorCode.notConnected, "config/ is not a Git repository. Run `prowl sync setup git` again.")
     }
     var run = SyncTransferRun(
-      action: action, dryRun: dryRun, allowFindings: allowFindings,
+      action: action, dryRun: dryRun, allowFindings: allowFindings, approvedPushFindings: approvedPushFindings,
       origin: try await preflight(branch: connection.branch),
       connection: connection, warnings: discovery.warnings)
     defer {
@@ -481,7 +484,10 @@ extension GitConfigSyncBackend {
     let firstPush = remote == nil
     let outgoingFindings = try await scanOutgoing(local: local, remote: remote)
     run.add(outgoingFindings)
-    if !dryRun { try checkFindings(outgoingFindings, allowed: run.allowFindings, remoteTip: remote) }
+    if !dryRun {
+      try checkFindings(
+        outgoingFindings, allowed: run.allowFindings, remoteTip: remote, approved: run.approvedPushFindings)
+    }
     switch try await visibility(of: origin) {
     case .public:
       throw ConfigSyncError(

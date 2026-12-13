@@ -35,7 +35,8 @@ struct ConfigSyncClient: Sendable {
   var status: @Sendable () async throws -> SyncStatusPayload
   /// `setup git`; with `dryRun` it is the probe that Connect runs first.
   var setup: @Sendable (GitSyncSetupRequest) async throws -> SyncSetupPayload
-  var transfer: @Sendable (_ action: SyncTransferAction, _ allowFindings: Bool) async throws -> SyncTransferPayload
+  /// `approved`: the push findings that the user saw in the sheet and chose to send.
+  var transfer: @Sendable (_ action: SyncTransferAction, _ approved: [SyncFinding]) async throws -> SyncTransferPayload
   var abort: @Sendable () async throws -> SyncAbortPayload
   var disconnect: @Sendable () async throws -> SyncDisconnectPayload
   /// `gh` is installed and signed in, so **Create a private GitHub repository** can work.
@@ -101,8 +102,8 @@ extension ConfigSyncClient: DependencyKey {
     return ConfigSyncClient(
       status: { try await mapped { try await sync().status() } },
       setup: { request in try await mapped { try await sync().setupGit(request) } },
-      transfer: { action, allow in
-        try await mapped { try await sync().transfer(action, dryRun: false, allowFindings: allow) }
+      transfer: { action, approved in
+        try await mapped { try await sync().transfer(action, dryRun: false, approvedPushFindings: approved) }
       },
       abort: { try await mapped { try await sync().abort(dryRun: false) } },
       disconnect: { try await mapped { try sync().disconnect(dryRun: false) } },
