@@ -97,10 +97,17 @@ cache ref. It gives one of three answers:
 - **maybe**: commits but no cache ref (a first push, or a branch that the remote does not have),
   or a failed check.
 
-An external trigger (a change event, a launch, a return to the app) runs on **yes** or **maybe**:
-the run decides. The check at the end of a run's own window (below) runs again only on **yes**:
-a run never starts the next run on uncertainty, so a clean empty folder makes one launch run and
-then waits for an edit. The FSEvents watch is new: the
+The check answers "is there anything to send?", never "is there anything to receive?": only a run
+fetches. So each trigger has one rule by intent:
+
+| Intent | Triggers | Rule |
+|---|---|---|
+| Bring in remote changes | Launch, return to the app (5 min rule), retry, **Resume** | Runs without the local check |
+| Send a local change | A change event in `config/` | Runs on **yes** or **maybe** |
+| Follow-up of a run | The check at the end of a run's own window (below) | Runs only on **yes** |
+
+The gates (enabled, pause, Git work, retry wait) apply to all of them. A run never starts the next
+run on uncertainty, so a clean empty folder makes one launch run and then waits for an edit. The FSEvents watch is new: the
 store watch of 101 watches named files, not the folder tree.
 
 ### Loop avoidance
@@ -187,7 +194,9 @@ Shared tests, with real Git:
 - the local check with an unborn `HEAD`, a missing cache ref and a dirty tree;
 - a recovery written while the app is closed, and an episode older than 24 h at launch;
 - an empty local folder and an empty remote: one launch run, then no run through several windows
-  and debounce periods, until an edit, which is sent.
+  and debounce periods, until an edit, which is sent;
+- a clean second clone with a commit only on the remote: a launch, and a return to the app after
+  5 min, each bring the file in (the test checks the file, not only the timer).
 
 Store tests: replace a profile file after load, save another field before the watcher callback,
 and get `changedOnDisk` with the pulled file unchanged. The first save of commands and workflow
