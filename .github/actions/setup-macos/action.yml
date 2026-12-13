@@ -31,10 +31,6 @@ runs:
           echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
         fi
 
-    - uses: ./.github/actions/restore-cli-cache
-      with:
-        stage-tools: ${{ inputs.stage-tools }}
-
     - name: Ghostty cache key
       shell: bash
       run: |
@@ -75,6 +71,10 @@ runs:
           ${{ runner.os }}-${{ runner.arch }}-spm-v3-
           ${{ runner.os }}-${{ runner.arch }}-spm-v1-
 
+    - name: Identify the toolchain and embedded tools
+      shell: bash
+      run: bash scripts/ci-cache-identity.sh
+
     - name: App incremental cache identity
       shell: bash
       run: |
@@ -94,6 +94,11 @@ runs:
           ${{ env.APP_CACHE_PREFIX }}slice-${{ env.PROWL_CI_TEST_SLICE }}-
           ${{ env.APP_CACHE_PREFIX }}
           ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-
+    # Give the CLI job time to publish new tools while we restore the big entries.
+    - uses: ./.github/actions/restore-cli-cache
+      with:
+        stage-tools: ${{ inputs.stage-tools }}
+
     - name: Restore unchanged App source times
       shell: bash
       run: python3 scripts/ci-source-mtimes.py restore --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"

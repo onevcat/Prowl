@@ -1,39 +1,63 @@
-# 016.013 — Build and test throughput
+# 016.013 — Native test bundles and CI build slices
 
 ## Context
 
-The previous shard design resolves the workspace for enumeration and for every test
-process. The three groups with real I/O deadlines run one after the other after all
-bulk shards finish. CI also builds the embedded executables separately from the CLI
-tests. In run 49116857179, preparation took 304 s and the build and tests took 637 s.
-That change added Shared sources and recompiled the app and test modules.
+[011](011-test-shards.md) divided test execution after one build. At 5,433 tests, a
+two-file app edit and a test edit took 176 s locally. Emitting the two modules took
+45 s of the 64 s Xcode build. Compiling the three changed files took 2.4 s.
+An app interface change could also invalidate nearly the entire test module.
+In a trial with cross-module incremental imports, the driver still queued 472 of 473
+test files after the addition of one member.
 
-## Approach
+The hosted runner has a second cost. In run 49121707509, six separate test commands
+took 46 to 67 s to reach the first suite. In the second attempt they took 89 to 130 s,
+and a mirror case exceeded its deadline. This ruled out simply overlapping every pass.
 
-Measure empty DerivedData, retained data with two implementation edits and a test edit,
-and interface changes separately. Use the same test inventory and check every result.
-Keep the I/O suites in separate processes. Measure runner preparation, compilation and
-test execution separately from the parallel checks. Use cache entries only for the
-inputs that produced them and keep a working miss path.
+## Design
 
-## Change
+- The Prowl scheme still has a single ProwlTests target. Use it for a debugger,
+  `-only-testing`, and the existing benchmark and contract commands.
+- `make test` uses the hidden ProwlChecks scheme. Xcode builds and runs nine bundles
+  in one action. Each gets its own app host and main thread. The Swift Testing width
+  is one per host. This keeps TCA's main serial executor out of concurrent I/O tests
+  and avoids starting a worker pool for each shard.
+- CI runs three parallel jobs. Each uses ProwlCIChecks to compile three bundles.
+  The check and CLI jobs run independently. Each test source belongs to one bundle
+  across the jobs. The jobs share the same app and package definitions.
+- `scripts/test-slices.py` groups files that share fixtures and distributes the slowest
+  suites. A stable hash assigns other files. Add a new test normally. Keep fixture
+  consumers in the same group or extract the fixture into a file in `SUPPORT`. Never
+  put test cases there. Keep the benchmark extensions together with their root suite.
+- Make supplies exclusions in a generated xcconfig. The extra targets exclude Swift
+  files by default. There is no source roster in the generated project to refresh.
+  Two compiler batches per test module limit repeated parsing of the same imports.
+- After the run, compare each target's actual SwiftFileList with the planned inputs.
+  Require each bundle in xcresult, reject repeated case identifiers and check the
+  total against the result summary. The logs artifact includes the sorted identifier
+  list. Parameterized cases count once per test in this list.
+- A static library linked into ProwlTests preserved the enumeration, but a command
+  selecting one of its suites reported success with zero cases. Use native unit-test
+  targets instead. Compare executed identifiers as well as counts when changing this.
 
-- The Debug XCTest host initializes AppKit and libghostty without launching a workspace in
-  every test process. The host checks for a loaded XCTest class because child shells can
-  inherit the session environment. Make also removes the parent session from its commands.
-- The test build uses its own DerivedData directory per checkout. It omits indexing and
-  debug symbols. The local compilation cache survives removal of that directory. CI
-  disables it to keep the transferred state small. Normal Debug builds keep their settings.
-  Enumerate and execute from the generated run specification. Disable Xcode worker pools inside
-  the shards. The three isolated passes can run
-  beside the bulk shards. Wait for every process and fail if any pass fails.
-- The late-save test advances the injected time when the add starts. It previously polled
-  for 30 s of real time. The timeout response and subsequent notification are still checked.
-- In CI, run package tests independently of the checks. The app job can restore the exact
-  embedded tools and generated workspace. On a miss it builds the tools or runs Tuist.
-  Xcode restores its own Shared and relay input times after SwiftPM finishes. The CLI
-  job keeps its separate history. Each restore checks file content against its manifest.
-- Make checks the source names, contents, compiler and embedded executable before starting
-  SwiftPM. A source deletion or a Release copy invalidates the debug stamp.
-- Use four SwiftPM workers for CLI unit tests. Keep real socket integration tests serial.
-  A four-worker trial missed five socket requests on this Mac.
+## Host and build state
+
+The Debug test host initializes AppKit and libghostty without launching a workspace.
+It checks for a loaded XCTest class because a child shell can inherit the session
+environment. Make also removes inherited XCTest session variables. A stale session
+left SwiftPM's XCTest process waiting for the IDE before it ran the first test.
+
+Normal Debug builds retain their Xcode settings. Test builds use a separate DerivedData
+directory per checkout and omit indexing and debug symbols. The local compiler cache
+survives removal of the test directory. CI disables compiler caching and restores
+incremental state for the slice. Only main publishes large cache entries.
+
+The app jobs restore the generated workspace and the two embedded tools on exact input
+matches. Prepare SwiftPM products before restoring Xcode's content-checked timestamps
+for Shared and the relay. Keep the PATH passed to Xcode stable. Moving an existing
+directory to the front forced 68 links instead of two and rebuilt macro consumers in
+run 49123583338. The CI tools now share the existing swift-format directory.
+
+Use four SwiftPM workers for CLI unit tests. Five socket tests failed in a parallel
+integration trial, so integration tests remain serial. The late-save test advances its
+injected time at the start of an add. The remote watcher test still crosses the 300 s
+safety refresh without driving thousands of unnecessary poll cycles.

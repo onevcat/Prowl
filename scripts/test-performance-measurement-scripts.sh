@@ -149,6 +149,15 @@ while [ "$#" -gt 0 ]; do
     shift
   fi
 done
+# The capture script records the answer after the CLI exits. Its timestamp
+# can be much later than the fake CLI's own timestamp on a loaded runner.
+if [ -n "${PROWL_FAKE_SAMPLE_AFTER_LIST:-}" ]; then
+  deadline=$((SECONDS + 10))
+  while [ ! -f "${output%/*}/panes.json.answered" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || exit 1
+    /bin/sleep 0.01
+  done
+fi
 if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then /bin/sleep "$PROWL_FAKE_SAMPLE_ATTACH"; fi
 stamp=$(/usr/bin/perl -MPOSIX=strftime -MTime::HiRes=time -e '
   my $t = time;
@@ -281,13 +290,11 @@ fi
 expect_grep -F '"ok":false' "$LATE_LIST_DIR/panes.json"
 expect_grep -F 'pane mix: CLI unavailable (answered after sampling ended)' <<< "$LATE_LIST_OUTPUT"
 
-# sample(1) takes time to attach before it samples. Here the fake takes 0.5 s, longer
-# than the query offset, so a prowl list that answers at once does so before sampling
-# begins. That snapshot is refused.
+# Simulate sample(1) attaching only after the query has returned. That snapshot is refused.
 EARLY_TIMES="$TEST_ROOT/early-times"
 mkdir -p "$EARLY_TIMES"
 EARLY_OUTPUT=$(run_spike "$TEST_ROOT/early-measurements" \
-  PROWL_FAKE_SAMPLE_ATTACH=0.5 PROWL_FAKE_TIMES_DIR="$EARLY_TIMES")
+  PROWL_FAKE_SAMPLE_AFTER_LIST=1 PROWL_FAKE_TIMES_DIR="$EARLY_TIMES")
 EARLY_DIR=$(spike_dir "$TEST_ROOT/early-measurements")
 awk -v start="$(cat "$EARLY_TIMES/sample-started")" -v answered="$(cat "$EARLY_TIMES/list-answered")" \
   'BEGIN { exit !(answered < start) }' || {
@@ -300,8 +307,7 @@ grep -Fq 'answered before sampling started' "$EARLY_DIR/panes.json" || {
 }
 expect_grep -F 'pane mix: CLI unavailable (answered before sampling started)' <<< "$EARLY_OUTPUT"
 
-# With the same attach delay, a snapshot answered late in the sampling, but still
-# inside it, is kept.
+# An answer late in the sample, but still inside it after a slow attach, is kept.
 ATTACH_TIMES="$TEST_ROOT/attach-times"
 mkdir -p "$ATTACH_TIMES"
 ATTACH_OUTPUT=$(run_spike "$TEST_ROOT/attach-measurements" \

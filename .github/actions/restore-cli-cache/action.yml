@@ -9,31 +9,12 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Xcode cache identity
+    - name: Identify the toolchain and embedded tools
+      if: env.XCODE_CACHE_ID == ''
       shell: bash
-      run: |
-        set -euo pipefail
-        XCODE_CACHE_ID="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
-        if [[ -z "$XCODE_CACHE_ID" ]]; then
-          echo "error: failed to resolve Xcode build version" >&2
-          exit 1
-        fi
-        printf '%s\n' "XCODE_CACHE_ID=$XCODE_CACHE_ID" >> "$GITHUB_ENV"
-        echo "Xcode cache identity: $XCODE_CACHE_ID"
+      run: bash scripts/ci-cache-identity.sh
 
-    # The app needs two executables, not the entire SwiftPM build tree. Include
-    # paths and modes as well as contents. Never use a prefix hit for binaries.
-    - name: Identify embedded tools
-      if: inputs.stage-tools == 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        inputs="$(git ls-tree -r HEAD -- CLI/Package.swift CLI/Package.resolved CLI/Sources Shared \
-          Mirror/Relay/Package.swift Mirror/Relay/Package.resolved Mirror/Relay/Sources \
-          App/Config/Version.xcconfig Makefile scripts/stage-debug-tool.py | shasum -a 256 | cut -d ' ' -f 1)"
-        echo "TOOLS_KEY=${{ runner.os }}-${{ runner.arch }}-tools-v1-$XCODE_CACHE_ID-$inputs" >> "$GITHUB_ENV"
-    - name: Restore embedded tools
-      if: inputs.stage-tools == 'true'
+    - name: Find embedded tools
       id: tools
       uses: actions/cache/restore@v4
       with:
@@ -41,9 +22,10 @@ runs:
           App/Resources/prowl-cli/prowl
           App/Resources/prowl-mirror-relay/prowl-mirror-relay
         key: ${{ env.TOOLS_KEY }}
+        lookup-only: ${{ inputs.stage-tools != 'true' }}
 
     - name: CLI SwiftPM build cache
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       id: cli_cache
       uses: actions/cache/restore@v4
       with:
@@ -56,26 +38,31 @@ runs:
           ${{ runner.os }}-${{ runner.arch }}-cli-spm-v4-${{ env.XCODE_CACHE_ID }}-
 
     - name: Restore unchanged CLI source times
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: python3 scripts/ci-source-mtimes.py restore
 
     - name: CLI cache key for the save step
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: |
         {
+          echo "PROWL_TOOLS_CACHE_HIT=${{ steps.tools.outputs.cache-hit }}"
           echo "PROWL_CLI_CACHE_KEY=${{ steps.cli_cache.outputs.cache-primary-key }}"
           echo "PROWL_CLI_CACHE_HIT=${{ steps.cli_cache.outputs.cache-hit }}"
         } >> "$GITHUB_ENV"
 
-    - if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true'
-      shell: bash
-      run: make embed-cli-debug
-    - if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+    # The CLI job can finish during the SwiftPM download. On a second miss,
+    # stay independent of that job and build from the checkout.
+    - name: Check for tools published during the restore
+      if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true'
+      id: retry
+      uses: actions/cache/restore@v4
       with:
         path: |
           App/Resources/prowl-cli/prowl
           App/Resources/prowl-mirror-relay/prowl-mirror-relay
         key: ${{ env.TOOLS_KEY }}
+    - if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true' && steps.retry.outputs.cache-hit != 'true'
+      shell: bash
+      run: make embed-cli-debug

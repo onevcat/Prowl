@@ -56,7 +56,23 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-mise
       - uses: ./.github/actions/restore-cli-cache
-      - run: make -k test-cli-smoke test-cli-unit test-cli-integration
+      - run: make test-cli-smoke
+      # Publish the exact debug executables from the smoke build before the
+      # longer test suites. Each app runner can now skip two SwiftPM builds.
+      - name: Stage the smoke build
+        if: env.PROWL_TOOLS_CACHE_HIT != 'true'
+        run: |
+          mkdir -p App/Resources/{prowl-cli,prowl-mirror-relay}
+          cp CLI/.build/debug/prowl App/Resources/prowl-cli/
+          cp Mirror/Relay/.build/debug/prowl-mirror-relay App/Resources/prowl-mirror-relay/
+      - if: env.PROWL_TOOLS_CACHE_HIT != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            App/Resources/prowl-cli/prowl
+            App/Resources/prowl-mirror-relay/prowl-mirror-relay
+          key: ${{ env.TOOLS_KEY }}
+      - run: make -k test-cli-unit test-cli-integration
       - name: Save CLI build input times
         run: python3 scripts/ci-source-mtimes.py save
       # Only main saves large caches (see save-macos-caches). This job has the test products.

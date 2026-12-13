@@ -135,7 +135,7 @@ enum ProwlMain {
     #if DEBUG
       // Each test shard needs AppKit and libghostty. Starting the workspace in every
       // host also starts competing file watchers, socket servers and agent scans.
-      if GhosttyRuntime.isRunningInTestEnvironment(), NSClassFromString("XCTestCase") != nil {
+      if NSClassFromString("XCTestCase") != nil, GhosttyRuntime.isRunningInTestEnvironment() {
         NSWindow.allowsAutomaticWindowTabbing = false
         GhosttyBundledResources.export()
         let bindings = KeybindingResolver.resolve(schema: .appResolverSchema())
