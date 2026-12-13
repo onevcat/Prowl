@@ -56,7 +56,7 @@ struct SyncSettingsFeatureTests {
       client.gitHubSignedIn = { true }
     }
 
-    await store.send(.task)
+    await store.send(.task) { $0.isPageShown = true }
     await store.receive(\.refresh) { $0.operation = .checking }
     await store.receive(\.gitHubChecked) { $0.gitHubSignedIn = true }
     await store.receive(\.statusLoaded.success) {
@@ -430,18 +430,92 @@ struct SyncSettingsFeatureTests {
     }
   }
 
-  @Test(.dependencies) func aNewVisitDropsTheErrorOfAnEarlierRequest() async {
+  @Test(.dependencies) func anErrorShowsOnceAndTheNextVisitDropsIt() async {
+    // Connect fails while the user is on another page: the error shows on return, and the visit
+    // after that drops it.
     var state = SyncSettingsFeature.State()
-    state.failure = ConfigSyncFailure(code: ConfigSyncErrorCode.busy, message: "Another sync is running.")
-    let store = makeStore(state) { client in client.status = { Self.status(.connected) } }
+    state.remoteURL = "git@example.com:me/conf.git"
+    state.isPageShown = true
+    let unreachable = ConfigSyncFailure(code: ConfigSyncErrorCode.remoteUnreachable, message: "Can't reach.")
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+    let store = makeStore(state) { client in
+      client.setup = { _ in
+        for await _ in gate { break }
+        throw unreachable
+      }
+      client.status = { Self.status(.notSetUp) }
+    }
 
-    await store.send(.task) { $0.failure = nil }
-    await store.receive(\.refresh) { $0.operation = .checking }
-    await store.receive(\.gitHubChecked)
+    await store.send(.connectTapped) {
+      $0.operation = .connecting
+      $0.submittedRequest = GitSyncSetupRequest(remote: .url("git@example.com:me/conf.git"))
+    }
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+    open.yield()
+    await store.receive(\.probeCompleted.failure) {
+      $0.failure = unreachable
+      $0.submittedRequest = nil
+      $0.operation = .checking
+    }
     await store.receive(\.statusLoaded.success) {
       $0.operation = nil
-      $0.status = Self.status(.connected)
+      $0.status = Self.status(.notSetUp)
     }
+
+    await store.send(.task) {
+      $0.isPageShown = true
+      $0.failureWasShown = true
+    }
+    await store.receive(\.refresh) { $0.operation = .checking }
+    await store.receive(\.gitHubChecked)
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(store.state.failure == unreachable)
+
+    await store.send(.pageDisappeared) { $0.isPageShown = false }
+    await store.send(.task) {
+      $0.isPageShown = true
+      $0.failure = nil
+    }
+    await store.receive(\.refresh) { $0.operation = .checking }
+    await store.receive(\.gitHubChecked)
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+  }
+
+  @Test(.dependencies) func aStagedMarkerDiagnosisOfAPullSurvivesTheStatus() async {
+    // Finish Pull of a merge that Prowl did not start: the file is staged with markers, so the
+    // status has no unmerged file and no record. The run's diagnosis must stay.
+    let staged = SyncConflictDetails(
+      paths: [SyncConflictPath(path: "commands.json", kind: .markersStaged)], continueCommand: "prowl sync pull",
+      abortCommand: "prowl sync abort", resolvePrompt: "Resolve commands.json.")
+    let merging = Self.status(.connected, operation: "merge")
+    var state = SyncSettingsFeature.State()
+    state.status = merging
+    state.conflict = Self.conflict
+    let store = makeStore(state) { client in
+      client.transfer = { _, _ in
+        throw ConfigSyncFailure(code: ConfigSyncErrorCode.resolutionNotStaged, message: "M.", conflict: staged)
+      }
+      client.status = { merging }
+    }
+
+    await store.send(.syncTapped(.pull)) { $0.operation = .syncing(.pull) }
+    await store.receive(\.transferCompleted.failure) {
+      $0.operation = .checking
+      $0.conflict = staged
+      $0.conflictAction = .pull
+      $0.conflictFromRun = true
+    }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.conflictFromRun = false
+    }
+    #expect(store.state.conflict?.paths.first?.kind == .markersStaged)
+  }
+
+  @Test func aConflictWithoutAKnownOperationOffersNoReset() {
+    #expect(SyncSettingsView.gitAbortCommand(nil) == nil)
+    #expect(!SyncSettingsView.gitWorkAdvice(nil).contains("reset"))
+    #expect(SyncSettingsView.gitWorkAdvice("rebase").contains("git rebase --abort"))
   }
 
   @Test(.dependencies) func aRebaseBlocksSyncNow() async {

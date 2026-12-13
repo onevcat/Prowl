@@ -45,6 +45,7 @@ struct SyncSettingsView: View {
     .formStyle(.grouped)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task { store.send(.task) }
+    .onDisappear { store.send(.pageDisappeared) }
     .alert($store.scope(state: \.alert, action: \.alert))
     .sheet(item: findingsBinding) { prompt in
       SyncFindingsSheet(
@@ -314,11 +315,7 @@ struct SyncSettingsView: View {
     Section {
       SyncHeadline(
         title: "Git work is not finished in the settings folder",
-        detail: String(
-          localized: """
-            A \(Self.gitOperationName(store.status?.gitOperation)) is in progress there. Finish it with Git, or \
-            undo it with \(Self.gitAbortCommand(store.status?.gitOperation)), then check again.
-            """),
+        detail: Self.gitWorkAdvice(store.status?.gitOperation),
         systemImage: "exclamationmark.triangle", isWarning: true)
       HStack {
         Spacer()
@@ -329,6 +326,19 @@ struct SyncSettingsView: View {
           .help("Read the state of the settings folder again")
       }
     }
+  }
+
+  static func gitWorkAdvice(_ operation: String?) -> String {
+    let name = gitOperationName(operation)
+    guard let abort = gitAbortCommand(operation) else {
+      return String(
+        localized: """
+          Some files have a conflict. Run git status in the folder, resolve or keep each file with Git, \
+          then check again.
+          """)
+    }
+    return String(
+      localized: "A \(name) is in progress there. Finish it with Git, or undo it with \(abort), then check again.")
   }
 
   static func gitOperationName(_ operation: String?) -> String {
@@ -342,14 +352,16 @@ struct SyncSettingsView: View {
     }
   }
 
-  static func gitAbortCommand(_ operation: String?) -> String {
+  /// A conflict without a known operation (for example from `git stash pop`) has no safe undo: a
+  /// reset can drop other staged changes, so the user looks with `git status` instead.
+  static func gitAbortCommand(_ operation: String?) -> String? {
     switch operation {
     case "rebase": "git rebase --abort"
     case "cherry_pick": "git cherry-pick --abort"
     case "revert": "git revert --abort"
     case "bisect": "git bisect reset"
     case "merge": "git merge --abort"
-    default: "git reset --merge"
+    default: nil
     }
   }
 

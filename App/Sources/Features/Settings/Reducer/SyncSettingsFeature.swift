@@ -50,6 +50,10 @@ struct SyncSettingsFeature {
     var conflictFromRun = false
     /// The error of the last request; a status read does not replace it.
     var failure: ConfigSyncFailure?
+    /// The page is on screen. A request runs on when the user leaves, so its error can arrive unseen.
+    var isPageShown = false
+    /// The user had the page on screen with `failure`: the next visit drops it.
+    var failureWasShown = false
     /// The status could not be read (for example another sync holds the lock).
     var loadFailure: ConfigSyncFailure?
     var lastResult: SyncTransferPayload?
@@ -57,6 +61,11 @@ struct SyncSettingsFeature {
     @Presents var alert: AlertState<Alert>?
 
     var isBusy: Bool { operation != nil }
+
+    mutating func report(_ failure: ConfigSyncFailure) {
+      self.failure = failure
+      failureWasShown = isPageShown
+    }
     var isConnected: Bool { status?.state == .connected }
 
     var continueAction: SyncTransferAction { conflictAction }
@@ -95,6 +104,7 @@ struct SyncSettingsFeature {
   enum Action: BindableAction, Equatable {
     case binding(BindingAction<State>)
     case task
+    case pageDisappeared
     case refresh
     case statusLoaded(Result<SyncStatusPayload, ConfigSyncFailure>)
     case gitHubChecked(Bool)
@@ -136,8 +146,12 @@ struct SyncSettingsFeature {
         return .none
 
       case .task:
-        // A new visit: the feedback of an earlier request is old now, the status tells the rest.
-        if !state.isBusy { state.failure = nil }
+        // A new visit drops an error that the user saw; an error that arrived while the page was
+        // away shows now, once.
+        state.isPageShown = true
+        if state.failure != nil {
+          if state.failureWasShown, !state.isBusy { state.failure = nil } else { state.failureWasShown = true }
+        }
         return .merge(
           .send(.refresh),
           .run { [client] send in await send(.gitHubChecked(await client.gitHubSignedIn())) }
@@ -157,6 +171,10 @@ struct SyncSettingsFeature {
       case .statusLoaded(.failure(let failure)):
         state.operation = nil
         state.loadFailure = failure
+        return .none
+
+      case .pageDisappeared:
+        state.isPageShown = false
         return .none
 
       case .gitHubChecked(let signedIn):
@@ -183,7 +201,7 @@ struct SyncSettingsFeature {
 
       case .probeCompleted(.failure(let failure)):
         guard failure.code == ConfigSyncErrorCode.choiceRequired else {
-          state.failure = failure
+          state.report(failure)
           state.submittedRequest = nil
           return refresh(&state)
         }
@@ -199,7 +217,7 @@ struct SyncSettingsFeature {
 
       case .setupCompleted(.failure(let failure)):
         state.submittedRequest = nil
-        state.failure = failure
+        state.report(failure)
         return refresh(&state)
 
       case .syncTapped(let action):
@@ -227,7 +245,7 @@ struct SyncSettingsFeature {
           // user removes the value from the file.
           state.findingsPrompt = FindingsPrompt(details: details, action: action)
         } else {
-          state.failure = failure
+          state.report(failure)
         }
         return refresh(&state)
 
@@ -255,7 +273,7 @@ struct SyncSettingsFeature {
         return refresh(&state)
 
       case .abortCompleted(.failure(let failure)):
-        state.failure = failure
+        state.report(failure)
         return refresh(&state)
 
       case .disconnectTapped:
@@ -270,7 +288,7 @@ struct SyncSettingsFeature {
         return refresh(&state)
 
       case .disconnectCompleted(.failure(let failure)):
-        state.failure = failure
+        state.report(failure)
         return refresh(&state)
 
       case .copyPromptTapped:
@@ -347,7 +365,10 @@ struct SyncSettingsFeature {
     let knownPaths = Set(state.conflict?.paths.map(\.path) ?? [])
     let pathsKnown = Set(status.unmergedPaths).isSubset(of: knownPaths)
     defer { state.conflictFromRun = false }
-    if state.conflict != nil, state.conflictFromRun, record != nil, action == state.conflictAction, pathsKnown {
+    // The run's own diagnosis (kinds, a staged file with markers) stays. Without a record that run
+    // was a pull of a merge that Prowl did not start, so only a pull conflict keeps it.
+    let runMatches = record == nil ? state.conflictAction == .pull : action == state.conflictAction
+    if state.conflict != nil, state.conflictFromRun, runMatches, pathsKnown {
       state.conflictRecord = record
       return
     }

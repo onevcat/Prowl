@@ -35,8 +35,11 @@ S1 to S3 made the CLI. S4 gives the same functions to a user who does not use th
 - `gh` is found with `GithubCLIExecutableResolver`, as for the other GitHub features, through the
   bounded `ShellClient.probe()` runner, so a stalled login shell does not hold a sync.
 - The conflict follows the backend's validated record (`head`, `merge_head`), not the file names:
-  without a valid record, Finish is a pull, as in the backend. A new visit of the page drops the
-  error of an earlier request. The section for other Git work has **Check Again**.
+  without a valid record, Finish is a pull, as in the backend. The diagnosis of the run that just
+  stopped (kinds, a file staged with markers) stays. An error shows at least once: a new visit
+  drops it only when the user had the page on screen with it. The section for other Git work has
+  **Check Again** and the undo command of a known operation; a conflict without a known operation
+  gets `git status`, not a reset.
 - Tests: `App/Tests/SyncSettingsFeatureTests.swift` and a selection test in
   `App/Tests/SettingsFeatureTests.swift`.
 - Docs: `docs/components/settings.md`, `docs/components/sync-settings.md`.
