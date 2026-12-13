@@ -1,5 +1,7 @@
 # 016.013 — Native test bundles and CI build slices
 
+See [014](014-test-maintenance.md) for the measurements, rejected alternatives and upgrade checks.
+
 ## Context
 
 [011](011-test-shards.md) divided test execution after one build. At 5,433 tests, a
@@ -21,8 +23,9 @@ and a mirror case exceeded its deadline. This ruled out simply overlapping every
   in one action. Each gets its own app host and main thread. The Swift Testing width
   is one per host. This keeps TCA's main serial executor out of concurrent I/O tests
   and avoids starting a worker pool for each shard.
-- CI runs three parallel jobs. Each uses ProwlCIChecks to compile three bundles.
-  The check and CLI jobs run independently. Each test source belongs to one bundle
+- CI uses three parallel jobs for the Mac suite. Each uses ProwlCIChecks to compile
+  three bundles. Source checks start immediately. A Linux job selects independent
+  App and CLI jobs from the merge tree. Each test source belongs to one bundle
   across the jobs. The jobs share the same app and package definitions.
 - `scripts/test-slices.py` groups files that share fixtures and distributes the slowest
   suites. A stable hash assigns other files. Add a new test normally. Keep fixture
@@ -57,7 +60,18 @@ for Shared and the relay. Keep the PATH passed to Xcode stable. Moving an existi
 directory to the front forced 68 links instead of two and rebuilt macro consumers in
 run 49123583338. The CI tools now share the existing swift-format directory.
 
+Only the test xcconfig optimizes SwiftSyntax and the compiler plugins that use it.
+The compiler runs these tools when it emits Prowl, even after a function-body edit.
+The app, runtime libraries and tests keep their inherited optimization level.
+
 Use four SwiftPM workers for CLI unit tests. Five socket tests failed in a parallel
 integration trial, so integration tests remain serial. The late-save test advances its
 injected time at the start of an add. The remote watcher test still crosses the 300 s
 safety refresh without driving thousands of unnecessary poll cycles.
+
+The real terminal tests also exposed a race in the Mac display replica. Ghostty
+reports a requested surface size before its IO thread has resized the terminal.
+A large initial frame can scroll its first rows into history. The replica checks
+the viewport cell offsets on the first frame and grid changes under the existing
+parse deadline. A steady grid keeps the direct send path. The regression test
+enlarges a quiet host and compares the complete VT snapshot without another write.

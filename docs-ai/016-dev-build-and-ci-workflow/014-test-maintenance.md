@@ -1,0 +1,139 @@
+# 016.014 — Maintaining fast Mac test builds
+
+[PR #1233](https://github.com/onevcat/Prowl/pull/1233) · December 2026 ·
+[Build design](013-test-throughput.md)
+
+## Measure the delay a developer sees
+
+Time the whole command. Include staging, package resolution, compilation, test
+execution and result validation. Use one machine and the same checkout path for
+each pair. Keep the test DerivedData directory separate from the one Xcode indexes.
+Record the Xcode build, CPU count, cache state, test inventory and any concurrent
+builds. The Mac and the hosted runner are separate comparisons.
+
+- **Cold** starts with an empty test DerivedData directory and no usable compiler
+  cache. These measurements already have package checkouts and GhosttyKit.
+  First-time dependency downloads need their own measurement.
+- **Rebuild** starts with empty test DerivedData and retains compiler outputs.
+  A fresh directory alone does not measure a cold compiler.
+- **Edited** changes two function bodies and one test. Use a new variation for
+  each compiler-cache trial. Restoring previously compiled contents can be a hit.
+- **No edit** measures the fixed cost of planning the build, launching the hosts,
+  running all tests and checking the results. Measure declaration changes separately.
+  Adding even one visible member can invalidate importers in all nine bundles.
+
+The local probes used a 12-core M2 Pro with 32 GB of memory and Xcode 27.2
+(27B52). They changed the implementations in `ActiveAgentEntry.swift` and
+`ProwlPaths.swift` and a title input and its expectations in
+`ActiveAgentEntryPaneTitleTests.swift`. The initial baseline also restaged the
+two embedded debug tools. Use a disposable path to measure a cold build.
+Never clear shared Xcode storage to measure one checkout.
+
+```bash
+root="$(mktemp -d)"
+/usr/bin/time -p make test PROWL_DERIVED_DATA_PATH="$root/dd" \
+  PROWL_CI_BUILD_SETTINGS="COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=$root/cas COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO"
+python3 scripts/summarize-xcode-build.py build/test-results/prowl-tests.xcresult.*.json
+```
+
+Keep the same paths for the edited and no-edit samples. Move just `$root/dd`
+aside for a rebuild. For an uncached incremental comparison set
+`COMPILATION_CACHE_ENABLE_CACHING=NO` from the start. Copy each log, identifier
+list and timing JSON before the next run. Task durations overlap. Use the build
+wall time, first suite start and action end to locate a regression.
+
+## Decisions and experiments
+
+| Experiment | Result and decision |
+| --- | --- |
+| Run the previous Xcode passes concurrently | On a hosted Mac, each pass took 46–67 s to reach its first suite, then 89–130 s on a repeat. One mirror test timed out. Keep one action per Mac. |
+| Compile tests into a static library behind one bundle | Enumeration looked correct. A focused suite ran zero tests and returned success. Keep native test bundles and the single-target Prowl scheme for focused runs. |
+| Vary process count, batch size and Swift Testing concurrency | A wide in-process pool interfered with process cancellation and TCA tests. Nine independent hosts with one Swift Testing worker each let real I/O proceed independently. Two compiler batches per test bundle reduced repeated imports. |
+| Enable cross-module incremental imports | An added app member still scheduled 472 of 473 test files. Narrow modules limit the cost of test edits. The app interface remains a broad dependency. |
+| Disable explicit modules or request partial module emission | Disabling explicit modules did not improve the edited build. The integrated driver appended its own separate emission flag after the override. Keep Xcode defaults. |
+| Upgrade SwiftSyntax 602 to 604 for its prebuilt library | SwiftPM staged MacroSupport, but the Xcode graph still compiled SwiftSyntax from source. The cold and edited runs took 195 and 86 s. Keep the existing pin. |
+| Build macro executables by hand | Replaying one module emission took 20.03 s with Debug tools and 11.91 s with optimized plugins. Xcode-built optimized tools reproduced the improvement at 21.12 to 12.44 s. Use the generated test xcconfig and let Xcode own the dependency graph. |
+| Start the full workspace in every host | Debug tests need AppKit and Ghostty. Skip repository startup. Check for a loaded XCTest class as well as the environment because shells can inherit session variables. |
+| Use real time for simulated deadlines | Move injected clocks past the deadline at the state transition under test. The late-save test still checks its error code. The watcher still crosses the 300 s safety refresh. Preserve real child processes, socket I/O and AppKit presentation frames. |
+| Lengthen Mirror waits or start the display earlier | An enlarged 99×46 frame reached a 99×35 terminal. A 99×35 first frame could reach a 49×17 grid. Starting the replica early and isolating its config both failed. Wait for Ghostty's IO grid before sending a frame. Retain full byte equality and the existing deadline. |
+| Put a new tools directory first on PATH | The linker scheduled 68 links instead of two. Relinking the plugins rebuilt their consumers. Add the tools to the existing swift-format directory and keep the order stable. |
+| Restore only SwiftPM build products for the embedded executables | A miss required two builds per runner. Cache exact binaries from the smoke job. Retry after the SwiftPM download, then fall back to a local build without depending on another job. |
+| Use one large cache for every PR revision | Large entries compete with the default branch's reusable entries. Only main publishes the large caches. Use distinct input timestamps for App and CLI builds. |
+
+## Inspect a hosted attempt
+
+Use the run ID and the attempt number together. For an initial run, measure from
+`created_at` to `updated_at`. For a rerun, use the attempt's `run_started_at`.
+The original creation time survives every retry. Compare each job's creation,
+start and completion. A dependency can delay job creation. Do not add concurrent
+job durations to obtain elapsed time.
+
+```bash
+run=49134324138
+attempt=3
+api="repos/onevcat/Prowl/actions/runs/$run/attempts/$attempt"
+gh api "$api" --jq '[.created_at,.run_started_at,.updated_at,.conclusion]'
+gh api "$api/jobs" --jq '.jobs[] | [.name,.created_at,.started_at,.completed_at,.conclusion] | @tsv'
+```
+
+[Run 3759](https://github.com/onevcat/Prowl/actions/runs/49134324138) illustrates
+the distinction. UTC times are on 2026-12-13. Push completed at 16:29:06.
+The first result arrived 5m34s later. The third finish was 19m09s after the
+original trigger. The third attempt waited 4–8 s per job. The remaining time
+included the first two attempts and the gaps between reruns.
+
+| Attempt | UTC start to finish | Wall | Inputs |
+| --- | --- | ---: | --- |
+| [1](https://github.com/onevcat/Prowl/actions/runs/49134324138/attempts/1) | 16:29:11–16:34:40 | 5m29s | Warm app, first manifest save |
+| [2](https://github.com/onevcat/Prowl/actions/runs/49134324138/attempts/2) | 16:35:23–16:41:09 | 5m46s | Warm app |
+| [3](https://github.com/onevcat/Prowl/actions/runs/49134324138/attempts/3) | 16:41:29–16:48:20 | 6m51s | Deliberate miss for embedded tools |
+| [4](https://github.com/onevcat/Prowl/actions/runs/49134324138/attempts/4) | 16:49:04–16:54:14 | 5m10s | Warm app |
+
+The four attempts used the first native bundle configuration. The PR temporarily
+populated its own three large caches to model builds after a merge. An unrelated
+PR cannot populate the default branch's cache. Budget for the first build after
+a merge, eviction, a toolchain change or a dependency change.
+
+Concurrent PRs can queue for much longer. Across PRs #1220, #1222, #1223 and
+#1224, the last [build and checks](https://github.com/onevcat/Prowl/actions/runs/49051198269)
+waited 338 and 689 s. Replaying the four file lists with the scope rules selects
+5, 4, 4 and 1 Mac jobs instead of 5 each. This is a job-count comparison.
+Measure the next real burst before estimating a queue-time improvement.
+
+## Upgrade checks
+
+- **Xcode and Swift Testing.** Inspect the Swift driver command lines for
+  `SwiftSyntax`, each macro executable, `Prowl` and `ProwlTests`. Check the
+  inherited Debug settings. Recheck whether Xcode actually links MacroSupport
+  before changing the SwiftSyntax pin. Revalidate
+  `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH`, language, region and
+  `-only-testing` with the trailing parentheses of a Swift Testing method.
+- **Tuist and test inventory.** Keep the nine targets, two hidden schemes,
+  `GROUPS`, `RUNNERS`, Make worker limits and workflow matrix in sync.
+  Verify that the generated project excludes tests from extra targets outside
+  the check schemes. Check SwiftFileList paths and the xcresult schema after an
+  Xcode update. Add a failing canary, correct it and remove it. Compare sorted
+  case identifiers with the regular scheme after each change. Do not hardcode a
+  permanent count. A parameterized test is one identifier.
+- **New suites and shared fixtures.** Only source files without cases belong in
+  `SUPPORT`. Co-locate internal fixture consumers. Compare the slowest hosts on
+  both machines before moving a suite. Balance compile work as well as execution.
+  Recheck tests that share ports, defaults, temporary files or the main executor.
+- **Runner image and Actions.** Check the Xcode build number, absolute workspace
+  path, Metal toolchain path, PATH order and macro link count. Remove the Metal
+  workaround when fresh images have a stable path. Recheck Node support for
+  cache and artifact actions. Confirm that restored archives preserve executable
+  bits, symlinks, modification times and the expected SwiftPM checkout layout.
+- **Cache keys.** Update the generated workspace inputs for new Tuist globs,
+  project manifests or generated resources. Update both the local staging
+  script and CI tree hash for new package or tool inputs. Use exact keys for
+  executable products and generated projects. On a prefix hit for build state,
+  restore timestamps only for unchanged content. Test misses as well as hits.
+- **Job selection.** Revisit `scripts/ci_test_scope.py` if CLI tests read app
+  sources, app tests read CLI fixtures, documentation becomes executable, or
+  another job embeds a new resource. Preserve both sides of renames. Unknown
+  inputs, a missing comparison base and pushes to main run the full workflow
+  when it is triggered. Source checks and documentation staging always run.
+- **Terminal updates.** When changing Ghostty, repeat startup, relay replacement
+  and window growth with no further host output. Confirm the first row, grid
+  size and complete VT bytes. Surface size alone does not establish readiness.
