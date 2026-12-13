@@ -504,7 +504,7 @@ nonisolated enum ProwlPaths {
   /// Keeps `<name>-<hash>` under the 255-byte file name limit.
   private static func truncatedToUTF8Count(_ name: String, maxCount: Int) -> String {
     var name = name
-    while name.utf8.count > maxCount {
+    while maxCount < name.utf8.count {
       name.removeLast()
     }
     return name
