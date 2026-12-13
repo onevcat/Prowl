@@ -57,7 +57,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        make ensure-ghostty
+        MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
     - name: Sync ghostty marker files
       shell: bash
       run: |

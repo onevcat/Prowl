@@ -93,7 +93,7 @@ class AppBuildPathTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for call in calls[1:]:
             self.assertNotIn("-workspace", call)
-            self.assertEqual(call[call.index("-parallel-testing-worker-count") + 1], "1")
+            self.assertEqual(call[call.index("-parallel-testing-enabled") + 1], "NO")
             expected = f"/Prowl_macosx27.2-{platform.machine()}.xctestrun"
             self.assertTrue(call[call.index("-xctestrun") + 1].endswith(expected))
 

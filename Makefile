@@ -30,7 +30,11 @@ APP_SCHEME := Prowl
 TEST_TARGET := ProwlTests
 # Keep the test build independent of the indexed Debug products used by Xcode.
 PROWL_DERIVED_DATA_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/Prowl-Tests-$(shell pwd -P | shasum | cut -c1-16)
-PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
+# A fresh test build can reuse compiler outputs even after its DerivedData is removed.
+# CI restores incremental state and overrides these settings to avoid transferring the CAS.
+PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=YES \
+	COMPILATION_CACHE_CAS_PATH="$(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex" \
+	COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
 # Test processes for the bulk of the Mac app tests: two thirds of the cores, from 2 to 8.
 PROWL_TEST_SHARDS ?= $(shell cores=$$(sysctl -n hw.ncpu); shards=$$((cores * 2 / 3)); echo $$((shards < 2 ? 2 : (shards > 8 ? 8 : shards))))
 IOS_MIRROR_PROJECT := $(CURRENT_MAKEFILE_DIR)/Mirror/iOS/ProwlMirror-iOS.xcodeproj
@@ -56,19 +60,14 @@ TUIST_REQUIRED_PATHS := \
 	App/Resources/ghostty App/Resources/terminfo ThirdParty/git-wt/wt \
 	App/Resources/docs App/Resources/skills App/Resources/agent-hooks App/Resources/workflows \
 	App/Resources/prowl-cli/prowl App/Resources/prowl-mirror-relay/prowl-mirror-relay
-CLI_DEBUG_RESOURCE_PATH := $(APP_DIR)/Resources/prowl-cli/prowl
 RELAY_RESOURCE_DIR := $(APP_DIR)/Resources/prowl-mirror-relay
 CLI_VERSION_FILE := $(SHARED_PACKAGE)/Sources/ProwlCLIShared/ProwlVersion.swift
-CLI_SOURCE_DIRS := $(CLI_PACKAGE) $(SHARED_PACKAGE)
-CLI_SOURCE_INPUTS := \
-	$(CURRENT_MAKEFILE_PATH) \
-	$(VERSION_XCCONFIG) \
-	$(shell find $(CLI_SOURCE_DIRS) -name .build -prune -o -type f -print 2>/dev/null)
 VERSION ?=
 BUILD ?=
 XCODEBUILD_FLAGS ?=
 BUILD_BENCHMARK_SCENARIO ?= ci
 BUILD_BENCHMARK_SAMPLES ?= 1
+PROWL_CLI_TEST_WORKERS ?= 4
 CLI_INTEGRATION_TEST_FILTER ?= ProwlCLIIntegrationTests
 FORMAT_BASE_REF ?= origin/main
 # The same source set as before the move to the product layout (docs-ai 074).
@@ -220,21 +219,8 @@ build-cli-release: sync-cli-version # Build universal CLI binary in release mode
 	swift build --package-path "$(CLI_PACKAGE)" -c release --arch arm64 --arch x86_64 --product prowl
 	swift build --package-path "$(RELAY_PACKAGE)" -c release --arch arm64 --arch x86_64 --product prowl-mirror-relay
 
-embed-cli-debug: embed-mirror-relay-debug $(CLI_DEBUG_RESOURCE_PATH) # Build debug CLI and copy into App/Resources for dev builds
-
-$(CLI_DEBUG_RESOURCE_PATH): $(CLI_SOURCE_INPUTS)
-	$(MAKE) build-cli
-	@set -euo pipefail; \
-	bin="$$(swift build --package-path "$(CLI_PACKAGE)" --show-bin-path)/prowl"; \
-	dst="$(APP_DIR)/Resources/prowl-cli"; \
-	mkdir -p "$$dst"; \
-	if [ ! -f "$$dst/prowl" ] || ! cmp -s "$$bin" "$$dst/prowl"; then \
-		cp "$$bin" "$$dst/prowl"; \
-	else \
-		touch "$$dst/prowl"; \
-	fi; \
-	chmod +x "$$dst/prowl"; \
-	echo "embedded CLI binary at $$dst/prowl"
+embed-cli-debug: sync-cli-version embed-mirror-relay-debug # Stage the debug CLI and relay
+	@python3 scripts/stage-debug-tool.py prowl App/Resources/prowl-cli CLI Shared
 
 embed-cli: embed-mirror-relay-release build-cli-release # Build release CLI and copy into App/Resources for distribution
 	@set -euo pipefail; \
@@ -474,8 +460,7 @@ test-scripts: # Run tests for the repository's scripts
 # of the tests runs in several test-without-building processes, each with its own main thread.
 # Build once. The generated run specification includes the host, language and scheme environment.
 #
-# Each shard already has its own process. Limit Xcode to one worker per shard or it
-# starts extra app hosts for the same bundle. Swift Testing still schedules concurrent tests.
+# Each shard already has a host. Disable the second layer of Xcode workers.
 # Real I/O deadlines run separately from the bulk suite's main-actor work. A TCA TestStore
 # enqueues all tasks of the process on the main thread while it lives, so in the bulk run a
 # task that blocks on a child process also blocks every test.
@@ -494,7 +479,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 				$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
 				-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) "$$@"; \
 		else \
-			set -- -parallel-testing-worker-count 1 -xctestrun "$$spec" "$$@"; \
+			set -- -parallel-testing-enabled NO -xctestrun "$$spec" "$$@"; \
 		fi; \
 		set +e; \
 		xcodebuild "$$action" -destination "platform=macOS,arch=$$(uname -m)" -resultBundlePath "$$result_bundle" "$$@" 2>&1 | tee "$$result_bundle.log" | tee >(PROWL_TEST_PROGRESS_LABEL="$${result_bundle##*/}" awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) | mise exec -- xcsift -w --format toon; \
@@ -559,7 +544,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		spec="$(PROWL_DERIVED_DATA_PATH)/Build/Products/$(APP_SCHEME)_macosx$$(xcrun --sdk macosx --show-sdk-version)-$$(uname -m).xctestrun"; \
 	fi; \
 	[ -f "$$spec" ] || { echo "error: missing test run specification: $$spec" >&2; exit 1; }; \
-	xcodebuild test-without-building -parallel-testing-worker-count 1 -xctestrun "$$spec" -destination "platform=macOS,arch=$$(uname -m)" -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
+	xcodebuild test-without-building -parallel-testing-enabled NO -xctestrun "$$spec" -destination "platform=macOS,arch=$$(uname -m)" -enumerate-tests -test-enumeration-format json -test-enumeration-style flat -test-enumeration-output-path "$$shard_dir/tests.json" >"$$shard_dir/enumerate.log" 2>&1 || { cat "$$shard_dir/enumerate.log" >&2; exit 1; }; \
 	printf '%s\n' "$${process_cancellation_tests[@]}" "$${event_monitor_tests[@]}" "$${mirror_suites[@]/#/$(TEST_TARGET)/}" >"$$shard_dir/excluded.txt"; \
 	shard_count="$$(python3 "$(CURRENT_MAKEFILE_DIR)/scripts/test-shards.py" --enumeration "$$shard_dir/tests.json" --costs "$(CURRENT_MAKEFILE_DIR)/scripts/test-suite-costs.json" --excluded "$$shard_dir/excluded.txt" --shards "$(PROWL_TEST_SHARDS)" --out "$$shard_dir")"; \
 	shard_pids=(); \
@@ -609,13 +594,15 @@ test-cli-unit: # Run CLI and mirror relay unit tests via SwiftPM
 		exit 1; \
 	fi; \
 	echo "CLI unit filter matched $$matching_test_count test(s)."; \
-	swift test --package-path "$(CLI_PACKAGE)" --skip-build --skip '$(CLI_INTEGRATION_TEST_FILTER)' 2>&1 \
+	swift test --package-path "$(CLI_PACKAGE)" --skip-build --parallel --num-workers "$(PROWL_CLI_TEST_WORKERS)" \
+		--skip '$(CLI_INTEGRATION_TEST_FILTER)' 2>&1 \
 		| tee >(PROWL_TEST_PROGRESS_LABEL=cli-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
 		| mise exec -- xcsift -w --format toon; \
 	swift test --package-path "$(RELAY_PACKAGE)" 2>&1 \
 		| tee >(PROWL_TEST_PROGRESS_LABEL=relay-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
 		| mise exec -- xcsift -w --format toon
 
+# These start the CLI against real sockets with short deadlines. Keep them serial.
 test-cli-integration: # Run CLI integration tests via SwiftPM
 	@set -eo pipefail; \
 	test_list="$$(swift test --package-path "$(CLI_PACKAGE)" list)"; \
@@ -795,9 +782,7 @@ bump-version: # Bump app version (usage: make bump-version [VERSION=YYYY.M.DD] [
 
 .PHONY: embed-mirror-relay-debug embed-mirror-relay-release
 embed-mirror-relay-debug:
-	swift build --package-path "$(RELAY_PACKAGE)" --product prowl-mirror-relay
-	@mkdir -p "$(RELAY_RESOURCE_DIR)"
-	cp "$$(swift build --package-path "$(RELAY_PACKAGE)" --show-bin-path)/prowl-mirror-relay" "$(RELAY_RESOURCE_DIR)/prowl-mirror-relay"
+	@python3 scripts/stage-debug-tool.py prowl-mirror-relay App/Resources/prowl-mirror-relay Mirror/Relay
 
 embed-mirror-relay-release:
 	swift build --package-path "$(RELAY_PACKAGE)" -c release --arch arm64 --arch x86_64 --product prowl-mirror-relay

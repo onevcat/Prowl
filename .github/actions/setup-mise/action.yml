@@ -4,20 +4,35 @@ description: Install the Mise tools and put swift-format on PATH. Jobs that buil
 runs:
   using: composite
   steps:
-    - name: Mise cache
-      id: mise_cache
-      uses: actions/cache/restore@v4
+    # Only the build tools are needed here. Ghostty's source fallback installs
+    # Zig on demand. Do not download the release packaging tools for each job.
+    - name: Restore CI tools
+      id: tools
+      uses: actions/cache@v4
       with:
         path: |
-          ~/.local/share/mise
-          ~/.cache/mise
-        key: ${{ runner.os }}-${{ runner.arch }}-mise-v0-${{ hashFiles('**/mise.toml', '**/.mise.toml', '**/.tool-versions', '**/.config/mise.toml', '**/mise/config.toml', '**/mise.lock', '**/.mise.lock', '**/mise/config.lock', '**/.config/mise.lock', '**/mise.*.toml', '**/.mise.*.toml', '**/.config/mise.*.toml', '**/mise.*.lock', '**/.mise.*.lock', '**/.config/mise.*.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-mise-v0-
-    - run: brew install mise
+          ~/.local/bin/mise
+          ~/.local/share/mise/plugins
+          ~/.local/share/mise/installs/tuist
+          ~/.local/share/mise/installs/swiftlint
+          ~/.local/share/mise/installs/github-ldomaradzki-xcsift
+        key: ${{ runner.os }}-${{ runner.arch }}-ci-tools-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}
+    - name: Install CI tools
+      if: steps.tools.outputs.cache-hit != 'true'
       shell: bash
-    - run: mise install
+      run: |
+        set -euo pipefail
+        brew install mise
+        mkdir -p ~/.local/bin
+        cp -L "$(brew --prefix mise)/bin/mise" ~/.local/bin/mise
+        ~/.local/bin/mise install tuist swiftlint github:ldomaradzki/xcsift
+    - name: Use cached tools
       shell: bash
+      run: |
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        echo "MISE_EXEC_AUTO_INSTALL=false" >> "$GITHUB_ENV"
+        echo "MISE_DISABLE_TOOLS=node,zig,npm:create-dmg" >> "$GITHUB_ENV"
+        ~/.local/bin/mise --version
     # swift-format ships inside the Xcode toolchain, not in a standard bin directory, and the
     # Makefile calls it unqualified. Taking it from the selected Xcode keeps CI on the same
     # swift-format as local builds instead of pinning a second copy. Link only swift-format:
@@ -34,11 +49,3 @@ runs:
         ln -sf "$SWIFT_FORMAT" "$bin_dir/swift-format"
         echo "$bin_dir" >> "$GITHUB_PATH"
         echo "swift-format $SWIFT_FORMAT_VERSION at $SWIFT_FORMAT"
-    - name: Cache keys for save-macos-caches
-      shell: bash
-      run: |
-        set -euo pipefail
-        {
-          echo "PROWL_MISE_CACHE_KEY=${{ steps.mise_cache.outputs.cache-primary-key }}"
-          echo "PROWL_MISE_CACHE_HIT=${{ steps.mise_cache.outputs.cache-hit }}"
-        } >> "$GITHUB_ENV"

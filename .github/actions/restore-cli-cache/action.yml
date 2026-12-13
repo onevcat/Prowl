@@ -30,7 +30,7 @@ runs:
         set -euo pipefail
         inputs="$(git ls-tree -r HEAD -- CLI/Package.swift CLI/Package.resolved CLI/Sources Shared \
           Mirror/Relay/Package.swift Mirror/Relay/Package.resolved Mirror/Relay/Sources \
-          App/Config/Version.xcconfig Makefile | shasum -a 256 | cut -d ' ' -f 1)"
+          App/Config/Version.xcconfig Makefile scripts/stage-debug-tool.py | shasum -a 256 | cut -d ' ' -f 1)"
         echo "TOOLS_KEY=${{ runner.os }}-${{ runner.arch }}-tools-v1-$XCODE_CACHE_ID-$inputs" >> "$GITHUB_ENV"
     - name: Restore embedded tools
       if: inputs.stage-tools == 'true'
