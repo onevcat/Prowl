@@ -59,23 +59,36 @@ done
             shutil.copy(Path(__file__).with_name("run-cli-tests.py"), root / "scripts")
             (root / "scripts/test-progress.awk").write_text("{ next }\n")
             (root / "mise").write_text("#!/bin/sh\ncat\n")
+            (root / "xcrun").write_text('#!/bin/sh\ntest "$*" = "--find git" && echo "/Xcode Tools/git"\n')
             (root / "swift").write_text("""#!/bin/sh
 if [ -n "$XCTestSessionIdentifier" ]; then
   echo "Inherited XCTest session" >&2
   exit 19
 fi
 case "$*" in
-  *list) printf '%s\\n' UnitTests/testOne ProwlCLIIntegrationTests/testTwo ;;
-  *) echo "Runner failed" >&2; exit 23 ;;
+  *Mirror/Relay*) echo relay >> packages; echo "Relay failed" >&2; exit 24 ;;
+  *list)
+    test "$PROWL_TEST_GIT" = "/Xcode Tools/git" || exit 20
+    printf '%s\\n' UnitTests/testOne ProwlCLIIntegrationTests/testTwo ;;
+  *) echo cli >> packages; echo "Runner failed" >&2; exit "${CLI_STATUS:-23}" ;;
 esac
 """)
-            for name in ["swift", "mise"]:
+            for name in ["swift", "xcrun", "mise"]:
                 (root / name).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", XCTestSessionIdentifier="parent")
             for target in ["test-cli-unit", "test-cli-integration", "test-cli"]:
                 with self.subTest(target=target):
+                    (root / "packages").write_text("")
                     result = subprocess.run(
                         ["make", target, "SHELL=/bin/bash"], cwd=root, env=env, capture_output=True, text=True,
                     )
                     self.assertIn("Runner failed", result.stdout, result.stderr)
                     self.assertNotEqual(result.returncode, 0)
+                    expected = ["cli"] if target == "test-cli-integration" else ["cli", "relay"]
+                    self.assertCountEqual((root / "packages").read_text().splitlines(), expected)
+            result = subprocess.run(
+                ["make", "test-cli", "SHELL=/bin/bash"], cwd=root, env=dict(env, CLI_STATUS="0"),
+                capture_output=True, text=True,
+            )
+            self.assertIn("Relay failed", result.stdout, result.stderr)
+            self.assertNotEqual(result.returncode, 0)

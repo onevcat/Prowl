@@ -5,11 +5,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SCENARIO="${1:-ci}"
 SAMPLES="${2:-1}"
-BENCHMARK_ROOT="${BUILD_BENCHMARK_ROOT:-$ROOT/.build-benchmark/build-time}"
+BENCHMARK_ROOT="${BUILD_BENCHMARK_ROOT:-$ROOT/.build-benchmark/build-time/native}"
 SOURCE_PACKAGES="${SPM_CACHE_DIR:-$HOME/Library/Caches/prowl-spm-cache/SourcePackages}"
 CAS_PATH="$BENCHMARK_ROOT/ci/CompilationCache.noindex"
 DERIVED_DATA_PATH="$BENCHMARK_ROOT/ci/DerivedData"
-RESULT_BUNDLE_PATH="$BENCHMARK_ROOT/ci/TestResults.xcresult"
 RESULTS_PATH="$BENCHMARK_ROOT/results.jsonl"
 
 usage() {
@@ -21,11 +20,12 @@ Scenarios:
   test-clean      Clean integrated App build/test with caching disabled.
   test-cas-cold   Clean integrated test with an empty compilation cache.
   test-cas-warm   Clean DerivedData, preserve and reuse the compilation cache.
+  test-incremental  Keep DerivedData and the cache for local edits or a no-change run.
   ci              Run test-cas-cold once, then test-cas-warm samples (default).
   all             Run app-clean, test-clean, then the ci sequence.
 
 Environment:
-  BUILD_BENCHMARK_ROOT  Stable artifact root (default: .build-benchmark/build-time).
+  BUILD_BENCHMARK_ROOT  Stable artifact root (default: .build-benchmark/build-time/native).
   SPM_CACHE_DIR         SourcePackages path used by xcodebuild.
   BUILD_DIAGNOSTICS=1   Enable 500 ms type-checker diagnostics.
 EOF
@@ -42,7 +42,7 @@ if [[ ! "$SAMPLES" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 case "$SCENARIO" in
-  app-clean | test-clean | test-cas-cold | test-cas-warm | ci | all) ;;
+  app-clean | test-clean | test-cas-cold | test-cas-warm | test-incremental | ci | all) ;;
   *)
     echo "error: unknown scenario: $SCENARIO" >&2
     usage >&2
@@ -50,7 +50,7 @@ case "$SCENARIO" in
     ;;
 esac
 
-for command in git jq mise python3 xcodebuild; do
+for command in git jq make mise python3 xcodebuild; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "error: required command not found: $command" >&2
     exit 127
@@ -82,56 +82,63 @@ run_case() {
   local case_dir="$BENCHMARK_ROOT/$RUN_ID/$name-$sample"
   local raw_log="$case_dir/xcodebuild.log"
   local toon_log="$case_dir/xcodebuild.toon"
+  local result_bundle=""
   local status start end wall cas_bytes
 
-  rm -rf "$DERIVED_DATA_PATH" "$RESULT_BUNDLE_PATH"
-  if [[ "$reset_cache" == "yes" ]]; then
-    rm -rf "$CAS_PATH"
-  elif [[ "$cache_mode" == "warm" && ! -d "$CAS_PATH" ]]; then
+  if [[ "$name" == "test-incremental" && ! -d "$DERIVED_DATA_PATH/Build" ]]; then
+    echo "error: test DerivedData not found. Run test-cas-cold or ci first." >&2
+    return 1
+  fi
+  if [[ "$cache_mode" == "warm" && ! -d "$CAS_PATH" ]]; then
     echo "error: warm CAS not found: $CAS_PATH" >&2
     echo "Run the test-cas-cold or ci scenario first." >&2
     return 1
   fi
+  if [[ "$name" != "test-incremental" ]]; then
+    rm -rf "$DERIVED_DATA_PATH"
+  fi
+  if [[ "$reset_cache" == "yes" ]]; then
+    rm -rf "$CAS_PATH"
+  fi
   mkdir -p "$case_dir"
 
-  local -a command=(
-    xcodebuild
-    -workspace "$ROOT/Prowl.xcworkspace"
-    -scheme Prowl
-    -configuration Debug
-    -destination "platform=macOS,arch=$(uname -m)"
-    -derivedDataPath "$DERIVED_DATA_PATH"
-    -skipMacroValidation
-    -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
-    -showBuildTimingSummary
-    SWIFT_COMPILATION_MODE=incremental
-  )
-
+  local diagnostics="OTHER_SWIFT_FLAGS=\$(inherited) -Xfrontend -warn-long-function-bodies=500 -Xfrontend -warn-long-expression-type-checking=500"
+  local -a command
   if [[ "$action" == "test" ]]; then
-    command+=(
-      -resultBundlePath "$RESULT_BUNDLE_PATH"
-      CODE_SIGNING_ALLOWED=NO
-      CODE_SIGNING_REQUIRED=NO
-      CODE_SIGN_IDENTITY=
+    # Use the same host, compiler flags, sharding and result checks as local development.
+    local caching=YES
+    if [[ "$cache_mode" == "disabled" ]]; then caching=NO; fi
+    result_bundle="$case_dir/prowl-tests.xcresult"
+    raw_log="$result_bundle.log"
+    command=(
+      make test
+      "SPM_CACHE_DIR=$SOURCE_PACKAGES"
+      "PROWL_DERIVED_DATA_PATH=$DERIVED_DATA_PATH"
+      "PROWL_TEST_RESULTS_DIR=$case_dir"
+      "PROWL_TEST_CACHE=$caching"
+      "PROWL_TEST_CACHE_PATH=$CAS_PATH"
+      PROWL_CI_TEST_SLICE=
     )
-  fi
-
-  if [[ "$cache_mode" == "disabled" ]]; then
-    command+=(COMPILATION_CACHE_ENABLE_CACHING=NO)
+    if [[ "${BUILD_DIAGNOSTICS:-0}" == "1" ]]; then
+      echo "$diagnostics" > "$case_dir/diagnostics.xcconfig"
+      command+=("XCODE_XCCONFIG_FILE=$case_dir/diagnostics.xcconfig")
+    fi
   else
-    command+=(
-      COMPILATION_CACHE_ENABLE_CACHING=YES
-      COMPILATION_CACHE_CAS_PATH="$CAS_PATH"
+    command=(
+      xcodebuild build
+      -workspace "$ROOT/Prowl.xcworkspace"
+      -scheme Prowl
+      -configuration Debug
+      -destination "platform=macOS,arch=$(uname -m)"
+      -derivedDataPath "$DERIVED_DATA_PATH"
+      -skipMacroValidation
+      -clonedSourcePackagesDirPath "$SOURCE_PACKAGES"
+      -showBuildTimingSummary
+      SWIFT_COMPILATION_MODE=incremental
+      COMPILATION_CACHE_ENABLE_CACHING=NO
     )
+    if [[ "${BUILD_DIAGNOSTICS:-0}" == "1" ]]; then command+=("$diagnostics"); fi
   fi
-
-  if [[ "${BUILD_DIAGNOSTICS:-0}" == "1" ]]; then
-    command+=(
-      'OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -warn-long-function-bodies=500 -Xfrontend -warn-long-expression-type-checking=500'
-    )
-  fi
-
-  command+=("$action")
 
   echo
   echo "==> $name sample $sample"
@@ -145,9 +152,14 @@ run_case() {
   set +e
   (
     cd "$ROOT"
-    "${command[@]}" 2>&1 | tee "$raw_log" | mise exec -- xcsift -w --build-info --format toon | tee "$toon_log"
+    if [[ "$action" == "test" ]]; then
+      unset PROWL_CI_BUILD_SETTINGS
+      "${command[@]}" 2>&1 | tee "$toon_log"
+    else
+      "${command[@]}" 2>&1 | tee "$raw_log" | mise exec -- xcsift -w --build-info --format toon | tee "$toon_log"
+    fi
   )
-  status=${PIPESTATUS[0]}
+  status=$?
   set -e
   end="$(python3 -c 'import time; print(time.time())')"
   wall="$(python3 - "$start" "$end" <<'PY'
@@ -157,7 +169,7 @@ PY
 )"
 
   cas_bytes=0
-  if [[ -d "$CAS_PATH" ]]; then
+  if [[ "$cache_mode" != "disabled" && -d "$CAS_PATH" ]]; then
     cas_bytes="$(( $(du -sk "$CAS_PATH" | awk '{print $1}') * 1024 ))"
   fi
 
@@ -172,8 +184,8 @@ PY
     --argjson wallSeconds "$wall" \
     --argjson status "$status" \
     --argjson casBytes "$cas_bytes" \
-    --arg rawLog "${raw_log#$ROOT/}" \
-    --arg resultBundle "${RESULT_BUNDLE_PATH#$ROOT/}" \
+    --arg rawLog "${raw_log#"$ROOT"/}" \
+    --arg resultBundle "${result_bundle#"$ROOT"/}" \
     '{
       run_id: $runID,
       scenario: $scenario,
@@ -223,6 +235,9 @@ case "$SCENARIO" in
     ;;
   test-cas-warm)
     run_samples test-cas-warm test warm no
+    ;;
+  test-incremental)
+    run_samples test-incremental test warm no
     ;;
   ci)
     run_case test-cas-cold test cold yes 1

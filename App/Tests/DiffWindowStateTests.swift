@@ -227,11 +227,11 @@ struct DiffWindowStateTests {
     )
     defer { try? FileManager.default.removeItem(at: repositoryURL) }
 
-    try runDiffWindowStateGit(["init", repositoryURL.path(percentEncoded: false)])
-    try runDiffWindowStateGit([
+    try runFixtureGit(["init", repositoryURL.path(percentEncoded: false)])
+    try runFixtureGit([
       "-C", repositoryURL.path(percentEncoded: false), "config", "user.email", "test@example.com",
     ])
-    try runDiffWindowStateGit([
+    try runFixtureGit([
       "-C", repositoryURL.path(percentEncoded: false), "config", "user.name", "Test User",
     ])
     try "source\n".write(
@@ -239,17 +239,17 @@ struct DiffWindowStateTests {
       atomically: true,
       encoding: .utf8
     )
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "add", "source.txt"])
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "base"])
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "branch", "-M", "main"])
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "-b", "feature"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "add", "source.txt"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "base"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "branch", "-M", "main"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "-b", "feature"])
     try "source\n".write(
       to: repositoryURL.appending(path: "copy.txt"),
       atomically: true,
       encoding: .utf8
     )
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "add", "copy.txt"])
-    try runDiffWindowStateGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "copy"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "add", "copy.txt"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "copy"])
 
     let gitClient = GitClient.local
     let resolution = try await gitClient.outgoingBaseResolution(
@@ -595,29 +595,6 @@ private func advanceSelectDebounce(_ clock: TestClock<Duration>, by duration: Du
   await Task.yield()
   await clock.advance(by: duration)
   await Task.yield()
-}
-
-private struct DiffWindowStateGitCommandError: Error {
-  let output: String
-}
-
-private func runDiffWindowStateGit(_ arguments: [String]) throws {
-  let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-  process.arguments = arguments
-  var environment = ProcessInfo.processInfo.environment
-  environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
-  environment["GIT_CONFIG_NOSYSTEM"] = "1"
-  process.environment = environment
-  let pipe = Pipe()
-  process.standardOutput = pipe
-  process.standardError = pipe
-  try process.run()
-  process.waitUntilExit()
-  let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-  guard process.terminationStatus == 0 else {
-    throw DiffWindowStateGitCommandError(output: output)
-  }
 }
 
 @MainActor

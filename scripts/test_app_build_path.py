@@ -32,7 +32,7 @@ class AppBuildPathTests(unittest.TestCase):
             self.assertNotEqual(run(), first)
             self.assertTrue((first / "other-run").exists())
 
-    def run_build(self, *settings, fail=False, missing=False):
+    def run_build(self, *settings, fail=False, missing=False, bad_count=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repo = Path(__file__).resolve().parents[1]
@@ -44,7 +44,9 @@ class AppBuildPathTests(unittest.TestCase):
             shutil.copy(repo / "scripts/with-test-temp.sh", scripts)
             (scripts / "test-progress.awk").write_text("{ next }\n")
             (scripts / "print-xcresult-failures.sh").write_text("exit 0\n")
-            (scripts / "assert-xcresult-tests.sh").write_text('echo "$2" > count\n')
+            (scripts / "assert-xcresult-tests.sh").write_text(
+                'echo "$2" > count\n' + ("exit 9\n" if bad_count else "")
+            )
             tests = root / "App/Tests"
             tests.mkdir(parents=True)
             for i in range(100):
@@ -109,6 +111,7 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
         self.assertEqual(args[0], "test")
         self.assertEqual(args[args.index("-scheme") + 1], "ProwlChecks")
         self.assertEqual(args[args.index("-parallel-testing-worker-count") + 1], "5")
+        self.assertEqual(args[args.index("-collect-test-diagnostics") + 1], "never")
         self.assertEqual(count, "9")
 
     def test_ci_uses_three_bundles_including_for_slice_zero(self):
@@ -117,6 +120,7 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(args[args.index("-scheme") + 1], "ProwlCIChecks")
             self.assertEqual(args[args.index("-parallel-testing-worker-count") + 1], "3")
+            self.assertEqual(args[args.index("-collect-test-diagnostics") + 1], "on-failure")
             self.assertEqual(count, "3")
 
     def test_missing_bundle_fails_a_successful_build(self):
@@ -125,7 +129,24 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
         self.assertIn("Unexpected test bundles", result.stderr)
         self.assertIsNone(count)
 
-    def test_explicit_build_path_preserves_spaces_and_failure(self):
-        result, args, _ = self.run_build("PROWL_DERIVED_DATA_PATH=/tmp/build path", fail=True)
+    def test_exported_metrics_do_not_hide_a_failed_count_check(self):
+        result, _, count = self.run_build(bad_count=True)
+        self.assertEqual(count, "9")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(args[args.index("-derivedDataPath") + 1], "/tmp/build path")
+
+    def test_explicit_build_path_preserves_spaces_and_failure(self):
+        result, args, _ = self.run_build("PROWL_DERIVED_DATA_PATH=build path", fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(args[args.index("-derivedDataPath") + 1], "build path")
+
+    def test_benchmark_uses_its_own_results_and_compiler_cache(self):
+        result, args, count = self.run_build(
+            "PROWL_TEST_RESULTS_DIR=benchmark logs", "PROWL_TEST_CACHE_PATH=benchmark cache", "PROWL_TEST_CACHE=NO"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(count, "9")
+        self.assertEqual(args[args.index("-resultBundlePath") + 1], "benchmark logs/prowl-tests.xcresult")
+        derived = Path(args[args.index("-derivedDataPath") + 1])
+        self.assertEqual(Path(args[args.index("-xcconfig") + 1]).parent, derived)
+        self.assertIn("COMPILATION_CACHE_CAS_PATH=benchmark cache", args)
+        self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=NO", args)

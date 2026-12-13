@@ -18,27 +18,10 @@ struct WorkflowNativeActionsTests {
 
   private func makeRepo() throws -> URL {
     let url = try makeFolder()
-    try runGit(["init", "-q", "-b", "main"], in: url)
-    try runGit(["add", "."], in: url)
-    try runGit(["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "init"], in: url)
+    try runFixtureGit(["init", "-q", "-b", "main"], in: url)
+    try runFixtureGit(["add", "."], in: url)
+    try runFixtureGit(["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "init"], in: url)
     return url
-  }
-
-  private func runGit(_ arguments: [String], in directory: URL) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments =
-      [
-        "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",
-        "-C", directory.path(percentEncoded: false),
-      ] + arguments
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-      throw NSError(domain: "WorkflowNativeActionsTests.Git", code: Int(process.terminationStatus))
-    }
   }
 
   private func context(root: URL) -> WorkflowActionContext {

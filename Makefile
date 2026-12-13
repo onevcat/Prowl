@@ -30,14 +30,20 @@ APP_SCHEME := Prowl
 TEST_TARGET := ProwlTests
 # Keep the test build independent of the indexed Debug products used by Xcode.
 PROWL_DERIVED_DATA_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/Prowl-Tests-$(shell pwd -P | shasum | cut -c1-16)
+PROWL_TEST_RESULTS_DIR ?= $(CURRENT_MAKEFILE_DIR)/build/test-results
 # A fresh test build can reuse compiler outputs even after its DerivedData is removed.
 # CI restores incremental state and overrides these settings to avoid transferring the CAS.
-PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=YES \
-	COMPILATION_CACHE_CAS_PATH="$(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex" \
+PROWL_TEST_CACHE ?= YES
+PROWL_TEST_CACHE_PATH ?= $(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+PROWL_CI_BUILD_SETTINGS ?= COMPILATION_CACHE_ENABLE_CACHING=$(PROWL_TEST_CACHE) \
+	COMPILATION_CACHE_CAS_PATH="$(PROWL_TEST_CACHE_PATH)" \
 	COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO
 # The check schemes contain nine local bundles or three bundles per CI runner.
 PROWL_CI_TEST_SLICE ?=
 PROWL_TEST_SHARDS ?= $(if $(PROWL_CI_TEST_SLICE),3,$(shell cores=$$(sysctl -n hw.ncpu); echo $$((cores < 9 ? cores : 9))))
+# System log collection can outlast the test hosts by several seconds on a busy Mac.
+# Keep the extra diagnostics on hosted runners where a failure is harder to reproduce.
+PROWL_TEST_DIAGNOSTICS ?= $(if $(PROWL_CI_TEST_SLICE),on-failure,never)
 IOS_MIRROR_PROJECT := $(CURRENT_MAKEFILE_DIR)/Mirror/iOS/ProwlMirror-iOS.xcodeproj
 IOS_MIRROR_SCHEME := ProwlMirror-iOS
 # Regular expression for the full simulator name. Each Xcode release renames the models,
@@ -68,6 +74,7 @@ BUILD ?=
 XCODEBUILD_FLAGS ?=
 BUILD_BENCHMARK_SCENARIO ?= ci
 BUILD_BENCHMARK_SAMPLES ?= 1
+BUILD_BENCHMARK_ROOT ?= $(CURRENT_MAKEFILE_DIR)/.build-benchmark/build-time/native
 PROWL_CLI_TEST_WORKERS ?= 8
 CLI_INTEGRATION_TEST_FILTER ?= ProwlCLIIntegrationTests
 FORMAT_BASE_REF ?= origin/main
@@ -476,14 +483,15 @@ _test-measurements:
 
 # Each bundle has an independent host. The scheme runs tests serially inside a host
 # because a TCA TestStore can direct unrelated work to its main thread.
+# Export metrics and validate the completed result concurrently. Only validation gates success.
 test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 	@set -euo pipefail; \
-	root="$(CURRENT_MAKEFILE_DIR)/build/test-results"; \
-	mkdir -p "$$root"; \
+	root="$(PROWL_TEST_RESULTS_DIR)"; \
+	mkdir -p "$$root" "$(PROWL_DERIVED_DATA_PATH)"; \
 	result="$$root/prowl-tests.xcresult"; \
 	rm -rf "$$result"; \
 	rm -f "$$result.ids" "$$result.build.json" "$$result.action.json"; \
-	config="$$root/slices.xcconfig"; \
+	config="$(PROWL_DERIVED_DATA_PATH)/ProwlTestSlices.xcconfig"; \
 	scheme=ProwlChecks; \
 	set --; \
 	if [ -n "$(PROWL_CI_TEST_SLICE)" ]; then \
@@ -496,6 +504,7 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		-scheme "$$scheme" -destination "platform=macOS,arch=$$(uname -m)" \
 		-derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" -resultBundlePath "$$result" -xcconfig "$$config" \
 		-parallel-testing-enabled YES -parallel-testing-worker-count "$(PROWL_TEST_SHARDS)" \
+		-collect-test-diagnostics "$(PROWL_TEST_DIAGNOSTICS)" \
 		$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
 		-showBuildTimingSummary SWIFT_COMPILATION_MODE=incremental $(PROWL_CI_BUILD_SETTINGS) 2>&1 \
 		| tee "$$result.log" \
@@ -506,14 +515,16 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 			xcrun xcresulttool get log --path "$$result" --type "$$kind" --compact > "$$result.$$kind.json" \
 				|| echo "warning: could not export Xcode $$kind metrics" >&2 & \
 		done; \
-		wait; \
 	fi; \
 	if [ "$$status" -ne 0 ]; then \
 		bash scripts/print-xcresult-failures.sh "$$result" || true; \
-		exit "$$status"; \
+	else \
+		python3 scripts/test-slices.py "$$@" --derived-data "$(PROWL_DERIVED_DATA_PATH)" --result "$$result" \
+			&& bash scripts/assert-xcresult-tests.sh "$$result" "$$(wc -l < "$$result.ids" | tr -d ' ')" \
+			|| status=$$?; \
 	fi; \
-	python3 scripts/test-slices.py "$$@" --derived-data "$(PROWL_DERIVED_DATA_PATH)" --result "$$result"; \
-	bash scripts/assert-xcresult-tests.sh "$$result" "$$(wc -l < "$$result.ids" | tr -d ' ')"
+	wait; \
+	exit "$$status"
 
 test-cli-smoke: build-cli # Smoke test CLI executable
 	@set -euo pipefail; \
@@ -539,27 +550,36 @@ test-cli-smoke: build-cli # Smoke test CLI executable
 # Batch XCTest methods from one SwiftPM discovery. The combined target lets CI
 # reuse the discovery and the workers for both unit and integration tests.
 define run_cli_tests
-	@set -eo pipefail; \
-	python3 scripts/run-cli-tests.py --package "$(CLI_PACKAGE)" --workers "$(PROWL_CLI_TEST_WORKERS)" \
-		--scope "$(1)" --integration-filter '$(CLI_INTEGRATION_TEST_FILTER)'; \
-	if [ "$(1)" != integration ]; then \
-		swift test --package-path "$(RELAY_PACKAGE)" 2>&1 \
-			| tee >(PROWL_TEST_PROGRESS_LABEL=relay-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
-			| mise exec -- xcsift -w --format toon; \
-	fi
+	@PROWL_TEST_GIT="$$(xcrun --find git 2>/dev/null || true)" \
+		python3 scripts/run-cli-tests.py --package "$(CLI_PACKAGE)" --workers "$(PROWL_CLI_TEST_WORKERS)" \
+		--scope "$(1)" --integration-filter '$(CLI_INTEGRATION_TEST_FILTER)'
 endef
 
-test-cli: # Run CLI and relay tests
+.PHONY: _test-cli-all _test-cli-unit _test-relay
+
+_test-cli-all:
 	$(call run_cli_tests,all)
 
-test-cli-unit: # Run CLI and relay unit tests
+_test-cli-unit:
 	$(call run_cli_tests,unit)
+
+_test-relay:
+	@set -eo pipefail; \
+	swift test --package-path "$(RELAY_PACKAGE)" 2>&1 \
+		| tee >(PROWL_TEST_PROGRESS_LABEL=relay-unit awk -f "$(CURRENT_MAKEFILE_DIR)/scripts/test-progress.awk" >&2) \
+		| mise exec -- xcsift -w --format toon
+
+test-cli: # Run CLI and relay tests
+	@$(MAKE) -k -j2 _test-cli-all _test-relay
+
+test-cli-unit: # Run CLI and relay unit tests
+	@$(MAKE) -k -j2 _test-cli-unit _test-relay
 
 test-cli-integration: # Run CLI socket integration tests
 	$(call run_cli_tests,integration)
 
 benchmark-build: ensure-ghostty embed-cli-debug embed-docs embed-skills ensure-project # Benchmark clean and compilation-cache build/test time
-	@BUILD_BENCHMARK_ROOT="$(CURRENT_MAKEFILE_DIR)/.build-benchmark/build-time" \
+	@BUILD_BENCHMARK_ROOT="$(BUILD_BENCHMARK_ROOT)" \
 		SPM_CACHE_DIR="$(SPM_CACHE_DIR)" \
 		bash "$(CURRENT_MAKEFILE_DIR)/scripts/benchmark-build.sh" \
 		"$(BUILD_BENCHMARK_SCENARIO)" "$(BUILD_BENCHMARK_SAMPLES)"

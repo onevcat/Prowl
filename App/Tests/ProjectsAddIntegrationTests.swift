@@ -25,15 +25,9 @@ struct ProjectsAddIntegrationTests {
   }
 
   private func git(_ arguments: [String], in directory: String) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "-c", "user.name=Prowl", "-c", "user.email=prowl@example.com"] + arguments
-    process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-    #expect(process.terminationStatus == 0, "git \(arguments.joined(separator: " "))")
+    try runFixtureGit(
+      ["-c", "user.name=Prowl", "-c", "user.email=prowl@example.com"] + arguments,
+      in: URL(filePath: directory, directoryHint: .isDirectory))
   }
 
   @Test func previewAddAndReloadAgreeOnTheRootAndTheKind() async throws {

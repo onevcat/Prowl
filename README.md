@@ -368,6 +368,7 @@ make format-changed        # Format changed Swift files only
 make format                # Full-tree Swift format cleanup
 make lint                  # SwiftLint only
 make test                  # Run the Mac app tests
+make benchmark-build       # Time make test with an empty compiler cache and with a warm one
 make test-all              # Run every test suite, including the CLI and both mirror clients
 make log-stream            # Stream app logs (subsystem: com.onevcat.prowl)
 ```
@@ -379,7 +380,14 @@ single `ProwlTests` bundle for debugging and `-only-testing`.
 
 Local `make test` also isolates the test hosts' temporary files, including
 Swift Sharing preferences. It removes its own temporary directories after
-the run. Test results and logs stay in `build/test-results/`.
+the run. Test results and logs stay in `build/test-results/`. For additional
+Xcode diagnostics, including the system log archive, use
+`make test PROWL_TEST_DIAGNOSTICS=on-failure`. CI already uses this setting.
+
+`make benchmark-build` keeps separate build state and results under
+`.build-benchmark/build-time/native/`. After the first run, edit the code and run
+`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental` to time the edit.
+Run the same command again to measure the cost with no changes.
 
 New Swift test files join a bundle automatically. When tests share a fixture across
 files, put the fixture in a helper listed in `SUPPORT` or keep the files together

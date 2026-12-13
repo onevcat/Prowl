@@ -61,27 +61,28 @@ nonisolated struct RemoteLauncherTests {
     // Read on another thread, and kill the whole run at the deadline: an interactive shell
     // ignores SIGTERM, and a reader that waits for EOF would hang the suite instead of failing.
     let collected = LockedData()
+    let drained = DispatchSemaphore(value: 0)
     let reader = Thread {
+      defer { drained.signal() }
       while true {
         let chunk = output.fileHandleForReading.availableData
         if chunk.isEmpty { break }
         collected.append(chunk)
       }
     }
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
     reader.start()
     stdin.fileHandleForWriting.write(Data(input.utf8))
     try stdin.fileHandleForWriting.close()
-    let deadline = Date().addingTimeInterval(30)
-    while process.isRunning, Date() < deadline { usleep(20_000) }
-    if process.isRunning {
+    if exited.wait(timeout: .now() + 30) == .timedOut, process.isRunning {
       kill(process.processIdentifier, SIGKILL)
       Issue.record("\(executable) did not finish in time")
     }
     process.waitUntilExit()
     // Children that kept the pipe open cannot hold the test: give the reader a moment only.
-    let readDeadline = Date().addingTimeInterval(2)
-    while !reader.isFinished, Date() < readDeadline { usleep(20_000) }
+    _ = drained.wait(timeout: .now() + 2)
     return String(bytes: collected.data, encoding: .utf8) ?? ""
   }
 
@@ -557,7 +558,10 @@ nonisolated struct RemoteLauncherTests {
   @Test func aPlainShellStartsWithoutAMarker() throws {
     let home = try Home()
     defer { home.remove() }
-    for directory in [home.workingDirectory, home.path + "/missing"] {
+    // A path can include the OSC number, even in a randomly generated UUID.
+    let directoryWithDigits = home.workingDirectory + "/7501"
+    try FileManager.default.createDirectory(atPath: directoryWithDigits, withIntermediateDirectories: false)
+    for directory in [directoryWithDigits, home.path + "/missing"] {
       let launch = RemoteLaunch(
         nonce: RemoteLaunch.makeNonce(), workingDirectory: directory, environment: [], firstCommand: nil)
 
@@ -569,7 +573,7 @@ nonisolated struct RemoteLauncherTests {
       defer { free(physical) }
       #expect(
         output.contains("AT:\(expected)\n") || output.contains("AT:\(String(cString: physical))\n"), "\(output)")
-      #expect(!output.contains("7501"))
+      #expect(!output.contains("\u{1b}]7501;"), "\(output.debugDescription)")
       #expect(!FileManager.default.fileExists(atPath: URL(filePath: launcher).deletingLastPathComponent().path))
     }
   }

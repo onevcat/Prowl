@@ -274,35 +274,35 @@ struct GitOutgoingChangesTests {
     )
     defer { try? FileManager.default.removeItem(at: repositoryURL) }
 
-    try runOutgoingChangesGit(["init", repositoryURL.path(percentEncoded: false)])
-    try runOutgoingChangesGit([
+    try runFixtureGit(["init", repositoryURL.path(percentEncoded: false)])
+    try runFixtureGit([
       "-C", repositoryURL.path(percentEncoded: false), "config", "user.email", "test@example.com",
     ])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "config", "user.name", "Test User"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "config", "user.name", "Test User"])
 
     let trackedURL = repositoryURL.appending(path: "tracked.txt")
     try "base\n".write(to: trackedURL, atomically: true, encoding: .utf8)
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "add", "tracked.txt"])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "base"])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "branch", "-M", "main"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "add", "tracked.txt"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "base"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "branch", "-M", "main"])
 
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "-b", "feature"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "-b", "feature"])
     try "feature\n".write(to: trackedURL, atomically: true, encoding: .utf8)
     try "feature only\n".write(
       to: repositoryURL.appending(path: "feature-only.txt"),
       atomically: true,
       encoding: .utf8
     )
-    try runOutgoingChangesGit([
+    try runFixtureGit([
       "-C", repositoryURL.path(percentEncoded: false), "add", "tracked.txt", "feature-only.txt",
     ])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "feature"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "feature"])
 
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "main"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "main"])
     try "main advanced\n".write(to: trackedURL, atomically: true, encoding: .utf8)
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "add", "tracked.txt"])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "main advanced"])
-    try runOutgoingChangesGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "feature"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "add", "tracked.txt"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "commit", "-m", "main advanced"])
+    try runFixtureGit(["-C", repositoryURL.path(percentEncoded: false), "checkout", "feature"])
 
     try "uncommitted\n".write(to: trackedURL, atomically: true, encoding: .utf8)
     try "untracked\n".write(
@@ -341,31 +341,31 @@ struct GitOutgoingChangesTests {
     defer { try? FileManager.default.removeItem(at: repositoryURL) }
     let path = repositoryURL.path(percentEncoded: false)
 
-    try runOutgoingChangesGit(["init", path])
-    try runOutgoingChangesGit(["-C", path, "config", "user.email", "test@example.com"])
-    try runOutgoingChangesGit(["-C", path, "config", "user.name", "Test User"])
+    try runFixtureGit(["init", path])
+    try runFixtureGit(["-C", path, "config", "user.email", "test@example.com"])
+    try runFixtureGit(["-C", path, "config", "user.name", "Test User"])
 
     try "base\n".write(to: repositoryURL.appending(path: "file.txt"), atomically: true, encoding: .utf8)
-    try runOutgoingChangesGit(["-C", path, "add", "file.txt"])
-    try runOutgoingChangesGit(["-C", path, "commit", "-m", "base"])
-    try runOutgoingChangesGit(["-C", path, "branch", "-M", "main"])
-    let baseCommit = try runOutgoingChangesGit(["-C", path, "rev-parse", "HEAD"])
+    try runFixtureGit(["-C", path, "add", "file.txt"])
+    try runFixtureGit(["-C", path, "commit", "-m", "base"])
+    try runFixtureGit(["-C", path, "branch", "-M", "main"])
+    let baseCommit = try runFixtureGit(["-C", path, "rev-parse", "HEAD"])
       .trimmingCharacters(in: .whitespacesAndNewlines)
 
-    try runOutgoingChangesGit(["-C", path, "checkout", "-b", "feature"])
+    try runFixtureGit(["-C", path, "checkout", "-b", "feature"])
     try "feature\n".write(to: repositoryURL.appending(path: "file.txt"), atomically: true, encoding: .utf8)
-    try runOutgoingChangesGit(["-C", path, "add", "file.txt"])
-    try runOutgoingChangesGit(["-C", path, "commit", "-m", "feature"])
-    let featureCommit = try runOutgoingChangesGit(["-C", path, "rev-parse", "HEAD"])
+    try runFixtureGit(["-C", path, "add", "file.txt"])
+    try runFixtureGit(["-C", path, "commit", "-m", "feature"])
+    let featureCommit = try runFixtureGit(["-C", path, "rev-parse", "HEAD"])
       .trimmingCharacters(in: .whitespacesAndNewlines)
 
-    try runOutgoingChangesGit(["-C", path, "remote", "add", "upstream", "https://github.com/target/project.git"])
+    try runFixtureGit(["-C", path, "remote", "add", "upstream", "https://github.com/target/project.git"])
     // The remote-tracking base sits at the base commit...
-    try runOutgoingChangesGit(["-C", path, "update-ref", "refs/remotes/upstream/main", baseCommit])
+    try runFixtureGit(["-C", path, "update-ref", "refs/remotes/upstream/main", baseCommit])
     // ...while a local branch literally named `upstream/main` sits at the
     // feature tip. Short-name disambiguation would pick the local branch and
     // report an empty outgoing diff.
-    try runOutgoingChangesGit(["-C", path, "branch", "upstream/main", featureCommit])
+    try runFixtureGit(["-C", path, "branch", "upstream/main", featureCommit])
 
     let client = GitClient.local
     let resolution = try await client.outgoingBaseResolution(
@@ -385,28 +385,4 @@ struct GitOutgoingChangesTests {
     #expect(comparison.mergeBase == baseCommit)
     #expect(files.map(\.displayPath) == ["file.txt"])
   }
-}
-
-private struct OutgoingChangesGitCommandError: Error {
-  let output: String
-}
-
-@discardableResult
-private func runOutgoingChangesGit(_ arguments: [String]) throws -> String {
-  let process = Process()
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-  process.arguments = arguments
-  var environment = ProcessInfo.processInfo.environment
-  environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
-  process.environment = environment
-  let pipe = Pipe()
-  process.standardOutput = pipe
-  process.standardError = pipe
-  try process.run()
-  process.waitUntilExit()
-  let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-  guard process.terminationStatus == 0 else {
-    throw OutgoingChangesGitCommandError(output: output)
-  }
-  return output
 }

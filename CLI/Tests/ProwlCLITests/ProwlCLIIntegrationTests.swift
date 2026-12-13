@@ -3868,8 +3868,11 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       process.standardInput = FileHandle.nullDevice
     }
 
+    // Process.waitUntilExit spins the run loop for each short-lived CLI invocation.
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    process.waitUntilExit()
+    exited.wait()
 
     let stdout = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""

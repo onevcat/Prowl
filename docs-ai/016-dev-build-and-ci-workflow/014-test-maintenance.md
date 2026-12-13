@@ -29,6 +29,25 @@ The local probes used a 12-core M2 Pro with 32 GB of memory and Xcode 27.2
 two embedded debug tools. Use a disposable path to measure a cold build.
 Never clear shared Xcode storage to measure one checkout.
 
+Use `make benchmark-build` for a repeatable comparison. Test scenarios call
+`make test`, including result validation. Earlier versions used the single
+Prowl scheme. The new samples and private build state live under
+`.build-benchmark/build-time/native/`. The default `ci` sequence measures
+local cold and warm compiler-cache builds, both with empty DerivedData.
+It does not emulate a hosted runner. Each sample has a log, the sorted test
+identifiers, timing data and its own result bundle. Check the JSONL
+`status` before comparing times.
+
+```bash
+make benchmark-build
+# Change two implementation files and one test, then measure the first build.
+make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental
+# Keep the same input for three more samples.
+make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental BUILD_BENCHMARK_SAMPLES=3
+```
+
+To isolate one trial without the benchmark driver, use a disposable directory.
+
 ```bash
 root="$(mktemp -d)"
 /usr/bin/time -p make test PROWL_DERIVED_DATA_PATH="$root/dd" \
@@ -55,6 +74,7 @@ cases stayed disabled. The baseline commit was `8b5741bc9`.
 | Optimized macros, new suite distribution, compiler cache off | 156.42 | 63.94 | 40.88 | — |
 | Same changes, compiler cache on | 163.98 | 65.51 | 40.83 | 72.70 |
 | Local Git probes and isolated test hosts with stable paths | 163.08 | 61.09 | 37.59 | 66.52 |
+| Repeat after the styled terminal capture fix | 160.17 | 60.69 | 38.35 | 67.50 |
 
 Keep the local compiler cache. In the paired cache trials it cost about 8 s on a cold
 build and less than 2 s on the edit. It saved about 90 s when test build
@@ -67,7 +87,7 @@ for the remaining wall time.
 An additional trial used the default `make test` paths and different edits to
 the same files. It took 61.70 s after the edits, 44.18 s when restoring the
 earlier contents and 38.06 s with no edits. The 120 s cold and 45 s edited
-goals remain open. The final cold Xcode build alone took 121.8 s.
+goals remain open. The two cold Xcode builds alone took 121.8 and 119.3 s.
 
 Adding a computed property to `ActiveAgentEntry` in the same edit triggered
 545 test source compilations, including repeated support files. That trial
@@ -89,11 +109,74 @@ smoke. The initial separate commands took 187 s under a different machine load.
 Both command sequences verified 373 XCTest units, 75 Swift Testing tests,
 117 socket tests and 8 relay tests.
 
+The CLI and relay have independent SwiftPM build directories. Running
+the two test packages in sequence took 25.89 and 25.48 s. Overlapping them
+with `make -k -j2` took 22.88 and 21.49 s. Keep `set -o pipefail` on the
+relay pipeline. In a test with a failing relay and a successful CLI, GNU Make
+3.81 returned success when the recipe relied only on `.SHELLFLAGS`.
+
+Most of the remaining CLI test time came from config sync. The fixtures
+ran hundreds of real Git commands. They used the system Git shim for setup
+and preferred Homebrew Git for sync. Resolve `xcrun --find git` once and use
+that executable for both operations in the test. The next two warm runs
+took 17.07 and 16.46 s. Running with the temporary repository's automatic
+maintenance disabled gave no consistent gain, so keep the default.
+Direct `swift test` still falls back to an installed Git. Recheck the
+selected versions if the fixtures start exercising a new Git feature.
+
 `make check` first formats changed files. It then runs the Python tests,
 measurement fixtures, parallel swift-format lint and SwiftLint concurrently.
 The naming and localization checks use the same worker pool. Two samples took
 27.02 and 26.63 s, down from about 70 s. `make check-ci` stages the manual
 and runs the previous read-only checks with three workers.
+
+## After the last test
+
+Compare the end of the last launch in the action log with the end of the
+test action. On a loaded development Mac the interval grew from about 0.6 s
+to 8–10 s. A process sample showed `xcodebuild` idle. The system log showed
+that `testmanagerd` requested a system log archive at 05:26:07.126 JST and
+finished at 05:26:15.220, after all the test hosts had exited.
+
+The same 5,433 cases took 43.74 s with `-collect-test-diagnostics on-failure`,
+36.51 s with `never` and 42.82 s with the Xcode default. The result bundle
+sizes were 133, 53 and 133 MB. On this Xcode version even the successful
+on-failure run produced a large archive. Keep `never` for local tests.
+`make test PROWL_TEST_DIAGNOSTICS=on-failure` restores verbose diagnostics.
+Hosted runners kept a short interval, so they retain the extra diagnostics.
+Keep the test failure details, case inventory and build and action logs in
+both modes. Repeat the comparison after an Xcode upgrade.
+
+Keep the generated test xcconfig at a stable location inside the test
+DerivedData directory. Putting it under a new results directory for every
+benchmark sample made Xcode recreate its build description even with no
+source changes. That step took 2.4 s. The results themselves can go to a
+different directory on each run.
+
+## Short-lived child processes
+
+Measure both the command and the wait for its exit. A loop of 45 calls to
+`/usr/bin/git --version` took 3.19 s with `Process.waitUntilExit()` and
+0.42 s with a termination handler. For `/usr/bin/true`, the median time per
+call fell from 71 ms to 1 ms. Polling `isRunning` every 20 ms took longer.
+
+Install the handler before launching. In the synchronous test fixtures, signal
+a semaphore on exit. Drain the shared Git output pipe while the child runs.
+Use a separate signal and a bounded wait for the launcher's output reader,
+because descendants can hold the pipe open. Keep the process deadline and
+the checks on exit status and output. The app's asynchronous ShellClient
+has separate cancellation requirements.
+
+The 21 remote launcher tests fell from 12.77 to 3.53 s. Ten repetitions
+passed. The 117 CLI socket tests took 6.71 s before and 3.76 s after the
+change on four workers. A separate single-worker run took 12.62 s.
+Rebalance the bundles after this type of improvement. A faster suite on a
+worker that already finishes early does little for the whole command.
+
+The workflow executor already uses nonblocking pipes. In a separate probe
+of 1,280 short processes, only three polls ran after every pipe was closed.
+Shortening the first empty poll from 20 to 1 ms did not give a consistent
+improvement. Leave the executor and its timeout behavior unchanged.
 
 ## Growth across local runs
 
@@ -137,12 +220,16 @@ do not use this wrapper.
 | Vary process count, batch size and Swift Testing concurrency | A wide in-process pool interfered with process cancellation and TCA tests. Nine independent hosts with one Swift Testing worker each let real I/O proceed independently. Two compiler batches per test bundle reduced repeated imports. |
 | Increase to twelve native bundles | All four runs matched the inventory. The edited Xcode command alone took 60.01 s. Adding three targets gave little benefit after result checks. Two in-process workers still caused cancellation failures after 30 and 60 s. A mixed-width trial took 34.08 s for execution alone. |
 | Compile the app in twelve batches and each test bundle in one | The clean Xcode build took 116.6 s, compared with 112.7 s using the default app batches and two per test bundle. Keep the smaller test batches. |
+| Use whole-module compilation for each test bundle with one compiler thread | The cold build took 118.0 s and the full command took 167.68 s. One test edit recompiled the entire affected bundle. The edited run took 95.00 s. Keep incremental compilation. |
 | Enable cross-module incremental imports | An added app member still scheduled 472 of 473 test files. Narrow modules limit the cost of test edits. The app interface remains a broad dependency. |
 | Disable explicit modules or request partial module emission | Disabling explicit modules did not improve the edited build. The integrated driver appended its own separate emission flag after the override. Keep Xcode defaults. |
 | Skip more non-inlinable function bodies during module emission | A direct replay took 12.48 s against 12.03 s with the standard setting. Keep the default. |
+| Enable lazy type checking | A compiler trace attributed 11.1 s of a 14.0 s app module emission to semantic analysis. The compiler ignored the lazy option without library evolution. Enabling both took 12.9 s in a direct replay and produced compatibility warnings for app dependencies. Keep normal app semantics. |
 | Upgrade SwiftSyntax 602 to 604 for its prebuilt library | SwiftPM staged MacroSupport, but the Xcode graph still compiled SwiftSyntax from source. The cold and edited runs took 195 and 86 s. Keep the existing pin. |
 | Build macro executables by hand | Replaying one module emission took 20.03 s with Debug tools and 11.91 s with optimized plugins. Xcode-built optimized tools reproduced the improvement at 21.12 to 12.44 s. Use the generated test xcconfig and let Xcode own the dependency graph. |
 | Start the full workspace in every host | Debug tests need AppKit and Ghostty. Skip repository startup. Check for a loaded XCTest class as well as the environment because shells can inherit session variables. |
+| Wait for a new animation on every layout callback | A callback that leaves hover unchanged creates no transaction. Assert the return value of each callback and keep the frames from the actual resize. Still drive AppKit through real hover and layout transitions. |
+| Reject any occurrence of the digits 7501 in plain-shell output | A working directory can contain those digits. A path ending in `/7501` reproduced the failure. Check for the OSC introducer, number and delimiter together. |
 | Use real time for simulated deadlines | Move injected clocks past the deadline at the state transition under test. The late-save test still checks its error code. The watcher still crosses the 300 s safety refresh. Preserve real child processes, socket I/O and AppKit presentation frames. |
 | Run each CLI XCTest in a separate SwiftPM process | Batch methods to avoid hundreds of launches. A four-worker direct run of 117 socket cases took 6.92 s, down from 22.88 s serially. The old teardown removed other workers' sockets and caused five failures. Keep the process ownership check. |
 | Parse concatenated CLI logs as one report | The formatter counted only the last XCTest batch and Swift Testing. Format each process separately. Compare the multiset of completed XCTest methods to discovery, even on a zero exit status. |
@@ -227,6 +314,14 @@ with the cache restored took 57.73 s. Keep the explicit SDK modules, Swift
 products and build database. Check the size and recompilation cost again
 if the SDK, module format or C dependencies change.
 
+The three hosted archives fell from 606–607 MB to 486–488 MB.
+[Run 3772](https://github.com/onevcat/Prowl/actions/runs/49154999657/attempts/1)
+took 5m31s and its [repeat](https://github.com/onevcat/Prowl/actions/runs/49154999657/attempts/2)
+took 5m14s. The [untrimmed run](https://github.com/onevcat/Prowl/actions/runs/49153775100)
+took 5m12s. The compile task counts stayed the same on all three slices.
+The measured benefit is less cache storage and traffic. These samples do
+not establish a wall-time reduction.
+
 When package resolution slows down despite a manifest cache hit, compare the
 time from the start of the test step to the start of the Xcode action. After
 introducing a shell wrapper, this rose from about 10–20 s to 41–48 s on some
@@ -256,6 +351,10 @@ Measure the next real burst before estimating a queue-time improvement.
   Xcode update. Add a failing canary, correct it and remove it. Compare sorted
   case identifiers with the regular scheme after each change. Do not hardcode a
   permanent count. A parameterized test is one identifier.
+  Xcode's result readers run concurrently after the test action has closed.
+  Reading timing logs and validating the same result took 0.71–0.73 s
+  together and 1.39–1.47 s in sequence. Test both a missing bundle and
+  a failing summary check. A successful metrics export must not mask either.
 - **New suites and shared fixtures.** Only source files without cases belong in
   `SUPPORT`. Co-locate internal fixture consumers. Compare the slowest hosts on
   both machines before moving a suite. Balance compile work as well as execution.
@@ -265,6 +364,8 @@ Measure the next real burst before estimating a queue-time improvement.
   toolchain change. Compare `make test-cli` with the two separate targets.
   Leave time for process startup on the hosted runner. Verify that concurrent
   runs preserve each other's sockets and still clean up files after a failure.
+  Force one failure in each package while the other succeeds. Recheck the
+  timing of `Process.waitUntilExit()` and exit notifications after macOS updates.
 - **Runner image and Actions.** Check the Xcode build number, absolute workspace
   path, Metal toolchain path, PATH order and macro link count. Remove the Metal
   workaround when fresh images have a stable path. Recheck Node support for

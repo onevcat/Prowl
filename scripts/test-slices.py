@@ -30,13 +30,13 @@ GROUPS = (
     {
         "AgentDetectionPipelineTests", "AgentScreenFixtureCorpusTests", "AgentScreenRuleCoverageTests",
         "AgentSkillsFeatureTests", "AppFeatureAgentSkillsTests", "BenchmarkMeasurement", "ClaudeScreenProfileTests",
-        "CodexScreenProfileTests", "FingerprintNormalizeBenchmarks", "GitAutomaticBaseRefIntegrationTests",
-        "GitClientLineChangesTests",
-        "LineCountScanBenchmarks", "MirrorTranscriptLineBenchmarks", "RemoteLauncherTests",
+        "CodexScreenProfileTests", "CodexShellProbeProcessTests", "FingerprintNormalizeBenchmarks",
+        "GitAutomaticBaseRefIntegrationTests", "GitClientLineChangesTests", "LineCountScanBenchmarks",
+        "MirrorTranscriptLineBenchmarks", "RemoteConnectionOwnerTests", "RemoteLauncherTests", "RemoteProbeParserTests",
         "ScreenHeuristicsBenchmarks", "SessionScoringBenchmarks", "WorktreeDirectoryIndexBenchmarks",
     },
     {
-        "MirrorHostTests", "RemoteConnectionOwnerTests", "RemoteProbeParserTests", "ShellClientProbeTests",
+        "MirrorHostTests", "ShellClientProbeTests",
     },
     {
         "RemoteAgentDetectionTests", "RemoteCommandRunnerTests", "WorkflowNativeActionsTests",
@@ -48,12 +48,13 @@ GROUPS = (
     },
     {
         "AgentIslandHoverAnimationTests", "AppFeatureAppActivityTests", "AppFeatureSettingsSelectionTests",
-        "CLIProjectsCommandHandlerTests", "CodexConfigReadProcessTests", "CodexShellProbeProcessTests",
+        "CLIProjectsCommandHandlerTests", "CodexConfigReadProcessTests",
         "RepositoriesBackgroundAddTests", "RepositoriesOpenReloadRaceTests",
         "WorkflowRoleBadgeTests", "WorkflowStartContextTests",
     },
     {
-        "GitClientBranchRefsTests", "GitClientRemoveWorktreeTests", "GitWorktreeRegistryMonitorTests",
+        "AgentDispatchStoreTests", "GitClientBranchRefsTests", "GitClientRemoveWorktreeTests",
+        "GitWorktreeRegistryMonitorTests",
         "GithubCLIClientTests", "MirrorHostConversationTests", "PullRequestCheckCountsTests",
     },
     {
