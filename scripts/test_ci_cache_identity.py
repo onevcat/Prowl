@@ -6,6 +6,26 @@ import unittest
 
 
 class EmbeddedToolIdentityTests(unittest.TestCase):
+    def test_swift_environment_keeps_build_inputs_and_drops_run_specific_values(self):
+        script = Path(__file__).with_name("ci-swift-env.sh")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            select = root / "xcode-select"
+            select.write_text("#!/bin/sh\necho '/Applications/Selected Xcode/Contents/Developer'\n")
+            select.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP="/tmp/ci",
+                       MISE_DISABLE_TOOLS="node,zig", GITHUB_RUN_ID="1234", MISE_GITHUB_TOKEN="private",
+                       PROWL_CI_TEST_SLICE="0", PROWL_CI_BUILD_SETTINGS="FLAGS=two words", PROWL_CLI_TEST_WORKERS="4")
+            output = subprocess.check_output(["/bin/bash", script, "/usr/bin/env"], text=True, env=env)
+            values = dict(line.split("=", 1) for line in output.splitlines())
+            for name in ["PATH", "HOME", "MISE_DISABLE_TOOLS", "PROWL_CI_TEST_SLICE", "PROWL_CI_BUILD_SETTINGS",
+                         "PROWL_CLI_TEST_WORKERS"]:
+                self.assertEqual(values[name], env[name])
+            self.assertEqual(values["DEVELOPER_DIR"], "/Applications/Selected Xcode/Contents/Developer")
+            self.assertEqual(values["TMPDIR"], "/tmp/ci/")
+            self.assertNotIn("GITHUB_RUN_ID", values)
+            self.assertNotIn("MISE_GITHUB_TOKEN", values)
+
     def test_binary_key_tracks_toolchain_names_contents_and_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

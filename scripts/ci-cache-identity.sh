@@ -8,6 +8,8 @@ if [[ -z "$XCODE_CACHE_ID" ]]; then
   exit 1
 fi
 printf '%s\n' "XCODE_CACHE_ID=$XCODE_CACHE_ID" >> "$GITHUB_ENV"
+workspace="$(pwd -P | shasum -a 256 | cut -d ' ' -f 1)"
+printf '%s\n' "APP_WORKSPACE_ID=$workspace" >> "$GITHUB_ENV"
 echo "Xcode cache identity: $XCODE_CACHE_ID"
 inputs="$(git ls-tree -r HEAD -- CLI/Package.swift CLI/Package.resolved CLI/Sources Shared \
   Mirror/Relay/Package.swift Mirror/Relay/Package.resolved Mirror/Relay/Sources \

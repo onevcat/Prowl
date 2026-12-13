@@ -73,8 +73,6 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        APP_WORKSPACE_ID="$(pwd -P | shasum -a 256 | cut -d ' ' -f 1)"
-        printf '%s\n' "APP_WORKSPACE_ID=$APP_WORKSPACE_ID" >> "$GITHUB_ENV"
         echo "APP_CACHE_PREFIX=${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-$APP_WORKSPACE_ID-${{ env.GHOSTTY_SHA }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-" >> "$GITHUB_ENV"
     # Prefer this slice's test build. A different slice still has the same
     # dependencies and app. Xcode rebuilds the test target for the new file list.

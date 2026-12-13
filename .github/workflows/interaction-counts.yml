@@ -54,14 +54,20 @@ jobs:
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
           base_sha="$(git merge-base origin/main "$head_sha")"
+          read -r -a build_settings <<< "$PROWL_CI_BUILD_SETTINGS"
           mkdir -p build/perf
+          # The other revision can use a different Ghostty commit. Allow Zig
+          # only for the source fallback, as in setup-macos.
+          ensure_ghostty() {
+            MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
+          }
           build_app() {
             make embed-cli-debug embed-docs embed-skills ensure-project
             xcodebuild build -workspace Prowl.xcworkspace -scheme Prowl -configuration Debug \
               -destination "platform=macOS" -derivedDataPath "$PROWL_DERIVED_DATA_PATH" \
               -skipMacroValidation -clonedSourcePackagesDirPath ~/Library/Caches/prowl-spm-cache/SourcePackages \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-              SWIFT_COMPILATION_MODE=incremental $PROWL_CI_BUILD_SETTINGS 2>&1 | mise exec -- xcsift -w --format toon
+              SWIFT_COMPILATION_MODE=incremental "${build_settings[@]}" 2>&1 | mise exec -- xcsift -w --format toon
             local app="$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
             codesign --force --deep --sign - "$app"
             rm -rf "build/perf/$1"
@@ -71,11 +77,11 @@ jobs:
           if [ "$base_sha" != "$head_sha" ]; then
             git checkout --quiet "$base_sha"
             git submodule update --init --recursive --quiet
-            make ensure-ghostty
+            ensure_ghostty
             build_app base
             git checkout --quiet "$head_sha"
             git submodule update --init --recursive --quiet
-            make ensure-ghostty
+            ensure_ghostty
           fi
           build_app head
           printf '%s\n' "$base_sha" > build/perf/base-sha

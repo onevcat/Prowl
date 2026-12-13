@@ -81,7 +81,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-mise
       - uses: ./.github/actions/restore-cli-cache
-      - run: make test-cli-smoke
+      - name: Restore CLI package manifests
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/manifests
+          key: cli-manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift') }}
+      - if: env.PROWL_TOOLS_CACHE_HIT != 'true'
+        run: bash scripts/ci-swift-env.sh make test-cli-smoke
       # Publish the exact debug executables from the smoke build before the
       # longer test suites. Each app runner can now skip two SwiftPM builds.
       - name: Stage the smoke build
@@ -97,7 +103,11 @@ jobs:
             App/Resources/prowl-cli/prowl
             App/Resources/prowl-mirror-relay/prowl-mirror-relay
           key: ${{ env.TOOLS_KEY }}
-      - run: make test-cli
+      - run: bash scripts/ci-swift-env.sh make sync-cli-version test-cli
+      # Both test packages build their executables. On a hit, smoke-test the
+      # product just exercised by the socket tests without planning two more builds.
+      - if: env.PROWL_TOOLS_CACHE_HIT == 'true'
+        run: bash scripts/ci-swift-env.sh make -o build-cli test-cli-smoke
       - name: Save CLI build input times
         run: python3 scripts/ci-source-mtimes.py save
       # Only main saves large caches (see save-macos-caches). This job has the test products.
@@ -229,13 +239,7 @@ jobs:
             --out build/ci-logs/hang &
           pid_watchdog=$!
 
-          # A different run ID, token or temporary command file would miss every
-          # manifest. Keep the runner's PATH in its original order for the linker.
-          run_task app-tests env -i HOME="$HOME" USER="$USER" PATH="$PATH" TMPDIR="$RUNNER_TEMP/" \
-            LANG=en_US.UTF-8 CI=true GITHUB_ACTIONS=true DEVELOPER_DIR="$(xcode-select -p)" \
-            MISE_EXEC_AUTO_INSTALL=false MISE_DISABLE_TOOLS="$MISE_DISABLE_TOOLS" \
-            PROWL_DERIVED_DATA_PATH="$PROWL_DERIVED_DATA_PATH" PROWL_CI_TEST_SLICE="$PROWL_CI_TEST_SLICE" \
-            PROWL_CI_BUILD_SETTINGS="$PROWL_CI_BUILD_SETTINGS" make test-app &
+          run_task app-tests bash scripts/ci-swift-env.sh make test-app &
           pid_app=$!
 
           failed=0
