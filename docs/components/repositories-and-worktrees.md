@@ -51,7 +51,9 @@ is stopped, including its child processes, before discovery tries the next sourc
 Cancelling one request does not interrupt discovery for other active requests.
 
 A Git or repository access failure does not change a saved Git project into a
-plain folder. The sidebar shows **Git is unavailable** or **Unable to read
+plain folder. Before treating a folder as plain, Prowl checks it and its parents
+for Git metadata. Even a broken `.git` link keeps the result uncertain.
+The sidebar shows **Git is unavailable** or **Unable to read
 repository**. Click the warning icon for guidance and **Copy Details**. After
 fixing Git, permissions, or repository configuration, click **Retry** or use
 **Refresh Worktrees** (`⌘⇧R`). Failed loads use the error row rather than retaining
