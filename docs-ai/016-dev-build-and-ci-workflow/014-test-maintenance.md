@@ -300,6 +300,15 @@ of 1,280 short processes, only three polls ran after every pipe was closed.
 Shortening the first empty poll from 20 to 1 ms did not give a consistent
 improvement. Leave the executor and its timeout behavior unchanged.
 
+Use the Git executable from the selected Xcode for real Git fixtures in
+the Mac tests as well. Make passes the path to the hosts. Put its directory
+first in the simulated remote shell after any deliberate test wrapper.
+Keep normal discovery available for direct Xcode tests and leave the
+mocked command paths unchanged. The 54 remote repository host tests took
+10.68 and 10.47 s with ordinary discovery, and 7.36 and 7.30 s with the
+explicit executable. The same binary ran all four trials. Check both
+paths and the failing worktree creation cases after a Git update.
+
 ## Growth across local runs
 
 The temporary directory on the development Mac grew past 108,000 entries.
@@ -332,6 +341,48 @@ complete runs. The count stayed at 93,933 across the two verification runs.
 Check the socket limit and the cleanup path after an intentional failure.
 Do not sweep the user's temporary directory. Xcode runs started outside Make
 do not use this wrapper.
+
+## Login shells left by tests
+
+Opening a native Ghostty surface can start a login shell, including the
+developer's normal startup files. The last test of
+`WorktreeTerminalManagerTests` only checked the busy and blocked flags.
+It created a tab with a real shell. A process trace recorded the shell's
+`login` parent starting during that case. The test host exited a few
+milliseconds later. The login process moved to launchd and its idle
+shell stayed alive. Repeated runs left more processes and pseudo-terminals.
+
+Use `skipsSurfaceCreationForTesting: true` when testing model state, pane
+IDs, tab layout, focus routing and observation. Keep the AppKit view,
+bridge, split tree and callbacks. The native launch, font adjustment,
+mirror and VT integration cases still use real surfaces. One fixture
+asserts that the tab has the correct context without a native handle.
+
+To check this after a change, record new `login` process IDs, parent IDs
+and start times while the hosts run. Join the parent IDs and times to
+the worker and test intervals in the action log. Compare the surviving
+processes before and after the full command. Sampling can miss short
+processes. Eight full runs observed 91–103 distinct launches per run
+before this change. Four repeats observed 36–37, all in the integration
+cases, and left no new detached login. All 5,433 identifiers matched.
+Do not terminate a shell on the basis of its name or parent ID alone.
+
+## Verify event delivery
+
+The [second attempt of run 3785](https://github.com/onevcat/Prowl/actions/runs/49184469766/attempts/2)
+expected three pull request refreshes after selecting a second worktree.
+The collector had recorded two. Both the producer and the collector ran
+on the main actor. Twenty yields still did not guarantee delivery.
+Delaying collection of the third event by 32 turns reproduced the failure
+in ten of ten local trials.
+
+Selection commands emit these events synchronously. Subscribing to the
+watcher again finishes its previous stream. Read the buffered events of
+that stream to completion at each assertion. All three cooldown cases
+passed 100 delayed and 200 normal repetitions each. Adding two extra
+refreshes produced a count of five and failed the expected count of three.
+If the watcher changes to multicast or asynchronous delivery, replace the
+stream boundary with an explicit completion signal.
 
 ## Decisions and experiments
 
@@ -530,6 +581,9 @@ in the nine app jobs of run 3784. Start the scan alongside the Metal
 check. The macOS SDK lives outside the Metal volume. Wait for both tasks
 before the app build. Compare the completion messages and the time
 between the last archive restore and the end of the Metal step.
+In the six app jobs of [run 3785](https://github.com/onevcat/Prowl/actions/runs/49184469766)
+the median wait fell from 11.91 to 0.54 s. Both attempts finished setup.
+Only the first passed all tests, in 4m33s.
 
 SwiftPM also keeps an SDK cache for each package under `.build/out`.
 The standalone CLI job can scan the SDK while the packages download.
