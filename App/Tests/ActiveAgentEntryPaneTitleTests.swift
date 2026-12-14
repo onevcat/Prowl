@@ -9,10 +9,10 @@ import Testing
 struct ActiveAgentEntryPaneTitleTests {
   @Test func entryUsesItsOwnSurfaceTitle() throws {
     let fixture = try makeSplitFixture()
-    fixture.focusedPane.bridge.state.title = "title 1"
+    fixture.focusedPane.bridge.state.title = "title one"
     fixture.unfocusedPane.bridge.state.title = "title 2"
     // Mirrors onTitleChange: only the focused pane's title reaches the tab.
-    fixture.state.tabManager.updateTitle(fixture.tabId, title: "title 1")
+    fixture.state.tabManager.updateTitle(fixture.tabId, title: "title one")
 
     let focusedEntry = try #require(
       fixture.state.activeAgentEntry(
@@ -29,7 +29,7 @@ struct ActiveAgentEntryPaneTitleTests {
       )
     )
 
-    #expect(focusedEntry.paneTitle == "title 1")
+    #expect(focusedEntry.paneTitle == "title one")
     #expect(unfocusedEntry.paneTitle == "title 2")
   }
 
@@ -80,12 +80,12 @@ struct ActiveAgentEntryPaneTitleTests {
     var received: [ActiveAgentEntry] = []
     fixture.state.onAgentEntryChanged = { received.append($0) }
 
-    fixture.focusedPane.bridge.state.title = "title 1"
-    fixture.focusedPane.bridge.onTitleChange?("title 1")
+    fixture.focusedPane.bridge.state.title = "title one"
+    fixture.focusedPane.bridge.onTitleChange?("title one")
 
     // Both panes re-emit (the tab's fallback title changed), each keeping its own title.
     #expect(received.count == 2)
-    #expect(Set(received.map(\.paneTitle)) == ["title 1", "title 2"])
+    #expect(Set(received.map(\.paneTitle)) == ["title one", "title 2"])
   }
 
   private struct Fixture {
