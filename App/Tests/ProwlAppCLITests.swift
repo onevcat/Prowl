@@ -57,7 +57,7 @@ struct ProwlAppCLITests {
     let store = Store(initialState: AppFeature.State()) {
       AppFeature()
     }
-    let terminalManager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let terminalManager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
     let worktree = Worktree(
       id: "/tmp/app-cli-signal",
       name: "app-cli-signal",

@@ -11,7 +11,7 @@ import Testing
 @MainActor
 struct WorktreeTerminalManagerTests {
   @Test func prunePreservesOnlyFailedRepositorySessionsUntilRecovery() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let failed = makeWorktree()
     let original = manager.state(for: failed)
     let otherRoot = URL(fileURLWithPath: "/tmp/removed-repo")
@@ -32,7 +32,7 @@ struct WorktreeTerminalManagerTests {
   @Test func prunePreservesFailedRepositorySessionsWhenOnlyATrailingSlashDiffers() {
     // A failed repository's ID comes from its entry path, without the slash that
     // path URLs add while the directory exists.
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let root = URL(fileURLWithPath: "/tmp/prowl-prune-\(UUID().uuidString)/", isDirectory: true)
     let worktree = Worktree(
       id: root.path(percentEncoded: false), name: "main", detail: "", workingDirectory: root, repositoryRootURL: root)
@@ -45,7 +45,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func profileLaunchInARemoteWorktreeIsRefusedBeforeAStateExists() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = RemoteRepositoryFixtures.gitRepository().worktrees[0]
     let plan = AgentProfileLaunchPlan(
       profileID: UUID(),
@@ -73,7 +73,7 @@ struct WorktreeTerminalManagerTests {
   /// remote branch (docs-ai 084 C3b), which needs the host profile; a script never reaches a
   /// local shell (C3c).
   @Test func aRemoteWorktreeGetsNoLocalTab() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = RemoteRepositoryFixtures.gitRepository().worktrees[0]
     let state = manager.state(for: worktree)
     state.remoteTerminalStagerForTesting = RemoteTerminalStager(
@@ -89,7 +89,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func buffersEventsUntilStreamCreated() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -107,7 +107,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func emitsEventsAfterStreamCreated() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -128,7 +128,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func syncPreferredFontSizeNoOpForMissingState() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let stream = manager.eventStream()
     var iterator = stream.makeAsyncIterator()
 
@@ -140,7 +140,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func onFontSizeAdjustedCallbackIsWired() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -148,7 +148,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func closeTargetAvailabilityFollowsTerminalModelState() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -170,7 +170,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func newEmptyTabStartsColdAgentDetection() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -182,7 +182,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func wakingSurfaceStartsWarmAgentDetection() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -199,7 +199,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func initialInputStartsWarmAgentDetection() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -484,7 +484,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func firstTabUsesTabSurfaceContext() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -493,10 +493,11 @@ struct WorktreeTerminalManagerTests {
     let surface = try #require(state.surfaceView(for: surfaceId))
 
     #expect(surface.surfaceContextForTesting == GHOSTTY_SURFACE_CONTEXT_TAB)
+    #expect(surface.surface == nil)
   }
 
   @Test func splitTreeDoesNotRecreateSurfaceForClosedTab() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -512,7 +513,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func ghosttyCloseRequestDoesNotRecreateSurfaceForClosedTab() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -530,7 +531,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func closeSurfaceReturnsActualRemovalResult() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -544,7 +545,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func targetHandlesAreGlobalAndReassignedAfterClose() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let firstWorktree = makeWorktree()
     let secondWorktree = makeWorktree(id: "/tmp/repo/wt-2", name: "wt-2")
     let firstState = manager.state(for: firstWorktree)
@@ -572,7 +573,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func layoutRestoreReassignsHandlesForRestoredTabIDs() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let tabID = try #require(state.createTab())
@@ -595,7 +596,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func notificationIndicatorUsesCurrentCountOnStreamStart() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -629,7 +630,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func taskStatusReflectsAnyRunningTab() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -655,7 +656,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func hasUnseenNotificationsReflectsUnreadEntries() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -672,7 +673,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func markAllNotificationsReadEmitsUpdatedIndicatorCount() async {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -694,7 +695,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func markNotificationsReadOnlyAffectsMatchingSurface() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let surfaceA = UUID()
@@ -721,7 +722,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func markNotificationReadOnlyAffectsMatchingID() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let notificationA = UUID()
@@ -740,7 +741,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func latestUnreadNotificationLocationChoosesNewestFocusableAcrossWorktrees() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktreeA = makeWorktree(id: "/tmp/repo/wt-a", name: "wt-a")
     let worktreeB = makeWorktree(id: "/tmp/repo/wt-b", name: "wt-b")
     let stateA = manager.state(for: worktreeA)
@@ -781,7 +782,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func latestUnreadNotificationLocationSkipsClosedSurfaces() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let tabID = state.createTab()!
@@ -814,7 +815,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func setNotificationsDisabledMarksAllRead() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -830,7 +831,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func dismissAllNotificationsClearsState() {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -846,7 +847,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func makeLayoutSnapshotPersistsCustomTabTitle() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let tabID = try #require(state.createTab())
@@ -862,7 +863,7 @@ struct WorktreeTerminalManagerTests {
 
   @Test func applyLayoutSnapshotRestoresCustomTabTitle() throws {
     let tabID = UUID()
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
     let snapshot = TerminalLayoutSnapshotPayload.SnapshotWorktree(
@@ -907,8 +908,7 @@ struct WorktreeTerminalManagerTests {
         )
       ]
     )
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { snapshot },
         saveSnapshot: { _ in true },
@@ -956,8 +956,7 @@ struct WorktreeTerminalManagerTests {
       selectedWorktreeID: missingID,
       worktrees: [snapshotWorktree(missingID), snapshotWorktree(available.id)]
     )
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { snapshot },
         saveSnapshot: { _ in true },
@@ -986,8 +985,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func restoreLayoutSnapshotEmitsRestoredNilWhenSnapshotMissing() async {
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { nil },
         saveSnapshot: { _ in true },
@@ -1015,8 +1013,7 @@ struct WorktreeTerminalManagerTests {
       worktrees: [singleTabSnapshot(listed.id), singleTabSnapshot(created.id)]
     )
     let loadCount = LockIsolated(0)
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: {
           loadCount.withValue { $0 += 1 }
@@ -1050,8 +1047,7 @@ struct WorktreeTerminalManagerTests {
   @Test func provisionalRestoreWaitsWhenSavedDirectoryIsGone() async {
     let gone = makeWorktree(id: "/tmp/prowl-missing-\(UUID().uuidString)")
     let snapshot = TerminalLayoutSnapshotPayload(worktrees: [singleTabSnapshot(gone.id)])
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { snapshot },
         saveSnapshot: { _ in true },
@@ -1072,8 +1068,7 @@ struct WorktreeTerminalManagerTests {
       selectedWorktreeID: listed.id,
       worktrees: [singleTabSnapshot(listed.id)]
     )
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { snapshot },
         saveSnapshot: { _ in true },
@@ -1116,8 +1111,7 @@ struct WorktreeTerminalManagerTests {
   @Test func persistLayoutSnapshotWithoutTabsClearsSnapshot() async {
     let clearCount = LockIsolated(0)
     let saveCount = LockIsolated(0)
-    let manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(),
+    let manager = makeManager(
       layoutPersistence: TerminalLayoutPersistenceClient(
         loadSnapshot: { nil },
         saveSnapshot: { _ in
@@ -1438,6 +1432,15 @@ struct WorktreeTerminalManagerTests {
     )
   }
 
+  // The model tests need pane IDs and bridge state. A native surface also
+  // starts a login shell that can outlive the test host.
+  private func makeManager(
+    layoutPersistence: TerminalLayoutPersistenceClient = .liveValue
+  ) -> WorktreeTerminalManager {
+    WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), layoutPersistence: layoutPersistence, skipsSurfaceCreationForTesting: true)
+  }
+
   private func makeTemporaryDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory.appending(
       path: "prowl-restore-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -1459,7 +1462,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func busyAgentFoldsIntoTaskStatusAndEmits() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -1491,7 +1494,7 @@ struct WorktreeTerminalManagerTests {
   }
 
   @Test func tabTeardownClearsAgentBusyTaskStatus() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -1509,7 +1512,7 @@ struct WorktreeTerminalManagerTests {
 
   @MainActor
   @Test func blockedAgentIsTrackedSeparatelyFromBusy() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 
@@ -1542,7 +1545,7 @@ struct WorktreeTerminalManagerTests {
 
   @MainActor
   @Test func blockedFlagIgnoresPanesWithoutADetectedAgent() throws {
-    let manager = WorktreeTerminalManager(runtime: GhosttyRuntime())
+    let manager = makeManager()
     let worktree = makeWorktree()
     let state = manager.state(for: worktree)
 

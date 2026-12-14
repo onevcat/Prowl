@@ -771,7 +771,8 @@ struct AgentObservationTests {
     let manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(),
       agentObservationBufferCapacity: bufferCapacity,
-      agentDispatchStore: dispatchStore
+      agentDispatchStore: dispatchStore,
+      skipsSurfaceCreationForTesting: true
     )
     let worktree = Worktree(
       id: "/tmp/agent-observation",
