@@ -129,6 +129,9 @@ def write_config(path, names, selected):
     config = "\n".join(lines) + "\n"
     if not path.is_file() or path.read_text() != config:
         path.write_text(config)
+    # Xcode can reuse a build description after only the contents of the
+    # command-line xcconfig change. Include its digest in the build request.
+    return hashlib.sha256(config.encode()).hexdigest()
 
 
 def verify_results(report, selected):
@@ -167,7 +170,7 @@ def main():
     names = [p.name for p in root.rglob("*.swift") if root / "Fixtures" not in p.parents]
     selected = bundles(names, args.slice)
     if args.config:
-        write_config(args.config, names, selected)
+        print(write_config(args.config, names, selected))
         return
     if not args.derived_data or not args.result:
         parser.error("Verification needs --derived-data and --result")

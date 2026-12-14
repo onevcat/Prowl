@@ -33,7 +33,9 @@ and a mirror case exceeded its deadline. This ruled out simply overlapping every
   put test cases there. Keep the benchmark extensions together with their root suite.
 - Make supplies exclusions in a generated xcconfig. The extra targets exclude Swift
   files by default. There is no source roster in the generated project to refresh.
-  Two compiler batches per test module limit repeated parsing of the same imports.
+  Make passes the digest of the configuration as a build setting. This changes
+  the build plan when a suite moves or a compiler option changes. Two compiler
+  batches per test module limit repeated parsing of the same imports.
 - After the run, compare each target's actual SwiftFileList with the planned inputs.
   Require each bundle in xcresult, reject repeated case identifiers and check the
   total against the result summary. The logs artifact includes the sorted identifier

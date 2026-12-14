@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,11 +107,14 @@ pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]
             )
             calls = (root / "calls.jsonl").read_text().splitlines()
             self.assertEqual(len(calls), 1)
+            args = json.loads(calls[0])
+            config = root / args[args.index("-xcconfig") + 1]
+            self.assertIn("PROWL_TEST_CONFIG_SHA=" + hashlib.sha256(config.read_bytes()).hexdigest(), args)
             self.assertTrue((root / "isolated").exists(), result.stdout + result.stderr)
             for folder in root.glob("DARWIN_USER*"):
                 self.assertEqual(list(folder.iterdir()), [folder / "existing"])
             count = (root / "count").read_text().strip() if (root / "count").exists() else None
-            return result, json.loads(calls[0]), count
+            return result, args, count
 
     def test_one_test_action_runs_all_local_bundles(self):
         result, args, count = self.run_build("PROWL_TEST_SHARDS=5")

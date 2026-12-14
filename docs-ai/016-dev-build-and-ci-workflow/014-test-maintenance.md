@@ -3,6 +3,30 @@
 [PR #1233](https://github.com/onevcat/Prowl/pull/1233) · December 2026 ·
 [Build design](013-test-throughput.md)
 
+## Reference measurements
+
+Use these as starting points for a new comparison. The local and hosted
+measurements use different machines. Record the same inputs and cache state
+when comparing two revisions.
+
+| Whole command or workflow | Earlier sample | At `7401de098` |
+| --- | ---: | ---: |
+| Local `make test`, empty build and compiler cache | 282.17 s | 175.94 s |
+| Local `make test`, two function bodies and one test edited | 175.70 s | 62.45 s median of five edits |
+| Local `make test`, no edit | — | 36.46 s |
+| Local rebuild with compiler cache | — | 62.96 s |
+| Local clean Debug app build | — | 95.91 s |
+| Warm PR workflow including scheduling | 9m14s median of four earlier small PRs | 4m38s median of three attempts |
+
+The [first attempt](https://github.com/onevcat/Prowl/actions/runs/49188010215/attempts/1)
+took 4m40s, or 4m45s from push completion. The repeats took
+[4m33s](https://github.com/onevcat/Prowl/actions/runs/49188010215/attempts/2)
+and [4m38s](https://github.com/onevcat/Prowl/actions/runs/49188010215/attempts/3).
+Each used all five Mac jobs and the preceding PR caches. Two implementation
+files and four tests differed from the cached inputs. The earlier PRs ran
+under different loads and each reported fewer than 500 compile steps.
+The local goals of 120 s cold and 45 s edited remain open.
+
 ## Measure the delay a developer sees
 
 Time the whole command. Include staging, package resolution, compilation, test
@@ -253,9 +277,23 @@ invalidation behavior again after a Swift or Xcode upgrade.
 
 On the `xcode-27` image used in [run 3784](https://github.com/onevcat/Prowl/actions/runs/49179843166),
 Xcode 27.1 printed the setting from the xcconfig. All nine app driver
-commands omitted the flag. The same check on Xcode 27.2 showed the flag
-with and without compiler caching. Inspect the actual driver command
-before attributing a change in hosted time to incremental scanning.
+commands omitted the flag. After a new build description in
+[run 3786](https://github.com/onevcat/Prowl/actions/runs/49186605568),
+the same version passed the flag. The [incremental build](https://github.com/onevcat/Prowl/actions/runs/49188010215/attempts/1)
+also used the flag on all three Macs. Inspect the actual driver command
+before attributing a result to a setting or to the Xcode version.
+
+Across nine app jobs each in runs 3784 and 3787, the median app planning
+task fell from 12.28 to 8.17 s. The median of the longest test planning
+task on each Mac fell from 5.00 to 2.08 s. App module emission took
+36.45 and 36.09 s at the median. Other setup and test changes also
+contributed to the workflow times.
+
+The earlier comparison reused three plans prepared before the scan
+change. Run 3786 also changed the environment of the test runners.
+It compiled 1,831, 1,806 and 1,801 Swift inputs and saved the three
+new archives in 12m02s. Keep this cost separate from a routine PR.
+Budget for a rebuild when changing the flags of the app and its packages.
 
 An additional series on the development Mac illustrates the variation
 between sessions. Four cold tests used the same paths, empty build and
@@ -522,6 +560,36 @@ on three new Macs reduced the build description tasks to 0.40, 0.26 and
 the observation test above. Exclude it from successful workflow times.
 The [repeat](https://github.com/onevcat/Prowl/actions/runs/49168315535/attempts/2)
 took 4m29s. Each build description task took 0.50–0.65 s.
+
+## Invalidate the plan when the generated configuration changes
+
+An unchanged path can hide changed settings. In a local Xcode 27.2 probe,
+`build-for-testing` used the same workspace, checkout, command, environment
+and build directory. Only the contents of `ProwlTestSlices.xcconfig` changed.
+Adding `ActiveAgentEntryPaneTitleTests.swift` to the exclusions kept the
+old build description signature. Xcode reported `Using on-disk description`
+and the file remained in `ProwlTests.SwiftFileList`. Make checks the file
+lists after a test run, but a compiler option can be stale even when every
+source is present.
+
+`scripts/test-slices.py --config` returns the SHA-256 of the generated
+configuration. Make passes it as `PROWL_TEST_CONFIG_SHA` on the Xcode
+command line. In the probe, the changed digest selected a new description
+and the file disappeared. Restoring the original settings and digest
+brought it back. The next unchanged build reused the description.
+
+For an end-to-end check, move an existing suite to a different entry in
+`GROUPS` without adding, renaming or removing any files. Run `make test`.
+Confirm the new target in both its Swift input list and the xcresult
+action log. Move the suite back, repeat and check plan reuse on one more
+unchanged run. Keep the digest independent of wall time, process ID and
+revision. Otherwise every edit discards the plan.
+
+In the validation run, `ActiveAgentEntryPaneTitleTests` went from
+`ProwlTests` to `ProwlTests1` and back. All four runs matched the same
+5,433 identifiers. The first two build description tasks took 2.55 and
+2.68 s. Returning to the original plan took 0.30 s, and the next
+unchanged run took 0.27 s for this task.
 
 ## Asset catalog inputs
 

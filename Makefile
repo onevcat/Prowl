@@ -503,12 +503,13 @@ test-app: ensure-ghostty ensure-project # Run app/unit tests via xcodebuild
 		scheme=ProwlCIChecks; \
 		set -- --slice "$(PROWL_CI_TEST_SLICE)"; \
 	fi; \
-	python3 scripts/test-slices.py "$$@" --config "$$config"; \
+	config_sha="$$(python3 scripts/test-slices.py "$$@" --config "$$config")"; \
 	status=0; \
 	TEST_RUNNER_PROWL_TEST_GIT="$$(xcrun --find git 2>/dev/null || true)" \
 	bash scripts/with-test-temp.sh xcodebuild test -workspace "$(XCODE_WORKSPACE)" \
 		-scheme "$$scheme" -destination "platform=macOS,arch=$$(uname -m)" \
 		-derivedDataPath "$(PROWL_DERIVED_DATA_PATH)" -resultBundlePath "$$result" -xcconfig "$$config" \
+		PROWL_TEST_CONFIG_SHA="$$config_sha" \
 		-parallel-testing-enabled YES -parallel-testing-worker-count "$(PROWL_TEST_SHARDS)" \
 		-collect-test-diagnostics "$(PROWL_TEST_DIAGNOSTICS)" \
 		$(TEST_SIGNING_ARGS) -skipMacroValidation -clonedSourcePackagesDirPath "$(SPM_CACHE_DIR)" \
