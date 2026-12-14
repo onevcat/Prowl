@@ -271,7 +271,7 @@ struct AgentObservationTests {
     await Task.yield()
     task.cancel()
     _ = await task.result
-    await waitUntil { 2 != fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) }
+    await waitUntil { fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) != 2 }
 
     #expect(fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) == 1)
     var secondIterator = secondStream.makeAsyncIterator()
