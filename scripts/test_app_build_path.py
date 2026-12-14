@@ -62,6 +62,7 @@ with open('calls.jsonl', 'a') as out:
     out.write(json.dumps(args) + '\\n')
 assert "CODEX_TOOL_CALL_ID" not in os.environ, "The tool call ID invalidates the build plan"
 assert os.environ["CODEX_THREAD_ID"] == "test-session"
+assert os.environ["TEST_RUNNER_PROWL_TEST_GIT"] == "/Xcode Tools/git"
 suffix = os.environ['TEST_RUNNER_DIRHELPER_USER_DIR_SUFFIX']
 assert 0 < len(suffix) <= 7
 for folder in ['DARWIN_USER_TEMP_DIR', 'DARWIN_USER_CACHE_DIR', 'DARWIN_USER_DIR']:
@@ -88,7 +89,9 @@ for line in arg('-xcconfig').read_text().splitlines():
 """ + ("targets.pop()\n" if missing else "") + """
 pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]}))
 """)
-            (root / "xcrun").write_text("#!/bin/sh\ncat report\n")
+            (root / "xcrun").write_text(
+                '#!/bin/sh\nif [ "$*" = "--find git" ]; then echo "/Xcode Tools/git"; else cat report; fi\n'
+            )
             (root / "mise").write_text("#!/bin/sh\ncat\n")
             (root / "test formatter").write_text("#!/bin/sh\necho 'Used cached formatter'\ncat\n")
             for name in ["xcodebuild", "mise", "test formatter", "xcrun", "getconf"]:

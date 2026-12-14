@@ -1534,7 +1534,8 @@ private struct GitFixture {
   /// Scripts run with `bash`, so a test can pick bash 3.2 or bash 5. `pathPrefix` comes
   /// before the process's `PATH` for scripts, such as a folder with a `git` wrapper.
   static func lane(bash: String, pathPrefix: String? = nil) -> RemoteCommandLane {
-    let searchPath = [pathPrefix, ProcessInfo.processInfo.environment["PATH"]].compactMap { $0 }.joined(separator: ":")
+    let path = GitExecutable.xcodeGit?.searchPath ?? ProcessInfo.processInfo.environment["PATH"]
+    let searchPath = [pathPrefix, path].compactMap { $0 }.joined(separator: ":")
     return RemoteCommandLane(
       run: { command, limits in
         var command = command
@@ -1574,7 +1575,11 @@ private struct GitFixture {
     defer { free(resolved) }
     root = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
     main = root.appending(path: "main", directoryHint: .isDirectory)
-    executable = try await GitExecutableResolver.shared.resolve()
+    if let git = GitExecutable.xcodeGit {
+      executable = git
+    } else {
+      executable = try await GitExecutableResolver.shared.resolve()
+    }
     _ = try await executable.run(["init", "-q", "-b", "trunk", main.path], shell: .live)
     try Data("one\n".utf8).write(to: main.appending(path: "a.txt"))
     try await git(["add", "a.txt"])
