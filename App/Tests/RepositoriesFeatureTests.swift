@@ -5863,7 +5863,7 @@ struct RepositoriesFeatureTests {
     )
     let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree, featureWorktree])
     let openPullRequest = makePullRequest(
-      state: "OPEN", headRefName: featureWorktree.name, number: 12)
+      state: "OPEN", headRefName: featureWorktree.name, number: 73)
     var state = makeState(repositories: [repository])
     state.githubIntegrationAvailability = .disabled
     state.mergedWorktreeAction = .archive
@@ -5899,7 +5899,7 @@ struct RepositoriesFeatureTests {
     await store.receive(\.worktreeInfoEvent)
     #expect(store.state.worktreeInfoByID[featureWorktree.id]?.pullRequest?.state == "OPEN")
     #expect(store.state.archivedWorktrees.isEmpty)
-    #expect(mergedNumbers.value == [12])
+    #expect(mergedNumbers.value == [73])
     await store.finish()
   }
 
