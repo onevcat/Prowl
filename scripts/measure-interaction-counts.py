@@ -454,6 +454,7 @@ def merge_reports(reports: list[dict]) -> dict:
 def main() -> int:
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--app", type=Path, help="Path to Prowl Debug.app")
+  parser.add_argument("--app-commit", help="Revision of a prebuilt app. Defaults to the current checkout.")
   parser.add_argument("--mode", choices=["counts", "timing"], default="counts")
   parser.add_argument("--compare", nargs=2, type=Path, metavar=("BASE", "HEAD"), help="Compare two reports")
   parser.add_argument("--merge", nargs="+", type=Path, help="Combine reports of one app into --output")
@@ -521,13 +522,13 @@ def main() -> int:
         group_panes.append(opened["data"]["target"]["pane"]["id"])
       panes.append(group_panes)
 
-    if args.mode == "counts":
-      counter = Counter(lldb, instance.pid, args.count_bodies)
-    # Visit every worktree once so each keeps a terminal state, as in a long-running session.
+    # Initialize every terminal before attaching LLDB. These switches contribute
+    # no samples, but would trigger thousands of auto-continue breakpoints.
     for group_panes in panes:
       for pane in group_panes:
         instance.cli_json("focus", "--pane", pane)
-    if counter is not None:
+    if args.mode == "counts":
+      counter = Counter(lldb, instance.pid, args.count_bodies)
       settle(counter, args.quiet, args.min_settle, args.max_settle)
     else:
       time.sleep(args.min_settle)
@@ -572,7 +573,7 @@ def main() -> int:
     "os": platform.mac_ver()[0],
     "arch": platform.machine(),
     "language": args.language,
-    "app_commit": subprocess.run(
+    "app_commit": args.app_commit or subprocess.run(
       ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=Path(__file__).parent
     ).stdout.strip(),
     "worktrees": args.repos * (args.worktrees_per_repo + 1),

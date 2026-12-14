@@ -1,56 +1,146 @@
 name: Setup macOS build deps
 description: Install the Mise tools and restore the build caches. Run save-macos-caches at the end of the job to save them.
 
+inputs:
+  stage-tools:
+    description: Stage the embedded debug tools for a single checkout
+    default: 'false'
+
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/setup-mise
+    - name: Identify the toolchain and embedded tools
+      shell: bash
+      run: bash scripts/ci-cache-identity.sh
 
     # The system mounts the Metal toolchain at a path with a random suffix on each boot. The path
     # is in the command line of many build tasks, so each runner invalidated them. Their rerun
     # relinks the macro plugins, and that recompiles the App and its tests (docs-ai 016.010).
     # After the unmount, Xcode finds the toolchain at a path that depends only on its content.
     # The system mounts it on first use, so ask for it before the unmount too.
-    - name: Give the Metal toolchain a stable path
+    # The scanner reads the macOS SDK, outside the Metal mount. Join both tasks
+    # before using the restored products or starting a build.
+    - name: Prepare Metal and the SDK during cache downloads
       shell: bash
       run: |
-        xcodebuild -showComponent metalToolchain >/dev/null || true
-        for mount in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*; do
-          [ -e "$mount" ] || continue
-          sudo diskutil unmount force "$mount" || echo "Could not unmount $mount"
+        dir="$(mktemp -d "$RUNNER_TEMP/prowl-metal.XXXXXX")"
+        echo "PROWL_METAL_DIR=$dir" >> "$GITHUB_ENV"
+        (
+          sdk_pid=""
+          if [[ -n "${PROWL_CI_TEST_SLICE:-}" ]]; then
+            (
+              bash scripts/ci-sdk-stat-cache.sh prepare "$dir" && echo "SDK scan finished after ${SECONDS}s"
+            ) &
+            sdk_pid=$!
+          fi
+          xcodebuild -showComponent metalToolchain >/dev/null || true
+          for mount in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*; do
+            [ -e "$mount" ] || continue
+            sudo diskutil unmount force "$mount" || echo "Could not unmount $mount"
+          done
+          # A random path only makes the build slower, so report it and continue.
+          toolchain="$(xcodebuild -showComponent metalToolchain 2>&1 || true)"
+          echo "$toolchain"
+          if grep -q 'cryptexd' <<<"$toolchain"; then
+            echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
+          fi
+          echo "Metal path check finished after ${SECONDS}s"
+          if [[ -n "$sdk_pid" ]]; then
+            wait "$sdk_pid" || echo "Xcode will scan the SDK during the build."
+          fi
+          touch "$dir/done"
+        ) </dev/null >"$dir/log" 2>&1 &
+        echo "PROWL_METAL_PID=$!" >> "$GITHUB_ENV"
+
+    - name: Select build cache keys
+      shell: bash
+      run: |
+        set -euo pipefail
+        ghostty="$(git rev-parse HEAD:ThirdParty/ghostty)"
+        platform="${{ runner.os }}-${{ runner.arch }}"
+        if [[ -n "${PROWL_CI_TEST_SLICE:-}" ]]; then
+          # Tuist expands Mirror globs. Xcode discovers App/Sources and App/Tests
+          # through synchronized folders. The lockfile symlink contains the checkout path.
+          inputs="$(git ls-tree -r HEAD -- Tuist.swift Workspace.swift .package.resolved mise.toml \
+            App/Project.swift App/Config App/Resources/Credits.rtf Mirror/iOS Mirror/Shared \
+            Mirror/Relay/Sources/MirrorRelayProtocol Mirror/Fixtures | shasum -a 256 | cut -d ' ' -f 1)"
+          echo "WORKSPACE_KEY=workspace-v1-$XCODE_CACHE_ID-$APP_WORKSPACE_ID-$ghostty-$inputs" >> "$GITHUB_ENV"
+        fi
+        base="$platform-app-incremental-v3-$XCODE_CACHE_ID-$APP_WORKSPACE_ID-$ghostty-"
+        prefix="${base}${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-"
+        {
+          echo "GHOSTTY_SHA=$ghostty"
+          echo "PROWL_MISE_CACHE_KEY=$platform-ci-tools-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}"
+          echo "PROWL_XCSIFT_CACHE_KEY=$platform-xcsift-v1-${{ hashFiles('mise.toml', '.github/actions/setup-mise/action.yml') }}"
+          echo "PROWL_GHOSTTY_CACHE_KEY=$platform-ghostty-v2-$ghostty"
+          echo "SPM_CACHE_BASE=$platform-spm-"
+          echo "PROWL_SPM_CACHE_KEY=$platform-spm-v3-${{ hashFiles('.package.resolved') }}"
+          echo "APP_CACHE_BASE=$base"
+          echo "APP_CACHE_PREFIX=$prefix"
+          echo "PROWL_APP_CACHE_KEY=${prefix}slice-${PROWL_CI_TEST_SLICE:-}-${{ hashFiles('scripts/test-slices.py', 'scripts/ci-source-mtimes.py', 'App/**/*.swift', 'App/**/*.xcassets/**', 'Shared/Sources/**/*.swift', 'Mirror/iOS/Config/**', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}"
+        } >> "$GITHUB_ENV"
+
+    - name: Restore the cache client
+      id: client
+      uses: actions/cache@v4
+      with:
+        path: .github/actions/restore-macos-caches/node_modules
+        key: mac-cache-client-v1-${{ hashFiles('.github/actions/restore-macos-caches/package-lock.json') }}
+    - name: Install the cache client
+      if: steps.client.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: .github/actions/restore-macos-caches
+      run: npm ci --ignore-scripts --no-audit --no-fund
+    - uses: ./.github/actions/restore-macos-caches
+      with:
+        stage-tools: ${{ inputs.stage-tools }}
+
+    - name: Check the Metal toolchain path
+      shell: bash
+      run: |
+        while [[ ! -f "$PROWL_METAL_DIR/done" ]] && kill -0 "$PROWL_METAL_PID" 2>/dev/null; do
+          sleep 0.2
         done
-        # A random path only makes the build slower, so report it and continue.
-        toolchain="$(xcodebuild -showComponent metalToolchain 2>&1 || true)"
-        echo "$toolchain"
-        if grep -q 'cryptexd' <<<"$toolchain"; then
-          echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
+        cat "$PROWL_METAL_DIR/log"
+        if [[ ! -f "$PROWL_METAL_DIR/done" ]]; then
+          echo "::warning::Metal preparation stopped before the path check."
+        elif [[ -n "${PROWL_CI_TEST_SLICE:-}" ]]; then
+          bash scripts/ci-sdk-stat-cache.sh install "$PROWL_METAL_DIR" || echo "Xcode will check the restored SDK cache."
         fi
 
-    - uses: ./.github/actions/restore-cli-cache
-
-    - name: Ghostty cache key
+    # The app needs Tuist only to generate a workspace and Zig only for the
+    # Ghostty source fallback. On exact hits the only test tool is xcsift.
+    - name: Check the cached workspace and test formatter
+      id: cached
+      if: inputs.stage-tools == 'true' && env.PROWL_WORKSPACE_CACHE_HIT == 'true'
       shell: bash
       run: |
-        set -euo pipefail
-        GHOSTTY_SHA="$(git rev-parse HEAD:ThirdParty/ghostty)"
-        printf '%s\n' "GHOSTTY_SHA=$GHOSTTY_SHA" >> "$GITHUB_ENV"
-    - name: Ghostty cache
-      id: ghostty_cache
-      uses: actions/cache/restore@v4
+        if [[ ! -s Prowl.xcworkspace/contents.xcworkspacedata || ! -s App/Prowl.xcodeproj/project.pbxproj ||
+              ! -s Mirror/iOS/ProwlMirror-iOS.xcodeproj/project.pbxproj ]]; then
+          echo "PROWL_WORKSPACE_CACHE_HIT=false" >> "$GITHUB_ENV"
+        elif [[ "$PROWL_GHOSTTY_CACHE_HIT" == true && "$PROWL_XCSIFT_CACHE_HIT" == true ]] &&
+             "$HOME/.local/bin/prowl-xcsift" --version; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: ./.github/actions/setup-mise
       with:
-        path: |
-          App/Frameworks/GhosttyKit.xcframework
-          App/Resources/ghostty
-          App/Resources/terminfo
-          .ghostty_hash
-          .ghostty_build_stamp
-        key: ${{ runner.os }}-${{ runner.arch }}-ghostty-v2-${{ env.GHOSTTY_SHA }}
+        xcsift-only: ${{ steps.cached.outputs.ready == 'true' }}
+    - name: Stage the formatter for app tests
+      if: inputs.stage-tools == 'true' && steps.cached.outputs.ready != 'true'
+      shell: bash
+      run: cp -L "$(mise which xcsift)" "$HOME/.local/bin/prowl-xcsift"
+    - if: inputs.stage-tools == 'true' && env.PROWL_XCSIFT_CACHE_HIT != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.local/bin/prowl-xcsift
+        key: ${{ env.PROWL_XCSIFT_CACHE_KEY }}
+
     - name: Ensure ghostty
-      if: steps.ghostty_cache.outputs.cache-hit != 'true'
+      if: env.PROWL_GHOSTTY_CACHE_HIT != 'true'
       shell: bash
       run: |
         set -euo pipefail
-        make ensure-ghostty
+        MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
     - name: Sync ghostty marker files
       shell: bash
       run: |
@@ -58,48 +148,12 @@ runs:
         printf '%s\n' "$GHOSTTY_SHA" > .ghostty_hash
         touch .ghostty_build_stamp
 
-    - name: SPM cache
-      id: spm_cache
-      uses: actions/cache/restore@v4
+    # A CLI job might have published the tools during the longer downloads.
+    - uses: ./.github/actions/restore-cli-cache
+      if: env.PROWL_TOOLS_CACHE_HIT != 'true'
       with:
-        path: ~/Library/Caches/prowl-spm-cache/SourcePackages
-        key: ${{ runner.os }}-${{ runner.arch }}-spm-v3-${{ hashFiles('.package.resolved') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-spm-v3-
-          ${{ runner.os }}-${{ runner.arch }}-spm-v1-
+        stage-tools: ${{ inputs.stage-tools }}
 
-    - name: App incremental cache identity
-      shell: bash
-      run: |
-        set -euo pipefail
-        APP_WORKSPACE_ID="$(pwd -P | shasum -a 256 | cut -d ' ' -f 1)"
-        printf '%s\n' "APP_WORKSPACE_ID=$APP_WORKSPACE_ID" >> "$GITHUB_ENV"
-    # Reuse across source edits and across added or deleted files: the build system handles
-    # them (docs-ai 016.010). Start fresh only for another toolchain, GhosttyKit, package set
-    # or project configuration. Build flags need no key part, because a task reruns when its
-    # command line changes.
-    # The version file changes with each release, and a version change does not need a clean build.
-    - name: App incremental build cache
-      id: app_cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ env.PROWL_DERIVED_DATA_PATH }}
-        key: ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-${{ hashFiles('App/**/*.swift', 'Shared/Sources/**/*.swift', 'Mirror/Shared/*.swift', 'Mirror/Relay/Sources/**/*.swift') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-app-incremental-v3-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ env.GHOSTTY_SHA }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', '.package.resolved', 'Tuist.swift', 'Workspace.swift', 'App/Project.swift', 'App/Config/**', '!App/Config/Version.xcconfig', 'mise.toml') }}-
     - name: Restore unchanged App source times
       shell: bash
       run: python3 scripts/ci-source-mtimes.py restore --scope app --manifest "$PROWL_DERIVED_DATA_PATH/source-times.json"
-
-    - name: Cache keys for save-macos-caches
-      shell: bash
-      run: |
-        set -euo pipefail
-        {
-          echo "PROWL_GHOSTTY_CACHE_KEY=${{ steps.ghostty_cache.outputs.cache-primary-key }}"
-          echo "PROWL_GHOSTTY_CACHE_HIT=${{ steps.ghostty_cache.outputs.cache-hit }}"
-          echo "PROWL_SPM_CACHE_KEY=${{ steps.spm_cache.outputs.cache-primary-key }}"
-          echo "PROWL_SPM_CACHE_HIT=${{ steps.spm_cache.outputs.cache-hit }}"
-          echo "PROWL_APP_CACHE_KEY=${{ steps.app_cache.outputs.cache-primary-key }}"
-          echo "PROWL_APP_CACHE_HIT=${{ steps.app_cache.outputs.cache-hit }}"
-        } >> "$GITHUB_ENV"

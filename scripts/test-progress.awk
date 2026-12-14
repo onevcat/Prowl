@@ -64,6 +64,16 @@ function tick() {
 /^[^A-Za-z]*Test (case )?.* failed after /        { failed++; say("FAIL " strip($0)); next }
 /^[^A-Za-z]*Test (case )?.* recorded an issue at / { say(strip($0)); next }
 
+# In parallel mode SwiftPM prints a dispatch counter instead of XCTest results.
+# Leave pass/fail reporting to the runner. A dispatched case can still fail.
+/^\[[0-9]+\/[0-9]+\] Testing / {
+  parallel = 1
+  split(substr($1, 2, length($1) - 2), counts, "/")
+  if (counts[1] == 1 || counts[1] % interval == 0 || counts[1] == counts[2])
+    say("XCTest " $1)
+  next
+}
+
 # XCTest under swift test brackets the run with the 'All tests' or
 # 'Selected tests' suite; per-class suites are noise.
 /^Test Suite '(All|Selected) tests' started/ { say("XCTest started"); next }
@@ -86,5 +96,5 @@ function tick() {
 # xcodebuild can flush buffered test-case lines after its own summary, so the
 # final tally waits for the end of the stream.
 END {
-  if (passed + failed + skipped > 0) say("done: " passed " passed, " failed " failed, " skipped " skipped")
+  if (passed + failed + skipped > 0) say((parallel ? "Swift Testing: " : "done: ") passed " passed, " failed " failed, " skipped " skipped")
 }

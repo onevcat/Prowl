@@ -1,0 +1,9 @@
+name: Restore Mac build caches
+description: Restore independent archives in parallel and report exact hits to the save steps
+inputs:
+  stage-tools:
+    description: Also look for the embedded CLI and relay
+    default: 'false'
+runs:
+  using: node24
+  main: index.mjs

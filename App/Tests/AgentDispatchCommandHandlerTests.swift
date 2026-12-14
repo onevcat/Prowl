@@ -558,27 +558,29 @@ struct AgentDispatchCommandHandlerTests {
     #expect(delivered == 1)
   }
 
-  @Test func dispatchRefusesWhenTheDetectorNeverCorroboratesWithinTheGrace() async throws {
-    let clock = TestClock()
+  @Test(.timeLimit(.minutes(1))) func dispatchRefusesWhenTheDetectorNeverCorroboratesWithinTheGrace() async throws {
     let target = resolvedTarget()
     var issued = 0
+    var reads = 0
     let handler = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in
-        self.snapshot(
+        reads += 1
+        return self.snapshot(
           target, status: .working, signal: self.turnEnded, channels: [self.liveClaudeChannel])
       },
       issueDispatch: { _ in
         issued += 1
         return .failure(.bindingMissing)
       },
-      clock: clock,
+      clock: YieldingClock(),
       now: { Self.start }
     )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
+    let response = await handler.handle(envelope: dispatch(pane: target.paneID))
     #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
     #expect(issued == 0)
+    // One remote check, then the initial observation and every 200 ms poll through the grace period.
+    #expect(reads == 2 + AgentDispatchCommandHandler.idleGraceMilliseconds / 200)
     let details = try #require(response.error?.details).decode(as: AgentDispatchErrorDetails.self)
     #expect(details.observation?.status == .working)
   }

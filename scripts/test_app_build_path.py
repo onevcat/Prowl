@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,147 +9,161 @@ import unittest
 
 
 class AppBuildPathTests(unittest.TestCase):
-    def run_failed_build(self, derived_path):
+    def test_stable_host_environment_never_reuses_an_existing_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copyfile(Path(__file__).resolve().parents[1] / "Makefile", root / "Makefile")
-            (root / "overrides.mk").write_text("ensure-ghostty ensure-project:\n\t@true\n")
-            (root / "xcodebuild").write_text(
-                '#!/usr/bin/env python3\nimport json, pathlib, sys\n'
-                'pathlib.Path("arguments.json").write_text(json.dumps(sys.argv[1:]))\n'
-                'sys.exit(23)\n'
-            )
-            (root / "mise").write_text("#!/bin/sh\ncat\n")
-            for name in ["xcodebuild", "mise"]:
-                (root / name).chmod(0o755)
-            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
-            env.pop("PROWL_DERIVED_DATA_PATH", None)
-            if derived_path is not None:
-                env["PROWL_DERIVED_DATA_PATH"] = derived_path
-            result = subprocess.run(
-                ["make", "-f", "Makefile", "-f", "overrides.mk", "test-app", "SHELL=/bin/bash"],
-                cwd=root, env=env, capture_output=True, text=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertTrue((root / "arguments.json").exists(), result.stderr)
-            return json.loads((root / "arguments.json").read_text())
+            for name in ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR"]:
+                (root / name).mkdir()
+            (root / "getconf").write_text('#!/bin/sh\necho "$PWD/$1/"\n')
+            (root / "getconf").chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", GITHUB_ACTIONS="false")
+            wrapper = Path(__file__).with_name("with-test-temp.sh").resolve()
 
-    def run_grouped_build(self, fail_mirror=False, fail_events=False, fail_bulk=False, fail_enumeration=False):
+            def run():
+                return Path(subprocess.check_output(
+                    ["/bin/bash", wrapper, "/bin/bash", "-c", 'echo "$TEST_RUNNER_TMPDIR"'],
+                    cwd=root, env=env, text=True,
+                ).strip())
+
+            first = run()
+            self.assertEqual(run(), first)
+            self.assertFalse(first.exists())
+            first.mkdir()
+            (first / "other-run").touch()
+            self.assertNotEqual(run(), first)
+            self.assertTrue((first / "other-run").exists())
+
+    def run_build(self, *settings, fail=False, missing=False, bad_count=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository = Path(__file__).resolve().parents[1]
-            shutil.copyfile(repository / "Makefile", root / "Makefile")
+            repo = Path(__file__).resolve().parents[1]
+            shutil.copyfile(repo / "Makefile", root / "Makefile")
             (root / "overrides.mk").write_text("ensure-ghostty ensure-project:\n\t@true\n")
-            (root / "scripts").mkdir()
-            for name in ["assert-xcresult-tests.sh", "print-xcresult-failures.sh"]:
-                (root / "scripts" / name).write_text("exit 0\n")
-            shutil.copyfile(repository / "scripts" / "test-shards.py", root / "scripts" / "test-shards.py")
-            (root / "scripts" / "test-suite-costs.json").write_text("{}")
-            (root / "xcodebuild").write_text(
-                '#!/usr/bin/env python3\nimport json, sys\n'
-                'with open("calls.jsonl", "a") as out: out.write(json.dumps(sys.argv[1:]) + "\\n")\n'
-                'if "-enumerate-tests" in sys.argv:\n'
-                f'    if {fail_enumeration!r}: sys.exit(23)\n'
-                '    names = ["BulkA/one()", "BulkB/two()", "BulkC/three()", "MirrorHostTests/four()",\n'
-                '             "GitWorktreeRegistryMonitorTests/five()",\n'
-                '             "CLISocketServerTests/disconnectMonitorActivatesDuringCreation()",\n'
-                '             "CLISocketServerTests/other()"]\n'
-                '    tests = [{"identifier": "ProwlTests/" + name} for name in names]\n'
-                '    path = sys.argv[sys.argv.index("-test-enumeration-output-path") + 1]\n'
-                '    open(path, "w").write(json.dumps({"errors": [], "values": [{"enabledTests": tests}]}))\n'
-                '    sys.exit(0)\n'
-                f'fail = ({fail_mirror!r} and "-only-testing:ProwlTests/MirrorHostTests" in sys.argv) or '
-                f'({fail_events!r} and "-only-testing:ProwlTests/GitWorktreeRegistryMonitorTests" in sys.argv) or '
-                f'({fail_bulk!r} and "-only-testing:ProwlTests/BulkB" in sys.argv)\n'
-                'sys.exit(23 if fail else 0)\n'
+            scripts = root / "scripts"
+            scripts.mkdir()
+            shutil.copy(repo / "scripts/test-slices.py", scripts)
+            shutil.copy(repo / "scripts/with-test-temp.sh", scripts)
+            (scripts / "test-progress.awk").write_text("{ next }\n")
+            (scripts / "print-xcresult-failures.sh").write_text("exit 0\n")
+            (scripts / "assert-xcresult-tests.sh").write_text(
+                'echo "$2" > count\n' + ("exit 9\n" if bad_count else "")
+            )
+            tests = root / "App/Tests"
+            tests.mkdir(parents=True)
+            for i in range(100):
+                (tests / f"File{i}.swift").touch()
+            for folder in ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR"]:
+                (root / folder).mkdir()
+                (root / folder / "existing").touch()
+            (root / "getconf").write_text('#!/bin/sh\necho "$PWD/$1/"\n')
+            (root / "xcodebuild").write_text("""#!/usr/bin/env python3
+import json, os, pathlib, platform, sys
+args = sys.argv[1:]
+with open('calls.jsonl', 'a') as out:
+    out.write(json.dumps(args) + '\\n')
+assert "CODEX_TOOL_CALL_ID" not in os.environ, "The tool call ID invalidates the build plan"
+assert os.environ["CODEX_THREAD_ID"] == "test-session"
+assert os.environ["TEST_RUNNER_PROWL_TEST_GIT"] == "/Xcode Tools/git"
+suffix = os.environ['TEST_RUNNER_DIRHELPER_USER_DIR_SUFFIX']
+assert 0 < len(suffix) <= 7
+for folder in ['DARWIN_USER_TEMP_DIR', 'DARWIN_USER_CACHE_DIR', 'DARWIN_USER_DIR']:
+    path = pathlib.Path(folder) / suffix
+    (path / 'fixture').touch()
+assert pathlib.Path(os.environ['TEST_RUNNER_TMPDIR']) == pathlib.Path.cwd() / 'DARWIN_USER_TEMP_DIR' / suffix
+pathlib.Path('isolated').touch()
+def arg(name):
+    return pathlib.Path(args[args.index(name) + 1])
+arg('-resultBundlePath').mkdir()
+""" + ("sys.exit(23)\n" if fail else "") + """
+targets = []
+for line in arg('-xcconfig').read_text().splitlines():
+    if not line.startswith('PROWL_SKIP_'):
+        continue
+    target, excluded = line.removeprefix('PROWL_SKIP_').split(' = ')
+    folder = arg('-derivedDataPath') / 'Build/Intermediates.noindex/Prowl.build/Debug'
+    folder = folder / (target + '.build') / 'Objects-normal' / platform.machine()
+    folder.mkdir(parents=True)
+    files = [str(p.resolve()) for p in pathlib.Path('App/Tests').glob('*.swift') if p.name not in excluded.split()]
+    (folder / (target + '.SwiftFileList')).write_text('\\n'.join(files))
+    targets.append({'name':target, 'nodeType':'Unit test bundle', 'result':'Passed',
+                    'children':[{'nodeType':'Test Case', 'nodeIdentifier':target+'/case()'}]})
+""" + ("targets.pop()\n" if missing else "") + """
+pathlib.Path('report').write_text(json.dumps({'testNodes':[{'children':targets}]}))
+""")
+            (root / "xcrun").write_text(
+                '#!/bin/sh\nif [ "$*" = "--find git" ]; then echo "/Xcode Tools/git"; else cat report; fi\n'
             )
             (root / "mise").write_text("#!/bin/sh\ncat\n")
-            for name in ["xcodebuild", "mise"]:
+            (root / "test formatter").write_text("#!/bin/sh\necho 'Used cached formatter'\ncat\n")
+            for name in ["xcodebuild", "mise", "test formatter", "xcrun", "getconf"]:
                 (root / name).chmod(0o755)
-            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", PROWL_TEST_SHARDS="2")
-            env.pop("PROWL_DERIVED_DATA_PATH", None)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", HOME=str(root))
+            env.update(CODEX_TOOL_CALL_ID="one-call", CODEX_THREAD_ID="test-session")
+            for name in ["PROWL_DERIVED_DATA_PATH", "PROWL_CI_TEST_SLICE", "PROWL_TEST_SHARDS", "GITHUB_ACTIONS"]:
+                env.pop(name, None)
             result = subprocess.run(
-                ["make", "-f", "Makefile", "-f", "overrides.mk", "test-app", "SHELL=/bin/bash"],
+                ["make", "-f", "Makefile", "-f", "overrides.mk", "test-app", "SHELL=/bin/bash", *settings],
                 cwd=root, env=env, capture_output=True, text=True,
             )
-            calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
-            return result, calls
+            calls = (root / "calls.jsonl").read_text().splitlines()
+            self.assertEqual(len(calls), 1)
+            args = json.loads(calls[0])
+            config = root / args[args.index("-xcconfig") + 1]
+            self.assertIn("PROWL_TEST_CONFIG_SHA=" + hashlib.sha256(config.read_bytes()).hexdigest(), args)
+            self.assertTrue((root / "isolated").exists(), result.stdout + result.stderr)
+            for folder in root.glob("DARWIN_USER*"):
+                self.assertEqual(list(folder.iterdir()), [folder / "existing"])
+            count = (root / "count").read_text().strip() if (root / "count").exists() else None
+            return result, args, count
 
-    def bulk_calls(self, calls):
-        return [call for call in calls if any(item.startswith("-only-testing:ProwlTests/Bulk") for item in call)]
-
-    def test_the_build_runs_once_before_all_tests(self):
-        _, calls = self.run_grouped_build()
-        self.assertEqual(calls[0][0], "build-for-testing")
-        self.assertFalse(any(call[0] == "test" for call in calls))
-        self.assertEqual([call[0] for call in calls[1:]], ["test-without-building"] * (len(calls) - 1))
-
-    def test_each_bulk_suite_runs_in_exactly_one_shard(self):
-        result, calls = self.run_grouped_build()
+    def test_one_test_action_runs_all_local_bundles(self):
+        result, args, count = self.run_build("PROWL_TEST_SHARDS=5")
         self.assertEqual(result.returncode, 0, result.stderr)
-        shards = self.bulk_calls(calls)
-        self.assertEqual(len(shards), 2)
-        for suite in ["BulkA", "BulkB", "BulkC", "CLISocketServerTests"]:
-            self.assertEqual(sum(f"-only-testing:ProwlTests/{suite}" in shard for shard in shards), 1, suite)
+        self.assertEqual(args[0], "test")
+        self.assertEqual(args[args.index("-scheme") + 1], "ProwlChecks")
+        self.assertEqual(args[args.index("-parallel-testing-worker-count") + 1], "5")
+        self.assertEqual(args[args.index("-collect-test-diagnostics") + 1], "never")
+        self.assertEqual(count, "9")
 
-    def test_a_failing_shard_fails_the_app_test_target(self):
-        result, _ = self.run_grouped_build(fail_bulk=True)
+    def test_ci_uses_three_bundles_including_for_slice_zero(self):
+        for index in range(3):
+            result, args, count = self.run_build(f"PROWL_CI_TEST_SLICE={index}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(args[args.index("-scheme") + 1], "ProwlCIChecks")
+            self.assertEqual(args[args.index("-parallel-testing-worker-count") + 1], "3")
+            self.assertEqual(args[args.index("-collect-test-diagnostics") + 1], "on-failure")
+            self.assertEqual(count, "3")
+
+    def test_missing_bundle_fails_a_successful_build(self):
+        result, _, count = self.run_build(missing=True)
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected test bundles", result.stderr)
+        self.assertIsNone(count)
 
-    def test_a_failed_enumeration_fails_the_app_test_target(self):
-        result, calls = self.run_grouped_build(fail_enumeration=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.bulk_calls(calls), [])
-
-    def test_network_suites_run_once_outside_the_bulk_suite(self):
-        result, calls = self.run_grouped_build()
+    def test_app_job_can_use_the_standalone_formatter(self):
+        result, _, count = self.run_build("PROWL_CI_TEST_SLICE=0", "PROWL_TEST_XCSIFT=./test formatter")
         self.assertEqual(result.returncode, 0, result.stderr)
-        shards = self.bulk_calls(calls)
-        for suite in ["MirrorHostTests", "MirrorDevicePairingTests", "MirrorConnectionTests",
-                      "MirrorTerminalIntegrationTests", "MirrorReplicaInputTests"]:
-            target = f"ProwlTests/{suite}"
-            for shard in shards:
-                self.assertIn(f"-skip-testing:{target}", shard)
-            runs = [call for call in calls if f"-only-testing:{target}" in call]
-            self.assertEqual(len(runs), 1)
-            self.assertEqual(runs[0][0], "test-without-building")
+        self.assertIn("Used cached formatter", result.stdout)
+        self.assertEqual(count, "3")
 
-    def test_network_suite_failure_fails_the_app_test_target(self):
-        result, calls = self.run_grouped_build(fail_mirror=True)
+    def test_exported_metrics_do_not_hide_a_failed_count_check(self):
+        result, _, count = self.run_build(bad_count=True)
+        self.assertEqual(count, "9")
         self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(any("-only-testing:ProwlTests/MirrorHostTests" in call for call in calls))
-
-    def test_event_monitors_run_once_outside_the_bulk_suite(self):
-        result, calls = self.run_grouped_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        shards = self.bulk_calls(calls)
-        targets = [
-            "ProwlTests/GitWorktreeRegistryMonitorTests",
-            "ProwlTests/CLISocketServerTests/disconnectMonitorActivatesDuringCreation()",
-            "ProwlTests/CLISocketServerTests/disconnectMonitorOutlivesOriginalDescriptor()",
-        ]
-        for target in targets:
-            for shard in shards:
-                self.assertIn(f"-skip-testing:{target}", shard)
-            runs = [call for call in calls if f"-only-testing:{target}" in call]
-            self.assertEqual(len(runs), 1)
-            self.assertEqual(runs[0][0], "test-without-building")
-            self.assertTrue(all(f"-only-testing:{item}" in runs[0] for item in targets))
-
-    def test_event_monitor_failure_fails_the_app_test_target(self):
-        result, calls = self.run_grouped_build(fail_events=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(any("-only-testing:ProwlTests/GitWorktreeRegistryMonitorTests" in call for call in calls))
-
-    def test_default_build_reaches_xcodebuild_with_bash_nounset(self):
-        arguments = self.run_failed_build(None)
-        self.assertNotIn("-derivedDataPath", arguments)
-        self.assertEqual(arguments[0], "build-for-testing")
 
     def test_explicit_build_path_preserves_spaces_and_failure(self):
-        arguments = self.run_failed_build("/tmp/build path")
-        self.assertEqual(arguments[arguments.index("-derivedDataPath") + 1], "/tmp/build path")
+        result, args, _ = self.run_build("PROWL_DERIVED_DATA_PATH=build path", fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(args[args.index("-derivedDataPath") + 1], "build path")
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_benchmark_uses_its_own_results_and_compiler_cache(self):
+        result, args, count = self.run_build(
+            "PROWL_TEST_RESULTS_DIR=benchmark logs", "PROWL_TEST_CACHE_PATH=benchmark cache", "PROWL_TEST_CACHE=NO"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(count, "9")
+        self.assertEqual(args[args.index("-resultBundlePath") + 1], "benchmark logs/prowl-tests.xcresult")
+        derived = Path(args[args.index("-derivedDataPath") + 1])
+        self.assertEqual(Path(args[args.index("-xcconfig") + 1]).parent, derived)
+        self.assertIn("COMPILATION_CACHE_CAS_PATH=benchmark cache", args)
+        self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=NO", args)

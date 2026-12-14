@@ -1,9 +1,12 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 
 spec = importlib.util.spec_from_file_location(
@@ -16,6 +19,48 @@ spec.loader.exec_module(module)
 
 def sample(step, parse, resource, seconds=1.0):
   return module.StepSample(step, {"strings_table_parse": parse, "resource_to_string": resource}, seconds)
+
+
+class MeasurementTests(unittest.TestCase):
+  def test_visits_the_panes_before_attaching_and_records_the_built_revision(self):
+    events = []
+
+    def cli(command, *args):
+      if command == "open":
+        return {"data": {"target": {"pane": {"id": args[0]}}}}
+      events.append(args[-1])
+
+    def attach(*args):
+      events.append("attach")
+      return Mock(body_locations=lambda: {})
+
+    with tempfile.TemporaryDirectory() as folder:
+      app = Path(folder) / "Prowl Debug.app"
+      executable = app / "Contents/Resources/prowl-cli/prowl"
+      executable.parent.mkdir(parents=True)
+      executable.touch()
+      output = Path(folder) / "counts.json"
+      revision = "a" * 40
+      argv = [
+        "measure", "--app", str(app), "--app-commit", revision, "--rounds", "1",
+        "--quiet", "0", "--output", str(output),
+      ]
+      instance = Mock(cli_json=cli)
+      with patch.multiple(
+        module,
+        seed_repositories=lambda *args: [["main", "side"]],
+        ProwlInstance=lambda *args: instance,
+        run=Mock(),
+        subprocess=Mock(),
+        import_lldb=Mock(),
+        Counter=attach,
+        settle=lambda *args: {"body": 0},
+      ), patch.object(sys, "argv", argv), patch("builtins.print"):
+        self.assertEqual(module.main(), 0)
+      self.assertEqual(events, ["main", "side", "attach", "side", "main"])
+      report = json.loads(output.read_text())
+      self.assertEqual(report["app_commit"], revision)
+      self.assertEqual(list(report["summary"]), module.STEPS)
 
 
 class SummarizeTests(unittest.TestCase):

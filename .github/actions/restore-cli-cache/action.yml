@@ -1,22 +1,39 @@
 name: Restore CLI build cache
 description: Find the Xcode build version and restore the SwiftPM state of the CLI and the relay.
 
+inputs:
+  stage-tools:
+    description: Restore or build the two app resources instead of only restoring SwiftPM
+    default: 'false'
+
 runs:
   using: composite
   steps:
-    - name: Xcode cache identity
+    - name: Scan the SDK during the standalone CLI restore
+      if: env.PROWL_METAL_DIR == ''
       shell: bash
       run: |
-        set -euo pipefail
-        XCODE_CACHE_ID="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
-        if [[ -z "$XCODE_CACHE_ID" ]]; then
-          echo "error: failed to resolve Xcode build version" >&2
-          exit 1
-        fi
-        printf '%s\n' "XCODE_CACHE_ID=$XCODE_CACHE_ID" >> "$GITHUB_ENV"
-        echo "Xcode cache identity: $XCODE_CACHE_ID"
+        dir="$(mktemp -d "$RUNNER_TEMP/prowl-cli-sdk.XXXXXX")"
+        echo "PROWL_CLI_SDK_DIR=$dir" >> "$GITHUB_ENV"
+        bash scripts/ci-sdk-stat-cache.sh prepare "$dir" </dev/null >"$dir/log" 2>&1 &
+
+    - name: Identify the toolchain and embedded tools
+      if: env.XCODE_CACHE_ID == ''
+      shell: bash
+      run: bash scripts/ci-cache-identity.sh
+
+    - name: Find embedded tools
+      id: tools
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          App/Resources/prowl-cli/prowl
+          App/Resources/prowl-mirror-relay/prowl-mirror-relay
+        key: ${{ env.TOOLS_KEY }}
+        lookup-only: ${{ inputs.stage-tools != 'true' }}
 
     - name: CLI SwiftPM build cache
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       id: cli_cache
       uses: actions/cache/restore@v4
       with:
@@ -28,14 +45,42 @@ runs:
           ${{ runner.os }}-${{ runner.arch }}-cli-spm-v4-${{ env.XCODE_CACHE_ID }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', 'Makefile', 'App/Config/Version.xcconfig', 'scripts/ci-source-mtimes.py') }}-
           ${{ runner.os }}-${{ runner.arch }}-cli-spm-v4-${{ env.XCODE_CACHE_ID }}-
 
-    - name: Restore unchanged CLI source times
+    - name: Restore unchanged CLI source times and prepare SwiftPM
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       shell: bash
-      run: python3 scripts/ci-source-mtimes.py restore
+      run: |
+        python3 scripts/ci-source-mtimes.py restore
+        # The app job has already scanned the same SDK. On a short restore,
+        # leave any unfinished scan to SwiftPM instead of delaying the build.
+        dir="${PROWL_CLI_SDK_DIR:-${PROWL_METAL_DIR:-}}"
+        if [[ -n "$dir" ]]; then
+          for root in CLI/.build/out Mirror/Relay/.build/out; do
+            PROWL_DERIVED_DATA_PATH="$root" bash scripts/ci-sdk-stat-cache.sh install "$dir" \
+              || echo "SwiftPM will check the SDK cache in $root."
+          done
+        fi
 
     - name: CLI cache key for the save step
+      if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       shell: bash
       run: |
         {
+          echo "PROWL_TOOLS_CACHE_HIT=${{ steps.tools.outputs.cache-hit }}"
           echo "PROWL_CLI_CACHE_KEY=${{ steps.cli_cache.outputs.cache-primary-key }}"
           echo "PROWL_CLI_CACHE_HIT=${{ steps.cli_cache.outputs.cache-hit }}"
         } >> "$GITHUB_ENV"
+
+    # The CLI job can finish during the SwiftPM download. On a second miss,
+    # stay independent of that job and build from the checkout.
+    - name: Check for tools published during the restore
+      if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true'
+      id: retry
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          App/Resources/prowl-cli/prowl
+          App/Resources/prowl-mirror-relay/prowl-mirror-relay
+        key: ${{ env.TOOLS_KEY }}
+    - if: inputs.stage-tools == 'true' && steps.tools.outputs.cache-hit != 'true' && steps.retry.outputs.cache-hit != 'true'
+      shell: bash
+      run: make embed-cli-debug

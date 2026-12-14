@@ -1,0 +1,47 @@
+"""Select independent Mac jobs for a pull request. Always run source checks."""
+
+import os
+import re
+import subprocess
+
+
+def changed_paths(base, root="."):
+    # A PR checkout is the merge result. Compare it with its actual first parent.
+    # Include the old path of a rename, even when it crosses a job boundary.
+    if not re.fullmatch("[0-9a-f]{40}", base):
+        return []
+    try:
+        parent = subprocess.check_output(["git", "rev-parse", "HEAD^1"], cwd=root)
+        if parent.decode().strip() != base:
+            return []
+        names = subprocess.check_output(
+            ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"], cwd=root
+        )
+    except subprocess.CalledProcessError:
+        return []
+    return [os.fsdecode(path) for path in names.split(b"\0") if path]
+
+
+def jobs(paths):
+    # Only skip work for known independent inputs. CLI tests read App/Resources,
+    # and the app embeds the CLI and relay. Source changes there need both jobs.
+    app = cli = False
+    for path in paths:
+        if path in ("README.md", "CHANGELOG.md") or (path.startswith(("docs/", "docs-ai/")) and path.endswith(".md")):
+            continue
+        if path.startswith(("App/Sources/", "App/Tests/")):
+            app = True
+        elif path.startswith(("CLI/Tests/", "Mirror/Relay/Tests/")):
+            cli = True
+        else:
+            return True, True
+    return (app, cli) if paths else (True, True)
+
+
+if __name__ == "__main__":
+    paths = changed_paths(os.environ.get("PR_BASE", ""))
+    app, cli = jobs(paths)
+    print(f"Compared {len(paths)} paths. Run app tests = {app}, CLI tests = {cli}.")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"app={str(app).lower()}", file=output)
+        print(f"cli={str(cli).lower()}", file=output)

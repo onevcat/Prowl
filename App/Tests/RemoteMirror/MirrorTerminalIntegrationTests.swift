@@ -31,34 +31,31 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     let pane = fixture.hostView.id
     func primary() -> Bool { fixture.hostView.bridge.inputState()?.primaryPrompt == true }
-    func waitForQuietMac() async throws {
-      try await fixture.wait("No recent local edit") {
-        ProcessInfo.processInfo.systemUptime - (fixture.hostView.lastEditingAt ?? 0) > 2.2
-      }
+    // Exercise the real prompt checks after the local editing window has elapsed.
+    let idleSource = GhosttyMirrorPaneSource(manager: fixture.manager) {
+      (fixture.hostView.lastEditingAt ?? 0) + AgentDispatchInputProtection.recentEditingWindow + 1
     }
     try await fixture.wait("Primary prompt") { primary() }
 
     // A continuation prompt of a pending command.
     try fixture.source.write(Data("echo OLD \\\n".utf8), to: pane)
     try await fixture.wait("Continuation prompt") { fixture.hostText.contains("> ") && !primary() }
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
+    #expect(idleSource.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
     try fixture.source.write(Data([0x03]), to: pane)
     try await fixture.wait("Prompt after interrupt") { primary() }
 
     // A builtin waiting for input.
     try fixture.source.write(Data("read answer\n".utf8), to: pane)
     try await fixture.wait("read waits") { !primary() }
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
+    #expect(idleSource.sendShellLine("echo SAFE", in: pane, isLive: { true }) != nil)
     try fixture.source.write(Data([0x03]), to: pane)
     try await fixture.wait("Prompt after read") { primary() }
     #expect(!fixture.hostText.contains("SAFE"))
 
     // At the primary prompt, an old draft is cleared and only the mirror's command runs.
     try fixture.source.write(Data("echo DRAFT".utf8), to: pane)
-    try await waitForQuietMac()
-    #expect(fixture.source.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
+    try await fixture.wait("Draft visible") { fixture.hostText.contains("echo DRAFT") && primary() }
+    #expect(idleSource.sendShellLine("echo MIRROR-RAN", in: pane, isLive: { true }) == nil)
     try await fixture.wait("Command output") {
       fixture.hostText.components(separatedBy: "\n").contains {
         $0.trimmingCharacters(in: .whitespaces) == "MIRROR-RAN"
@@ -476,6 +473,22 @@ struct MirrorTerminalIntegrationTests {
     let client = try await fixture.connect()
     try await fixture.waitForMirror(client, containing: "READY")
     let oldView = try #require(client.replica.view)
+    // Local reflow can already show READY before the PTY has parsed the taller
+    // frame. Wait for its acknowledgement before comparing bytes or closing it.
+    let rows = try fixture.sourceFrame().rows
+    let forward = client.replica.onMessage
+    var presented = false
+    client.replica.onMessage = { message in
+      if message.kind == .acknowledge, let grid = oldView.mirrorGrid, grid.rows > rows {
+        presented = true
+      }
+      forward?(message)
+    }
+    fixture.hostView.setFrameSize(NSSize(width: 800, height: 800))
+    fixture.hostView.updateSurfaceSize()
+    try await fixture.wait("Larger frame presented") { presented }
+    client.replica.onMessage = forward
+    try await fixture.waitForMirror(client, containing: "READY")
     oldView.closeSurface()
     try await fixture.wait("Display failure disconnect") { !client.isConnected }
     client.retry()
@@ -573,14 +586,10 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     try await fixture.wait("Host program ready") { fixture.hostText.contains("READY") }
     try fixture.send("hint")
-    try await fixture.wait("Dim hint rendered") {
-      fixture.hostText.contains("Ask Codex to do anything")
-    }
-    let dim = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let dim = try await fixture.styledSnapshot(containing: "Ask Codex to do anything", footer: "~/work")
     #expect(CodexScreenProfile.composerHasNoDraft(styledSnapshot: dim))
     try fixture.send("draft")
-    try await fixture.wait("Draft rendered") { fixture.hostText.contains("DRAFT") }
-    let draft = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let draft = try await fixture.styledSnapshot(containing: "DRAFT", footer: "~/work")
     #expect(!CodexScreenProfile.composerHasNoDraft(styledSnapshot: draft))
   }
 
@@ -589,14 +598,10 @@ struct MirrorTerminalIntegrationTests {
     defer { fixture.close() }
     try await fixture.wait("Host program ready") { fixture.hostText.contains("READY") }
     try fixture.send("claude-hint")
-    try await fixture.wait("Dim hint rendered") {
-      fixture.hostText.contains("HINT") && fixture.hostText.contains("status")
-    }
-    let hint = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let hint = try await fixture.styledSnapshot(containing: "HINT", footer: "status")
     #expect(ClaudeScreenProfile.composerContents(styledSnapshot: hint) == "")
     try fixture.send("claude-draft")
-    try await fixture.wait("Draft rendered") { fixture.hostText.contains("DRAFT") }
-    let draft = try #require(fixture.hostView.readStyledSnapshotForCLI())
+    let draft = try await fixture.styledSnapshot(containing: "DRAFT", footer: "status")
     // Claude positions each word of a paste marker; the gaps are never-written cells.
     #expect(ClaudeScreenProfile.composerContents(styledSnapshot: draft) == "[Pasted text #1 +9 lines]")
   }
@@ -976,6 +981,20 @@ struct MirrorTerminalIntegrationTests {
     }
 
     var hostText: String { hostView.readScreenContentsForCLI() ?? "" }
+
+    // The PTY can deliver the first row before the rest of the screen. Check
+    // both markers in the same styled capture that the assertions will parse.
+    func styledSnapshot(containing text: String, footer: String) async throws -> String {
+      var captured: String?
+      try await wait("Styled screen with \(text) and \(footer)") {
+        guard let screen = hostView.readStyledSnapshotForCLI(),
+          screen.contains(text), screen.contains(footer)
+        else { return false }
+        captured = screen
+        return true
+      }
+      return try #require(captured)
+    }
 
     static var liveAgentEnvironment: [String: String] {
       let environment = ProcessInfo.processInfo.environment

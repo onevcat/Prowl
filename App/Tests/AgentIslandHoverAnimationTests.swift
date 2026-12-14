@@ -32,9 +32,10 @@ struct AgentIslandHoverAnimationTests {
     for expanded in [true, false] {
       fixture.updateRoster(expanded)
       for reportedHover in [false, true, false, true] {
-        fixture.updateHover(reportedHover, pointerInside: true)
-        #expect(fixture.samples.allSatisfy { $0.allSatisfy { $0 == 1 } })
+        let changed = fixture.updateHover(reportedHover, pointerInside: true)
+        #expect(!changed)
       }
+      #expect(fixture.samples.allSatisfy { $0.allSatisfy { $0 == 1 } })
     }
 
     fixture.updateHover(false)
@@ -161,9 +162,8 @@ private final class HoverAnimationFixture {
     window.orderOut(nil)
   }
 
-  func updateHover(_ hovered: Bool, reduceMotion: Bool = false, pointerInside: Bool? = nil) {
-    recorder.samples = []
-    gripRecorder.samples = []
+  @discardableResult
+  func updateHover(_ hovered: Bool, reduceMotion: Bool = false, pointerInside: Bool? = nil) -> Bool {
     let inside = pointerInside ?? hovered
     guard
       hoverState.update(
@@ -172,14 +172,17 @@ private final class HoverAnimationFixture {
         barFrame: CGRect(x: 0, y: 0, width: 340, height: 40)
       )
     else {
-      render()
-      return
+      // No model change or transaction. Keep the frames captured during the roster resize.
+      return false
     }
+    recorder.samples = []
+    gripRecorder.samples = []
     AgentIslandHoverAnimation.perform(reduceMotion: reduceMotion) {
       model.hovered = hoverState.isHovered
     }
     let target: Double = hoverState.isHovered ? 1 : 0
     render { samples.allSatisfy { $0.last == target } }
+    return true
   }
 
   func updateRoster(_ expanded: Bool) {

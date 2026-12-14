@@ -4,6 +4,12 @@ import XCTest
 
 /// A data root, Git config and bare remotes in a temporary folder for config sync tests.
 final class SyncFixture: @unchecked Sendable {
+  // Use the same real Git for fixture setup and sync. Make resolves the Xcode
+  // executable once so each short command can bypass the /usr/bin/git shim.
+  private static let gitPath = [
+    ProcessInfo.processInfo.environment["PROWL_TEST_GIT"], "/opt/homebrew/bin/git", "/usr/local/bin/git",
+  ].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/git"
+
   let base: URL
   let paths: ConfigSyncPaths
   let gitConfig: URL
@@ -52,10 +58,8 @@ final class SyncFixture: @unchecked Sendable {
   ) -> ConfigSync {
     let paths = paths ?? self.paths
     let environment = environment.merging(extraEnvironment) { $1 }
-    let gitPath = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"]
-      .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/git"
     let trashed = trashed
-    var shell = ConfigSyncShell(gitPath: gitPath, ghPath: ghPath, baseEnvironment: environment)
+    var shell = ConfigSyncShell(gitPath: Self.gitPath, ghPath: ghPath, baseEnvironment: environment)
     shell.networkTimeout = networkTimeout
     return ConfigSync(
       paths: paths, shell: shell,
@@ -98,16 +102,18 @@ final class SyncFixture: @unchecked Sendable {
   func run(_ arguments: [String], in directory: URL) throws -> String {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let process = Process()
-    process.executableURL = URL(filePath: "/usr/bin/git")
+    process.executableURL = URL(filePath: Self.gitPath)
     process.arguments = arguments
     process.currentDirectoryURL = directory
     process.environment = environment
     let output = Pipe()
     process.standardOutput = output
-    process.standardError = Pipe()
+    process.standardError = FileHandle.nullDevice
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
     let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    exited.wait()
     guard process.terminationStatus == 0 else {
       throw NSError(domain: "git", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: "git \(arguments)"])
     }

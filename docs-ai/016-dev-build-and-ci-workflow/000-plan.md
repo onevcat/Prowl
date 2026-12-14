@@ -108,3 +108,5 @@ Anchor wave, all landed 2026-04-04/05:
 - Updated 2026-11-01: Fix CI incremental builds (random Metal toolchain path) and remove the CAS — see [010-stable-incremental-state.md](010-stable-incremental-state.md)
 - Updated 2026-11-01: Run the Mac app tests in several processes — see [011-test-shards.md](011-test-shards.md)
 - Updated 2026-11-01: Move the CLI tests to the checks job, reduce the package cache, keep the App cache across a version change — see [012-lighter-build-job.md](012-lighter-build-job.md)
+- Updated 2026-12-13: Split Mac tests into native bundles and reuse CI build inputs — see [013-test-throughput.md](013-test-throughput.md)
+- Updated 2026-12-14: Record test performance experiments, measurements and upgrade checks — see [014-test-maintenance.md](014-test-maintenance.md)

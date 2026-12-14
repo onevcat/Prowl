@@ -110,6 +110,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { _ in [worktree] }
     }
     store.timeout = .realWorkTestStoreTimeout
@@ -144,6 +145,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { _ in [worktree] }
     }
     store.timeout = .realWorkTestStoreTimeout
@@ -470,6 +472,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { _ in [existingWorktree, discoveredWorktree] }
     }
     store.timeout = .realWorkTestStoreTimeout
@@ -665,6 +668,7 @@ struct RepositoriesFeatureTests {
       $0.repositoryPersistence.loadRepositorySnapshot = { [repository] }
       $0.repositoryPersistence.loadRoots = { [repoRoot] }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { _ in
         await liveRefreshGate.wait()
         return [worktree]
@@ -716,6 +720,7 @@ struct RepositoriesFeatureTests {
       $0.repositoryPersistence.loadRoots = { [repoRoot] }
       $0.repositoryPersistence.loadRepositorySnapshot = { nil }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { _ in [worktree] }
     }
     store.timeout = .realWorkTestStoreTimeout
@@ -765,6 +770,7 @@ struct RepositoriesFeatureTests {
         ]
       }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
+      $0.gitClient.stubRepositoryDiscovery(plainRoot: plainRoot)
       $0.gitClient.worktrees = { root in
         let path = root.path(percentEncoded: false)
         if path == repoRoot {
@@ -5873,8 +5879,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.mergePullRequest = { _, number, _, _ in
+      $0.githubCLI.mergePullRequest = { remoteInfo, number, _, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         mergedNumbers.withValue { $0.append(number) }
       }
     }
@@ -5928,8 +5936,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.mergePullRequest = { _, _, strategy, _ in
+      $0.githubCLI.mergePullRequest = { remoteInfo, _, strategy, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         mergedStrategies.withValue { $0.append(strategy) }
       }
     }
@@ -6290,8 +6300,10 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.githubIntegration.isAvailable = { true }
+      $0.gitClient.remoteInfo = { _ in nil }
       $0.githubCLI.resolveRemoteInfo = { _ in upstreamRemoteInfo }
-      $0.githubCLI.closePullRequest = { _, number, _ in
+      $0.githubCLI.closePullRequest = { remoteInfo, number, _ in
+        #expect(remoteInfo == upstreamRemoteInfo)
         closedNumbers.withValue { $0.append(number) }
       }
     }
@@ -8316,6 +8328,7 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.repositoryPersistence.loadRoots = { [repoRootA, repoRootB] }
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { root in
         let path = root.path(percentEncoded: false)
         _ = startedRoots.withValue { $0.insert(path) }
@@ -8374,6 +8387,7 @@ struct RepositoriesFeatureTests {
       RepositoriesFeature()
     } withDependencies: {
       $0.repositoryPersistence.loadRoots = { [repoRootA, repoRootB] }
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { root in
         switch root.path(percentEncoded: false) {
         case repoRootA:
@@ -8429,6 +8443,7 @@ struct RepositoriesFeatureTests {
       $0.repositoryPersistence.loadRepositorySnapshot = { [repoA, repoB] }
       $0.repositoryPersistence.loadRoots = { [repoRootA, repoRootB] }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
+      $0.gitClient.stubRepositoryDiscovery()
       $0.gitClient.worktrees = { root in
         switch root.path(percentEncoded: false) {
         case repoRootA:
@@ -8505,4 +8520,17 @@ func defaultWorkspaceBaseRootPath(for title: String) -> String {
 func expectedDefaultWorkspaceRootPath(for title: String) -> String {
   let folderName = ProjectWorkspace.defaultWorkspaceFolderName(for: title)
   return ProjectWorkspace.uniqueWorkspaceRootPath(folderName: folderName)
+}
+
+extension GitClientDependency {
+  // These stores load synthetic roots. Avoid invoking Git on unrelated folders
+  // on the test machine before the stubbed worktree load can return.
+  fileprivate mutating func stubRepositoryDiscovery(plainRoot: String? = nil) {
+    repoRoot = { url in
+      if url.path(percentEncoded: false) == plainRoot { throw GitClientError.notRepository }
+      return url
+    }
+    pruneWorktrees = { _ in }
+    repositoryWebURL = { _ in nil }
+  }
 }

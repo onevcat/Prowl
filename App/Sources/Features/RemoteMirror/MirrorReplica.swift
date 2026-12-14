@@ -109,6 +109,7 @@ final class MirrorReplica {
         presentationPaused = true
         view?.setOcclusion(false)
       }
+      let previous = displayedMessage?.frame
       displayedMessage = message
       displayedScrollback = styledScrollback
       expectedViewportText = viewportText
@@ -134,11 +135,39 @@ final class MirrorReplica {
       }
       // Unlike title callbacks, OSC 7 remains available with a static title and after config reloads.
       payload.append(Data("\u{1b}]7;file://localhost\(marker)\u{7}".utf8))
-      peer.send(MirrorRelayPacket(kind: .frame, payload: payload))
+      let packet = MirrorRelayPacket(kind: .frame, payload: payload)
+      if previous?.columns == frame.columns && previous?.rows == frame.rows {
+        peer.send(packet)
+      } else {
+        sendAfterResize(packet, frame: frame, marker: marker, peer: peer)
+      }
     } else {
       pending = message
       pendingScrollback = styledScrollback
       pendingViewportText = viewportText
+    }
+  }
+
+  // Replaying a full frame into a smaller terminal scrolls its first rows out
+  // of view. Ghostty coalesces resizes on the IO thread. Keep the same frame
+  // deadline and wait for that thread only on startup and grid changes.
+  private func sendAfterResize(
+    _ packet: MirrorRelayPacket, frame: MirrorFrame, marker: String, peer: MirrorRelayConnection
+  ) {
+    presentationTask?.cancel()
+    presentationTask = Task { @MainActor [weak self, weak peer] in
+      while !Task.isCancelled {
+        guard let self, !self.needsRestart, self.presentationMarker == marker,
+          let peer, self.peer === peer, let surface = self.view?.surface
+        else { return }
+        if (try? GhosttyMirrorPaneSource.gridMatches(surface, columns: frame.columns, rows: frame.rows)) == true {
+          self.presentationTask = nil
+          peer.send(packet)
+          return
+        }
+        // The real IO thread advances independently of the injected parse deadline.
+        do { try await ContinuousClock().sleep(for: .milliseconds(5)) } catch { return }
+      }
     }
   }
 

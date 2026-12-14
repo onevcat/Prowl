@@ -433,15 +433,11 @@ struct AgentWaitCommandHandlerTests {
         ))
     }
 
-    for _ in 0..<10 where store.subscriberCount(surfaceID: surfaceID) == 0 {
-      await Task.yield()
-    }
+    await waitUntil { store.subscriberCount(surfaceID: surfaceID) > 0 }
     #expect(store.subscriberCount(surfaceID: surfaceID) == 1)
     task.cancel()
     _ = await task.value
-    for _ in 0..<10 where store.subscriberCount(surfaceID: surfaceID) != 0 {
-      await Task.yield()
-    }
+    await waitUntil { store.subscriberCount(surfaceID: surfaceID) == 0 }
     #expect(store.subscriberCount(surfaceID: surfaceID) == 0)
   }
 
@@ -527,9 +523,7 @@ struct AgentWaitCommandHandlerTests {
         ))
     }
 
-    for _ in 0..<10 where subscriptionCount < 2 {
-      await Task.yield()
-    }
+    await waitUntil { subscriptionCount >= 2 }
     #expect(subscriptionCount == 2)
     task.cancel()
     _ = await task.value
@@ -680,8 +674,7 @@ struct AgentWaitCommandHandlerTests {
     #expect(condition.waitedMilliseconds == 600)
   }
 
-  @Test func agentNeverAppearingFailsWithAgentNotFoundAfterGrace() async throws {
-    let clock = TestClock()
+  @Test(.timeLimit(.minutes(1))) func agentNeverAppearingFailsWithAgentNotFoundAfterGrace() async throws {
     let target = resolvedTarget()
     let handler = AgentWaitCommandHandler(
       observeDispatch: { _ in .failure(.notFound) },
@@ -689,15 +682,10 @@ struct AgentWaitCommandHandlerTests {
       conditionSnapshot: { _ in
         .init(agent: nil, signal: nil, revision: 0, isLive: true, signals: .empty)
       },
-      clock: clock,
+      clock: YieldingClock(),
       now: { Self.start }
     )
-    let task = Task {
-      await handler.handle(envelope: conditionWait(target, .blocked, timeout: 600))
-    }
-
-    let graceTicks = AgentWaitCommandHandler.agentAppearanceGraceMilliseconds / 200
-    let response = await drive(task, clock)
+    let response = await handler.handle(envelope: conditionWait(target, .blocked, timeout: 600))
     #expect(response.error?.code == CLIErrorCode.agentNotFound)
     let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
     guard case .condition(let condition) = details else {

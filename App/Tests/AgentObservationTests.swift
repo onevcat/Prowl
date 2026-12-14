@@ -271,9 +271,7 @@ struct AgentObservationTests {
     await Task.yield()
     task.cancel()
     _ = await task.result
-    for _ in 0..<10 where fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) == 2 {
-      await Task.yield()
-    }
+    await waitUntil { fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) != 2 }
 
     #expect(fixture.manager.agentObservationSubscriberCount(surfaceID: fixture.surfaceID) == 1)
     var secondIterator = secondStream.makeAsyncIterator()
@@ -773,7 +771,8 @@ struct AgentObservationTests {
     let manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(),
       agentObservationBufferCapacity: bufferCapacity,
-      agentDispatchStore: dispatchStore
+      agentDispatchStore: dispatchStore,
+      skipsSurfaceCreationForTesting: true
     )
     let worktree = Worktree(
       id: "/tmp/agent-observation",

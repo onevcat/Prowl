@@ -241,18 +241,7 @@ private struct RegistryLayout {
   }
 
   func git(_ arguments: [String]) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments =
-      [
-        "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-        "-C", rootURL.path(percentEncoded: false),
-      ] + arguments
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-    try #require(process.terminationStatus == 0, "Git command failed: \(arguments)")
+    try runFixtureGit(arguments, in: rootURL)
   }
 
   func remove() {

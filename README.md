@@ -368,14 +368,38 @@ make format-changed        # Format changed Swift files only
 make format                # Full-tree Swift format cleanup
 make lint                  # SwiftLint only
 make test                  # Run the Mac app tests
+make benchmark-build       # Time make test with an empty compiler cache and with a warm one
 make test-all              # Run every test suite, including the CLI and both mirror clients
 make log-stream            # Stream app logs (subsystem: com.onevcat.prowl)
 ```
+
+`make test` builds nine test bundles and runs them in parallel. Set `PROWL_TEST_SHARDS`
+to limit concurrent workers. Each checkout has its own test DerivedData directory.
+Set `PROWL_DERIVED_DATA_PATH` to override it. The Prowl scheme in Xcode keeps the
+single `ProwlTests` bundle for debugging and `-only-testing`.
+
+Local `make test` also isolates the test hosts' temporary files, including
+Swift Sharing preferences. It removes its own temporary directories after
+the run. Test results and logs stay in `build/test-results/`. For additional
+Xcode diagnostics, including the system log archive, use
+`make test PROWL_TEST_DIAGNOSTICS=on-failure`. CI already uses this setting.
+
+`make benchmark-build` keeps separate build state and results under
+`.build-benchmark/build-time/native/`. To measure an ordinary edit, first run
+`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-cas-cold`. Edit the code, then run
+`make benchmark-build BUILD_BENCHMARK_SCENARIO=test-incremental`. Run the same command
+again to measure the cost with no changes. The first edit after a compiler-cache
+rebuild can be slower. See the [measurement guide](docs-ai/016-dev-build-and-ci-workflow/014-test-maintenance.md).
+
+New Swift test files join a bundle automatically. When tests share a fixture across
+files, put the fixture in a helper listed in `SUPPORT` or keep the files together
+in `GROUPS` in `scripts/test-slices.py`. Only helpers can belong to multiple bundles.
 
 ### CLI
 
 ```bash
 make build-cli             # Build `prowl` CLI via SwiftPM
+make test-cli              # Run CLI unit, socket and relay tests with one CLI discovery
 make test-cli-smoke        # Quick CLI smoke checks
 make test-cli-unit         # CLI unit tests
 make test-cli-integration  # End-to-end CLI socket integration tests

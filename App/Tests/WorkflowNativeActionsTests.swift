@@ -7,37 +7,21 @@ import Testing
 struct WorkflowNativeActionsTests {
   nonisolated private static let now = Date(timeIntervalSince1970: 1_760_000_000)
 
-  private func makeRepo() throws -> URL {
+  private func makeFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory
       .appending(path: "workflow-actions-tests", directoryHint: .isDirectory)
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    for arguments in [
-      ["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"],
-    ] {
-      try runGit(arguments, in: url)
-    }
     try "hello\n".write(to: url.appending(path: "README.md"), atomically: true, encoding: .utf8)
-    try runGit(["add", "."], in: url)
-    try runGit(["commit", "-q", "-m", "init"], in: url)
     return url
   }
 
-  private func runGit(_ arguments: [String], in directory: URL) throws {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments =
-      [
-        "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false",
-        "-C", directory.path(percentEncoded: false),
-      ] + arguments
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    process.waitUntilExit()
-    guard process.terminationStatus == 0 else {
-      throw NSError(domain: "WorkflowNativeActionsTests.Git", code: Int(process.terminationStatus))
-    }
+  private func makeRepo() throws -> URL {
+    let url = try makeFolder()
+    try runFixtureGit(["init", "-q", "-b", "main"], in: url)
+    try runFixtureGit(["add", "."], in: url)
+    try runFixtureGit(["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "init"], in: url)
+    return url
   }
 
   private func context(root: URL) -> WorkflowActionContext {
@@ -51,8 +35,7 @@ struct WorkflowNativeActionsTests {
 
   @Test(arguments: [true, false])
   func handoffSavesAnImmutablePacketAndPreservesThePreviousBriefing(git: Bool) async throws {
-    let root = try makeRepo()
-    if !git { try FileManager.default.removeItem(at: root.appending(path: ".git")) }
+    let root = try git ? makeRepo() : makeFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let invocation = context(root: root)
     let runDirectory = invocation.directory.deletingLastPathComponent().deletingLastPathComponent()
@@ -137,7 +120,7 @@ struct WorkflowNativeActionsTests {
   }
 
   @Test func scriptPipelinePublishesOnlyValidatedResultsAndKeepsFailureRecords() async throws {
-    let root = try makeRepo()
+    let root = try makeFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appending(path: "sample.pwlworkflow")
     let action = source.appending(path: "actions/echo")
@@ -200,7 +183,7 @@ struct WorkflowNativeActionsTests {
   }
 
   @Test func pythonHelpersDoNotMutateTheFixedBundle() async throws {
-    let root = try makeRepo()
+    let root = try makeFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appending(path: "python.pwlworkflow")
     let action = source.appending(path: "actions/report")
@@ -235,7 +218,7 @@ struct WorkflowNativeActionsTests {
   }
 
   @Test func failedScriptsRetainRawOutputWithoutPublishingAResult() async throws {
-    let root = try makeRepo()
+    let root = try makeFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appending(path: "failure.pwlworkflow")
     let action = source.appending(path: "actions/report")
@@ -253,20 +236,28 @@ struct WorkflowNativeActionsTests {
     output_schema: {type: object}
     backend: {type: script, interpreter: /bin/sh, entrypoint: main.sh}
     """.write(to: action.appending(path: "action.yaml"), atomically: true, encoding: .utf8)
-    for script in ["printf broken; printf diagnostic >&2", "printf broken; printf diagnostic >&2; exit 7"] {
+    for exitCode in [0, 7] {
+      // Consume the request before exiting. A short-lived shell can otherwise
+      // exit before the parent records its process identity and sends the request.
+      let script = "cat >/dev/null; printf broken; printf diagnostic >&2; exit \(exitCode)"
       try script.write(to: action.appending(path: "main.sh"), atomically: true, encoding: .utf8)
       let file = WorkflowDiscovery.load(url: source, scope: .repo, context: .init(scope: .repo))
       let prepared = try WorkflowPreparedBundle(
         source: file, directory: root.appending(path: UUID().uuidString), environment: [:])
       let invocation = WorkflowActionContext(
         runID: UUID(), rootURL: root, roleAgents: [:], outgoingAgent: nil, now: Self.now, bundle: prepared)
-      await #expect(throws: (any Error).self) {
+      let error = await #expect(throws: (any Error).self) {
         try await WorkflowNativeActionRunner().execute(actionID: "local:report", inputs: [:], context: invocation)
       }
-      #expect(
-        (try? String(contentsOf: invocation.directory.appending(path: "stdout.log"), encoding: .utf8)) == "broken")
-      #expect(
-        (try? String(contentsOf: invocation.directory.appending(path: "stderr.log"), encoding: .utf8)) == "diagnostic")
+      if exitCode == 0 {
+        #expect(error is DecodingError)
+      } else {
+        #expect((error as? WorkflowScriptExecutionError)?.code == "exit", "\(String(describing: error))")
+      }
+      let stdout = try String(contentsOf: invocation.directory.appending(path: "stdout.log"), encoding: .utf8)
+      let stderr = try String(contentsOf: invocation.directory.appending(path: "stderr.log"), encoding: .utf8)
+      #expect(stdout == "broken")
+      #expect(stderr == "diagnostic")
       #expect(!FileManager.default.fileExists(atPath: invocation.directory.appending(path: "result.json").path))
       for name in ["request.json", "execution.json"] {
         #expect(FileManager.default.fileExists(atPath: invocation.directory.appending(path: name).path))

@@ -241,7 +241,8 @@ struct SplitTreeTests {
         detail: "",
         workingDirectory: URL(fileURLWithPath: "/tmp/repo/wt-1"),
         repositoryRootURL: URL(fileURLWithPath: "/tmp/repo")
-      )
+      ),
+      skipsSurfaceCreationForTesting: true
     )
   }
 }

@@ -31,9 +31,9 @@ struct WorktreeInfoWatcherManagerTests {
     let localCalls = LockIsolated<[String]>([])
     let remote = RemoteRepositoryFixtures.gitRepository()
     let remoteWorktree = try #require(remote.worktrees.first)
+    // Keep the normal refresh cadence. The clock must cross the 300 s safety
+    // refresh, but the test only needs to observe a second pull request refresh.
     let manager = WorktreeInfoWatcherManager(
-      focusedInterval: .milliseconds(80),
-      unfocusedInterval: .milliseconds(80),
       lineChangePhaseOffset: { _, _ in .zero },
       pullRequestPhaseOffset: { _, _ in .zero },
       worktreeFileEventMonitorFactory: { _, _ in
@@ -618,35 +618,32 @@ struct WorktreeInfoWatcherManagerTests {
       pullRequestSelectionRefreshCooldown: .milliseconds(500),
       clock: clock
     )
-    let (collector, task) = startCollecting(manager.eventStream())
+    let refreshCount = makeSelectionRefreshCounter(manager, repositoryRootURL: tempRepository.tempRoot)
 
     manager.handleCommand(.setWorktrees(tempRepository.worktrees))
-    await drainAsyncEvents()
-    let baselineCount = collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot)
+    let baselineCount = await refreshCount()
     #expect(baselineCount == 1)
     let firstWorktree = try #require(tempRepository.worktrees.first)
     let secondWorktree = try #require(tempRepository.worktrees.dropFirst().first)
 
     await clock.advance(by: .milliseconds(500))
-    await drainAsyncEvents()
 
     // Selecting first worktree triggers immediate refresh.
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 1)
+    let afterFirstSelection = await refreshCount()
+    #expect(afterFirstSelection == baselineCount + 1)
 
     // Switching to a different worktree cancels cooldown and triggers immediate refresh.
     manager.handleCommand(.setSelectedWorktreeID(secondWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 2)
+    let afterSwitch = await refreshCount()
+    #expect(afterSwitch == baselineCount + 2)
 
     // Switching back to first worktree also triggers immediate refresh (different worktree).
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 3)
+    let afterSwitchBack = await refreshCount()
+    #expect(afterSwitchBack == baselineCount + 3)
 
     manager.handleCommand(.stop)
-    await task.value
     try FileManager.default.removeItem(at: tempRepository.tempRoot)
   }
 
@@ -659,40 +656,34 @@ struct WorktreeInfoWatcherManagerTests {
       pullRequestSelectionRefreshCooldown: .milliseconds(500),
       clock: clock
     )
-    let (collector, task) = startCollecting(manager.eventStream())
+    let refreshCount = makeSelectionRefreshCounter(manager, repositoryRootURL: tempRepository.tempRoot)
 
     manager.handleCommand(.setWorktrees(tempRepository.worktrees))
-    await drainAsyncEvents()
-    let baselineCount = collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot)
+    let baselineCount = await refreshCount()
     #expect(baselineCount == 1)
     let firstWorktree = try #require(tempRepository.worktrees.first)
 
     await clock.advance(by: .milliseconds(500))
-    await drainAsyncEvents()
 
     // Selecting worktree triggers immediate refresh and starts cooldown.
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 1)
+    let afterFirstSelection = await refreshCount()
+    #expect(afterFirstSelection == baselineCount + 1)
 
     // Deselect then re-select the same worktree within cooldown — should NOT refresh.
     manager.handleCommand(.setSelectedWorktreeID(nil))
-    await drainAsyncEvents()
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 1)
+    let insideCooldown = await refreshCount()
+    #expect(insideCooldown == baselineCount + 1)
 
     // After cooldown expires, re-selecting the same worktree should refresh.
     await clock.advance(by: .milliseconds(500))
-    await drainAsyncEvents()
     manager.handleCommand(.setSelectedWorktreeID(nil))
-    await drainAsyncEvents()
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot) == baselineCount + 2)
+    let afterCooldown = await refreshCount()
+    #expect(afterCooldown == baselineCount + 2)
 
     manager.handleCommand(.stop)
-    await task.value
     try FileManager.default.removeItem(at: tempRepository.tempRoot)
   }
 
@@ -1077,44 +1068,34 @@ struct WorktreeInfoWatcherManagerTests {
       pullRequestSelectionRefreshCooldown: .milliseconds(500),
       clock: clock
     )
-    let (collector, task) = startCollecting(manager.eventStream())
+    let refreshCount = makeSelectionRefreshCounter(manager, repositoryRootURL: tempRepository.tempRoot)
 
     manager.handleCommand(.setWorktrees(tempRepository.worktrees))
-    await drainAsyncEvents()
-    let baselineCount = collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot)
+    let baselineCount = await refreshCount()
     #expect(baselineCount == 1)
 
     let firstWorktree = try #require(tempRepository.worktrees.first)
     let secondWorktree = try #require(tempRepository.worktrees.dropFirst().first)
 
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    let afterFirstSelectionCount = collector.pullRequestRefreshCount(
-      repositoryRootURL: tempRepository.tempRoot
-    )
+    let afterFirstSelectionCount = await refreshCount()
     #expect(afterFirstSelectionCount == baselineCount + 1)
 
     manager.handleCommand(.setPullRequestTrackingEnabled(false))
     manager.handleCommand(.setPullRequestTrackingEnabled(true))
     manager.handleCommand(.setSelectedWorktreeID(secondWorktree.id))
-    await drainAsyncEvents()
-    let afterReplacementCooldownCount = collector.pullRequestRefreshCount(
-      repositoryRootURL: tempRepository.tempRoot
-    )
+    let afterReplacementCooldownCount = await refreshCount()
     #expect(afterReplacementCooldownCount == afterFirstSelectionCount + 2)
 
     // Switching back to first worktree triggers refresh (different worktree).
     manager.handleCommand(.setSelectedWorktreeID(firstWorktree.id))
-    await drainAsyncEvents()
-    #expect(
-      collector.pullRequestRefreshCount(repositoryRootURL: tempRepository.tempRoot)
-        == afterReplacementCooldownCount + 1
-    )
+    let afterSwitchBack = await refreshCount()
+    #expect(afterSwitchBack == afterReplacementCooldownCount + 1)
 
     manager.handleCommand(.stop)
-    await task.value
     try FileManager.default.removeItem(at: tempRepository.tempRoot)
   }
+
   @Test func deferredWorktreeEmitsFilesChangedOnSelection() async throws {
     // Regression test: worktrees added after initial load go into deferredLineChangeIDs,
     // which previously blocked all .filesChanged events until the 5-minute safety refresh.
@@ -1199,8 +1180,25 @@ struct WorktreeInfoWatcherManagerTests {
 
 }
 
-// Main-actor isolated, so delivering an event never hops off the main actor and a bounded
-// number of yields is enough for the collecting task to record it.
+// Selection commands emit synchronously. A new subscription finishes the
+// previous stream. Count all buffered events up to that boundary, including
+// duplicates, without racing a separate collector task.
+@MainActor
+private func makeSelectionRefreshCounter(
+  _ manager: WorktreeInfoWatcherManager, repositoryRootURL: URL
+) -> @MainActor () async -> Int {
+  var stream = manager.eventStream()
+  let collector = EventCollector()
+  return {
+    let pending = stream
+    stream = manager.eventStream()
+    for await event in pending {
+      collector.append(event)
+    }
+    return collector.pullRequestRefreshCount(repositoryRootURL: repositoryRootURL)
+  }
+}
+
 @MainActor
 final class EventCollector {
   private var events: [WorktreeInfoWatcherClient.Event] = []

@@ -147,7 +147,9 @@ terminal and worktree names without generated Tab N labels. The whole pane row
 is clickable; **Refresh Panes** and **Cancel** share the bottom action row.
 A project that has never opened a terminal is not yet a pane, but its worktree is
 available in **New Pane…** on a current Host. The Host terminal owns the
-grid. Mac clients default to **Fit to Window**, shrinking the complete terminal to
+grid. On connection and after a Host resize, the Mac client waits for the local
+grid to match before it displays the frame. This keeps the first rows in view.
+Mac clients default to **Fit to Window**, shrinking the complete terminal to
 fit without changing the Host PTY. **Original Size** restores readable native-size
 glyphs with local panning. It starts at the top; subsequent window resizes preserve
 the manual scroll position within the available bounds. Large Host grids can make

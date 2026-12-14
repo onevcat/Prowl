@@ -15,6 +15,11 @@ struct GitClientShellFallbackTests {
     defer { try? FileManager.default.removeItem(at: root) }
     let failure = error("fatal: not a git repository (or any of the parent directories): .git\n")
     #expect(isConfirmedNonRepository(failure, at: root))
+    let missing = root.appending(path: "missing")
+    #expect(!isConfirmedNonRepository(failure, at: missing))
+    try FileManager.default.createSymbolicLink(at: root.appending(path: ".git"), withDestinationURL: missing)
+    #expect(!isConfirmedNonRepository(failure, at: root))
+    try FileManager.default.removeItem(at: root.appending(path: ".git"))
     try Data("gitdir: /missing".utf8).write(to: root.appending(path: ".git"))
     #expect(!isConfirmedNonRepository(failure, at: root))
   }
@@ -31,6 +36,13 @@ struct GitClientShellFallbackTests {
     #expect(!isConfirmedNonRepository(error(message, exitCode: 1), at: root))
     #expect(!isConfirmedNonRepository(error("xcrun failed\n" + message), at: root))
     #expect(!isConfirmedNonRepository(error(message + "\nPermission denied"), at: root))
+    try Data().write(to: root.appending(path: "HEAD"))
+    #expect(isConfirmedNonRepository(error(message), at: root))
+    let objects = root.appending(path: "objects", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: objects, withIntermediateDirectories: false)
+    #expect(!isConfirmedNonRepository(error(message), at: root))
+    #expect(!isConfirmedNonRepository(error(message), at: objects))
+    try FileManager.default.removeItem(at: objects)
     try Data("gitdir: /missing".utf8).write(to: root.appending(path: ".git"))
     #expect(!isConfirmedNonRepository(error(message), at: root))
   }

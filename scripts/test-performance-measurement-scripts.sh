@@ -88,9 +88,9 @@ case "$1" in
     if [ -n "${PROWL_FAKE_LIST_STALLS:-}" ]; then exec /bin/sleep 30; fi
     # Answer only once sampling has ended.
     if [ -n "${PROWL_FAKE_LIST_AFTER_SAMPLE:-}" ]; then wait_for "$PROWL_FAKE_TIMES_DIR/sample-ended"; fi
-    # Answer this many seconds after sampling began.
+    # Wait until the fake sample has attached.
     if [ -n "${PROWL_FAKE_LIST_DELAY:-}" ]; then
-      wait_for "$PROWL_FAKE_TIMES_DIR/sample-started"
+      wait_for "$PROWL_FAKE_TIMES_DIR/attached"
       /bin/sleep "$PROWL_FAKE_LIST_DELAY"
     fi
     if [ -n "${PROWL_FAKE_TIMES_DIR:-}" ]; then
@@ -149,14 +149,38 @@ while [ "$#" -gt 0 ]; do
     shift
   fi
 done
-if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then /bin/sleep "$PROWL_FAKE_SAMPLE_ATTACH"; fi
+# In the slow-attach case the CLI waits for attach, then delays its answer.
+# The two delays exceed the sample duration measured from process launch.
+if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
+  /bin/sleep "$PROWL_FAKE_SAMPLE_ATTACH"
+  : > "$PROWL_FAKE_TIMES_DIR/attached"
+fi
+# The capture script records the answer after the CLI exits. Its timestamp
+# can be much later than the fake CLI's own timestamp on a loaded runner.
+received=
+if [ -n "${PROWL_FAKE_SAMPLE_AFTER_LIST:-}${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
+  deadline=$((SECONDS + 10))
+  while [ ! -f "${output%/*}/panes.json.answered" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || exit 1
+    /bin/sleep 0.01
+  done
+  if [ -n "${PROWL_FAKE_SAMPLE_ATTACH:-}" ]; then
+    # Place the actual answer 0.6 s into the simulated one-second window.
+    # Scheduling the CLI must not consume the remaining 0.4 s of that window.
+    received=$(/usr/bin/stat -f %Fm "${output%/*}/panes.json.answered")
+    echo "$received" > "$PROWL_FAKE_TIMES_DIR/list-received"
+  fi
+fi
 stamp=$(/usr/bin/perl -MPOSIX=strftime -MTime::HiRes=time -e '
-  my $t = time;
+  my $t = length($ARGV[0]) ? $ARGV[0] - $ARGV[1] : time;
   printf "%.3f|%s.%03d %s\n", $t, strftime("%Y-%m-%d %H:%M:%S", localtime $t),
-    ($t - int $t) * 1000, strftime("%z", localtime $t);')
+    ($t - int $t) * 1000, strftime("%z", localtime $t);' "$received" "${PROWL_FAKE_LIST_DELAY:-0}")
 if [ -n "${PROWL_FAKE_TIMES_DIR:-}" ]; then
   echo "${stamp%%|*}" > "$PROWL_FAKE_TIMES_DIR/sample-started"
-  /bin/sleep "$seconds"
+  if [ -z "$received" ]; then
+    : > "$PROWL_FAKE_TIMES_DIR/attached"
+    /bin/sleep "$seconds"
+  fi
 fi
 {
   echo "Date/Time:       ${stamp#*|}"
@@ -217,7 +241,11 @@ assert_snapshot_inside_sample() {
   local started ended answered
   started=$(cat "$times/sample-started")
   ended=$(cat "$times/sample-ended")
-  answered=$(cat "$times/list-answered")
+  if [ -f "$times/list-received" ]; then
+    answered=$(cat "$times/list-received")
+  else
+    answered=$(cat "$times/list-answered")
+  fi
   awk -v start="$started" -v end="$ended" -v answered="$answered" \
     'BEGIN { exit !(answered >= start && answered <= end) }' || {
     echo "pane snapshot answered at $answered, outside the sample from $started to $ended" >&2
@@ -225,9 +253,11 @@ assert_snapshot_inside_sample() {
   }
 }
 
-# Nothing runs between confirming the spike and launching sample.
+# Nothing runs between confirming the spike and launching sample. In the positive
+# cases wait for the sample's timestamp: a loaded runner can start the CLI first.
 CALLS="$TEST_ROOT/calls"
-SPIKE_OUTPUT=$(run_spike "$MEASUREMENTS" PROWL_FAKE_CALLS="$CALLS" PERL5LIB="$PERL_LIB" PERL5OPT=-MCallLog)
+SPIKE_OUTPUT=$(run_spike "$MEASUREMENTS" PROWL_FAKE_CALLS="$CALLS" \
+  PROWL_FAKE_TIMES_DIR="$MEASUREMENTS" PROWL_FAKE_LIST_DELAY=0 PERL5LIB="$PERL_LIB" PERL5OPT=-MCallLog)
 test -f "$(spike_dir "$MEASUREMENTS")/panes.json"
 expect_grep -F \
   'pane mix: total=3   visible=2   focused=1   tabs=2   selected_tabs=2   worktrees=2' \
@@ -260,7 +290,7 @@ expect_grep -F 'pane mix: CLI unavailable (no answer within 6s)' <<< "$STALL_OUT
 TIMES="$TEST_ROOT/times"
 mkdir -p "$TIMES"
 SLOW_AGENTS_OUTPUT=$(run_spike "$TEST_ROOT/slow-agents-measurements" \
-  PROWL_FAKE_AGENTS_STALLS=1 PROWL_FAKE_TIMES_DIR="$TIMES")
+  PROWL_FAKE_AGENTS_STALLS=1 PROWL_FAKE_LIST_DELAY=0 PROWL_FAKE_TIMES_DIR="$TIMES")
 SLOW_AGENTS_DIR=$(spike_dir "$TEST_ROOT/slow-agents-measurements")
 expect_grep -F '"ok":false' "$SLOW_AGENTS_DIR/agents.json"
 expect_grep -F '"ok":true' "$SLOW_AGENTS_DIR/panes.json"
@@ -279,13 +309,11 @@ fi
 expect_grep -F '"ok":false' "$LATE_LIST_DIR/panes.json"
 expect_grep -F 'pane mix: CLI unavailable (answered after sampling ended)' <<< "$LATE_LIST_OUTPUT"
 
-# sample(1) takes time to attach before it samples. Here the fake takes 0.5 s, longer
-# than the query offset, so a prowl list that answers at once does so before sampling
-# begins. That snapshot is refused.
+# Simulate sample(1) attaching only after the query has returned. That snapshot is refused.
 EARLY_TIMES="$TEST_ROOT/early-times"
 mkdir -p "$EARLY_TIMES"
 EARLY_OUTPUT=$(run_spike "$TEST_ROOT/early-measurements" \
-  PROWL_FAKE_SAMPLE_ATTACH=0.5 PROWL_FAKE_TIMES_DIR="$EARLY_TIMES")
+  PROWL_FAKE_SAMPLE_AFTER_LIST=1 PROWL_FAKE_TIMES_DIR="$EARLY_TIMES")
 EARLY_DIR=$(spike_dir "$TEST_ROOT/early-measurements")
 awk -v start="$(cat "$EARLY_TIMES/sample-started")" -v answered="$(cat "$EARLY_TIMES/list-answered")" \
   'BEGIN { exit !(answered < start) }' || {
@@ -298,8 +326,7 @@ grep -Fq 'answered before sampling started' "$EARLY_DIR/panes.json" || {
 }
 expect_grep -F 'pane mix: CLI unavailable (answered before sampling started)' <<< "$EARLY_OUTPUT"
 
-# With the same attach delay, a snapshot answered late in the sampling, but still
-# inside it, is kept.
+# An answer late in the sample, but still inside it after a slow attach, is kept.
 ATTACH_TIMES="$TEST_ROOT/attach-times"
 mkdir -p "$ATTACH_TIMES"
 ATTACH_OUTPUT=$(run_spike "$TEST_ROOT/attach-measurements" \
@@ -332,6 +359,7 @@ expect_grep -F "is not served by pid $$" "$(spike_dir "$TEST_ROOT/other-owner-me
 
 # A socket override that the sampled process serves is honored.
 OVERRIDE_OUTPUT=$(run_spike "$TEST_ROOT/override-measurements" \
+  PROWL_FAKE_TIMES_DIR="$TEST_ROOT/override-measurements" PROWL_FAKE_LIST_DELAY=0 \
   PROWL_CLI_SOCKET="$FOREIGN_SOCKET" PROWL_FAKE_SERVED_SOCKET="$FOREIGN_SOCKET")
 expect_grep -F 'pane mix: total=3' <<< "$OVERRIDE_OUTPUT"
 

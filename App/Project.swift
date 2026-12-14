@@ -57,6 +57,55 @@ let linkGhosttyCLIScript = """
   ln -sfh "$EXECUTABLE_NAME" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/ghostty"
   """
 
+// The regular Prowl scheme keeps all tests in ProwlTests for Xcode and -only-testing.
+// Make supplies a file partition to the hidden schemes. Keep the extra targets
+// empty for indexing when the partition is absent.
+let testTargets: [Target] = (0..<9).map { index in
+  let name = index == 0 ? "ProwlTests" : "ProwlTests\(index)"
+  let exclusions = index == 0 ? "$(PROWL_SKIP_ProwlTests)" : "$(PROWL_SKIP_\(name):default=*.swift)"
+  return .target(
+    name: name,
+    destinations: .macOS,
+    product: .unitTests,
+    bundleId: "com.onevcat.prowlTests" + (index == 0 ? "" : String(index)),
+    infoPlist: nil,
+    // `Fixtures` goes into the test bundle as one folder, not as separate files.
+    resources: [.folderReference(path: "Tests/Fixtures")],
+    buildableFolders: [
+      .folder("Tests", exceptions: .exceptions([.exception(excluded: ["Fixtures"])]))
+    ],
+    dependencies: [
+      .target(name: "Prowl"),
+      .package(product: "DependenciesTestSupport"),
+      .package(product: "OrderedCollections"),
+      .package(product: "ProwlCLIShared"),
+    ],
+    settings: .settings(
+      base: [
+        "EXCLUDED_SOURCE_FILE_NAMES": .string(exclusions),
+        "OTHER_SWIFT_FLAGS": "$(inherited) $(PROWL_TEST_FLAGS)",
+      ],
+      configurations: configurations("Tests"),
+      defaultSettings: .none
+    )
+  )
+}
+
+func checkScheme(_ name: String, targets: [Target]) -> Scheme {
+  .scheme(
+    name: name,
+    hidden: true,
+    buildAction: .buildAction(targets: ["Prowl"]),
+    testAction: .targets(
+      targets.map { .testableTarget(target: .target($0.name), parallelization: .enabled) },
+      // Parallelize bundles. Within a host, TestStore can move unrelated work to the main thread.
+      arguments: .arguments(environmentVariables: ["SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"]),
+      configuration: .debug,
+      options: .options(language: "en", region: "US")
+    )
+  )
+}
+
 let project = Project(
   name: "Prowl",
   options: .options(
@@ -143,27 +192,10 @@ let project = Project(
         defaultSettings: .none
       )
     ),
-    .target(
-      name: "ProwlTests",
-      destinations: .macOS,
-      product: .unitTests,
-      bundleId: "com.onevcat.prowlTests",
-      infoPlist: nil,
-      // `Fixtures` goes into the test bundle as one folder, not as separate files.
-      resources: [.folderReference(path: "Tests/Fixtures")],
-      buildableFolders: [
-        .folder("Tests", exceptions: .exceptions([.exception(excluded: ["Fixtures"])]))
-      ],
-      dependencies: [
-        .target(name: "Prowl"),
-        .package(product: "DependenciesTestSupport"),
-        .package(product: "OrderedCollections"),
-        .package(product: "ProwlCLIShared"),
-      ],
-      settings: .settings(configurations: configurations("Tests"), defaultSettings: .none)
-    ),
-  ],
+  ] + testTargets,
   schemes: [
+    checkScheme("ProwlChecks", targets: testTargets),
+    checkScheme("ProwlCIChecks", targets: Array(testTargets.prefix(3))),
     .scheme(
       name: "Prowl",
       buildAction: .buildAction(targets: ["Prowl"]),

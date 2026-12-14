@@ -29,8 +29,10 @@ class SourceMtimeTests(unittest.TestCase):
     def save(self):
         module.save(self.root, ["Source.swift"], self.manifest)
 
-    def test_app_scope_excludes_cli_owned_inputs(self):
+    def test_app_scope_includes_shared_build_inputs_but_not_cli_sources(self):
         files = ["CLI/Package.swift", "Shared/Sources/ProwlCLIShared/Model.swift",
+                 "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift", "Mirror/Relay/Tests/Sample.swift",
+                 "Mirror/iOS/Config/Project-Debug.xcconfig", "Mirror/iOS/ProwlMirror-iOS/Screen.swift",
                  "App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"]
         for name in files:
             path = self.root / name
@@ -40,14 +42,73 @@ class SourceMtimeTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "add", "--", *files], check=True)
         app = set(module.tracked_inputs(self.root, "app"))
         cli = set(module.tracked_inputs(self.root, "cli"))
-        self.assertEqual(app, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift"})
-        self.assertFalse(app & cli)
+        self.assertEqual(app & cli, {"Shared/Sources/ProwlCLIShared/Model.swift",
+                                     "Mirror/Relay/Sources/MirrorRelayProtocol/Packet.swift"})
+        self.assertEqual(app - cli, {"App/Sources/Support/Model.swift", "App/Tests/ModelTests.swift",
+                                     "Mirror/iOS/Config/Project-Debug.xcconfig"})
+        self.assertNotIn("Mirror/iOS/ProwlMirror-iOS/Screen.swift", app | cli)
 
     def test_restores_only_identical_content(self):
         self.save()
         os.utime(self.source, ns=(2000000000, 2000000000))
         self.assertEqual(module.restore(self.root, ["Source.swift"], self.manifest), 1)
         self.assertEqual(self.source.stat().st_mtime_ns, 1000000000)
+
+    def catalog(self):
+        catalog = self.root / "App/Sources/Assets.xcassets"
+        group = catalog / "Icon.imageset"
+        group.mkdir(parents=True)
+        icon = group / "icon.png"
+        icon.write_bytes(b"one")
+        for path in [catalog, group, icon]:
+            os.utime(path, ns=(1000000000, 1000000000))
+        names = [icon.relative_to(self.root).as_posix()]
+        module.save(self.root, names, self.manifest)
+        return catalog, group, icon, names
+
+    def test_restores_catalog_and_group_times_only_for_the_same_tree(self):
+        catalog, group, icon, names = self.catalog()
+        for path in [catalog, group, icon]:
+            os.utime(path, ns=(2000000000, 2000000000))
+        module.restore(self.root, names, self.manifest)
+        for path in [catalog, group, icon]:
+            self.assertEqual(path.stat().st_mtime_ns, 1000000000)
+
+        icon.write_bytes(b"two")
+        for path in [catalog, group]:
+            os.utime(path, ns=(2000000000, 2000000000))
+        module.restore(self.root, names, self.manifest)
+        for path in [catalog, group]:
+            self.assertEqual(path.stat().st_mtime_ns, 2000000000)
+
+    def test_catalog_with_an_extra_file_directory_or_link_keeps_its_new_time(self):
+        catalog, group, icon, names = self.catalog()
+        extra = group / "extra"
+        for kind in ("file", "folder", "link"):
+            with self.subTest(kind=kind):
+                if kind == "file":
+                    extra.write_bytes(b"two")
+                elif kind == "folder":
+                    extra.mkdir()
+                else:
+                    extra.symlink_to(icon)
+                os.utime(catalog, ns=(2000000000, 2000000000))
+                module.restore(self.root, names, self.manifest)
+                self.assertEqual(catalog.stat().st_mtime_ns, 2000000000)
+                if kind == "folder":
+                    extra.rmdir()
+                else:
+                    extra.unlink()
+
+    def test_removing_a_tracked_asset_invalidates_the_catalog(self):
+        catalog, group, _, names = self.catalog()
+        extra = group / "alternate.png"
+        extra.write_bytes(b"two")
+        module.save(self.root, names + [extra.relative_to(self.root).as_posix()], self.manifest)
+        extra.unlink()
+        os.utime(catalog, ns=(2000000000, 2000000000))
+        module.restore(self.root, names, self.manifest)
+        self.assertEqual(catalog.stat().st_mtime_ns, 2000000000)
 
     def test_changed_content_keeps_new_time_even_with_same_size(self):
         self.save()

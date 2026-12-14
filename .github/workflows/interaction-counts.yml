@@ -54,14 +54,20 @@ jobs:
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
           base_sha="$(git merge-base origin/main "$head_sha")"
+          read -r -a build_settings <<< "$PROWL_CI_BUILD_SETTINGS"
           mkdir -p build/perf
+          # The other revision can use a different Ghostty commit. Allow Zig
+          # only for the source fallback, as in setup-macos.
+          ensure_ghostty() {
+            MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
+          }
           build_app() {
             make embed-cli-debug embed-docs embed-skills ensure-project
             xcodebuild build -workspace Prowl.xcworkspace -scheme Prowl -configuration Debug \
               -destination "platform=macOS" -derivedDataPath "$PROWL_DERIVED_DATA_PATH" \
               -skipMacroValidation -clonedSourcePackagesDirPath ~/Library/Caches/prowl-spm-cache/SourcePackages \
               CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-              SWIFT_COMPILATION_MODE=incremental $PROWL_CI_BUILD_SETTINGS 2>&1 | mise exec -- xcsift -w --format toon
+              SWIFT_COMPILATION_MODE=incremental "${build_settings[@]}" 2>&1 | mise exec -- xcsift -w --format toon
             local app="$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
             codesign --force --deep --sign - "$app"
             rm -rf "build/perf/$1"
@@ -71,11 +77,11 @@ jobs:
           if [ "$base_sha" != "$head_sha" ]; then
             git checkout --quiet "$base_sha"
             git submodule update --init --recursive --quiet
-            make ensure-ghostty
+            ensure_ghostty
             build_app base
             git checkout --quiet "$head_sha"
             git submodule update --init --recursive --quiet
-            make ensure-ghostty
+            ensure_ghostty
           fi
           build_app head
           printf '%s\n' "$base_sha" > build/perf/base-sha
@@ -92,6 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-26, xcode-27]
+        # Keep both revisions together. A timing run must not compete with LLDB.
+        mode: [counts, timing]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -110,37 +118,49 @@ jobs:
           xcodebuild -version
       - name: Measure
         shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
           script=scripts/measure-interaction-counts.py
           variants=(head)
-          [ -f build/perf/base/app.zip ] && variants=(base head)
+          if ! cmp -s build/perf/base-sha build/perf/head-sha; then
+            variants=(base head)
+          fi
           for variant in "${variants[@]}"; do
             ditto -x -k "build/perf/$variant/app.zip" "build/perf/$variant"
-            sha="$(cat "build/perf/$variant-sha" | cut -c1-8)"
-            xcrun python3 "$script" --app "build/perf/$variant/Prowl Debug.app" --rounds 5 --count-bodies \
-              --label "$variant $sha" --output "build/perf/counts-$variant.json"
           done
-          # Two alternating blocks per app, so drift on the runner lands on both sides.
-          for block in 1 2; do
+          measure_app() {
+            local variant="$1" sha
+            shift
+            sha="$(cat "build/perf/$variant-sha")"
+            xcrun python3 "$script" --mode "$MODE" --app "build/perf/$variant/Prowl Debug.app" \
+              --app-commit "$sha" --label "$variant ${sha:0:8}" "$@"
+          }
+          if [[ "$MODE" == counts ]]; then
             for variant in "${variants[@]}"; do
-              sha="$(cat "build/perf/$variant-sha" | cut -c1-8)"
-              xcrun python3 "$script" --mode timing --app "build/perf/$variant/Prowl Debug.app" --rounds 6 \
-                --label "$variant $sha" --output "build/perf/timing-$variant-$block.json"
+              measure_app "$variant" --rounds 5 --count-bodies --output "build/perf/counts-$variant.json"
             done
-          done
-          python3 "$script" --merge build/perf/timing-head-*.json --output build/perf/timing-head.json
-          if [ -f build/perf/counts-base.json ]; then
-            python3 "$script" --merge build/perf/timing-base-*.json --output build/perf/timing-base.json
-            python3 "$script" --compare build/perf/counts-base.json build/perf/counts-head.json --markdown "$GITHUB_STEP_SUMMARY"
-            python3 "$script" --compare build/perf/timing-base.json build/perf/timing-head.json --markdown "$GITHUB_STEP_SUMMARY"
           else
-            python3 "$script" --summarize build/perf/counts-head.json build/perf/timing-head.json --markdown "$GITHUB_STEP_SUMMARY"
+            # Alternate the apps so drift on the runner affects both revisions.
+            for block in 1 2; do
+              for variant in "${variants[@]}"; do
+                measure_app "$variant" --rounds 6 --output "build/perf/timing-$variant-$block.json"
+              done
+            done
+            for variant in "${variants[@]}"; do
+              python3 "$script" --merge build/perf/timing-"$variant"-*.json --output "build/perf/timing-$variant.json"
+            done
+          fi
+          if [[ ${#variants[@]} == 2 ]]; then
+            python3 "$script" --compare "build/perf/$MODE-base.json" "build/perf/$MODE-head.json" --markdown "$GITHUB_STEP_SUMMARY"
+          else
+            python3 "$script" --summarize "build/perf/$MODE-head.json" --markdown "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: interaction-counts-${{ matrix.runner }}-${{ github.run_id }}
+          name: interaction-counts-${{ matrix.runner }}-${{ github.run_id }}-${{ matrix.mode }}
           path: build/perf/*.json
           if-no-files-found: ignore
           retention-days: 30
