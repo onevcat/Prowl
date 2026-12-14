@@ -9,6 +9,14 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Scan the SDK during the standalone CLI restore
+      if: env.PROWL_METAL_DIR == ''
+      shell: bash
+      run: |
+        dir="$(mktemp -d "$RUNNER_TEMP/prowl-cli-sdk.XXXXXX")"
+        echo "PROWL_CLI_SDK_DIR=$dir" >> "$GITHUB_ENV"
+        bash scripts/ci-sdk-stat-cache.sh prepare "$dir" </dev/null >"$dir/log" 2>&1 &
+
     - name: Identify the toolchain and embedded tools
       if: env.XCODE_CACHE_ID == ''
       shell: bash
@@ -37,10 +45,20 @@ runs:
           ${{ runner.os }}-${{ runner.arch }}-cli-spm-v4-${{ env.XCODE_CACHE_ID }}-${{ hashFiles('CLI/Package.swift', 'CLI/Package.resolved', 'Shared/Package.swift', 'Mirror/Relay/Package.swift', 'Makefile', 'App/Config/Version.xcconfig', 'scripts/ci-source-mtimes.py') }}-
           ${{ runner.os }}-${{ runner.arch }}-cli-spm-v4-${{ env.XCODE_CACHE_ID }}-
 
-    - name: Restore unchanged CLI source times
+    - name: Restore unchanged CLI source times and prepare SwiftPM
       if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'
       shell: bash
-      run: python3 scripts/ci-source-mtimes.py restore
+      run: |
+        python3 scripts/ci-source-mtimes.py restore
+        # The app job has already scanned the same SDK. On a short restore,
+        # leave any unfinished scan to SwiftPM instead of delaying the build.
+        dir="${PROWL_CLI_SDK_DIR:-${PROWL_METAL_DIR:-}}"
+        if [[ -n "$dir" ]]; then
+          for root in CLI/.build/out Mirror/Relay/.build/out; do
+            PROWL_DERIVED_DATA_PATH="$root" bash scripts/ci-sdk-stat-cache.sh install "$dir" \
+              || echo "SwiftPM will check the SDK cache in $root."
+          done
+        fi
 
     - name: CLI cache key for the save step
       if: inputs.stage-tools != 'true' || steps.tools.outputs.cache-hit != 'true'

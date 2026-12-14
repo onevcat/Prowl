@@ -218,6 +218,14 @@ Recheck the fields when the launcher or Xcode changes. Compare hashes
 without printing the environment. Preserve variables that select tools,
 build inputs, signing, or session identity.
 
+The shared compiler cache on this Mac occupied 117 GiB. Compare a
+fresh project cache before blaming the size. Five pairs of matching
+edits alternated the first build of each variation between the shared
+and isolated caches. Each cache kept its own build state at the same
+path. Each edit scheduled three Swift inputs and verified the same
+identifiers. The medians were 60.52 and 60.07 s. The difference did
+not justify a second persistent cache. Leave the shared cache intact.
+
 ## Incremental dependency scans
 
 Test `SWIFT_ENABLE_INCREMENTAL_SCAN` with the same command environment
@@ -242,6 +250,30 @@ it also scheduled 588. The two additions took 95.32 and 98.41 s, the
 removals 91.96 and 90.63 s. Only a body edit can be expected to keep
 the small input set in this comparison. Check the input counts and
 invalidation behavior again after a Swift or Xcode upgrade.
+
+On the `xcode-27` image used in [run 3784](https://github.com/onevcat/Prowl/actions/runs/49179843166),
+Xcode 27.1 printed the setting from the xcconfig. All nine app driver
+commands omitted the flag. The same check on Xcode 27.2 showed the flag
+with and without compiler caching. Inspect the actual driver command
+before attributing a change in hosted time to incremental scanning.
+
+An additional series on the development Mac illustrates the variation
+between sessions. Four cold tests used the same paths, empty build and
+compiler caches, and the same 2,173 Swift inputs. The command took 181.88,
+175.14, 177.07 and 176.09 s with the setting off, on, on and off. The
+slowdown relative to the earlier series occurred in both configurations.
+With the normal checkout paths, four new edits took 62.75–64.94 s. One
+previous edit took 79.87 s after a build with twelve cache hits. That edit
+scheduled the whole 61-file test bundle as well as the two app inputs.
+Record the actual input count for each trial.
+
+Keep failed launches separate from successful timings. One local trial
+failed before the first case of ProwlTests8. LaunchServices returned
+`-600` (`procNotFound`) about 10 ms after launchd reported the process.
+Eight other hosts completed. The missing host was suspended, and Make
+failed the benchmark. A fresh run of all four scenarios passed. Check
+the launch sections of the action log and the system log if this recurs.
+Do not count a partial suite as a faster run.
 
 ## Short-lived child processes
 
@@ -493,6 +525,22 @@ Keep Xcode's own check. A failed scan, missing path or ambiguous match
 leaves preparation to Xcode. On the development Mac a separate 1.59 s
 scan produced a cache that the same tool validated in 0.02 s.
 
+Starting the scan after the Metal check still left a wait of 10.5–23.0 s
+in the nine app jobs of run 3784. Start the scan alongside the Metal
+check. The macOS SDK lives outside the Metal volume. Wait for both tasks
+before the app build. Compare the completion messages and the time
+between the last archive restore and the end of the Metal step.
+
+SwiftPM also keeps an SDK cache for each package under `.build/out`.
+The standalone CLI job can scan the SDK while the packages download.
+On an app job that needs a local build of the embedded tools, reuse the
+app's scan. Give each build directory an independent copy. A local
+probe built two packages, replaced their stale entries with copies of
+one scan, and compiled a change in each. Validation took 0.02 and 0.01 s.
+If the scan is unfinished, the path is missing or the SDK identifiers
+differ, let SwiftPM prepare the cache. Recheck its directory layout
+and the `Prepared` messages on both package paths after a toolchain change.
+
 The app runners previously downloaded more than 1 GB each. One [sequential restore](https://github.com/onevcat/Prowl/actions/runs/49149810387)
 took 80–91 s per Mac. The local Node action uses the
 [Actions cache library](https://github.com/actions/toolkit/tree/main/packages/cache)
@@ -568,6 +616,14 @@ comparisons in parallel on separate machines. Keep all timing blocks for
 one OS on the same machine. Check for five count samples and twelve
 timing samples per interaction and revision. Confirm the revision in
 each JSON report against the build artifact.
+
+The [first parallel comparison](https://github.com/onevcat/Prowl/actions/runs/49181503146)
+took 24m07s including the 12m45s build job. The two earlier sequential
+workflows took 31m03s and 38m53s. The first count samples arrived 87 and
+105 s into their measurement steps. The two count jobs took 10m02s and
+11m13s. Both timing jobs finished within 7m16s. All four jobs started
+within one second of each other. Check the additional runner demand
+when using the `perf` label on several PRs at once.
 
 ## Upgrade checks
 

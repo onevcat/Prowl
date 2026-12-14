@@ -18,13 +18,21 @@ runs:
     # relinks the macro plugins, and that recompiles the App and its tests (docs-ai 016.010).
     # After the unmount, Xcode finds the toolchain at a path that depends only on its content.
     # The system mounts it on first use, so ask for it before the unmount too.
-    # Only cache downloads run during the unmount. Join before invoking any build tool.
+    # The scanner reads the macOS SDK, outside the Metal mount. Join both tasks
+    # before using the restored products or starting a build.
     - name: Prepare Metal and the SDK during cache downloads
       shell: bash
       run: |
         dir="$(mktemp -d "$RUNNER_TEMP/prowl-metal.XXXXXX")"
         echo "PROWL_METAL_DIR=$dir" >> "$GITHUB_ENV"
         (
+          sdk_pid=""
+          if [[ -n "${PROWL_CI_TEST_SLICE:-}" ]]; then
+            (
+              bash scripts/ci-sdk-stat-cache.sh prepare "$dir" && echo "SDK scan finished after ${SECONDS}s"
+            ) &
+            sdk_pid=$!
+          fi
           xcodebuild -showComponent metalToolchain >/dev/null || true
           for mount in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*; do
             [ -e "$mount" ] || continue
@@ -36,8 +44,9 @@ runs:
           if grep -q 'cryptexd' <<<"$toolchain"; then
             echo "::warning::The Metal toolchain path is random, so incremental builds recompile the App."
           fi
-          if [[ -n "${PROWL_CI_TEST_SLICE:-}" ]]; then
-            bash scripts/ci-sdk-stat-cache.sh prepare "$dir" || echo "Xcode will scan the SDK during the build."
+          echo "Metal path check finished after ${SECONDS}s"
+          if [[ -n "$sdk_pid" ]]; then
+            wait "$sdk_pid" || echo "Xcode will scan the SDK during the build."
           fi
           touch "$dir/done"
         ) </dev/null >"$dir/log" 2>&1 &

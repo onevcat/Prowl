@@ -31,7 +31,8 @@ esac
     def invoke(self, action, **settings):
         script = Path(__file__).with_name("ci-sdk-stat-cache.sh")
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
-                   PROWL_DERIVED_DATA_PATH=str(self.destination.parent), **settings)
+                   PROWL_DERIVED_DATA_PATH=str(self.destination.parent))
+        env.update(settings)
         return subprocess.run(["bash", script, action, self.root], env=env, capture_output=True, text=True)
 
     def test_only_replace_the_matching_archive_entry_after_restore(self):
@@ -42,6 +43,18 @@ esac
         self.assertEqual(self.invoke("install").returncode, 0)
         self.assertEqual(self.cached.read_text(), "new")
         self.assertEqual(other.read_text(), "untouched")
+
+    def test_one_scan_can_seed_two_independent_swiftpm_builds(self):
+        other = self.root / "Relay/.build/out/SDKStatCaches.noindex"
+        other.mkdir(parents=True)
+        second = other / self.cached.name
+        second.write_text("other")
+        self.assertEqual(self.invoke("prepare").returncode, 0)
+        self.assertEqual(self.invoke("install").returncode, 0)
+        self.assertEqual(self.invoke("install", PROWL_DERIVED_DATA_PATH=str(other.parent)).returncode, 0)
+        self.assertEqual([self.cached.read_text(), second.read_text()], ["new", "new"])
+        self.cached.write_text("updated")
+        self.assertEqual(second.read_text(), "new")
 
     def test_ambiguous_or_missing_paths_are_left_to_xcode(self):
         second = self.destination / "macosx27.0-26A425-other.sdkstatcache"
