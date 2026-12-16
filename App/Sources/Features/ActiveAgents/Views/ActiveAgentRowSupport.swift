@@ -91,8 +91,7 @@ struct ActiveAgentRowContextMenu: View {
     if let directory, entry.remote == nil {
       Divider()
       Button("Copy Path") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(directory.path, forType: .string)
+        copyToClipboard(directory.path)
       }
       .help("Copy the agent's working directory path")
       Button("Reveal in Finder") {
@@ -101,21 +100,33 @@ struct ActiveAgentRowContextMenu: View {
       .help("Reveal the agent's working directory in Finder")
     }
 
-    if let transcriptPath = entry.session?.transcriptPath {
+    if let session = entry.session {
       Divider()
-      Button("Copy Session Path") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(transcriptPath.path, forType: .string)
+      Button("Copy Session ID") {
+        copyToClipboard(session.id)
       }
-      .help("Copy the on-disk path of this agent's session log")
-      Button("Reveal Session in Finder") {
-        NSWorkspace.shared.selectFile(
-          transcriptPath.path,
-          inFileViewerRootedAtPath: transcriptPath.deletingLastPathComponent().path
-        )
+      .help("Copy this agent's native session ID")
+
+      if let transcriptPath = session.transcriptPath {
+        Button("Copy Session Path") {
+          copyToClipboard(transcriptPath.path)
+        }
+        .help("Copy the on-disk path of this agent's session log")
+        Button("Reveal Session in Finder") {
+          NSWorkspace.shared.selectFile(
+            transcriptPath.path,
+            inFileViewerRootedAtPath: transcriptPath.deletingLastPathComponent().path
+          )
+        }
+        .help("Select this agent's session log in Finder")
       }
-      .help("Select this agent's session log in Finder")
     }
+  }
+
+  private func copyToClipboard(_ text: String) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
   }
 
   /// The catalog is read when the menu opens, so file edits show without a relaunch.

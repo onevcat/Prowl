@@ -69,8 +69,8 @@ An agent on a remote host behind the pane's `ssh` starts its subtitle with a net
 glyph and `user@host`. When the host has not confirmed the agent for 10 s, the pill keeps
 the last state in grey, and "Last seen … ago" (or "Status unavailable") appears under it.
 A grey **Unknown** pill means the host confirms the agent but nothing decides its state.
-The tooltip, in the panel and in the island roster, gives the reason. The context menu has
-no Copy Path or Reveal in Finder for a remote agent. See
+The tooltip, in the panel and in the island roster, gives the reason. For remote agents,
+the context menu omits Copy Path, Reveal in Finder, and all session actions. See
 [agent detection](agent-detection.md#remote-agents-over-ssh).
 
 ## Interactions
@@ -88,12 +88,13 @@ no Copy Path or Reveal in Finder for a remote agent. See
     switching to it.
   - **Copy Path** / **Reveal in Finder** — the agent's working directory (or
     its owning worktree's directory when the agent hasn't reported one).
+  - **Copy Session ID** — copies the local agent's native session ID to the
+    clipboard. It appears as soon as Prowl identifies the session, even
+    without a transcript file (for example, Amp and OpenCode sessions).
   - **Copy Session Path** / **Reveal Session in Finder** — the on-disk session
     log of the agent's native session (e.g. Claude Code's
-    `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`). Shown only when
-    Prowl has resolved the session to a file (see
-    [agent-detection](agent-detection.md)); agents with server-side or
-    store-only sessions (e.g. Amp threads) don't offer it.
+    `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`). These two actions
+    appear only when [Prowl finds the transcript file](agent-detection.md).
 - **Keyboard navigation:** `⌥⌃↓` next agent, `⌥⌃↑` previous agent (wraps), in the panel's
   display order.
 - **Resize** the panel by dragging its top edge (height is remembered).
