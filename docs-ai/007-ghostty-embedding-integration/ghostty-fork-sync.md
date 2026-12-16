@@ -10,13 +10,13 @@ Prowl embeds GhosttyKit from `ThirdParty/ghostty`. The submodule points to the `
 - Fork remote: `git@github.com:onevcat/ghostty.git`
 - Per-version patched branches: `release/v<UPSTREAM_TAG>-patched`
 - Current patched branch: `release/v1.4.0-patched`
-- Current pinned tip: `d10d848d0` on `prowl/cjk-font-fallback` (upstream `v1.4.0` + 8 patches)
+- Current pinned tip: `d10d848d0` (upstream `v1.4.0` + 8 patches)
 
 Each patched branch starts at the matching upstream tag and only adds onevcat patches. Do not rewrite an existing patched branch after publishing it.
 
 ## Current Patches
 
-Patches 1–7 are on `release/v1.4.0-patched`. Patch 8 extends that branch. When upgrading to a new upstream
+Listed in topological order on `release/v1.4.0-patched`. When upgrading to a new upstream
 tag, cherry-pick these commits, not older copies on previous branches.
 
 1. `5a9ce021f` — `embedded: expose surface child PID`
@@ -64,8 +64,8 @@ tag, cherry-pick these commits, not older copies on previous branches.
      result, then rank coverage above sans-serif and monospace. Keep explicit fonts intact.
    - Tests: `CJK fallback`. Drop once upstream handles both discovery and already-loaded faces.
      See [075.004](../075-terminal-config-source/004-cjk-automatic-fallback.md).
-   - Keep the feature ref reachable until the patch is on the patched branch. This pin
-     uses the source build until matching artifacts and checksums are available.
+   - This is the commit the submodule points at. Matching artifacts use release tag
+     `xcframework-d10d848d0ed51ed3d3db2d61941293520602a61f-prowl-v1`.
 
 Patches dropped on the way to `v1.4.0`: the foreground process group patches (replaced by
 upstream `ghostty_surface_foreground_pid`) and the text free ABI and lazy display link
