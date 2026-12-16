@@ -118,6 +118,11 @@ extension ConfigSyncClient: DependencyKey {
     @Sendable func localSync() throws -> ConfigSync {
       ConfigSync(paths: paths, shell: try ConfigSyncShell.current(environment: environment()))
     }
+    /// Without `sync.json` this Mac is not connected. The check comes before `localSync()`, which
+    /// can start `xcode-select` to find Git.
+    @Sendable func isConnected() -> Bool {
+      FileManager.default.fileExists(atPath: paths.state.path(percentEncoded: false))
+    }
     @Sendable func mapped<T: Sendable>(_ body: @Sendable () async throws -> T) async throws -> T {
       do {
         return try await body()
@@ -159,8 +164,14 @@ extension ConfigSyncClient: DependencyKey {
       pauseAutomaticSync: { code, message in
         try await mapped { try await sync().pauseAutomaticSync(code: code, message: message) }
       },
-      automaticSnapshot: { (try? await localSync().automaticSnapshot()) ?? .notConnected },
-      localCheck: { (try? await localSync().localCheck()) ?? .unknown },
+      automaticSnapshot: {
+        guard isConnected() else { return .notConnected }
+        return (try? await localSync().automaticSnapshot()) ?? .notConnected
+      },
+      localCheck: {
+        guard isConnected() else { return .nothing }
+        return (try? await localSync().localCheck()) ?? .unknown
+      },
       changes: { ConfigSyncWatch.changes(root: root) }
     )
   }

@@ -9,8 +9,10 @@ nonisolated enum ConfigSyncChange: Equatable, Sendable {
   case state
 }
 
-/// An FSEvents stream on `<root>`. The store watch of 101 watches named files; automatic sync needs
-/// the whole `config/` tree, and a `config/` that a rename puts in place.
+/// An FSEvents stream on `<root>/config` and `<root>/sync.json`. The store watch of 101 watches named
+/// files; automatic sync needs the whole `config/` tree, and a `config/` that a rename puts in place.
+/// The stream does not watch `<root>` itself: the default worktrees are in `<root>/repos`, and a build
+/// there makes many file events that automatic sync does not use.
 nonisolated final class ConfigSyncWatch: @unchecked Sendable {
   private let root: String
   private let continuation: AsyncStream<ConfigSyncChange>.Continuation
@@ -37,6 +39,12 @@ nonisolated final class ConfigSyncWatch: @unchecked Sendable {
     self.continuation = continuation
   }
 
+  /// The paths that the stream watches. `WatchRoot` reports a `config/` that is removed or put in
+  /// place, and FSEvents also watches a path to a file that does not exist yet.
+  static func watchedPaths(root: String) -> [String] {
+    [root + "/config", root + "/sync.json"]
+  }
+
   /// The change kind of one path from the stream, or `nil` for a path that does not matter.
   static func classify(_ path: String, root: String) -> ConfigSyncChange? {
     let config = root + "/config"
@@ -57,10 +65,12 @@ nonisolated final class ConfigSyncWatch: @unchecked Sendable {
       watch.deliver(Array(list.prefix(count)))
     }
     let flags = UInt32(
-      kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
+      kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer
+        | kFSEventStreamCreateFlagWatchRoot)
+    let paths = Self.watchedPaths(root: root) as CFArray
     guard
       let stream = FSEventStreamCreate(
-        nil, callback, &context, [root] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags)
+        nil, callback, &context, paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags)
     else { return }
     self.stream = stream
     FSEventStreamSetDispatchQueue(stream, queue)
