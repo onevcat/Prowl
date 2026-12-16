@@ -83,7 +83,8 @@ nothing staged). Before each push, it scans each outgoing commit (`git log -p --
 
 - `data.findings[]` of `setup` and of `pull`/`push`/`sync`: `stage` (`commit` | `push`), `commit`
   (push only), `path`, `line`, `kind` (`github_token` | `openai_key` | `anthropic_key` |
-  `slack_token` | `aws_key` | `private_key` | `home_path`), `preview` (the start of the value and its
+  `slack_token` | `aws_key` | `google_key` | `xai_key` | `gitlab_token` | `hugging_face_token` |
+  `groq_key` | `npm_token` | `stripe_key` | `jwt` | `url_credentials` | `private_key` | `home_path`), `preview` (the start of the value and its
   length, never the value).
 - A blocking finding without `--allow-findings` is `FINDINGS_BLOCK_COMMIT` or `FINDINGS_BLOCK_PUSH`.
   `error.details` holds `findings[]` (the blocking ones) and `advice`. A dry run lists the findings

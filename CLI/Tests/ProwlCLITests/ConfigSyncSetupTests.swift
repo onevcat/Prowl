@@ -490,12 +490,18 @@ final class ConfigSyncSetupTests: XCTestCase {
   func testFailedCommitCanBeRetried() async throws {
     try fixture.writeProfile("A")
     let remote = try fixture.bareRemote("first")
-    let signing = fixture.base.appending(path: "gitconfig-signing")
-    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
-      .write(to: signing, atomically: true, encoding: .utf8)
+    let hooks = fixture.base.appending(path: "failing-hooks")
+    try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+    let hook = hooks.appending(path: "pre-commit")
+    try "#!/bin/sh\nexit 1\n".write(to: hook, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path(percentEncoded: false))
+    let failing = fixture.base.appending(path: "gitconfig-failing-hook")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8)
+      + "[core]\n\thooksPath = \(hooks.path(percentEncoded: false))\n")
+      .write(to: failing, atomically: true, encoding: .utf8)
 
     await assertSyncError(ConfigSyncErrorCode.gitFailed) {
-      _ = try await self.fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": signing.path(percentEncoded: false)])
+      _ = try await self.fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": failing.path(percentEncoded: false)])
         .setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.state.path(percentEncoded: false)))
@@ -503,6 +509,19 @@ final class ConfigSyncSetupTests: XCTestCase {
     _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
     XCTAssertEqual(try fixture.output(["log", "--format=%s"], in: fixture.paths.config).count, 1)
     XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), ["origin"])
+  }
+
+  func testCommitsDoNotSignWhenTheUserConfigSigns() async throws {
+    try fixture.writeProfile("A")
+    let remote = try fixture.bareRemote("first")
+    // A signing program that cannot sign, as a pinentry or 1Password prompt that nobody answers.
+    let signing = fixture.base.appending(path: "gitconfig-signing")
+    try (try String(contentsOf: fixture.gitConfig, encoding: .utf8) + "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+      .write(to: signing, atomically: true, encoding: .utf8)
+
+    _ = try await fixture.sync(extraEnvironment: ["GIT_CONFIG_GLOBAL": signing.path(percentEncoded: false)])
+      .setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(try fixture.output(["log", "--format=%G?"], in: fixture.paths.config), ["N"])
   }
 
   func testConflictOfACherryPickIsNotAMerge() async throws {

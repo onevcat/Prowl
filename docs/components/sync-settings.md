@@ -123,6 +123,14 @@ mkdir -p ~/.prowl
 git clone <your private repository> ~/.prowl/config
 ```
 
+**A second Mac that ran an earlier Prowl, but not this version yet.** That Mac has no
+`~/.prowl/config` yet. If you clone the repository there before the first launch, the
+first launch keeps the cloned files and does not merge the settings of this Mac into
+them. A file that the clone does not have gets the value of this Mac. The settings of
+this Mac stay in `~/.prowl/global.user.json` and its workflows in `~/.prowl/workflows`,
+so nothing is lost, but Prowl does not show them. To keep them, launch this version
+once first, then follow the next case.
+
 **A second Mac that has `~/.prowl/config` already.** Commit its settings first, then
 merge. Without that commit, Git refuses the merge because it would replace files that
 it does not track.
