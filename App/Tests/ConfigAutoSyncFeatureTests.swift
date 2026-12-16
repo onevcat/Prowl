@@ -424,6 +424,54 @@ struct ConfigSyncWatchTests {
     #expect(ConfigSyncWatch.classify("/r/logs/run.md", root: root) == nil)
   }
 
+  @Test func watchesConfigAndStateButNotTheRoot() {
+    // The default worktrees are in `<root>/repos`: a stream on the root gets every build event.
+    #expect(ConfigSyncWatch.watchedPaths(root: "/r") == ["/r/config", "/r/sync.json"])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func reportsAChangeInState() async throws {
+    let root = URL.temporaryDirectory.appending(path: "sync-watch-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(
+      at: root.appending(path: "config", directoryHint: .isDirectory), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let changes = ConfigSyncWatch.changes(root: root)
+    // `sync.json` does not exist when the stream starts, and each write replaces it.
+    let writer = Task {
+      var count = 0
+      while !Task.isCancelled {
+        count += 1
+        try? Data("\(count)".utf8).write(to: root.appending(path: "sync.json"), options: .atomic)
+        await Task.yield()
+      }
+    }
+    defer { writer.cancel() }
+    var iterator = changes.makeAsyncIterator()
+    #expect(await iterator.next() == .state)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func reportsAConfigThatARenamePutsInPlace() async throws {
+    let root = URL.temporaryDirectory.appending(path: "sync-watch-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let config = root.appending(path: "config", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let changes = ConfigSyncWatch.changes(root: root)
+    // `--replace-local` moves a new folder to `config/`.
+    let writer = Task {
+      var count = 0
+      while !Task.isCancelled {
+        count += 1
+        let next = root.appending(path: "config-\(count)", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: config)
+        try? FileManager.default.moveItem(at: next, to: config)
+        await Task.yield()
+      }
+    }
+    defer { writer.cancel() }
+    var iterator = changes.makeAsyncIterator()
+    #expect(await iterator.next() == .config)
+  }
+
   @Test(.timeLimit(.minutes(1))) func reportsAChangeInConfig() async throws {
     let root = URL.temporaryDirectory.appending(path: "sync-watch-\(UUID().uuidString)", directoryHint: .isDirectory)
     let config = root.appending(path: "config", directoryHint: .isDirectory)

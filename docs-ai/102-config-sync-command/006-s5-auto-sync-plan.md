@@ -83,7 +83,7 @@ Undo show for a conflict that the engine made.
 | Trigger | Rule |
 |---|---|
 | Launch | One run 15 s after `.appLaunched`, so that the run does not compete with the start of the app |
-| Local change | An FSEvents stream on `<root>` reports a change in `config/` (not in `config/.git/`, not `.DS_Store`). The run starts after 20 s with no new change, and at most 2 min after the first change of a burst |
+| Local change | An FSEvents stream on `<root>/config` and `<root>/sync.json` reports a change in `config/` (not in `config/.git/`, not `.DS_Store`). The run starts after 20 s with no new change, and at most 2 min after the first change of a burst |
 | Back to the app | `appActivityChanged(isActive: true)` starts a run when the last run that reached the remote is older than 5 min |
 | Retry | After a transient failure: 1, 5, 15, then every 60 min. While a retry waits, the other triggers wait for it too; a success resets it |
 
@@ -218,7 +218,7 @@ paused headline, and the badge.
 | Transient failures | Silent retry, pause after 24 h | Badge on each offline run: a laptop is offline often |
 | Unattended authority | Check again under the lock in `automaticSync()` | The app checks before it calls `transfer`: a CLI setup or an origin change can come between the check and the run |
 | Loop breaker | Count echo pushes only | Count all pushes: a user who edits often would trip it |
-| Watch | FSEvents on `<root>` | The 101 store watch: it reports only the files of the stores |
+| Watch | FSEvents on `<root>/config` and `<root>/sync.json`, not on `<root>`: the default worktrees are in `<root>/repos`, and a stream there gets the file events of every build | The 101 store watch: it reports only the files of the stores |
 
 ## Implementation notes
 
