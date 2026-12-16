@@ -10,12 +10,22 @@ nonisolated public struct SyncFinding: Codable, Equatable, Sendable {
     case push
   }
 
-  public enum Kind: String, Codable, Equatable, Sendable {
+  public enum Kind: String, Codable, Equatable, Sendable, CaseIterable {
     case githubToken = "github_token"
     case openAIKey = "openai_key"
     case anthropicKey = "anthropic_key"
     case slackToken = "slack_token"
     case awsKey = "aws_key"
+    case googleKey = "google_key"
+    case xAIKey = "xai_key"
+    case gitLabToken = "gitlab_token"
+    case huggingFaceToken = "hugging_face_token"
+    case groqKey = "groq_key"
+    case npmToken = "npm_token"
+    case stripeKey = "stripe_key"
+    case jwt = "jwt"
+    /// `scheme://user:password@host`.
+    case urlCredentials = "url_credentials"
     case privateKey = "private_key"
     /// `/Users/<name>/`: a warning, not a block. A workflow can need a path.
     case homePath = "home_path"
@@ -60,12 +70,23 @@ nonisolated public enum ConfigSyncScanner {
   /// letter, digit, `_` or `-`) and a minimum length, so that `task-runner` or `risk-free` do not
   /// match.
   private static let tokenRules: [(SyncFinding.Kind, String)] = [
-    (.githubToken, #"(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_-]{20,}"#),
+    (.githubToken, #"(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{20,}"#),
     (.githubToken, #"(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_-]{20,}"#),
     (.anthropicKey, #"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}"#),
     (.openAIKey, #"(?<![A-Za-z0-9_-])sk-(?!ant-)[A-Za-z0-9_-]{20,}"#),
     (.slackToken, #"(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9_-]{20,}"#),
-    (.awsKey, #"(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}(?![0-9A-Z])"#),
+    (.awsKey, #"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"#),
+    (.googleKey, #"(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"#),
+    (.xAIKey, #"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}"#),
+    (.gitLabToken, #"(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}"#),
+    (.huggingFaceToken, #"(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{30,}"#),
+    (.groqKey, #"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{40,}"#),
+    (.npmToken, #"(?<![A-Za-z0-9_-])npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"#),
+    (.stripeKey, #"(?<![A-Za-z0-9_-])(?:sk|rk)_live_[A-Za-z0-9]{20,}"#),
+    // Header and payload of a JWT both start with `{"`, which is `eyJ` in base64url.
+    (.jwt, #"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#),
+    // A password that starts with `$` is a variable that the shell expands, not a value.
+    (.urlCredentials, #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@"'`]+:(?!\$)[^\s/@"'`]+@"#),
     // A whole line: a sentence that only starts with the header is prose, not a key.
     (.privateKey, #"^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*$"#),
     (.homePath, #"/Users/[^/\s"'`]+/"#),

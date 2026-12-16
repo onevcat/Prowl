@@ -95,6 +95,11 @@ nonisolated public struct ConfigSyncShell: Sendable {
     return environment
   }
 
+  /// Config for each command in the config repository, whatever the user's Git config says. Sync
+  /// commits do not sign: no command here can answer a passphrase or a 1Password prompt, so a
+  /// signed commit waits until the timeout and automatic sync pauses.
+  static let repositoryConfig = ["-c", "commit.gpgSign=false"]
+
   /// `git` with `--git-dir` and `--work-tree` of `repository`, and a ceiling at its parent, so that
   /// Git never finds a different repository.
   /// `extra` sets variables after the inherited `GIT_*` ones are removed (for example a temporary
@@ -104,7 +109,8 @@ nonisolated public struct ConfigSyncShell: Sendable {
   ) async throws -> ConfigSyncProcessOutput {
     let path = repository.path(percentEncoded: false).trimmingSuffix("/")
     return try await run(
-      gitPath, ["--git-dir=\(path)/.git", "--work-tree=\(path)"] + arguments, directory: repository,
+      gitPath, ["--git-dir=\(path)/.git", "--work-tree=\(path)"] + Self.repositoryConfig + arguments,
+      directory: repository,
       ceiling: repository.deletingLastPathComponent(), timeout: timeout, extra: extra)
   }
 

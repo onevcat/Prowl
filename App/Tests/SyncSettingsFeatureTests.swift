@@ -757,3 +757,11 @@ struct SyncSettingsFeatureTests {
     }
   }
 }
+
+struct SyncFindingKindNameTests {
+  @MainActor @Test func everyKindHasAName() {
+    for kind in SyncFinding.Kind.allCases {
+      #expect(SyncFinding.Kind.displayNames[kind] != nil, "\(kind.rawValue) has no name")
+    }
+  }
+}

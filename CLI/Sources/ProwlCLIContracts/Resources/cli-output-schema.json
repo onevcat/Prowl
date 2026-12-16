@@ -6301,6 +6301,15 @@
             "anthropic_key",
             "slack_token",
             "aws_key",
+            "google_key",
+            "xai_key",
+            "gitlab_token",
+            "hugging_face_token",
+            "groq_key",
+            "npm_token",
+            "stripe_key",
+            "jwt",
+            "url_credentials",
             "private_key",
             "home_path"
           ]

@@ -25,6 +25,31 @@ final class ConfigSyncScannerTests: XCTestCase {
     XCTAssertEqual(kinds("-----BEGIN PRIVATE KEY-----"), [.privateKey])
   }
 
+  func testMoreProviderTokensAreFound() {
+    XCTAssertEqual(kinds("ghr_" + String(repeating: "a", count: 36)), [.githubToken])
+    XCTAssertEqual(kinds("ASIA" + String(repeating: "Q", count: 16)), [.awsKey])
+    XCTAssertEqual(kinds("--api-key AIza" + String(repeating: "S", count: 35)), [.googleKey])
+    XCTAssertEqual(kinds("XAI_API_KEY=xai-" + String(repeating: "k", count: 40)), [.xAIKey])
+    XCTAssertEqual(kinds("glpat-" + String(repeating: "g", count: 20)), [.gitLabToken])
+    XCTAssertEqual(kinds("hf_" + String(repeating: "h", count: 34)), [.huggingFaceToken])
+    XCTAssertEqual(kinds("gsk_" + String(repeating: "q", count: 52)), [.groqKey])
+    XCTAssertEqual(kinds("//registry.npmjs.org/:_authToken=npm_" + String(repeating: "n", count: 36)), [.npmToken])
+    XCTAssertEqual(kinds("sk_live_" + String(repeating: "s", count: 24)), [.stripeKey])
+    XCTAssertEqual(kinds("rk_live_" + String(repeating: "r", count: 24)), [.stripeKey])
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    XCTAssertEqual(kinds("Authorization: Bearer \(jwt)"), [.jwt])
+    XCTAssertEqual(kinds("https://deploy:hunter2secret@git.example.com/repo.git"), [.urlCredentials])
+  }
+
+  func testOrdinaryAddressesAreNotCredentials() {
+    XCTAssertEqual(kinds("git@github.com:onevcat/Prowl.git"), [])
+    XCTAssertEqual(kinds("https://user@example.com/repo.git"), [])
+    XCTAssertEqual(kinds("http://localhost:8080/path@v2"), [])
+    XCTAssertEqual(kinds("https://x-access-token:${GITHUB_TOKEN}@github.com/o/r.git"), [])
+    XCTAssertEqual(kinds("hf_hub_download and npm_config_cache and AIzaShort"), [])
+    XCTAssertEqual(kinds("eyJhbGciOiJIUzI1NiJ9 alone is a header"), [])
+  }
+
   func testOrdinaryTextIsNotAFinding() {
     XCTAssertEqual(kinds("run the task-runner with risk-free options"), [])
     XCTAssertEqual(kinds("ask-anthropic-model and sk-short"), [])

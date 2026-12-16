@@ -590,16 +590,7 @@ private struct SyncFindingsSheet: View {
 
   /// The kind, the commit and the masked value: two findings in one file stay apart.
   static func findingText(_ finding: SyncFinding) -> String {
-    let kind =
-      switch finding.kind {
-      case .githubToken: String(localized: "GitHub token")
-      case .openAIKey: String(localized: "OpenAI key")
-      case .anthropicKey: String(localized: "Anthropic key")
-      case .slackToken: String(localized: "Slack token")
-      case .awsKey: String(localized: "AWS key")
-      case .privateKey: String(localized: "Private key")
-      case .homePath: String(localized: "Path of this Mac")
-      }
+    let kind = finding.kind.displayName
     let commit = finding.commit.map { " · \(String($0.prefix(7)))" } ?? ""
     return "\(kind)\(commit) · \(finding.preview)"
   }
@@ -639,4 +630,29 @@ private struct SyncFindingsSheet: View {
     .padding()
     .frame(minWidth: 480)
   }
+}
+
+extension SyncFinding.Kind {
+  /// The name of each kind. A table, not a switch: a switch over every kind is over the complexity
+  /// limit. `SyncFindingKindNameTests` checks that each kind has a name.
+  static let displayNames: [SyncFinding.Kind: String] = [
+    .githubToken: String(localized: "GitHub token"),
+    .openAIKey: String(localized: "OpenAI key"),
+    .anthropicKey: String(localized: "Anthropic key"),
+    .slackToken: String(localized: "Slack token"),
+    .awsKey: String(localized: "AWS key"),
+    .googleKey: String(localized: "Google API key"),
+    .xAIKey: String(localized: "xAI key"),
+    .gitLabToken: String(localized: "GitLab token"),
+    .huggingFaceToken: String(localized: "Hugging Face token"),
+    .groqKey: String(localized: "Groq key"),
+    .npmToken: String(localized: "npm token"),
+    .stripeKey: String(localized: "Stripe key"),
+    .jwt: String(localized: "JSON Web Token"),
+    .urlCredentials: String(localized: "Password in a URL"),
+    .privateKey: String(localized: "Private key"),
+    .homePath: String(localized: "Path of this Mac"),
+  ]
+
+  var displayName: String { Self.displayNames[self] ?? rawValue }
 }
