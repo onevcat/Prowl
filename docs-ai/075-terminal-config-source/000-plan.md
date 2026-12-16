@@ -92,9 +92,10 @@ come from that:
 - **Inject the map even when `font-family` is set** — rejected. Codepoint overrides win over
   the primary font, so a configured CJK-capable font (for example Maple Mono NF CN) would lose
   its CJK glyphs.
-- **Patch Ghostty's discovery** — rejected for now: fork cost and a GhosttyKit rebuild for a
-  problem that configuration can solve.
+- **Patch Ghostty's discovery** — initially deferred in S2. Configuration alone cannot cover
+  missing glyphs or prevent reuse of a serif face loaded for another character.
 
 ## Amendments
 - Updated 2026-10-05: S1 dedicated config file implemented — see [002-dedicated-config-file.md](002-dedicated-config-file.md)
 - Updated 2026-10-05: S2 CJK font fallback implemented — see [003-cjk-font-fallback.md](003-cjk-font-fallback.md); action log in [001-action.md](001-action.md)
+- Updated 2026-12-16: [004](004-cjk-automatic-fallback.md) adds automatic CJK fallback in the Ghostty fork for #1235. S2's configuration rules stay in place.
