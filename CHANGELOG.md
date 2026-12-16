@@ -16,7 +16,7 @@ Prowl can now sync your settings, agent profiles, custom commands, and workflows
 - At the first launch, Prowl moves the settings of earlier versions out of `~/.prowl/global.user.json` and no longer reads that file. If you sync it with your dotfiles, sync `~/.prowl/config/` instead.
 - The values of Agent Profile environment variables stay on this Mac and are not written to the shared settings. A row that comes from another Mac without a value on this one is ignored at launch until you enter one.
 - Prowl protects newer settings changes on disk from being overwritten. **Settings** shows which files Prowl cannot read or write.
-- Prowl moves repository settings folders to the Trash after 30 days of being unused and unchanged. Re-adding a repository within that window preserves its settings.
+- Prowl moves its own per-repository settings folders in `~/.prowl/repo/` to the Trash 30 days after the repository left the sidebar, if nothing changed in them. Adding the repository again within that time keeps its settings. Your repositories and worktrees are never touched.
 
 ### Fixed
 
