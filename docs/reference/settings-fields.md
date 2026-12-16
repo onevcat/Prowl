@@ -23,10 +23,11 @@ For the UI grouping of these into tabs, see [`components/settings.md`](../compon
 JSON is pretty-printed with sorted keys. `<hash>` is the first 8 hex digits of the
 SHA-256 of the repository path (trailing slash removed). Files in the per-name
 directory of earlier versions (`~/.prowl/repo/<repo-name>/`) are copied on first
-load; icons there are read in place. After each launch Prowl moves to the Trash the
-folders in `~/.prowl/repo/` that no repository in the sidebar uses and that did not
-change for 30 days. A repository that you remove and add again in that time keeps
-its settings. Legacy `~/.supacode` is
+load; icons there are read in place. When Prowl first finds a folder in `~/.prowl/repo/`
+that no repository in the sidebar uses, it writes a `.prowl-unused-since` file in it.
+After a launch, Prowl moves to the Trash the unused folders that it found 30 days ago or
+earlier and that did not change in that time. A repository that you add again within 30
+days of its removal keeps its settings, and its folder loses the file. Legacy `~/.supacode` is
 migrated to `~/.prowl` on first launch.
 
 ### Portable config folder
