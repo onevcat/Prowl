@@ -77,7 +77,8 @@ nonisolated public enum ConfigSyncScanner {
     (.slackToken, #"(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9_-]{20,}"#),
     (.awsKey, #"(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"#),
     (.googleKey, #"(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])"#),
-    (.xAIKey, #"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}"#),
+    // An xAI key has letters and digits only, so `xai-grok-4-fast` (a model name) is not one.
+    (.xAIKey, #"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9]{40,}"#),
     (.gitLabToken, #"(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}"#),
     (.huggingFaceToken, #"(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{30,}"#),
     (.groqKey, #"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{40,}"#),
@@ -85,8 +86,14 @@ nonisolated public enum ConfigSyncScanner {
     (.stripeKey, #"(?<![A-Za-z0-9_-])(?:sk|rk)_live_[A-Za-z0-9]{20,}"#),
     // Header and payload of a JWT both start with `{"`, which is `eyJ` in base64url.
     (.jwt, #"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#),
-    // A password that starts with `$` is a variable that the shell expands, not a value.
-    (.urlCredentials, #"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@"'`]+:(?!\$)[^\s/@"'`]+@"#),
+    // A password that starts with `$ { < % \ #` is a placeholder of a shell, a template or a
+    // language (`${TOKEN}`, `{token}`, `\(token)`), and digits and dots only are a port or a
+    // version (`host:8080@`, `alpine:3.19@sha256`). `?` and `#` end the authority, so a query is
+    // not a password. The scheme has at most 32 characters, so a long line costs linear time.
+    (
+      .urlCredentials,
+      ##"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s/:@?#"'`]+:(?![${<%\\#])(?![0-9.]+@)[^\s/@?#"'`]+@"##
+    ),
     // A whole line: a sentence that only starts with the header is prose, not a key.
     (.privateKey, #"^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*$"#),
     (.homePath, #"/Users/[^/\s"'`]+/"#),

@@ -511,6 +511,27 @@ final class ConfigSyncSetupTests: XCTestCase {
     XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), ["origin"])
   }
 
+  func testSetupWaitsUntilTheAppMovedTheSettingsOfAnEarlierVersion() async throws {
+    let remote = try fixture.bareRemote("first")
+    // An earlier Prowl left global.user.json, and this version of the app did not run yet.
+    try FileManager.default.createDirectory(at: fixture.paths.root, withIntermediateDirectories: true)
+    try Data("{}".utf8).write(to: fixture.paths.legacyUserSettings)
+
+    await assertSyncError(ConfigSyncErrorCode.settingsNotMigrated) {
+      _ = try await self.fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    }
+    await assertSyncError(ConfigSyncErrorCode.settingsNotMigrated) {
+      _ = try await self.fixture.sync().transfer(.pull, dryRun: true)
+    }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.config.appending(path: ".git").path))
+
+    // The app split the file: global.local.json records it.
+    try fixture.writeProfile("A")
+    try Data("{}".utf8).write(to: fixture.paths.localSettings)
+    _ = try await fixture.sync().setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(try fixture.output(["remote"], in: fixture.paths.config), ["origin"])
+  }
+
   func testCommitsDoNotSignWhenTheUserConfigSigns() async throws {
     try fixture.writeProfile("A")
     let remote = try fixture.bareRemote("first")

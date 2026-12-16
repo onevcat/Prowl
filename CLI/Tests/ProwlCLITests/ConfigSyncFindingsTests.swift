@@ -50,6 +50,28 @@ final class ConfigSyncScannerTests: XCTestCase {
     XCTAssertEqual(kinds("eyJhbGciOiJIUzI1NiJ9 alone is a header"), [])
   }
 
+  func testPlaceholdersPortsAndQueriesAreNotCredentials() {
+    XCTAssertEqual(kinds("url = f\"https://x-access-token:{token}@github.com/o/r.git\""), [])
+    XCTAssertEqual(kinds("https://x-access-token:{{inputs.token}}@github.com/o/r.git"), [])
+    XCTAssertEqual(kinds("postgres://<user>:<password>@localhost/db"), [])
+    XCTAssertEqual(kinds("https://x:%TOKEN%@host/r"), [])
+    XCTAssertEqual(kinds("\"https://x:\\(token)@host/r\""), [])
+    XCTAssertEqual(kinds("\"https://x:#{token}@host/r\""), [])
+    XCTAssertEqual(kinds("docker://alpine:3.19@sha256:abc"), [])
+    XCTAssertEqual(kinds("http://host:8080@foo"), [])
+    XCTAssertEqual(kinds("https://www.google.com?q=foo:bar@baz"), [])
+    XCTAssertEqual(kinds("--model xai-grok-4-fast-reasoning-latest"), [])
+    // A real value next to the placeholders is still found.
+    XCTAssertEqual(kinds("postgres://app:s3cretValue@db.internal/app"), [.urlCredentials])
+  }
+
+  func testALongLineWithoutBreaksScansInLinearTime() {
+    let line = String(repeating: "a+", count: 50_000)
+    let start = ContinuousClock.now
+    XCTAssertEqual(kinds(line), [])
+    XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+  }
+
   func testOrdinaryTextIsNotAFinding() {
     XCTAssertEqual(kinds("run the task-runner with risk-free options"), [])
     XCTAssertEqual(kinds("ask-anthropic-model and sk-short"), [])

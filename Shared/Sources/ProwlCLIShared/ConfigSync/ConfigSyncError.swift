@@ -26,6 +26,9 @@ nonisolated public enum ConfigSyncErrorCode {
   /// A file or folder operation failed (for example a root that cannot be written).
   public static let failed = "SYNC_FAILED"
   public static let busy = "SYNC_BUSY"
+  /// This Mac has the settings file of an earlier Prowl, and this version of the app did not
+  /// split it into `config/` yet.
+  public static let settingsNotMigrated = "SETTINGS_NOT_MIGRATED"
   public static let notConnected = "SYNC_NOT_CONNECTED"
   public static let stateUnreadable = "SYNC_STATE_UNREADABLE"
   public static let gitNotFound = "GIT_NOT_FOUND"

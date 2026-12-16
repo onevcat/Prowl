@@ -14,6 +14,11 @@ nonisolated public struct ConfigSyncPaths: Equatable, Sendable {
   public var config: URL { root.appending(path: "config", directoryHint: .isDirectory) }
   /// The machine-local record of the sync choice.
   public var state: URL { root.appending(path: "sync.json", directoryHint: .notDirectory) }
+  /// The settings file of Prowl before docs-ai 101. The app reads it once and splits it.
+  public var legacyUserSettings: URL { root.appending(path: "global.user.json", directoryHint: .notDirectory) }
+  /// The machine-local settings file. The app writes it as the last step of the split, so it
+  /// records that this Mac is migrated.
+  public var localSettings: URL { root.appending(path: "global.local.json", directoryHint: .notDirectory) }
   /// The lock that lets one sync operation run at a time, in the CLI and in the app.
   public var lock: URL { root.appending(path: "sync.lock", directoryHint: .notDirectory) }
 
