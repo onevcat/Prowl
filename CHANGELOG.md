@@ -1,5 +1,27 @@
 # Changelog
 
+## [2026.12.17](https://github.com/onevcat/Prowl/releases/tag/v2026.12.17)
+
+Prowl can now sync your settings, agent profiles, custom commands, and workflows across Macs through a private Git repository.
+
+### New
+
+- Connect a repository in **Settings › Sync** to sync automatically while Prowl is open. Prowl pauses automatic sync and notifies you if it detects a potential secret or a merge conflict.
+- For manual sync, open Prowl once after updating, then run `prowl sync setup` to connect and `prowl sync` to pull and push changes.
+- Right-click an agent in **Active Agents** or **Agent Island** and choose **Copy Session ID** to resume it from the command line, even if the session has no transcript file.
+
+### Improved
+
+- Prowl now stores shared settings in `~/.prowl/config/` and user workflows in `~/.prowl/config/workflows/`; the old `~/.prowl/workflows` path becomes a link to the new folder. External edits take effect without restarting Prowl.
+- At the first launch, Prowl moves the settings of earlier versions out of `~/.prowl/global.user.json` and no longer reads that file. If you sync it with your dotfiles, sync `~/.prowl/config/` instead.
+- The values of Agent Profile environment variables stay on this Mac and are not written to the shared settings. A row that comes from another Mac without a value on this one is ignored at launch until you enter one.
+- Prowl protects newer settings changes on disk from being overwritten. **Settings** shows which files Prowl cannot read or write.
+- Prowl moves repository settings folders to the Trash after 30 days of being unused and unchanged. Re-adding a repository within that window preserves its settings.
+
+### Fixed
+
+- Fixed an unexpected switch to serif fonts when Chinese, Japanese, or Korean text followed certain symbols in the terminal. Automatic font fallback now prefers language-appropriate sans-serif fonts.
+
 ## [2026.12.12](https://github.com/onevcat/Prowl/releases/tag/v2026.12.12)
 
 ### New
