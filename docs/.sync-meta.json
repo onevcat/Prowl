@@ -1,6 +1,6 @@
 {
   "_comment": "Metadata for the docs/ manual. The last_synced_commit is the commit at which docs/ was last verified against the implementation; the sync-docs skill (.agents/skills/sync-docs/SKILL.md) diffs HEAD against it and updates this file. Committed to git on purpose so the baseline persists across sessions and machines. A dotfile + .json so a future docs website does not render it as a page.",
-  "last_synced_commit": "45f7796e3628b8aaf83801caffa3d08bb37a263b",
-  "last_synced_date": "2026-12-12",
-  "note": "Verified the cleanup menu, default selection, archive action, and delete confirmation against the implementation. PRs #1217 and #1218 already updated docs/components/repositories-and-worktrees.md."
+  "last_synced_commit": "982dafe87423003d77ffc62a6c59bdb2bba3e780",
+  "last_synced_date": "2026-12-17",
+  "note": "Release 2026.12.17. Config sync (102), portable config (101), the repository settings cleanup, Copy Session ID and the CJK fallback already updated their docs in their PRs; spot-checked cli.md sync flags, settings.md Sync row, active-agents.md and terminal.md. No edits needed."
 }
