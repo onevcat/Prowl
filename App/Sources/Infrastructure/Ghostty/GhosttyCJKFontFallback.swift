@@ -2,12 +2,9 @@ import Foundation
 
 /// Prowl's CJK font mapping for a Ghostty config that sets no font.
 ///
-/// Ghostty asks CoreText for a system-language font only for CJK ideographs. For kana, CJK
-/// punctuation, and fullwidth forms it scores every installed font and prefers fonts that
-/// claim to be monospace, such as BIZ UDGothic, BIZ UDMincho, or Osaka-Mono. The first
-/// face it loads also serves the ideographs that follow, and each fallback face has its own
-/// size adjustment, so CJK text changes face and size within one line. Mapping the CJK
-/// ranges to the system CJK font keeps one face and one size.
+/// Keep the default face and size consistent across the mapped ranges. The Ghostty
+/// fork also prefers sans-serif faces for missing glyphs and for configurations that
+/// opt out of this mapping. Keep its CoreText.isCJK ranges in sync with both lists.
 nonisolated enum GhosttyCJKFontFallback {
   static let hangulFamily = "Apple SD Gothic Neo"
 

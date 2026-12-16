@@ -223,9 +223,8 @@ held. Dropped text is not checked yet.
 nor `font-codepoint-map` (including its `config-file` includes, the active theme
 file, and `--font-family=…` launch arguments), Prowl maps kana, CJK punctuation,
 CJK ideographs (including the supplementary planes), and fullwidth forms to one
-system CJK font, and Hangul to Apple SD Gothic Neo. Without this, Ghostty picks a font for kana and
-punctuation by scoring every installed font, which often selects BIZ UDGothic,
-BIZ UDMincho, or Osaka-Mono, so CJK text changes face and size within a line.
+system CJK font, and Hangul to Apple SD Gothic Neo.
+These mappings keep the face and size consistent across each range.
 The font follows the first CJK language in the system language list (a
 `-AppleLanguages` launch argument wins; Prowl's own app language does not count):
 
@@ -237,7 +236,12 @@ The font follows the first CJK language in the system language list (a
 | Traditional Chinese (Hong Kong, Macau) | PingFang HK |
 | Simplified Chinese, or no CJK language | PingFang SC |
 
-Set `font-family` or `font-codepoint-map` to take over; Prowl then adds nothing.
+Set `font-family` or `font-codepoint-map` to take over; Prowl then adds no mappings.
+If the mapped face lacks a glyph, or the configured families do not cover it, the
+macOS terminal prefers a sans-serif face for CJK text. It can reuse a loaded
+sans-serif face, so the exact family can depend on earlier text. A serif face
+specified for the character still wins. Automatic fallback can also use a serif
+face when it is the only way to display a glyph.
 
 **Links.** ⌘-click opens a link from terminal output: an OSC 8 hyperlink or text
 that matches a Ghostty `link` entry (by default, URLs). Any program can print

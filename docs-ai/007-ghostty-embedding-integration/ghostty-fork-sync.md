@@ -10,13 +10,13 @@ Prowl embeds GhosttyKit from `ThirdParty/ghostty`. The submodule points to the `
 - Fork remote: `git@github.com:onevcat/ghostty.git`
 - Per-version patched branches: `release/v<UPSTREAM_TAG>-patched`
 - Current patched branch: `release/v1.4.0-patched`
-- Current pinned tip: `9811138fb` (upstream `v1.4.0` + 7 patches)
+- Current pinned tip: `d10d848d0` on `prowl/cjk-font-fallback` (upstream `v1.4.0` + 8 patches)
 
 Each patched branch starts at the matching upstream tag and only adds onevcat patches. Do not rewrite an existing patched branch after publishing it.
 
 ## Current Patches
 
-Listed in topological order on `release/v1.4.0-patched`. When upgrading to a new upstream
+Patches 1–7 are on `release/v1.4.0-patched`. Patch 8 extends that branch. When upgrading to a new upstream
 tag, cherry-pick these commits, not older copies on previous branches.
 
 1. `5a9ce021f` — `embedded: expose surface child PID`
@@ -57,8 +57,15 @@ tag, cherry-pick these commits, not older copies on previous branches.
      prompt on a wrapped row); later lines of a multi-line PS1 count when no input is above them.
    - Tests: `Terminal: cursorIsAtPrimaryPrompt …` (7 cases). Drop the patch only if upstream
      exports an equivalent.
-   - This is the commit the submodule points at. Matching artifacts use release tag
+   - The previous pin has artifacts under release tag
      `xcframework-9811138fb6acaf1f1737e5148b007070601f4948-prowl-v1`.
+8. `d10d848d0` — `font: prefer sans-serif faces for automatic CJK text fallback on macOS`
+   - Defer dynamic non-sans faces when resolving CJK text. Prefer a language-aware Core Text
+     result, then rank coverage above sans-serif and monospace. Keep explicit fonts intact.
+   - Tests: `CJK fallback`. Drop once upstream handles both discovery and already-loaded faces.
+     See [075.004](../075-terminal-config-source/004-cjk-automatic-fallback.md).
+   - Keep the feature ref reachable until the patch is on the patched branch. This pin
+     uses the source build until matching artifacts and checksums are available.
 
 Patches dropped on the way to `v1.4.0`: the foreground process group patches (replaced by
 upstream `ghostty_surface_foreground_pid`) and the text free ABI and lazy display link
@@ -75,7 +82,7 @@ git fetch onevcat
 
 PREV=v1.4.0
 NEXT=v1.4.1
-PATCH_TIP=9811138fb6acaf1f1737e5148b007070601f4948
+PATCH_TIP=d10d848d0ed51ed3d3db2d61941293520602a61f
 
 git checkout -b "release/${NEXT}-patched" "${NEXT}"
 git cherry-pick $(git rev-list --reverse --no-merges "${PREV}..${PATCH_TIP}")
