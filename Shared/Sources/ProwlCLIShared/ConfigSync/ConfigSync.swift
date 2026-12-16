@@ -31,6 +31,7 @@ nonisolated public struct ConfigSync: Sendable {
   public func setupGit(_ request: GitSyncSetupRequest) async throws -> SyncSetupPayload {
     let lock = try ConfigSyncLock(paths: paths)
     defer { withExtendedLifetime(lock) {} }
+    try requireMigratedSettings()
     return try await git.setup(request, previous: try loadState(), trash: trash)
   }
 
@@ -39,7 +40,8 @@ nonisolated public struct ConfigSync: Sendable {
   public func transfer(
     _ action: SyncTransferAction, dryRun: Bool, allowFindings: Bool = false, approvedPushFindings: [SyncFinding] = []
   ) async throws -> SyncTransferPayload {
-    try await recording(action.rawValue, dryRun: dryRun) { state in
+    try requireMigratedSettings()
+    return try await recording(action.rawValue, dryRun: dryRun) { state in
       try await git.transfer(
         action, dryRun: dryRun, allowFindings: allowFindings, approvedPushFindings: approvedPushFindings,
         state: &state)
@@ -109,6 +111,19 @@ nonisolated public struct ConfigSync: Sendable {
     let exists = FileManager.default.fileExists(atPath: paths.state.path(percentEncoded: false))
     if exists, !dryRun { try FileManager.default.removeItem(at: paths.state) }
     return SyncDisconnectPayload(dryRun: dryRun, configPath: paths.config.path(percentEncoded: false), removed: exists)
+  }
+
+  /// The app moves the settings of an earlier Prowl into `config/` at its first launch of this
+  /// version (docs-ai 101). That split keeps the files that `config/` has already, so a clone or a
+  /// pull before it would hide the settings of this Mac. A CLI after an update can run first.
+  func requireMigratedSettings() throws {
+    let fileManager = FileManager.default
+    guard fileManager.fileExists(atPath: paths.legacyUserSettings.path(percentEncoded: false)),
+      !fileManager.fileExists(atPath: paths.localSettings.path(percentEncoded: false))
+    else { return }
+    throw ConfigSyncError(
+      ConfigSyncErrorCode.settingsNotMigrated,
+      "Open Prowl once, so that it moves the settings of this Mac to config/. Then run the command again.")
   }
 
   func loadState() throws -> ConfigSyncState? {

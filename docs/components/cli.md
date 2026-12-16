@@ -786,7 +786,7 @@ Discover, validate, and **run** Agent Workflow definitions — `.pwlworkflow` bu
 `launch` steps with expected outputs, typed state, nested conditions/loops, and built-in/local actions). Definitions come from
 three sources, later ones winning for the same id: the app bundle
 (`Prowl.app/Contents/Resources/workflows/`, ids `prowl.*` are reserved for it) <
-`~/.prowl/workflows/*.pwlworkflow` < `<repo>/.prowl/workflows/*.pwlworkflow`. `validate` and `schema` run
+`~/.prowl/config/workflows/*.pwlworkflow` < `<repo>/.prowl/workflows/*.pwlworkflow`. `validate` and `schema` run
 **locally** and work with Prowl closed; every other subcommand needs the app. The bundled
 `prowl-workflow` skill (`skills/prowl-workflow/SKILL.md`, linked by `prowl skills install`)
 teaches an agent to author, validate, run, and take part in workflows. The feature as a
@@ -1268,6 +1268,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
 | `FINDINGS_BLOCK_COMMIT` / `FINDINGS_BLOCK_PUSH` (`sync`) | A value that looks like a token or a private key is in the changes or in an outgoing commit. `.error.details.findings[]` names the file and line, and `.error.details.advice` says how to remove it. Ask the user; repeat with `--allow-findings` only when the user confirms that it is not a secret. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |
+| `SETTINGS_NOT_MIGRATED` (`sync`) | This Mac has the settings file of an earlier Prowl (`~/.prowl/global.user.json`), and the app did not move it to `~/.prowl/config/` yet. Ask the user to open Prowl once, then run the command again. |
 | `SYNC_BUSY` (`sync`) | Another sync operation (CLI or Settings) holds `~/.prowl/sync.lock`. Try again when it ends. |
 | `SKILL_NOT_INSTALLABLE` | The skill is a workflow skill; it is materialized by workflow runs, not installed. Use `prowl skills path`. |
 | `INSTALL_CONFLICT` | A real file or directory occupies a skill link slot, or a project-scope target folder is a symlink leading outside the repository; nothing was changed. Remove or fix it manually, or choose other targets. |
