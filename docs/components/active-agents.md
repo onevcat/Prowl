@@ -88,6 +88,8 @@ no Copy Path or Reveal in Finder for a remote agent. See
     switching to it.
   - **Copy Path** / **Reveal in Finder** — the agent's working directory (or
     its owning worktree's directory when the agent hasn't reported one).
+  - **Copy Session ID** — copies the local agent's native session ID to the
+    clipboard.
   - **Copy Session Path** / **Reveal Session in Finder** — the on-disk session
     log of the agent's native session (e.g. Claude Code's
     `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`). Shown only when
