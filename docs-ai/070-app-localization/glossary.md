@@ -135,6 +135,20 @@ folder browser stays 文件夹.
 | host list | 主机列表 |
 | is not available for remote projects / … yet | 远程项目不支持… / 暂不支持…, 暂时无法… |
 
+## Config sync
+
+| English | 中文 |
+| --- | --- |
+| sync / Sync Now / automatic sync | 同步 / 立即同步 / 自动同步 |
+| settings folder | 设置文件夹 |
+| send / bring in (changes of other Macs) | 发送 / 拉取 (same word as pull) |
+| conflict / conflict markers / resolve / mark as resolved | 冲突 / 冲突标记 / 解决 / 标记为已解决 |
+| secret / token / key (a credential) / private key | 机密 / 令牌 / 密钥 / 私钥 |
+| sign-in (saved credentials) | 登录信息 |
+| backed up | 已备份 |
+| visibility / private / public | 可见性 / 私有 / 公开 |
+| cherry-pick / revert / bisect | 拣选 / 还原 / 二分查找 (the words of Git's own Chinese messages) |
+
 ## Sidebar groups, clipboard, and links
 
 | English | 中文 |

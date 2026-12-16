@@ -244,7 +244,8 @@
     "The rendered line of step '%@' is not a single terminal line; nothing was typed.": "The same value goes to log.md, state.json, and the prowl workflow status JSON. Localize it with UI-side copy per WorkflowAttentionReason.",
     "This mirror was disconnected by Host.": "Host sends it to the client device in a failure frame. Needs client-side copy per failure reason.",
     "Unknown collect-worktree-context input.": "Reaches the action record files and, through an attention reason, log.md and the prowl CLI.",
-    "Update workflow state": "Stored as the step title in the run records of the run directory."
+    "Update workflow state": "Stored as the step title in the run records of the run directory.",
+    "Your settings keep changing: two writers change the same files again and again.": "the pause message is written to sync.json and shown by prowl sync status as well as Settings"
   },
   "debt": []
 }

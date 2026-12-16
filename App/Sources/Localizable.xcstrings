@@ -859,6 +859,16 @@
         }
       }
     },
+    "%lld files changed on this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 上有 %lld 个文件已更改"
+          }
+        }
+      }
+    },
     "%lld finished runs will be deleted. Runs that are still active are kept. This cannot be undone." : {
       "comment" : "Clear workflow history confirmation: plural (N runs)",
       "localizations" : {
@@ -1179,6 +1189,16 @@
         }
       }
     },
+    "1 file changed on this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 上有 1 个文件已更改"
+          }
+        }
+      }
+    },
     "1 finished run will be deleted. Runs that are still active are kept. This cannot be undone." : {
       "comment" : "Clear workflow history confirmation: singular (1 run)",
       "localizations" : {
@@ -1240,6 +1260,46 @@
         }
       }
     },
+    "1. Edit each file: keep what you want, and remove any conflict markers." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. 编辑每个文件：保留你想要的内容，并删除所有冲突标记。"
+          }
+        }
+      }
+    },
+    "2. Mark it as resolved with git add (an agent does this when it follows the prompt)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2. 用 git add 将其标记为已解决（Agent 按提示词操作时会完成这一步）。"
+          }
+        }
+      }
+    },
+    "3. Choose Finish Pull. Prowl completes the merge on this Mac only." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. 选择“完成拉取”。Prowl 只在这台 Mac 上完成合并。"
+          }
+        }
+      }
+    },
+    "3. Choose Finish Sync. Prowl completes the merge and sends it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3. 选择“完成同步”。Prowl 会完成合并并发送。"
+          }
+        }
+      }
+    },
     "7880" : {
       "shouldTranslate" : false
     },
@@ -1255,6 +1315,16 @@
     },
     "@%@" : {
       "shouldTranslate" : false
+    },
+    "A %@ is in progress there. Finish it with Git, or undo it with %@, then check again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置文件夹中有进行中的%@。请用 Git 完成它，或用 %@ 撤销，然后重新检查。"
+          }
+        }
+      }
     },
     "A Git repository or folder on another machine, opened over SSH." : {
       "localizations" : {
@@ -1302,6 +1372,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 处已存在一个文件，且它不是符号链接。请先手动移除再安装。"
+          }
+        }
+      }
+    },
+    "A local file is in the way" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有本地文件挡住了"
           }
         }
       }
@@ -1376,6 +1456,16 @@
         }
       }
     },
+    "A resolved file is not marked as resolved" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有已解决的文件未标记为已解决"
+          }
+        }
+      }
+    },
     "A script is running in this pane. Wait for it or stop it first." : {
       "localizations" : {
         "zh-Hans" : {
@@ -1442,6 +1532,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作区至少要保留一个仓库。请撤销一次移除，或添加一个仓库。"
+          }
+        }
+      }
+    },
+    "AWS key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AWS 密钥"
           }
         }
       }
@@ -1822,6 +1922,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存时添加"
+          }
+        }
+      }
+    },
+    "Added on this Mac and on another Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这台 Mac 和另一台 Mac 上都添加了"
           }
         }
       }
@@ -2526,6 +2636,26 @@
         }
       }
     },
+    "Another sync is running" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一个同步正在运行"
+          }
+        }
+      }
+    },
+    "Anthropic key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anthropic 密钥"
+          }
+        }
+      }
+    },
     "App Store QR code for Prowl Mirror" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3027,6 +3157,26 @@
         }
       }
     },
+    "Automatic sync is paused" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动同步已暂停"
+          }
+        }
+      }
+    },
+    "Automatic sync needs attention" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动同步需要处理"
+          }
+        }
+      }
+    },
     "Automatically closes the tab or split when the command exits with code 0." : {
       "localizations" : {
         "zh-Hans" : {
@@ -3377,6 +3527,16 @@
         }
       }
     },
+    "Bring in the changes of your other Macs, and send nothing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拉取其他 Mac 的更改，不发送任何内容"
+          }
+        }
+      }
+    },
     "Bring the worktree to the top when the terminal receives a notification" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3533,6 +3693,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在校准 Codex 的迷之自信"
+          }
+        }
+      }
+    },
+    "Can't reach the repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接仓库"
           }
         }
       }
@@ -3857,6 +4027,36 @@
         }
       }
     },
+    "Changed on this Mac and on another Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这台 Mac 和另一台 Mac 上都更改了"
+          }
+        }
+      }
+    },
+    "Changed on this Mac, deleted on another Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这台 Mac 上更改，在另一台 Mac 上删除"
+          }
+        }
+      }
+    },
+    "Changes here and on your other Macs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里和其他 Mac 上都有更改"
+          }
+        }
+      }
+    },
     "Changes requested" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3903,6 +4103,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查"
+          }
+        }
+      }
+    },
+    "Check Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新检查"
           }
         }
       }
@@ -3977,6 +4187,16 @@
         }
       }
     },
+    "Check the network and your Git sign-in. Your settings on this Mac are not affected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查网络和 Git 登录。这台 Mac 上的设置不受影响。"
+          }
+        }
+      }
+    },
     "Check this folder's permissions and Git configuration, then retry." : {
       "localizations" : {
         "zh-Hans" : {
@@ -4023,6 +4243,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检查主机…"
+          }
+        }
+      }
+    },
+    "Checking the repository…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查仓库…"
+          }
+        }
+      }
+    },
+    "Checking…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查…"
           }
         }
       }
@@ -4413,6 +4653,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择点击 Diff 标记或运行“显示 Diff”时打开的内容。"
+          }
+        }
+      }
+    },
+    "Choose what to keep in each of these files, or let a coding agent do it, then finish." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为每个文件选择要保留的内容，或交给编码 Agent 处理，然后完成。"
           }
         }
       }
@@ -5487,6 +5737,16 @@
         }
       }
     },
+    "Complete the merge after you resolved every file" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解决所有文件后完成合并"
+          }
+        }
+      }
+    },
     "Completed" : {
       "localizations" : {
         "zh-Hans" : {
@@ -5573,6 +5833,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新连接"
+          }
+        }
+      }
+    },
+    "Connect sends this Mac's settings to the repository right away, or merges them with the ones there." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接后会立即把这台 Mac 的设置发送到仓库，或与仓库中的设置合并。"
+          }
+        }
+      }
+    },
+    "Connect this Mac to the repository and sync for the first time" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将这台 Mac 连接到仓库并首次同步"
           }
         }
       }
@@ -5907,6 +6187,26 @@
         }
       }
     },
+    "Copy Prompt for an Agent" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制给 Agent 的提示词"
+          }
+        }
+      }
+    },
+    "Copy Session ID" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制会话 ID"
+          }
+        }
+      }
+    },
     "Copy Session Path" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6007,6 +6307,16 @@
         }
       }
     },
+    "Copy instructions that a coding agent can follow to resolve these files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制编码 Agent 可以照做的说明，用来解决这些文件"
+          }
+        }
+      }
+    },
     "Copy path" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6043,6 +6353,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复制此 Agent 会话日志在磁盘上的路径"
+          }
+        }
+      }
+    },
+    "Copy this agent's native session ID" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制此 Agent 的原生会话 ID"
           }
         }
       }
@@ -6333,6 +6653,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 %@ 中创建分支"
+          }
+        }
+      }
+    },
+    "Create a new one on GitHub" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 GitHub 上新建一个"
           }
         }
       }
@@ -6777,6 +7107,16 @@
         }
       }
     },
+    "Default branch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认分支"
+          }
+        }
+      }
+    },
     "Default directory for new worktrees across repositories. Leave empty to keep current behavior." : {
       "localizations" : {
         "zh-Hans" : {
@@ -7197,6 +7537,16 @@
         }
       }
     },
+    "Deleted on this Mac, changed on another Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这台 Mac 上删除，在另一台 Mac 上更改"
+          }
+        }
+      }
+    },
     "Deleted, branch kept" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7403,6 +7753,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diff 工具"
+          }
+        }
+      }
+    },
+    "Different on the two Macs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两台 Mac 上不同"
           }
         }
       }
@@ -7743,6 +8103,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不执行任何操作"
+          }
+        }
+      }
+    },
+    "Don't Send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不发送"
           }
         }
       }
@@ -8868,6 +9238,16 @@
         }
       }
     },
+    "Files changed while Prowl checked them" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 检查文件时文件发生了更改"
+          }
+        }
+      }
+    },
     "Files stay on disk unless you delete them here." : {
       "localizations" : {
         "zh-Hans" : {
@@ -8975,6 +9355,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "远程项目不支持访达。"
+          }
+        }
+      }
+    },
+    "Finish Pull" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成拉取"
+          }
+        }
+      }
+    },
+    "Finish Sync" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成同步"
+          }
+        }
+      }
+    },
+    "Finish or undo the Git work in the settings folder first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先完成或撤销设置文件夹中的 Git 操作。"
+          }
+        }
+      }
+    },
+    "Finish or undo the pull first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先完成或撤销拉取。"
           }
         }
       }
@@ -9209,6 +9629,16 @@
         }
       }
     },
+    "Forget the connection to the repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忘记与仓库的连接"
+          }
+        }
+      }
+    },
     "Forward in Worktree History" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9329,6 +9759,26 @@
         }
       }
     },
+    "Git doesn't know your name yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git 还不知道你的名字"
+          }
+        }
+      }
+    },
+    "Git is not installed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未安装 Git"
+          }
+        }
+      }
+    },
     "Git is unavailable" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9385,6 +9835,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "远程主机上找不到 Git。"
+          }
+        }
+      }
+    },
+    "Git work is not finished in the settings folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置文件夹中的 Git 操作尚未完成"
           }
         }
       }
@@ -9539,6 +9999,26 @@
         }
       }
     },
+    "GitHub token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub 令牌"
+          }
+        }
+      }
+    },
+    "GitLab token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitLab 令牌"
+          }
+        }
+      }
+    },
     "Global" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9609,12 +10089,32 @@
         }
       }
     },
+    "Go back to how this Mac was before the pull (git merge --abort)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将这台 Mac 恢复到拉取之前的状态（git merge --abort）"
+          }
+        }
+      }
+    },
     "Go to the enclosing folder (⌘↑)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "前往上级文件夹（⌘↑）"
+          }
+        }
+      }
+    },
+    "Google API key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google API 密钥"
           }
         }
       }
@@ -9635,6 +10135,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "绿色"
+          }
+        }
+      }
+    },
+    "Groq key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groq 密钥"
           }
         }
       }
@@ -9955,6 +10465,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此仓库放入工作区的方式"
+          }
+        }
+      }
+    },
+    "Hugging Face token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hugging Face 令牌"
           }
         }
       }
@@ -10309,6 +10829,16 @@
         }
       }
     },
+    "Install the GitHub CLI and run gh auth login to create a repository from here." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 GitHub CLI 并运行 gh auth login，即可在这里创建仓库。"
+          }
+        }
+      }
+    },
     "Install the prowl command line tool to /usr/local/bin" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10385,6 +10915,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已安装到 %@"
+          }
+        }
+      }
+    },
+    "Internal to your organization" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "组织内部"
           }
         }
       }
@@ -10559,12 +11099,32 @@
         }
       }
     },
+    "It waits until you finish or undo the pull." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它会等到你完成或撤销拉取。"
+          }
+        }
+      }
+    },
     "Iteration limit reached" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "已达到迭代上限"
+          }
+        }
+      }
+    },
+    "JSON Web Token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON Web Token"
           }
         }
       }
@@ -10655,6 +11215,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "为此配置保留独立的登录、用量和设置"
+          }
+        }
+      }
+    },
+    "Keep the values on this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将这些值保留在这台 Mac 上"
           }
         }
       }
@@ -10779,6 +11349,16 @@
         }
       }
     },
+    "Last synced %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次同步：%@。"
+          }
+        }
+      }
+    },
     "Later" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10855,6 +11435,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "留空以恢复默认值。"
+          }
+        }
+      }
+    },
+    "Leave empty to use the repository's default branch." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留空则使用仓库的默认分支。"
           }
         }
       }
@@ -11229,6 +11819,16 @@
         }
       }
     },
+    "Make sure that it is private: it holds your settings. Prowl can check this only on GitHub." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请确保它是私有的：其中保存着你的设置。Prowl 只能在 GitHub 上检查这一点。"
+          }
+        }
+      }
+    },
     "Making the bots decisive" : {
       "localizations" : {
         "zh-Hans" : {
@@ -11299,6 +11899,16 @@
         }
       }
     },
+    "Marked as resolved, but it still has conflict markers" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已标记为已解决，但仍有冲突标记"
+          }
+        }
+      }
+    },
     "Marking PR ready…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -11315,6 +11925,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "合并"
+          }
+        }
+      }
+    },
+    "Merge Both" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并两者"
           }
         }
       }
@@ -12479,6 +13099,16 @@
         }
       }
     },
+    "No value on this Mac — enter one, or this row is ignored at launch." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 上没有值——请输入一个，否则启动时会忽略此行。"
+          }
+        }
+      }
+    },
     "No workflow runs found" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12609,6 +13239,16 @@
         }
       }
     },
+    "Not backed up yet" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未备份"
+          }
+        }
+      }
+    },
     "Not bound" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12629,6 +13269,16 @@
         }
       }
     },
+    "Not everything is backed up" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "并非所有内容都已备份"
+          }
+        }
+      }
+    },
     "Not initialized yet" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12645,6 +13295,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未安装"
+          }
+        }
+      }
+    },
+    "Not known: make sure that the repository is private" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知：请确保仓库是私有的"
           }
         }
       }
@@ -12905,6 +13565,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一次"
+          }
+        }
+      }
+    },
+    "Only Bring In Changes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅拉取更改"
+          }
+        }
+      }
+    },
+    "Only Send Changes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅发送更改"
           }
         }
       }
@@ -13631,6 +14311,16 @@
         }
       }
     },
+    "OpenAI key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenAI 密钥"
+          }
+        }
+      }
+    },
     "Opened" : {
       "localizations" : {
         "zh-Hans" : {
@@ -14162,6 +14852,16 @@
         }
       }
     },
+    "Password in a URL" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL 中的密码"
+          }
+        }
+      }
+    },
     "Paste" : {
       "localizations" : {
         "zh-Hans" : {
@@ -14198,6 +14898,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "路径"
+          }
+        }
+      }
+    },
+    "Path of this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 的路径"
           }
         }
       }
@@ -14573,6 +15283,26 @@
         }
       }
     },
+    "Private" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私有"
+          }
+        }
+      }
+    },
+    "Private key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私钥"
+          }
+        }
+      }
+    },
     "Profile" : {
       "localizations" : {
         "zh-Hans" : {
@@ -14723,12 +15453,42 @@
         }
       }
     },
+    "Prowl also syncs by itself." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 也会自动同步。"
+          }
+        }
+      }
+    },
     "Prowl can show the agents that run on %@, with their state. To find them, Prowl opens its own SSH connection to the host, next to your session, and runs a read-only check every few seconds. It installs nothing on the host, and your session does not change." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 可以显示 %@ 上运行的 Agent 及其状态。为此，Prowl 会在你的会话之外另建一条到该主机的 SSH 连接，并每隔几秒运行一次只读检查。它不会在主机上安装任何东西，你的会话也不会受影响。"
+          }
+        }
+      }
+    },
+    "Prowl can't read the sync state" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法读取同步状态"
+          }
+        }
+      }
+    },
+    "Prowl can't sync this settings folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法同步此设置文件夹"
           }
         }
       }
@@ -14779,6 +15539,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 无法读取 %@：%@。"
+          }
+        }
+      }
+    },
+    "Prowl cannot read or write these files. It does not change them, and it does not save the settings that belong to them. Repair the files: Prowl reads them again at once." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法读写这些文件。它不会更改这些文件，也不会保存属于它们的设置。修复文件后，Prowl 会立即重新读取。"
           }
         }
       }
@@ -15023,6 +15793,16 @@
         }
       }
     },
+    "Prowl does not create it again. Stop syncing, then connect again to start over." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 不会重新创建它。请停止同步，然后重新连接以从头开始。"
+          }
+        }
+      }
+    },
     "Prowl does not read hosts for this ssh command: %@." : {
       "localizations" : {
         "zh-Hans" : {
@@ -15109,6 +15889,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 在此窗格中你的会话之外，另外保持一条到 %@ 的 SSH 连接。Prowl 通过它每隔几秒运行一次只读检查，查找此窗格中的 Agent 及其状态。它不会在主机上安装任何东西，你的会话也不会受影响。"
+          }
+        }
+      }
+    },
+    "Prowl keeps your Agent Profiles, custom commands and workflows in a private Git repository. The values of environment variables and your agent sign-ins stay on this Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 把你的 Agent 配置、自定义命令和工作流保存在一个私有 Git 仓库中。环境变量的值和 Agent 登录信息只保留在这台 Mac 上。"
           }
         }
       }
@@ -15213,12 +16003,42 @@
         }
       }
     },
+    "Prowl stopped before it sent these values to the repository. Send them only if you are sure that they are not passwords, tokens or keys." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 在把这些值发送到仓库之前停了下来。只有确定它们不是密码、令牌或密钥时，才发送它们。"
+          }
+        }
+      }
+    },
+    "Prowl syncs only when you ask." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 只在你要求时同步。"
+          }
+        }
+      }
+    },
     "Prowl types this command into the new pane. Override values travel in hidden PROWL_ENV variables, never in the command text." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 会在新窗格中输入此命令。覆盖值通过隐藏的 PROWL_ENV 变量传递，不会出现在命令文本中。"
+          }
+        }
+      }
+    },
+    "Prowl uses your private GitHub repository with this name, or creates it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 会使用你的同名私有 GitHub 仓库，没有则创建。"
           }
         }
       }
@@ -15259,6 +16079,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在修剪 Claude Code 的“可能、也许、大概”"
+          }
+        }
+      }
+    },
+    "Public" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公开"
           }
         }
       }
@@ -15514,6 +16344,26 @@
         }
       }
     },
+    "Read the state of the settings folder again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新读取设置文件夹的状态"
+          }
+        }
+      }
+    },
+    "Read the sync state again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新读取同步状态"
+          }
+        }
+      }
+    },
     "Reading local branches" : {
       "localizations" : {
         "zh-Hans" : {
@@ -15530,6 +16380,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "就绪"
+          }
+        }
+      }
+    },
+    "Ready to combine the settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可以合并设置了"
           }
         }
       }
@@ -16814,6 +17674,16 @@
         }
       }
     },
+    "Repository address" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库地址"
+          }
+        }
+      }
+    },
     "Repository and global terminal actions. Enabled commands appear in repository order, then global order. Edit global commands in Settings → Commands." : {
       "localizations" : {
         "zh-Hans" : {
@@ -17140,6 +18010,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复运行时品牌图标"
+          }
+        }
+      }
+    },
+    "Resume Automatic Sync" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复自动同步"
           }
         }
       }
@@ -18846,6 +19726,16 @@
         }
       }
     },
+    "Send Anyway" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然发送"
+          }
+        }
+      }
+    },
     "Send notifications to paired devices" : {
       "localizations" : {
         "zh-Hans" : {
@@ -18872,6 +19762,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "立即向 GitHub 发送下一个请求，而不是等到重试时间"
+          }
+        }
+      }
+    },
+    "Send these values after you checked that they are not secrets" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认这些值不是机密后再发送"
+          }
+        }
+      }
+    },
+    "Send this Mac's changes and bring in the changes of your other Macs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这台 Mac 的更改，并拉取其他 Mac 的更改"
+          }
+        }
+      }
+    },
+    "Send this Mac's changes, and bring in nothing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送这台 Mac 的更改，不拉取任何内容"
           }
         }
       }
@@ -19236,6 +20156,16 @@
         }
       }
     },
+    "Show Settings Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示设置文件夹"
+          }
+        }
+      }
+    },
     "Show Workflows Folder" : {
       "localizations" : {
         "zh-Hans" : {
@@ -19372,6 +20302,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示名称以点开头的文件夹"
+          }
+        }
+      }
+    },
+    "Show in Finder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中显示"
           }
         }
       }
@@ -19526,6 +20466,16 @@
         }
       }
     },
+    "Show the folder that Prowl syncs in Finder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中显示 Prowl 同步的文件夹"
+          }
+        }
+      }
+    },
     "Show the new target of this host's SSH configuration and use it" : {
       "localizations" : {
         "zh-Hans" : {
@@ -19552,6 +20502,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示没有打开标签页的 worktree"
+          }
+        }
+      }
+    },
+    "Show this file in Finder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在访达中显示此文件"
           }
         }
       }
@@ -19827,6 +20787,16 @@
         }
       }
     },
+    "Slack token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slack 令牌"
+          }
+        }
+      }
+    },
     "Socket" : {
       "localizations" : {
         "zh-Hans" : {
@@ -19837,12 +20807,32 @@
         }
       }
     },
+    "Some changes are not saved" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分更改未保存"
+          }
+        }
+      }
+    },
     "Some control history was omitted after 10,000 records. Recorded outputs remain available." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "超过 10,000 条记录后，部分控制历史已被省略。已记录的输出仍然可用。"
+          }
+        }
+      }
+    },
+    "Some files have a conflict. Run git status in the folder, resolve or keep each file with Git, then check again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分文件有冲突。请在该文件夹中运行 git status，用 Git 解决或保留每个文件，然后重新检查。"
           }
         }
       }
@@ -19863,6 +20853,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "部分文件夹已原样保留"
+          }
+        }
+      }
+    },
+    "Some settings changed on two Macs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分设置在两台 Mac 上都有更改"
           }
         }
       }
@@ -20387,6 +21387,56 @@
         }
       }
     },
+    "Stop Syncing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止同步"
+          }
+        }
+      }
+    },
+    "Stop Syncing This Mac?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止同步这台 Mac？"
+          }
+        }
+      }
+    },
+    "Stop Syncing…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止同步…"
+          }
+        }
+      }
+    },
+    "Stop connecting. A step that already finished stays." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止连接。已完成的步骤会保留。"
+          }
+        }
+      }
+    },
+    "Stop finishing. A step that already finished stays." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止完成操作。已完成的步骤会保留。"
+          }
+        }
+      }
+    },
     "Stop notifications to this device until you turn them on here" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20407,12 +21457,52 @@
         }
       }
     },
+    "Stop syncing this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止同步这台 Mac"
+          }
+        }
+      }
+    },
+    "Stop syncing, then connect again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请停止同步，然后重新连接。"
+          }
+        }
+      }
+    },
+    "Stop syncing. A step that already finished stays." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止同步。已完成的步骤会保留。"
+          }
+        }
+      }
+    },
     "Stop the run script Prowl is tracking for this worktree" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止 Prowl 为此 worktree 跟踪的运行脚本"
+          }
+        }
+      }
+    },
+    "Stopping…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在停止…"
           }
         }
       }
@@ -20433,6 +21523,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "存储在 %@。“编辑工作区”会在主窗口中打开编辑器。"
+          }
+        }
+      }
+    },
+    "Stripe key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stripe 密钥"
           }
         }
       }
@@ -20597,12 +21697,132 @@
         }
       }
     },
+    "Sync" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步"
+          }
+        }
+      }
+    },
+    "Sync Now" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即同步"
+          }
+        }
+      }
+    },
+    "Sync Now brings them to this Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会把它们拉取到这台 Mac。"
+          }
+        }
+      }
+    },
+    "Sync Now merges this Mac's settings with the ones in the repository." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会把这台 Mac 的设置与仓库中的设置合并。"
+          }
+        }
+      }
+    },
+    "Sync Now sends them to the repository." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会把它们发送到仓库。"
+          }
+        }
+      }
+    },
+    "Sync Now sends this Mac's changes and brings in the changes of your other Macs." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会发送这台 Mac 的更改，并拉取其他 Mac 的更改。"
+          }
+        }
+      }
+    },
+    "Sync Now sends this Mac's changes and brings in the others." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会发送这台 Mac 的更改，并拉取其他更改。"
+          }
+        }
+      }
+    },
+    "Sync Now sends this Mac's settings to the repository for the first time." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“立即同步”会首次把这台 Mac 的设置发送到仓库。"
+          }
+        }
+      }
+    },
+    "Sync automatically while Prowl is open" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 打开时自动同步"
+          }
+        }
+      }
+    },
+    "Sync now, and again by itself after each change" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即同步，之后每次更改后自动再同步"
+          }
+        }
+      }
+    },
+    "Sync without Sync Now while Prowl is open" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 打开时无需“立即同步”即可同步"
+          }
+        }
+      }
+    },
     "Syncing git state" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在同步 git 状态"
+          }
+        }
+      }
+    },
+    "Syncing…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在同步…"
           }
         }
       }
@@ -20877,6 +22097,16 @@
         }
       }
     },
+    "The GitHub CLI could not help" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub CLI 无法完成操作"
+          }
+        }
+      }
+    },
     "The Host did not confirm the request in time." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21027,6 +22257,26 @@
         }
       }
     },
+    "The SSH or HTTPS address that you would give to git clone." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你会传给 git clone 的 SSH 或 HTTPS 地址。"
+          }
+        }
+      }
+    },
+    "The address of a private Git repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私有 Git 仓库的地址"
+          }
+        }
+      }
+    },
     "The agent in this pane is no longer running." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21053,6 +22303,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作答所需的步骤过多。请在 Mac 上作答。"
+          }
+        }
+      }
+    },
+    "The branch is gone from the repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库中已没有该分支"
+          }
+        }
+      }
+    },
+    "The branch that holds your settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存你的设置的分支"
           }
         }
       }
@@ -21278,6 +22548,16 @@
         }
       }
     },
+    "The last sync did not finish (%@)." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上次同步未完成（%@）。"
+          }
+        }
+      }
+    },
     "The link at %@ points at an app that is gone. Participants deliver their results through prowl, so a run cannot start until it is repaired." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21324,6 +22604,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此名称仅在这台 Mac 上代替 %@ 显示。"
+          }
+        }
+      }
+    },
+    "The name of the private GitHub repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私有 GitHub 仓库的名称"
           }
         }
       }
@@ -21578,6 +22868,36 @@
         }
       }
     },
+    "The repository address is missing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少仓库地址"
+          }
+        }
+      }
+    },
+    "The repository did not answer in time" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库没有及时响应"
+          }
+        }
+      }
+    },
+    "The repository has settings from another Mac.\n\nMerge Both keeps everything. If the same setting changed on both Macs, you choose which version to keep.\n\nUse the Repository's Settings replaces the settings of this Mac. They go to the Trash, so you can still get them back." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库中已有另一台 Mac 的设置。\n\n“合并两者”会保留所有内容。如果同一项设置在两台 Mac 上都有更改，由你选择保留哪个版本。\n\n“使用仓库中的设置”会替换这台 Mac 的设置。原设置会移到废纸篓，因此仍可找回。"
+          }
+        }
+      }
+    },
     "The run continues; %@ proceeds without this delivery." : {
       "localizations" : {
         "zh-Hans" : {
@@ -21634,6 +22954,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选项可能已移动；未选择任何项。"
+          }
+        }
+      }
+    },
+    "The settings folder already is a Git repository. Connect uses it as it is." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置文件夹已经是一个 Git 仓库。连接时会直接使用它。"
           }
         }
       }
@@ -21704,6 +23034,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "状态仅来自 Agent 自己的终端报告，因此可能已过时。"
+          }
+        }
+      }
+    },
+    "The sync did not finish" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步未完成"
           }
         }
       }
@@ -21888,6 +23228,36 @@
         }
       }
     },
+    "This Mac Already Has Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 已有设置"
+          }
+        }
+      }
+    },
+    "This Mac and the repository have the same settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 与仓库中的设置相同。"
+          }
+        }
+      }
+    },
+    "This Mac has changes to send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac 有待发送的更改"
+          }
+        }
+      }
+    },
     "This Mac has no network interface with the address %@." : {
       "localizations" : {
         "zh-Hans" : {
@@ -22008,6 +23378,16 @@
         }
       }
     },
+    "This folder already uses another repository" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹已在使用另一个仓库"
+          }
+        }
+      }
+    },
     "This folder doesn't support worktrees." : {
       "localizations" : {
         "zh-Hans" : {
@@ -22054,6 +23434,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此链接将在默认 App 中打开。请仅在你认识并信任该目标时继续。"
+          }
+        }
+      }
+    },
+    "This looks like a password or a token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这看起来像密码或令牌"
+          }
+        }
+      }
+    },
+    "This looks like a secret" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这看起来像机密"
           }
         }
       }
@@ -22154,6 +23554,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此仓库正在被移除。"
+          }
+        }
+      }
+    },
+    "This repository is public" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此仓库是公开的"
           }
         }
       }
@@ -22445,6 +23855,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标题"
+          }
+        }
+      }
+    },
+    "To finish:" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成方法："
+          }
+        }
+      }
+    },
+    "To remove a value" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要移除某个值"
           }
         }
       }
@@ -22944,6 +24374,26 @@
         }
       }
     },
+    "Undo the Pull" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销拉取"
+          }
+        }
+      }
+    },
+    "Undoing the pull…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在撤销拉取…"
+          }
+        }
+      }
+    },
     "Unexpected Host frame." : {
       "localizations" : {
         "zh-Hans" : {
@@ -23165,6 +24615,16 @@
         }
       }
     },
+    "Up to date" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已是最新"
+          }
+        }
+      }
+    },
     "Update GitHub CLI" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23265,6 +24725,16 @@
         }
       }
     },
+    "Use a repository I have" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用我已有的仓库"
+          }
+        }
+      }
+    },
     "Use a separate Ghostty config file for Prowl only. Ghostty's own config files are then ignored." : {
       "localizations" : {
         "zh-Hans" : {
@@ -23315,6 +24785,16 @@
         }
       }
     },
+    "Use the Repository's Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用仓库中的设置"
+          }
+        }
+      }
+    },
     "Use the card's title-bar button" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23361,6 +24841,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用加号按钮打开终端。"
+          }
+        }
+      }
+    },
+    "Use the same settings on all your Macs" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的所有 Mac 上使用相同的设置"
           }
         }
       }
@@ -23555,6 +25045,16 @@
         }
       }
     },
+    "Visibility" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可见性"
+          }
+        }
+      }
+    },
     "Waiting for CI, as usual" : {
       "localizations" : {
         "zh-Hans" : {
@@ -23621,6 +25121,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用几个词说明这个工作区的用途"
+          }
+        }
+      }
+    },
+    "When Prowl opens, after you change a setting, and when you come back to Prowl." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Prowl 打开时、你更改设置后，以及你回到 Prowl 时。"
           }
         }
       }
@@ -24168,6 +25678,56 @@
         }
       }
     },
+    "Your other Macs have new changes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的其他 Mac 有新的更改"
+          }
+        }
+      }
+    },
+    "Your other Macs have newer changes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的其他 Mac 有更新的更改"
+          }
+        }
+      }
+    },
+    "Your settings keep changing on more than one Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的设置在多台 Mac 上反复更改。"
+          }
+        }
+      }
+    },
+    "Your settings stay on this Mac and in the repository, and nothing is deleted. You can connect again later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的设置会保留在这台 Mac 和仓库中，不会删除任何内容。你之后可以重新连接。"
+          }
+        }
+      }
+    },
+    "Your settings stay on this Mac and in the repository. You can connect again later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的设置会保留在这台 Mac 和仓库中。你之后可以重新连接。"
+          }
+        }
+      }
+    },
     "Zoom Split" : {
       "localizations" : {
         "zh-Hans" : {
@@ -24432,12 +25992,32 @@
         }
       }
     },
+    "bisect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "二分查找"
+          }
+        }
+      }
+    },
     "bottom" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "下方"
+          }
+        }
+      }
+    },
+    "cherry-pick" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拣选"
           }
         }
       }
@@ -24458,6 +26038,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "个提交"
+          }
+        }
+      }
+    },
+    "conflict" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "冲突"
           }
         }
       }
@@ -24645,6 +26235,16 @@
         }
       }
     },
+    "merge" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合并"
+          }
+        }
+      }
+    },
     "model %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -24681,6 +26281,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "通知"
+          }
+        }
+      }
+    },
+    "npm token" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "npm 令牌"
           }
         }
       }
@@ -24765,6 +26375,16 @@
         }
       }
     },
+    "rebase" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "变基"
+          }
+        }
+      }
+    },
     "recent input" : {
       "localizations" : {
         "zh-Hans" : {
@@ -24791,6 +26411,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除 1 个"
+          }
+        }
+      }
+    },
+    "revert" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还原"
           }
         }
       }
@@ -24957,6 +26587,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "worktree 基准设置"
+          }
+        }
+      }
+    },
+    "xAI key" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "xAI 密钥"
           }
         }
       }

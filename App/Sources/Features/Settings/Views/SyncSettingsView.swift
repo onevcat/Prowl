@@ -67,10 +67,11 @@ struct SyncSettingsView: View {
     Section {
       SyncHeadline(
         title: "Use the same settings on all your Macs",
-        detail: """
-          Prowl keeps your Agent Profiles, custom commands and workflows in a private Git repository. \
-          The values of environment variables and your agent sign-ins stay on this Mac.
-          """,
+        detail: String(
+          localized: """
+            Prowl keeps your Agent Profiles, custom commands and workflows in a private Git repository. \
+            The values of environment variables and your agent sign-ins stay on this Mac.
+            """),
         systemImage: "arrow.triangle.2.circlepath")
     }
   }
@@ -275,9 +276,10 @@ struct SyncSettingsView: View {
     Section {
       SyncHeadline(
         title: "Some settings changed on two Macs",
-        detail: """
-          Choose what to keep in each of these files, or let a coding agent do it, then finish.
-          """,
+        detail: String(
+          localized: """
+            Choose what to keep in each of these files, or let a coding agent do it, then finish.
+            """),
         systemImage: "exclamationmark.triangle", isWarning: true)
       ForEach(conflict.paths, id: \.path) { path in
         HStack(alignment: .firstTextBaseline) {
