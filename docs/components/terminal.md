@@ -237,8 +237,8 @@ The font follows the first CJK language in the system language list (a
 | Simplified Chinese, or no CJK language | PingFang SC |
 
 Set `font-family` or `font-codepoint-map` to take over; Prowl then adds no mappings.
-If the mapped face lacks a glyph, or the configured families do not cover it, the
-macOS terminal prefers a sans-serif face for CJK text. It can reuse a loaded
+If the mapped face lacks a glyph, or the configured families do not cover it,
+Prowl's terminal prefers a sans-serif face for CJK text. It can reuse a loaded
 sans-serif face, so the exact family can depend on earlier text. A serif face
 specified for the character still wins. Automatic fallback can also use a serif
 face when it is the only way to display a glyph.
