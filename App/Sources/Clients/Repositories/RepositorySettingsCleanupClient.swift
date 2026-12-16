@@ -44,12 +44,19 @@ nonisolated extension RepositorySettingsCleanupClient: DependencyKey {
 }
 
 nonisolated enum RepositorySettingsCleanup {
-  /// A folder stays for this time after its last change. A repository that the user removed
-  /// from the sidebar can come back, and its scripts must be there then.
+  /// A folder stays for this time after Prowl first finds that no repository uses it. A
+  /// repository that the user removed from the sidebar can come back, and its scripts must be
+  /// there then.
   static let minimumAge: TimeInterval = 30 * 24 * 60 * 60
 
-  /// The folders in `directory` that no known location can read, and that did not change
-  /// for `minimumAge`.
+  /// The file that records when Prowl first found the folder unused. Its modification date is
+  /// that time. The folder of a removed repository does not change at removal, so the age of
+  /// its contents does not tell when it became unused.
+  static let unusedMarkerName = ".prowl-unused-since"
+
+  /// The folders in `directory` that no known location can read, that were unused for
+  /// `minimumAge`, and that did not change in that time. An unused folder without a marker gets
+  /// one, and a used folder loses its marker.
   static func staleDirectories(
     in directory: URL,
     knownLocations: [RepositoryLocation],
@@ -57,6 +64,8 @@ nonisolated enum RepositorySettingsCleanup {
     minimumAge: TimeInterval = minimumAge,
     fileManager: FileManager = .default
   ) -> [URL] {
+    // No known repository is not a normal state: the stored lists could not be read.
+    guard !knownLocations.isEmpty else { return [] }
     var usedNames: Set<String> = []
     for location in knownLocations {
       usedNames.insert(ProwlPaths.repositorySettingsDirectory(for: location).lastPathComponent)
@@ -71,13 +80,32 @@ nonisolated enum RepositorySettingsCleanup {
         at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [])
     else { return [] }
     return entries.filter { entry in
-      guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
-        !usedNames.contains(entry.lastPathComponent),
+      guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return false }
+      let marker = entry.appending(path: unusedMarkerName, directoryHint: .notDirectory)
+      if usedNames.contains(entry.lastPathComponent) {
+        if fileManager.fileExists(atPath: marker.path(percentEncoded: false)) {
+          try? fileManager.removeItem(at: marker)
+        }
+        return false
+      }
+      guard let unusedSince = unusedSince(marker: marker, now: now, fileManager: fileManager),
         let lastChange = lastChange(in: entry, fileManager: fileManager)
       else { return false }
-      return now.timeIntervalSince(lastChange) >= minimumAge
+      return now.timeIntervalSince(unusedSince) >= minimumAge && now.timeIntervalSince(lastChange) >= minimumAge
     }
     .sorted { $0.lastPathComponent < $1.lastPathComponent }
+  }
+
+  /// The date of the marker. Without one, writes it with the date `now`. `nil` when the marker
+  /// cannot be read or written: such a folder is not removed.
+  private static func unusedSince(marker: URL, now: Date, fileManager: FileManager) -> Date? {
+    let path = marker.path(percentEncoded: false)
+    if fileManager.fileExists(atPath: path) {
+      return try? marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+    guard fileManager.createFile(atPath: path, contents: Data()) else { return nil }
+    try? fileManager.setAttributes([.modificationDate: now], ofItemAtPath: path)
+    return now
   }
 
   /// The newest modification date of the folder and of all that is in it. `nil` when a date
