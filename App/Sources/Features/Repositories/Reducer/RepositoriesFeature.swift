@@ -137,6 +137,7 @@ struct RepositoriesFeature {
       "repositories.delayedPRRefresh.\(worktreeID)"
     }
     static let branchNameSuggestion = "repositories.branchNameSuggestion"
+    static let mergedWorktreeRemovalCheck = "repositories.mergedWorktreeRemovalCheck"
     static func remoteRefreshTimer(_ repositoryID: Repository.ID) -> String {
       "repositories.remoteRefreshTimer.\(repositoryID)"
     }

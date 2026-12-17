@@ -44,8 +44,9 @@ it one by one.
   `LineChangeBadgePresentation?`, `isSelected`, `outcome`), the delete-branch choice, and a
   `Phase` (`selecting` → `running(op)` → `finished(op)`). `RepositoriesFeature.State` holds it
   as `mergedWorktreeCleanup`; `MergedWorktreeCleanupAction` drives it.
-- **Safe to remove** = merged (`isWorktreeMerged`) **and** no uncommitted changes **and** not
-  pinned. `removeWorktree` runs `git worktree remove --force`, so a dirty worktree loses its
+- **Safe to remove** (replaced on 2026-12-17 by the removal-risk check of
+  [002](002-lossless-selection.md)) = merged (`isWorktreeMerged`) **and** no uncommitted
+  changes **and** not pinned. `removeWorktree` runs `git worktree remove --force`, so a dirty worktree loses its
   changes; a pin is an explicit "keep". Those rows are listed but not preselected.
 - **Execution reuses the lifecycle actions.** Archive sends `archiveWorktreeConfirmed` (which
   runs the archive script and shows its row progress); delete sends `deleteWorktreeConfirmed`
@@ -78,3 +79,7 @@ it one by one.
   (mixed → all, all → none) and a full-width hit area for each row. **Delete N…** now opens a
   last confirmation in the style of the single delete dialog, and the delete-branch toggle
   moved from the sheet into that confirmation, because only delete uses it.
+- Updated 2026-12-17: The sheet selects worktrees by a git check for removal risks (unpushed
+  commits, uncommitted files, submodule state) instead of the merged PR state, and lists the
+  risks of each worktree that it does not select. This replaces the "Safe to remove" rule in
+  Design / Approach — see [002-lossless-selection.md](002-lossless-selection.md)

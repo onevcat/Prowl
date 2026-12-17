@@ -79,6 +79,10 @@ struct RepositoryHostTests {
     await #expect(throws: RepositoryHostError.remoteUnavailable(worktree.location)) {
       try await host.renameBranch(in: worktree.location, to: "next")
     }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      try await host.fetchAllRemotes(in: location)
+    }
+    #expect(await host.removalRisks(in: worktree.location, mergedPullRequestHead: nil) == nil)
     #expect(await host.isValidBranchName("next", in: location) == false)
     #expect(await host.automaticWorktreeBaseRef(in: location) == nil)
     #expect(await host.branchName(of: worktree.location) == nil)
@@ -456,7 +460,12 @@ struct RepositoryHostTests {
         recordLocalGitCall("remoteNames")
         return []
       },
-      fetchRemote: { _, _ in recordLocalGitCall("fetchRemote") }
+      fetchRemote: { _, _ in recordLocalGitCall("fetchRemote") },
+      fetchAllRemotes: { _ in recordLocalGitCall("fetchAllRemotes") },
+      removalRisks: { _, _ in
+        recordLocalGitCall("removalRisks")
+        return []
+      }
     )
   }
 }

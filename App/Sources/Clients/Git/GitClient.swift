@@ -1048,6 +1048,106 @@ struct GitClient {
     )
   }
 
+  nonisolated func fetchAllRemotes(for repoRoot: URL) async throws {
+    _ = try await runGit(
+      operation: .fetchRemote,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "fetch", "--all", "--quiet"]
+    )
+  }
+
+  /// Lists the work that `git worktree remove --force` would lose: commits that no remote-tracking
+  /// ref contains, uncommitted files, and the same in every initialized submodule. Commits that
+  /// `mergedPullRequestHead` contains count as upstream, because a squash merge leaves them off
+  /// every remote ref.
+  ///
+  /// The remote refs of the worktree itself are not fetched here: all worktrees of a repository
+  /// share them, so the caller fetches once with `fetchAllRemotes`. A submodule clone belongs to
+  /// one worktree and has its own refs, so this fetches it when it seems to hold unpushed commits.
+  nonisolated func removalRisks(at worktreeURL: URL, mergedPullRequestHead: String?) async -> [GitRemovalRisk] {
+    do {
+      let upstream = ["--remotes"] + [mergedPullRequestHead].compactMap(\.self)
+      let risks = try await workRisks(at: worktreeURL, upstream: upstream, submodulePath: nil)
+      return try await risks + submoduleRemovalRisks(in: worktreeURL, pathPrefix: "")
+    } catch {
+      return [GitRemovalRisk(submodulePath: nil, kind: .checkFailed(error.localizedDescription))]
+    }
+  }
+
+  nonisolated private func submoduleRemovalRisks(in repositoryURL: URL, pathPrefix: String) async throws
+    -> [GitRemovalRisk]
+  {
+    var risks: [GitRemovalRisk] = []
+    for path in try await submodulePaths(in: repositoryURL) {
+      let submodulePath = pathPrefix + path
+      let submoduleURL = repositoryURL.appending(path: path, directoryHint: .isDirectory)
+      guard FileManager.default.fileExists(atPath: submoduleURL.appending(path: ".git").path(percentEncoded: false))
+      else {
+        // An uninitialized submodule has an empty folder or none. Files in it belong to no repository.
+        let contents = try? FileManager.default.contentsOfDirectory(atPath: submoduleURL.path(percentEncoded: false))
+        if let contents, !contents.isEmpty {
+          risks.append(GitRemovalRisk(submodulePath: submodulePath, kind: .unverifiable))
+        }
+        continue
+      }
+      do {
+        risks += try await workRisks(at: submoduleURL, upstream: ["--remotes"], submodulePath: submodulePath)
+        risks += try await submoduleRemovalRisks(in: submoduleURL, pathPrefix: submodulePath + "/")
+      } catch {
+        risks.append(GitRemovalRisk(submodulePath: submodulePath, kind: .unverifiable))
+      }
+    }
+    return risks
+  }
+
+  nonisolated private func workRisks(at url: URL, upstream: [String], submodulePath: String?) async throws
+    -> [GitRemovalRisk]
+  {
+    let path = url.path(percentEncoded: false)
+    // The check runs next to agents that use the worktree: it must not take the index lock.
+    let status = try await runGit(
+      operation: .removalRisks,
+      arguments: ["-C", path, "--no-optional-locks", "status", "--porcelain=v1", "--ignore-submodules=all"]
+    )
+    var unpushedCount = try await unpushedCommitCount(at: path, upstream: upstream)
+    if submodulePath != nil, unpushedCount > 0, (try? await fetchAllRemotes(for: url)) != nil {
+      unpushedCount = try await unpushedCommitCount(at: path, upstream: upstream)
+    }
+    let uncommittedCount = status.split(whereSeparator: \.isNewline).count
+    var risks: [GitRemovalRisk] = []
+    if unpushedCount > 0 {
+      risks.append(GitRemovalRisk(submodulePath: submodulePath, kind: .unpushedCommits(unpushedCount)))
+    }
+    if uncommittedCount > 0 {
+      risks.append(GitRemovalRisk(submodulePath: submodulePath, kind: .uncommittedFiles(uncommittedCount)))
+    }
+    return risks
+  }
+
+  nonisolated private func unpushedCommitCount(at path: String, upstream: [String]) async throws -> Int {
+    let arguments = ["-C", path, "rev-list", "--count", "--ignore-missing", "HEAD", "--not"] + upstream
+    let output = try await runGit(operation: .removalRisks, arguments: arguments)
+    guard let count = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+      throw GitClientError.commandFailed(command: "git rev-list --count", message: output)
+    }
+    return count
+  }
+
+  /// The submodule paths that `.gitmodules` in the working tree lists.
+  nonisolated private func submodulePaths(in repositoryURL: URL) async throws -> [String] {
+    let gitmodulesPath = repositoryURL.appending(path: ".gitmodules").path(percentEncoded: false)
+    guard FileManager.default.fileExists(atPath: gitmodulesPath) else { return [] }
+    let output = try await runGit(
+      operation: .removalRisks,
+      arguments: ["config", "--file", gitmodulesPath, "--list"]
+    )
+    return output.split(whereSeparator: \.isNewline).compactMap { line in
+      guard let separator = line.firstIndex(of: "=") else { return nil }
+      let key = line[..<separator]
+      guard key.hasPrefix("submodule."), key.hasSuffix(".path") else { return nil }
+      return String(line[line.index(after: separator)...])
+    }
+  }
+
   nonisolated func removeWorktree(_ worktree: Worktree, deleteBranch: Bool) async throws -> URL {
     // The local client removes local worktrees only (RepositoryHost routes by location).
     guard let workingDirectory = worktree.localURL, let repositoryRootURL = worktree.repositoryLocalURL else {

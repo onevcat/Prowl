@@ -698,6 +698,7 @@ nonisolated func pullRequestNodeFields(includeCheckDetails: Bool) -> String {
     url
     updatedAt
     headRefName
+    headRefOid
     baseRefName
     commits {
       totalCount

@@ -117,6 +117,7 @@ nonisolated struct GithubGraphQLPullRequestResponse: Decodable {
     let updatedAt: Date?
     let url: String
     let headRefName: String?
+    let headRefOid: String?
     let baseRefName: String?
     let commits: CommitConnection?
     let author: PullRequestAuthor?
@@ -142,7 +143,8 @@ nonisolated struct GithubGraphQLPullRequestResponse: Decodable {
         commitsCount: commits?.totalCount,
         authorLogin: author?.login,
         statusCheckRollup: statusCheckRollup,
-        mergeQueueEntry: mergeQueueEntry
+        mergeQueueEntry: mergeQueueEntry,
+        headRefOid: headRefOid
       )
     }
 

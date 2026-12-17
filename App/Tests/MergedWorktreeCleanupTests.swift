@@ -26,51 +26,198 @@ struct MergedWorktreeCleanupTests {
     #expect(state.offersMergedWorktreeCleanup(for: state.repositories[0]) == false)
   }
 
-  @Test func requestedListsSidebarWorktreesAndSelectsSafeOnes() async {
+  @Test(.dependencies) func requestedChecksEachWorktreeAndSelectsTheOnesWithoutRisk() async {
     let main = makeWorktree(id: repoRoot, name: "main")
-    let mergedClean = makeWorktree(id: "\(repoRoot)/merged-clean", name: "merged-clean")
-    let mergedDirty = makeWorktree(id: "\(repoRoot)/merged-dirty", name: "merged-dirty")
-    let mergedPinned = makeWorktree(id: "\(repoRoot)/merged-pinned", name: "merged-pinned")
-    let open = makeWorktree(id: "\(repoRoot)/open", name: "open")
+    let detached = makeWorktree(id: "\(repoRoot)/detached", name: "detached")
+    let submoduleMoved = makeWorktree(id: "\(repoRoot)/submodule-moved", name: "submodule-moved")
+    let unpushed = makeWorktree(id: "\(repoRoot)/unpushed", name: "unpushed")
+    let pinned = makeWorktree(id: "\(repoRoot)/pinned", name: "pinned")
+    let squashed = makeWorktree(id: "\(repoRoot)/squashed", name: "squashed")
     let archived = makeWorktree(id: "\(repoRoot)/archived", name: "archived")
-    var state = makeState(worktrees: [main, mergedClean, mergedDirty, mergedPinned, open, archived])
-    state.pinnedWorktreeIDs = [mergedPinned.id]
+    var state = makeState(worktrees: [main, detached, submoduleMoved, unpushed, pinned, squashed, archived])
+    state.pinnedWorktreeIDs = [pinned.id]
     state.archivedWorktrees = [ArchivedWorktree(id: archived.id, archivedAt: Date())]
+    var mergedPullRequest = makePullRequest(state: "MERGED", number: 1)
+    mergedPullRequest.headRefOid = "abc123"
+    var openPullRequest = makePullRequest(state: "OPEN", number: 2)
+    openPullRequest.headRefOid = "def456"
     state.worktreeInfoByID = [
-      mergedClean.id: WorktreeInfoEntry(pullRequest: makePullRequest(state: "MERGED", number: 1)),
-      mergedDirty.id: WorktreeInfoEntry(
-        addedLines: 1, removedLines: 1, pullRequest: makePullRequest(state: "MERGED", number: 2)),
-      mergedPinned.id: WorktreeInfoEntry(pullRequest: makePullRequest(state: "MERGED", number: 3)),
-      open.id: WorktreeInfoEntry(pullRequest: makePullRequest(state: "OPEN", number: 4)),
+      // A moved submodule gitlink shows as a line change, but loses nothing.
+      submoduleMoved.id: WorktreeInfoEntry(addedLines: 1, removedLines: 1, pullRequest: openPullRequest),
+      squashed.id: WorktreeInfoEntry(pullRequest: mergedPullRequest),
     ]
+    let unpushedRisk = GitRemovalRisk(submodulePath: "hub", kind: .unpushedCommits(2))
+    let checkedHeads = LockIsolated<[String: String]>([:])
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.removalRisks = { url, mergedPullRequestHead in
+        checkedHeads.withValue { $0[url.lastPathComponent] = mergedPullRequestHead ?? "none" }
+        return url.lastPathComponent == "unpushed" ? [unpushedRisk] : []
+      }
+      $0.gitClient.fetchAllRemotes = { _ in Issue.record("Only unpushed commits of the worktree itself fetch") }
     }
+    store.exhaustivity = .off
 
     await store.send(.mergedWorktreeCleanup(.requested(repoRoot))) {
       $0.mergedWorktreeCleanup = MergedWorktreeCleanup(
         repositoryID: repoRoot,
         repositoryName: "repo",
         items: [
-          makeItem(mergedPinned, number: 3, state: "MERGED", isMerged: true, isPinned: true, isSelected: false),
-          makeItem(mergedClean, number: 1, state: "MERGED", isMerged: true, isSelected: true),
+          makeItem(pinned, isMerged: false, isPinned: true, removalCheck: .running, isSelected: false),
+          makeItem(detached, isMerged: false, removalCheck: .running, isSelected: false),
           makeItem(
-            mergedDirty, number: 2, state: "MERGED", isMerged: true,
+            submoduleMoved, number: 2, state: "OPEN", isMerged: false,
             lineChanges: LineChangeBadgePresentation(addedLines: 1, removedLines: 1, skippedUntrackedFileCount: 0),
-            isSelected: false),
-          makeItem(open, number: 4, state: "OPEN", isMerged: false, isSelected: false),
+            removalCheck: .running, isSelected: false),
+          makeItem(unpushed, isMerged: false, removalCheck: .running, isSelected: false),
+          makeItem(squashed, number: 1, state: "MERGED", isMerged: true, removalCheck: .running, isSelected: false),
         ],
         deleteBranch: false
       )
     }
-    #expect(store.state.mergedWorktreeCleanup?.mergedItemCount == 3)
+    #expect(store.state.mergedWorktreeCleanup?.isCheckingRemovalRisks == true)
+    await store.finish()
+    await store.skipReceivedActions()
 
-    await store.send(.mergedWorktreeCleanup(.itemSelectionChanged(mergedDirty.id, true))) {
-      $0.mergedWorktreeCleanup?.items[id: mergedDirty.id]?.isSelected = true
+    let items = store.state.mergedWorktreeCleanup?.items
+    #expect(
+      items?.map(\.removalCheck) == [
+        .finished([]), .finished([]), .finished([]), .finished([unpushedRisk]), .finished([]),
+      ])
+    #expect(items?.filter(\.isSelected).map(\.id) == [detached.id, submoduleMoved.id, squashed.id])
+    #expect(store.state.mergedWorktreeCleanup?.safeItemCount == 3)
+    #expect(store.state.mergedWorktreeCleanup?.isCheckingRemovalRisks == false)
+    // Only a merged pull request lends its head to the check.
+    #expect(
+      checkedHeads.value == [
+        "pinned": "none", "detached": "none", "submodule-moved": "none", "unpushed": "none", "squashed": "abc123",
+      ])
+  }
+
+  @Test(.dependencies) func unpushedCommitsAreCheckedAgainAfterOneFetch() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let first = makeWorktree(id: "\(repoRoot)/first", name: "first")
+    let second = makeWorktree(id: "\(repoRoot)/second", name: "second")
+    let dirty = makeWorktree(id: "\(repoRoot)/dirty", name: "dirty")
+    let dirtyRisk = GitRemovalRisk(submodulePath: nil, kind: .uncommittedFiles(1))
+    let fetched = LockIsolated(false)
+    let fetchCount = LockIsolated(0)
+    let checkCount = LockIsolated<[String: Int]>([:])
+    let store = TestStore(initialState: makeState(worktrees: [main, first, second, dirty])) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.removalRisks = { url, _ in
+        checkCount.withValue { $0[url.lastPathComponent, default: 0] += 1 }
+        if url.lastPathComponent == "dirty" { return [dirtyRisk] }
+        return fetched.value ? [] : [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(3))]
+      }
+      $0.gitClient.fetchAllRemotes = { _ in
+        fetchCount.withValue { $0 += 1 }
+        fetched.setValue(true)
+      }
     }
+    store.exhaustivity = .off
+
+    await store.send(.mergedWorktreeCleanup(.requested(repoRoot)))
+    await store.finish()
+    await store.skipReceivedActions()
+
+    let items = store.state.mergedWorktreeCleanup?.items
+    #expect(fetchCount.value == 1)
+    #expect(checkCount.value == ["first": 2, "second": 2, "dirty": 1])
+    #expect(items?[id: first.id]?.removalCheck == .finished([]))
+    #expect(items?[id: second.id]?.removalCheck == .finished([]))
+    #expect(items?[id: dirty.id]?.removalCheck == .finished([dirtyRisk]))
+    #expect(items?.filter(\.isSelected).map(\.id) == [first.id, second.id])
+  }
+
+  @Test(.dependencies) func failedFetchKeepsUnpushedCommitsUnselected() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let unpushed = makeWorktree(id: "\(repoRoot)/unpushed", name: "unpushed")
+    let risk = GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))
+    let store = TestStore(initialState: makeState(worktrees: [main, unpushed])) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.removalRisks = { _, _ in [risk] }
+      $0.gitClient.fetchAllRemotes = { _ in
+        throw GitClientError.commandFailed(command: "git fetch --all", message: "offline")
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.mergedWorktreeCleanup(.requested(repoRoot)))
+    await store.finish()
+    await store.skipReceivedActions()
+
+    #expect(store.state.mergedWorktreeCleanup?.items[id: unpushed.id]?.removalCheck == .finished([risk]))
+    #expect(store.state.mergedWorktreeCleanup?.selectedItems.isEmpty == true)
+  }
+
+  @Test func worktreeWithoutACheckFallsBackToTheMergedPullRequest() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let mergedClean = makeWorktree(id: "\(repoRoot)/merged-clean", name: "merged-clean")
+    let mergedDirty = makeWorktree(id: "\(repoRoot)/merged-dirty", name: "merged-dirty")
+    let open = makeWorktree(id: "\(repoRoot)/open", name: "open")
+    let lineChanges = LineChangeBadgePresentation(addedLines: 1, removedLines: 1, skippedUntrackedFileCount: 0)
+    var state = makeState(worktrees: [main, mergedClean, mergedDirty, open])
+    state.mergedWorktreeCleanup = MergedWorktreeCleanup(
+      repositoryID: repoRoot,
+      repositoryName: "repo",
+      items: [
+        makeItem(mergedClean, isMerged: true, removalCheck: .running, isSelected: false),
+        makeItem(mergedDirty, isMerged: true, lineChanges: lineChanges, removalCheck: .running, isSelected: false),
+        makeItem(open, isMerged: false, removalCheck: .running, isSelected: false),
+      ],
+      deleteBranch: false
+    )
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+
+    await store.send(.mergedWorktreeCleanup(.removalRisksChecked(mergedClean.id, nil))) {
+      $0.mergedWorktreeCleanup?.items[id: mergedClean.id]?.removalCheck = .unavailable
+      $0.mergedWorktreeCleanup?.items[id: mergedClean.id]?.isSelected = true
+    }
+    await store.send(.mergedWorktreeCleanup(.removalRisksChecked(mergedDirty.id, nil))) {
+      $0.mergedWorktreeCleanup?.items[id: mergedDirty.id]?.removalCheck = .unavailable
+    }
+    await store.send(.mergedWorktreeCleanup(.removalRisksChecked(open.id, nil))) {
+      $0.mergedWorktreeCleanup?.items[id: open.id]?.removalCheck = .unavailable
+    }
+    #expect(store.state.mergedWorktreeCleanup?.items[id: mergedDirty.id]?.holdsLocalWork == true)
+    #expect(store.state.mergedWorktreeCleanup?.items[id: open.id]?.holdsLocalWork == false)
+  }
+
+  @Test func runningChecksBlockSelectionAndOperations() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let checked = makeWorktree(id: "\(repoRoot)/checked", name: "checked")
+    let checking = makeWorktree(id: "\(repoRoot)/checking", name: "checking")
+    var state = makeState(worktrees: [main, checked, checking])
+    state.mergedWorktreeCleanup = MergedWorktreeCleanup(
+      repositoryID: repoRoot,
+      repositoryName: "repo",
+      items: [
+        makeItem(checked, isMerged: false, isSelected: true),
+        makeItem(checking, isMerged: false, removalCheck: .running, isSelected: false),
+      ],
+      deleteBranch: false
+    )
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+
+    await store.send(.mergedWorktreeCleanup(.itemSelectionChanged(checking.id, true)))
+    await store.send(.mergedWorktreeCleanup(.archiveSelected))
+    await store.send(.mergedWorktreeCleanup(.deleteSelected))
+    await store.send(.mergedWorktreeCleanup(.itemSelectionChanged(checked.id, false))) {
+      $0.mergedWorktreeCleanup?.items[id: checked.id]?.isSelected = false
+    }
+    // A result that arrives after the sheet closes changes nothing.
     await store.send(.mergedWorktreeCleanup(.dismissed)) {
       $0.mergedWorktreeCleanup = nil
     }
+    await store.send(.mergedWorktreeCleanup(.removalRisksChecked(checking.id, [])))
   }
 
   @Test(.dependencies) func deleteSelectedReportsEachWorktreeWithoutAlerts() async {
@@ -292,6 +439,7 @@ struct MergedWorktreeCleanupTests {
     isMerged: Bool,
     isPinned: Bool = false,
     lineChanges: LineChangeBadgePresentation? = nil,
+    removalCheck: MergedWorktreeCleanup.RemovalCheck = .finished([]),
     isSelected: Bool
   ) -> MergedWorktreeCleanup.Item {
     MergedWorktreeCleanup.Item(
@@ -303,6 +451,7 @@ struct MergedWorktreeCleanupTests {
       isMerged: isMerged,
       isPinned: isPinned,
       lineChanges: lineChanges,
+      removalCheck: removalCheck,
       isSelected: isSelected
     )
   }

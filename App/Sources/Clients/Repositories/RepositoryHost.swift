@@ -228,6 +228,18 @@ nonisolated struct RepositoryHost: Sendable {
     return await local.lineChanges(url)
   }
 
+  /// Nil for a remote worktree: the check runs local git only (docs-ai 100.002).
+  func removalRisks(in worktree: RepositoryLocation, mergedPullRequestHead: String?) async -> [GitRemovalRisk]? {
+    guard let url = worktree.localURL else { return nil }
+    return await local.removalRisks(url, mergedPullRequestHead)
+  }
+
+  /// Local repositories only: a remote one fails with `remoteUnavailable`, because only the
+  /// local removal-risk check fetches.
+  func fetchAllRemotes(in repository: RepositoryLocation) async throws {
+    try await local.fetchAllRemotes(localURL(repository))
+  }
+
   func renameBranch(in worktree: RepositoryLocation, to branchName: String) async throws {
     if let host = try await remoteHost(worktree) {
       return try await host.renameBranch(at: worktree.path, to: branchName)

@@ -21,4 +21,6 @@ nonisolated struct GithubPullRequest: Decodable, Equatable, Hashable {
   // implicit `nil` default, so existing construction sites (tests, caches) compile
   // unchanged; only the GraphQL decode path populates it.
   var mergeQueueEntry: GithubMergeQueueEntry?
+  /// The commit at the head of the pull request. `var` for the same reason as `mergeQueueEntry`.
+  var headRefOid: String?
 }

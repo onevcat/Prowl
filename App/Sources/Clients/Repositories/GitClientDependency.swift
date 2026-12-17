@@ -38,6 +38,8 @@ struct GitClientDependency: Sendable {
   var remoteInfo: @Sendable (_ repositoryRoot: URL) async -> GithubRemoteInfo?
   var remoteNames: @Sendable (_ repoRoot: URL) async throws -> [String]
   var fetchRemote: @Sendable (_ remote: String, _ repoRoot: URL) async throws -> Void
+  var fetchAllRemotes: @Sendable (_ repoRoot: URL) async throws -> Void
+  var removalRisks: @Sendable (_ worktreeURL: URL, _ mergedPullRequestHead: String?) async -> [GitRemovalRisk]
 }
 
 extension GitClientDependency: DependencyKey {
@@ -96,6 +98,12 @@ extension GitClientDependency: DependencyKey {
     },
     fetchRemote: { remote, repoRoot in
       try await GitClient.local.fetchRemote(remote, for: repoRoot)
+    },
+    fetchAllRemotes: { repoRoot in
+      try await GitClient.local.fetchAllRemotes(for: repoRoot)
+    },
+    removalRisks: { worktreeURL, mergedPullRequestHead in
+      await GitClient.local.removalRisks(at: worktreeURL, mergedPullRequestHead: mergedPullRequestHead)
     }
   )
   static let testValue = liveValue

@@ -91,6 +91,7 @@ struct MergedWorktreeCleanupView: View {
       Text("Select All")
     }
     .toggleStyle(.checkbox)
+    .disabled(cleanup.isCheckingRemovalRisks)
     .help("Select or deselect all worktrees")
   }
 
@@ -111,6 +112,7 @@ struct MergedWorktreeCleanupView: View {
           .contentShape(.rect)
       }
       .toggleStyle(.checkbox)
+      .disabled(item.removalCheck == .running)
       .help(item.isSelected ? "Exclude \(item.name) from the cleanup" : "Include \(item.name) in the cleanup")
     } else {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -137,6 +139,11 @@ struct MergedWorktreeCleanupView: View {
           .truncationMode(.middle)
           .layoutPriority(1)
         Spacer(minLength: 8)
+        if item.removalCheck == .running {
+          ProgressView()
+            .controlSize(.mini)
+            .help("Checking for work that exists only in this worktree")
+        }
         if let style = PullRequestBadgeStyle.style(state: item.pullRequestState, number: item.pullRequestNumber) {
           PullRequestBadgeView(text: style.text, color: style.color)
         }
@@ -160,12 +167,37 @@ struct MergedWorktreeCleanupView: View {
         .lineLimit(1)
         .truncationMode(.middle)
         .help(item.path)
+      if cleanup.phase == .selecting, case .finished(let risks) = item.removalCheck {
+        ForEach(Array(risks.enumerated()), id: \.offset) { _, risk in
+          riskText(risk)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
       if let detail = outcomeDetail(for: item.outcome) {
         Text(detail)
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
+    }
+  }
+
+  private func riskText(_ risk: GitRemovalRisk) -> Text {
+    switch (risk.kind, risk.submodulePath) {
+    case (.unpushedCommits(let count), nil):
+      Text("^[\(count) commit](inflect: true) not on a remote")
+    case (.unpushedCommits(let count), let path?):
+      Text("Submodule \(path): ^[\(count) commit](inflect: true) not on a remote")
+    case (.uncommittedFiles(let count), nil):
+      Text("^[\(count) uncommitted file](inflect: true)")
+    case (.uncommittedFiles(let count), let path?):
+      Text("Submodule \(path): ^[\(count) uncommitted file](inflect: true)")
+    case (.unverifiable, let path):
+      Text("Submodule \(path ?? "") cannot be checked")
+    case (.checkFailed(let message), _):
+      Text("Check failed: \(message)")
     }
   }
 
@@ -212,8 +244,9 @@ struct MergedWorktreeCleanupView: View {
   private var selectionOptions: some View {
     Text(
       """
-      Merged worktrees without uncommitted changes are selected. Deleting a worktree discards \
-      its uncommitted changes. Archived worktrees stay on disk.
+      Worktrees without work that exists only in them are selected: every commit is on a remote \
+      or in a merged pull request, and nothing is uncommitted, also in submodules. Deleting a \
+      worktree discards its uncommitted changes and ignored files. Archived worktrees stay on disk.
       """
     )
     .font(.footnote)
@@ -238,13 +271,13 @@ struct MergedWorktreeCleanupView: View {
           onArchive()
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(selectedCount == 0)
+        .disabled(selectedCount == 0 || cleanup.isCheckingRemovalRisks)
         .help("Archive the selected worktrees (↩)")
 
         Button("Delete \(selectedCount)…", role: .destructive) {
           onDelete()
         }
-        .disabled(selectedCount == 0)
+        .disabled(selectedCount == 0 || cleanup.isCheckingRemovalRisks)
         .help("Delete the selected worktrees and their directories")
       case .running:
         Button("Close") {
@@ -289,8 +322,13 @@ struct MergedWorktreeCleanupView: View {
       if total == 0 {
         return String(localized: "\(cleanup.repositoryName) has no worktrees to clean up.")
       }
+      if cleanup.isCheckingRemovalRisks {
+        return String(
+          localized: "Checking \(total) worktrees in \(cleanup.repositoryName) for work that exists only in them…")
+      }
+      let safe = cleanup.safeItemCount
       return String(
-        localized: "\(cleanup.mergedItemCount) of \(total) worktrees in \(cleanup.repositoryName) are merged.")
+        localized: "\(safe) of \(total) worktrees in \(cleanup.repositoryName) can be removed without losing work.")
     case .running:
       let selected = cleanup.selectedItems
       let done = selected.count(where: { $0.outcome != nil })
@@ -395,12 +433,12 @@ private struct MergedWorktreeDeleteConfirmationView: View {
       selectedItems.count == 1
       ? String(localized: "The worktree directory will be removed.")
       : String(localized: "Their worktree directories will be removed.")
-    let dirtyCount = selectedItems.count(where: \.hasUncommittedChanges)
-    guard dirtyCount > 0 else { return removal }
+    let riskyCount = selectedItems.count(where: \.holdsLocalWork)
+    guard riskyCount > 0 else { return removal }
     let warning =
-      dirtyCount == 1
-      ? String(localized: "1 of them has uncommitted changes, which will be lost.")
-      : String(localized: "\(dirtyCount) of them have uncommitted changes, which will be lost.")
+      riskyCount == 1
+      ? String(localized: "1 of them holds work that exists only in it, which will be lost.")
+      : String(localized: "\(riskyCount) of them hold work that exists only in them, which will be lost.")
     return removal + " " + warning
   }
 }
