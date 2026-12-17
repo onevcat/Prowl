@@ -737,6 +737,37 @@ struct SyncSettingsFeatureTests {
     #expect(await client.gitHubSignedIn())
   }
 
+  @Test(.dependencies) func profileListKeepsSettingsOrderAndTracksLinksByID() async throws {
+    let paths = ConfigSyncPaths(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: paths.root) }
+    let first = AgentProfile(name: "Work", runtime: .codex, bindsDedicatedHome: true)
+    let second = AgentProfile(name: "Work", runtime: .claude, bindsDedicatedHome: true)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock {
+      $0.agentProfiles = [second, AgentProfile(name: "Default", runtime: .codex), first]
+    }
+    for profile in [first, second] {
+      let folder = paths.config.appending(path: "profiles/\(profile.id.uuidString)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try JSONEncoder().encode(profile).write(to: folder.appending(path: "profile.json"))
+    }
+
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    state.profileFiles = paths.profileFiles()
+    state.profilePath = [first.id]
+    #expect(state.syncProfiles.map(\.id) == [second.id, first.id])
+    let store = makeStore(state) { client in client.profileFiles = { paths.profileFiles() } }
+    let remaining = state.profileFiles.filter { $0.profileID == second.id }
+    try FileManager.default.removeItem(at: paths.config.appending(path: "profiles/\(first.id.uuidString)"))
+    await store.send(.inspectProfileFiles)
+    await store.receive(\.profileFilesLoaded) {
+      $0.profileFiles = remaining
+      $0.profilePath = []
+    }
+    #expect(store.state.syncProfiles.map(\.id) == [second.id])
+  }
+
   @Test(.dependencies) func moveNeedsConfirmationAndRefreshesChoices() async throws {
     let paths = ConfigSyncPaths(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
     defer { try? FileManager.default.removeItem(at: paths.root) }

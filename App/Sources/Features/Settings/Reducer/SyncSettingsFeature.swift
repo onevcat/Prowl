@@ -33,7 +33,16 @@ struct SyncSettingsFeature {
 
   @ObservableState
   struct State: Equatable {
+    @SharedReader(.userGlobalSettings) var settings
     var profileFiles: [SyncProfileFile] = []
+    var profilePath: [UUID] = []
+
+    var syncProfiles: [AgentProfile] {
+      // The profile list owns order and icons. A file name or display name cannot identify a profile.
+      let ids = Set(profileFiles.map(\.profileID))
+      return settings.agentProfiles.filter { $0.bindsDedicatedHome && ids.contains($0.id) }
+    }
+
     var status: SyncStatusPayload?
     var operation: Operation?
     var remoteMode: RemoteMode = .url
@@ -95,7 +104,8 @@ struct SyncSettingsFeature {
     }
 
     func canMove(_ file: SyncProfileFile) -> Bool {
-      isConnected && canDisconnect && !file.isPortable && profileFiles.contains(file)
+      isConnected && canDisconnect && file.isActive && (file.linkState == .local || file.linkState == .missing)
+        && profileFiles.contains(file)
     }
 
     var canConnect: Bool {
@@ -123,6 +133,7 @@ struct SyncSettingsFeature {
     case task
     case pageDisappeared
     case refresh
+    case inspectProfileFiles
     case profileFilesLoaded([SyncProfileFile])
     case moveFileTapped(SyncProfileFile)
     case fileMoved(ConfigSyncFailure?)
@@ -182,6 +193,7 @@ struct SyncSettingsFeature {
   private nonisolated enum CancelID {
     case operation
     case engine
+    case inspection
   }
 
   @Dependency(ConfigSyncClient.self) private var client
@@ -259,8 +271,18 @@ struct SyncSettingsFeature {
         }
         return refresh(&state)
 
+      case .inspectProfileFiles:
+        guard state.isConnected, !state.isBusy else { return .none }
+        return .run { [client] send in
+          await send(.profileFilesLoaded(await client.profileFiles()))
+        }
+        .cancellable(id: CancelID.inspection, cancelInFlight: true)
+
       case .profileFilesLoaded(let files):
         state.profileFiles = files
+        if let selected = state.profilePath.last, !files.contains(where: { $0.profileID == selected }) {
+          state.profilePath.removeAll()
+        }
         return .none
 
       case .moveFileTapped(let file):
@@ -303,7 +325,7 @@ struct SyncSettingsFeature {
 
       case .pageDisappeared:
         state.isPageShown = false
-        return .cancel(id: CancelID.engine)
+        return .merge(.cancel(id: CancelID.engine), .cancel(id: CancelID.inspection))
 
       case .gitHubChecked(let signedIn):
         state.gitHubSignedIn = signedIn
@@ -560,7 +582,11 @@ struct SyncSettingsFeature {
     AlertState {
       TextState(String(localized: "Sync \(file.filename) for \(file.profileName)?"))
     } actions: {
-      ButtonState(action: .moveFile(file)) { TextState(String(localized: "Move to Sync Folder")) }
+      ButtonState(action: .moveFile(file)) {
+        TextState(
+          file.linkState == .missing
+            ? String(localized: "Create in Sync Folder") : String(localized: "Move to Sync Folder"))
+      }
       ButtonState(role: .cancel) { TextState(String(localized: "Cancel")) }
     } message: {
       TextState(

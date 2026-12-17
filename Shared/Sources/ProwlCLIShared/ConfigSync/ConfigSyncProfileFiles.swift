@@ -3,10 +3,22 @@ import Foundation
 
 /// A choice derived from a saved profile. Only UUIDs and fixed leaf names enter the paths.
 nonisolated public struct SyncProfileFile: Equatable, Sendable, Identifiable {
+  /// A snapshot of both filesystem entries. It says nothing about Git delivery or a running session.
+  public enum LinkState: Equatable, Sendable {
+    case missing
+    case local
+    case linked
+    case unlinked
+    case conflict
+    case unavailable
+  }
+
   public let profileID: UUID
   public let profileName: String
   public let filename: String
   public let isPortable: Bool
+  public let isActive: Bool
+  public fileprivate(set) var linkState: LinkState = .unavailable
   fileprivate let runtime: String
   fileprivate let directory: String
 
@@ -42,11 +54,17 @@ nonisolated extension ConfigSyncPaths {
         !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         profile.runtime == "codex" || profile.runtime == "claude"
       else { continue }
-      for filename in [profile.runtime == "codex" ? "AGENTS.md" : "CLAUDE.md", "skills"] {
-        files.append(
-          SyncProfileFile(
-            profileID: id, profileName: profile.name, filename: filename,
-            isPortable: kind(folder.appending(path: filename)) != nil, runtime: profile.runtime, directory: name))
+      let instructions = profile.runtime == "codex" ? "AGENTS.md" : "CLAUDE.md"
+      let other = profile.runtime == "codex" ? "CLAUDE.md" : "AGENTS.md"
+      for filename in [instructions, "skills", other] {
+        let portable = kind(folder.appending(path: filename)) != nil
+        let active = filename != other
+        guard active || portable else { continue }
+        var file = SyncProfileFile(
+          profileID: id, profileName: profile.name, filename: filename,
+          isPortable: portable, isActive: active, runtime: profile.runtime, directory: name)
+        file.linkState = ProfileItem(paths: self, file: file).linkState
+        files.append(file)
       }
     }
     return files
@@ -55,6 +73,7 @@ nonisolated extension ConfigSyncPaths {
   /// Never move user content in response to a pull. A collision affects only that item.
   func profileFileWarnings(apply: Bool) -> [SyncWarning] {
     profileFiles().compactMap { file in
+      guard file.isActive else { return nil }
       let item = ProfileItem(paths: self, file: file)
       do {
         try item.reconcile(apply: apply)
@@ -82,7 +101,7 @@ nonisolated extension ConfigSync {
       throw ConfigSyncError(ConfigSyncErrorCode.unexpectedBranch, "Check the settings repository and branch first.")
     }
     try await git.gate(discovery)
-    guard !file.isPortable, paths.profileFiles().contains(file) else {
+    guard file.isActive, !file.isPortable, paths.profileFiles().contains(file) else {
       throw ConfigSyncError(ConfigSyncErrorCode.changedDuringRun, "The profile changed. Check it and try again.")
     }
     let item = ProfileItem(paths: paths, file: file)
@@ -92,8 +111,14 @@ nonisolated extension ConfigSync {
 
 /// Use lstat semantics even for directory URLs. A trailing slash follows a link at the leaf.
 private nonisolated func kind(_ url: URL) -> FileAttributeType? {
-  let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-  return attributes?[.type] as? FileAttributeType
+  do {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    return attributes[.type] as? FileAttributeType ?? .typeUnknown
+  } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+    return nil
+  } catch {
+    return .typeUnknown
+  }
 }
 
 private nonisolated struct ProfileItem {
@@ -106,6 +131,22 @@ private nonisolated struct ProfileItem {
   var local: URL { home.appending(path: file.filename) }
   private var target: URL { paths.config.appending(path: file.id) }
   private var expected: FileAttributeType { file.isSkills ? .typeDirectory : .typeRegular }
+
+  var linkState: SyncProfileFile.LinkState {
+    do {
+      try checkHome(create: false)
+    } catch {
+      return .unavailable
+    }
+    let type = kind(local)
+    if file.isPortable {
+      guard kind(target) == expected else { return .unavailable }
+      if hasManagedLink { return .linked }
+      return type == nil ? .unlinked : .conflict
+    }
+    if type == nil { return .missing }
+    return type == expected ? .local : .unavailable
+  }
 
   private var unsafePath: ConfigSyncError {
     ConfigSyncError(
@@ -170,7 +211,8 @@ private nonisolated struct ProfileItem {
     var createdIgnore = false
     do {
       if file.isSkills, kind(ignore) == nil {
-        let rule = file.isCodex ? "/.system/\n" : "# Profile skills\n"
+        // Both runtimes reuse this directory when the user switches the profile.
+        let rule = "/.system/\n"
         try Data(rule.utf8).write(to: ignore, options: .withoutOverwriting)
         createdIgnore = true
       }
@@ -192,7 +234,7 @@ private nonisolated struct ProfileItem {
   }
 
   private func checkIgnoreRules(_ git: GitConfigSyncBackend) async throws {
-    if file.isSkills, file.isCodex {
+    if file.isSkills {
       let ignored = try await git.git(["check-ignore", "-q", "--", file.id + "/.system/cache"])
       guard ignored.succeeded else {
         throw ConfigSyncError(ConfigSyncErrorCode.failed, "Add /.system/ to skills/.gitignore and try again.")

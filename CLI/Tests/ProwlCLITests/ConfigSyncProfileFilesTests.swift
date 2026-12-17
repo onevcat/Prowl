@@ -119,9 +119,9 @@ final class ConfigSyncProfileFilesTests: XCTestCase {
 
   func testIgnoredSkillRollsBackAndForeignLinksAreRejected() async throws {
     let sync = try await connect("claude")
-    let skills = try XCTUnwrap(sync.paths.profileFiles().last)
     let local = home(sync.paths).appending(path: "skills")
     try write("local", to: local.appending(path: "example/SKILL.md"))
+    let skills = try XCTUnwrap(sync.paths.profileFiles().last)
     try write("SKILL.md\n", to: fixture.paths.config.appending(path: ".gitignore"))
     do {
       try await sync.moveProfileFile(skills)
@@ -211,5 +211,51 @@ final class ConfigSyncProfileFilesTests: XCTestCase {
     try write("private", to: link)
     _ = try await other.transfer(.pull, dryRun: false)
     XCTAssertEqual(try String(contentsOf: link, encoding: .utf8), "private")
+  }
+
+  func testLinkStatusAndRuntimeSwitch() async throws {
+    let sync = try await connect("codex")
+    let local = home(sync.paths)
+    let instructions = local.appending(path: "AGENTS.md")
+    XCTAssertEqual(sync.paths.profileFiles().map(\.linkState), [.missing, .missing])
+    try write("rules", to: instructions)
+    XCTAssertEqual(sync.paths.profileFiles().first?.linkState, .local)
+    for item in sync.paths.profileFiles() {
+      try await sync.moveProfileFile(item)
+    }
+    XCTAssertEqual(sync.paths.profileFiles().map(\.linkState), [.linked, .linked])
+    let profile = portable.appending(path: "profile.json")
+    let json = try String(contentsOf: profile, encoding: .utf8)
+    try write(json.replacing("codex", with: "claude"), to: profile)
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let current = sync.paths.profileFiles()
+    XCTAssertEqual(current.filter(\.isActive).map(\.filename), ["CLAUDE.md", "skills"])
+    XCTAssertEqual(current.filter(\.isActive).map(\.linkState), [.missing, .linked])
+    XCTAssertEqual(current.filter { !$0.isActive }.map(\.linkState), [.linked])
+    XCTAssertEqual(try String(contentsOf: instructions, encoding: .utf8), "rules")
+
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    XCTAssertEqual(other.paths.profileFiles().first { !$0.isActive }?.linkState, .unlinked)
+    XCTAssertFalse(files.fileExists(atPath: home(other.paths).appending(path: "AGENTS.md").path))
+    try files.removeItem(at: instructions)
+    try write("local", to: instructions)
+    try write(json, to: profile)
+    XCTAssertEqual(sync.paths.profileFiles().first?.linkState, .conflict)
+    try files.removeItem(at: instructions)
+    try files.createSymbolicLink(at: instructions, withDestinationURL: fixture.base)
+    XCTAssertEqual(sync.paths.profileFiles().first?.linkState, .conflict)
+  }
+
+  func testSwitchingFromClaudeToCodexKeepsGeneratedSkillsOutOfGit() async throws {
+    let sync = try await connect("claude")
+    try await sync.moveProfileFile(XCTUnwrap(sync.paths.profileFiles().last))
+    let profile = portable.appending(path: "profile.json")
+    let json = try String(contentsOf: profile, encoding: .utf8)
+    try write(json.replacing("claude", with: "codex"), to: profile)
+    try write("generated", to: home(sync.paths).appending(path: "skills/.system/cache"))
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let tree = try fixture.run(["ls-tree", "-r", "--name-only", "main"], in: remote)
+    XCTAssertFalse(tree.contains(".system"))
   }
 }

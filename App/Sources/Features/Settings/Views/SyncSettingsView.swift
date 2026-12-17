@@ -7,8 +7,32 @@ import SwiftUI
 struct SyncSettingsView: View {
   @Bindable var store: StoreOf<SyncSettingsFeature>
   @State private var showsOptions = false
+  @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
+    NavigationStack(path: $store.profilePath) {
+      syncForm
+        .navigationTitle("Sync")
+        .navigationDestination(for: UUID.self) { id in
+          if let profile = store.syncProfiles.first(where: { $0.id == id }) {
+            profileDetail(profile)
+          } else {
+            ContentUnavailableView("Profile Unavailable", systemImage: "person.crop.circle.badge.questionmark")
+          }
+        }
+    }
+    .task { store.send(.task) }
+    .onDisappear { store.send(.pageDisappeared) }
+    .alert($store.scope(state: \.alert, action: \.alert))
+    .sheet(item: findingsBinding) { prompt in
+      SyncFindingsSheet(
+        prompt: prompt, isBusy: store.isBusy,
+        pushAnyway: { store.send(.pushAnywayTapped) },
+        cancel: { store.send(.findingsDismissed) })
+    }
+  }
+
+  private var syncForm: some View {
     Form {
       if let failure = store.failure, failure.conflict == nil {
         failureSection(failure)
@@ -40,22 +64,13 @@ struct SyncSettingsView: View {
         if store.conflict == nil, store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         if store.conflict == nil { stateSection }
         Section { automaticSyncToggle }
-        if !store.profileFiles.isEmpty { profileFilesSection }
+        if !store.syncProfiles.isEmpty { profileFilesSection }
         repositorySection
         stopSection
       }
     }
     .formStyle(.grouped)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .task { store.send(.task) }
-    .onDisappear { store.send(.pageDisappeared) }
-    .alert($store.scope(state: \.alert, action: \.alert))
-    .sheet(item: findingsBinding) { prompt in
-      SyncFindingsSheet(
-        prompt: prompt, isBusy: store.isBusy,
-        pushAnyway: { store.send(.pushAnywayTapped) },
-        cancel: { store.send(.findingsDismissed) })
-    }
   }
 
   private var findingsBinding: Binding<SyncSettingsFeature.FindingsPrompt?> {
@@ -151,25 +166,81 @@ struct SyncSettingsView: View {
 
   private var profileFilesSection: some View {
     Section {
-      ForEach(store.profileFiles) { file in
-        LabeledContent {
-          if file.isPortable {
-            Button("Show in Finder") { store.send(.showInFinderTapped(file.id)) }
-              .help("Show this item in the sync folder")
-          } else {
-            Button("Move to Sync Folder…") { store.send(.moveFileTapped(file)) }
-              .disabled(!store.state.canMove(file))
-              .help("Sync this item and leave a link in the profile home")
+      ForEach(store.syncProfiles) { profile in
+        NavigationLink(value: profile.id) {
+          HStack(spacing: 8) {
+            AgentProfileIconImage(source: profile.iconSource, pointSize: 16)
+              .frame(width: 16, height: 16)
+            Text(verbatim: profile.name)
+            Spacer()
+            Text(AgentRuntimeAdapterRegistry.displayName(for: profile.runtime))
+              .foregroundStyle(.secondary)
           }
-        } label: {
-          Text(verbatim: file.profileName)
-          Text(verbatim: file.filename).monospaced()
         }
+        .help("View instructions, skills and links for this profile")
       }
     } header: {
       Text("Dedicated Home Files")
     } footer: {
       Text("Choose which instructions and skills to share across Macs. Sign-ins and sessions stay on this Mac.")
+    }
+  }
+
+  private func profileDetail(_ profile: AgentProfile) -> some View {
+    let files = store.profileFiles.filter { $0.profileID == profile.id }
+    let inactive = files.filter { !$0.isActive }
+    return Form {
+      if let failure = store.failure ?? store.loadFailure { failureSection(failure) }
+      if store.hasUnfinishedGitWork { unfinishedGitWorkSection }
+      Section {
+        ForEach(files.filter(\.isActive)) { file in
+          profileFileRow(file)
+        }
+      } header: {
+        Text(AgentRuntimeAdapterRegistry.displayName(for: profile.runtime))
+      } footer: {
+        Text("Linked files use the copy in the sync folder. Changes are sent on the next sync.")
+      }
+
+      if !inactive.isEmpty {
+        Section {
+          ForEach(inactive) { file in profileFileRow(file) }
+        } header: {
+          Text("Other Runtime")
+        } footer: {
+          Text("Prowl keeps this file in sync. It creates a new link only when the profile uses that runtime.")
+        }
+      }
+    }
+    .formStyle(.grouped)
+    .navigationTitle(profile.name)
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      if phase == .active { store.send(.inspectProfileFiles) }
+    }
+  }
+
+  private func profileFileRow(_ file: SyncProfileFile) -> some View {
+    LabeledContent {
+      if file.isPortable {
+        Button("Show in Finder") { store.send(.showInFinderTapped(file.id)) }
+          .help("Show this item in the sync folder")
+      } else if file.linkState == .local || file.linkState == .missing {
+        Button(file.linkState == .missing ? "Create in Sync Folder…" : "Move to Sync Folder…") {
+          store.send(.moveFileTapped(file))
+        }
+        .disabled(!store.state.canMove(file))
+        .help("Sync this item and leave a link in the profile home")
+      }
+    } label: {
+      Text(verbatim: file.filename).monospaced()
+      switch file.linkState {
+      case .missing: Text("Not created")
+      case .local: Text("Only on this Mac")
+      case .linked: Text("Linked to sync folder")
+      case .unlinked: Text("In sync folder · No local link")
+      case .conflict: Text("Local item blocks the link").foregroundStyle(.orange)
+      case .unavailable: Text("Check the file or link in the profile home").foregroundStyle(.orange)
+      }
     }
   }
 

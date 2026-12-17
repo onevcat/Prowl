@@ -161,7 +161,6 @@ struct SettingsView: View {
         SettingsDetailView {
           if let syncStore = settingsStore.scope(state: \.sync, action: \.sync) {
             SyncSettingsView(store: syncStore)
-              .navigationTitle("Sync")
           } else {
             ProgressView()
               .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -64,3 +64,16 @@ findings scan. With the links created by the Debug CLI on a fresh root, Codex CL
 0.178.0 included the instruction and test skill in `debug prompt-input`. Claude Code
 2.1.349 sent both markers to a loopback Messages endpoint. Both markers were absent
 with empty control homes. The config tree stayed clean after both runtime probes.
+
+## Profile list and file status (2026-12-18)
+
+The first page follows the Agent Profiles order and opens a detail page by UUID.
+The detail checks the local entry and the portable target separately. A link
+is evidence of a filesystem relationship only. Inspecting it runs no agent or MCP
+server. This distinction is also useful in the [OAR inventory model](https://github.com/botiverse/oar/blob/main/docs/spec/inventory.md).
+
+Changing the runtime keeps the ID. The previous instruction file can still be
+in Git and linked locally. Its row stays visible but cannot start a move or
+install a link on another Mac. Both runtimes use the same skills folder.
+A Claude Code to Codex switch exposed generated system skills to Git. New
+skills folders now exclude `.system/` for either starting runtime.

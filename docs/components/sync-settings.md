@@ -27,9 +27,11 @@ All other files in `~/.prowl/` are for this Mac only. Do not sync them. In parti
 
 ## Dedicated Home files
 
-After you connect, open **Settings › Sync › Dedicated Home Files**. For each Codex or
-Claude Code profile with **Use Dedicated Home** on, choose **Move to Sync Folder…**
-beside the instruction file or the skills folder. You can choose either or both.
+After you connect, open **Settings › Sync › Dedicated Home Files**. Select a profile
+to see its instructions and skills. Each row shows the state on this Mac. A link
+to the sync folder does not confirm a push or a running session's loaded files.
+Choose **Move to Sync Folder…** for a local item or **Create in Sync Folder…** for a
+missing one. You can choose either or both.
 Check the contents first. Use a trusted private repository because instructions and
 skill scripts can change what an agent does.
 
@@ -42,6 +44,11 @@ replaces a link on save can leave a separate local file.
   Keep the generated `skills/.gitignore` so Git can store an empty folder and skip
   the Codex system skills. Resolve links, embedded repositories and ignored user
   files before moving a skills folder.
+- Switching between Codex and Claude Code keeps the same profile ID, home and
+  skills. Prowl does not copy instructions between formats. A synced instruction
+  file for the other runtime stays under **Other Runtime**. Its existing link
+  stays on this Mac. New Macs link only the current runtime's files. After you
+  switch back, pull to restore a missing link.
 - Setup, **Sync Now**, automatic sync and `prowl sync pull` apply links on each Mac.
   A local file, custom link or folder with user skills stays in place. If you see
   `PROFILE_FILE_CONFLICT`, compare both copies, keep the desired content in the
