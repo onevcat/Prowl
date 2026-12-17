@@ -70,4 +70,4 @@ Rules:
 
 ## Refs
 
-- Branch `feat/lossless-worktree-cleanup`
+- PR #1242 (branch `feat/lossless-worktree-cleanup`)
