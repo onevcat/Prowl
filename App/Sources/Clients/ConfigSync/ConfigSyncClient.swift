@@ -32,6 +32,8 @@ nonisolated struct ConfigSyncFailure: Error, Equatable, Sendable {
 /// Settings › Sync (docs-ai 102 S4): the same shared operations, `sync.json` and lock as `prowl
 /// sync`. Every call runs Git off the main actor.
 struct ConfigSyncClient: Sendable {
+  var profileFiles: @Sendable () async -> [SyncProfileFile]
+  var moveProfileFile: @Sendable (SyncProfileFile) async throws -> Void
   var status: @Sendable () async throws -> SyncStatusPayload
   /// `setup git`; with `dryRun` it is the probe that Connect runs first.
   var setup: @Sendable (GitSyncSetupRequest) async throws -> SyncSetupPayload
@@ -62,6 +64,8 @@ extension ConfigSyncClient: DependencyKey {
   static let liveValue = ConfigSyncClient.live(root: ProwlPaths.baseDirectory)
 
   static let testValue = ConfigSyncClient(
+    profileFiles: { [] },
+    moveProfileFile: { _ in throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "moveProfileFile") },
     status: { unimplementedStatus() },
     setup: { _ in throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "setup") },
     transfer: { _, _ in throw ConfigSyncFailure(code: "UNIMPLEMENTED", message: "transfer") },
@@ -133,6 +137,8 @@ extension ConfigSyncClient: DependencyKey {
       }
     }
     return ConfigSyncClient(
+      profileFiles: { paths.profileFiles() },
+      moveProfileFile: { file in try await mapped { try await localSync().moveProfileFile(file) } },
       status: { try await mapped { try await sync().status() } },
       setup: { request in try await mapped { try await sync().setupGit(request) } },
       transfer: { action, approved in

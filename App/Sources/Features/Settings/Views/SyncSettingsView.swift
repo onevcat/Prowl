@@ -40,6 +40,7 @@ struct SyncSettingsView: View {
         if store.conflict == nil, store.hasUnfinishedGitWork { unfinishedGitWorkSection }
         if store.conflict == nil { stateSection }
         Section { automaticSyncToggle }
+        if !store.profileFiles.isEmpty { profileFilesSection }
         repositorySection
         stopSection
       }
@@ -148,6 +149,30 @@ struct SyncSettingsView: View {
 
   // MARK: - Connected
 
+  private var profileFilesSection: some View {
+    Section {
+      ForEach(store.profileFiles) { file in
+        LabeledContent {
+          if file.isPortable {
+            Button("Show in Finder") { store.send(.showInFinderTapped(file.id)) }
+              .help("Show this item in the sync folder")
+          } else {
+            Button("Move to Sync Folder…") { store.send(.moveFileTapped(file)) }
+              .disabled(!store.state.canMove(file))
+              .help("Sync this item and leave a link in the profile home")
+          }
+        } label: {
+          Text(verbatim: file.profileName)
+          Text(verbatim: file.filename).monospaced()
+        }
+      }
+    } header: {
+      Text("Dedicated Home Files")
+    } footer: {
+      Text("Choose which instructions and skills to share across Macs. Sign-ins and sessions stay on this Mac.")
+    }
+  }
+
   private var automaticSyncToggle: some View {
     Toggle(
       isOn: Binding(
@@ -195,7 +220,9 @@ struct SyncSettingsView: View {
       }
       ForEach(store.status?.warnings ?? [], id: \.message) { warning in
         SyncHeadline(
-          title: "Not everything is backed up", detail: warning.message, systemImage: "exclamationmark.triangle",
+          title: warning.code == SyncWarning.profileFileConflict
+            ? "Profile files need attention" : "Not everything is backed up",
+          detail: warning.message, systemImage: "exclamationmark.triangle",
           isWarning: true)
       }
       HStack(alignment: .firstTextBaseline) {
@@ -420,6 +447,7 @@ struct SyncSettingsView: View {
     switch operation {
     case .connecting?: String(localized: "Connecting…")
     case .syncing?: String(localized: "Syncing…")
+    case .movingFile?: String(localized: "Moving profile files…")
     case .checking?: String(localized: "Checking…")
     case .aborting?: String(localized: "Undoing the pull…")
     case .disconnecting?: String(localized: "Stopping…")

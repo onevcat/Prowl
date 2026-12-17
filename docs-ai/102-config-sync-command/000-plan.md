@@ -489,3 +489,4 @@ network). Each test checks the files, refs and remote tree, not only the exit co
 - Updated 2026-12-13: S4 ships Settings › Sync — see [005-s4-settings.md](005-s4-settings.md)
 - Updated 2026-12-13: S5 plan, automatic sync while the app is open (replaces the non-goal for the
   app) — see [006-s5-auto-sync-plan.md](006-s5-auto-sync-plan.md)
+- Updated 2026-12-17: opt-in instructions and skills for Dedicated Homes — see [007-dedicated-home-files.md](007-dedicated-home-files.md)

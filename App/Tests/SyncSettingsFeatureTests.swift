@@ -737,6 +737,47 @@ struct SyncSettingsFeatureTests {
     #expect(await client.gitHubSignedIn())
   }
 
+  @Test(.dependencies) func moveNeedsConfirmationAndRefreshesChoices() async throws {
+    let paths = ConfigSyncPaths(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: paths.root) }
+    let id = UUID().uuidString
+    let profile = paths.config.appending(path: "profiles/\(id)")
+    try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+    let json = """
+      {"id":"\(id)","name":"Work","runtime":"claude","bindsDedicatedHome":true}
+      """
+    try Data(json.utf8).write(to: profile.appending(path: "profile.json"))
+    let files = paths.profileFiles()
+    let file = try #require(files.first)
+    let moves = LockIsolated<[SyncProfileFile]>([])
+    var state = SyncSettingsFeature.State()
+    state.profileFiles = files
+    let store = makeStore(state) { client in
+      client.status = { Self.status(.connected) }
+      client.moveProfileFile = { item in moves.withValue { $0.append(item) } }
+      client.profileFiles = { paths.profileFiles() }
+    }
+
+    await store.send(.moveFileTapped(file))
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    await store.send(.moveFileTapped(file)) { $0.alert = SyncSettingsFeature.moveAlert(file) }
+    #expect(moves.value.isEmpty)
+    try Data().write(to: profile.appending(path: file.filename))
+    await store.send(.alert(.presented(.moveFile(file)))) {
+      $0.alert = nil
+      $0.operation = .movingFile
+    }
+    await store.receive(\.fileMoved) { $0.operation = .checking }
+    await store.receive(\.profileFilesLoaded) { $0.profileFiles = paths.profileFiles() }
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(moves.value == [file])
+    await store.send(.moveFileTapped(file))
+  }
+
   @Test(.dependencies) func disconnectAsksFirst() async {
     var state = SyncSettingsFeature.State()
     state.status = Self.status(.connected)

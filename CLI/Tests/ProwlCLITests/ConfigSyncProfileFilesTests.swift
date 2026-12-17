@@ -1,0 +1,215 @@
+import Foundation
+import ProwlCLIShared
+import XCTest
+
+final class ConfigSyncProfileFilesTests: XCTestCase {
+  private let id = UUID()
+  private var fixture: SyncFixture!
+  private var remote: URL!
+  private let files = FileManager.default
+
+  override func setUpWithError() throws {
+    fixture = try SyncFixture()
+    remote = try fixture.bareRemote("profiles")
+  }
+
+  override func tearDownWithError() throws {
+    fixture.remove()
+  }
+
+  private func home(_ paths: ConfigSyncPaths) -> URL {
+    paths.root.appending(path: "agent-profiles/\(id.uuidString)")
+  }
+
+  private var portable: URL { fixture.paths.config.appending(path: "profiles/\(id.uuidString)") }
+
+  private func write(_ text: String, to url: URL) throws {
+    try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try text.write(to: url, atomically: true, encoding: .utf8)
+  }
+
+  private func connect(_ runtime: String) async throws -> ConfigSync {
+    let profile = """
+      {"id":"\(id.uuidString)","name":"Work","runtime":"\(runtime)","bindsDedicatedHome":true}
+      """
+    try write(profile, to: portable.appending(path: "profile.json"))
+    let sync = fixture.sync()
+    _ = try await sync.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    return sync
+  }
+
+  func testCodexMovesOnlyChosenFilesAndClonesLinks() async throws {
+    let sync = try await connect("codex")
+    let local = home(sync.paths)
+    try write("private", to: local.appending(path: "auth.json"))
+    try write("instructions", to: local.appending(path: "AGENTS.md"))
+    try write("generated", to: local.appending(path: "skills/.system/cache"))
+    try write("skill", to: local.appending(path: "skills/example/SKILL.md"))
+    for file in sync.paths.profileFiles() {
+      try await sync.moveProfileFile(file)
+      XCTAssertEqual(
+        try files.destinationOfSymbolicLink(atPath: local.appending(path: file.filename).path),
+        portable.appending(path: file.filename).path)
+    }
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let tree = try fixture.run(["ls-tree", "-r", "--name-only", "main"], in: remote)
+    XCTAssertFalse(tree.contains("auth.json"))
+    XCTAssertFalse(tree.contains(".system"))
+    XCTAssertTrue(tree.contains("skills/example/SKILL.md"))
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let second = home(other.paths)
+    XCTAssertEqual(try String(contentsOf: second.appending(path: "AGENTS.md"), encoding: .utf8), "instructions")
+    XCTAssertEqual(try String(contentsOf: second.appending(path: "skills/example/SKILL.md"), encoding: .utf8), "skill")
+    XCTAssertFalse(files.fileExists(atPath: second.appending(path: "auth.json").path))
+    try write("updated", to: second.appending(path: "skills/example/SKILL.md"))
+    _ = try await other.transfer(.sync, dryRun: false)
+    _ = try await sync.transfer(.pull, dryRun: false)
+    XCTAssertEqual(try String(contentsOf: local.appending(path: "skills/example/SKILL.md"), encoding: .utf8), "updated")
+  }
+
+  func testClaudePullLeavesExistingInstructionsAloneAndRetries() async throws {
+    let sync = try await connect("claude")
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let second = home(other.paths)
+    let instructions = second.appending(path: "CLAUDE.md")
+    try write("local", to: instructions)
+    let choices = sync.paths.profileFiles()
+    XCTAssertEqual(choices.map(\.filename), ["CLAUDE.md", "skills"])
+    for file in choices { try await sync.moveProfileFile(file) }
+    try write("remote", to: portable.appending(path: "CLAUDE.md"))
+    _ = try await sync.transfer(.sync, dryRun: false)
+    _ = try await other.transfer(.pull, dryRun: true)
+    XCTAssertFalse(files.fileExists(atPath: second.appending(path: "skills").path))
+    let report = try await other.transfer(.pull, dryRun: false)
+    XCTAssertTrue(report.warnings.contains { $0.code == "PROFILE_FILE_CONFLICT" })
+    XCTAssertEqual(try String(contentsOf: instructions, encoding: .utf8), "local")
+    XCTAssertNoThrow(try files.destinationOfSymbolicLink(atPath: second.appending(path: "skills").path))
+    try files.moveItem(at: instructions, to: second.appending(path: "local.md"))
+    _ = try await other.status()
+    XCTAssertFalse(files.fileExists(atPath: instructions.path))
+    _ = try await other.transfer(.pull, dryRun: false)
+    XCTAssertEqual(try String(contentsOf: instructions, encoding: .utf8), "remote")
+    XCTAssertFalse(files.fileExists(atPath: second.appending(path: "AGENTS.md").path))
+  }
+
+  func testAutomaticPullReplacesOnlyGeneratedSkillsAndPreservesLocalCopy() async throws {
+    let sync = try await connect("codex")
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path), enablesAutomaticSync: true))
+    let local = home(other.paths)
+    try write("generated", to: local.appending(path: "skills/.system/cache"))
+    try write("private", to: local.appending(path: "AGENTS.md"))
+    let skills = try XCTUnwrap(sync.paths.profileFiles().last)
+    try await sync.moveProfileFile(skills)
+    _ = try await sync.transfer(.sync, dryRun: false)
+    guard case .synced = try await other.automaticSync() else { return XCTFail("Expected a sync") }
+    XCTAssertNoThrow(try files.destinationOfSymbolicLink(atPath: local.appending(path: "skills").path))
+    let backup = try XCTUnwrap(
+      try files.contentsOfDirectory(atPath: local.path).first { $0.hasPrefix("skills.local-") })
+    XCTAssertTrue(files.fileExists(atPath: local.appending(path: "\(backup)/.system/cache").path))
+    XCTAssertFalse(files.fileExists(atPath: portable.appending(path: "AGENTS.md").path))
+    XCTAssertEqual(try String(contentsOf: local.appending(path: "AGENTS.md"), encoding: .utf8), "private")
+    let status = try await other.status()
+    XCTAssertTrue(status.changedPaths.isEmpty)
+  }
+
+  func testIgnoredSkillRollsBackAndForeignLinksAreRejected() async throws {
+    let sync = try await connect("claude")
+    let skills = try XCTUnwrap(sync.paths.profileFiles().last)
+    let local = home(sync.paths).appending(path: "skills")
+    try write("local", to: local.appending(path: "example/SKILL.md"))
+    try write("SKILL.md\n", to: fixture.paths.config.appending(path: ".gitignore"))
+    do {
+      try await sync.moveProfileFile(skills)
+      XCTFail("Expected an ignored file to stop the move")
+    } catch let error as ConfigSyncError {
+      XCTAssertTrue(error.message.contains("ignores"))
+    }
+    XCTAssertFalse(files.fileExists(atPath: portable.appending(path: "skills").path))
+    XCTAssertFalse(files.fileExists(atPath: local.appending(path: ".gitignore").path))
+    XCTAssertEqual(try String(contentsOf: local.appending(path: "example/SKILL.md"), encoding: .utf8), "local")
+    try files.createSymbolicLink(at: local.appending(path: "external"), withDestinationURL: fixture.base)
+    do {
+      try await sync.moveProfileFile(skills)
+      XCTFail("Expected link rejection")
+    } catch let error as ConfigSyncError {
+      XCTAssertTrue(error.message.contains("links"))
+    }
+  }
+
+  func testPullCannotUseSymlinkedHomeOrPortableTarget() async throws {
+    let sync = try await connect("claude")
+    let local = home(sync.paths)
+    let external = fixture.base.appending(path: "external")
+    try files.createDirectory(at: external, withIntermediateDirectories: true)
+    try files.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: local, withDestinationURL: external)
+    try write("remote", to: portable.appending(path: "CLAUDE.md"))
+    try files.createSymbolicLink(at: portable.appending(path: "skills"), withDestinationURL: external)
+    let report = try await sync.transfer(.pull, dryRun: false)
+    XCTAssertEqual(report.warnings.filter { $0.code == SyncWarning.profileFileConflict }.count, 2)
+    XCTAssertTrue(try files.contentsOfDirectory(atPath: external.path).isEmpty)
+    try files.removeItem(at: local)
+    _ = try await sync.transfer(.pull, dryRun: false)
+    XCTAssertFalse(files.fileExists(atPath: local.appending(path: "skills").path))
+    XCTAssertEqual(try String(contentsOf: local.appending(path: "CLAUDE.md"), encoding: .utf8), "remote")
+  }
+
+  func testStaleBindingAndDisconnectedMovesFailClosed() async throws {
+    let sync = try await connect("codex")
+    let file = try XCTUnwrap(sync.paths.profileFiles().first)
+    let profile = portable.appending(path: "profile.json")
+    let json = try String(contentsOf: profile, encoding: .utf8)
+    try write(json.replacing("true", with: "false"), to: profile)
+    XCTAssertTrue(sync.paths.profileFiles().isEmpty)
+    do {
+      try await sync.moveProfileFile(file)
+      XCTFail("Expected a stale choice")
+    } catch let error as ConfigSyncError {
+      XCTAssertEqual(error.code, ConfigSyncErrorCode.changedDuringRun)
+    }
+    try write(json, to: profile)
+    _ = try sync.disconnect(dryRun: false)
+    do {
+      try await sync.moveProfileFile(file)
+      XCTFail("Expected a connection check")
+    } catch let error as ConfigSyncError {
+      XCTAssertEqual(error.code, ConfigSyncErrorCode.notConnected)
+    }
+    XCTAssertFalse(files.fileExists(atPath: home(sync.paths).path))
+  }
+
+  func testInstructionFindingsStillStopTheCommit() async throws {
+    let sync = try await connect("codex")
+    try write("ghp_" + String(repeating: "x", count: 36), to: home(sync.paths).appending(path: "AGENTS.md"))
+    try await sync.moveProfileFile(XCTUnwrap(sync.paths.profileFiles().first))
+    do {
+      _ = try await sync.transfer(.sync, dryRun: false)
+      XCTFail("Expected a finding")
+    } catch let error as ConfigSyncError {
+      XCTAssertEqual(error.code, ConfigSyncErrorCode.findingsBlockCommit)
+    }
+    XCTAssertTrue(try fixture.remoteBranches(remote).isEmpty)
+  }
+
+  func testPullRemovesOnlyAnExactManagedLinkWhenItsTargetGoesAway() async throws {
+    let sync = try await connect("claude")
+    let file = try XCTUnwrap(sync.paths.profileFiles().first)
+    try await sync.moveProfileFile(file)
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let link = home(other.paths).appending(path: file.filename)
+    try files.removeItem(at: portable.appending(path: file.filename))
+    _ = try await sync.transfer(.sync, dryRun: false)
+    _ = try await other.transfer(.pull, dryRun: false)
+    XCTAssertThrowsError(try files.destinationOfSymbolicLink(atPath: link.path))
+    try write("private", to: link)
+    _ = try await other.transfer(.pull, dryRun: false)
+    XCTAssertEqual(try String(contentsOf: link, encoding: .utf8), "private")
+  }
+}

@@ -243,6 +243,10 @@ the launched agent exits, a manually started agent in the same pane uses your
 default home and account — re-enter the profile's account by launching from
 the Agents menu again.
 
+With Sync connected, Codex and Claude Code profiles can share their instructions
+and skills across Macs. Choose each item in [Settings › Sync › Dedicated Home
+Files](sync-settings.md#dedicated-home-files). Login data and sessions stay local.
+
 Removing any profile asks first. Pure presets have no file operations. A bound
 profile offers **Remove Profile** to keep its folder on disk and **Remove and
 Trash Files** to move the folder to the Trash (never `rm`).

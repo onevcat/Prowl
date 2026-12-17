@@ -118,7 +118,8 @@ A failure envelope (`ok: false`, exit status 1). `error.details`:
 
 `warnings[]` items have `code`, `message` and optional `path`: `LINKED_CONTENT` (a link inside
 `config/`), `EMBEDDED_REPOSITORY` (a folder with its own repository, or a gitlink: Git stores only its
-commit), `UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
+commit), `PROFILE_FILE_CONFLICT` (a Dedicated Home item cannot use its portable copy on this Mac),
+`UNEXPECTED_BRANCH`, `PUSH_URL_UNSUPPORTED`, `VISIBILITY_UNKNOWN`.
 
 ## Errors
 
