@@ -114,6 +114,55 @@ struct GitRemovalRisksIntegrationTests {
     #expect(risks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
   }
 
+  @Test func reportsUntrackedFilesWhenGitConfigHidesThem() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.git(["config", "status.showUntrackedFiles", "no"], in: fixture.worktree)
+    try fixture.git(["config", "status.showUntrackedFiles", "no"], in: fixture.worktreeSubmodule)
+    try "draft".write(to: fixture.worktree.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+    try "draft".write(
+      to: fixture.worktreeSubmodule.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(
+      risks == [
+        GitRemovalRisk(submodulePath: nil, kind: .uncommittedFiles(1)),
+        GitRemovalRisk(submodulePath: "sub", kind: .uncommittedFiles(1)),
+      ])
+  }
+
+  @Test func reportsAFileOrLinkInPlaceOfAnUninitializedSubmoduleFolder() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.git(["submodule", "deinit", "-q", "--force", "sub"], in: fixture.worktree)
+    try FileManager.default.removeItem(at: fixture.worktreeSubmodule)
+    try "notes".write(to: fixture.worktreeSubmodule, atomically: true, encoding: .utf8)
+    let fileRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+    try FileManager.default.removeItem(at: fixture.worktreeSubmodule)
+    try FileManager.default.createSymbolicLink(
+      at: fixture.worktreeSubmodule, withDestinationURL: fixture.root.appending(path: "missing"))
+
+    let linkRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(fileRisks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+    #expect(linkRisks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+  }
+
+  @Test func ignoresAnEmptySubmodulePath() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let gitmodules = fixture.worktree.appending(path: ".gitmodules")
+    let content = try String(contentsOf: gitmodules, encoding: .utf8)
+    try (content + "[submodule \"empty\"]\n\tpath =\n\turl = ../empty.git\n")
+      .write(to: gitmodules, atomically: true, encoding: .utf8)
+    try fixture.git(["commit", "-q", "-am", "add an empty submodule path"], in: fixture.worktree)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks == [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))])
+  }
+
   @Test func fetchAllRemotesUpdatesRemoteRefsThatAWorktreeSees() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }

@@ -1079,12 +1079,13 @@ struct GitClient {
     var risks: [GitRemovalRisk] = []
     for path in try await submodulePaths(in: repositoryURL) {
       let submodulePath = pathPrefix + path
-      let submoduleURL = repositoryURL.appending(path: path, directoryHint: .isDirectory)
+      // No trailing slash: a file or a link at the path must be seen as itself.
+      let submoduleURL = repositoryURL.appending(path: path)
       guard FileManager.default.fileExists(atPath: submoduleURL.appending(path: ".git").path(percentEncoded: false))
       else {
-        // An uninitialized submodule has an empty folder or none. Files in it belong to no repository.
-        let contents = try? FileManager.default.contentsOfDirectory(atPath: submoduleURL.path(percentEncoded: false))
-        if let contents, !contents.isEmpty {
+        // An uninitialized submodule has an empty folder or none. Anything else there belongs to no
+        // repository, and `--ignore-submodules=all` hides it from the status of the worktree.
+        if !Self.isEmptyOrMissingFolder(submoduleURL) {
           risks.append(GitRemovalRisk(submodulePath: submodulePath, kind: .unverifiable))
         }
         continue
@@ -1099,14 +1100,27 @@ struct GitClient {
     return risks
   }
 
+  nonisolated private static func isEmptyOrMissingFolder(_ url: URL) -> Bool {
+    let path = url.path(percentEncoded: false)
+    if let contents = try? FileManager.default.contentsOfDirectory(atPath: path) {
+      return contents.isEmpty
+    }
+    // Not a folder: a file or a link is there unless nothing is. This does not follow links.
+    return (try? FileManager.default.attributesOfItem(atPath: path)) == nil
+  }
+
   nonisolated private func workRisks(at url: URL, upstream: [String], submodulePath: String?) async throws
     -> [GitRemovalRisk]
   {
     let path = url.path(percentEncoded: false)
-    // The check runs next to agents that use the worktree: it must not take the index lock.
+    // The check runs next to agents that use the worktree: it must not take the index lock. It
+    // names the untracked-file mode, because `status.showUntrackedFiles=no` would hide them.
     let status = try await runGit(
       operation: .removalRisks,
-      arguments: ["-C", path, "--no-optional-locks", "status", "--porcelain=v1", "--ignore-submodules=all"]
+      arguments: [
+        "-C", path, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal",
+        "--ignore-submodules=all",
+      ]
     )
     var unpushedCount = try await unpushedCommitCount(at: path, upstream: upstream)
     if submodulePath != nil, unpushedCount > 0, (try? await fetchAllRemotes(for: url)) != nil {
@@ -1143,8 +1157,10 @@ struct GitClient {
     return output.split(whereSeparator: \.isNewline).compactMap { line in
       guard let separator = line.firstIndex(of: "=") else { return nil }
       let key = line[..<separator]
-      guard key.hasPrefix("submodule."), key.hasSuffix(".path") else { return nil }
-      return String(line[line.index(after: separator)...])
+      let path = line[line.index(after: separator)...]
+      // An empty path would name the repository itself.
+      guard key.hasPrefix("submodule."), key.hasSuffix(".path"), !path.isEmpty else { return nil }
+      return String(path)
     }
   }
 

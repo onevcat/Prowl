@@ -357,7 +357,8 @@ private nonisolated func checkRemovalRisks(
     await report(target.id, risks)
     return true
   }
-  guard !unpushed.isEmpty else { return }
+  // A closed sheet cancels the check: it then needs no fetch and no second pass.
+  guard !unpushed.isEmpty, !Task.isCancelled else { return }
   do {
     try await host.fetchAllRemotes(in: repository)
   } catch {
@@ -380,7 +381,7 @@ private nonisolated func checkRemovalRisks(
   await withTaskGroup(of: (RemovalRiskTarget, [GitRemovalRisk]?).self) { group in
     var pending = targets.makeIterator()
     func addNext() {
-      guard let target = pending.next() else { return }
+      guard !Task.isCancelled, let target = pending.next() else { return }
       group.addTask {
         (target, await host.removalRisks(in: target.location, mergedPullRequestHead: target.mergedPullRequestHead))
       }

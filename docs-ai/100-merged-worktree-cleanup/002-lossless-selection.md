@@ -29,13 +29,15 @@ sheet opens. A worktree is safe to remove when it has no **removal risk**:
 | Risk | Test |
 | --- | --- |
 | Unpushed commits | `git rev-list --count HEAD --not --remotes [<merged PR head>]` is not 0. The head of a merged PR counts as upstream, because a squash merge leaves the branch commits off every remote ref. |
-| Uncommitted files | `git status --porcelain --ignore-submodules=all` lists a tracked or untracked change. A moved gitlink is not a change of its own: the submodule checks below cover it. |
+| Uncommitted files | `git --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=all` lists a tracked or untracked change. The untracked mode is explicit because `status.showUntrackedFiles=no` would hide untracked files. A moved gitlink is not a change of its own: the submodule checks below cover it. |
 | Submodule: unpushed commits or uncommitted files | The same two tests inside each initialized submodule (paths from `.gitmodules`), recursively. |
-| Submodule: unreadable | The submodule has a `.git` entry but git cannot read it, or it has no `.git` entry and its folder is not empty. |
+| Submodule: unverifiable | The submodule has a `.git` entry but git cannot read it, or it has no `.git` entry and something other than an empty folder is at its path (files, a file, or a link). An empty `path` in `.gitmodules` is skipped. |
 | Check failed | A git command of the check failed. |
 
 Rules:
 
+- **Cancellation.** Closing the sheet cancels the check: no new worktree check starts, and the
+  fetch and the second pass do not run.
 - **Lazy fetch.** When the superproject has unpushed commits, the sheet fetches all remotes
   of the repository once (the refs are shared by all worktrees) and checks those worktrees
   again. When a submodule has unpushed commits, the check fetches that submodule clone and

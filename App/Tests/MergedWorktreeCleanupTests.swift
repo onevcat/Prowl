@@ -154,6 +154,40 @@ struct MergedWorktreeCleanupTests {
     #expect(store.state.mergedWorktreeCleanup?.selectedItems.isEmpty == true)
   }
 
+  @Test(.dependencies) func dismissStopsStartingChecks() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let worktrees = (1...(mergedWorktreeRemovalCheckWidth + 3)).map {
+      makeWorktree(id: "\(repoRoot)/wt\($0)", name: "wt\($0)")
+    }
+    let (started, startedContinuation) = AsyncStream<Void>.makeStream()
+    let checkCount = LockIsolated(0)
+    let fetchCount = LockIsolated(0)
+    let store = TestStore(initialState: makeState(worktrees: [main] + worktrees)) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.removalRisks = { _, _ in
+        checkCount.withValue { $0 += 1 }
+        startedContinuation.yield()
+        // Each check runs until the sheet closes; a cancelled check then reports unpushed commits.
+        try? await Task.never()
+        return [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))]
+      }
+      $0.gitClient.fetchAllRemotes = { _ in fetchCount.withValue { $0 += 1 } }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.mergedWorktreeCleanup(.requested(repoRoot)))
+    var iterator = started.makeAsyncIterator()
+    for _ in 0..<mergedWorktreeRemovalCheckWidth { await iterator.next() }
+    await store.send(.mergedWorktreeCleanup(.dismissed)) {
+      $0.mergedWorktreeCleanup = nil
+    }
+    await store.finish()
+
+    #expect(checkCount.value == mergedWorktreeRemovalCheckWidth)
+    #expect(fetchCount.value == 0)
+  }
+
   @Test func worktreeWithoutACheckFallsBackToTheMergedPullRequest() async {
     let main = makeWorktree(id: repoRoot, name: "main")
     let mergedClean = makeWorktree(id: "\(repoRoot)/merged-clean", name: "merged-clean")
