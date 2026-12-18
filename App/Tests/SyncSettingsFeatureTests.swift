@@ -145,7 +145,7 @@ struct SyncSettingsFeatureTests {
 
   @Test(.dependencies) func aFreshCleanStatusLetsResumeRunAfterGitWorkEndedOutsideProwl() async {
     let resumed = LockIsolated(0)
-    var state = SyncSettingsFeature.State()
+    let state = SyncSettingsFeature.State()
     // The engine saw the merge; it ended with Git in a terminal, without a sync.json write.
     state.$autoSync.withLock {
       $0.snapshot = AutomaticSyncSnapshot(
@@ -190,7 +190,7 @@ struct SyncSettingsFeatureTests {
   }
 
   @Test(.dependencies) func aConflictWithAutomaticSyncOnNeedsAttentionWithoutAStoredPause() {
-    var state = SyncSettingsFeature.State()
+    let state = SyncSettingsFeature.State()
     state.$autoSync.withLock {
       $0.snapshot = AutomaticSyncSnapshot(
         isConnected: true, autoSync: ConfigSyncAutoSync(enabled: true), hasSyncConflict: true, hasGitWork: true)
