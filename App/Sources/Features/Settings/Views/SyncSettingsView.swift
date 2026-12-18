@@ -7,7 +7,7 @@ import SwiftUI
 struct SyncSettingsView: View {
   @Bindable var store: StoreOf<SyncSettingsFeature>
   @State private var showsOptions = false
-  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.controlActiveState) private var controlActiveState
 
   var body: some View {
     NavigationStack(path: $store.profilePath) {
@@ -214,8 +214,10 @@ struct SyncSettingsView: View {
     }
     .formStyle(.grouped)
     .navigationTitle(profile.name)
-    .onChange(of: scenePhase, initial: true) { _, phase in
-      if phase == .active { store.send(.inspectProfileFiles) }
+    .onChange(of: controlActiveState, initial: true) { _, state in
+      // A macOS scene stays active while its window is visible. Check again when the user returns from
+      // Finder, a terminal or the main window, where the files may have changed.
+      if state == .key { store.send(.inspectProfileFiles) }
     }
   }
 
