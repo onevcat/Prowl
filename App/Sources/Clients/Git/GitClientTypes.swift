@@ -26,6 +26,7 @@ enum GitOperation: String {
   case remoteList = "remote_list"
   case fetchRemote = "fetch_remote"
   case remoteBranchRefs = "remote_branch_refs"
+  case removalRisks = "removal_risks"
 }
 
 nonisolated struct GitLineChanges: Equatable, Sendable {
@@ -46,6 +47,24 @@ nonisolated struct GitLineChanges: Equatable, Sendable {
   var isEmpty: Bool {
     added == 0 && removed == 0 && skippedUntrackedFileCount == 0
   }
+}
+
+/// Work that only a worktree holds, so `git worktree remove --force` would lose it.
+nonisolated struct GitRemovalRisk: Equatable, Sendable {
+  enum Kind: Equatable, Sendable {
+    /// Commits of `HEAD` that no remote-tracking ref contains.
+    case unpushedCommits(Int)
+    /// Tracked changes and untracked files, as `git status --porcelain` lists them.
+    case uncommittedFiles(Int)
+    /// Git cannot read the submodule, or an uninitialized submodule folder holds files.
+    case unverifiable
+    /// A git command of the check failed.
+    case checkFailed(String)
+  }
+
+  /// The submodule path relative to the worktree; nil for the worktree itself.
+  let submodulePath: String?
+  let kind: Kind
 }
 
 nonisolated struct UntrackedLineCountResult: Equatable, Sendable {

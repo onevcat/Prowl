@@ -1,0 +1,246 @@
+import Foundation
+import Testing
+
+@testable import Prowl
+
+/// Real repositories: a superproject with one submodule, both with bare remotes, and a linked
+/// worktree of the superproject with its own submodule clone.
+struct GitRemovalRisksIntegrationTests {
+  private let client = GitClient(shell: .live, resolveGit: { _ in GitExecutable.xcodeGit ?? .testExecutable })
+
+  @Test func pushedCleanWorktreeHasNoRisk() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks.isEmpty)
+  }
+
+  @Test func movedSubmoduleGitlinkIsNoRiskWhenTheSubmoduleCommitIsPushed() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.pushSubmoduleCommit(from: fixture.worktreeSubmodule)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks.isEmpty)
+  }
+
+  @Test func reportsUnpushedCommitsAndUncommittedFiles() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.commit(in: fixture.worktree, file: "local.txt")
+    try "draft".write(to: fixture.worktree.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+    try "changed".write(to: fixture.worktree.appending(path: "README.md"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(
+      risks == [
+        GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1)),
+        GitRemovalRisk(submodulePath: nil, kind: .uncommittedFiles(2)),
+      ])
+  }
+
+  @Test func commitsOfAMergedPullRequestHeadAreNoRisk() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.commit(in: fixture.worktree, file: "squashed.txt")
+    let head = try fixture.git(["rev-parse", "HEAD"], in: fixture.worktree)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: head)
+    let unknownHeadRisks = await client.removalRisks(
+      at: fixture.worktree, mergedPullRequestHead: String(repeating: "0", count: 40))
+
+    #expect(risks.isEmpty)
+    #expect(unknownHeadRisks == [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))])
+  }
+
+  @Test func reportsWorkThatOnlyTheSubmoduleCloneHolds() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.commit(in: fixture.worktreeSubmodule, file: "sub-local.txt")
+    try "draft".write(
+      to: fixture.worktreeSubmodule.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(
+      risks == [
+        GitRemovalRisk(submodulePath: "sub", kind: .unpushedCommits(1)),
+        GitRemovalRisk(submodulePath: "sub", kind: .uncommittedFiles(1)),
+      ])
+  }
+
+  @Test func fetchesASubmoduleCloneWithStaleRemoteRefsBeforeItReportsUnpushedCommits() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    // The commit reaches the remote from the main checkout; the worktree's clone gets the
+    // object but no remote-tracking ref for it.
+    try fixture.pushSubmoduleCommit(from: fixture.mainSubmodule)
+    let pushed = try fixture.git(["rev-parse", "HEAD"], in: fixture.mainSubmodule)
+    try fixture.git(["fetch", "origin", pushed], in: fixture.worktreeSubmodule)
+    try fixture.git(["checkout", "-q", pushed], in: fixture.worktreeSubmodule)
+    try fixture.git(["update-ref", "-d", "refs/remotes/origin/main"], in: fixture.worktreeSubmodule)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks.isEmpty)
+  }
+
+  @Test func reportsASubmoduleThatGitCannotRead() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try "gitdir: /nonexistent/modules/sub\n".write(
+      to: fixture.worktreeSubmodule.appending(path: ".git"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+  }
+
+  @Test func reportsFilesInAnUninitializedSubmoduleFolder() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.git(["submodule", "deinit", "-q", "--force", "sub"], in: fixture.worktree)
+    let emptyFolderRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+    try "stray".write(
+      to: fixture.worktreeSubmodule.appending(path: "stray.txt"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(emptyFolderRisks.isEmpty)
+    #expect(risks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+  }
+
+  @Test func reportsUntrackedFilesWhenGitConfigHidesThem() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.git(["config", "status.showUntrackedFiles", "no"], in: fixture.worktree)
+    try fixture.git(["config", "status.showUntrackedFiles", "no"], in: fixture.worktreeSubmodule)
+    try "draft".write(to: fixture.worktree.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+    try "draft".write(
+      to: fixture.worktreeSubmodule.appending(path: "untracked.txt"), atomically: true, encoding: .utf8)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(
+      risks == [
+        GitRemovalRisk(submodulePath: nil, kind: .uncommittedFiles(1)),
+        GitRemovalRisk(submodulePath: "sub", kind: .uncommittedFiles(1)),
+      ])
+  }
+
+  @Test func reportsAFileOrLinkInPlaceOfAnUninitializedSubmoduleFolder() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.git(["submodule", "deinit", "-q", "--force", "sub"], in: fixture.worktree)
+    try FileManager.default.removeItem(at: fixture.worktreeSubmodule)
+    try "notes".write(to: fixture.worktreeSubmodule, atomically: true, encoding: .utf8)
+    let fileRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+    try FileManager.default.removeItem(at: fixture.worktreeSubmodule)
+    try FileManager.default.createSymbolicLink(
+      at: fixture.worktreeSubmodule, withDestinationURL: fixture.root.appending(path: "missing"))
+
+    let linkRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(fileRisks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+    #expect(linkRisks == [GitRemovalRisk(submodulePath: "sub", kind: .unverifiable)])
+  }
+
+  @Test func ignoresAnEmptySubmodulePath() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let gitmodules = fixture.worktree.appending(path: ".gitmodules")
+    let content = try String(contentsOf: gitmodules, encoding: .utf8)
+    try (content + "[submodule \"empty\"]\n\tpath =\n\turl = ../empty.git\n")
+      .write(to: gitmodules, atomically: true, encoding: .utf8)
+    try fixture.git(["commit", "-q", "-am", "add an empty submodule path"], in: fixture.worktree)
+
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(risks == [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))])
+  }
+
+  @Test func fetchAllRemotesUpdatesRemoteRefsThatAWorktreeSees() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.commit(in: fixture.worktree, file: "pushed-elsewhere.txt")
+    let head = try fixture.git(["rev-parse", "HEAD"], in: fixture.worktree)
+    try fixture.git(["push", "-q", "origin", "\(head):refs/heads/topic"], in: fixture.worktree)
+    try fixture.git(["update-ref", "-d", "refs/remotes/origin/topic"], in: fixture.main)
+    let staleRisks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    try await client.fetchAllRemotes(for: fixture.main)
+    let risks = await client.removalRisks(at: fixture.worktree, mergedPullRequestHead: nil)
+
+    #expect(staleRisks == [GitRemovalRisk(submodulePath: nil, kind: .unpushedCommits(1))])
+    #expect(risks.isEmpty)
+  }
+}
+
+private struct Fixture {
+  let root: URL
+  let main: URL
+  let worktree: URL
+  var mainSubmodule: URL { main.appending(path: "sub") }
+  var worktreeSubmodule: URL { worktree.appending(path: "sub") }
+
+  init() throws {
+    root = URL(filePath: "/tmp", directoryHint: .isDirectory)
+      .appending(path: "prowl-removal-risks-\(UUID().uuidString)", directoryHint: .isDirectory)
+    main = root.appending(path: "main", directoryHint: .isDirectory)
+    worktree = root.appending(path: "worktree", directoryHint: .isDirectory)
+    let subRemote = root.appending(path: "sub.git").path(percentEncoded: false)
+    let mainRemote = root.appending(path: "main.git").path(percentEncoded: false)
+    let subSeed = root.appending(path: "sub-seed", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+    try runFixtureGit(["init", "-q", "--bare", "-b", "main", subRemote])
+    try runFixtureGit(["init", "-q", "--bare", "-b", "main", mainRemote])
+    try runFixtureGit(["init", "-q", "-b", "main", subSeed.path(percentEncoded: false)])
+    try configureIdentity(subSeed)
+    try commit(in: subSeed, file: "sub.txt")
+    try git(["push", "-q", subRemote, "main"], in: subSeed)
+
+    try runFixtureGit(["init", "-q", "-b", "main", main.path(percentEncoded: false)])
+    try configureIdentity(main)
+    try git(["remote", "add", "origin", mainRemote], in: main)
+    try git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", subRemote, "sub"], in: main)
+    try configureIdentity(mainSubmodule)
+    try commit(in: main, file: "README.md")
+    try git(["push", "-q", "-u", "origin", "main"], in: main)
+
+    try git(["worktree", "add", "-q", "--detach", worktree.path(percentEncoded: false)], in: main)
+    try git(["-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init"], in: worktree)
+    try configureIdentity(worktreeSubmodule)
+  }
+
+  func remove() {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  @discardableResult
+  func git(_ arguments: [String], in directory: URL) throws -> String {
+    try runFixtureGit(["-C", directory.path(percentEncoded: false)] + arguments)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func commit(in directory: URL, file: String) throws {
+    try UUID().uuidString.write(to: directory.appending(path: file), atomically: true, encoding: .utf8)
+    try git(["add", "-A"], in: directory)
+    try git(["commit", "-q", "-m", "add \(file)"], in: directory)
+  }
+
+  /// Commits in a clone of the submodule and pushes the commit to the submodule remote.
+  func pushSubmoduleCommit(from clone: URL) throws {
+    try commit(in: clone, file: "sub-\(UUID().uuidString).txt")
+    try git(["push", "-q", "origin", "HEAD:main"], in: clone)
+  }
+
+  private func configureIdentity(_ directory: URL) throws {
+    try git(["config", "user.email", "test@example.com"], in: directory)
+    try git(["config", "user.name", "Test User"], in: directory)
+  }
+}

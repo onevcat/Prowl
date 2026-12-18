@@ -302,14 +302,29 @@ and an item in the header's **⋯** and right-click menus.
 - The sheet lists every worktree the sidebar shows for the repository, except the
   main worktree, with its branch, PR number and merged state, uncommitted line
   counts, and path.
-- Prowl preselects worktrees that are **merged, have no uncommitted changes, and are
-  not pinned**. Click anywhere on a row to check or uncheck it. **Select All** above
-  the list is mixed while some rows are checked: a click checks every row, and a click
-  on the checked state clears the selection.
+- When the sheet opens, Prowl checks each worktree for **work that exists only in it**
+  and lists what it finds under the row:
+  - commits that no remote-tracking ref contains (commits of a **merged** pull
+    request count as upstream, so squash-merged branches pass);
+  - uncommitted or untracked files (a moved submodule pointer alone is not one);
+  - the same two checks in every initialized submodule, and a submodule that Git
+    cannot read.
+
+  When a worktree has commits that are not on a remote, Prowl fetches the remotes once
+  (and a submodule's own clone when it has such commits) and checks again. A failed
+  fetch keeps the worktree unselected. Detached and PR-less worktrees are selected when
+  the check finds nothing. Remote-host worktrees keep the older rule: merged and no
+  uncommitted line changes.
+- Prowl preselects every worktree whose check finds nothing, except **pinned** ones.
+  Rows show a spinner and cannot be checked until their check finishes; **Select All**,
+  **Archive N**, and **Delete N…** wait for all checks. Click anywhere on a row to check
+  or uncheck it. **Select All** above the list is mixed while some rows are checked: a
+  click checks every row, and a click on the checked state clears the selection.
 - **Archive N** archives the selection (archive scripts run as usual). **Delete N…**
-  asks for a last confirmation that counts the selected worktrees with uncommitted
-  changes; its **"Also delete local branches"** shares the remembered choice of the
-  single delete dialog. Deleting discards uncommitted changes.
+  asks for a last confirmation that counts the selected worktrees that hold local
+  work; its **"Also delete local branches"** shares the remembered choice of the
+  single delete dialog. Deleting discards uncommitted changes and ignored files (for
+  example build output), which the check does not look at.
 - While the batch runs, the sheet shows progress; afterwards it reports each
   worktree (done, branch kept, failed with Git's error, or skipped) and a summary.
   Branches that `git branch -d` refuses are kept and reported; the sheet does not
