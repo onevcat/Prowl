@@ -11,6 +11,8 @@ TabHandle     ::= "t" PositiveInteger
 WorktreeRef   ::= worktree id | name | path
 ```
 
+- A worktree path matches with or without its trailing slash. `create tab` also resolves `.`,
+  `..`, `./…` and `../…` against the current directory.
 - UUIDs are the canonical JSON and cross-process automation identity.
 - `pN` / `tN` are current-process interaction handles. They are globally monotonic,
   never reused by a running Prowl process, and invalid after restart or target close.
@@ -48,7 +50,8 @@ A positional target and any selector flag are mutually exclusive and fail with
   fallback for interactive use.
 - `handoff` defaults to the pane that spawned the CLI process, never UI focus.
 - `agents read` always requires a pane argument.
-- New `create tab` and `close` always require an explicit target.
+- `create tab` defaults to the worktree of the pane that spawned the CLI process, never UI focus.
+- `close` always requires an explicit target.
 
 Automation should use UUIDs or an explicit same-session `pN`/`tN` target; it must
 not rely on a focus fallback.
@@ -58,7 +61,7 @@ not rely on a focus fallback.
 Lifecycle commands intentionally do not use generic worktree projection:
 
 ```text
-create tab <WorktreeRef> [--profile <name|uuid> [--prompt -] [--background]]
+create tab [<WorktreeRef>] [--profile <name|uuid> [--prompt -] [--background]]
 create tab --worktree <WorktreeRef> [--profile <name|uuid> [--prompt -] [--background]]
 create pane <PaneUUID|pN> --direction <direction> [--profile <name|uuid> [--prompt -] [--background]]
 create pane --pane <PaneUUID|pN> --direction <direction> [--profile <name|uuid> [--prompt -] [--background]]

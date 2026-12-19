@@ -319,7 +319,7 @@ struct TargetResolutionSnapshot: Sendable {
 
     /// Whether `selector` names this worktree; see `WorktreeContext.matches`.
     func matches(_ selector: String) -> Bool {
-      id == selector || name == selector || ListCommandHost.displayPath(path, host: host) == selector
+      id == selector || name == selector || ListCommandHost.selector(selector, namesPath: path, host: host)
     }
   }
 

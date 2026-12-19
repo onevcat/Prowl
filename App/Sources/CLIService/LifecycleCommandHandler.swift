@@ -110,6 +110,23 @@ enum CLIProfileLaunchFailure: Error, Equatable, Sendable {
   }
 }
 
+private nonisolated enum LocalDirectoryCheck: Sendable {
+  case usable
+  case missing
+  case notDirectory
+
+  init(path: String) {
+    var info = stat()
+    if stat(path, &info) == 0 {
+      self = info.st_mode & S_IFMT == S_IFDIR ? .usable : .notDirectory
+    } else {
+      // Another error (for example, macOS denies Prowl the folder) does not show that the
+      // folder is missing. The shell in the new tab then reports it.
+      self = errno == ENOENT || errno == ENOTDIR ? .missing : .usable
+    }
+  }
+}
+
 @MainActor
 final class LifecycleCommandHandler: CommandHandler {
   typealias ResolveCreateTargetProvider = @MainActor (TargetSelector) -> Result<TabResolvedTarget, TargetResolverError>
@@ -118,6 +135,7 @@ final class LifecycleCommandHandler: CommandHandler {
   typealias CreateTabProvider = @MainActor (TabResolvedTarget, String?) -> TabResolvedTarget?
   typealias CreatePaneProvider = @MainActor (TabResolvedTarget, CreatePaneDirection) -> TabResolvedTarget?
   typealias ProfilesProvider = @MainActor () -> [AgentProfile]
+  typealias ResolveCaller = @MainActor (CLICommandContext) -> CallerPane?
   typealias PrepareProfileLaunchProvider =
     @MainActor (CLIProfileLaunchRequest) async -> Result<CLIProfileLaunchRequest, CLIProfileLaunchFailure>
   typealias ProfileLaunchProvider =
@@ -139,6 +157,7 @@ final class LifecycleCommandHandler: CommandHandler {
   private let createBackgroundTab: CreateTabProvider?
   private let createPane: CreatePaneProvider
   private let profiles: ProfilesProvider
+  private let resolveCaller: ResolveCaller
   private let prepareAgentProfile: PrepareProfileLaunchProvider
   private let launchAgentProfile: ProfileLaunchProvider
   private let cancelProfilePreparation: CancelProfilePreparationProvider
@@ -157,6 +176,7 @@ final class LifecycleCommandHandler: CommandHandler {
     createBackgroundTab: CreateTabProvider? = nil,
     resolveTabCreationTarget: ResolveCreateTargetProvider? = nil,
     profiles: @escaping ProfilesProvider = { [] },
+    resolveCaller: @escaping ResolveCaller = { _ in nil },
     prepareAgentProfile: @escaping PrepareProfileLaunchProvider = { .success($0) },
     launchAgentProfile: @escaping ProfileLaunchProvider = {
       _ in .failure(.createFailed("Failed to launch the Agent Profile."))
@@ -176,6 +196,7 @@ final class LifecycleCommandHandler: CommandHandler {
     self.createBackgroundTab = createBackgroundTab
     self.createPane = createPane
     self.profiles = profiles
+    self.resolveCaller = resolveCaller
     self.prepareAgentProfile = prepareAgentProfile
     self.launchAgentProfile = launchAgentProfile
     self.cancelProfilePreparation = cancelProfilePreparation
@@ -188,9 +209,13 @@ final class LifecycleCommandHandler: CommandHandler {
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     switch envelope.command {
     case .create(let input):
-      return await handleCreate(input)
+      return await handleCreate(input, context: context)
     case .close(let input):
       return handleClose(input)
     default:
@@ -199,7 +224,7 @@ final class LifecycleCommandHandler: CommandHandler {
     }
   }
 
-  private func handleCreate(_ input: CreateInput) async -> CommandResponse {
+  private func handleCreate(_ input: CreateInput, context: CLICommandContext) async -> CommandResponse {
     if let prompt = input.launch?.prompt {
       if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return errorResponse(
@@ -225,18 +250,29 @@ final class LifecycleCommandHandler: CommandHandler {
     }
     switch input.resource {
     case .tab:
-      return await handleCreateTab(input)
+      return await handleCreateTab(input, context: context)
     case .pane:
       return await handleCreatePane(input)
     }
   }
 
-  private func handleCreateTab(_ input: CreateInput) async -> CommandResponse {
-    guard case .worktree = input.selector, input.direction == nil else {
+  /// The worktree that owns the new tab. Without one, it is the worktree of the caller's pane,
+  /// never the focused one: the focus can change before the command runs.
+  private func tabOwner(_ selector: TargetSelector, context: CLICommandContext) -> TargetSelector? {
+    switch selector {
+    case .worktree: selector
+    case .none: resolveCaller(context).map { .worktree($0.worktreeID) }
+    case .tab, .pane, .auto: nil
+    }
+  }
+
+  private func handleCreateTab(_ input: CreateInput, context: CLICommandContext) async -> CommandResponse {
+    guard input.direction == nil, let owner = tabOwner(input.selector, context: context) else {
       return errorResponse(
         command: "create",
         code: CLIErrorCode.invalidArgument,
-        message: "create tab requires a worktree target and does not accept a direction."
+        message:
+          "Outside a Prowl pane, create tab requires a worktree. It does not accept a pane, a tab, or a direction."
       )
     }
     guard input.launch != nil || !input.background || createBackgroundTab != nil else {
@@ -244,22 +280,16 @@ final class LifecycleCommandHandler: CommandHandler {
     }
 
     let target: TabResolvedTarget
-    switch resolveTabCreationTarget(input.selector) {
+    switch resolveTabCreationTarget(owner) {
     case .success(let resolved):
       target = resolved
     case .failure(let error):
       return error.commandResponse(command: "create")
     }
-    // A remote folder's path is on its host: it is checked by its text, not on this Mac
-    // (docs-ai 084 C3c). An Agent Profile launch refuses a remote folder with its own reason.
-    let path = allowedTabPath(
-      input.path, worktreePath: target.worktreePath, isRemote: RepositoryLocation.hasRemoteForm(target.worktreeID))
-    guard input.path == nil || path != nil else {
-      return errorResponse(
-        command: "create",
-        code: CLIErrorCode.pathNotAllowed,
-        message: "Tab path must be inside the resolved worktree."
-      )
+    let path: String?
+    switch await tabDirectory(input.path, target: target) {
+    case .success(let directory): path = directory
+    case .failure(let error): return errorResponse(command: "create", code: error.code, message: error.message)
     }
     if let launch = input.launch {
       return await handleProfileLaunch(
@@ -275,6 +305,38 @@ final class LifecycleCommandHandler: CommandHandler {
         command: "create", code: CLIErrorCode.createFailed, message: "Failed to create tab.")
     }
     return success(command: "create", resource: .tab, target: createdTarget)
+  }
+
+  private struct TabDirectoryError: Error {
+    let code: String
+    let message: String
+  }
+
+  /// The folder that a new tab starts in. The worktree only owns the tab, as it does for a
+  /// pane that changes its directory, so a local folder can be anywhere on this Mac.
+  private func tabDirectory(
+    _ path: String?, target: TabResolvedTarget
+  ) async -> Result<String?, TabDirectoryError> {
+    guard let path else { return .success(nil) }
+    // A remote folder's path is on its host: nothing on this Mac can check that it exists, so it
+    // must be inside the folder by its text (docs-ai 084 C3c). An Agent Profile launch refuses a
+    // remote folder with its own reason.
+    if RepositoryLocation.hasRemoteForm(target.worktreeID) {
+      guard let allowed = allowedTabPath(path, worktreePath: target.worktreePath, isRemote: true) else {
+        return .failure(
+          .init(code: CLIErrorCode.pathNotAllowed, message: "Tab path must be inside the remote folder."))
+      }
+      return .success(allowed)
+    }
+    let directory = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+    // A volume that does not answer must not stop the main thread.
+    switch await Task.detached(operation: { LocalDirectoryCheck(path: directory) }).value {
+    case .usable: return .success(directory)
+    case .missing:
+      return .failure(.init(code: CLIErrorCode.pathNotFound, message: "No folder at \(directory)."))
+    case .notDirectory:
+      return .failure(.init(code: CLIErrorCode.pathNotDirectory, message: "\(directory) is not a folder."))
+    }
   }
 
   private func handleCreatePane(_ input: CreateInput) async -> CommandResponse {

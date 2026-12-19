@@ -9,16 +9,24 @@ Current version: `prowl.cli.create.v1`.
 ## Input
 
 ```bash
-prowl create tab <worktree> [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]] [--json]
+prowl create tab [<worktree>] [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]] [--json]
 prowl create tab --worktree <worktree> [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]] [--json]
 prowl create pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]] [--json]
 prowl create pane --pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]] [--json]
 ```
 
-`create tab` requires exactly one positional worktree reference or `--worktree`. `--pane`,
-`--tab`, and a positional-plus-flag combination fail before transport with `INVALID_ARGUMENT`.
-`--path` is normalized by the CLI and must be the resolved worktree root or a subdirectory
-of it. A path outside the worktree fails with `PATH_NOT_ALLOWED`.
+`create tab` accepts one positional worktree reference or `--worktree`. `--pane`, `--tab`, and
+a positional-plus-flag combination fail before transport with `INVALID_ARGUMENT`. Without a
+worktree, the tab goes to the worktree of the pane that spawned the CLI process. A caller
+outside a Prowl pane gets `INVALID_ARGUMENT`; the focused worktree is never a fallback.
+
+`--path` is the directory that the tab starts in. The worktree only owns the tab, so a local
+path can be outside it, as the directory of a pane can after `cd`. The app checks a local path:
+`PATH_NOT_FOUND` when it does not exist, `PATH_NOT_DIRECTORY` when it is not a folder. A path in
+a remote folder is on the host, where the app cannot check it: it must be inside the folder by
+its text, or the command fails with `PATH_NOT_ALLOWED`. Without `--path`, the tab inherits the
+directory of the focused pane of that worktree. After a restart, a restored tab whose directory
+is outside the worktree starts at the worktree root.
 
 `create pane` requires exactly one pane UUID or current-process `pN` handle, positionally or
 through `--pane`, plus an explicit direction. It rejects `--target`, `--worktree`, `--tab`,
@@ -167,7 +175,8 @@ public channel state and never changes dispatch receipt semantics.
 ## Errors
 
 `INVALID_ARGUMENT`, `EMPTY_INPUT`, `TARGET_NOT_FOUND`, `TARGET_NOT_UNIQUE`,
-`PROFILE_NOT_FOUND`, `PROFILE_NOT_UNIQUE`, `PATH_NOT_ALLOWED`, and `CREATE_FAILED` use the
+`PROFILE_NOT_FOUND`, `PROFILE_NOT_UNIQUE`, `PATH_NOT_FOUND`, `PATH_NOT_DIRECTORY`,
+`PATH_NOT_ALLOWED`, and `CREATE_FAILED` use the
 common error envelope. Unsupported prompted starts and invalid prompt values return
 `INVALID_ARGUMENT`; creation/provisioning failures retain a specific human-readable reason
 under `CREATE_FAILED`. Client-side version mismatch errors warn that an ordinary shell or

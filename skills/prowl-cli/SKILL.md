@@ -206,7 +206,7 @@ Create a fresh tab in a listed worktree:
 pane="$(prowl create tab "$worktree" --json | jq -r '.data.target.pane.id')"
 ```
 
-Pass the `worktree.id` (its path) from `prowl list --json`: `worktree.name` is the checked-out branch for Git worktrees and stops matching after a checkout, and a hand-typed path is easy to get wrong. `--path` only sets the new tab's working directory inside that worktree. `prowl open /path` is navigation — it may reuse an existing pane — so use `create tab`/`create pane` when you need a guaranteed new shell.
+Pass the `worktree.id` (its path) from `prowl list --json`: `worktree.name` is the checked-out branch for Git worktrees and stops matching after a checkout, and a hand-typed path is easy to get wrong. Without a worktree, the tab goes to the worktree of your own pane. `--path` sets the directory that the tab starts in, and it can be outside the worktree: `prowl create tab --path . --profile <name>` starts an agent in the current directory, which does not have to be a project. `prowl open /path` is navigation — it may reuse an existing pane — so use `create tab`/`create pane` when you need a guaranteed new shell.
 
 Run a command and capture its output and exit code:
 

@@ -1130,6 +1130,9 @@ struct ProwlApp: App {
         @Shared(.userGlobalSettings) var settings
         return settings.agentProfiles
       },
+      resolveCaller: { context in
+        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+      },
       prepareAgentProfile: { request in
         await prepareCLIProfileLaunch(
           request,
