@@ -940,22 +940,22 @@
         }
       }
     },
-    "%lld of %lld worktrees in %@ are merged." : {
+    "%lld of %lld worktrees in %@ can be removed without losing work." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%3$@ 的 %2$lld 个 worktree 中，已有 %1$lld 个合并。"
+            "value" : "%3$@ 的 %2$lld 个 worktree 中，有 %1$lld 个可以移除而不丢失工作。"
           }
         }
       }
     },
-    "%lld of them have uncommitted changes, which will be lost." : {
+    "%lld of them hold work that exists only in them, which will be lost." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其中 %lld 个有未提交的更改，这些更改将丢失。"
+            "value" : "其中 %lld 个包含仅存在于自身的工作，这些工作将会丢失。"
           }
         }
       }
@@ -1230,12 +1230,12 @@
         }
       }
     },
-    "1 of them has uncommitted changes, which will be lost." : {
+    "1 of them holds work that exists only in it, which will be lost." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其中 1 个有未提交的更改，这些更改将丢失。"
+            "value" : "其中 1 个包含仅存在于自身的工作，这些工作将会丢失。"
           }
         }
       }
@@ -4127,6 +4127,16 @@
         }
       }
     },
+    "Check failed: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "检查失败：%@"
+          }
+        }
+      }
+    },
     "Check for Updates" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4177,6 +4187,16 @@
         }
       }
     },
+    "Check the file or link in the profile home" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请检查配置主目录中的文件或链接"
+          }
+        }
+      }
+    },
     "Check the host and add the project (Return)" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4207,12 +4227,32 @@
         }
       }
     },
+    "Checking %lld worktrees in %@ for work that exists only in them…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查 %2$@ 的 %1$lld 个 worktree 中是否有仅存在于其中的工作…"
+          }
+        }
+      }
+    },
     "Checking GitHub CLI..." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在检查 GitHub CLI…"
+          }
+        }
+      }
+    },
+    "Checking for work that exists only in this worktree" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查是否有仅存在于此 worktree 中的工作"
           }
         }
       }
@@ -4517,6 +4557,16 @@
         }
       }
     },
+    "Choose an image to use as the icon of this profile." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择一张图像作为此配置的图标。"
+          }
+        }
+      }
+    },
     "Choose an image to use as this group's icon." : {
       "localizations" : {
         "zh-Hans" : {
@@ -4697,6 +4747,16 @@
         }
       }
     },
+    "Choose which instructions and skills to share across Macs. Sign-ins and sessions stay on this Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择要在多台 Mac 之间共享的指令和技能。登录信息和会话保留在这台 Mac 上。"
+          }
+        }
+      }
+    },
     "Choose…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4873,16 +4933,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "点击单元格即可就地编辑图标、名称、命令和快捷键。"
-          }
-        }
-      }
-    },
-    "Click the icon preview to choose an SF Symbol" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "点击图标预览以选择 SF Symbol"
           }
         }
       }
@@ -6687,6 +6737,26 @@
         }
       }
     },
+    "Create in Sync Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同步文件夹中创建"
+          }
+        }
+      }
+    },
+    "Create in Sync Folder…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同步文件夹中创建…"
+          }
+        }
+      }
+    },
     "Create opens the example in your text editor. Edit its instructions to make it your own, then return here to run it. For help writing a workflow, use Create with Agent." : {
       "localizations" : {
         "zh-Hans" : {
@@ -6927,6 +6997,16 @@
         }
       }
     },
+    "Custom SVG image. It takes the color of the profile." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义 SVG 图像，使用此配置的颜色。"
+          }
+        }
+      }
+    },
     "Custom Value" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6973,6 +7053,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自定义 Diff 命令为空"
+          }
+        }
+      }
+    },
+    "Custom image. It keeps its own colors." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义图像，保留自身颜色。"
           }
         }
       }
@@ -7053,6 +7143,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "减小字号"
+          }
+        }
+      }
+    },
+    "Dedicated Home Files" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "专用主目录文件"
           }
         }
       }
@@ -10639,6 +10739,16 @@
         }
       }
     },
+    "In sync folder · No local link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同步文件夹中 · 无本地链接"
+          }
+        }
+      }
+    },
     "In use" : {
       "localizations" : {
         "zh-Hans" : {
@@ -11589,12 +11699,32 @@
         }
       }
     },
+    "Linked files use the copy in the sync folder. Changes are sent on the next sync." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已链接的文件使用同步文件夹中的副本。更改会在下次同步时发送。"
+          }
+        }
+      }
+    },
     "Linked repositories stay untouched; only the symlinks inside the workspace folder are removed." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "已链接的仓库保持不变；只会移除工作区文件夹内的符号链接。"
+          }
+        }
+      }
+    },
+    "Linked to sync folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已链接到同步文件夹"
           }
         }
       }
@@ -11775,6 +11905,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地分支“%@”已存在，将被重置为此引用。"
+          }
+        }
+      }
+    },
+    "Local item blocks the link" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地项目阻碍了链接"
           }
         }
       }
@@ -12029,16 +12169,6 @@
         }
       }
     },
-    "Merged worktrees without uncommitted changes are selected. Deleting a worktree discards its uncommitted changes. Archived worktrees stay on disk." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已选中没有未提交更改的已合并 worktree。删除 worktree 会丢弃其中未提交的更改。归档的 worktree 会保留在磁盘上。"
-          }
-        }
-      }
-    },
     "Merging pull request…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -12289,12 +12419,42 @@
         }
       }
     },
+    "Move to Sync Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到同步文件夹"
+          }
+        }
+      }
+    },
+    "Move to Sync Folder…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移到同步文件夹…"
+          }
+        }
+      }
+    },
     "Move to Trash" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "移到废纸篓"
+          }
+        }
+      }
+    },
+    "Moving profile files…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在移动配置文件夹中的文件…"
           }
         }
       }
@@ -13269,6 +13429,16 @@
         }
       }
     },
+    "Not created" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未创建"
+          }
+        }
+      }
+    },
     "Not everything is backed up" : {
       "localizations" : {
         "zh-Hans" : {
@@ -13595,6 +13765,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "镜像端只能发送导航键和控制键。"
+          }
+        }
+      }
+    },
+    "Only on this Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在这台 Mac 上"
           }
         }
       }
@@ -14602,6 +14782,16 @@
         }
       }
     },
+    "Other Runtime" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他运行时"
+          }
+        }
+      }
+    },
     "Outgoing" : {
       "localizations" : {
         "zh-Hans" : {
@@ -15323,6 +15513,26 @@
         }
       }
     },
+    "Profile Unavailable" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置不可用"
+          }
+        }
+      }
+    },
+    "Profile files need attention" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置的文件需要处理"
+          }
+        }
+      }
+    },
     "Profile name" : {
       "localizations" : {
         "zh-Hans" : {
@@ -15549,6 +15759,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 无法读写这些文件。它不会更改这些文件，也不会保存属于它们的设置。修复文件后，Prowl 会立即重新读取。"
+          }
+        }
+      }
+    },
+    "Prowl cannot read this file as an image." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法将此文件作为图像读取。"
           }
         }
       }
@@ -15893,6 +16113,16 @@
         }
       }
     },
+    "Prowl keeps this file in sync. It creates a new link only when the profile uses that runtime." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 会保持此文件同步。仅当配置使用该运行时时，才会创建新链接。"
+          }
+        }
+      }
+    },
     "Prowl keeps your Agent Profiles, custom commands and workflows in a private Git repository. The values of environment variables and your agent sign-ins stay on this Mac." : {
       "localizations" : {
         "zh-Hans" : {
@@ -15949,6 +16179,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 会启动新的 Agent。"
+          }
+        }
+      }
+    },
+    "Prowl moves this item to the sync folder, or creates it there if it is missing. The profile uses a link on each Mac. Check for secrets first. The next sync sends the contents to your repository." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 会将此项目移到同步文件夹；如果缺失，则在其中创建。配置在每台 Mac 上都使用链接。请先检查是否包含机密。下次同步会将内容发送到你的仓库。"
           }
         }
       }
@@ -20536,6 +20776,16 @@
         }
       }
     },
+    "Show this item in the sync folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在同步文件夹中显示此项目"
+          }
+        }
+      }
+    },
     "Show this profile in the Agents menu" : {
       "localizations" : {
         "zh-Hans" : {
@@ -21567,6 +21817,36 @@
         }
       }
     },
+    "Submodule %@ cannot be checked" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查子模块 %@"
+          }
+        }
+      }
+    },
+    "Submodule %@: ^[%lld commit](inflect: true) not on a remote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子模块 %@：%lld 个提交不在任何远程仓库上"
+          }
+        }
+      }
+    },
+    "Submodule %@: ^[%lld uncommitted file](inflect: true)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "子模块 %@：%lld 个未提交的文件"
+          }
+        }
+      }
+    },
     "Success" : {
       "localizations" : {
         "zh-Hans" : {
@@ -21707,6 +21987,16 @@
         }
       }
     },
+    "Sync %@ for %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步“%2$@”的 %1$@？"
+          }
+        }
+      }
+    },
     "Sync Now" : {
       "localizations" : {
         "zh-Hans" : {
@@ -21793,6 +22083,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "立即同步，之后每次更改后自动再同步"
+          }
+        }
+      }
+    },
+    "Sync this item and leave a link in the profile home" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步此项目，并在配置主目录中留下链接"
           }
         }
       }
@@ -22263,6 +22563,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你会传给 git clone 的 SSH 或 HTTPS 地址。"
+          }
+        }
+      }
+    },
+    "The SVG file is larger than 512 KB. Choose a smaller file." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 SVG 文件大于 512 KB。请选择更小的文件。"
           }
         }
       }
@@ -23839,6 +24149,16 @@
         }
       }
     },
+    "Tints the brand icon, a symbol, or an SVG image" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为品牌图标、符号或 SVG 图像着色"
+          }
+        }
+      }
+    },
     "Tints the row in the sidebar, the shelf spine background, and the canvas card title bar." : {
       "localizations" : {
         "zh-Hans" : {
@@ -24070,6 +24390,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法载入更改"
+          }
+        }
+      }
+    },
+    "Unable to Use This Image" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法使用此图像"
           }
         }
       }
@@ -25035,6 +25365,16 @@
         }
       }
     },
+    "View instructions, skills and links for this profile" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看此配置的指令、技能和链接"
+          }
+        }
+      }
+    },
     "View release notes" : {
       "localizations" : {
         "zh-Hans" : {
@@ -25635,6 +25975,16 @@
         }
       }
     },
+    "Worktrees without work that exists only in them are selected: every commit is on a remote or in a merged pull request, and nothing is uncommitted, also in submodules. Deleting a worktree discards its uncommitted changes and ignored files. Archived worktrees stay on disk." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已选中不含独有工作的 worktree：所有提交都在远程仓库上或已合并的拉取请求中，并且没有未提交的内容，子模块也是如此。删除 worktree 会丢弃其中未提交的更改和被忽略的文件。归档的 worktree 会保留在磁盘上。"
+          }
+        }
+      }
+    },
     "Write the starter bundle and open it in your default YAML editor (Return)" : {
       "localizations" : {
         "zh-Hans" : {
@@ -25798,12 +26148,32 @@
         }
       }
     },
+    "^[%lld commit](inflect: true) not on a remote" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个提交不在任何远程仓库上"
+          }
+        }
+      }
+    },
     "^[%lld repository](inflect: true)" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 个仓库"
+          }
+        }
+      }
+    },
+    "^[%lld uncommitted file](inflect: true)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个未提交的文件"
           }
         }
       }

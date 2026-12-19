@@ -75,6 +75,7 @@ When “profile” and “configuration” meet in one sentence, write 设置 fo
 | symlink / link | 符号链接 / 链接 |
 | clone (n.) / worktree (n.) / link (n.) in a count | 克隆 / worktree / 链接 (`1 个克隆`, `%lld 个链接`) |
 | base ref / base branch | 基线引用 / 基线分支 (`Base branch` in a picker); 基准 for “relative to its base” |
+| submodule / remote (a Git remote) | 子模块 / 远程仓库 |
 | rate limit / rate-limited | 速率限额 / 已限流 (`GitHub 已限流至 %@`) |
 
 ## Scripts and workflows
@@ -140,7 +141,9 @@ folder browser stays 文件夹.
 | English | 中文 |
 | --- | --- |
 | sync / Sync Now / automatic sync | 同步 / 立即同步 / 自动同步 |
-| settings folder | 设置文件夹 |
+| settings folder / sync folder | 设置文件夹 / 同步文件夹 |
+| Dedicated Home / profile home | 专用主目录 / 配置主目录 |
+| instructions (`AGENTS.md`, `CLAUDE.md`) | 指令 |
 | send / bring in (changes of other Macs) | 发送 / 拉取 (same word as pull) |
 | conflict / conflict markers / resolve / mark as resolved | 冲突 / 冲突标记 / 解决 / 标记为已解决 |
 | secret / token / key (a credential) / private key | 机密 / 令牌 / 密钥 / 私钥 |
