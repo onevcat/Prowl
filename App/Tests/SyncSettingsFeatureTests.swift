@@ -145,7 +145,7 @@ struct SyncSettingsFeatureTests {
 
   @Test(.dependencies) func aFreshCleanStatusLetsResumeRunAfterGitWorkEndedOutsideProwl() async {
     let resumed = LockIsolated(0)
-    var state = SyncSettingsFeature.State()
+    let state = SyncSettingsFeature.State()
     // The engine saw the merge; it ended with Git in a terminal, without a sync.json write.
     state.$autoSync.withLock {
       $0.snapshot = AutomaticSyncSnapshot(
@@ -190,7 +190,7 @@ struct SyncSettingsFeatureTests {
   }
 
   @Test(.dependencies) func aConflictWithAutomaticSyncOnNeedsAttentionWithoutAStoredPause() {
-    var state = SyncSettingsFeature.State()
+    let state = SyncSettingsFeature.State()
     state.$autoSync.withLock {
       $0.snapshot = AutomaticSyncSnapshot(
         isConnected: true, autoSync: ConfigSyncAutoSync(enabled: true), hasSyncConflict: true, hasGitWork: true)
@@ -735,6 +735,78 @@ struct SyncSettingsFeatureTests {
     let client = ConfigSyncClient.live(root: folder, gitHubCLI: { fakeGH.path(percentEncoded: false) })
 
     #expect(await client.gitHubSignedIn())
+  }
+
+  @Test(.dependencies) func profileListKeepsSettingsOrderAndTracksLinksByID() async throws {
+    let paths = ConfigSyncPaths(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: paths.root) }
+    let first = AgentProfile(name: "Work", runtime: .codex, bindsDedicatedHome: true)
+    let second = AgentProfile(name: "Work", runtime: .claude, bindsDedicatedHome: true)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock {
+      $0.agentProfiles = [second, AgentProfile(name: "Default", runtime: .codex), first]
+    }
+    for profile in [first, second] {
+      let folder = paths.config.appending(path: "profiles/\(profile.id.uuidString)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try JSONEncoder().encode(profile).write(to: folder.appending(path: "profile.json"))
+    }
+
+    var state = SyncSettingsFeature.State()
+    state.status = Self.status(.connected)
+    state.profileFiles = paths.profileFiles()
+    state.profilePath = [first.id]
+    #expect(state.syncProfiles.map(\.id) == [second.id, first.id])
+    let store = makeStore(state) { client in client.profileFiles = { paths.profileFiles() } }
+    let remaining = state.profileFiles.filter { $0.profileID == second.id }
+    try FileManager.default.removeItem(at: paths.config.appending(path: "profiles/\(first.id.uuidString)"))
+    await store.send(.inspectProfileFiles)
+    await store.receive(\.profileFilesLoaded) {
+      $0.profileFiles = remaining
+      $0.profilePath = []
+    }
+    #expect(store.state.syncProfiles.map(\.id) == [second.id])
+  }
+
+  @Test(.dependencies) func moveNeedsConfirmationAndRefreshesChoices() async throws {
+    let paths = ConfigSyncPaths(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    defer { try? FileManager.default.removeItem(at: paths.root) }
+    let id = UUID().uuidString
+    let profile = paths.config.appending(path: "profiles/\(id)")
+    try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+    let json = """
+      {"id":"\(id)","name":"Work","runtime":"claude","bindsDedicatedHome":true}
+      """
+    try Data(json.utf8).write(to: profile.appending(path: "profile.json"))
+    let files = paths.profileFiles()
+    let file = try #require(files.first)
+    let moves = LockIsolated<[SyncProfileFile]>([])
+    var state = SyncSettingsFeature.State()
+    state.profileFiles = files
+    let store = makeStore(state) { client in
+      client.status = { Self.status(.connected) }
+      client.moveProfileFile = { item in moves.withValue { $0.append(item) } }
+      client.profileFiles = { paths.profileFiles() }
+    }
+
+    await store.send(.moveFileTapped(file))
+    await store.send(.refresh) { $0.operation = .checking }
+    await store.receive(\.statusLoaded.success) {
+      $0.operation = nil
+      $0.status = Self.status(.connected)
+    }
+    await store.send(.moveFileTapped(file)) { $0.alert = SyncSettingsFeature.moveAlert(file) }
+    #expect(moves.value.isEmpty)
+    try Data().write(to: profile.appending(path: file.filename))
+    await store.send(.alert(.presented(.moveFile(file)))) {
+      $0.alert = nil
+      $0.operation = .movingFile
+    }
+    await store.receive(\.fileMoved) { $0.operation = .checking }
+    await store.receive(\.profileFilesLoaded) { $0.profileFiles = paths.profileFiles() }
+    await store.receive(\.statusLoaded.success) { $0.operation = nil }
+    #expect(moves.value == [file])
+    await store.send(.moveFileTapped(file))
   }
 
   @Test(.dependencies) func disconnectAsksFirst() async {

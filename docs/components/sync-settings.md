@@ -13,6 +13,7 @@
 | Path in `~/.prowl/config/` | Content |
 |---|---|
 | `profiles/<uuid>/profile.json` | One Agent Profile. It has the names of the environment variables, not their values |
+| `profiles/<uuid>/AGENTS.md` or `CLAUDE.md`, `profiles/<uuid>/skills/` | Optional instructions and skills for a Dedicated Home |
 | `profiles/index.json` | The order of the profiles in the menu |
 | `commands.json` | Global custom commands |
 | `workflow-preferences.json` | Settings of bundled and personal workflows |
@@ -23,6 +24,40 @@ All other files in `~/.prowl/` are for this Mac only. Do not sync them. In parti
 - `~/.prowl/global.local.json` holds the values of the environment variables.
 - `~/.prowl/agent-profiles/` holds the Dedicated Homes, with their sign-in data.
 - The repository list, the repository settings, and the sidebar layout use paths of this Mac.
+
+## Dedicated Home files
+
+After you connect, open **Settings › Sync › Dedicated Home Files**. Select a profile
+to see its instructions and skills. Each row shows the state on this Mac. A link
+to the sync folder does not confirm a push or a running session's loaded files.
+Choose **Move to Sync Folder…** for a local item or **Create in Sync Folder…** for a
+missing one. You can choose either or both.
+Check the contents first. Use a trusted private repository because instructions and
+skill scripts can change what an agent does.
+
+Prowl moves the item under `config/profiles/<uuid>/`, creates it empty if missing,
+and leaves a symbolic link in `agent-profiles/<uuid>/`. The next sync sends the files.
+**Show in Finder** opens the portable copy. Edit that copy directly. An editor that
+replaces a link on save can leave a separate local file.
+
+- Codex uses `AGENTS.md`. Claude Code uses `CLAUDE.md`. Both use `skills/`.
+  Keep the generated `skills/.gitignore` so Git can store an empty folder and skip
+  the Codex system skills. Resolve links, embedded repositories and ignored user
+  files before moving a skills folder.
+- Switching between Codex and Claude Code keeps the same profile ID, home and
+  skills. Prowl does not copy instructions between formats. A synced instruction
+  file for the other runtime stays under **Other Runtime**. Its existing link
+  stays on this Mac. New Macs link only the current runtime's files. After you
+  switch back, pull to restore a missing link.
+- Setup, **Sync Now**, automatic sync and `prowl sync pull` apply links on each Mac.
+  A local file, custom link or folder with user skills stays in place. If you see
+  `PROFILE_FILE_CONFLICT`, compare both copies, keep the desired content in the
+  sync folder, move the local item aside and pull again. Prowl can set aside an
+  empty or system-only folder as `skills.local-<uuid>` in the home.
+- Resolve Git conflicts before starting the agent. Linked files show the working
+  copy, including any conflict markers. **Stop Syncing** keeps the files and links.
+  Removing a profile leaves the portable files in the repository. Trashing its
+  home only trashes the local folder and its links.
 
 ## Before you share the folder
 

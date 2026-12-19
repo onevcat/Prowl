@@ -76,6 +76,7 @@ public struct SyncWarning: Codable, Equatable, Sendable {
     self.path = path
   }
 
+  public static let profileFileConflict = "PROFILE_FILE_CONFLICT"
   public static let linkedContent = "LINKED_CONTENT"
   public static let embeddedRepository = "EMBEDDED_REPOSITORY"
   public static let unexpectedBranch = "UNEXPECTED_BRANCH"

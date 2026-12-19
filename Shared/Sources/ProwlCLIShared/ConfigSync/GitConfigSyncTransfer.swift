@@ -104,6 +104,7 @@ extension GitConfigSyncBackend {
         result = SyncPullResult(result: .mergeCompleted, incomingCommits: 0, incomingPaths: [])
       }
       pullResult = result
+      if !dryRun { run.warnings += paths.profileFileWarnings(apply: true) }
     }
     var pushResult: SyncPushResult?
     if action != .pull {

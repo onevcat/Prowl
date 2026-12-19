@@ -12,6 +12,7 @@ import ProwlCLIShared
 @Reducer
 struct SyncSettingsFeature {
   enum Operation: Equatable {
+    case movingFile
     case checking
     case connecting
     case syncing(SyncTransferAction)
@@ -32,6 +33,16 @@ struct SyncSettingsFeature {
 
   @ObservableState
   struct State: Equatable {
+    @SharedReader(.userGlobalSettings) var settings
+    var profileFiles: [SyncProfileFile] = []
+    var profilePath: [UUID] = []
+
+    var syncProfiles: [AgentProfile] {
+      // The profile list owns order and icons. A file name or display name cannot identify a profile.
+      let ids = Set(profileFiles.map(\.profileID))
+      return settings.agentProfiles.filter { $0.bindsDedicatedHome && ids.contains($0.id) }
+    }
+
     var status: SyncStatusPayload?
     var operation: Operation?
     var remoteMode: RemoteMode = .url
@@ -92,6 +103,11 @@ struct SyncSettingsFeature {
       !isBusy && conflict == nil && loadFailure == nil && !hasUnfinishedGitWork
     }
 
+    func canMove(_ file: SyncProfileFile) -> Bool {
+      isConnected && canDisconnect && file.isActive && (file.linkState == .local || file.linkState == .missing)
+        && profileFiles.contains(file)
+    }
+
     var canConnect: Bool {
       guard !isBusy, !hasUnfinishedGitWork else { return false }
       switch remoteMode {
@@ -117,6 +133,10 @@ struct SyncSettingsFeature {
     case task
     case pageDisappeared
     case refresh
+    case inspectProfileFiles
+    case profileFilesLoaded([SyncProfileFile])
+    case moveFileTapped(SyncProfileFile)
+    case fileMoved(ConfigSyncFailure?)
     case statusLoaded(Result<SyncStatusPayload, ConfigSyncFailure>)
     case gitHubChecked(Bool)
     case connectTapped
@@ -164,6 +184,7 @@ struct SyncSettingsFeature {
   }
 
   enum Alert: Equatable {
+    case moveFile(SyncProfileFile)
     case merge
     case replaceLocal
     case disconnect
@@ -172,6 +193,7 @@ struct SyncSettingsFeature {
   private nonisolated enum CancelID {
     case operation
     case engine
+    case inspection
   }
 
   @Dependency(ConfigSyncClient.self) private var client
@@ -249,6 +271,42 @@ struct SyncSettingsFeature {
         }
         return refresh(&state)
 
+      case .inspectProfileFiles:
+        guard state.isConnected, !state.isBusy else { return .none }
+        return .run { [client] send in
+          await send(.profileFilesLoaded(await client.profileFiles()))
+        }
+        .cancellable(id: CancelID.inspection, cancelInFlight: true)
+
+      case .profileFilesLoaded(let files):
+        state.profileFiles = files
+        if let selected = state.profilePath.last, !files.contains(where: { $0.profileID == selected }) {
+          state.profilePath.removeAll()
+        }
+        return .none
+
+      case .moveFileTapped(let file):
+        guard state.canMove(file) else { return .none }
+        state.alert = Self.moveAlert(file)
+        return .none
+
+      case .alert(.presented(.moveFile(let file))):
+        guard state.canMove(file) else { return .none }
+        state.operation = .movingFile
+        state.failure = nil
+        return .run { [client] send in
+          do {
+            try await client.moveProfileFile(file)
+            await send(.fileMoved(nil))
+          } catch {
+            await send(.fileMoved(ConfigSyncFailure(error)))
+          }
+        }
+
+      case .fileMoved(let failure):
+        if let failure { state.report(failure) }
+        return refresh(&state)
+
       case .statusLoaded(.success(let status)):
         state.operation = nil
         state.loadFailure = nil
@@ -267,7 +325,7 @@ struct SyncSettingsFeature {
 
       case .pageDisappeared:
         state.isPageShown = false
-        return .cancel(id: CancelID.engine)
+        return .merge(.cancel(id: CancelID.engine), .cancel(id: CancelID.inspection))
 
       case .gitHubChecked(let signedIn):
         state.gitHubSignedIn = signedIn
@@ -397,14 +455,14 @@ struct SyncSettingsFeature {
         state.operation = .checking
         return .concatenate(
           .cancel(id: CancelID.operation),
-          .run { [client, clock] send in
+          .run { [client, clock, files = state.profileFiles] send in
             var result = await Self.catching { try await client.status() }
             for _ in 0..<Self.busyRetries {
               guard case .failure(let failure) = result, failure.code == ConfigSyncErrorCode.busy else { break }
               try await clock.sleep(for: .milliseconds(250))
               result = await Self.catching { try await client.status() }
             }
-            await send(.statusLoaded(result))
+            await Self.deliver(result, previous: files, client: client, send: send)
           })
 
       case .alert(.presented(.merge)):
@@ -489,9 +547,21 @@ struct SyncSettingsFeature {
   /// Reads the status as the last step of a chain; the page stays busy until it arrives.
   private func refresh(_ state: inout State) -> Effect<Action> {
     state.operation = .checking
-    return .run { [client] send in
-      await send(.statusLoaded(await Self.catching { try await client.status() }))
+    return .run { [client, files = state.profileFiles] send in
+      let result = await Self.catching { try await client.status() }
+      await Self.deliver(result, previous: files, client: client, send: send)
     }
+  }
+
+  private nonisolated static func deliver(
+    _ result: Result<SyncStatusPayload, ConfigSyncFailure>, previous: [SyncProfileFile],
+    client: ConfigSyncClient, send: Send<Action>
+  ) async {
+    if case .success(let status) = result {
+      let files = status.state == .connected ? await client.profileFiles() : []
+      if files != previous { await send(.profileFilesLoaded(files)) }
+    }
+    await send(.statusLoaded(result))
   }
 
   private func setup(_ request: GitSyncSetupRequest) -> Effect<Action> {
@@ -506,6 +576,27 @@ struct SyncSettingsFeature {
       await send(.transferCompleted(await Self.catching { try await client.transfer(action, approved) }))
     }
     .cancellable(id: CancelID.operation, cancelInFlight: true)
+  }
+
+  static func moveAlert(_ file: SyncProfileFile) -> AlertState<Alert> {
+    AlertState {
+      TextState(String(localized: "Sync \(file.filename) for \(file.profileName)?"))
+    } actions: {
+      ButtonState(action: .moveFile(file)) {
+        TextState(
+          file.linkState == .missing
+            ? String(localized: "Create in Sync Folder") : String(localized: "Move to Sync Folder"))
+      }
+      ButtonState(role: .cancel) { TextState(String(localized: "Cancel")) }
+    } message: {
+      TextState(
+        String(
+          localized: """
+            Prowl moves this item to the sync folder, or creates it there if it is missing. \
+            The profile uses a link on each Mac. Check for secrets first. \
+            The next sync sends the contents to your repository.
+            """))
+    }
   }
 
   static let choiceAlert = AlertState<Alert> {

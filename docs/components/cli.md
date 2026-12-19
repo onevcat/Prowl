@@ -734,6 +734,10 @@ prowl sync disconnect [--dry-run]                   # forget the connection; con
   pushes. `push` sends the commits only on top of the remote tip that it checked; when the
   remote has new commits it stops with `BEHIND_REMOTE` (run `prowl sync`). A remote branch
   that was deleted is not created again (`REMOTE_BRANCH_MISSING`).
+- **Dedicated Homes.** Setup and successful pulls apply links for
+  [shared instructions and skills](sync-settings.md#dedicated-home-files), even with
+  Prowl closed. A `PROFILE_FILE_CONFLICT` warning means that an item needs attention
+  on this Mac. The Git operation can still succeed.
 - **A conflict is never resolved by the command.** The merge stops with `MERGE_CONFLICT`:
   the conflict markers stay in the files, and the output lists the files and gives a
   prompt for a coding agent. Resolve each file, stage it with `git add` (or `git rm` to

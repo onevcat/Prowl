@@ -119,6 +119,7 @@ extension GitConfigSyncBackend {
         enabled: request.enablesAutomaticSync,
         destination: request.enablesAutomaticSync ? try await origin().map(ConfigSyncGitRemote.redacted) : nil))
     try state.save(to: paths.state)
+    plan.warnings += paths.profileFileWarnings(apply: true)
     return payload(plan, dryRun: false)
   }
 

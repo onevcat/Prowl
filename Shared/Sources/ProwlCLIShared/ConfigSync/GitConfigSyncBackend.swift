@@ -327,6 +327,7 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
         lastRun: state?.lastRun, warnings: warnings)
     }
 
+    if operation == nil, unmerged.isEmpty { warnings += paths.profileFileWarnings(apply: false) }
     let remote: SyncRemoteStatus
     var pending: SyncPendingWork?
     if let origin {

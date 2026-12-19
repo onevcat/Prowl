@@ -38,6 +38,8 @@ this Mac only.
 
 - `profiles/<uuid>/profile.json` is one Agent Profile. An environment variable row
   has its name there, but not its value.
+- `profiles/<uuid>/` can also hold `AGENTS.md` (Codex), `CLAUDE.md` (Claude Code)
+  and `skills/`. See [Dedicated Home files](../components/sync-settings.md#dedicated-home-files).
 - `profiles/index.json` holds `did_seed` and `order` (the menu order). The order is
   a hint: a profile that is not in the list goes to the end, sorted by name.
 - `commands.json` holds the Global custom commands.
