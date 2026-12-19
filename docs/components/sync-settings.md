@@ -12,8 +12,9 @@
 
 | Path in `~/.prowl/config/` | Content |
 |---|---|
-| `profiles/<uuid>/profile.json` | One Agent Profile. It has the names of the environment variables, not their values |
+| `profiles/<uuid>/profile.json` | One Agent Profile. It has the icon and color, and the names of the environment variables, not their values |
 | `profiles/<uuid>/AGENTS.md` or `CLAUDE.md`, `profiles/<uuid>/skills/` | Optional instructions and skills for a Dedicated Home |
+| `profiles/<uuid>/icon-<uuid>.png` or `.svg` | The image, if the profile has one as its icon |
 | `profiles/index.json` | The order of the profiles in the menu |
 | `commands.json` | Global custom commands |
 | `workflow-preferences.json` | Settings of bundled and personal workflows |
@@ -204,6 +205,8 @@ replace the link with a real folder before you commit.
   value on this Mac.
 - **Sign in to each Dedicated Home.** A profile with **Use Dedicated Home** gets a new,
   empty home on each Mac. The first launch of that profile is the sign-in.
+- **Update Prowl.** A version without profile colors and icon images shows no icon for an
+  image, and removes the color when you edit that profile there.
 - **Install the agent CLIs.** A profile for a CLI that is not installed is shown as not
   available.
 

@@ -11,8 +11,8 @@
 
 ## What a profile is
 
-A profile is a named preset for one runtime: display name, optional custom SF
-Symbol icon, runtime-supported launch options, and a launch placement (New Tab
+A profile is a named preset for one runtime: display name, optional custom
+icon and color, runtime-supported launch options, and a launch placement (New Tab
 or New Split with a direction). Model, reasoning effort, execution mode, and
 Dedicated Home appear only when that CLI has a verified mapping for the field;
 Extra Arguments and launch-scoped environment variables remain available for
@@ -164,11 +164,20 @@ sidebar remains available. Adding a profile opens the same editor immediately.
 Changing another Settings sidebar section leaves the editor and opens that
 section's root.
 
-The editor's **Icon** preview opens an SF Symbol picker. A custom symbol appears
-where Prowl presents the launch preset: the Settings list, repository Default
-Agent Profile picker, toolbar Agents popover, and Command Palette. Clearing it
-restores the runtime's brand icon. Live panes and Active
-Agents retain the icon of the process Prowl actually detects.
+Click the editor's **Icon** preview to select **Choose Symbol…** (any SF Symbol) or
+**Choose Image…** (SVG, PNG, JPEG, and other image formats). **Clear Icon** restores
+the runtime's brand icon. **Color** offers the same choices as a repository color: the
+presets, a custom color, and no color. It tints the brand icon, a symbol, and an SVG
+image; other images keep their own colors.
+
+The icon and color appear where Prowl presents the launch preset: the Settings lists,
+repository Default Agent Profile picker, toolbar Agents popover, and Command Palette.
+Live panes and Active Agents retain the icon of the process Prowl actually detects.
+
+Prowl stores the color in the profile's `profile.json` and a copy of the image in the same
+folder, `~/.prowl/config/profiles/<uuid>/`, so both [sync](sync-settings.md) with the
+profile. The copy of a bitmap is at most 256 pixels wide or high. An SVG file can be at
+most 512 KB.
 
 Changing a profile's **Agent** resets its Model, Reasoning Effort, Extra
 Arguments, and execution mode to the new runtime defaults. Unsupported fields
@@ -268,7 +277,7 @@ requests Unrestricted, the warning deliberately remains conservative even if
 later Extra Arguments may override the generated flags: Advanced arguments
 are authoritative, and Prowl does not attempt to interpret every runtime's
 full, evolving option and configuration surface.
-The editor opens with a **Profile** section (name, agent, icon), followed by
+The editor opens with a **Profile** section (name, agent, icon, color), followed by
 **Launch Preview** — the deterministic base invocation, including the env prefix
 for bound profiles. Execution-only managed-signal settings, tokens, socket paths, and
 forwarding locators are prepared later and remain redacted from the preview — then a

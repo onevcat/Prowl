@@ -188,8 +188,11 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
   var name: String
   var isEnabled: Bool
   var runtime: AgentProfileRuntime
-  /// User-selected SF Symbol override; nil uses the runtime brand icon.
-  var icon: String?
+  /// The icon that the user selected; nil uses the runtime brand icon. An image is a file in the
+  /// portable folder of the profile (`AgentProfileIconStore`).
+  var icon: RepositoryIconSource?
+  /// Tints a symbol, an SVG image and the runtime brand icon. Other images keep their colors.
+  var color: RepositoryColorChoice?
   var model: String?
   var reasoningEffort: String?
   var executionMode: AgentExecutionMode
@@ -204,7 +207,8 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     name: String,
     isEnabled: Bool = true,
     runtime: AgentProfileRuntime,
-    icon: String? = nil,
+    icon: RepositoryIconSource? = nil,
+    color: RepositoryColorChoice? = nil,
     model: String? = nil,
     reasoningEffort: String? = nil,
     executionMode: AgentExecutionMode = .standard,
@@ -219,6 +223,7 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     self.isEnabled = isEnabled
     self.runtime = runtime
     self.icon = icon
+    self.color = color
     self.model = model
     self.reasoningEffort = reasoningEffort
     self.executionMode = executionMode
@@ -230,7 +235,7 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, name, isEnabled, runtime, icon, model, reasoningEffort, executionMode
+    case id, name, isEnabled, runtime, icon, color, model, reasoningEffort, executionMode
     case placement, splitDirection, extraArguments, environmentOverrides, bindsDedicatedHome
   }
 
@@ -240,7 +245,9 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     name = try container.decode(String.self, forKey: .name)
     isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     runtime = try container.decode(AgentProfileRuntime.self, forKey: .runtime)
-    icon = try container.decodeIfPresent(String.self, forKey: .icon)
+    // A blank icon is "no icon", not an unreadable profile.
+    icon = try container.decodeIfPresent(String.self, forKey: .icon).flatMap(RepositoryIconSource.parse)
+    color = try container.decodeIfPresent(RepositoryColorChoice.self, forKey: .color)
     model = try container.decodeIfPresent(String.self, forKey: .model)
     reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
     executionMode =

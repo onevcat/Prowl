@@ -258,7 +258,7 @@ struct AppFeatureAgentProfileTests {
       $0.repositoryLocalSettingsStorage = localStorage.storage
     } operation: {
       let first = AgentProfile(name: "First", runtime: .codex)
-      let second = AgentProfile(name: "Second", runtime: .claude, icon: "wand.and.stars")
+      let second = AgentProfile(name: "Second", runtime: .claude, icon: .sfSymbol("wand.and.stars"))
       let disabled = AgentProfile(name: "Hidden", isEnabled: false, runtime: .claude)
       @Shared(.userGlobalSettings) var settings
       $settings.withLock { $0.agentProfiles = [first, second, disabled] }

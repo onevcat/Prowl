@@ -24,6 +24,7 @@ final class ProfilesCommandHandler: CommandHandler {
       await AgentModelCatalogLoader.load(for: $0, dedicatedHome: nil)
     }
     var signer = AgentProfileRevisionSigner()
+    var iconStore = AgentProfileIconStore.liveValue
   }
 
   private let snapshotProvider: SnapshotProvider
@@ -128,13 +129,19 @@ final class ProfilesCommandHandler: CommandHandler {
         to: &candidate
       )
       try requireConfirmation(for: candidate, confirmed: input.confirmUnrestricted)
+      copyIconImage(to: &candidate, duplicateOf: input.duplicateOf)
       settings.addAgentProfile(candidate)
       guard let stored = settings.agentProfiles.first(where: { $0.id == id }) else {
         throw Failure.failed("Failed to add the Agent Profile.")
       }
       return stored
     }
-    try requireSaved($settings) { $0.removeAgentProfile(id) }
+    do {
+      try requireSaved($settings) { $0.removeAgentProfile(id) }
+    } catch {
+      environment.iconStore.removeImages(id, nil)
+      throw error
+    }
     return ProfilesWriteCommandPayload(profile: try item(for: profile), created: true)
   }
 
@@ -174,6 +181,19 @@ final class ProfilesCommandHandler: CommandHandler {
     copy.isEnabled = true
     copy.bindsDedicatedHome = false
     return copy
+  }
+
+  /// An icon image is in the folder of its profile, so a duplicate needs its own copy. Without
+  /// the image the duplicate uses the brand icon.
+  private func copyIconImage(to profile: inout AgentProfile, duplicateOf: String?) {
+    guard let filename = profile.icon?.storedImageFilename,
+      let sourceID = duplicateOf.flatMap(UUID.init(uuidString:))
+    else { return }
+    do {
+      try environment.iconStore.copyImage(filename, sourceID, profile.id)
+    } catch {
+      profile.icon = nil
+    }
   }
 
   private func update(_ input: ProfilesUpdateInput) throws -> ProfilesWriteCommandPayload {
@@ -315,7 +335,7 @@ final class ProfilesCommandHandler: CommandHandler {
       availability: availability(for: profile.runtime, probeResult: probeResults[profile.runtime]),
       model: Self.nonEmpty(profile.model),
       reasoningEffort: Self.nonEmpty(profile.reasoningEffort),
-      icon: Self.nonEmpty(profile.icon),
+      icon: profile.icon?.symbolName,
       revision: try environment.signer.revision(of: profile),
       executionMode: profile.executionMode.rawValue,
       effectiveExecutionMode: effectiveMode,

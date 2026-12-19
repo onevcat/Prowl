@@ -1,5 +1,7 @@
+import AppKit
 import ComposableArchitecture
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings → Agents → Profiles → native drill-in editor for one profile. The feature
 /// owns the alert presentation because its state lives with this destination.
@@ -29,13 +31,13 @@ struct AgentProfileEditorView: View {
     .alert($store.scope(state: \.alert, action: \.alert))
     .sheet(isPresented: $isIconPickerPresented) {
       TabIconPickerView(
-        initialIcon: store.profile.icon,
-        defaultIcon: AgentProfileIconResolver.source(for: store.profile.iconSource),
+        initialIcon: store.profile.icon?.symbolName,
+        defaultIcon: AgentProfileIconResolver.brandIcon(for: store.profile.runtime),
         title: "Agent Icon",
         subtitle: "Pick a preset or enter any SF Symbol name. Clearing restores the runtime brand icon.",
         resetHelp: "Restore the runtime brand icon",
         onApply: { icon in
-          store.send(.setIcon(icon))
+          store.send(.setIcon(icon.map(RepositoryIconSource.sfSymbol)))
           isIconPickerPresented = false
         },
         onCancel: { isIconPickerPresented = false }
@@ -58,6 +60,7 @@ struct AgentProfileEditorView: View {
         }
       }
       iconRow
+      colorRow
     }
   }
 
@@ -281,15 +284,49 @@ struct AgentProfileEditorView: View {
       VStack(alignment: .leading, spacing: 4) {
         Text("Icon")
           .font(.headline)
-        Text(
-          store.profile.icon == nil
-            ? "\(AgentRuntimeAdapterRegistry.displayName(for: store.profile.runtime)) brand icon"
-            : "Custom SF Symbol"
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        Text(iconDescription)
+          .font(.caption)
+          .foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
+    }
+  }
+
+  private var iconDescription: String {
+    switch store.profile.icon {
+    case nil:
+      String(localized: "\(AgentRuntimeAdapterRegistry.displayName(for: store.profile.runtime)) brand icon")
+    case .sfSymbol:
+      String(localized: "Custom SF Symbol")
+    case .some(let icon) where icon.isTintable:
+      String(localized: "Custom SVG image. It takes the color of the profile.")
+    case .some:
+      String(localized: "Custom image. It keeps its own colors.")
+    }
+  }
+
+  private var colorRow: some View {
+    HStack {
+      Text("Color")
+      Spacer(minLength: 0)
+      ColorChoiceSwatches(selection: store.profile.color) {
+        store.send(.setColor($0))
+      }
+    }
+    .help("Tints the brand icon, a symbol, or an SVG image")
+  }
+
+  private func presentImageImporter() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.image, .svg]
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = String(localized: "Choose")
+    panel.message = String(localized: "Choose an image to use as the icon of this profile.")
+    panel.begin { response in
+      guard response == .OK, let url = panel.url else { return }
+      store.send(.importIconImage(url))
     }
   }
 
@@ -297,6 +334,9 @@ struct AgentProfileEditorView: View {
     Menu {
       Button("Choose Symbol…") {
         isIconPickerPresented = true
+      }
+      Button("Choose Image…") {
+        presentImageImporter()
       }
       if store.profile.icon != nil {
         Divider()
@@ -317,7 +357,7 @@ struct AgentProfileEditorView: View {
     .onHover { isHoveringIconTile = $0 }
     .pointerStyle(.link)
     .animation(.easeOut(duration: 0.12), value: isHoveringIconTile)
-    .help("Click the icon preview to choose an SF Symbol")
+    .help("Click the icon preview to pick a symbol or import an image")
   }
 
   private var iconPreviewTile: some View {

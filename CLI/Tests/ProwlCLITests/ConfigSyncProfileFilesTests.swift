@@ -68,6 +68,24 @@ final class ConfigSyncProfileFilesTests: XCTestCase {
     XCTAssertEqual(try String(contentsOf: local.appending(path: "skills/example/SKILL.md"), encoding: .utf8), "updated")
   }
 
+  /// An icon image of a profile (docs-ai 053.007) is a binary file next to `profile.json`.
+  func testIconImageSyncsUnchangedAndItsReplacementRemovesTheOldFile() async throws {
+    let sync = try await connect("claude")
+    let image = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF]) + Data((0...255).map(UInt8.init))
+    try image.write(to: portable.appending(path: "icon-a.png"))
+    _ = try await sync.transfer(.sync, dryRun: false)
+    let other = fixture.sync(paths: fixture.otherMac())
+    _ = try await other.setupGit(GitSyncSetupRequest(remote: .url(remote.path)))
+    let second = other.paths.config.appending(path: "profiles/\(id.uuidString)")
+    XCTAssertEqual(try Data(contentsOf: second.appending(path: "icon-a.png")), image)
+
+    try files.removeItem(at: portable.appending(path: "icon-a.png"))
+    try image.write(to: portable.appending(path: "icon-b.png"))
+    _ = try await sync.transfer(.sync, dryRun: false)
+    _ = try await other.transfer(.pull, dryRun: false)
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: second.path).sorted(), ["icon-b.png", "profile.json"])
+  }
+
   func testClaudePullLeavesExistingInstructionsAloneAndRetries() async throws {
     let sync = try await connect("claude")
     _ = try await sync.transfer(.sync, dryRun: false)

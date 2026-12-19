@@ -25,6 +25,7 @@ struct AgentProfilesFeature {
   }
 
   @Dependency(AgentProfileHomeClient.self) var homeClient
+  @Dependency(AgentProfileIconStore.self) var iconStore
   @Dependency(\.uuid) var uuid
 
   // Every write happens synchronously in the reducer: this pane's state is removed on every
@@ -60,7 +61,9 @@ struct AgentProfilesFeature {
         state.path.removeAll()
         // Do not trash the files of a profile that is still stored: a removal that was not
         // saved comes back at the next launch, and would then have no home.
-        guard trashFiles, state.$settings.saveError == nil else { return .none }
+        guard state.$settings.saveError == nil else { return .none }
+        iconStore.removeImages(profileID, nil)
+        guard trashFiles else { return .none }
         let client = homeClient
         return .run { _ in
           do {

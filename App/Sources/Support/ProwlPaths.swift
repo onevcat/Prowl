@@ -271,6 +271,12 @@ nonisolated enum ProwlPaths {
     baseDirectory.appending(path: "config", directoryHint: .isDirectory)
   }
 
+  /// The portable folder of one Agent Profile. Its icon image is here, next to
+  /// `profile.json`, so that it syncs with the profile.
+  static func agentProfileConfigDirectory(for id: UUID) -> URL {
+    configDirectory.appending(path: "profiles/\(id.uuidString)", directoryHint: .isDirectory)
+  }
+
   /// The user's workflows, in the portable config folder (docs-ai 101). The folder of
   /// earlier builds, `~/.prowl/workflows`, is the answer until `migrateUserWorkflows` moves it.
   static var userWorkflowsDirectory: URL {

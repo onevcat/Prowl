@@ -52,8 +52,10 @@ struct CLIProfilesCommandHandlerTests {
 
   @Test func listCarriesModelEffortAndIconWhenSet() async throws {
     let tuned = AgentProfile(
-      name: "Opus", runtime: .claude, icon: "checkmark.seal", model: "claude-opus-5-5", reasoningEffort: "high")
-    let blank = AgentProfile(name: "Plain", runtime: .codex, icon: " ", model: "", reasoningEffort: nil)
+      name: "Opus", runtime: .claude, icon: .sfSymbol("checkmark.seal"), model: "claude-opus-5-5",
+      reasoningEffort: "high")
+    let blank = AgentProfile(
+      name: "Plain", runtime: .codex, icon: .userImage(filename: "icon-a.png"), model: "", reasoningEffort: nil)
     let handler = ProfilesCommandHandler {
       ProfilesRuntimeSnapshot(profiles: [tuned, blank], probeResults: [:])
     }

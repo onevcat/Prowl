@@ -72,6 +72,11 @@ nonisolated enum RepositoryIconSource: Equatable, Hashable, Sendable {
     }
   }
 
+  /// The SF Symbol name, `nil` for image- and asset-based icons.
+  var symbolName: String? {
+    if case .sfSymbol(let name) = self { name } else { nil }
+  }
+
   /// The stored filename for icons backed by a file in the per-repo
   /// icons directory, `nil` for symbol- and asset-based icons.
   var storedImageFilename: String? {
