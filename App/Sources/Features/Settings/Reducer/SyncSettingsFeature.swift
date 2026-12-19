@@ -282,6 +282,8 @@ struct SyncSettingsFeature {
         state.profileFiles = files
         if let selected = state.profilePath.last, !files.contains(where: { $0.profileID == selected }) {
           state.profilePath.removeAll()
+          // A question about a file of the closed page must not move to the root page.
+          state.alert = nil
         }
         return .none
 

@@ -13,23 +13,20 @@ struct SyncSettingsView: View {
     NavigationStack(path: $store.profilePath) {
       syncForm
         .navigationTitle("Sync")
+        .modifier(SyncPresentations(store: store, isVisible: store.profilePath.isEmpty))
         .navigationDestination(for: UUID.self) { id in
-          if let profile = store.syncProfiles.first(where: { $0.id == id }) {
-            profileDetail(profile)
-          } else {
-            ContentUnavailableView("Profile Unavailable", systemImage: "person.crop.circle.badge.questionmark")
+          Group {
+            if let profile = store.syncProfiles.first(where: { $0.id == id }) {
+              profileDetail(profile)
+            } else {
+              ContentUnavailableView("Profile Unavailable", systemImage: "person.crop.circle.badge.questionmark")
+            }
           }
+          .modifier(SyncPresentations(store: store, isVisible: store.profilePath.last == id))
         }
     }
     .task { store.send(.task) }
     .onDisappear { store.send(.pageDisappeared) }
-    .alert($store.scope(state: \.alert, action: \.alert))
-    .sheet(item: findingsBinding) { prompt in
-      SyncFindingsSheet(
-        prompt: prompt, isBusy: store.isBusy,
-        pushAnyway: { store.send(.pushAnywayTapped) },
-        cancel: { store.send(.findingsDismissed) })
-    }
   }
 
   private var syncForm: some View {
@@ -71,10 +68,6 @@ struct SyncSettingsView: View {
     }
     .formStyle(.grouped)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-  }
-
-  private var findingsBinding: Binding<SyncSettingsFeature.FindingsPrompt?> {
-    Binding(get: { store.findingsPrompt }, set: { if $0 == nil { store.send(.findingsDismissed) } })
   }
 
   // MARK: - Not connected
@@ -649,6 +642,28 @@ struct SyncSettingsView: View {
 
   static func failureTitle(_ code: String) -> LocalizedStringKey {
     failureTitles[code] ?? "The sync did not finish"
+  }
+}
+
+/// The alert and the findings sheet of the page on top. A modifier on the `NavigationStack`
+/// belongs to its root page, and macOS holds a presentation of a covered page until the user goes back.
+private struct SyncPresentations: ViewModifier {
+  @Bindable var store: StoreOf<SyncSettingsFeature>
+  let isVisible: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .alert(isVisible ? $store.scope(state: \.alert, action: \.alert) : .constant(nil))
+      .sheet(item: isVisible ? findingsBinding : .constant(nil)) { prompt in
+        SyncFindingsSheet(
+          prompt: prompt, isBusy: store.isBusy,
+          pushAnyway: { store.send(.pushAnywayTapped) },
+          cancel: { store.send(.findingsDismissed) })
+      }
+  }
+
+  private var findingsBinding: Binding<SyncSettingsFeature.FindingsPrompt?> {
+    Binding(get: { store.findingsPrompt }, set: { if $0 == nil { store.send(.findingsDismissed) } })
   }
 }
 
