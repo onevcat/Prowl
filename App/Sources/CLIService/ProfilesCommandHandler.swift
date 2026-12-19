@@ -139,7 +139,9 @@ final class ProfilesCommandHandler: CommandHandler {
     do {
       try requireSaved($settings) { $0.removeAgentProfile(id) }
     } catch {
-      environment.iconStore.removeImages(id, nil)
+      if let filename = profile.icon?.storedImageFilename {
+        environment.iconStore.removeImage(filename, id)
+      }
       throw error
     }
     return ProfilesWriteCommandPayload(profile: try item(for: profile), created: true)

@@ -21,7 +21,8 @@ is gone. onevcat asked for the color and image choices of a repository, and for 
 - **An import is small.** A bitmap becomes a PNG of at most 256 px without metadata. An SVG stays as it
   is, up to 512 KB. Git keeps each old image in its history.
 - **A file name in `profile.json` is not trusted**, because it can come from another Mac. Prowl reads,
-  copies and removes only a plain name with the prefix `icon-`.
+  copies and removes only a name that it makes itself, `icon-<UUID>.png` or `.svg`. Other files in the
+  folder belong to the user and stay, also one named `icon-source.svg`.
 - **The icon and color stay the launcher identity.** As in 003, live panes and Active Agents show the icon of the
   detected process.
 

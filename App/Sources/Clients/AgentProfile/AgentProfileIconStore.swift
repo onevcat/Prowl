@@ -27,10 +27,14 @@ nonisolated extension AgentProfileIconStore {
   static let maximumPixelSize = 256
   static let maximumSVGBytes = 512 * 1024
 
-  /// `nil` for a name that this store does not make: `profile.json` can come from another Mac, and
-  /// must not point to a different file.
+  /// `nil` for a name that this store does not make (`icon-<UUID>.png` or `.svg`). `profile.json`
+  /// can come from another Mac and must not point to a different file, and a user can keep files of
+  /// their own, such as `icon-source.svg`, in the folder.
   static func imageURL(filename: String, in directory: URL) -> URL? {
-    guard filename.hasPrefix(filePrefix), !filename.contains("/") else { return nil }
+    let parts = filename.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 2, parts[1] == "png" || parts[1] == "svg", parts[0].hasPrefix(filePrefix),
+      UUID(uuidString: String(parts[0].dropFirst(filePrefix.count))) != nil
+    else { return nil }
     return directory.appending(path: filename, directoryHint: .notDirectory)
   }
 
@@ -58,7 +62,8 @@ nonisolated extension AgentProfileIconStore {
       removeImage: { filename, profileID in
         let folder = directory(profileID)
         guard let url = imageURL(filename: filename, in: folder) else { return }
-        try? FileManager.default.removeItem(at: url)
+        // `unlink` does not remove a folder.
+        _ = unlink(url.path(percentEncoded: false))
         _ = rmdir(folder.path(percentEncoded: false))
       },
       removeImages: { profileID, keeping in
@@ -67,7 +72,7 @@ nonisolated extension AgentProfileIconStore {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return }
         for name in names where name != keeping {
           guard let url = imageURL(filename: name, in: folder) else { continue }
-          try? FileManager.default.removeItem(at: url)
+          _ = unlink(url.path(percentEncoded: false))
         }
         // `rmdir` keeps a folder that holds other files.
         _ = rmdir(path)

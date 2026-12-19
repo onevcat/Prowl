@@ -241,7 +241,7 @@ struct CLIProfilesWriteCommandHandlerTests {
     let filename = try folder.store.importImage(try folder.writeSVG(), source.id)
     source.icon = .userImage(filename: filename)
     var broken = AgentProfile(name: "Broken", runtime: .codex)
-    broken.icon = .userImage(filename: "icon-missing.png")
+    broken.icon = .userImage(filename: "icon-\(UUID().uuidString).png")
     @Shared(.userGlobalSettings) var settings
     $settings.withLock { $0.agentProfiles = [source, broken] }
     let handler = makeHandler(iconStore: folder.store)

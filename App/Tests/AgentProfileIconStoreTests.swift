@@ -52,6 +52,31 @@ struct AgentProfileIconStoreTests {
     #expect(folder.files(of: profileID) == ["profile.json"])
   }
 
+  /// The profile folder belongs to the user too: a similar name does not make a file ours.
+  @Test func removalKeepsFilesAndFoldersWithASimilarName() throws {
+    let folder = try TemporaryProfileFolder()
+    let stale = try folder.store.importImage(try folder.writeSVG(), profileID)
+    let directory = folder.directory(of: profileID)
+    let generatedName = "icon-\(UUID().uuidString.lowercased()).png"
+    for name in ["icon-originals", generatedName] {
+      let url = directory.appending(path: name, directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+      try Data("keep".utf8).write(to: url.appending(path: "a.svg"))
+    }
+    try Data("keep".utf8).write(to: directory.appending(path: "icon-source.svg"))
+
+    folder.store.removeImages(profileID, nil)
+    folder.store.removeImage("icon-source.svg", profileID)
+    folder.store.removeImage(generatedName, profileID)
+
+    #expect(!folder.files(of: profileID).contains(stale))
+    #expect(folder.files(of: profileID) == ["icon-originals", generatedName, "icon-source.svg"].sorted())
+    for name in ["icon-originals", generatedName] {
+      let kept = directory.appending(path: "\(name)/a.svg").path(percentEncoded: false)
+      #expect(FileManager.default.fileExists(atPath: kept))
+    }
+  }
+
   @Test func theFolderGoesWithTheLastImage() throws {
     let folder = try TemporaryProfileFolder()
     _ = try folder.store.importImage(try folder.writeSVG(), profileID)
