@@ -111,6 +111,24 @@ struct ProwlAppCLITests {
     #expect(target.worktreeID == "/Project/first")
   }
 
+  /// Prowl stores a local folder with a trailing slash. A person types it without one.
+  @Test func tabCreationIgnoresTheTrailingSlashOfAWorktreePath() {
+    let contexts = ["/Project/first/", "/Project/first-two/"].map {
+      ListRuntimeSnapshotBuilder.WorktreeContext(id: $0, name: "main", path: $0, rootPath: $0, kind: .git)
+    }
+    for selector in ["/Project/first", "/Project/first/"] {
+      guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(selector, worktrees: contexts) else {
+        Issue.record("\(selector) must name the worktree")
+        continue
+      }
+      #expect(target.worktreeID == "/Project/first/")
+    }
+    guard case .failure(.notFound) = ProwlApp.resolveCLITabCreationTarget("/Project", worktrees: contexts) else {
+      Issue.record("A parent folder must not name the worktree")
+      return
+    }
+  }
+
   @Test func resolveCLITerminalWorktreeBuildsSyntheticRunnableFolderWorktree() {
     let repository = Repository(
       id: "/Users/test/PlainFolder",

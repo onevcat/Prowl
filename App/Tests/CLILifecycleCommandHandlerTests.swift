@@ -21,7 +21,7 @@ struct CLILifecycleCommandHandlerTests {
       },
       createPane: { _, _ in nil },
       createBackgroundTab: { _, path in
-        #expect(path == "/Projects/App")
+        #expect(path == "/usr/lib")
         backgroundCalls += 1
         return created
       },
@@ -31,7 +31,7 @@ struct CLILifecycleCommandHandlerTests {
         output: .json,
         command: .create(
           .init(
-            resource: .tab, selector: .worktree("App"), path: "/Projects/App", background: true))))
+            resource: .tab, selector: .worktree("App"), path: "/usr/lib", background: true))))
     #expect(result.ok)
     #expect(backgroundCalls == 1)
     #expect(foregroundCalls == 0)
@@ -68,7 +68,7 @@ struct CLILifecycleCommandHandlerTests {
     let response = await handler.handle(
       envelope: CommandEnvelope(
         output: .json,
-        command: .create(CreateInput(resource: .tab, selector: .worktree("App"), path: "/Projects/App"))
+        command: .create(CreateInput(resource: .tab, selector: .worktree("App"), path: "/usr/lib"))
       )
     )
 
@@ -76,11 +76,78 @@ struct CLILifecycleCommandHandlerTests {
     #expect(response.command == "create")
     #expect(response.schemaVersion == "prowl.cli.create.v1")
     #expect(resolvedSelector == .worktree("App"))
-    #expect(createPath == "/Projects/App")
+    #expect(createPath == "/usr/lib")
     let data = try #require(response.data)
     let payload = try data.decode(as: LifecycleCommandPayload.self)
     #expect(payload.resource == .tab)
     #expect(payload.target.tab.id == "created-tab")
+  }
+
+  /// The worktree owns the tab. The folder that the tab starts in can be anywhere on this Mac.
+  @Test func createTabStartsInAnyExistingLocalFolder() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "prowl-create-tab-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "file.txt")
+    try Data().write(to: file)
+    let directory = folder.path
+    let profile = AgentProfile(name: "Reviewer", runtime: .codex)
+    var shellPaths: [String?] = []
+    var profilePaths: [String?] = []
+    let handler = LifecycleCommandHandler(
+      resolveCreateTarget: { _ in .success(makeTarget()) },
+      resolveCloseTarget: { _ in .success(.init(resource: .pane, target: makeTarget())) },
+      createTab: { _, path in
+        shellPaths.append(path)
+        return makeTarget()
+      },
+      createPane: { _, _ in nil },
+      profiles: { [profile] },
+      launchAgentProfile: { request in
+        profilePaths.append(request.path)
+        return .success(request.target)
+      },
+      closeTab: { _, _ in false }, closePane: { _, _ in false })
+    func create(_ path: String, launch: CreateLaunchInput? = nil) async -> CommandResponse {
+      await handler.handle(
+        envelope: .init(
+          output: .json,
+          command: .create(.init(resource: .tab, selector: .worktree("App"), path: path, launch: launch))))
+    }
+
+    #expect(await create("\(directory)/./").ok)
+    #expect(await create(directory, launch: .init(profile: "Reviewer")).ok)
+    #expect(await create("\(directory)/missing").error?.code == CLIErrorCode.pathNotFound)
+    #expect(await create("\(directory)/file.txt").error?.code == CLIErrorCode.pathNotDirectory)
+    #expect(await create("\(directory)/file.txt/sub").error?.code == CLIErrorCode.pathNotFound)
+    #expect(shellPaths == [directory])
+    #expect(profilePaths == [directory])
+  }
+
+  /// Without a worktree, the tab goes to the worktree of the pane that ran the command. The
+  /// focused worktree is never a fallback.
+  @Test func createTabWithoutAWorktreeUsesTheCallerPane() async {
+    var selectors: [TargetSelector] = []
+    var caller: CallerPane? = CallerPane(worktreeID: "caller-worktree", surfaceID: UUID())
+    let handler = LifecycleCommandHandler(
+      resolveCreateTarget: { selector in
+        selectors.append(selector)
+        return .success(makeTarget())
+      },
+      resolveCloseTarget: { _ in .success(.init(resource: .pane, target: makeTarget())) },
+      createTab: { _, _ in makeTarget() },
+      createPane: { _, _ in nil },
+      resolveCaller: { _ in caller },
+      closeTab: { _, _ in false }, closePane: { _, _ in false })
+    let envelope = CommandEnvelope(output: .json, command: .create(.init(resource: .tab, selector: .none)))
+
+    #expect(await handler.handle(envelope: envelope, context: CLICommandContext()).ok)
+    #expect(selectors == [.worktree("caller-worktree")])
+
+    caller = nil
+    let outside = await handler.handle(envelope: envelope, context: CLICommandContext())
+    #expect(outside.error?.code == CLIErrorCode.invalidArgument)
+    #expect(selectors.count == 1)
   }
 
   @Test func createPaneUsesResolvedAnchorAndReturnsCreatePayload() async throws {

@@ -36,7 +36,7 @@ succeeds.
 ## Lifecycle grammar
 
 ```bash
-prowl create tab <worktree> [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]]
+prowl create tab [<worktree>] [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]]
 prowl create tab --worktree <worktree> [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]]
 prowl create pane <pN|pane-uuid> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]]
 prowl create pane --pane <pN|pane-uuid> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]]
@@ -53,7 +53,8 @@ prowl close --pane <uuid|pN|N> [--force]
 prowl close --tab <uuid|tN|N> [--force]
 ```
 
-`create tab` requires a worktree-only target. `create pane` requires a pane-only
+`create tab` accepts a worktree-only target and defaults to the worktree of the caller's
+pane. `create pane` requires a pane-only
 anchor and explicit direction; it rejects `--target`, `--worktree`, `--tab`, bare
 numbers, and focus fallback. `--prompt` accepts only `-`, reads non-empty UTF-8 piped
 stdin up to 256 KiB, rejects an interactive terminal and NUL bytes, and requires `--profile`;

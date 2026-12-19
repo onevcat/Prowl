@@ -15,8 +15,16 @@ struct LifecycleSelectorOptions: ParsableArguments {
   @Option(name: .long, help: "Target pane by UUID or short handle (for example, p3).")
   var pane: String?
 
+  /// No worktree gives `.none`: the app then uses the worktree of the caller's pane.
   func resolveWorktree(positionalTarget: String?) throws -> TargetSelector {
     try resolve(positionalTarget: positionalTarget, acceptedSelector: .worktree)
+  }
+
+  /// Only the CLI knows the current directory, so it resolves `.` and `..`. Any other relative
+  /// spelling stays as typed, because it can be a branch name (`feature/x`).
+  private func worktreeReference(_ value: String) -> String {
+    guard value == "." || value == ".." || value.hasPrefix("./") || value.hasPrefix("../") else { return value }
+    return PathArgument.normalized(value)
   }
 
   func resolvePane(positionalTarget: String?) throws -> TargetSelector {
@@ -124,22 +132,19 @@ struct LifecycleSelectorOptions: ParsableArguments {
           message: "Use either a positional target or one selector flag (--worktree)."
         )
       }
-      return .worktree(positionalTarget)
+      return .worktree(worktreeReference(positionalTarget))
     }
 
     switch acceptedSelector {
     case .worktree:
-      if let worktree { return .worktree(worktree) }
+      if let worktree { return .worktree(worktreeReference(worktree)) }
       if tab != nil || pane != nil {
         throw ExitError(
           code: CLIErrorCode.invalidArgument,
           message: "create tab accepts only a worktree target."
         )
       }
-      throw ExitError(
-        code: CLIErrorCode.invalidArgument,
-        message: "create tab requires an explicit worktree target."
-      )
+      return .none
     }
   }
 

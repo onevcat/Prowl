@@ -960,6 +960,40 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     }
   }
 
+  /// The app finds the worktree from the caller's pane, so the CLI sends no selector.
+  func testCreateTabWithoutAWorktreeSendsNoSelector() throws {
+    let envelope = try createTabEnvelope(arguments: ["--path", "."])
+    guard case .create(let input) = envelope.command else { return XCTFail("Expected create command envelope") }
+    XCTAssertEqual(input.selector, .none)
+    XCTAssertEqual(input.path, FileManager.default.currentDirectoryPath)
+  }
+
+  func testCreateTabResolvesADotWorktreeAgainstTheCurrentDirectory() throws {
+    let directory = FileManager.default.currentDirectoryPath
+    let parent = URL(fileURLWithPath: directory).deletingLastPathComponent().path
+    for (argument, expected) in [".": directory, "./": directory, "..": parent, "feature/x": "feature/x"] {
+      let envelope = try createTabEnvelope(arguments: [argument])
+      guard case .create(let input) = envelope.command else { return XCTFail("Expected create command envelope") }
+      XCTAssertEqual(input.selector, .worktree(expected), argument)
+    }
+  }
+
+  private func createTabEnvelope(arguments: [String]) throws -> CommandEnvelope {
+    let response = try CommandResponse(
+      ok: true,
+      command: "create",
+      schemaVersion: "prowl.cli.create.v1",
+      data: RawJSON(encoding: makeLifecyclePayload(resource: .tab))
+    )
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "create-tab-dir"),
+      response: response,
+      args: ["create", "tab"] + arguments + ["--json"]
+    )
+    XCTAssertEqual(result.exitCode, 0)
+    return try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+  }
+
   func testCreatePaneCommandRoundTripsOverSocket() throws {
     let socketPath = temporarySocketPath(suffix: "create-pane")
     let response = try CommandResponse(

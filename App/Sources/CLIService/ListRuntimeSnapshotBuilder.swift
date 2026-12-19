@@ -22,7 +22,7 @@ enum ListRuntimeSnapshotBuilder {
 
     /// Whether `selector` names this worktree by its ID or its path, not by its name.
     func matchesExactly(_ selector: String) -> Bool {
-      id == selector || ListCommandHost.displayPath(path, host: host) == selector
+      id == selector || ListCommandHost.selector(selector, namesPath: path, host: host)
     }
 
     var listWorktree: ListCommandWorktree {

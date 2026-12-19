@@ -1099,10 +1099,25 @@ absent until Canvas has laid out cards), and `.data.card_count`. See
 [canvas](canvas.md) for how the layouts behave.
 
 ### `prowl create tab`
-Create a new terminal tab (deterministic — unlike `open`). A worktree is required,
-either positionally or with `--worktree`; `--path` must remain inside it.
+Create a new terminal tab (deterministic — unlike `open`). Name the worktree that owns the
+tab, either positionally or with `--worktree`; its path, `.` and `..` work too. Without a
+worktree, the tab goes to the worktree of the pane that runs the command. Outside a Prowl
+pane, a worktree is required.
+
+`--path` sets the directory that the tab starts in. It can be any folder on this Mac, also
+outside the worktree and outside all projects; a relative path starts at the current
+directory. Without it, the tab starts in the directory of the worktree's focused pane.
+
+```bash
+prowl create tab --path . --profile Reviewer    # an agent in the current directory
+prowl create tab --path /tmp/experiment         # a shell in a folder that is not a project
+```
+
+In the sidebar, the tab stays with its worktree. After Prowl restarts, a restored tab whose
+directory is outside the worktree starts at the worktree root.
+
 In a remote project, the tab runs `ssh` to the host and lands in the folder (or in `--path`,
-a path on the host, checked by its text only). Its pane may show no output until Prowl has
+a path on the host that must be inside the folder, checked by its text only). Its pane may show no output until Prowl has
 prepared the connection.
 
 ```bash

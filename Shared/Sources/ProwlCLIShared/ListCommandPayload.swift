@@ -114,6 +114,17 @@ public struct ListCommandHost: Codable, Equatable, Sendable {
   public static func displayPath(_ path: String, host: ListCommandHost?) -> String {
     host.map { "\($0.label):\(path)" } ?? path
   }
+
+  /// Whether `selector` spells this worktree path. A trailing slash does not matter: Prowl
+  /// stores a local folder with one, and a person types it without.
+  public static func selector(_ selector: String, namesPath path: String, host: ListCommandHost?) -> Bool {
+    func trimmed(_ value: String) -> String {
+      var value = value
+      while value.count > 1, value.hasSuffix("/") { value.removeLast() }
+      return value
+    }
+    return trimmed(displayPath(path, host: host)) == trimmed(selector)
+  }
 }
 
 public struct ListCommandTab: Codable, Equatable {

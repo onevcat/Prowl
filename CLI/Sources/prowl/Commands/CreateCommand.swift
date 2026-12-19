@@ -105,14 +105,14 @@ struct CreateTabCommand: ParsableCommand {
     abstract: "Create a new terminal tab."
   )
 
-  @Argument(help: "Worktree id, name, or path.")
+  @Argument(help: "Worktree id, name, or path. Omit to use the worktree of the current pane.")
   var worktree: String?
 
   @OptionGroup var selector: LifecycleSelectorOptions
   @OptionGroup var launchOptions: CreateLaunchOptions
   @OptionGroup var options: GlobalOptions
 
-  @Option(name: .long, help: "Working directory for the new tab.")
+  @Option(name: .long, help: "Working directory for the new tab. It can be outside the worktree.")
   var path: String?
 
   mutating func run() throws {
