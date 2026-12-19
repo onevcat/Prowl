@@ -1,5 +1,21 @@
 # Changelog
 
+## [2026.12.20](https://github.com/onevcat/Prowl/releases/tag/v2026.12.20)
+
+### New
+
+- Give each Agent Profile its own color and icon image (SVG, PNG, JPEG, and more) in the profile editor. If you use **Sync**, both sync with the profile; update Prowl on all your Macs, because an earlier version removes the color when you edit the profile there.
+- Share instructions and skills across Macs for Codex and Claude Code profiles that use a Dedicated Home. With Sync connected, open a profile under **Settings › Sync › Dedicated Home Files** and choose what to sync. Sign-ins and sessions stay on each Mac.
+- `prowl create tab --path` now accepts any local folder, even outside the worktree or your projects. Inside a Prowl pane you can also leave out the worktree: `prowl create tab --path .` opens a tab in the current directory.
+
+### Improved
+
+- **Clean Up Merged Worktrees…** now checks each local worktree and its submodules for work that exists only there: commits that are not on a remote, and uncommitted or untracked files. It preselects every unpinned worktree that is safe to remove, even without a merged pull request, and lists the reasons for the others.
+
+### Fixed
+
+- `prowl` commands now recognize a worktree path with or without a trailing slash.
+
 ## [2026.12.17](https://github.com/onevcat/Prowl/releases/tag/v2026.12.17)
 
 Prowl can now sync your settings, agent profiles, custom commands, and workflows across Macs through a private Git repository.
