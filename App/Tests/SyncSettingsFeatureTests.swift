@@ -756,6 +756,8 @@ struct SyncSettingsFeatureTests {
     state.status = Self.status(.connected)
     state.profileFiles = paths.profileFiles()
     state.profilePath = [first.id]
+    let openFile = try #require(state.profileFiles.first { $0.profileID == first.id })
+    state.alert = SyncSettingsFeature.moveAlert(openFile)
     #expect(state.syncProfiles.map(\.id) == [second.id, first.id])
     let store = makeStore(state) { client in client.profileFiles = { paths.profileFiles() } }
     let remaining = state.profileFiles.filter { $0.profileID == second.id }
@@ -764,6 +766,7 @@ struct SyncSettingsFeatureTests {
     await store.receive(\.profileFilesLoaded) {
       $0.profileFiles = remaining
       $0.profilePath = []
+      $0.alert = nil
     }
     #expect(store.state.syncProfiles.map(\.id) == [second.id])
   }
