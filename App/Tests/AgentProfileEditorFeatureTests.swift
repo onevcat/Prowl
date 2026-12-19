@@ -120,7 +120,7 @@ struct AgentProfileEditorFeatureTests {
       AgentProfileEnvironmentOverride(name: "OPENAI_BASE_URL", value: "https://api.deepseek.com/v1")
     ]
     profile.executionMode = .unrestricted
-    profile.icon = "wand.and.stars"
+    profile.icon = .sfSymbol("wand.and.stars")
     profile.placement = .split
     profile.splitDirection = .left
     profile.bindsDedicatedHome = true
@@ -137,7 +137,7 @@ struct AgentProfileEditorFeatureTests {
       $0.profile.extraArguments = ""
       $0.profile.environmentOverrides = []
       $0.profile.executionMode = .standard
-      $0.profile.icon = "wand.and.stars"
+      $0.profile.icon = .sfSymbol("wand.and.stars")
       $0.profile.placement = .split
       $0.profile.splitDirection = .left
       $0.profile.bindsDedicatedHome = true
@@ -193,13 +193,87 @@ struct AgentProfileEditorFeatureTests {
       AgentProfileEditorFeature()
     }
 
-    await store.send(.setIcon("wand.and.stars")) {
-      $0.profile.icon = "wand.and.stars"
+    await store.send(.setIcon(.sfSymbol("wand.and.stars"))) {
+      $0.profile.icon = .sfSymbol("wand.and.stars")
     }
 
     await store.send(.setIcon(nil)) {
       $0.profile.icon = nil
     }
+  }
+
+  @Test(.dependencies) func settingAndClearingTheColorChangesOnlyTheColor() async {
+    var profile = AgentProfile(name: "Codex", runtime: .codex)
+    profile.icon = .sfSymbol("wand.and.stars")
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    }
+
+    await store.send(.setColor(.purple)) { $0.profile.color = .purple }
+    #expect(settings.agentProfiles.first?.icon == .sfSymbol("wand.and.stars"))
+    await store.send(.setColor(nil)) { $0.profile.color = nil }
+  }
+
+  @Test(.dependencies) func anImportedImageReplacesTheOldImageAndClearingRemovesIt() async throws {
+    let folder = try TemporaryProfileFolder()
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    } withDependencies: {
+      $0[AgentProfileIconStore.self] = folder.store
+    }
+    store.exhaustivity = .off
+    let source = try folder.writeSVG()
+
+    await store.send(.importIconImage(source)).finish()
+    let first = try #require(settings.agentProfiles.first?.icon?.storedImageFilename)
+    #expect(folder.files(of: profile.id) == [first])
+
+    await store.send(.importIconImage(source)).finish()
+    let second = try #require(settings.agentProfiles.first?.icon?.storedImageFilename)
+    #expect(second != first)
+    #expect(folder.files(of: profile.id) == [second])
+
+    await store.send(.setIcon(nil)).finish()
+    #expect(settings.agentProfiles.first?.icon == nil)
+    #expect(folder.files(of: profile.id).isEmpty)
+  }
+
+  @Test(.dependencies) func anImageThatCannotBeReadShowsAnAlertAndKeepsTheIcon() async throws {
+    let folder = try TemporaryProfileFolder()
+    let profile = AgentProfile(name: "Codex", runtime: .codex, icon: .sfSymbol("star"))
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [profile] }
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    } withDependencies: {
+      $0[AgentProfileIconStore.self] = folder.store
+    }
+    let source = try folder.write(Data("not an image".utf8), name: "a.png")
+
+    let message = "Prowl cannot read this file as an image."
+    await store.send(.importIconImage(source))
+    await store.receive(\.iconImageImportFailed) {
+      $0.alert = AgentProfileEditorFeature.iconImageImportAlert(message: message)
+    }
+    #expect(settings.agentProfiles == [profile])
+  }
+
+  @Test(.dependencies) func anImportForARemovedProfileLeavesNoFile() async throws {
+    let folder = try TemporaryProfileFolder()
+    let profile = AgentProfile(name: "Codex", runtime: .codex)
+    let store = TestStore(initialState: AgentProfileEditorFeature.State(profile: profile)) {
+      AgentProfileEditorFeature()
+    } withDependencies: {
+      $0[AgentProfileIconStore.self] = folder.store
+    }
+
+    await store.send(.importIconImage(try folder.writeSVG())).finish()
+    #expect(folder.files(of: profile.id).isEmpty)
   }
 
   @Test(.dependencies) func addingAndRemovingEnvironmentOverrideRows() async {

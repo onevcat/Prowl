@@ -14,8 +14,8 @@ import re
 SUPPORT = {
     "GitExecutable+Testing.swift", "MirrorTestDefaults.swift",
     "MirrorTestPort.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
-    "SkillInstallFixture.swift", "TemporaryProjectDirectory.swift", "TestStoreRealWork.swift",
-    "TestWaiting.swift", "WritableKeyPath+Sendable.swift",
+    "SkillInstallFixture.swift", "TemporaryProfileFolder.swift", "TemporaryProjectDirectory.swift",
+    "TestStoreRealWork.swift", "TestWaiting.swift", "WritableKeyPath+Sendable.swift",
 }
 
 # Keep files that share internal fixtures together. Spread the slow suites across

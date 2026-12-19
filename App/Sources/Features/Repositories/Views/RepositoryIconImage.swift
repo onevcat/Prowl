@@ -18,6 +18,8 @@ struct RepositoryIconImage: View {
     case repository(URL?)
     /// The images of sidebar group icons (docs-ai 086).
     case groupIcons
+    /// The portable folder of an Agent Profile (docs-ai 053.007).
+    case agentProfile(AgentProfile.ID)
   }
 
   let icon: RepositoryIconSource
@@ -44,6 +46,18 @@ struct RepositoryIconImage: View {
   init(groupIcon icon: RepositoryIconSource, tintColor: Color? = nil, size: CGFloat = 16) {
     self.icon = icon
     self.imageLocation = .groupIcons
+    self.tintColor = tintColor
+    self.size = size
+  }
+
+  init(
+    agentProfileIcon icon: RepositoryIconSource,
+    profileID: AgentProfile.ID,
+    tintColor: Color? = nil,
+    size: CGFloat = 16
+  ) {
+    self.icon = icon
+    self.imageLocation = .agentProfile(profileID)
     self.tintColor = tintColor
     self.size = size
   }
@@ -82,8 +96,11 @@ struct RepositoryIconImage: View {
         rootURL.map { ProwlPaths.repositoryIconFileURL(filename: filename, repositoryRootURL: $0) }
       case .groupIcons:
         ProwlPaths.groupIconsDirectory.appending(path: filename, directoryHint: .notDirectory)
+      case .agentProfile(let profileID):
+        AgentProfileIconStore.imageURL(
+          filename: filename, in: ProwlPaths.agentProfileConfigDirectory(for: profileID))
       }
-    if let url, let nsImage = Self.loadImage(at: url, asTemplate: icon.isTintable) {
+    if let url, let nsImage = Self.loadImage(at: url, asTemplate: icon.isTintable, size: size) {
       if icon.isTintable {
         Image(nsImage: nsImage)
           .resizable()
@@ -113,9 +130,15 @@ struct RepositoryIconImage: View {
   /// mode so SwiftUI's `.foregroundStyle` can recolor it. Pulled out
   /// of the ViewBuilder body so the side-effecting assignment doesn't
   /// trip the builder's "type '()' cannot conform to 'View'" check.
-  private static func loadImage(at url: URL, asTemplate: Bool) -> NSImage? {
+  private static func loadImage(at url: URL, asTemplate: Bool, size: CGFloat) -> NSImage? {
     guard let image = NSImage(contentsOf: url) else { return nil }
     image.isTemplate = asTemplate
+    // A menu item draws an image at its own size and ignores the SwiftUI frame.
+    let longestSide = max(image.size.width, image.size.height)
+    if longestSide > 0 {
+      let scale = size / longestSide
+      image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+    }
     return image
   }
 

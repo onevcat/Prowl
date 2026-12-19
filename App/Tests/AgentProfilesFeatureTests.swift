@@ -158,6 +158,7 @@ struct AgentProfilesFeatureTests {
         $0[AgentProfileHomeClient.self].trashHome = { id in
           trashed.withValue { $0.append(id) }
         }
+        $0[AgentProfileIconStore.self].removeImages = { _, _ in Issue.record("The icon is still in use") }
       }
 
       diskFails.setValue(true)
@@ -176,6 +177,7 @@ struct AgentProfilesFeatureTests {
   @Test(.dependencies) func editorRemovalDelegateCanKeepFilesOnDisk() async {
     let preset = AgentProfile(name: "Claude", runtime: .claude)
     let trashed = LockIsolated<[AgentProfile.ID]>([])
+    let iconsRemoved = LockIsolated<[AgentProfile.ID]>([])
     @Shared(.userGlobalSettings) var settings
     $settings.withLock { $0.agentProfiles = [preset] }
     var initial = AgentProfilesFeature.State()
@@ -185,6 +187,10 @@ struct AgentProfilesFeatureTests {
     } withDependencies: {
       $0[AgentProfileHomeClient.self].trashHome = { id in
         trashed.withValue { $0.append(id) }
+      }
+      $0[AgentProfileIconStore.self].removeImages = { id, keeping in
+        #expect(keeping == nil)
+        iconsRemoved.withValue { $0.append(id) }
       }
     }
 
@@ -196,6 +202,8 @@ struct AgentProfilesFeatureTests {
     }
     await store.finish()
     #expect(trashed.value.isEmpty)
+    // The icon is a part of the profile, not of the files that stay.
+    #expect(iconsRemoved.value == [preset.id])
   }
 
   @Test(.dependencies) func togglingEnabledPersistsFromTheList() async {

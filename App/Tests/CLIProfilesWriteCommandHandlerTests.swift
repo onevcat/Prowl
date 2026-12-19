@@ -16,12 +16,14 @@ struct CLIProfilesWriteCommandHandlerTests {
       AgentModelCatalog.builtIn(for: $0)
     },
     probeResults: [AgentProfileRuntime: AgentRuntimeAvailabilityProbeResult] = [:],
+    iconStore: AgentProfileIconStore = .testValue,
     onRefresh: @escaping @MainActor () -> Void = {}
   ) -> ProfilesCommandHandler {
     var environment = ProfilesCommandHandler.Environment()
     environment.refreshAvailability = { onRefresh() }
     environment.modelCatalog = catalog
     environment.signer = signer
+    environment.iconStore = iconStore
     return ProfilesCommandHandler(environment: environment) {
       @Shared(.userGlobalSettings) var settings
       return ProfilesRuntimeSnapshot(profiles: settings.agentProfiles, probeResults: probeResults)
@@ -203,7 +205,8 @@ struct CLIProfilesWriteCommandHandlerTests {
   }
 
   @Test(.dependencies) func duplicateKeepsTheMacOnlySettingsButNotTheDedicatedHome() async throws {
-    var source = AgentProfile(name: "Work", isEnabled: false, runtime: .codex, icon: "briefcase", model: "gpt-5.6-sol")
+    var source = AgentProfile(
+      name: "Work", isEnabled: false, runtime: .codex, icon: .sfSymbol("briefcase"), model: "gpt-5.6-sol")
     source.extraArguments = "--search"
     source.environmentOverrides = [AgentProfileEnvironmentOverride(name: "OPENAI_BASE_URL", value: "https://example")]
     source.bindsDedicatedHome = true
@@ -230,6 +233,37 @@ struct CLIProfilesWriteCommandHandlerTests {
     #expect(settings.agentProfiles == [source, expected])
     #expect(payload.profile.hasAdvanced == true)
     #expect(payload.profile.effectiveExecutionMode == .followsExtraArguments)
+  }
+
+  @Test(.dependencies) func duplicateGetsItsOwnCopyOfTheIconImage() async throws {
+    let folder = try TemporaryProfileFolder()
+    var source = AgentProfile(name: "Work", runtime: .codex, color: .purple)
+    let filename = try folder.store.importImage(try folder.writeSVG(), source.id)
+    source.icon = .userImage(filename: filename)
+    var broken = AgentProfile(name: "Broken", runtime: .codex)
+    broken.icon = .userImage(filename: "icon-\(UUID().uuidString).png")
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [source, broken] }
+    let handler = makeHandler(iconStore: folder.store)
+    let (copyID, brokenCopyID) = (UUID(), UUID())
+
+    for (id, original) in [(copyID, source), (brokenCopyID, broken)] {
+      _ = try written(
+        await send(
+          .profilesAdd(
+            ProfilesAddInput(
+              id: id.uuidString, duplicateOf: original.id.uuidString,
+              sourceRevision: try signer.revision(of: original))),
+          to: handler))
+    }
+
+    let copy = try #require(settings.agentProfiles.first { $0.id == copyID })
+    #expect(copy.icon == source.icon)
+    #expect(copy.color == .purple)
+    #expect(folder.files(of: copyID) == [filename])
+    #expect(folder.files(of: source.id) == [filename])
+    // Without the image the duplicate uses the brand icon.
+    #expect(settings.agentProfiles.first { $0.id == brokenCopyID }?.icon == nil)
   }
 
   @Test(.dependencies) func duplicateOfAProfileThatChangedIsAConflict() async throws {
@@ -326,7 +360,7 @@ struct CLIProfilesWriteCommandHandlerTests {
   @Test(.dependencies) func updateChangesOnlyTheGivenFieldsAndAnEmptyValueClears() async throws {
     var stored = AgentProfile(name: "Reviewer", runtime: .claude, model: "opus", reasoningEffort: "high")
     stored.extraArguments = "--verbose"
-    stored.icon = "wand.and.stars"
+    stored.icon = .sfSymbol("wand.and.stars")
     let other = AgentProfile(name: "Codex", runtime: .codex)
     @Shared(.userGlobalSettings) var settings
     $settings.withLock { $0.agentProfiles = [stored, other] }

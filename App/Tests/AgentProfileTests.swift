@@ -71,15 +71,31 @@ struct AgentProfileTests {
   }
 
   @Test func encodingRoundTripPreservesProfileIcon() throws {
-    let profile = AgentProfile(name: "Codex · Work", runtime: .codex, icon: "wand.and.stars")
+    let profile = AgentProfile(name: "Codex · Work", runtime: .codex, icon: .sfSymbol("wand.and.stars"))
 
     let decoded = try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(profile))
 
-    #expect(decoded.icon == "wand.and.stars")
+    #expect(decoded.icon == .sfSymbol("wand.and.stars"))
+  }
+
+  @Test func encodingRoundTripPreservesImageIconAndColor() throws {
+    let custom = TintColor(red: 0.1, green: 0.2, blue: 0.3)
+    for color in [RepositoryColorChoice.purple, .custom(custom)] {
+      let profile = AgentProfile(
+        name: "Codex · Work", runtime: .codex, icon: .userImage(filename: "icon-a.png"), color: color)
+      #expect(try JSONDecoder().decode(AgentProfile.self, from: JSONEncoder().encode(profile)) == profile)
+    }
+  }
+
+  @Test func aBlankIconDecodesAsNoIcon() throws {
+    let json = #"{"id":"\#(UUID().uuidString)","name":"Codex","runtime":"codex","icon":" "}"#
+    let decoded = try JSONDecoder().decode(AgentProfile.self, from: Data(json.utf8))
+    #expect(decoded.icon == nil)
+    #expect(decoded.color == nil)
   }
 
   @Test func profileIconUsesCustomSymbolThenRuntimeBrandFallback() throws {
-    let custom = AgentProfile(name: "Codex · Work", runtime: .codex, icon: "wand.and.stars")
+    let custom = AgentProfile(name: "Codex · Work", runtime: .codex, icon: .sfSymbol("wand.and.stars"))
     #expect(
       AgentProfileIconResolver.source(for: custom.iconSource)
         == TabIconSource(systemSymbol: "wand.and.stars")

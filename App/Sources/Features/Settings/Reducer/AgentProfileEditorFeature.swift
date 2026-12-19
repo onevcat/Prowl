@@ -78,7 +78,10 @@ struct AgentProfileEditorFeature {
     case task
     case runtimeChanged(AgentProfileRuntime)
     case executionModeChanged(AgentExecutionMode)
-    case setIcon(String?)
+    case setIcon(RepositoryIconSource?)
+    case setColor(RepositoryColorChoice?)
+    case importIconImage(URL)
+    case iconImageImportFailed(String)
     case addEnvironmentOverride
     case removeEnvironmentOverride(AgentProfileEnvironmentOverride.ID)
     case binding(BindingAction<State>)
@@ -102,7 +105,10 @@ struct AgentProfileEditorFeature {
     case removeProfile(AgentProfile.ID, trashFiles: Bool)
   }
 
+  private nonisolated enum CancelID { case iconImageImport }
+
   @Dependency(AgentProfileHomeClient.self) var homeClient
+  @Dependency(AgentProfileIconStore.self) var iconStore
   @Dependency(\.uuid) var uuid
 
   var body: some Reducer<State, Action> {
@@ -129,8 +135,23 @@ struct AgentProfileEditorFeature {
         return .none
 
       case .setIcon(let icon):
-        guard state.profile.icon != icon else { return .none }
-        state.profile.icon = icon
+        if state.profile.icon != icon {
+          state.profile.icon = icon
+          Self.removeReplacedImages(of: state.profileID, in: state.$settings, store: iconStore)
+        }
+        // The later choice wins over an import that did not finish.
+        return .cancel(id: CancelID.iconImageImport)
+
+      case .setColor(let color):
+        guard state.profile.color != color else { return .none }
+        state.profile.color = color
+        return .none
+
+      case .importIconImage(let sourceURL):
+        return importIconImage(from: sourceURL, state: state)
+
+      case .iconImageImportFailed(let message):
+        state.alert = Self.iconImageImportAlert(message: message)
         return .none
 
       case .addEnvironmentOverride:
@@ -187,12 +208,65 @@ struct AgentProfileEditorFeature {
     .ifLet(\.$alert, action: \.alert)
   }
 
+  /// Copies the image off the main actor, then stores it in the same main-actor step as the test
+  /// for cancellation. A cancelled import (a later choice, or a closed page) stores nothing.
+  private func importIconImage(from sourceURL: URL, state: State) -> Effect<Action> {
+    let profileID = state.profileID
+    let settings = state.$settings
+    let store = iconStore
+    return .run { send in
+      let filename: String
+      do {
+        filename = try store.importImage(sourceURL, profileID)
+      } catch {
+        await send(.iconImageImportFailed(error.localizedDescription))
+        return
+      }
+      await MainActor.run {
+        // Only its own file: a later import can have a file that is not stored in the profile yet.
+        guard !Task.isCancelled, settings.wrappedValue.agentProfiles.contains(where: { $0.id == profileID }) else {
+          store.removeImage(filename, profileID)
+          return
+        }
+        settings.withLock { settings in
+          _ = settings.updateAgentProfile(profileID) { $0.icon = .userImage(filename: filename) }
+        }
+        Self.removeReplacedImages(of: profileID, in: settings, store: store)
+      }
+    }
+    .cancellable(id: CancelID.iconImageImport, cancelInFlight: true)
+  }
+
+  /// A change that was not saved leaves the old image in use on disk, so the files stay.
+  private static func removeReplacedImages(
+    of profileID: AgentProfile.ID,
+    in settings: Shared<UserGlobalSettings>,
+    store: AgentProfileIconStore
+  ) {
+    guard settings.saveError == nil,
+      let profile = settings.wrappedValue.agentProfiles.first(where: { $0.id == profileID })
+    else { return }
+    store.removeImages(profileID, profile.icon?.storedImageFilename)
+  }
+
   private func refreshHomeStatus(_ state: inout State) {
     guard state.profile.bindsDedicatedHome else {
       state.homeInitialized = false
       return
     }
     state.homeInitialized = homeClient.homeExists(state.profile.id)
+  }
+
+  static func iconImageImportAlert(message: String) -> AlertState<Alert> {
+    AlertState {
+      TextState(String(localized: "Unable to Use This Image"))
+    } actions: {
+      ButtonState(role: .cancel) {
+        TextState(String(localized: "OK"))
+      }
+    } message: {
+      TextState(message)
+    }
   }
 
   static func unrestrictedAlert() -> AlertState<Alert> {

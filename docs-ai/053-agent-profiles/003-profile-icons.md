@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| **状态** | Implemented |
+| **状态** | Implemented；颜色与图片的取舍已由 [007](007-profile-appearance.md) 取代 |
 | **日期** | 2026-07-31 |
 | **相关** | [000-plan](000-plan.md) · [001-action](001-action.md) · `docs/components/agent-profiles.md` |
 
@@ -62,5 +62,6 @@ Agent Profile 是用户在 Settings、工具栏 Agents popover 与 Command Palet
 
 ## Non-goals
 
-- Per-profile colors, imported bitmap/SVG assets, or agent-specific image storage.
+- Per-profile colors, imported bitmap/SVG assets, or agent-specific image storage (added later in
+  [007](007-profile-appearance.md)).
 - Replacing live terminal / Active Agents process-brand icons.

@@ -331,6 +331,9 @@ agent 列表不变。
 
 ## Amendments
 
+- Updated 2026-12-19: profile 图标支持颜色与图片,并随 config 目录同步 — see
+  [007-profile-appearance.md](007-profile-appearance.md).
+
 - Updated 2026-07-31: **环境补丁语义从 surface-scoped 改为 launch-scoped** — onevcat
   定位出"Agents 启动 → agent 退出 → 手动 codex 继承 profile env"的串号链,环境补丁
   改为随 `env` 前缀只作用于 launched 进程(home 内联、override 值经 `PROWL_ENV_*`
