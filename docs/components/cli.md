@@ -691,6 +691,8 @@ stop the command, the creation continues in the app.
 
 ### `prowl worktree archive`
 
+This command is experimental. Its contract can change.
+
 Archive a worktree, in the background. No alert and no toast show, and an alert that is
 open stays. The selection changes only when the archived worktree is the selected one.
 

@@ -3699,6 +3699,7 @@
       ]
     },
     "worktreeArchiveResponse": {
+      "description": "Experimental response for prowl worktree archive.",
       "oneOf": [
         {
           "type": "object",

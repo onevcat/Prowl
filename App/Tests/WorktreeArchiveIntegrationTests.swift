@@ -36,7 +36,7 @@ struct WorktreeArchiveIntegrationTests {
     let repository: Repository
     let main: Worktree
     /// The archived lists that the app saved.
-    let savedLists: LockIsolated<[[Worktree.ID]]>
+    let savedLists: LockIsolated<[[ArchivedWorktree]]>
     /// The worktrees with a terminal state. The archive of the app closes them through the
     /// `repositoriesChanged` delegate; here the test does it.
     let terminalStates: LockIsolated<Set<Worktree.ID>>
@@ -63,7 +63,7 @@ struct WorktreeArchiveIntegrationTests {
     let standardized = URL(fileURLWithPath: app).standardizedFileURL.path(percentEncoded: false)
     let entry = PersistedRepositoryEntry(path: standardized, kind: .git)
     let entries = [RepositoryEntryNormalizer.normalize([entry]).first ?? entry]
-    let savedLists = LockIsolated<[[Worktree.ID]]>([])
+    let savedLists = LockIsolated<[[ArchivedWorktree]]>([])
     let terminalStates = LockIsolated<Set<Worktree.ID>>([])
     let protectedPanes = LockIsolated<[Worktree.ID: [WorktreeProtectedPane]]>([:])
     let holdsSave = LockIsolated(false)
@@ -86,7 +86,7 @@ struct WorktreeArchiveIntegrationTests {
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.repositoryPersistence.saveArchivedWorktrees = { archived in
         while holdsSave.value { await Task.yield() }
-        savedLists.withValue { $0.append(archived.map(\.id)) }
+        savedLists.withValue { $0.append(archived) }
       }
       $0.repositoryIconDetector.detect = { _ in nil }
     }
@@ -125,7 +125,7 @@ struct WorktreeArchiveIntegrationTests {
       }
       return terminalStates.value.contains(worktreeID)
     }
-    environment.isArchiveSaved = { worktreeID in savedLists.value.last?.contains(worktreeID) == true }
+    environment.isArchiveSaved = { worktreeID in savedLists.value.last?.contains { $0.id == worktreeID } == true }
     return Fixture(
       store: store, handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
       savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes,
@@ -155,6 +155,48 @@ struct WorktreeArchiveIntegrationTests {
     #expect(state.awaitedBackgroundWorktreeArchiveIDs.isEmpty, sourceLocation: sourceLocation)
   }
 
+  @Test("worktree-archive", .dependencies) func anArchivedIDCannotOpenATabAfterRestart() async throws {
+    let fixture = try await makeFixture(script: "true")
+    let topic = try fixture.worktree("topic")
+    let repositoryID = fixture.repository.id
+    let entry = PersistedRepositoryEntry(path: repositoryID, kind: .git)
+
+    func expectRefusal(_ state: RepositoriesFeature.State) {
+      #expect(state.repositories[id: repositoryID]?.worktrees[id: topic.id] != nil)
+      #expect(state.isWorktreeArchived(topic.id))
+      let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: state)
+      guard case .failure(.notFound) = ProwlApp.resolveCLITabCreationTarget(topic.id, worktrees: contexts) else {
+        Issue.record("create tab must refuse the archived ID")
+        return
+      }
+    }
+
+    let initial = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: fixture.store.state)
+    guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(topic.id, worktrees: initial) else {
+      Issue.record("create tab must accept the ID before the archive")
+      return
+    }
+    #expect(target.worktreeID == topic.id)
+    let archived = try payload(await send(fixture, topic.id))
+    #expect(archived.worktree.id == topic.id)
+    expectRefusal(fixture.store.state)
+
+    // Load the saved list into a new store through the same startup action as the app.
+    let saved = try #require(fixture.savedLists.value.last)
+    let restarted = Store(initialState: RepositoriesFeature.State()) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
+      $0.date = .constant(Date(timeIntervalSince1970: 1_000_000))
+      $0.repositoryPersistence.loadRepositoryEntries = { [entry] }
+      $0.repositoryPersistence.loadArchivedWorktrees = { saved }
+      $0.repositoryIconDetector.detect = { _ in nil }
+    }
+    restarted.send(.task)
+    await waitUntil { restarted.state.snapshotPersistencePhase.hasLoadedLiveRepositories }
+    expectRefusal(restarted.state)
+  }
+
   @Test(.dependencies) func archiveRunsTheScriptInTheWorktreeAndArchivesIt() async throws {
     let fixture = try await makeFixture(script: "echo cleaning; pwd > \"\(home)/ran-in-$(basename \"$PWD\")\"")
     let topic = try fixture.worktree("topic")
@@ -169,7 +211,7 @@ struct WorktreeArchiveIntegrationTests {
     // The script ran in the folder of the worktree.
     #expect(fileManager.fileExists(atPath: "\(home)/ran-in-topic"))
     #expect(fixture.store.state.isWorktreeArchived(topic.id))
-    #expect(fixture.savedLists.value == [[topic.id]])
+    #expect(fixture.savedLists.value.map { $0.map(\.id) } == [[topic.id]])
     #expect(fixture.terminalStates.value.isEmpty)
     // The worktree and its branch stay on the disk: an archive hides, it does not delete.
     #expect(fileManager.fileExists(atPath: "\(home)/worktrees/topic"))
@@ -180,7 +222,7 @@ struct WorktreeArchiveIntegrationTests {
     let again = try payload(await send(fixture, topic.id))
     #expect(again.warnings?.map(\.code) == [.alreadyArchived])
     #expect(!fileManager.fileExists(atPath: "\(home)/ran-in-topic"))
-    #expect(fixture.savedLists.value == [[topic.id]])
+    #expect(fixture.savedLists.value.map { $0.map(\.id) } == [[topic.id]])
     expectTheMacIsAsItWas(fixture)
   }
 
@@ -209,7 +251,7 @@ struct WorktreeArchiveIntegrationTests {
     #expect(!answered.value, "The retry answered before the list was saved")
 
     fixture.holdsSave.setValue(false)
-    await waitUntil { fixture.savedLists.value == [[topic.id]] }
+    await waitUntil { fixture.savedLists.value.map { $0.map(\.id) } == [[topic.id]] }
     for _ in 0..<500 { await Task.yield() }
     #expect(!answered.value, "The retry answered while the terminals of the worktree stayed")
 

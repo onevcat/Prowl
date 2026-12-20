@@ -644,3 +644,5 @@ Mission runs normally; a drill-down does not leave the view.
   and the slices — see [002-protocol-spike.md](002-protocol-spike.md).
 - Updated 2026-12-20: A1a adds the experimental `prowl worktree create` command.
   See [004-worktree-create.md](004-worktree-create.md).
+- Updated 2026-12-20: A1b adds the experimental `prowl worktree archive` command.
+  See [005-worktree-archive.md](005-worktree-archive.md).
