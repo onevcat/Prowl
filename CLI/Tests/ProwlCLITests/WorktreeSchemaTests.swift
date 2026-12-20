@@ -79,6 +79,14 @@ final class WorktreeSchemaTests: XCTestCase {
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeCreatedDetails(path: "/x", name: "n")), encoding: .utf8),
       #"{"created":true,"name":"n","path":"/x"}"#)
+    let remote = WorktreeCreatedDetails(
+      path: "/srv/x", name: "n", id: "ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/x",
+      host: ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini"))
+    XCTAssertEqual(
+      String(data: try encoder.encode(remote), encoding: .utf8),
+      #"{"created":true,"host":{"label":"mini","profile_id":"5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42"},"id":"ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/x","name":"n","path":"/srv/x"}"#)
+    XCTAssertEqual(remote.displayPath, "mini:/srv/x")
+    XCTAssertEqual(try JSONDecoder().decode(WorktreeCreatedDetails.self, from: encoder.encode(remote)), remote)
   }
 
   func testSchemaRejectsUnknownFieldsAndValues() throws {

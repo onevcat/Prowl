@@ -164,6 +164,21 @@ nonisolated enum GitRemoteMatcher {
       .sorted { $0.count > $1.count }
       .first { ref.hasPrefix("\($0)/") }
   }
+
+  /// The remote to fetch before a branch starts at `baseRef`; nil for a ref that names no
+  /// remote-tracking branch. The short spelling (`origin/main`) and the spellings with the
+  /// namespace (`remotes/origin/main`, `refs/remotes/origin/main`) name the same branch, so
+  /// they give the same remote. Only the match reads the ref without its namespace: git
+  /// gets the ref as the caller gave it.
+  static func remoteToFetch(forBaseRef baseRef: String, from remotes: [String]) -> String? {
+    if let remote = matchingRemote(for: baseRef, from: remotes) {
+      return remote
+    }
+    for namespace in ["refs/remotes/", "remotes/"] where baseRef.hasPrefix(namespace) {
+      return matchingRemote(for: String(baseRef.dropFirst(namespace.count)), from: remotes)
+    }
+    return nil
+  }
 }
 
 nonisolated enum GitBranchRefKind: String, Codable, Equatable, Hashable, Sendable, CaseIterable {

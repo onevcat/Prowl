@@ -78,6 +78,11 @@ Facts from the implementation:
   `resolveCLITabCreationTarget` after another reload.
 - A separate commit adds the optional `host` object to the shared `worktree` definition of
   the schema bundle. The app sends it since docs-ai 084 C2, and the definition was closed.
+- The second review round added two corrections in a third commit. `--fetch` reads the
+  spellings `remotes/origin/main` and `refs/remotes/origin/main` as `origin/main`
+  (`GitRemoteMatcher.remoteToFetch`); before, it fetched nothing for them. The
+  already-created details carry `id` (when the app has the worktree) and `host` (for a
+  remote folder), because a bare path of a remote worktree names a folder of this Mac.
 - The Review Loop of the task found four gaps, which a second commit closes: two requests
   for one branch (the reservations above), the id of a worktree in a folder behind a link
   together with the success without a first tab, a redundant selection delegate after a
@@ -107,6 +112,14 @@ Known limits:
 - A path reference matches as text, after the CLI resolved `.` and `..`. An absolute path
   through a link that the app does not store (`/private/tmp/…` for `/tmp/…`) does not
   match. `create tab` has the same limit; use the id, the name, or `.`.
+- Remote folders: a reload keeps a loaded remote repository as it is, so the reload after
+  a creation is no proof that the host lists the worktree, and the remote refresh has no
+  fence against a poll that started before a creation (also for a creation from the Mac).
+  Such a poll can drop the new worktree and its first tab until a later poll. The second
+  review round found this. A fix belongs in the remote refresh (cancel the poll in flight,
+  start a new one, and take the outcome as loaded only from a poll that started after the
+  creation, also while polling is paused). It needs a check on a real SSH host and waits
+  for a decision of the mission lead.
 - The text of a failed git command (`fetch_failed`, `WORKTREE_CREATE_FAILED`) is fixed
   English with the output of git. Any other error text (the placement, a remote host) is
   the localized description of the error. No code depends on a text.

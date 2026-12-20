@@ -253,6 +253,38 @@ struct BackgroundWorktreeCreationTests {
     #expect(created.baseRef == "origin/main")
   }
 
+  /// `--fetch` fetches the remote of the base ref in each spelling of a remote-tracking
+  /// branch, and git gets the ref as the caller gave it.
+  @Test(arguments: ["origin/main", "remotes/origin/main", "refs/remotes/origin/main"])
+  func theFetchReadsEachSpellingOfARemoteTrackingBase(_ base: String) async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    fixture.commitIDs.setValue([base: "1111111111111111111111111111111111111111"])
+    fixture.fetchFailure.setValue("network unreachable")
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, base: .explicit(base), fetch: true))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+
+    #expect(fixture.calls.value == ["fetch origin", "commit \(base)"])
+    #expect(fixture.stream.requests.value.map(\.baseRef) == [base])
+    #expect(created(requestID, in: store)?.fetchFailure == "git fetch failed: network unreachable")
+    #expect(created(requestID, in: store)?.baseRef == base)
+  }
+
+  @Test func aLocalBaseRefHasNoRemoteToFetch() async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    fixture.commitIDs.setValue(["refs/heads/main": "1111111111111111111111111111111111111111"])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+
+    await store.send(create(requestID: UUID(), base: .explicit("refs/heads/main"), fetch: true))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+
+    #expect(fixture.calls.value == ["commit refs/heads/main"])
+  }
+
   /// The caller gives up while git works: the outcome that comes later is not kept, and the
   /// creation still ends.
   @Test func anOutcomeThatNobodyWaitsForIsNotKept() async {

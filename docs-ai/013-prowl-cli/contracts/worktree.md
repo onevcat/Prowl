@@ -78,7 +78,9 @@ this check.
 
 Fetches before the creation. Without it, the global setting **Fetch origin before worktree
 creation** decides, as in the app. The fetch is of the remote that the base ref names
-(`origin` for `origin/main`). A local base ref names no remote, and nothing is fetched.
+(`origin` for `origin/main`). The spellings `remotes/origin/main` and
+`refs/remotes/origin/main` name the same branch and fetch the same remote. A local base ref
+(`main`, `refs/heads/main`) names no remote, and nothing is fetched.
 
 A fetch that fails does not stop the creation. The worktree then starts at the base ref as
 it was, and the success payload has a `fetch_failed` warning.
@@ -101,6 +103,13 @@ it was, and the success payload has a `fetch_failed` warning.
   the repository lists the new worktree, and `data.worktree.id` is the id of the worktree in
   the app at that time. So it stays valid for `create tab` and for each later command. The
   wait is at most 30 seconds after git made the worktree; see `WORKTREE_CREATE_FAILED` below.
+- **Remote folders.** The guarantees for the id and the first tab are complete for a
+  repository on this Mac. A reload does not read a remote folder again; a poll of its host
+  does. So for a remote folder the command answers when the app has the worktree from the
+  creation itself. A poll that started before the creation can end after the answer: the
+  app then drops the new worktree and its first tab until a later poll lists it, and a
+  `create tab` in that time fails with `TARGET_NOT_FOUND`. A creation in the app has the
+  same window. This is a known limit; see [013.003](../003-worktree-command.md).
 - **No time limit for the creation.** A copy of many files can take minutes. The client has
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
@@ -165,11 +174,16 @@ The app takes each code from the case of a structured failure, never from locali
   folder that this attempt made. `git worktree add -b` can make the branch before it fails
   (for example when the destination folder exists); the cleanup does not delete a branch.
 - **Git made the worktree, but no load listed it in 30 seconds.** `details` is
-  `{"created": true, "path", "name"}`: the worktree is on the disk at `path`, on the branch
-  `name`.
+  `{"created": true, "path", "name"}`, with `host` (`profile_id`, `label`) for a remote
+  folder: the worktree is on the disk of its host at `path`, on the branch `name`. The app
+  has no id for it yet. After the app has loaded it, `path` names it for a local worktree,
+  and `label:path` for a remote one; a bare path never names a remote folder.
 - **The app has the worktree, but its first tab did not open in 10 seconds.** `details` has
-  the same shape. The worktree is in the sidebar, and `path` is its id. A tab that the
-  caller creates now can take the place of the first tab, and then the setup script does not
-  run.
+  the same fields and `id`, the id of the worktree in the app. Use `id` for `create tab`. A
+  tab that the caller creates now can take the place of the first tab, and then the setup
+  script does not run.
+
+Text mode prints the worktree of these details as `name  path` (`label:path` for a remote
+folder), and its `id` when the details have one.
 - **No details:** the project list did not load in 30 seconds, the repository is being
   removed, each default name is in use, or the command was cancelled.

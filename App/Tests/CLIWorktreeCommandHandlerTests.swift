@@ -285,6 +285,66 @@ struct CLIWorktreeCommandHandlerTests {
     #expect(stub.consumed == stub.started.map(\.id))
   }
 
+  /// A remote folder and a local folder can have the same path. The details of both
+  /// already-created errors name the remote worktree: the id when the app has it, else the
+  /// host, so that `label:path` names it. A bare path would name the local folder.
+  @Test func theCreatedDetailsOfARemoteWorktreeNameItsHost() async throws {
+    let host = ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini")
+    let location = RemoteRepositoryFixtures.location("/srv/app")
+    let created = Worktree(
+      name: "topic", detail: "", location: RemoteRepositoryFixtures.location("/srv/app-worktrees/topic"),
+      repositoryLocation: location)
+    func makeStub(isLoaded: Bool) -> AppStub {
+      let stub = AppStub()
+      stub.repositories = [
+        Reference(
+          id: location.id, name: "app", path: "/srv/app", host: host, supportsWorktrees: true,
+          worktrees: [.init(id: location.id, name: "main", path: "/srv/app")])
+      ]
+      stub.onStart = { stub, id in
+        stub.outcomes[id] = .created(
+          .init(worktree: created, repositoryID: location.id, baseRef: "", fetchFailure: nil, isLoaded: isLoaded))
+      }
+      return stub
+    }
+    let input = WorktreeCreateInput(repository: "mini:/srv/app")
+
+    // No load listed the worktree: no id yet, the host names it.
+    let notLoaded = try #require(await send(makeHandler(makeStub(isLoaded: false)), input).error)
+    #expect(
+      try #require(notLoaded.details).decode(as: WorktreeCreatedDetails.self)
+        == WorktreeCreatedDetails(path: "/srv/app-worktrees/topic", name: "topic", host: host))
+    #expect(
+      notLoaded.message
+        == "git created the worktree at mini:/srv/app-worktrees/topic, but Prowl did not load it in time.")
+
+    // The app has the worktree, but its first tab did not open: the id is known.
+    let noTab = try #require(await send(makeHandler(makeStub(isLoaded: true)), input).error)
+    let details = try #require(noTab.details).decode(as: WorktreeCreatedDetails.self)
+    #expect(
+      details
+        == WorktreeCreatedDetails(path: "/srv/app-worktrees/topic", name: "topic", id: created.id, host: host))
+    #expect(noTab.message.hasPrefix("git created the worktree at mini:/srv/app-worktrees/topic, but its first tab"))
+
+    // What the details give for `create tab` names the remote worktree, never a local
+    // worktree with the same path.
+    let contexts = [
+      ListRuntimeSnapshotBuilder.WorktreeContext(
+        id: "/srv/app-worktrees/topic", name: "topic", path: "/srv/app-worktrees/topic", rootPath: "/srv/app",
+        kind: .git),
+      ListRuntimeSnapshotBuilder.WorktreeContext(
+        id: created.id, name: "topic", path: "/srv/app-worktrees/topic", rootPath: "/srv/app", kind: .git,
+        host: host),
+    ]
+    for selector in [try #require(details.id), details.displayPath] {
+      guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(selector, worktrees: contexts) else {
+        Issue.record("\(selector) must name one worktree")
+        continue
+      }
+      #expect(target.worktreeID == created.id)
+    }
+  }
+
   /// The first tab runs the setup script. A `create tab` before it exists would take its
   /// place, so the command answers only when the tab exists.
   @Test func createAnswersAfterTheFirstTabExists() async throws {
@@ -322,7 +382,7 @@ struct CLIWorktreeCommandHandlerTests {
         """)
     #expect(
       try #require(error.details).decode(as: WorktreeCreatedDetails.self)
-        == WorktreeCreatedDetails(path: folder, name: "swift-otter"))
+        == WorktreeCreatedDetails(path: folder, name: "swift-otter", id: folder))
     // 10 seconds of the injected clock.
     #expect(stub.polls == 200)
     #expect(stub.consumed == stub.started.map(\.id))

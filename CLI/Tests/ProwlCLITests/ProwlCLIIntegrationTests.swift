@@ -1666,6 +1666,32 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(
       createdResult.stderr.contains("  worktree: swift-otter  /Users/me/Projects/app-worktrees/swift-otter/"),
       createdResult.stderr)
+    XCTAssertFalse(createdResult.stderr.contains("  id: "), createdResult.stderr)
+
+    // A remote worktree shows with its host, and with its id when the app has it.
+    let remoteID = "ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/app-worktrees/topic"
+    let remoteCreated = CommandResponse(
+      ok: false,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      error: CommandError(
+        code: CLIErrorCode.worktreeCreateFailed,
+        message: "git created the worktree at mini:/srv/app-worktrees/topic, but its first tab did not open in time.",
+        details: try RawJSON(
+          encoding: WorktreeCreatedDetails(
+            path: "/srv/app-worktrees/topic", name: "topic", id: remoteID,
+            host: ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini")))
+      )
+    )
+    let (_, remoteResult) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-remote-no-tab"),
+      response: remoteCreated,
+      args: ["worktree", "create", "mini:/srv/app", "--no-color"]
+    )
+    XCTAssertNotEqual(remoteResult.exitCode, 0)
+    XCTAssertTrue(
+      remoteResult.stderr.contains("  worktree: topic  mini:/srv/app-worktrees/topic"), remoteResult.stderr)
+    XCTAssertTrue(remoteResult.stderr.contains("  id: \(remoteID)"), remoteResult.stderr)
   }
 
   // MARK: - canvas

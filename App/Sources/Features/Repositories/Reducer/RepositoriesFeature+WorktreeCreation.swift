@@ -516,7 +516,7 @@ extension RepositoriesFeature {
           if fetchRemote, !resolvedBaseRef.isEmpty {
             do {
               let remotes = try await repositoryHost.remoteNames(in: repositoryLocation)
-              if let matchedRemote = GitRemoteMatcher.matchingRemote(for: resolvedBaseRef, from: remotes) {
+              if let matchedRemote = GitRemoteMatcher.remoteToFetch(forBaseRef: resolvedBaseRef, from: remotes) {
                 progress.fetchRemoteName = matchedRemote
                 progress.stage = .fetchingRemote
                 await send(

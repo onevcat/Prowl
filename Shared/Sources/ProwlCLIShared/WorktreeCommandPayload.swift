@@ -54,17 +54,29 @@ public struct WorktreeCreateFailedDetails: Codable, Sendable, Equatable {
 /// did not load it in time, or its first tab did not open in time. The worktree is on the
 /// disk at `path`.
 public struct WorktreeCreatedDetails: Codable, Sendable, Equatable {
+  /// The folder of the worktree on its own host: this Mac, or `host` for a remote folder.
   public let path: String
   /// The branch of the worktree.
   public let name: String
   /// Always true; it tells these details from other details.
   public let created: Bool
+  /// The id of the worktree in the app, for `create tab`. Absent when the app did not load
+  /// the worktree; then `path`, with the label of `host` for a remote folder (`label:path`),
+  /// names it after the app has loaded it.
+  public let id: String?
+  /// The host of a remote folder; absent for a worktree on this Mac.
+  public let host: ListCommandHost?
 
-  public init(path: String, name: String) {
+  public init(path: String, name: String, id: String? = nil, host: ListCommandHost? = nil) {
     self.path = path
     self.name = name
     self.created = true
+    self.id = id
+    self.host = host
   }
+
+  /// `label:path` for a remote folder, the path for a local one.
+  public var displayPath: String { ListCommandHost.displayPath(path, host: host) }
 }
 
 /// The `details` of a `TARGET_NOT_UNIQUE` error of `worktree create`: the repositories that

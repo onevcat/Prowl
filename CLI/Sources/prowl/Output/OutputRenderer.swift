@@ -654,7 +654,8 @@ enum OutputRenderer {
   static func worktreeErrorDetailLines(_ error: CommandError) -> [String] {
     guard let details = error.details else { return [] }
     if let created = try? details.decode(as: WorktreeCreatedDetails.self) {
-      return ["  worktree: \(created.name)  \(created.path)"]
+      // `label:path` for a remote folder: a bare path would name a folder of this Mac.
+      return ["  worktree: \(created.name)  \(created.displayPath)"] + (created.id.map { ["  id: \($0)"] } ?? [])
     }
     if let failed = try? details.decode(as: WorktreeCreateFailedDetails.self) {
       return failed.outputTail.map { "  \($0)" }

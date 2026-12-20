@@ -164,8 +164,10 @@ final class WorktreeCommandHandler: CommandHandler {
         return value
       }
     } catch Failure.failed {
+      // No load listed the worktree, so the app has no id for it yet.
       throw Failure.createdButNotLoaded(
-        WorktreeCreatedDetails(path: created.worktree.location.path, name: created.worktree.name))
+        WorktreeCreatedDetails(
+          path: created.worktree.location.path, name: created.worktree.name, host: repository.host))
     }
     let worktree = loaded.worktree
     // The first tab runs the setup script, and `create tab` does not. A tab that the caller
@@ -180,7 +182,8 @@ final class WorktreeCommandHandler: CommandHandler {
         }
       } catch Failure.failed {
         throw Failure.createdWithoutFirstTab(
-          WorktreeCreatedDetails(path: worktree.location.path, name: worktree.name))
+          WorktreeCreatedDetails(
+            path: worktree.location.path, name: worktree.name, id: worktree.id, host: repository.host))
       }
     }
     var warnings: [WorktreeCommandWarning] = []
@@ -269,14 +272,14 @@ final class WorktreeCommandHandler: CommandHandler {
       case .createdButNotLoaded(let details):
         CommandError(
           code: CLIErrorCode.worktreeCreateFailed,
-          message: "git created the worktree at \(details.path), but Prowl did not load it in time.",
+          message: "git created the worktree at \(details.displayPath), but Prowl did not load it in time.",
           details: try? RawJSON(encoding: details)
         )
       case .createdWithoutFirstTab(let details):
         CommandError(
           code: CLIErrorCode.worktreeCreateFailed,
           message: """
-            git created the worktree at \(details.path), but its first tab did not open in time. A tab that you \
+            git created the worktree at \(details.displayPath), but its first tab did not open in time. A tab that you \
             create now can take its place, and then the setup script does not run.
             """,
           details: try? RawJSON(encoding: details)
