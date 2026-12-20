@@ -7,7 +7,7 @@
 | 2026-05-25 | Confirmation policy + wiring for pane, tab, and tab-batch closes; run-script tab replacement and dead-process closes skip the prompt; policy unit tests | PR #345 (fork issue #341) |
 | 2026-06-07 | Confirmation flow moved into `WorktreeTerminalState+Surfaces.swift` during the large-file split; mode/target enums widened from `private` to internal | PR #403 |
 | 2026-06-07 | CLI tab/pane close commands route through the same confirmation; `--force` maps to `.skip` | PR #405 |
-| 2026-12-20 | CLI closes suspend for the confirmation instead of running the alert in place, which froze the main queue (Remote Mirror, every other CLI request) until the answer; see "Callers that are main-actor jobs" | PR #PRNUM (issue #1247) |
+| 2026-12-20 | CLI closes suspend for the confirmation instead of running the alert in place, which froze the main queue (Remote Mirror, every other CLI request) until the answer; see "Callers that are main-actor jobs" | PR #1249 (issue #1247) |
 
 ## Outcome & current state (as of 2026-07-12)
 
