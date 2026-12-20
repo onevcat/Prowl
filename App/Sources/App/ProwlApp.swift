@@ -1098,7 +1098,7 @@ struct ProwlApp: App {
       else {
         return false
       }
-      return state.closeTab(
+      return await state.closeTabSuspendingForConfirmation(
         TerminalTabID(rawValue: tabUUID),
         confirmation: force ? .skip : .prompt(.tab)
       )
@@ -1109,7 +1109,7 @@ struct ProwlApp: App {
       else {
         return false
       }
-      return state.closeSurface(
+      return await state.closeSurfaceSuspendingForConfirmation(
         id: paneID,
         confirmation: force ? .skip : .prompt(.pane)
       )
@@ -1179,9 +1179,15 @@ struct ProwlApp: App {
         terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID)
       },
       rollbackProfileLaunch: { resource, target in
+        // A forced close never asks, so it needs no suspending variant.
+        guard let state = terminalManager.stateIfExists(for: target.worktreeID) else { return }
         switch resource {
-        case .tab: _ = closeTab(target, true)
-        case .pane: _ = closePane(target, true)
+        case .tab:
+          guard let tabUUID = UUID(uuidString: target.tabID) else { return }
+          _ = state.closeTab(TerminalTabID(rawValue: tabUUID), confirmation: .skip)
+        case .pane:
+          guard let paneID = UUID(uuidString: target.paneID) else { return }
+          _ = state.closeSurface(id: paneID, confirmation: .skip)
         }
       },
       closeTab: closeTab,

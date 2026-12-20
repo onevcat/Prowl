@@ -147,8 +147,8 @@ final class LifecycleCommandHandler: CommandHandler {
     @MainActor (String, TabResolvedTarget) -> Result<Void, AgentDispatchStoreError>
   typealias CancelDispatchProvider = @MainActor (String) -> Void
   typealias RollbackProfileLaunchProvider = @MainActor (LifecycleResource, TabResolvedTarget) -> Void
-  typealias CloseTabProvider = @MainActor (TabResolvedTarget, Bool) -> Bool
-  typealias ClosePaneProvider = @MainActor (TabResolvedTarget, Bool) -> Bool
+  typealias CloseTabProvider = @MainActor (TabResolvedTarget, Bool) async -> Bool
+  typealias ClosePaneProvider = @MainActor (TabResolvedTarget, Bool) async -> Bool
 
   private let resolveTabCreationTarget: ResolveCreateTargetProvider
   private let resolveCreateTarget: ResolveCreateTargetProvider
@@ -217,7 +217,7 @@ final class LifecycleCommandHandler: CommandHandler {
     case .create(let input):
       return await handleCreate(input, context: context)
     case .close(let input):
-      return handleClose(input)
+      return await handleClose(input)
     default:
       return errorResponse(
         command: envelope.command.name, code: CLIErrorCode.invalidArgument, message: "Invalid command.")
@@ -551,7 +551,7 @@ final class LifecycleCommandHandler: CommandHandler {
     )
   }
 
-  private func handleClose(_ input: CloseInput) -> CommandResponse {
+  private func handleClose(_ input: CloseInput) async -> CommandResponse {
     guard !input.selector.isNone else {
       return errorResponse(
         command: "close",
@@ -571,9 +571,9 @@ final class LifecycleCommandHandler: CommandHandler {
     let didClose =
       switch resolved.resource {
       case .tab:
-        closeTab(resolved.target, input.force)
+        await closeTab(resolved.target, input.force)
       case .pane:
-        closePane(resolved.target, input.force)
+        await closePane(resolved.target, input.force)
       }
     guard didClose else {
       return errorResponse(

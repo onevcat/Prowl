@@ -7,6 +7,7 @@
 | 2026-05-25 | Confirmation policy + wiring for pane, tab, and tab-batch closes; run-script tab replacement and dead-process closes skip the prompt; policy unit tests | PR #345 (fork issue #341) |
 | 2026-06-07 | Confirmation flow moved into `WorktreeTerminalState+Surfaces.swift` during the large-file split; mode/target enums widened from `private` to internal | PR #403 |
 | 2026-06-07 | CLI tab/pane close commands route through the same confirmation; `--force` maps to `.skip` | PR #405 |
+| 2026-12-20 | CLI closes suspend for the confirmation instead of running the alert in place, which froze the main queue (Remote Mirror, every other CLI request) until the answer; see "Callers that are main-actor jobs" | PR #PRNUM (issue #1247) |
 
 ## Outcome & current state (as of 2026-07-12)
 
@@ -44,6 +45,35 @@
 - Tests: `supacodeTests/TerminalCloseConfirmationPolicyTests.swift` — four
   Swift Testing cases covering working/blocked/done protection, idle
   exemption, the 10 s threshold boundary, and pane counting across a tab.
+
+## Callers that are main-actor jobs (2026-12-20)
+
+The main dispatch queue does not drain re-entrantly. `NSAlert.runModal()` called
+in place by a main-actor job (a `Task`, a TCA effect, the CLI socket's route
+task) spins its modal run loop inside the queue's current drain, so no other
+main-queue block or main-actor job runs until the user answers. Run loop sources
+and timers still fire, which is why a click on a tab's close button never showed
+the problem. For a CLI close this froze Remote Mirror's listener (it starts on
+`.main`) and every other CLI request for as long as the prompt stayed open.
+
+- `TerminalCloseConfirmationAlert` (`App/Sources/Features/Terminal/Models/`)
+  owns the alert. `confirm(_:)` runs it in place, for callers AppKit invoked from
+  the run loop. `confirmOutsideMainQueue(_:)` is for main-actor jobs: it enters
+  the alert from a run loop block (`MainRunLoopBlock`) and suspends the caller.
+- `WorktreeTerminalState.closeSurfaceSuspendingForConfirmation(id:confirmation:)`
+  and `closeTabSuspendingForConfirmation(_:confirmation:)` are the closes for
+  such callers; the CLI close providers in `ProwlApp.swift` use them. The main
+  actor keeps running during the prompt, so both check the target again after
+  the answer and return `false` when it is gone.
+- `TerminalCloseConfirmationGate.runSuspending(_:)` holds the gate across the
+  suspension: a second protected close during the prompt is still cancelled.
+- Still in place, and still freezing the main queue while their prompt is open:
+  the menu items routed through `AppFeature` (`.closeTab` / `.closeSurface` →
+  `terminalClient.send`). A person answers those at the Mac, so the freeze is
+  short; move them to the suspending closes if that changes.
+- Tests: `MainRunLoopBlockTests` (the mechanism, with a guard test that shows the
+  starvation), `TerminalCloseConfirmationGateTests` (gate across a suspension,
+  cancel / confirm / target gone).
 
 ## Deviations from plan
 

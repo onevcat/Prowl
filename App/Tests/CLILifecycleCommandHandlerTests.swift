@@ -227,6 +227,37 @@ struct CLILifecycleCommandHandlerTests {
     #expect(!didCreate)
   }
 
+  @Test func closeWaitsForASuspendedConfirmationWithoutHoldingTheMainActor() async throws {
+    let target = makeTarget(tabID: "tab-1", paneID: "pane-1")
+    let asked = AsyncStream<Void>.makeStream()
+    let answers = AsyncStream<Bool>.makeStream()
+    let handler = LifecycleCommandHandler(
+      resolveCreateTarget: { _ in .success(target) },
+      resolveCloseTarget: { _ in .success(LifecycleResolvedTarget(resource: .pane, target: target)) },
+      createTab: { _, _ in nil },
+      createPane: { _, _ in nil },
+      closeTab: { _, _ in false },
+      closePane: { _, _ in
+        asked.continuation.yield()
+        for await answer in answers.stream { return answer }
+        return false
+      }
+    )
+    var response: CommandResponse?
+    let close = Task { @MainActor in
+      response = await handler.handle(
+        envelope: CommandEnvelope(output: .json, command: .close(CloseInput(selector: .pane("pane-1")))))
+    }
+    for await _ in asked.stream { break }
+
+    // The close is waiting for its answer, and this main-actor code still runs.
+    #expect(response == nil)
+
+    answers.continuation.yield(true)
+    await close.value
+    #expect(response?.ok == true)
+  }
+
   @Test func createPaneReportsCreateFailedWhenTheSplitCannotBeMade() async throws {
     let anchor = makeTarget(tabID: "anchor-tab", paneID: "anchor-pane")
     var createAttempts = 0

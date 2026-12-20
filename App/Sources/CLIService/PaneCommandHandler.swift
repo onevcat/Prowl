@@ -6,7 +6,7 @@ import ProwlCLIShared
 @MainActor
 final class PaneCommandHandler: CommandHandler {
   typealias ResolveProvider = @MainActor (TargetSelector) -> Result<TabResolvedTarget, TargetResolverError>
-  typealias ClosePaneProvider = @MainActor (TabResolvedTarget, Bool) -> Bool
+  typealias ClosePaneProvider = @MainActor (TabResolvedTarget, Bool) async -> Bool
 
   private let resolveProvider: ResolveProvider
   private let closePane: ClosePaneProvider
@@ -19,7 +19,6 @@ final class PaneCommandHandler: CommandHandler {
     self.closePane = closePane
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     guard case .pane(let input) = envelope.command else {
       return errorResponse(code: CLIErrorCode.paneFailed, message: "Invalid command.")
@@ -42,7 +41,7 @@ final class PaneCommandHandler: CommandHandler {
 
     switch input.action {
     case .close:
-      guard closePane(target, input.force) else {
+      guard await closePane(target, input.force) else {
         return errorResponse(code: CLIErrorCode.paneFailed, message: "Failed to close pane.")
       }
       return success(action: .close, target: target)
