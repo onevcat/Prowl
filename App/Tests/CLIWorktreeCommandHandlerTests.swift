@@ -475,8 +475,8 @@ struct CLIWorktreeCommandHandlerTests {
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
     #expect(
-      try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
-        == WorktreeCreateFailedDetails(outputTail: [
+      try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
+        == WorktreeOutputTailDetails(outputTail: [
           "Preparing worktree (new branch 'x')", "fatal: could not create leading directories",
         ]))
   }
@@ -522,8 +522,8 @@ struct CLIWorktreeCommandHandlerTests {
       error.message
         == "'main' matches 2 repositories. Use one of these ids: /Users/me/Projects/app/, /Users/me/Projects/lib/")
     #expect(
-      try #require(error.details).decode(as: WorktreeRepositoryCandidatesDetails.self)
-        == WorktreeRepositoryCandidatesDetails(candidates: [
+      try #require(error.details).decode(as: WorktreeCandidatesDetails.self)
+        == WorktreeCandidatesDetails(candidates: [
           .init(id: "/Users/me/Projects/app/", name: "app", path: "/Users/me/Projects/app/"),
           .init(id: "/Users/me/Projects/lib/", name: "lib", path: "/Users/me/Projects/lib/"),
         ]))

@@ -1,0 +1,273 @@
+import Foundation
+import ProwlCLIShared
+
+/// `worktree archive` (docs-ai 013.003).
+///
+/// The command starts the archive of the app, in the background: no alert and no toast, and
+/// an alert that shows stays. Without `--force` it archives nothing when the worktree has
+/// terminal work that the close confirmation protects, because the archive closes each
+/// terminal of the worktree and nobody is there to confirm. It answers when the worktree is
+/// archived, the archived list is saved, and the terminals are closed.
+extension WorktreeCommandHandler {
+  /// A worktree with its repository.
+  nonisolated struct ResolvedWorktree: Equatable, Sendable {
+    let worktree: WorktreeReference
+    let repository: RepositoryReference
+  }
+
+  nonisolated enum WorktreeResolutionFailure: Error, Equatable {
+    case notFound
+    /// More than one worktree matches, with the matches.
+    case notUnique([ResolvedWorktree])
+  }
+
+  /// The worktree that `reference` names: by its id or path, else by its name (the branch).
+  /// The matches are not merged by repository. A plain folder or a workspace is its own
+  /// worktree, so that the command can refuse it by name. A bare path matches a local
+  /// folder only; a remote folder is `alias:/path`.
+  static func resolveWorktree(
+    _ reference: String, in repositories: [RepositoryReference]
+  ) -> Result<ResolvedWorktree, WorktreeResolutionFailure> {
+    let worktrees = repositories.flatMap { repository -> [ResolvedWorktree] in
+      // A plain folder or a workspace has no worktrees: its root stands for it.
+      let references =
+        repository.supportsWorktrees
+        ? repository.worktrees
+        : [WorktreeReference(id: repository.id, name: repository.name, path: repository.path)]
+      return references.map { ResolvedWorktree(worktree: $0, repository: repository) }
+    }
+    // An id or a path names one folder, so it wins over a name.
+    let exact = worktrees.filter {
+      $0.worktree.id == reference
+        || ListCommandHost.selector(reference, namesPath: $0.worktree.path, host: $0.repository.host)
+    }
+    let matches = exact.isEmpty ? worktrees.filter { $0.worktree.name == reference } : exact
+    guard let worktree = matches.first else { return .failure(.notFound) }
+    guard matches.count == 1 else { return .failure(.notUnique(matches)) }
+    return .success(worktree)
+  }
+
+  // MARK: - Command
+
+  func archive(_ input: WorktreeArchiveInput) async throws -> WorktreeArchiveCommandPayload {
+    guard !input.worktree.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw Failure.invalidArgument("The worktree must not be empty.")
+    }
+    // Before the saved list has loaded, a worktree of the Mac would count as unknown.
+    _ = try await poll(
+      until: environment.now().advanced(by: environment.readyTimeout), what: "the project list to load"
+    ) {
+      environment.isReady() ? true : nil
+    }
+    // The caller can have given up while the project list loaded: then nothing starts.
+    try Task.checkCancellation()
+    let requestID = UUID()
+    // One step on the main actor, without a suspension: the resolution, the refusals, the
+    // check of the terminals, and the start. So no terminal work can start between the
+    // check and the archive, which closes each terminal of the worktree.
+    let start = try startArchive(input, requestID: requestID)
+    let target: ResolvedWorktree
+    switch start {
+    case .alreadyArchived(let resolved):
+      return payload(for: resolved, archived: .init(isSaved: true, alreadyArchived: true))
+    case .started(let resolved):
+      target = resolved
+    }
+    // The app keeps an outcome only while somebody waits for it, so each way out ends the
+    // wait before the command answers.
+    let result: Result<WorktreeArchiveOutcome.Archived, any Error>
+    do {
+      result = .success(try await finishArchive(requestID: requestID, target: target))
+    } catch {
+      result = .failure(error)
+    }
+    await MainActor.run { environment.consumeArchiveOutcome(requestID) }
+    return payload(for: target, archived: try result.get())
+  }
+
+  private enum ArchiveStart {
+    case alreadyArchived(ResolvedWorktree)
+    case started(ResolvedWorktree)
+  }
+
+  /// Resolves the worktree, applies the refusals and the protection of terminal work, and
+  /// starts the archive. It is synchronous on the main actor: it cannot suspend.
+  private func startArchive(_ input: WorktreeArchiveInput, requestID: UUID) throws -> ArchiveStart {
+    let target: ResolvedWorktree
+    switch Self.resolveWorktree(input.worktree, in: environment.repositories()) {
+    case .success(let resolved): target = resolved
+    case .failure(.notFound): throw Failure.targetNotFound(input.worktree)
+    case .failure(.notUnique(let matches)): throw Failure.worktreeNotUnique(input.worktree, matches)
+    }
+    switch environment.archiveReadiness(target.worktree.id, target.repository.id) {
+    case .refused(let failure):
+      throw Failure.archive(failure, target, [])
+    case .alreadyArchived:
+      return .alreadyArchived(target)
+    case .ready:
+      break
+    }
+    // Nobody is there to confirm the close of terminal work, so the caller must say that it
+    // may close: `--force`, as for `prowl close`.
+    if !input.force {
+      let panes = environment.protectedPanes(target.worktree.id)
+      guard panes.isEmpty else { throw Failure.protected(panes) }
+    }
+    environment.startArchive(requestID, target.worktree.id, target.repository.id)
+    return .started(target)
+  }
+
+  /// Waits for the archive with `requestID`, then for the saved list and for the terminals
+  /// of the worktree to close.
+  private func finishArchive(
+    requestID: UUID, target: ResolvedWorktree
+  ) async throws -> WorktreeArchiveOutcome.Archived {
+    // No deadline: an archive script can run for a long time. The archive always ends with
+    // an outcome, and a client that disconnects cancels this wait.
+    let outcome = try await poll(until: nil, what: "the archive") { environment.archiveOutcome(requestID) }
+    guard case .archived(let archived) = outcome else {
+      if case .failed(let failure, let outputTail) = outcome {
+        throw Failure.archive(failure, target, outputTail)
+      }
+      throw Failure.failed("The archive returned no result.")
+    }
+    // The save and the close of the terminals are effects of the archive: a success says
+    // that both are done.
+    let worktreeID = target.worktree.id
+    do {
+      return try await poll(
+        until: environment.now().advanced(by: environment.archiveSettleTimeout), what: "the archive to settle"
+      ) { () -> WorktreeArchiveOutcome.Archived? in
+        guard case .archived(let current) = environment.archiveOutcome(requestID), current.isSaved,
+          !environment.hasTerminalState(worktreeID)
+        else { return nil }
+        return current
+      }
+    } catch Failure.failed {
+      let isSaved = await MainActor.run { () -> Bool in
+        guard case .archived(let current) = environment.archiveOutcome(requestID) else { return archived.isSaved }
+        return current.isSaved
+      }
+      let name = target.worktree.name
+      throw Failure.archivedButNotSettled(
+        WorktreeArchivedDetails(
+          id: worktreeID, path: target.worktree.path, name: name, host: target.repository.host),
+        isSaved
+          ? "Prowl archived the worktree \(name), but its terminals did not close in time."
+          : "Prowl archived the worktree \(name), but the archived list was not saved in time.")
+    }
+  }
+
+  private func payload(
+    for target: ResolvedWorktree, archived: WorktreeArchiveOutcome.Archived
+  ) -> WorktreeArchiveCommandPayload {
+    var warnings: [WorktreeCommandWarning] = []
+    if archived.alreadyArchived {
+      warnings.append(
+        WorktreeCommandWarning(
+          code: .alreadyArchived,
+          message: "The worktree was archived before this command. Nothing changed, and no archive script ran."))
+    }
+    if archived.skippedArchiveScript {
+      warnings.append(
+        WorktreeCommandWarning(
+          code: .archiveScriptSkipped,
+          message: "The archive script of the repository did not run: Prowl does not run it on a remote host."))
+    }
+    return WorktreeArchiveCommandPayload(
+      worktree: ListCommandWorktree(
+        id: target.worktree.id,
+        name: target.worktree.name,
+        path: target.worktree.path,
+        rootPath: target.repository.path,
+        kind: .git,
+        host: target.repository.host
+      ),
+      warnings: warnings
+    )
+  }
+
+  // MARK: - Errors
+
+  /// The error of an archive failure. The code comes from the case of the failure; the text
+  /// is fixed English.
+  func archiveError(for failure: Failure) -> CommandError {
+    switch failure {
+    case .worktreeNotUnique(let reference, let matches):
+      return CommandError(
+        code: CLIErrorCode.targetNotUnique,
+        message: """
+          '\(reference)' matches \(matches.count) worktrees. Use one of these ids: \
+          \(matches.map(\.worktree.id).joined(separator: ", "))
+          """,
+        details: try? RawJSON(
+          encoding: WorktreeCandidatesDetails(
+            candidates: matches.map {
+              .init(
+                id: $0.worktree.id, name: $0.worktree.name,
+                path: ListCommandHost.displayPath($0.worktree.path, host: $0.repository.host))
+            }))
+      )
+    case .protected(let panes):
+      let noun = panes.count == 1 ? "pane" : "panes"
+      return CommandError(
+        code: CLIErrorCode.worktreeProtected,
+        message: """
+          The archive would close \(panes.count) \(noun) with terminal work that Prowl protects. \
+          Nothing changed. Use --force to archive.
+          """,
+        details: try? RawJSON(encoding: WorktreeProtectedDetails(panes: panes))
+      )
+    case .archivedButNotSettled(let details, let message):
+      return CommandError(
+        code: CLIErrorCode.worktreeArchiveFailed, message: message, details: try? RawJSON(encoding: details))
+    case .archive(let failure, let target, let outputTail):
+      return Self.error(for: failure, target: target, outputTail: outputTail)
+    default:
+      return CommandError(code: CLIErrorCode.worktreeArchiveFailed, message: "The archive failed.")
+    }
+  }
+
+  private static func error(
+    for failure: WorktreeArchiveFailure, target: ResolvedWorktree, outputTail: [String]
+  ) -> CommandError {
+    let name = target.worktree.name
+    let repository = target.repository.name
+    func busy(_ reason: WorktreeBusyDetails.Reason, _ message: String) -> CommandError {
+      CommandError(
+        code: CLIErrorCode.worktreeBusy, message: message,
+        details: try? RawJSON(encoding: WorktreeBusyDetails(reason: reason)))
+    }
+    switch failure {
+    case .worktreeNotFound:
+      return CommandError(
+        code: CLIErrorCode.targetNotFound, message: "The worktree \(name) is not in Prowl any more.")
+    case .notGitRepository:
+      return CommandError(
+        code: CLIErrorCode.notGitRepository,
+        message: "\(repository) is not a Git repository. A plain folder or a workspace has no worktrees to archive.")
+    case .mainWorktree:
+      return CommandError(
+        code: CLIErrorCode.worktreeIsMain,
+        message: "\(name) is the main worktree of \(repository). A main worktree cannot be archived.")
+    case .archiving:
+      return busy(.archiving, "An archive of \(name) runs now.")
+    case .deleting:
+      return busy(.deleting, "\(name) is being deleted.")
+    case .repositoryBeingRemoved:
+      return busy(.repositoryRemoving, "The repository \(repository) is being removed.")
+    case .interrupted:
+      return CommandError(
+        code: CLIErrorCode.worktreeArchiveFailed,
+        message: "The worktree \(name) was removed while its archive ran. It is not archived.")
+    case .scriptFailed(let exitCode):
+      let exit = exitCode.map { " with exit code \($0)" } ?? ""
+      return CommandError(
+        code: CLIErrorCode.archiveScriptFailed,
+        message: "The archive script failed\(exit). The worktree is not archived, and its terminals stay.",
+        details: outputTail.isEmpty && exitCode == nil
+          ? nil : try? RawJSON(encoding: WorktreeOutputTailDetails(outputTail: outputTail, exitCode: exitCode))
+      )
+    }
+  }
+}

@@ -12,7 +12,7 @@ import Testing
 /// A worktree creation for a caller that waits (docs-ai 013.003): it reports an outcome, keeps
 /// the selection, shows no alert, and leaves nothing in the state when the caller gives up.
 @MainActor
-@Suite(.dependencies, .dependency(\.continuousClock, ImmediateClock()))
+@Suite(.dependencies, .dependency(\.continuousClock, ImmediateClock()), .timeLimit(.minutes(1)))
 struct BackgroundWorktreeCreationTests {
   private let repoRoot = "/tmp/prowl-background-worktree/repo"
   private var mainWorktree: Worktree { makeWorktree(id: repoRoot, name: "main") }

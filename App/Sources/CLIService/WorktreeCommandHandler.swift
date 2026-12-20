@@ -61,9 +61,26 @@ final class WorktreeCommandHandler: CommandHandler {
     var loadTimeout: Duration = .seconds(30)
     /// How long the command waits for the first tab of the worktree.
     var initialTabTimeout: Duration = .seconds(10)
+
+    // MARK: archive
+
+    /// Whether an archive of the worktree can start now (`State.worktreeArchiveReadiness`).
+    var archiveReadiness: @MainActor (Worktree.ID, Repository.ID) -> WorktreeArchiveReadiness = { _, _ in .ready }
+    /// The panes of the worktree that Prowl does not close without a confirmation.
+    var protectedPanes: @MainActor (Worktree.ID) -> [WorktreeProtectedPane] = { _ in [] }
+    /// Starts `archiveWorktreeInBackground` with the request.
+    var startArchive: @MainActor (UUID, Worktree.ID, Repository.ID) -> Void = { _, _, _ in }
+    var archiveOutcome: @MainActor (UUID) -> WorktreeArchiveOutcome? = { _ in nil }
+    /// Takes the outcome, or tells the app that nobody waits for it any more.
+    var consumeArchiveOutcome: @MainActor (UUID) -> Void = { _ in }
+    /// Whether the app has a terminal state for the worktree. An archive removes it.
+    var hasTerminalState: @MainActor (Worktree.ID) -> Bool = { _ in false }
+    /// How long the command waits, after the archive, for the saved list and for the
+    /// terminals of the worktree to close.
+    var archiveSettleTimeout: Duration = .seconds(10)
   }
 
-  private let environment: Environment
+  let environment: Environment
 
   init(environment: Environment) {
     self.environment = environment
@@ -75,6 +92,8 @@ final class WorktreeCommandHandler: CommandHandler {
       switch envelope.command {
       case .worktreeCreate(let input):
         return try success(command: command, await create(input))
+      case .worktreeArchive(let input):
+        return try success(command: command, await archive(input))
       default:
         throw Failure.failed("This is not a worktree command.")
       }
@@ -208,7 +227,7 @@ final class WorktreeCommandHandler: CommandHandler {
 
   /// Reads `read` on the main actor until it gives a value. `deadline` nil waits without a
   /// limit; a cancelled task ends the wait.
-  private func poll<Value: Sendable>(
+  func poll<Value: Sendable>(
     until deadline: ContinuousClock.Instant?,
     what: String,
     _ read: @MainActor () -> Value?
@@ -223,13 +242,23 @@ final class WorktreeCommandHandler: CommandHandler {
     }
   }
 
-  private enum Failure: Error {
+  enum Failure: Error {
     case invalidArgument(String)
     case targetNotFound(String)
     case targetNotUnique(String, [RepositoryReference])
     /// The creation did not make a worktree: the cause, the repository, the request, and
     /// the last lines that the creation printed.
     case creation(WorktreeCreationFailure, RepositoryReference, WorktreeCreateInput, [String])
+    /// More than one worktree matches the reference of an archive.
+    case worktreeNotUnique(String, [ResolvedWorktree])
+    /// The archive did not archive the worktree: the cause, the worktree, and the last lines
+    /// that the archive script printed.
+    case archive(WorktreeArchiveFailure, ResolvedWorktree, [String])
+    /// The archive would close terminal work that Prowl protects.
+    case protected([WorktreeProtectedPane])
+    /// The app archived the worktree, but the list was not saved, or the terminals did not
+    /// close, in time. The text says which.
+    case archivedButNotSettled(WorktreeArchivedDetails, String)
     /// Git made the worktree, but no load listed it in time.
     case createdButNotLoaded(WorktreeCreatedDetails)
     /// The app has the worktree, but its first tab did not open in time.
@@ -237,7 +266,7 @@ final class WorktreeCommandHandler: CommandHandler {
     case failed(String)
   }
 
-  private func success(command: String, _ payload: some Encodable) throws -> CommandResponse {
+  func success(command: String, _ payload: some Encodable) throws -> CommandResponse {
     CommandResponse(
       ok: true,
       command: command,
@@ -246,14 +275,16 @@ final class WorktreeCommandHandler: CommandHandler {
     )
   }
 
-  private func response(command: String, _ failure: Failure) -> CommandResponse {
+  func response(command: String, _ failure: Failure) -> CommandResponse {
     let error: CommandError =
       switch failure {
       case .invalidArgument(let message):
         CommandError(code: CLIErrorCode.invalidArgument, message: message)
       case .targetNotFound(let reference):
         CommandError(
-          code: CLIErrorCode.targetNotFound, message: "No repository or worktree matches '\(reference)'.")
+          code: CLIErrorCode.targetNotFound,
+          message: command == "worktree.archive"
+            ? "No worktree matches '\(reference)'." : "No repository or worktree matches '\(reference)'.")
       case .targetNotUnique(let reference, let matches):
         CommandError(
           code: CLIErrorCode.targetNotUnique,
@@ -262,7 +293,7 @@ final class WorktreeCommandHandler: CommandHandler {
             \(matches.map(\.id).joined(separator: ", "))
             """,
           details: try? RawJSON(
-            encoding: WorktreeRepositoryCandidatesDetails(
+            encoding: WorktreeCandidatesDetails(
               candidates: matches.map {
                 .init(id: $0.id, name: $0.name, path: ListCommandHost.displayPath($0.path, host: $0.host))
               }))
@@ -284,8 +315,13 @@ final class WorktreeCommandHandler: CommandHandler {
             """,
           details: try? RawJSON(encoding: details)
         )
+      case .worktreeNotUnique, .archive, .protected, .archivedButNotSettled:
+        archiveError(for: failure)
       case .failed(let message):
-        CommandError(code: CLIErrorCode.worktreeCreateFailed, message: message)
+        CommandError(
+          code: command == "worktree.archive"
+            ? CLIErrorCode.worktreeArchiveFailed : CLIErrorCode.worktreeCreateFailed,
+          message: message)
       }
     return CommandResponse(ok: false, command: command, schemaVersion: "prowl.cli.\(command).v1", error: error)
   }
@@ -328,7 +364,7 @@ final class WorktreeCommandHandler: CommandHandler {
       return CommandError(
         code: CLIErrorCode.worktreeCreateFailed,
         message: "The worktree could not be created: \(description)",
-        details: outputTail.isEmpty ? nil : try? RawJSON(encoding: WorktreeCreateFailedDetails(outputTail: outputTail))
+        details: outputTail.isEmpty ? nil : try? RawJSON(encoding: WorktreeOutputTailDetails(outputTail: outputTail))
       )
     }
   }

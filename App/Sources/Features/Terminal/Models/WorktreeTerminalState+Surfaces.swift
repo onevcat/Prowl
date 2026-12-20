@@ -243,6 +243,20 @@ extension WorktreeTerminalState {
     }
   }
 
+  /// The panes of the worktree whose close needs a confirmation, over each tab and each
+  /// split, with the reasons of each pane. It asks the close policy for one pane at a time,
+  /// so it protects what the close confirmation protects.
+  func closeProtectedPanes() -> [TerminalCloseProtectedPane] {
+    tabManager.tabs.flatMap { tab in
+      (trees[tab.id]?.leaves() ?? []).compactMap { surface -> TerminalCloseProtectedPane? in
+        let decision = TerminalCloseConfirmationPolicy.decision(
+          for: closeProtectionCandidates(surfaceIDs: [surface.id]))
+        guard decision.requiresConfirmation else { return nil }
+        return TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tab.id, reasons: decision.reasons)
+      }
+    }
+  }
+
   func closeConfirmationMessage(for decision: TerminalCloseConfirmationDecision) -> String {
     TerminalCloseConfirmationPolicy.informativeMessage(for: decision, worktreeName: worktree.name)
   }

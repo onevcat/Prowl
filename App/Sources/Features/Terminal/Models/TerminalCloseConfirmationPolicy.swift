@@ -14,6 +14,13 @@ enum TerminalCloseProtectionReason: Equatable, Hashable {
   case longRunningCommand
 }
 
+/// One pane whose close needs a confirmation, with the reasons.
+struct TerminalCloseProtectedPane: Equatable {
+  let surfaceID: UUID
+  let tabID: TerminalTabID
+  let reasons: Set<TerminalCloseProtectionReason>
+}
+
 struct TerminalCloseConfirmationDecision: Equatable {
   let protectedPaneCount: Int
   let reasons: Set<TerminalCloseProtectionReason>

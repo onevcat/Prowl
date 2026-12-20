@@ -29,6 +29,7 @@ The bundle has one versioned success-or-error response schema for every wire com
 | `projects.add` | `#/$defs/projectsAddResponse` |
 | `folders.list` | `#/$defs/foldersListResponse` |
 | `worktree.create` | `#/$defs/worktreeCreateResponse` |
+| `worktree.archive` | `#/$defs/worktreeArchiveResponse` |
 | `canvas` | `#/$defs/canvasResponse` |
 | `skills` (local-only) | `#/$defs/skillsResponse` |
 | `workflow` (`list`, `run`, `status`, `done`, `cancel`, `read` over the socket; `validate`/`schema` local-only) | `#/$defs/workflowResponse` |

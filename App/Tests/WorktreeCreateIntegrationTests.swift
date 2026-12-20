@@ -282,7 +282,7 @@ struct WorktreeCreateIntegrationTests {
 
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
-    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(details.outputTail.contains { $0.contains("already exists") }, "\(details.outputTail)")
     // The folder was there before, so the cleanup keeps it, and git has no worktree for it.
     // (`git worktree add -b` makes the branch before it fails here, as for a creation from the Mac.)

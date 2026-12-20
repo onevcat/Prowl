@@ -91,87 +91,34 @@ extension RepositoriesFeature {
       return .none
 
     case .archiveWorktreeConfirmed(let worktreeID, let repositoryID):
-      guard let repository = state.repositories[id: repositoryID],
-        let worktree = repository.worktrees[id: worktreeID]
-      else {
-        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+      return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: false, state: &state)
+
+    case .archiveWorktreeInBackground(let requestID, let worktreeID, let repositoryID):
+      state.awaitedBackgroundWorktreeArchiveIDs.insert(requestID)
+      switch state.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID) {
+      case .refused(let failure):
+        state.recordBackgroundArchiveOutcome(.failed(failure, outputTail: []), requestID: requestID)
         return .none
-      }
-      if state.isWorktreeArchived(worktreeID) || state.archivingWorktreeIDs.contains(worktreeID) {
-        state.alert = nil
-        state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+      case .alreadyArchived:
+        state.recordBackgroundArchiveOutcome(
+          .archived(.init(isSaved: true, alreadyArchived: true)), requestID: requestID)
         return .none
+      case .ready:
+        state.backgroundWorktreeArchives[worktreeID] = BackgroundWorktreeArchive(requestID: requestID)
+        return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: true, state: &state)
       }
-      state.alert = nil
-      if let reason = worktree.availability(of: .archiveScript).unavailableReason {
-        repositoriesLogger.info("Archiving \(worktreeID) without its archive script: \(reason.message)")
-        return .merge(
-          .send(.showToast(.warning(reason.message))),
-          .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
-        )
+
+    case .backgroundArchiveSaved(let requestID):
+      if case .archived(var archived) = state.backgroundWorktreeArchiveOutcomes[requestID] {
+        archived.isSaved = true
+        state.backgroundWorktreeArchiveOutcomes[requestID] = .archived(archived)
       }
-      // The archive script is available only for a local worktree (checked above).
-      guard let worktreeDirectory = worktree.localURL else {
-        return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
-      }
-      @Shared(.repositorySettings(worktree.repositoryLocation)) var repositorySettings
-      let script = repositorySettings.archiveScript
-      let commandText = archiveScriptCommand(script)
-      let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
-      if trimmed.isEmpty {
-        return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
-      }
-      state.archivingWorktreeIDs.insert(worktreeID)
-      state.archiveScriptProgressByWorktreeID[worktreeID] = ArchiveScriptProgress(
-        titleText: String(localized: "Running archive script"),
-        detailText: String(localized: "Preparing archive script"),
-        commandText: commandText
-      )
-      let shellClient = self.shellClient
-      let scriptWithEnv = worktree.scriptEnvironmentExportPrefix + script
-      return .run { send in
-        let envURL = URL(fileURLWithPath: "/usr/bin/env")
-        var progress = ArchiveScriptProgress(
-          titleText: String(localized: "Running archive script"),
-          detailText: String(localized: "Running archive script"),
-          commandText: commandText
-        )
-        do {
-          for try await event in shellClient.runLoginStream(
-            envURL,
-            ["bash", "-lc", scriptWithEnv],
-            worktreeDirectory,
-            log: false
-          ) {
-            switch event {
-            case .line(let line):
-              let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
-              guard !text.isEmpty else { continue }
-              progress.appendOutputLine(text, maxLines: archiveScriptProgressLineLimit)
-              await send(.worktreeLifecycle(.archiveScriptProgressUpdated(worktreeID: worktreeID, progress: progress)))
-            case .finished:
-              await send(
-                .worktreeLifecycle(
-                  .archiveScriptSucceeded(
-                    worktreeID: worktreeID,
-                    repositoryID: repositoryID
-                  )
-                )
-              )
-            }
-          }
-        } catch {
-          await send(
-            .worktreeLifecycle(
-              .archiveScriptFailed(
-                worktreeID: worktreeID,
-                message: error.localizedDescription
-              )
-            )
-          )
-        }
-      }
-      .cancellable(id: CancelID.archiveScript(worktreeID), cancelInFlight: true)
+      return .none
+
+    case .backgroundArchiveOutcomeConsumed(let requestID):
+      state.awaitedBackgroundWorktreeArchiveIDs.remove(requestID)
+      state.backgroundWorktreeArchiveOutcomes.removeValue(forKey: requestID)
+      return .none
 
     case .archiveScriptProgressUpdated(let worktreeID, let progress):
       guard state.archivingWorktreeIDs.contains(worktreeID) else {
@@ -182,34 +129,51 @@ extension RepositoriesFeature {
 
     case .archiveScriptSucceeded(let worktreeID, let repositoryID):
       guard state.archivingWorktreeIDs.contains(worktreeID) else {
+        // The worktree left its archive while the script ran; a caller that waits gets its end.
+        state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         return .none
       }
       state.archivingWorktreeIDs.remove(worktreeID)
       state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
       return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
 
-    case .archiveScriptFailed(let worktreeID, let message):
+    case .archiveScriptFailed(let worktreeID, let message, let exitCode):
       guard state.archivingWorktreeIDs.contains(worktreeID) else {
+        state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         return .none
       }
+      let outputTail = Array(
+        (state.archiveScriptProgressByWorktreeID[worktreeID]?.outputLines ?? [])
+          .suffix(WorktreeArchiveOutcome.outputTailLimit))
       state.archivingWorktreeIDs.remove(worktreeID)
       state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
-      if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) {
+      // An archive for a caller that waits reports to that caller, and shows no alert, also
+      // when the caller left. The cleanup sheet keeps its own record.
+      let isBackground = state.endBackgroundArchive(
+        of: worktreeID, with: .failed(.scriptFailed(exitCode: exitCode), outputTail: outputTail))
+      if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) || isBackground {
         return .none
       }
       state.alert = messageAlert(title: String(localized: "Archive script failed"), message: message)
       return .none
 
     case .archiveWorktreeApply(let worktreeID, let repositoryID):
+      // A background archive leaves the alert that the person sees as it is.
+      let backgroundArchive = state.backgroundWorktreeArchives[worktreeID]
       guard let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID]
       else {
         state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+        state.endBackgroundArchive(of: worktreeID, with: .failed(.worktreeNotFound, outputTail: []))
         return .none
       }
       if state.isWorktreeArchived(worktreeID) {
-        state.alert = nil
+        if backgroundArchive == nil {
+          state.alert = nil
+        }
         state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+        state.endBackgroundArchive(
+          of: worktreeID, with: .archived(.init(isSaved: true, alreadyArchived: true)))
         return .none
       }
       let previousSelection = state.selectedWorktreeID
@@ -222,7 +186,9 @@ extension RepositoriesFeature {
       var didUpdateWorktreeOrder = false
       let wasPinned = state.pinnedWorktreeIDs.contains(worktreeID)
       withAnimation {
-        state.alert = nil
+        if backgroundArchive == nil {
+          state.alert = nil
+        }
         state.pinnedWorktreeIDs.removeAll { $0 == worktreeID }
         if var order = state.worktreeOrderByRepository[repositoryID] {
           order.removeAll { $0 == worktreeID }
@@ -235,6 +201,9 @@ extension RepositoriesFeature {
         }
         state.archivedWorktrees.append(ArchivedWorktree(id: worktreeID, archivedAt: now))
         state.recordMergedWorktreeCleanupOutcome(.archived, for: worktreeID)
+        state.endBackgroundArchive(
+          of: worktreeID,
+          with: .archived(.init(skippedArchiveScript: backgroundArchive?.skippedArchiveScript ?? false)))
         if selectionWasRemoved {
           let nextWorktreeID = nextSelection ?? firstAvailableWorktreeID(in: repositoryID, state: state)
           state.selection = nextWorktreeID.map(SidebarSelection.worktree)
@@ -252,8 +221,12 @@ extension RepositoriesFeature {
       )
       var effects: [Effect<Action>] = [
         .send(.delegate(.repositoriesChanged(repositories))),
-        .run { _ in
+        .run { send in
           await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
+          // A caller that waits answers only when the archived list is saved.
+          if let backgroundArchive {
+            await send(.worktreeLifecycle(.backgroundArchiveSaved(backgroundArchive.requestID)))
+          }
         },
       ]
       if wasPinned {
@@ -450,6 +423,8 @@ extension RepositoriesFeature {
       withAnimation(.easeOut(duration: 0.2)) {
         state.deletingWorktreeIDs.remove(worktreeID)
         state.archivingWorktreeIDs.remove(worktreeID)
+        // The result of an archive script that still runs is dropped from here on.
+        state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
         state.pendingWorktrees.removeAll { $0.id == worktreeID }
         state.pendingSetupScriptWorktreeIDs.remove(worktreeID)
         state.pendingTerminalFocusWorktreeIDs.remove(worktreeID)
@@ -682,4 +657,146 @@ private func currentForceDeleteBranchRequest(
     }
   }
   return nil
+}
+
+extension RepositoriesFeature {
+  /// Starts the archive of a worktree: the archive script when the repository has one, then
+  /// `archiveWorktreeApply`. An archive that the person confirmed closes the alert and, for a
+  /// remote worktree, shows a toast. A background archive does neither.
+  func beginWorktreeArchive(
+    _ worktreeID: Worktree.ID,
+    repositoryID: Repository.ID,
+    isBackground: Bool,
+    state: inout State
+  ) -> Effect<Action> {
+    guard let repository = state.repositories[id: repositoryID],
+      let worktree = repository.worktrees[id: worktreeID]
+    else {
+      state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+      if isBackground {
+        state.endBackgroundArchive(of: worktreeID, with: .failed(.worktreeNotFound, outputTail: []))
+      }
+      return .none
+    }
+    if state.isWorktreeArchived(worktreeID) || state.archivingWorktreeIDs.contains(worktreeID) {
+      // A background archive starts only when `worktreeArchiveReadiness` is ready, so it
+      // does not come here. The owner of an archive that runs stays as it is.
+      if !isBackground {
+        state.alert = nil
+      }
+      state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
+      return .none
+    }
+    if !isBackground {
+      state.alert = nil
+    }
+    @Shared(.repositorySettings(worktree.repositoryLocation)) var repositorySettings
+    let script = repositorySettings.archiveScript
+    let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let reason = worktree.availability(of: .archiveScript).unavailableReason {
+      repositoriesLogger.info("Archiving \(worktreeID) without its archive script: \(reason.message)")
+      guard !isBackground else {
+        // A caller that waits gets a warning in place of the toast, and only when the
+        // repository has a script that did not run.
+        state.backgroundWorktreeArchives[worktreeID]?.skippedArchiveScript = !trimmed.isEmpty
+        return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+      }
+      return .merge(
+        .send(.showToast(.warning(reason.message))),
+        .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+      )
+    }
+    // The archive script is available only for a local worktree (checked above).
+    guard let worktreeDirectory = worktree.localURL else {
+      return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+    }
+    let commandText = archiveScriptCommand(script)
+    if trimmed.isEmpty {
+      return .send(.worktreeLifecycle(.archiveWorktreeApply(worktreeID, repositoryID)))
+    }
+    state.archivingWorktreeIDs.insert(worktreeID)
+    state.archiveScriptProgressByWorktreeID[worktreeID] = ArchiveScriptProgress(
+      titleText: String(localized: "Running archive script"),
+      detailText: String(localized: "Preparing archive script"),
+      commandText: commandText
+    )
+    let shellClient = self.shellClient
+    let scriptWithEnv = worktree.scriptEnvironmentExportPrefix + script
+    return .run { send in
+      let envURL = URL(fileURLWithPath: "/usr/bin/env")
+      var progress = ArchiveScriptProgress(
+        titleText: String(localized: "Running archive script"),
+        detailText: String(localized: "Running archive script"),
+        commandText: commandText
+      )
+      do {
+        for try await event in shellClient.runLoginStream(
+          envURL,
+          ["bash", "-lc", scriptWithEnv],
+          worktreeDirectory,
+          log: false
+        ) {
+          switch event {
+          case .line(let line):
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            progress.appendOutputLine(text, maxLines: archiveScriptProgressLineLimit)
+            await send(.worktreeLifecycle(.archiveScriptProgressUpdated(worktreeID: worktreeID, progress: progress)))
+          case .finished:
+            await send(
+              .worktreeLifecycle(
+                .archiveScriptSucceeded(
+                  worktreeID: worktreeID,
+                  repositoryID: repositoryID
+                )
+              )
+            )
+          }
+        }
+      } catch {
+        await send(
+          .worktreeLifecycle(
+            .archiveScriptFailed(
+              worktreeID: worktreeID,
+              message: error.localizedDescription,
+              exitCode: (error as? ShellClientError)?.exitCode
+            )
+          )
+        )
+      }
+    }
+    .cancellable(id: CancelID.archiveScript(worktreeID), cancelInFlight: true)
+  }
+}
+
+extension RepositoriesFeature.State {
+  /// Whether an archive of the worktree can start now. The CLI handler and the reducer use
+  /// this one rule.
+  func worktreeArchiveReadiness(worktreeID: Worktree.ID, repositoryID: Repository.ID) -> WorktreeArchiveReadiness {
+    guard let repository = repositories[id: repositoryID] else { return .refused(.worktreeNotFound) }
+    if removingRepositoryIDs.contains(repositoryID) { return .refused(.repositoryBeingRemoved) }
+    guard repository.capabilities.supportsWorktrees else { return .refused(.notGitRepository) }
+    guard let worktree = repository.worktrees[id: worktreeID] else { return .refused(.worktreeNotFound) }
+    if isMainWorktree(worktree) { return .refused(.mainWorktree) }
+    if deletingWorktreeIDs.contains(worktreeID) { return .refused(.deleting) }
+    if archivingWorktreeIDs.contains(worktreeID) { return .refused(.archiving) }
+    return isWorktreeArchived(worktreeID) ? .alreadyArchived : .ready
+  }
+
+  /// Keeps the outcome for its caller. A caller that gave up does not take it, so it is not
+  /// kept.
+  mutating func recordBackgroundArchiveOutcome(_ outcome: WorktreeArchiveOutcome, requestID: UUID) {
+    guard awaitedBackgroundWorktreeArchiveIDs.contains(requestID) else { return }
+    backgroundWorktreeArchiveOutcomes[requestID] = outcome
+  }
+
+  /// Ends the background archive of the worktree, when a background request owns its
+  /// archive, and reports whether one did. Each path that ends an archive calls this, so a
+  /// caller that waits always gets an outcome.
+  @discardableResult
+  mutating func endBackgroundArchive(of worktreeID: Worktree.ID, with outcome: WorktreeArchiveOutcome) -> Bool {
+    guard let archive = backgroundWorktreeArchives.removeValue(forKey: worktreeID) else { return false }
+    recordBackgroundArchiveOutcome(outcome, requestID: archive.requestID)
+    return true
+  }
 }

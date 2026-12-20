@@ -50,7 +50,7 @@ final class WorktreeSchemaTests: XCTestCase {
       code: CLIErrorCode.worktreeCreateFailed,
       message: "git could not create the worktree.",
       details: try RawJSON(
-        encoding: WorktreeCreateFailedDetails(outputTail: ["fatal: 'x' is already checked out at '/tmp/x'"]))
+        encoding: WorktreeOutputTailDetails(outputTail: ["fatal: 'x' is already checked out at '/tmp/x'"]))
     )
     try assertValidity(try encoded(errorResponse(failed)), expected: true)
     let notLoaded = CommandError(
@@ -74,7 +74,7 @@ final class WorktreeSchemaTests: XCTestCase {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     XCTAssertEqual(
-      String(data: try encoder.encode(WorktreeCreateFailedDetails(outputTail: ["a", "b"])), encoding: .utf8),
+      String(data: try encoder.encode(WorktreeOutputTailDetails(outputTail: ["a", "b"])), encoding: .utf8),
       #"{"output_tail":["a","b"]}"#)
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeCreatedDetails(path: "/x", name: "n")), encoding: .utf8),
@@ -109,6 +109,96 @@ final class WorktreeSchemaTests: XCTestCase {
       try assertValidity(instance, expected: false)
     }
     try assertValidity(response(#"{"worktree":\#(worktree)}"#), expected: true)
+  }
+
+  // MARK: - archive
+
+  func testSchemaAcceptsTheArchivePayloads() throws {
+    try assertValidArchive(WorktreeArchiveCommandPayload(worktree: worktree))
+    try assertValidArchive(
+      WorktreeArchiveCommandPayload(
+        worktree: worktree,
+        warnings: [
+          WorktreeCommandWarning(code: .alreadyArchived, message: "The worktree was archived before."),
+          WorktreeCommandWarning(code: .archiveScriptSkipped, message: "The archive script did not run."),
+        ]))
+    XCTAssertNil(WorktreeArchiveCommandPayload(worktree: worktree, warnings: []).warnings)
+  }
+
+  func testSchemaAcceptsTheArchiveErrorsWithDetails() throws {
+    let errors = [
+      CommandError(
+        code: CLIErrorCode.worktreeProtected, message: "Protected.",
+        details: try RawJSON(
+          encoding: WorktreeProtectedDetails(panes: [
+            .init(id: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", tabID: "2FC00CF0-3974-4E1B-BEF8-7A08A8E3B7C0",
+              reasons: [.agentActive, .longRunningCommand])
+          ]))),
+      CommandError(
+        code: CLIErrorCode.worktreeBusy, message: "Busy.",
+        details: try RawJSON(encoding: WorktreeBusyDetails(reason: .repositoryRemoving))),
+      CommandError(
+        code: CLIErrorCode.archiveScriptFailed, message: "Failed.",
+        details: try RawJSON(encoding: WorktreeOutputTailDetails(outputTail: ["boom"]))),
+      CommandError(
+        code: CLIErrorCode.worktreeArchiveFailed, message: "Archived, not settled.",
+        details: try RawJSON(encoding: WorktreeArchivedDetails(id: "/a/wt/", path: "/a/wt/", name: "wt"))),
+      CommandError(code: CLIErrorCode.worktreeIsMain, message: "Main."),
+      CommandError(code: CLIErrorCode.notGitRepository, message: "Plain."),
+      CommandError(code: CLIErrorCode.targetNotUnique, message: "Two."),
+    ]
+    for error in errors {
+      let response = CommandResponse(
+        ok: false, command: "worktree.archive", schemaVersion: "prowl.cli.worktree.archive.v1", error: error)
+      try assertValidity(try encoded(response), expected: true)
+    }
+  }
+
+  func testArchiveDetailsUseSnakeCase() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    XCTAssertEqual(
+      String(
+        data: try encoder.encode(
+          WorktreeProtectedDetails(panes: [.init(id: "p", tabID: "t", reasons: [.recentInput, .agentActive])])),
+        encoding: .utf8),
+      #"{"panes":[{"id":"p","reasons":["recent_input","agent_active"],"tab_id":"t"}]}"#)
+    XCTAssertEqual(
+      String(data: try encoder.encode(WorktreeBusyDetails(reason: .repositoryRemoving)), encoding: .utf8),
+      #"{"reason":"repository_removing"}"#)
+    XCTAssertEqual(
+      String(data: try encoder.encode(WorktreeArchivedDetails(id: "/a/wt/", path: "/a/wt/", name: "wt")), encoding: .utf8),
+      #"{"archived":true,"id":"/a/wt/","name":"wt","path":"/a/wt/"}"#)
+  }
+
+  func testSchemaRejectsUnknownArchiveFieldsAndValues() throws {
+    let worktree = #"{"id":"/a/wt","name":"wt","path":"/a/wt","root_path":"/a","kind":"git"}"#
+    func response(_ data: String, version: String = "prowl.cli.worktree.archive.v1") -> String {
+      #"{"ok":true,"command":"worktree.archive","schema_version":"\#(version)","data":\#(data)}"#
+    }
+    let invalid = [
+      response(#"{}"#),
+      response(#"{"worktree":\#(worktree),"base_ref":"origin/main"}"#),
+      response(#"{"worktree":\#(worktree),"warnings":[]}"#),
+      // `fetch_failed` is a warning of `create`.
+      response(#"{"worktree":\#(worktree),"warnings":[{"code":"fetch_failed","message":"x"}]}"#),
+      response(#"{"worktree":\#(worktree)}"#, version: "prowl.cli.worktree.create.v1"),
+    ]
+    for instance in invalid {
+      try assertValidity(instance, expected: false)
+    }
+    try assertValidity(response(#"{"worktree":\#(worktree)}"#), expected: true)
+    // An archive warning is not a warning of `create`.
+    try assertValidity(
+      #"{"ok":true,"command":"worktree.create","schema_version":"prowl.cli.worktree.create.v1","data":{"worktree":\#(worktree),"warnings":[{"code":"already_archived","message":"x"}]}}"#,
+      expected: false)
+  }
+
+  private func assertValidArchive(_ payload: WorktreeArchiveCommandPayload) throws {
+    let response = try CommandResponse(
+      ok: true, command: "worktree.archive", schemaVersion: "prowl.cli.worktree.archive.v1",
+      data: RawJSON(encoding: payload))
+    try assertValidity(try encoded(response), expected: true)
   }
 
   private func errorResponse(_ error: CommandError) -> CommandResponse {

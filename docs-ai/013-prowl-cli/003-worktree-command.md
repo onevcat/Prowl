@@ -34,7 +34,32 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 | Time limits | 30 seconds for the saved project list after launch. None for the creation itself: a copy of many files can take minutes. When the client disconnects, the handler stops and the creation continues |
 | Remote Mirror | Not exposed. `MirrorCommandRequest.Command` is a separate type and does not change |
 
+## `worktree archive` (second command)
+
+```bash
+prowl worktree archive <worktree> [--force] [--json]
+```
+
+An orchestrating agent archives a worktree that it has finished with. `unarchive`,
+`remove` and `delete` are not part of this entry.
+
+| Topic | Decision |
+| --- | --- |
+| Execution | In the background: no alert, no toast, no change of the focus, and an alert that the person looks at stays. The selection moves, by the rule of the app, only when the archived worktree is the selected one |
+| One archive path | `archiveWorktreeInBackground` and `archiveWorktreeConfirmed` start the same function (`beginWorktreeArchive`). The script effect, `archiveScriptSucceeded`, `archiveScriptFailed` and `archiveWorktreeApply` are the actions of the app. `backgroundWorktreeArchives[worktreeID]` names the request that owns an archive in flight; only one archive runs for a worktree (`archivingWorktreeIDs`), so the owner tells a background archive from one of the app without a change of those actions |
+| `<worktree>` | A worktree id, path or name, with the rules of `create` (id or path before name, `.` and `..`, `alias:/path`, no local preference). The matches are not merged by repository: a name in two worktrees is `TARGET_NOT_UNIQUE` with the candidate ids. A plain folder or a workspace resolves, and is then refused |
+| Refusals | One function, `State.worktreeArchiveReadiness`, serves the handler and the reducer: `NOT_GIT_REPOSITORY`, `WORKTREE_IS_MAIN`, and `WORKTREE_BUSY` with `details.reason` (`archiving`, `deleting`, `repository_removing`). No refusal has an effect |
+| Protected terminal work | The archive closes each terminal of the worktree without a question (`prune` to `closeAllSurfaces`). Without `--force`, the handler asks `WorktreeTerminalState.closeProtectedPanes()`, which runs `closeProtectionCandidates` and `TerminalCloseConfirmationPolicy.decision` for each pane of each tab. A protected pane refuses the archive with `WORKTREE_PROTECTED` and `details.panes`; no script runs. `--force` skips this check and no other check, as `prowl close --force`. The check and the start are in one main-actor step without a suspension. The check runs once: the script time is not checked again, as in the app |
+| Archive script | It runs as in the app, without a time limit. A failure archives nothing and closes no terminal: `ARCHIVE_SCRIPT_FAILED` with `details.output_tail` (at most 20 lines) |
+| Remote worktree | The app does not run the archive script there. The command archives, shows no toast, and gives an `archive_script_skipped` warning only when the repository has an archive script: without one, nothing was skipped |
+| Already archived | Success with an `already_archived` warning, and no script. A retry after a disconnect is safe |
+| When the command answers | The worktree is in the archived list, `saveArchivedWorktrees` has returned (`backgroundArchiveSaved`), and the terminal state of the worktree is gone. The wait after the archive has a limit of 10 seconds; after that the error says that the worktree is archived (`details.archived`) |
+| Outcome | `backgroundWorktreeArchiveOutcomes` and `awaitedBackgroundWorktreeArchiveIDs`, as for `create`. The handler consumes the outcome before it answers |
+| Cancellation | `CancelID.archiveScript` is cancelled only by `cancelInFlight`, which needs a second script start for the worktree; `archivingWorktreeIDs` blocks that. The paths that drop the worktree from `archivingWorktreeIDs` while a script runs (`worktreeDeleted`, `cleanupWorktreeState`) and a script result for a worktree that is not in the set end the owner with an `interrupted` failure, so a waiter never waits without an end |
+
 ## Change
+
+`worktree create`:
 
 - Shared: `Command.worktreeCreate` (`worktree.create`, `prowl.cli.worktree.create.v1`),
   `WorktreeCreateInput`, `WorktreeCreateCommandPayload` (the `worktree` object of `list`,
@@ -49,6 +74,20 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 - Contracts: `contracts/worktree.md` (new), and the lists in `schema.md`, `targeting.md`,
   `input.md` and `architecture.md`. Manual: `docs/components/cli.md`,
   `docs/components/repositories-and-worktrees.md`, `skills/prowl-cli/SKILL.md`.
+
+`worktree archive`:
+
+- Shared: `Command.worktreeArchive` (`worktree.archive`, `prowl.cli.worktree.archive.v1`),
+  `WorktreeArchiveInput`, `WorktreeArchiveCommandPayload`, the details
+  `WorktreeProtectedDetails`, `WorktreeBusyDetails` and `WorktreeArchivedDetails`, and the
+  error codes `WORKTREE_IS_MAIN`, `WORKTREE_BUSY`, `WORKTREE_PROTECTED`,
+  `ARCHIVE_SCRIPT_FAILED` and `WORKTREE_ARCHIVE_FAILED`.
+- CLI: `WorktreeArchiveCommand`, the text renderer, the response definition in the schema.
+- App: `WorktreeArchiveOutcome`, `WorktreeArchiveFailure` and `WorktreeArchiveReadiness`
+  in `App/Sources/Domain/WorktreeArchiveOutcome.swift`; `beginWorktreeArchive`,
+  `worktreeArchiveReadiness` and `endBackgroundArchive` in
+  `RepositoriesFeature+WorktreeLifecycle.swift`; `closeProtectedPanes` on
+  `WorktreeTerminalState`; `App/Sources/CLIService/WorktreeCommandHandler+Archive.swift`.
 
 ## Result
 
@@ -104,8 +143,53 @@ time (one worktree, one `BRANCH_ALREADY_EXISTS`), and with a repository without 
 (`BASE_REF_NOT_FOUND` for `HEAD`). A disconnect in the middle of a creation was not tried
 on the live app; the reducer and handler tests cover it.
 
+### `worktree archive` (2026-12-20)
+
+Facts from the implementation:
+
+- The body of `archiveWorktreeConfirmed` moved to `beginWorktreeArchive` without a change
+  for the app. The background start differs in three places only: it does not close the
+  alert, it shows no toast for a remote worktree, and a failed script records an outcome
+  in place of the alert. `archiveScriptFailed` has a new optional `exitCode`.
+- `archiveWorktreeApply` sends `backgroundArchiveSaved` after `saveArchivedWorktrees`
+  returns, only for a background archive, so an archive of the app sends no new action.
+- The handler waits for the saved list and for the terminal state of the worktree to leave
+  the terminal manager (`stateIfExists` is nil after `prune`).
+- A caller that left gets no outcome, and the archive still shows no alert: the owner entry
+  of the archive stays until the archive ends.
+- `long_running_command` is narrower than its name. The close rule reads
+  `surfaceRunningStartedAtById`, which `updateRunningState` sets only from the progress
+  report of the pane (OSC 9;4). The live check showed it: a plain `sleep` that ran for 14
+  seconds did not refuse the archive, and `prowl close` closed such a pane without a
+  question; the same command after a progress report refused the archive. The lead decided
+  on 2026-12-20 to keep the rule as it is and to say so in the contract, the manual and
+  the skill. Protection of a plain command needs a new signal for `close` and `archive`
+  together (for example Ghostty `needsConfirmQuit`), which is separate work.
+- Tests: `App/Tests/BackgroundWorktreeArchiveTests.swift` (reducer),
+  `App/Tests/CLIWorktreeArchiveHandlerTests.swift` (handler, injected clock),
+  `App/Tests/WorktreeArchiveIntegrationTests.swift` (real Git and a real script),
+  `App/Tests/TerminalCloseProtectedPanesTests.swift`, the CLI parsing and schema tests, and
+  the socket fixtures.
+
+Live check on 2026-12-20, in a separate Debug instance with a temporary repository whose
+archive script writes a marker file: `worktree create`, `create tab`, then
+`worktree archive` succeeded, the marker file existed, `list` showed no pane of the
+worktree, `create tab` with the id failed with `TARGET_NOT_FOUND`, and after a restart of
+the instance the same archive answered with `already_archived` and the script did not run
+again. A command that reported progress for 14 seconds in a tab that was not selected
+refused the archive (`WORKTREE_PROTECTED` with the pane and `long_running_command`), kept
+running, and closed with `--force`. A script that returned 3 gave `ARCHIVE_SCRIPT_FAILED`
+with `exit_code` and `output_tail`; the worktree and its tab stayed, and the window had no
+alert. The main worktree was refused with and without `--force`. A remote worktree, a
+disconnect in the middle of a script, and the 10-second limit after the archive were not
+tried on the live app; the reducer and handler tests cover them.
+
 Known limits:
 
+- `worktree archive` and `prowl close` do not protect a command that reports no progress
+  (see the `long_running_command` fact above): an archive without `--force` closes a plain
+  build, test run or development server. The contract, the manual and the skill tell the
+  caller to look at the worktree first.
 - `git worktree add -b` makes the branch before it fails when the destination folder
   exists. The cleanup of the app keeps a branch, so a second try with the same name gets
   `BRANCH_ALREADY_EXISTS`. A creation from the Mac has the same behavior.

@@ -1606,7 +1606,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
         code: CLIErrorCode.worktreeCreateFailed,
         message: "git could not create the worktree.",
         details: try RawJSON(
-          encoding: WorktreeCreateFailedDetails(outputTail: ["Preparing worktree", "fatal: could not create leading directories"]))
+          encoding: WorktreeOutputTailDetails(outputTail: ["Preparing worktree", "fatal: could not create leading directories"]))
       )
     )
     let (_, failedResult) = try runWithMockServer(
@@ -1628,7 +1628,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
         code: CLIErrorCode.targetNotUnique,
         message: "'main' names 2 repositories. Use one of these ids: /Users/me/a/, /Users/me/b/",
         details: try RawJSON(
-          encoding: WorktreeRepositoryCandidatesDetails(candidates: [
+          encoding: WorktreeCandidatesDetails(candidates: [
             .init(id: "/Users/me/a/", name: "a", path: "/Users/me/a/"),
             .init(id: "/Users/me/b/", name: "b", path: "/Users/me/b/"),
           ]))
@@ -1643,7 +1643,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(ambiguousResult.stdout.utf8))
     XCTAssertEqual(decoded.error?.code, CLIErrorCode.targetNotUnique)
     XCTAssertEqual(
-      try decoded.error?.details?.decode(as: WorktreeRepositoryCandidatesDetails.self).candidates.map(\.id),
+      try decoded.error?.details?.decode(as: WorktreeCandidatesDetails.self).candidates.map(\.id),
       ["/Users/me/a/", "/Users/me/b/"])
 
     let created = CommandResponse(
@@ -1692,6 +1692,107 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(
       remoteResult.stderr.contains("  worktree: topic  mini:/srv/app-worktrees/topic"), remoteResult.stderr)
     XCTAssertTrue(remoteResult.stderr.contains("  id: \(remoteID)"), remoteResult.stderr)
+  }
+
+  func testWorktreeArchiveRoundTripsOverSocket() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "worktree.archive",
+      schemaVersion: "prowl.cli.worktree.archive.v1",
+      data: RawJSON(
+        encoding: WorktreeArchiveCommandPayload(
+          worktree: ListCommandWorktree(
+            id: "/Users/me/Projects/app-worktrees/feature/x/",
+            name: "feature/x",
+            path: "/Users/me/Projects/app-worktrees/feature/x/",
+            rootPath: "/Users/me/Projects/app/",
+            kind: .git
+          ),
+          warnings: [
+            WorktreeCommandWarning(code: .alreadyArchived, message: "The worktree was archived before this command.")
+          ]
+        ))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-archive"),
+      response: response,
+      args: ["worktree", "archive", "/Users/me/Projects/app-worktrees/feature/x", "--force", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .worktreeArchive(let input) = envelope.command else {
+      return XCTFail("Expected worktree.archive command envelope")
+    }
+    XCTAssertEqual(
+      input, WorktreeArchiveInput(worktree: "/Users/me/Projects/app-worktrees/feature/x", force: true))
+    XCTAssertTrue(
+      result.stdout.contains("archived: app:feature/x  /Users/me/Projects/app-worktrees/feature/x/"), result.stdout)
+    XCTAssertTrue(
+      result.stderr.contains("warning: [already_archived] The worktree was archived before this command."),
+      result.stderr)
+  }
+
+  func testWorktreeArchiveErrorsShowTheirDetails() throws {
+    func run(_ error: CommandError, suffix: String, json: Bool = false) throws -> CommandResult {
+      let response = CommandResponse(
+        ok: false, command: "worktree.archive", schemaVersion: "prowl.cli.worktree.archive.v1", error: error)
+      let (_, result) = try runWithMockServer(
+        socketPath: temporarySocketPath(suffix: suffix),
+        response: response,
+        args: ["worktree", "archive", "topic"] + (json ? ["--json"] : ["--no-color"])
+      )
+      XCTAssertNotEqual(result.exitCode, 0)
+      return result
+    }
+
+    let protected = try run(
+      CommandError(
+        code: CLIErrorCode.worktreeProtected,
+        message: "The archive would close 1 pane with work that Prowl protects. Use --force to archive.",
+        details: try RawJSON(
+          encoding: WorktreeProtectedDetails(panes: [
+            .init(
+              id: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", tabID: "2FC00CF0-3974-4E1B-BEF8-7A08A8E3B7C0",
+              reasons: [.agentActive, .longRunningCommand])
+          ]))),
+      suffix: "worktree-archive-protected")
+    XCTAssertTrue(protected.stderr.contains("error [WORKTREE_PROTECTED]:"), protected.stderr)
+    XCTAssertTrue(
+      protected.stderr.contains("  pane 6E1A2A10-D99F-4E3F-920C-D93AA3C05764: agent_active, long_running_command"),
+      protected.stderr)
+
+    let script = try run(
+      CommandError(
+        code: CLIErrorCode.archiveScriptFailed,
+        message: "The archive script failed. The worktree is not archived.",
+        details: try RawJSON(encoding: WorktreeOutputTailDetails(outputTail: ["step 1", "boom"]))),
+      suffix: "worktree-archive-script")
+    XCTAssertTrue(script.stderr.contains("error [ARCHIVE_SCRIPT_FAILED]:"), script.stderr)
+    XCTAssertTrue(script.stderr.contains("  boom"), script.stderr)
+
+    let busy = try run(
+      CommandError(
+        code: CLIErrorCode.worktreeBusy, message: "The worktree is being deleted.",
+        details: try RawJSON(encoding: WorktreeBusyDetails(reason: .deleting))),
+      suffix: "worktree-archive-busy", json: true)
+    let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(busy.stdout.utf8))
+    XCTAssertEqual(decoded.error?.code, CLIErrorCode.worktreeBusy)
+    XCTAssertEqual(try decoded.error?.details?.decode(as: WorktreeBusyDetails.self).reason, .deleting)
+
+    let archived = try run(
+      CommandError(
+        code: CLIErrorCode.worktreeArchiveFailed,
+        message: "Prowl archived the worktree, but its terminals did not close in time.",
+        details: try RawJSON(
+          encoding: WorktreeArchivedDetails(
+            id: "ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/wt", path: "/srv/wt", name: "topic",
+            host: ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini")))),
+      suffix: "worktree-archive-not-settled")
+    XCTAssertTrue(archived.stderr.contains("  worktree: topic  mini:/srv/wt"), archived.stderr)
+    XCTAssertTrue(
+      archived.stderr.contains("  id: ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/wt"), archived.stderr)
   }
 
   // MARK: - canvas

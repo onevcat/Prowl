@@ -282,6 +282,14 @@ Archiving hides a worktree from the main list without deleting it.
 
 The **main worktree cannot be archived.**
 
+**From the CLI:** `prowl worktree archive <worktree>` archives in the background: no
+alert and no toast, and the archive script runs as above. An archive closes each
+terminal of the worktree, so without `--force` the command archives nothing while a
+pane there has an agent that works, a command that has reported progress for 10
+seconds or more, or recent input. A command that reports no progress (a plain build,
+a development server) is not protected and closes with the worktree. See
+[cli](cli.md#prowl-worktree-archive).
+
 ## Deleting a worktree
 
 Deleting removes the worktree directory (and optionally its branch).

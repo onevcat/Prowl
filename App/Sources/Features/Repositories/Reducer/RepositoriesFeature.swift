@@ -232,9 +232,16 @@ struct RepositoriesFeature {
     case requestArchiveWorktree(Worktree.ID, Repository.ID)
     case requestArchiveWorktrees([ArchiveWorktreeTarget])
     case archiveWorktreeConfirmed(Worktree.ID, Repository.ID)
+    /// Archives for a caller that waits (docs-ai 013.003): no alert and no toast, an alert
+    /// that shows stays, and the outcome goes to `backgroundWorktreeArchiveOutcomes`.
+    case archiveWorktreeInBackground(requestID: UUID, Worktree.ID, Repository.ID)
+    /// The archived list with the worktree of this background request is saved.
+    case backgroundArchiveSaved(UUID)
+    /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
+    case backgroundArchiveOutcomeConsumed(UUID)
     case archiveScriptProgressUpdated(worktreeID: Worktree.ID, progress: ArchiveScriptProgress)
     case archiveScriptSucceeded(worktreeID: Worktree.ID, repositoryID: Repository.ID)
-    case archiveScriptFailed(worktreeID: Worktree.ID, message: String)
+    case archiveScriptFailed(worktreeID: Worktree.ID, message: String, exitCode: Int32? = nil)
     case archiveWorktreeApply(Worktree.ID, Repository.ID)
     case unarchiveWorktree(Worktree.ID)
     case requestDeleteWorktree(Worktree.ID, Repository.ID)
@@ -500,6 +507,15 @@ struct RepositoriesFeature {
     /// The background worktree creations whose caller still waits. An outcome is kept only
     /// for one of them.
     var awaitedBackgroundWorktreeCreationIDs: Set<UUID> = []
+    /// The background request that owns the archive of each worktree in flight. Only one
+    /// archive runs for a worktree, so an entry tells an archive for a caller that waits
+    /// from an archive that the person started.
+    var backgroundWorktreeArchives: [Worktree.ID: BackgroundWorktreeArchive] = [:]
+    /// What each background archive did, by request, until its caller takes it.
+    var backgroundWorktreeArchiveOutcomes: [UUID: WorktreeArchiveOutcome] = [:]
+    /// The background archives whose caller still waits. An outcome is kept only for one
+    /// of them.
+    var awaitedBackgroundWorktreeArchiveIDs: Set<UUID> = []
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }
