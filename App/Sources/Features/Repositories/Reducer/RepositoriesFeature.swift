@@ -488,6 +488,8 @@ struct RepositoriesFeature {
     var isOpeningRepositories = false
     /// A refresh that arrived during an add/open runs after it instead of cancelling it.
     var needsReloadAfterOpen = false
+    /// A creation finished after the add started reading worktrees. Its result can be stale.
+    var openLoadInvalidatedByCreation = false
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
     /// Projects that an add from the Mac saved. The load after the add selects the first one.
