@@ -182,8 +182,8 @@ The app takes each code from the case of a structured failure, never from locali
   the same fields and `id`, the id of the worktree in the app. Use `id` for `create tab`. A
   tab that the caller creates now can take the place of the first tab, and then the setup
   script does not run.
-
-Text mode prints the worktree of these details as `name  path` (`label:path` for a remote
-folder), and its `id` when the details have one.
 - **No details:** the project list did not load in 30 seconds, the repository is being
   removed, each default name is in use, or the command was cancelled.
+
+Text mode prints the worktree of the `created` details as `name  path` (`label:path` for a
+remote folder), and its `id` when the details have one.

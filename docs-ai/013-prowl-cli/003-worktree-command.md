@@ -118,8 +118,9 @@ Known limits:
   Such a poll can drop the new worktree and its first tab until a later poll. The second
   review round found this. A fix belongs in the remote refresh (cancel the poll in flight,
   start a new one, and take the outcome as loaded only from a poll that started after the
-  creation, also while polling is paused). It needs a check on a real SSH host and waits
-  for a decision of the mission lead.
+  creation, also while polling is paused), and it needs a check on a real SSH host.
+  Decision of the mission lead (2026-12-20): the code stays as it is and the contract keeps
+  the limit; the fix is not part of this entry and is reported as a follow-up task.
 - The text of a failed git command (`fetch_failed`, `WORKTREE_CREATE_FAILED`) is fixed
   English with the output of git. Any other error text (the placement, a remote host) is
   the localized description of the error. No code depends on a text.

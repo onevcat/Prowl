@@ -664,9 +664,10 @@ prowl create tab "$id" --profile Reviewer --background --json
   ref that names no commit fails with `BASE_REF_NOT_FOUND`, and no folder or branch exists.
   A ref that starts with `-` needs the form `--base=<ref>`; git never reads it as an option.
 - `--fetch` fetches the remote of the base ref first (`origin` for `origin/main`, also
-  spelled `remotes/origin/main` or `refs/remotes/origin/main`; a local ref has no remote). Without it, the setting **Fetch origin before worktree creation**
-  decides. A failed fetch does not stop the creation: the result has a `fetch_failed`
-  warning, and the base ref can be out of date.
+  spelled `remotes/origin/main` or `refs/remotes/origin/main`; a local ref has no remote).
+  Without it, the setting **Fetch origin before worktree creation** decides. A failed fetch
+  does not stop the creation: the result has a `fetch_failed` warning, and the base ref can
+  be out of date.
 - The copy rules, the location of the folder and the setup script are those of a worktree
   that is created in the app.
 
