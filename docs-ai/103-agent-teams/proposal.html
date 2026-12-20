@@ -528,11 +528,11 @@ figcaption b { color: var(--ink); }
     <li><b>提交带着 Prowl 量出来的事实。</b>每次提交，Prowl 附上当时的 HEAD、未提交的文件数、还在工作的成员。裁定的人看的是事实，不是成员的一句「工作区干净」。</li>
     <li><b>还有活没了时，结果汇报发不出去。</b>有任务没裁定、有成员还在工作、或有成员没读的条目时，Prowl 拒绝结果汇报；lead 可以强制发出，汇报里会列出当时没了的东西。</li>
     <li><b>关卡的通知把结论写在标题里</b>，并且先给 workflow 的最终总结，再给成员当初的报告，因为关卡期间代码可能又改过。</li>
-    <li><b>返工有上限。</b>同一个任务被退回超过 2 次，Prowl 不再送回成员，而是进「待你处理」，防止 lead 和成员之间无限打转。返工沿用同一个任务编号，默认回到同一个成员的同一个会话。</li>
+    <li><b>返工有上限。</b>同一个任务被退回超过 2 次，Prowl 不再送回成员，而是像提问一样交给上一级去定（再退一次、转给别人、接受或取消），只有到了树根才进「待你处理」。这样深层的一个任务不会让整棵树停下来等你。返工沿用同一个任务编号，默认回到同一个成员的同一个会话。</li>
     <li><b>对子 Mission 也一样。</b>子 Mission 的结果汇报就是一次提交，上级接受或退回。退回的话，那个 Mission 的 lead 收到一个后续任务。</li>
     <li><b>lead 忘了裁定怎么办。</b>它的回合结束时还有已提交未裁定的任务，Prowl 补一行提醒。这和成员没交回执时的处理是同一个机制。</li>
     <li><b>关卡不是又一套流程语言。</b>第一版只有两种：成员提交后跑一个 workflow；结果汇报要求指定章节。「任务都已裁定才能发结果」属于结构层，所有团队都生效。更复杂的固定流程写成 workflow，由关卡去触发。</li>
-    <li><b>临时团队没有关卡</b>，但结构层仍然生效：任务照样要被裁定。</li>
+    <li><b>临时团队也可以有关卡。</b>关卡的规则在 Prowl 里，团队文件只是配置它的一种方式。<code>prowl mission start --adhoc … --gate dev=prowl.review-loop</code> 不需要团队文件，演练里验证过的正是这个组合。</li>
   </ul>
 <pre><code>gates:
   submit:                         <span class="c"># when a member runs `task done`</span>
@@ -1121,10 +1121,10 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">1</td><td>CLI 不能创建或归档 worktree</td><td>socket 路由里没有 worktree 命令，只有界面触发的 <code>RepositoriesFeature</code> 动作</td><td>A1a、A1b、A1c</td></tr>
     <tr><td class="num">2</td><td>给别的 agent 发消息要求对方空闲</td><td><code>agents dispatch</code> 返回 <code>DISPATCH_TARGET_BUSY</code>；<code>agents.input</code> 接受工作中的 agent，但它是给人的输入用的，只有 Remote Mirror 调用，不带发送方</td><td>A2</td></tr>
     <tr><td class="num">3</td><td>没有排队</td><td>对方忙、卡住或有草稿时直接报错，调用方得自己重试</td><td>A2</td></tr>
-    <tr><td class="num">4</td><td>派发方只能阻塞</td><td>回执的唯一消费者是 <code>agents wait --dispatch</code>；<code>AgentDispatchStore.observe</code> 只在进程内</td><td>A5</td></tr>
+    <tr><td class="num">4</td><td>派发方只能阻塞</td><td>回执的唯一消费者是 <code>agents wait --dispatch</code>；<code>AgentDispatchStore.observe</code> 只在进程内</td><td>A5a</td></tr>
     <tr><td class="num">5</td><td>协调状态重启即丢</td><td><code>AgentDispatchStore</code> 只在内存，上限 256 条；workflow 的运行在启动时被标记为中断</td><td>A3</td></tr>
-    <tr><td class="num">6</td><td>成员身份不持久</td><td><code>SurfaceLaunchProfile</code> 只在内存，不在布局快照里；pane 的环境变量里没有 Profile ID</td><td>A6</td></tr>
-    <tr><td class="num">7</td><td>不能恢复 agent 会话</td><td><code>AgentRuntimeAdapter</code> 的注释写明不通过它恢复原生会话</td><td>A6</td></tr>
+    <tr><td class="num">6</td><td>成员身份不持久</td><td><code>SurfaceLaunchProfile</code> 只在内存，不在布局快照里；pane 的环境变量里没有 Profile ID</td><td>A6a</td></tr>
+    <tr><td class="num">7</td><td>不能恢复 agent 会话</td><td><code>AgentRuntimeAdapter</code> 的注释写明不通过它恢复原生会话</td><td>A6a</td></tr>
     <tr><td class="num">8</td><td>没有团队、Mission、树和汇报通道</td><td>代码里不存在</td><td>B1</td></tr>
     <tr><td class="num">9</td><td>workflow 不能跨 worktree</td><td>DSL 第 1 节：「one fixed worktree」；launch role 没有 worktree 字段</td><td>有意为之，由团队覆盖</td></tr>
     <tr><td class="num">10</td><td>侧边栏只知道 worktree 里有没有 agent 在忙</td><td><code>WorktreeRow</code> 下没有嵌套行；徽标数的是 tab</td><td>B5</td></tr>
@@ -1133,11 +1133,11 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">13</td><td>不能在 Profile 之上叠加岗位说明</td><td>没有这个机制；<code>AgentSignalEvent</code> 没有上下文压缩事件</td><td>C2</td></tr>
     <tr><td class="num">14</td><td>没有中立目录里的 Profile 记忆</td><td>Dedicated Home 里是 runtime 自己的记忆，只在本机</td><td>D2</td></tr>
     <tr><td class="num">15</td><td>提示词和 skill 的组合在 Prowl 之外</td><td>你自己的 <code>agent-compiler</code></td><td>以后</td></tr>
-    <tr><td class="num">16</td><td>没有上限，也没有成本数据</td><td>没有 token 统计；只有 Mirror 的 Claude 适配器读了成本</td><td>B4、D8</td></tr>
+    <tr><td class="num">16</td><td>没有上限，也没有成本数据</td><td>没有 token 统计；只有 Mirror 的 Claude 适配器读了成本</td><td>B4a、B4b、D8</td></tr>
     <tr><td class="num">17</td><td>没有数据库</td><td>只有 JSON 文件和锁文件</td><td>A3</td></tr>
     <tr><td class="num">18</td><td>手机端没有「待你处理」</td><td>Mirror 发的是 pane 列表；<code>role</code> 字段没有被赋值</td><td>D7</td></tr>
-    <tr><td class="num">19</td><td>任务没有验收这一步</td><td>派发记录只有 pending、completed、gone、abandoned 四种状态</td><td>A4b</td></tr>
-    <tr><td class="num">20</td><td>一个 pane 只能挂一个待完成的派发</td><td>第二次 <code>dispatch</code> 返回 <code>DISPATCH_PENDING</code></td><td>A4a</td></tr>
+    <tr><td class="num">19</td><td>任务没有验收这一步</td><td>派发记录只有 pending、completed、gone、abandoned 四种状态</td><td>A4c</td></tr>
+    <tr><td class="num">20</td><td>一个 pane 只能挂一个待完成的派发</td><td>第二次 <code>dispatch</code> 返回 <code>DISPATCH_PENDING</code></td><td>A4b</td></tr>
     <tr><td class="num">21</td><td>CLI 不能创建带独立 HOME 的 Profile</td><td><code>profiles add</code> 没有对应参数；<code>--duplicate-of</code> 会丢掉 Dedicated Home</td><td>D6</td></tr>
     <tr><td class="num">22</td><td>没有不依赖本机路径的项目标识</td><td>仓库设置按路径哈希归档在 <code>~/.prowl/repo/</code>，同步文档写明它不同步</td><td>D1</td></tr>
   </table></div>
@@ -1152,98 +1152,46 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
   <p>12 月 20 日，用一个临时脚本顶替方案里的命令，让一个临时团队（lead、dev，外加关卡拉起的 reviewer）在新 worktree 里做了切片 A1：<code>prowl worktree create</code> 和 <code>archive</code>。到第一次结果汇报用了 3 小时 23 分钟，15 个条目，lead 被叫醒 6 次，没有任何轮询，没有问题送到你这里，你只动了一次手（文件夹信任确认框）。</p>
   <div class="tw"><table>
     <tr><th>看到了什么</th><th>方案怎么改</th><th>切片</th></tr>
-    <tr><td>各方回合结束后靠一行叫醒，lead 两次空等了 97 和 57 分钟，没有消耗；工作中的成员也能收到条目</td><td>不改，「推一行、自己拉正文」成立</td><td>A2、A5</td></tr>
+    <tr><td>各方回合结束后靠一行叫醒，lead 两次空等了 97 和 57 分钟，没有消耗；工作中的成员也能收到条目</td><td>不改，「推一行、自己拉正文」成立</td><td>A2、A5a</td></tr>
     <tr><td>一页岗位说明就够，成员不需要 skill</td><td>不改</td><td>B1a</td></tr>
-    <tr><td>reviewer 卡在新 worktree 的信任确认框，没人被告知</td><td>Profile 的信任选项；启动前检查；Mission 拉起的 pane 卡住时，Mission 变成「待你处理」并通知 lead</td><td>A9、B1b、B4</td></tr>
+    <tr><td>reviewer 卡在新 worktree 的信任确认框，没人被告知</td><td>Profile 的信任选项；启动前检查；Mission 拉起的 pane 卡住时，Mission 变成「待你处理」并通知 lead</td><td>A9、B1b、B4a</td></tr>
     <tr><td>脚本在关卡期间压住了给成员的消息，lead 的答复晚到 9 分钟，审查以「等用户决定」收场</td><td>关卡期间不排队</td><td>C3a</td></tr>
     <tr><td>lead 用消息追加了要求，成员还在做，lead 就接受了任务并发了结果</td><td>要干的活走任务；有成员在工作或有未读条目时拒绝结果汇报</td><td>B1a、B2、C4</td></tr>
-    <tr><td>结果里写「工作区干净」，实际有 4 个文件没提交。我核对后退回，lead 20 秒内补派了任务</td><td>提交附带 Prowl 量出的事实（HEAD、未提交文件数、在工作的成员）</td><td>A4b、B2</td></tr>
-    <tr><td>审查的结论是「not clean」和「needs user decision」，脚本只告诉 lead「跑完了」；那个「用户决定」lead 13 秒就答了</td><td>结论写进通知标题；「needs user decision」先交给 lead</td><td>C3a</td></tr>
-    <tr><td>「已接受」的通知单独叫醒了空闲的成员；每次关卡新开一个 reviewer pane，用完没人关</td><td>不需要行动的通知不单独叫醒；关卡拉起的 pane 归 Mission 管</td><td>A5、B3、C3a、C3b</td></tr>
+    <tr><td>结果里写「工作区干净」，实际有 4 个文件没提交。我核对后退回，lead 20 秒内补派了任务</td><td>提交附带 Prowl 量出的事实（HEAD、未提交文件数、在工作的成员）</td><td>A4c、B2</td></tr>
+    <tr><td>审查的结论是「not clean」和「needs user decision」，脚本只告诉 lead「跑完了」；那个「用户决定」lead 13 秒就答了</td><td>结论写进通知标题；「needs user decision」先交给 lead</td><td>C3b</td></tr>
+    <tr><td>「已接受」的通知单独叫醒了空闲的成员；每次关卡新开一个 reviewer pane，用完没人关</td><td>不需要行动的通知不单独叫醒；关卡拉起的 pane 归 Mission 管</td><td>A5a、B3a、C3a、C3d</td></tr>
     <tr><td>挂着派发的 pane 不能当 workflow 的 source（计划审查启动时被 <code>DISPATCH_PENDING</code> 挡住）</td><td>workflow 步骤的回执和任务分开记录，手上有任务也能进关卡</td><td>A4a</td></tr>
     <tr><td>一个任务包了命令、app、契约、测试、文档，做了一小时</td><td>lead 的指南写明任务大小；A1 拆成 A1a、A1b、A1c</td><td>C4</td></tr>
   </table></div>
   <p class="note">退回之后 21 分钟重新提交并被接受，全程 3 小时 46 分钟。完整的 16 条在 <code>docs-ai/103-agent-teams/002-protocol-spike.md</code>。没有测到的：Codex 成员、子 Mission、重启恢复、上下文压缩、Claude Code 和 Codex 的信任确认框。</p>
 
-  <div class="road">
-    <div class="phase">
-      <h4>A　积木</h4>
-      <p class="why">不引入团队的概念，每条都能单独用。</p>
-      <div class="slice"><b>A1a</b> <code>worktree create</code> <span class="pill l">大</span><span class="dep">演练已写出代码，在本地分支上</span></div>
-      <div class="slice"><b>A1b</b> <code>worktree archive</code> <span class="pill l">大</span><span class="dep">同上。依赖 A1a</span></div>
-      <div class="slice"><b>A1c</b> <code>worktree list</code> <span class="pill s">小</span></div>
-      <div class="slice"><b>A2</b> 发给工作中 agent 的消息 <span class="pill m">小–中</span><span class="dep">发送方署名；对卡住和有草稿的目标排队</span></div>
-      <div class="slice"><b>A3</b> 协调存储（SQLite） <span class="pill l">中–大</span><span class="dep">依赖 A2</span></div>
-      <div class="slice"><b>A4a</b> 任务：编号、一个 pane 多个、与 workflow 步骤分开 <span class="pill m">中</span><span class="dep">依赖 A2、A3</span></div>
-      <div class="slice"><b>A4b</b> 裁定和提交的事实 <span class="pill m">小–中</span><span class="dep">接受、退回、取消、转交。依赖 A4a</span></div>
-      <div class="slice"><b>A5</b> 收件箱和通知 <span class="pill m">中</span><span class="dep">提问和回复、催促规则。依赖 A4b</span></div>
-      <div class="slice"><b>A6</b> 成员身份和会话恢复 <span class="pill l">中–大</span><span class="dep">依赖 A5</span></div>
-      <div class="slice"><b>A7</b> workflow 运行索引入库 <span class="pill m">中</span><span class="dep">依赖 A3</span></div>
-      <div class="slice"><b>A8</b> 内置 skill 装进独立 HOME <span class="pill s">小</span></div>
-      <div class="slice"><b>A9</b> Profile 的文件夹信任选项 <span class="pill m">小–中</span></div>
-      <div class="mile">A2 完成：工作中的 agent 能收消息。A5 完成：总管不再阻塞。</div>
-    </div>
-    <div class="phase">
-      <h4>B　Mission 和临时团队</h4>
-      <p class="why">先不要团队文件，用起来再说。</p>
-      <div class="slice"><b>B1a</b> Mission 核心和临时团队 <span class="pill l">大</span><span class="dep">依赖 A1a、A4b、A5、A6</span></div>
-      <div class="slice"><b>B1b</b> Mission 的边界 <span class="pill m">中</span><span class="dep">谁能对谁说话的统一规则。和 B1a 同一个版本发布。依赖 A9</span></div>
-      <div class="slice"><b>B1c</b> 成员会话 <span class="pill m">中</span><span class="dep">换新、恢复、解散、任务转交</span></div>
-      <div class="slice"><b>B2</b> 汇报和「待你处理」的数据与命令 <span class="pill l">中–大</span></div>
-      <div class="slice"><b>B3</b> 完成、关闭、重开、归档 <span class="pill l">中–大</span><span class="dep">依赖 A1b</span></div>
-      <div class="slice"><b>B4</b> 上限和控制开关 <span class="pill m">中</span></div>
-      <div class="slice"><b>B5</b> Mission 摘要和侧边栏 <span class="pill m">中</span></div>
-      <div class="slice"><b>B6</b> Active Agents 一个 Mission 一行 <span class="pill m">中</span></div>
-      <div class="slice"><b>B7</b> Agent Island <span class="pill s">小–中</span></div>
-      <div class="slice"><b>B8</b> Mission 内的提醒规则 <span class="pill m">中</span></div>
-      <div class="slice"><b>B9</b> Mission 面板和工具栏状态 <span class="pill l">中–大</span></div>
-      <div class="slice"><b>B10</b> 「待你处理」界面 <span class="pill m">中</span></div>
-      <div class="slice"><b>B11</b> Tab、Shelf、命令面板、键盘 <span class="pill m">中</span></div>
-      <div class="slice"><b>B12</b> 重启后恢复 Mission <span class="pill m">中</span></div>
-      <div class="slice"><b>B13</b> Mission 保护它的 worktree <span class="pill m">中</span><span class="dep">PR 合并后的自动归档不会收走正在用的 worktree</span></div>
-      <div class="mile">B 完成：故事一、二、三、五可以跑通（关卡除外）。</div>
-    </div>
-    <div class="phase">
-      <h4>C　团队文件</h4>
-      <p class="why">把用顺了的做法固化成文件。</p>
-      <div class="slice"><b>C1</b> 团队文件：格式、发现、校验 <span class="pill m">中</span></div>
-      <div class="slice"><b>C2</b> 从文件启动：绑定、冻结副本、岗位说明 <span class="pill l">大</span></div>
-      <div class="slice"><b>C3a</b> 关卡 <span class="pill l">大</span><span class="dep">依赖 C2、B8、B12</span></div>
-      <div class="slice"><b>C3b</b> workflow 角色绑定到岗位 <span class="pill m">中</span><span class="dep">reviewer 用团队里的成员，不再每次新开 pane</span></div>
-      <div class="slice"><b>C4</b> 内置团队、指南和 skill、<code>team save</code> <span class="pill m">中</span></div>
-      <div class="slice"><b>C5</b> 从界面启动团队 <span class="pill m">中</span></div>
-      <div class="slice"><b>C6</b> 设置里的团队编辑器 <span class="pill l">大</span></div>
-      <div class="mile">C 完成：故事四可以跑通，关卡生效。</div>
-    </div>
-    <div class="phase">
-      <h4>D　记忆和延伸</h4>
-      <p class="why">D1、D2 随时可以开始，D3 只依赖 A3。</p>
-      <div class="slice"><b>D1</b> 项目标识 <span class="pill s">小</span></div>
-      <div class="slice"><b>D2</b> 个人和项目记忆：存储和命令 <span class="pill m">中</span></div>
-      <div class="slice"><b>D3</b> 索引、注入、挤出索引 <span class="pill m">中</span></div>
-      <div class="slice"><b>D4</b> 设置里的记忆；改规矩要批准 <span class="pill m">中</span></div>
-      <div class="slice"><b>D5</b> 整理记忆的 workflow <span class="pill m">中</span></div>
-      <div class="slice"><b>D6</b> 克隆出带独立 HOME 的 Profile <span class="pill s">小–中</span><span class="dep">不带环境变量和额外参数，避免带走密钥</span></div>
-      <div class="slice"><b>D7</b> 手机端的 Mission <span class="pill m">中</span></div>
-      <div class="slice"><b>D8</b> Mission 的成本 <span class="pill s">小–中</span></div>
-      <div class="slice"><b>D9</b> 单个 Mission 的 Canvas <span class="pill s">小–中</span></div>
-      <div class="slice"><b>D10</b> 团队记忆 <span class="pill m">中</span><span class="dep">结果被接受后提醒 lead 写下团队的经验</span></div>
-    </div>
-  </div>
-  <p class="note">编号和 <code>docs-ai/103-agent-teams/slices.md</code> 一致，每个切片的范围和验证方式在那里。</p>
-  <h3>计划审查之后</h3>
-  <p>计划在 PR #1251 上跑了三轮 Review Loop。审查员提了 16 条，全部成立并已改进文档。前两轮的问题集中在同一处：规则写给了「整个成员」，真正该管的是某一个任务、某一次提交或某一次关卡。所以计划里加了一张<b>义务表</b>：每一行是「谁必须接着做什么」，催促、等待、退回、解散都从这张表推出来。这一节之外的正文没有逐条跟着改，细节以计划文档为准。</p>
+  <h3>四次发布</h3>
+  <p>经过三轮 Review Loop 和三篇独立评审之后，计划按「你看得见的成果」重排成四次发布，一共 56 个切片。每次发布结束时验收一次，不把压力都放到最后。切片、依赖关系、检查点和验收节点画在单独的一页上：<a href="slices.html"><b>切片与发布</b>（slices.html）</a>。</p>
   <div class="tw"><table>
-    <tr><th>补上的规则</th><th>内容</th></tr>
-    <tr><td class="k">谁能对谁说话</td><td>发送方或接收方有一个是成员，就查同一张表。Prowl 认不出身份的调用者不能往成员的 pane 里发内容；成员不能用 <code>prowl create</code> 自己拉起 agent</td></tr>
-    <tr><td class="k">任务跟着成员走</td><td>pane 关了、成员被解散，任务和未读条目还在。新增 <code>prowl task move</code>，把任务转交给别人</td></tr>
-    <tr><td class="k">关卡有记录</td><td>每次尝试单独记一条，结论先存盘再通知。启动被拒、失败、被取消、被重启打断都算「没有结论」，交给 lead 决定重跑还是直接裁定，不自动重跑</td></tr>
-    <tr><td class="k">提问有终点</td><td>回答、转交、撤回、无人回答。提问期间不催提问的人</td></tr>
-    <tr><td class="k">worktree 保护</td><td>Mission 没关闭之前，任何归档或删除 worktree 的路径都会被挡住，包括 PR 合并后的自动清理</td></tr>
-    <tr><td class="k">两台 Mac 写记忆</td><td>事实文件只增不改，退役是新增一个文件，所以同步不会冲突</td></tr>
+    <tr><th>发布</th><th>你会看到</th><th>切片</th></tr>
+    <tr><td class="k">一　积木</td><td>一个 agent 给新 worktree 里的 agent 派活，然后结束回合；结果自己回来，逐个接受或退回；重启不丢。先搭验收脚手架</td><td>T1–T3、A1a、A1b、A2、A3、A4a–A4c、A5a–A5c、A6a、A6b、A9</td></tr>
+    <tr><td class="k">二　临时团队</td><td>在产品里复现这次演练：临时团队加 Review Loop 关卡；侧边栏有 Mission 的行；重启后连总管一起恢复；worktree 不会被自动清理收走。结束时打开实验开关</td><td>B1a、B13a、B1b、B1c、B2、B12、B3a、B4a、B5、B8、C3a、C3b</td></tr>
+    <tr><td class="k">三　界面</td><td>每个界面上一个 Mission 一行；「待你处理」的完整界面；自动关闭和归档；上限进设置；手机端</td><td>B6、B7、B9、B10、B11、B3b、B4b、B13b、D7、D8、D9</td></tr>
+    <tr><td class="k">四　团队和记忆</td><td>团队成为可同步的文件，有编辑器；workflow 的角色可以绑定到岗位；三种记忆</td><td>C1、C2、C3c、C3d、C4–C6、D1–D6、D10</td></tr>
   </table></div>
-  <p>审查时替你选的默认值，请过目：lead 就是唯一的发言人；自动成为「单人 Mission」的总管占一层深度，但不算进 20 个存活成员；从 Terminal.app 这类外部终端对成员执行 <code>prowl send</code> 会被拒绝（在 Prowl 里没有 agent 的 pane 里执行则可以）。</p>
-  <p>为什么是这个顺序：A2 和 A5 马上有用，技术风险也最大，先做能尽早暴露问题。B 在 C 之前，是因为团队文件应该记录一套已经在临时团队里验证过的协作方式。</p>
+  <p class="note">随时可做、不在任何依赖链上的：A1c、A7、A8。编号和 <code>docs-ai/103-agent-teams/slices.md</code> 一致，每个切片的范围和验证方式在那里。</p>
+  <h3>怎么验收</h3>
+  <p>按演练的实测比例，整个计划在 7 到 12 万行之间，一半以上是测试，产品代码约 2 到 3.5 万行。这个量不可能逐行审阅，所以靠四层测试来验收：状态机测试、harness 回放、假 agent 回放、真实运行。真实的 agent 每次发布只跑一遍并录下事件，之后用假 agent 回放；一次录制可以派生出很多「在这里退出」「重发」「过期操作」的确定性测试。这套脚手架是项目级的基建，以后别的功能也能用。</p>
+  <h3>评审补上的规则</h3>
+  <p>这一节之外的正文没有逐条跟着改，细节以计划文档为准。</p>
+  <div class="tw"><table>
+    <tr><th>规则</th><th>内容</th></tr>
+    <tr><td class="k">义务表</td><td>每一行是「谁必须接着做什么」。催促、等待、退回、解散都从这张表推出来，不再按「整个成员」来定规则</td></tr>
+    <tr><td class="k">动作带版本号</td><td>任务编号是长期的名字，背后的内容会变。接受、退回、完成都带着它看到的提交号，过期的动作不生效，只返回最新状态</td></tr>
+    <tr><td class="k">恢复后的待办摘要</td><td>读过但没处理的事不会有未读标记。每次恢复都从义务表生成一条摘要：要裁定什么、要回答什么、手上有什么</td></tr>
+    <tr><td class="k">接受时再查一遍</td><td>强制汇报只越过发送时的检查。上级接受结果时再查一次，还有没了的活就拒绝并列出来</td></tr>
+    <tr><td class="k">谁能对谁说话</td><td>发送方或接收方有一个是成员，就查同一张表。agent 建的 pane 算它自己的身份；只有你能做的动作不是 CLI 命令</td></tr>
+    <tr><td class="k">任务跟着成员走</td><td>pane 关了、成员被解散，任务和未读条目还在。<code>prowl task move</code> 把任务转交给别人</td></tr>
+    <tr><td class="k">关卡有记录</td><td>每次尝试单独记一条，结论先存盘再通知。没有结论的情况交给 lead 决定重跑还是直接裁定。审查结论和「现在的代码是否还被它覆盖」分开显示</td></tr>
+    <tr><td class="k">worktree 保护</td><td>从第一个能启动 Mission 的切片起，Mission 没关闭之前任何归档或删除 worktree 的路径都会被挡住，包括 PR 合并后的自动清理</td></tr>
+    <tr><td class="k">两台 Mac 写记忆</td><td>事实文件只增不改，退役是新增一个文件，所以同步不会冲突。项目可以选择记忆只留在本机</td></tr>
+  </table></div>
+  <p>为什么是这个顺序：脚手架最先做，因为后面每个切片都靠它验收。积木在 Mission 之前，是因为投递和持久化的技术风险最大，先做能尽早暴露问题。临时团队在团队文件之前，是因为团队文件应该记录一套已经验证过的协作方式。</p>
 </section>
 
 <section id="risks">
@@ -1263,7 +1211,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
 
 <section id="decisions">
   <h2><span class="n">21</span>已定事项</h2>
-  <p>12 月 20 日两轮讨论的结论。演练已经跑完（见第 19 节）。它改动了第 7 项里的一条细则，需要你确认：审查得出「needs user decision」时先交给 lead，而不是直接进「待你处理」。</p>
+  <p>12 月 20 日两轮讨论的结论。之后经过一次演练、三轮 Review Loop 和三篇独立评审，下表已按最终结论更新。目前没有等你决定的事项。</p>
   <div class="tw"><table>
     <tr><th>#</th><th>事项</th><th>结论</th></tr>
     <tr><td class="num">1</td><td>命名</td><td>定义叫 Agent Team，实例叫 Mission</td></tr>
@@ -1271,8 +1219,8 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">3</td><td>Mission 和 worktree</td><td>一个 Mission 只占一个 worktree，并行写代码用子 Mission</td></tr>
     <tr><td class="num">4</td><td>投递方式</td><td>直接投递。接收方怎么处理由它自己决定，Prowl 只保证状态正确</td></tr>
     <tr><td class="num">5</td><td>成员的会话</td><td>每个 Mission 的 lead 是新会话。成员是接着用、换新还是解散，由 lead 决定</td></tr>
-    <tr><td class="num">6</td><td>裁定</td><td>任务提交后必须被接受或退回，由 Prowl 强制。同一任务退回超过 2 次进「待你处理」</td></tr>
-    <tr><td class="num">7</td><td>关卡</td><td>关卡把 workflow 跑完，lead 只看最终结论。在团队里跑 workflow 是标准用法。演练后：「needs user decision」先作为提问交给 lead（待你确认）</td></tr>
+    <tr><td class="num">6</td><td>裁定</td><td>任务提交后必须被接受或退回，由 Prowl 强制。同一任务退回超过 2 次交给上一级，到树根才进「待你处理」。每个裁定动作都带着它看到的版本号，过期的动作不生效</td></tr>
+    <tr><td class="num">7</td><td>关卡</td><td>关卡把 workflow 跑完，lead 只看最终结论。在团队里跑 workflow 是标准用法。「needs user decision」先作为提问交给 lead。临时团队也可以有关卡</td></tr>
     <tr><td class="num">8</td><td>Mission 的结束</td><td>完成和关闭分两步；关闭会关掉全部 pane，也可以从面板上操作；已关闭的可以重开</td></tr>
     <tr><td class="num">9</td><td>终态</td><td>已完成 3 天无活动自动关闭，已关闭 3 天后自动归档。归档时按现有安全检查清理 Mission 自己建的 worktree</td></tr>
     <tr><td class="num">10</td><td>启动 Mission 的权限</td><td>不需要人批准。上限：深度 3 层、每个 Mission 6 个成员、同时存活的成员总数 20、唤醒熔断。可全局调整，也可经人批准临时放开</td></tr>
@@ -1291,7 +1239,13 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">23</td><td>界面</td><td>侧边栏在 worktree 下嵌套行，不改顺序；「待你处理」放在铃铛弹窗和 Agent Island</td></tr>
     <tr><td class="num">24</td><td>第一版的 runtime</td><td>Claude Code 和 Codex 做完整测试，其他走兜底路径</td></tr>
     <tr><td class="num">25</td><td>推进顺序</td><td>先用现有 Profile 以 A1 为任务跑一轮演练（已完成），再写覆盖全部阶段的 <code>docs-ai</code> 计划（103），计划经 Review Loop 审查后开工</td></tr>
-  </table></div>
+      <tr><td class="num">26</td><td>一个 worktree 一个团队</td><td>同一个 worktree 只允许一个带团队的 Mission，第二个只有你能强制启动。总管不算</td></tr>
+    <tr><td class="num">27</td><td>恢复</td><td>总管也有持久身份，重启后和整棵树一起恢复。每次恢复都从义务表生成一条待办摘要，「已读」不等于「已处理」</td></tr>
+    <tr><td class="num">28</td><td>只有你能做的动作</td><td>回答「待你处理」、调上限、强制关闭、处理到你这里的退回，都不是 CLI 命令，只在应用里和手机上。agent 建的 pane 算它自己的身份</td></tr>
+    <tr><td class="num">29</td><td>手动启动的团队</td><td>你不带任务直接启动团队时，自动建一项空白委托，lead 才有东西可交，你才有东西可接受</td></tr>
+    <tr><td class="num">30</td><td>验收方式</td><td>切片靠自动化测试验收，不靠逐行读代码。先搭脚手架：假 agent 加场景回放；真实 agent 每次发布跑一遍并录制。脚手架是项目级的基建</td></tr>
+    <tr><td class="num">31</td><td>发布节奏</td><td>四次发布：积木、临时团队、界面、团队和记忆。Mission 的命令和界面在发布二验收前放在实验开关后面</td></tr>
+</table></div>
 </section>
 
 <section id="sources">
