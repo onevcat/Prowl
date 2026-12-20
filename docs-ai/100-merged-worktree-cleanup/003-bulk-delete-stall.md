@@ -66,4 +66,4 @@ worktrees with their branches, with the live git client and watcher:
 
 ## Refs
 
-- Branch `fix/bulk-worktree-delete-stall`
+- PR #1250 (branch `fix/bulk-worktree-delete-stall`)
