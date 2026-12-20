@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prowl Agent 团队提案</title>
+<style>
+:root {
+  /* layout: sticky contents on the left, one reading column, figures use the full column */
+  --bg: #f3f6f4;
+  --surface: #ffffff;
+  --surface-2: #ebf0ee;
+  --ink: #15201e;
+  --ink-2: #485856;
+  --ink-3: #788885;
+  --line: #d7dfdc;
+  --accent: #0c776d;
+  --accent-soft: #dcefeb;
+  --work: #c26f17;
+  --block: #c43d2c;
+  --done: #2a66c6;
+  --ok: #2b8250;
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1413; --surface: #141d1c; --surface-2: #1c2826; --ink: #e3ecea; --ink-2: #a6b6b2;
+    --ink-3: #788783; --line: #2a3936; --accent: #4ac5b6; --accent-soft: #11332f;
+    --work: #eb9b42; --block: #f06f5d; --done: #6da4f7; --ok: #62c68d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1413; --surface: #141d1c; --surface-2: #1c2826; --ink: #e3ecea; --ink-2: #a6b6b2;
+  --ink-3: #788783; --line: #2a3936; --accent: #4ac5b6; --accent-soft: #11332f;
+  --work: #eb9b42; --block: #f06f5d; --done: #6da4f7; --ok: #62c68d;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.75;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+.wrap { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 56px; max-width: 1180px; margin: 0 auto; padding: 0 24px 96px; }
+.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 40px 0 24px; font-size: 13.5px; line-height: 1.5; }
+.toc b { display: block; font-size: 12px; letter-spacing: .08em; color: var(--ink-3); margin-bottom: 10px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.toc a { display: block; padding: 4px 10px; border-left: 2px solid transparent; color: var(--ink-2); text-decoration: none; }
+.toc a:hover { color: var(--ink); }
+.toc a.on { border-left-color: var(--accent); color: var(--accent); font-weight: 600; }
+main { min-width: 0; max-width: 860px; padding-top: 40px; }
+@media (max-width: 980px) {
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 16px 64px; }
+  .toc { display: none; }
+}
+
+.eyebrow { font-size: 13px; letter-spacing: .06em; color: var(--ink-3); margin: 0 0 8px; }
+h1 { font-size: 34px; line-height: 1.25; margin: 0 0 14px; text-wrap: balance; }
+.lede { font-size: 18px; color: var(--ink-2); margin: 0 0 22px; max-width: 40em; }
+h2 { font-size: 25px; line-height: 1.3; margin: 72px 0 14px; padding-top: 8px; text-wrap: balance; }
+h2 .n { display: block; font-size: 13px; font-weight: 600; color: var(--accent); letter-spacing: .06em; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+h3 { font-size: 18px; line-height: 1.4; margin: 32px 0 8px; }
+p, ul, ol { margin: 0 0 14px; }
+main > section > p, main > section > ul, main > section > ol { max-width: 43em; }
+ul, ol { padding-left: 1.4em; }
+li { margin-bottom: 4px; }
+code { font-family: var(--font-mono); font-size: .86em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.65; margin: 0 0 16px; }
+pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.c { color: var(--ink-3); }
+
+.banner { border: 1px solid var(--line); border-left: 3px solid var(--work); background: var(--surface); border-radius: 8px; padding: 10px 14px; font-size: 14px; color: var(--ink-2); margin: 0 0 28px; }
+.kp { list-style: none; padding: 0; margin: 0 0 8px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.kp li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0; font-size: 14.5px; line-height: 1.65; color: var(--ink-2); }
+.kp b { display: block; color: var(--ink); font-size: 15.5px; margin-bottom: 4px; }
+
+.tw { overflow-x: auto; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--ink-3); font-weight: 600; background: var(--surface-2); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.k { font-weight: 600; white-space: nowrap; }
+td.num { font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.mx td { min-width: 150px; }
+.cell { display: inline-block; padding: 1px 8px; border-radius: 5px; font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+.cell.now { background: var(--accent-soft); color: var(--accent); }
+.cell.turn { background: color-mix(in srgb, var(--work) 16%, var(--surface)); color: var(--work); }
+.cell.hold { background: color-mix(in srgb, var(--block) 14%, var(--surface)); color: var(--block); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+.pill.new { border-color: var(--accent); color: var(--accent); }
+.pill.s { border-color: var(--ok); color: var(--ok); }
+.pill.m { border-color: var(--work); color: var(--work); }
+.pill.l { border-color: var(--block); color: var(--block); }
+
+figure.fig { margin: 22px 0 26px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 14px 12px; }
+.figb { overflow-x: auto; }
+figcaption { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); margin-top: 12px; padding: 0 6px; }
+figcaption b { color: var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--ink-3); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 5px; }
+.legend .w { background: var(--work); } .legend .b { background: var(--block); }
+.legend .a { width: 22px; height: 0; border-top: 2px solid var(--accent); vertical-align: 4px; border-radius: 0; }
+
+/* diagrams */
+.dg { display: block; margin: 0 auto; max-width: 100%; height: auto; min-width: 600px; }
+.dg text { font-family: var(--font-body); fill: var(--ink); }
+.dg .t { font-size: 12px; }
+.dg .tb { font-size: 13px; font-weight: 600; }
+.dg .ts { font-size: 11px; fill: var(--ink-3); }
+.dg .td { font-size: 12px; fill: var(--ink-2); font-weight: 600; }
+.dg .m { font-family: var(--font-mono); font-size: 11.5px; }
+.dg .tk { fill: var(--accent); font-weight: 600; }
+.dg .inv { fill: var(--bg); }
+.dg .lbg { fill: var(--surface); }
+.dg .ll { stroke: var(--line); stroke-width: 1.5; }
+.dg .dv { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 2 5; }
+.dg .ar polyline { stroke: var(--ink-2); stroke-width: 1.4; fill: none; }
+.dg .ar polygon { fill: var(--ink-2); }
+.dg .ar.key polyline { stroke: var(--accent); stroke-width: 1.8; }
+.dg .ar.key polygon { fill: var(--accent); }
+.dg .cv { stroke: var(--ink-3); stroke-width: 1.3; fill: none; }
+.dg .cv.key { stroke: var(--accent); stroke-width: 2.2; }
+.dg .ac { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; }
+.dg .ac.human { fill: var(--ink); stroke: var(--ink); }
+.dg .ac.system { fill: var(--accent-soft); stroke: var(--accent); }
+.dg .nt { fill: var(--surface-2); stroke: var(--line); }
+.dg .nt.key { fill: var(--accent-soft); stroke: var(--accent); }
+.dg .nt.warn { fill: color-mix(in srgb, var(--block) 12%, var(--surface)); stroke: var(--block); }
+.dg .bar.work { fill: var(--work); }
+.dg .bar.block { fill: var(--block); }
+.dg .bx { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; }
+.dg .bx.key { fill: var(--accent-soft); stroke: var(--accent); }
+.dg .bx.human { fill: var(--ink); stroke: var(--ink); }
+.dg .bx.ct { fill: none; stroke: var(--ink-3); stroke-dasharray: 6 4; }
+.dg .bx.lg { fill: none; stroke: var(--line); }
+.dg .bx.mb { fill: var(--surface); stroke: var(--ink-3); }
+.dg .bx.mb.lead { stroke: var(--accent); stroke-width: 1.8; }
+.dg .bx.dm { fill: var(--surface); stroke: var(--ink-3); }
+
+/* user stories */
+.story { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px 16px; margin: 16px 0; }
+.story h3 { margin: 0 0 2px; }
+.story .setup { font-size: 14px; color: var(--ink-3); margin: 0 0 12px; }
+.steps { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.steps li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; align-items: start; margin: 0; font-size: 15px; line-height: 1.65; }
+.who { font-size: 12px; font-weight: 600; line-height: 22px; text-align: center; border-radius: 6px; border: 1px solid var(--line); color: var(--ink-2); background: var(--surface-2); margin-top: 2px; }
+.who.you { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.who.sys { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.tally { font-size: 14px; color: var(--ink-2); border-top: 1px dashed var(--line); padding-top: 10px; margin: 0; }
+.tally b { color: var(--accent); }
+
+.note { border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 8px 8px 0; padding: 10px 14px; font-size: 14.5px; color: var(--ink-2); margin: 0 0 16px; max-width: 46em; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin: 0 0 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 14.5px; line-height: 1.65; }
+.card h4 { margin: 0 0 6px; font-size: 15px; }
+.card ul { margin: 0; padding-left: 1.2em; }
+.card .path { font-family: var(--font-mono); font-size: 12.5px; color: var(--accent); display: block; margin-bottom: 4px; overflow-wrap: anywhere; }
+.tag { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+
+/* UI mock-ups: one fixed dark palette, like the app */
+.mockfig { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.mockfig.wide { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 720px) { .mockfig { grid-template-columns: minmax(0, 1fr); } }
+.mock { --m-bg: #1b3035; --m-sel: #26505d; --m-ink: #e8f1ef; --m-ink2: #9fb6b3; --m-line: #345258; --m-acc: #56d0c0;
+  background: var(--m-bg); color: var(--m-ink); border-radius: 12px; padding: 10px; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); overflow-x: auto; }
+.mock.pop { --m-bg: #24292a; --m-sel: #353c3d; --m-line: #3b4344; }
+.mock .hd { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--m-ink2); padding: 8px 8px 4px; }
+.mock .row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; white-space: nowrap; }
+.mock .row.sel { background: var(--m-sel); }
+.mock .row.newrow { box-shadow: inset 0 0 0 1px var(--m-acc); }
+.mock .l1 { padding-left: 22px; } .mock .l2 { padding-left: 40px; } .mock .l3 { padding-left: 58px; }
+.mock .nm { font-weight: 600; }
+.mock .dim { color: var(--m-ink2); font-weight: 400; }
+.mock .sp { flex: 1; }
+.mock .cnt { font-size: 11px; background: rgba(255, 255, 255, .12); border-radius: 999px; padding: 0 7px; color: var(--m-ink2); }
+.mock .ico { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, #3fb6a8, #1f6f8a); flex: none; }
+.mock .ico.b { background: linear-gradient(135deg, #5b8def, #2d4f9e); }
+.mock .av { width: 18px; height: 18px; border-radius: 50%; flex: none; font-size: 10px; font-weight: 700; display: inline-grid; vertical-align: middle; place-items: center; color: #10201f; background: #8fd6cc; }
+.mock .av.o { background: #f0b46a; } .mock .av.p { background: #b9a4f0; } .mock .av.g { background: #c9d3d1; }
+.mock .st { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid currentColor; }
+.mock .st.w { color: #f2a654; } .mock .st.b { color: #ff8674; } .mock .st.i { color: #9fb6b3; } .mock .st.d { color: #7fb2ff; }
+.mock .mk { font-style: normal; font-size: 11px; font-weight: 700; width: 18px; height: 18px; border-radius: 50%; background: var(--m-acc); color: #0d2320; display: grid; place-items: center; flex: none; }
+.mock .ms { display: inline-flex; gap: 3px; }
+.mock .av.sw { box-shadow: 0 0 0 2px #f2a654; }
+.mock .av.si { opacity: .5; }
+.mock .ar { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 2px 8px; padding: 7px 8px; border-radius: 8px; align-items: center; white-space: nowrap; }
+.mock .ar.sel { background: var(--m-sel); }
+.mock .ar.l1 { margin-left: 22px; }
+.mock .ar .t2 { grid-column: 2; grid-row: 2; color: var(--m-ink2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.mock .ar .r2 { grid-column: 3; justify-self: end; }
+.mock .ar .mk { grid-column: 4; grid-row: 1 / span 2; }
+.mock .isl { display: flex; justify-content: center; padding: 4px 0 2px; }
+.mock .pillbar { background: #000; border-radius: 999px; padding: 6px 14px; display: inline-flex; align-items: center; gap: 10px; min-width: 240px; }
+.mock .cells { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.mock .cell2 { background: rgba(255, 255, 255, .06); border-radius: 10px; padding: 6px 4px 8px; font-size: 12px; }
+.mock .cell2 > .dim { padding: 0 8px; white-space: normal; }
+.mock .sep { height: 1px; background: var(--m-line); margin: 6px 4px; }
+.mock .btn { font-size: 11.5px; border: 1px solid var(--m-line); border-radius: 6px; padding: 1px 8px; color: var(--m-ink); background: rgba(255, 255, 255, .06); }
+.mock .field { border: 1px solid var(--m-line); border-radius: 6px; padding: 3px 8px; color: var(--m-ink2); background: rgba(0, 0, 0, .18); min-width: 120px; }
+.mock .grid { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; padding: 6px 8px; align-items: baseline; }
+.mock .grid > span:nth-child(odd) { color: var(--m-ink2); font-size: 12px; }
+.mock .tl { display: grid; gap: 3px; }
+.mock .tl div { display: flex; gap: 10px; white-space: nowrap; }
+.mock .mono { font-family: var(--font-mono); font-size: 12px; }
+.mock table { font-size: 12.5px; color: var(--m-ink); }
+.mock th, .mock td { border-bottom: 1px solid var(--m-line); padding: 5px 8px; background: none; color: inherit; white-space: nowrap; }
+.mock th { color: var(--m-ink2); }
+.ann { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; font-size: 14px; line-height: 1.65; color: var(--ink-2); }
+.ann li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; margin: 0; }
+.ann i { font-style: normal; font-size: 11px; font-weight: 700; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--surface); display: grid; place-items: center; margin-top: 3px; }
+.settings { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 10px; min-width: 640px; }
+.settings .side { border-right: 1px solid var(--m-line); padding-right: 6px; }
+
+/* roadmap */
+.road { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 0 0 16px; }
+.phase { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 14px 10px; }
+.phase h4 { margin: 0 0 2px; font-size: 15px; }
+.phase .why { font-size: 13px; color: var(--ink-3); margin: 0 0 10px; }
+.slice { border-top: 1px solid var(--line); padding: 8px 0; font-size: 14px; line-height: 1.6; }
+.slice b { font-variant-numeric: tabular-nums; }
+.slice .dep { display: block; font-size: 12.5px; color: var(--ink-3); }
+.mile { font-size: 13px; color: var(--accent); font-weight: 600; border-top: 1px dashed var(--accent); padding-top: 8px; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="toc" aria-label="目录">
+  <b>目录</b>
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#goals">1 目标与约束</a></li>
+    <li><a href="#overview">2 一图看懂</a></li>
+    <li><a href="#stories">3 五个用户故事</a></li>
+    <li><a href="#concepts">4 概念</a></li>
+    <li><a href="#channels">5 通道：任务、消息、通知、汇报</a></li>
+    <li><a href="#delivery">6 投递规则</a></li>
+    <li><a href="#escalation">7 上报与回复</a></li>
+    <li><a href="#adjudication">8 裁定与关卡</a></li>
+    <li><a href="#lifecycle">9 生命周期与恢复</a></li>
+    <li><a href="#workflow">10 与 Workflow 的关系</a></li>
+    <li><a href="#bundle">11 团队文件与临时团队</a></li>
+    <li><a href="#agents">12 身份与记忆</a></li>
+    <li><a href="#ux">13 界面</a></li>
+    <li><a href="#cli">14 CLI 草案</a></li>
+    <li><a href="#storage">15 存储</a></li>
+    <li><a href="#tokens">16 Token 成本</a></li>
+    <li><a href="#landscape">17 别家怎么做</a></li>
+    <li><a href="#gaps">18 缺口</a></li>
+    <li><a href="#roadmap">19 实现路径</a></li>
+    <li><a href="#risks">20 风险</a></li>
+    <li><a href="#decisions">21 已定事项</a></li>
+    <li><a href="#sources">来源</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section id="summary">
+  <p class="eyebrow">Prowl · 讨论稿第三版 · 2026-12-20</p>
+  <h1>Agent Team 设计提案</h1>
+  <p class="lede">人只和一个 agent 对话。这个 agent 在多个 worktree 里派驻预先定义好的 Agent Team，或者按需要自己挑选 Agent Profile 组成临时团队，让它们并行干活。Prowl 负责送信、记账，并把需要人决定的事集中到一处。</p>
+  <p class="banner">第三版已合入 12 月 20 日两轮讨论的全部结论，汇总在第 21 节。界面一节按「Mission 是关注的单位」重新设计过。相对第二版的主要变化：关卡把 workflow 跑完、lead 只看最终结论；Mission 增加已完成、已关闭、已归档三个状态；记忆的写入、淘汰和项目标识；上限和控制开关；没有独立 HOME 的 Profile。命令名和文件名仍是暂定名。外部工具的情况来自子 agent 的网络调研，没有逐条人工核对。</p>
+  <ul class="kp">
+    <li><b>一个 Mission，一个 worktree</b>Agent Team 是一份定义。把它派到某个 worktree 去执行，就是一个 Mission。要并行写代码就起子 Mission，于是自然成树。</li>
+    <li><b>Mission 对外像一个 agent</b>进来的只有任务，出去的只有汇报，而且只有发言人能汇报。这就是统一出口。</li>
+    <li><b>精心调配的编排</b>不是任意的 agent 对 agent 聊天。通道只有任务、消息、通知、汇报四种，谁能对谁说什么由结构决定。</li>
+    <li><b>Prowl 当邮差和账房</b>agent 不轮询也不阻塞。能送就立刻送，状态由 Prowl 记录；只推标题，正文由 agent 自己拉取。</li>
+    <li><b>判断归 lead，规矩归 Prowl</b>接受还是返工由 lead 判断。「必须验收」「提交后先审查」这类关卡写在团队文件里，由 Prowl 强制。</li>
+    <li><b>积木优先</b>每一层都能脱离上一层单独使用。团队可以预先定义，也可以临时组成；团队文件是配方，不是产品功能。</li>
+  </ul>
+</section>
+
+<section id="goals">
+  <h2><span class="n">01</span>目标与约束</h2>
+  <p>来自 2026-12-12 和 2026-12-20 的讨论：</p>
+  <ol>
+    <li>对人是星型：人只和一个 agent（或一个团队的 lead）对话。</li>
+    <li>对工作是树型：一个节点是一个 worktree 里的一个团队，节点可以再起子节点。</li>
+    <li>每个团队只有一个出口：向人汇报，或向发起它的 agent 汇报。</li>
+    <li>团队可以是预先定义的，也可以由 agent 按需要挑选 Profile 临时组成。</li>
+    <li>这是精心调配的编排，不是任意的 agent 对 agent 聊天。数据流明确，用法清楚，省 token。</li>
+    <li>agent 自主推进多个 worktree 的并行开发，人负责策划和决定。</li>
+    <li>先做积木。提供默认用法，同时每个默认都能被替换。</li>
+    <li>对 agent 友好：每条指令都告诉它下一步该执行什么命令。</li>
+    <li>人（Agent Profile）和项目分离。项目可以定义自己的团队和岗位，通用的 Profile 可以在多个项目里工作。</li>
+    <li>可以带走。Profile 已经能通过 sync 同步，团队定义和记忆也一样，用户可以把自己的 agent 和团队带到其他设备的 Prowl 上。</li>
+    <li>有好的界面：看得到谁在哪干活，能启动团队，能编辑团队。</li>
+    <li>agent 工作期间也能收到消息。Prowl 直接投递，接收方怎么处理由它自己决定。</li>
+  </ol>
+  <p class="note">沿用已定的方向：人归 Profile，岗位归团队；记忆是 agent 的一部分，放在各自 Profile 的目录里，runtime 的原生记忆照常并用；团队不做成第二个编排引擎。</p>
+</section>
+
+<section id="overview">
+  <h2><span class="n">02</span>一图看懂</h2>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 920 566" width="920" height="566" role="img" aria-label="人、总管、两个 Mission 和一个子 Mission 组成的树：任务向下，汇报向上" class="dg"><rect x="330" y="16" width="120" height="44" rx="8" class="bx human"/><text x="390.0" y="42.0" class="tb inv" text-anchor="middle">你</text><rect x="620" y="16" width="190" height="44" rx="8" class="bx key"/><text x="715.0" y="33.5" class="tb" text-anchor="middle">待你处理</text><text x="715.0" y="50.5" class="ts" text-anchor="middle">提问 · 结果 · 失败</text><g class="ar key"><polyline points="620.0,38.0 461.0,38.0" stroke-dasharray="5 4"/><polygon points="452.0,38.0 461.0,33.8 461.0,42.2"/></g><rect x="513.0" y="17.0" width="46.0" height="18.0" rx="3" class="lbg"/><text x="536.0" y="30.0" class="t" text-anchor="middle">提醒你</text><rect x="220" y="112" width="340" height="88" rx="12" class="bx ct"/><text x="236.0" y="132.0" class="tb" text-anchor="start">Mission：总管（单人团队）</text><text x="236.0" y="148.0" class="ts" text-anchor="start">worktree：Prowl Config / main</text><rect x="330" y="158" width="120" height="30" rx="15" class="bx mb lead"/><text x="390.0" y="177.5" class="t" text-anchor="middle">onevclaw</text><g class="ar "><polyline points="390.0,60.0 390.0,101.0"/><polygon points="390.0,110.0 385.8,101.0 394.2,101.0"/></g><rect x="393.0" y="77.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="398.0" y="90.0" class="t" text-anchor="start">对话</text><g class="ar key"><polyline points="560.0,172.0 715.0,172.0 715.0,71.0" stroke-dasharray="5 4"/><polygon points="715.0,62.0 719.2,71.0 710.8,71.0"/></g><rect x="578.0" y="151.0" width="118.0" height="18.0" rx="3" class="lbg"/><text x="637.0" y="164.0" class="t" text-anchor="middle">汇报（提问、结果）</text><rect x="24" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="40.0" y="302.0" class="tb" text-anchor="start">Mission A：Feature Team</text><text x="40.0" y="318.0" class="ts" text-anchor="start">worktree：teams-mailbox</text><rect x="46" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="104.0" y="363.5" class="t" text-anchor="middle">lead · 发言人</text><rect x="202" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="242.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="322" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="372.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="162.0,359.0 191.0,359.0"/><polygon points="200.0,359.0 191.0,363.2 191.0,354.8"/></g><text x="181.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="282.0,356.0 311.0,356.0"/><polygon points="320.0,356.0 311.0,360.2 311.0,351.8"/></g><g class="ar "><polyline points="322.0,366.0 293.0,366.0"/><polygon points="284.0,366.0 293.0,361.8 293.0,370.2"/></g><text x="302.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="234.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><rect x="476" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="492.0" y="302.0" class="tb" text-anchor="start">Mission B：临时团队</text><text x="492.0" y="318.0" class="ts" text-anchor="start">worktree：teams-sidebar</text><rect x="498" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="556.0" y="363.5" class="t" text-anchor="middle">lead · 发言人</text><rect x="654" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="694.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="774" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="824.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="614.0,359.0 643.0,359.0"/><polygon points="652.0,359.0 643.0,363.2 643.0,354.8"/></g><text x="633.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="734.0,356.0 763.0,356.0"/><polygon points="772.0,356.0 763.0,360.2 763.0,351.8"/></g><g class="ar "><polyline points="774.0,366.0 745.0,366.0"/><polygon points="736.0,366.0 745.0,361.8 745.0,370.2"/></g><text x="754.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="686.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><g class="ar "><polyline points="330.0,200.0 207.7,275.3"/><polygon points="200.0,280.0 205.5,271.7 209.9,278.9"/></g><rect x="219.0" y="223.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="248.0" y="236.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="246.0,280.0 368.3,204.7" stroke-dasharray="5 4"/><polygon points="376.0,200.0 370.5,208.3 366.1,201.1"/></g><rect x="321.0" y="239.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="326.0" y="252.0" class="t tk" text-anchor="start">汇报</text><g class="ar "><polyline points="420.0,200.0 601.7,276.5"/><polygon points="610.0,280.0 600.1,280.4 603.3,272.6"/></g><rect x="469.0" y="243.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="498.0" y="256.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="656.0,280.0 474.3,203.5" stroke-dasharray="5 4"/><polygon points="466.0,200.0 475.9,199.6 472.7,207.4"/></g><rect x="573.0" y="219.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="578.0" y="232.0" class="t tk" text-anchor="start">汇报</text><rect x="60" y="486" width="330" height="62" rx="12" class="bx ct"/><text x="76.0" y="506.0" class="tb" text-anchor="start">Mission C：Solo Dev</text><text x="76.0" y="522.0" class="ts" text-anchor="start">worktree：teams-mailbox-ui（从 A 的分支拉出）</text><g class="ar "><polyline points="150.0,432.0 150.0,475.0"/><polygon points="150.0,484.0 145.8,475.0 154.2,475.0"/></g><rect x="113.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="142.0" y="462.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="190.0,484.0 190.0,443.0" stroke-dasharray="5 4"/><polygon points="190.0,434.0 194.2,443.0 185.8,443.0"/></g><rect x="193.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="198.0" y="462.0" class="t tk" text-anchor="start">汇报</text><rect x="440" y="458" width="456" height="98" rx="10" class="bx lg"/><g class="ar "><polyline points="456.0,480.0 493.0,480.0"/><polygon points="502.0,480.0 493.0,484.2 493.0,475.8"/></g><text x="514.0" y="484.0" class="t" text-anchor="start">任务：向下，有回执，必须被接受或退回</text><g class="ar key"><polyline points="456.0,502.0 493.0,502.0" stroke-dasharray="5 4"/><polygon points="502.0,502.0 493.0,506.2 493.0,497.8"/></g><text x="514.0" y="506.0" class="t" text-anchor="start">汇报：向上，只有发言人能发</text><rect x="456" y="516" width="46" height="16" rx="5" class="bx ct"/><text x="514.0" y="528.0" class="t" text-anchor="start">虚线框：一个 Mission，占一个 worktree</text><text x="514.0" y="548.0" class="ts" text-anchor="start">这棵树有 3 层 Mission，也就是默认的深度上限</text></svg></div>
+    <figcaption><b>图 1</b>　人在最上面，只和总管对话。总管把任务派给两个 Mission，每个 Mission 占一个 worktree：一个用预先定义的团队，一个是临时组的。Mission A 的 lead 又起了一个子 Mission C。任务沿实线向下，汇报沿虚线向上；需要人决定的事最后汇到「待你处理」。</figcaption>
+  </figure>
+  <p>五条规则：</p>
+  <ol>
+    <li><b>一个 Mission 只有一个 worktree。</b>并行写代码靠另起子 Mission，不靠在同一个 worktree 里放多个写入者。</li>
+    <li><b>一个 Mission 只有一个上级。</b>上级是人，或者另一个 Mission 里的某个成员。没有加入任何团队的 agent，在它第一次启动团队时自动成为「单人 Mission」，这样每个参与者都有统一的地址。</li>
+    <li><b>跨 Mission 只有一条线。</b>线的两端是上级和这个 Mission 的 lead（发言人）。向下走的是任务和回复，向上走的是汇报。成员之间的消息不能跨出 Mission。</li>
+    <li><b>派给成员和派给子团队是同一个操作。</b>对上级来说都是一个任务，都要由它接受或退回。</li>
+    <li><b>树有深度上限。</b>默认最多 3 层 Mission：总管一层，团队一层，子团队一层。每多一层，汇报就多转一手，也多一次唤醒。团队文件可以把自己的上限调低，全局设置是硬上限。</li>
+  </ol>
+</section>
+
+<section id="stories">
+  <h2><span class="n">03</span>五个用户故事</h2>
+
+  <article class="story">
+    <h3>故事一　一句话交给总管，三个 worktree 并行</h3>
+    <p class="setup">前提：你有一个总管 agent，还有一个用户级的团队「Feature Team」（lead、dev、reviewer）。</p>
+    <ol class="steps">
+      <li><span class="who you">你</span><span>对总管说：「给 Prowl 加上 Agent Team，先做积木那几块。」</span></li>
+      <li><span class="who">总管</span><span>读完计划，把工作拆成三块。每一块执行一条命令：从 <code>main</code> 建一个 worktree，在里面派驻一个 Feature Team，并附上任务说明。然后它结束回合，不等待。</span></li>
+      <li><span class="who sys">Prowl</span><span>侧边栏的 Prowl 下面出现三个新 worktree，每个下面有一行 Mission，显示成员的状态。你可以点任何成员看它的 pane，但通常不需要。</span></li>
+      <li><span class="who">Lead</span><span>每个 Mission 的 lead 把自己那块再拆成任务，交给 dev。</span></li>
+      <li><span class="who sys">Prowl</span><span>dev 提交任务后，团队文件里的关卡自动让 dev 和 reviewer 跑一轮 Review Loop，再把结果告诉 lead。</span></li>
+      <li><span class="who">Lead</span><span>看结果，接受这个任务，或者退回返工。其中一个 lead 遇到答不了的问题，向上提问；总管也答不了，再向上。</span></li>
+      <li><span class="who you">你</span><span>在「待你处理」里看到一条提问，输入一句回复。回复沿原路回到那个 lead。</span></li>
+      <li><span class="who">Lead</span><span>所有任务都裁定完之后，发一条结果汇报：一行摘要、PR 链接、完整报告的位置。</span></li>
+      <li><span class="who">总管</span><span>收到的是三行，不是三份对话记录。它接受这三个结果，然后告诉你：三个 PR 可以看了。</span></li>
+    </ol>
+    <p class="tally">你一共：<b>输入两句话，读三个 PR。</b>机制见图 4（派发）、图 7（上报）、图 9（关卡和裁定）。</p>
+  </article>
+
+  <article class="story">
+    <h3>故事二　手动派驻：一个 worktree，一个团队</h3>
+    <p class="setup">前提：没有总管。你想修一个 bug。</p>
+    <ol class="steps">
+      <li><span class="who you">你</span><span>按 <code>⌘N</code> 建一个 worktree，和现在一样。</span></li>
+      <li><span class="who you">你</span><span>打开工具栏的 Agents 弹窗，在「启动团队」下点「Bugfix Pair」。每个岗位都已经有对应的 Profile，所以不弹出表单。</span></li>
+      <li><span class="who sys">Prowl</span><span>lead 在新 tab 里启动。</span></li>
+      <li><span class="who you">你</span><span>直接在 lead 的 pane 里描述 bug，和平时对 agent 说话一样。</span></li>
+      <li><span class="who">Lead</span><span>需要时拉起 dev。worktree 行下面显示这两个成员。做完后发一条结果汇报。</span></li>
+      <li><span class="who sys">Prowl</span><span>这个 Mission 的上级是你，所以汇报变成一条系统通知，加上「待你处理」里一条不会自己消失的条目，上面有打开 PR 的按钮。</span></li>
+    </ol>
+    <p class="tally">只有一个岗位的团队也是同样的用法，比如只有一个翻译 agent 的翻译团队。界面见图 16、图 17、图 19。</p>
+  </article>
+
+  <article class="story">
+    <h3>故事三　节点再分裂，中途改计划，应用更新</h3>
+    <ol class="steps">
+      <li><span class="who">Lead</span><span>发现自己这块有两个互不相干的部分。团队的定义允许起子团队，于是它起了两个「Solo Dev」，各占一个从它的分支拉出的 worktree。它是这两个子 Mission 的上级。</span></li>
+      <li><span class="who">Lead</span><span>一个 solo dev 正在工作时，lead 得知有个 API 变了，直接给它发一条消息。Prowl 立刻送达，对方怎么接由它的 runtime 决定。没有新任务，也没有新回执。</span></li>
+      <li><span class="who sys">Prowl</span><span>安装更新并重启，所有 agent 进程都结束了。重启后侧边栏把这些 Mission 显示为「已中断」。</span></li>
+      <li><span class="who you">你</span><span>点「恢复」（总管也可以用命令做）。Prowl 让每个成员带着原来的会话重新启动，并补送排队中的条目。</span></li>
+      <li><span class="who">Lead</span><span>两个 solo dev 各自汇报自己的分支。lead 接受后合并，再向自己的上级发一条结果汇报。</span></li>
+    </ol>
+    <p class="tally">机制见图 6（直接投递）和图 11（恢复）。</p>
+  </article>
+
+  <article class="story">
+    <h3>故事四　项目专属的团队，通用的成员，带得走的记忆</h3>
+    <ol class="steps">
+      <li><span class="who">仓库</span><span>Prowl 仓库里有 <code>.prowl/teams/release-team.pwlteam</code>，定义了三个岗位（发布负责人、本地化、站点），岗位说明是这个仓库专用的。里面不写模型，也不写账号。</span></li>
+      <li><span class="who">别人</span><span>一位贡献者克隆了仓库。第一次启动这个团队时，表单问每个岗位用哪个本机 Profile。Prowl 在那台 Mac 上记住答案。</span></li>
+      <li><span class="who">Profile</span><span>你的「审核员」Profile 在两个项目、两个不同的团队里都坐 reviewer 岗位。它是同一个人：同一套指令、skills 和个人记忆。</span></li>
+      <li><span class="who">审核员</span><span>审查中学到这个项目的一条规矩，执行一条命令存进项目记忆。以后在这个项目里工作的每个 agent 启动时都能在索引里看到它。</span></li>
+      <li><span class="who you">你</span><span>换到另一台 Mac，<code>prowl sync</code> 之后，审核员、你的团队和它们的记忆都在。那台 Mac 上也有这个项目，所以项目记忆直接生效。</span></li>
+    </ol>
+    <p class="tally">人和岗位的关系见图 2，记忆怎么跟着走见图 12。</p>
+  </article>
+
+  <article class="story">
+    <h3>故事五　没有现成的团队：临时组队，或者只用积木</h3>
+    <ol class="steps">
+      <li><span class="who you">你</span><span>让总管做一件没有现成团队对应的事：三个 agent 做同一道题，再让一个裁判挑最好的。</span></li>
+      <li><span class="who">总管</span><span>自己从你的 Profile 里挑人，组一个临时团队：三个参赛者各占一个 worktree，外加一个裁判。不需要团队文件，岗位和分工写在它给每个成员的任务说明里。</span></li>
+      <li><span class="who sys">Prowl</span><span>临时团队同样是 Mission。侧边栏、台账、汇报、「待你处理」都照常工作。</span></li>
+      <li><span class="who you">你</span><span>效果好的话，用一条命令把这个临时团队存成团队文件。以后直接启动，也可以分享给别人。</span></li>
+      <li><span class="who you">你</span><span>也可以完全不用 Mission，只拿积木命令自己拼一套做法。侧边栏照样显示这些 agent 在各自的 worktree 里。</span></li>
+    </ol>
+    <p class="tally">三个层次任选：<b>纯积木、临时团队、预先定义的团队。</b></p>
+  </article>
+</section>
+
+<section id="concepts">
+  <h2><span class="n">04</span>概念</h2>
+  <div class="tw"><table>
+    <tr><th>名词</th><th>含义</th><th>现状</th></tr>
+    <tr><td class="k">Agent Profile</td><td>人：runtime、模型、home、指令、skills、记忆</td><td>已有；记忆是新增</td></tr>
+    <tr><td class="k">Agent Team（团队）</td><td>一个 bundle，定义岗位、关卡和上限。也可以没有文件，临时组成</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">岗位</td><td>团队里的一个位置：负责什么，向谁汇报</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">Mission</td><td>一个团队在一个 worktree 里的一次派驻，有一个上级</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">成员</td><td>某个 agent 在 Mission 里坐了某个岗位；有持久的名字和会话</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">任务</td><td>一方交给另一方的工作；提交后必须被接受或退回</td><td>在 <code>dispatch</code> 上扩展</td></tr>
+    <tr><td class="k">消息</td><td>成员之间的文字，没有回执</td><td><span class="pill new">新增</span>（底层通路已有）</td></tr>
+    <tr><td class="k">通知</td><td>Prowl 写进成员收件箱的事件</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">汇报</td><td>发言人发给上级的消息</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">关卡</td><td>团队文件里声明、由 Prowl 执行的固定环节</td><td><span class="pill new">新增</span></td></tr>
+  </table></div>
+
+  <h3>人归 Profile，岗位归团队</h3>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 920 360" width="920" height="360" role="img" aria-label="Agent Profile 是人，岗位写在团队文件里；同一个 Profile 可以坐在多个团队的岗位上" class="dg"><text x="150.0" y="24.0" class="tb" text-anchor="middle">人：Agent Profile（定义和记忆随 sync 同步）</text><text x="690.0" y="24.0" class="tb" text-anchor="middle">岗位：写在团队文件里（不含模型和账号）</text><rect x="40" y="50" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="75.5" class="tb" text-anchor="middle">Opus High</text><text x="150.0" y="92.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="140" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="165.5" class="tb" text-anchor="middle">审核员</text><text x="150.0" y="182.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="230" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="255.5" class="tb" text-anchor="middle">Fable High</text><text x="150.0" y="272.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="500" y="40" width="380" height="152" rx="12" class="bx ct"/><text x="516.0" y="60.0" class="ts" text-anchor="start">Feature Team · 用户级，随 sync 同步</text><rect x="500" y="208" width="380" height="118" rx="12" class="bx ct"/><text x="516.0" y="228.0" class="ts" text-anchor="start">Review Desk · 仓库级，在仓库的 .prowl/teams/ 里</text><rect x="620" y="72" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="91.5" class="t" text-anchor="middle">lead</text><rect x="620" y="110" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="129.5" class="t" text-anchor="middle">dev</text><rect x="620" y="148" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="167.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="242" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="261.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="280" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="299.5" class="t" text-anchor="middle">发信人 · 发言人</text><path d="M260,80 C440.0,80 440.0,87 620,87" class="cv "/><path d="M260,260 C440.0,260 440.0,125 620,125" class="cv "/><path d="M260,260 C440.0,260 440.0,295 620,295" class="cv "/><path d="M260,170 C440.0,170 440.0,163 620,163" class="cv key"/><path d="M260,170 C440.0,170 440.0,257 620,257" class="cv key"/><rect x="187.7" y="333.0" width="504.6" height="18.0" rx="3" class="lbg"/><text x="440.0" y="346.0" class="t" text-anchor="middle">「审核员」是同一个人，坐在两个团队的岗位上。绑定在启动 Mission 时解析，记在本机。</text></svg></div>
+    <figcaption><b>图 2</b>　左边是人，右边是岗位。团队文件只写岗位，不写用哪个 Profile。启动 Mission 时 Prowl 才把岗位绑定到本机的 Profile，规则和 workflow 的 launch role 一样：先用记住的选择，其次是 <code>suggest</code> 匹配，再次是仓库的推荐 Profile，都没有就问你。所以团队文件可以放进仓库分享。</figcaption>
+  </figure>
+</section>
+
+<section id="channels">
+  <h2><span class="n">05</span>通道：任务、消息、通知、汇报</h2>
+  <p>Mission 里只有这四种通道。谁能用哪一种由岗位决定，不是谁都能找谁聊。</p>
+  <div class="tw"><table>
+    <tr><th></th><th>任务</th><th>消息</th><th>通知</th><th>汇报</th></tr>
+    <tr><td class="k">谁发给谁</td><td>lead 给成员；上级给子 Mission 的 lead</td><td>同一个 Mission 内，成员给成员</td><td>Prowl 给派任务的一方</td><td>发言人给上级</td></tr>
+    <tr><td class="k">回执</td><td>有，而且要被裁定</td><td>没有</td><td>没有</td><td>结果汇报就是整个 Mission 的回执</td></tr>
+    <tr><td class="k">对方拿到什么</td><td>一行提示加读取命令</td><td>一行标题加读取命令</td><td>一行标题加读取命令</td><td>一行加读取命令</td></tr>
+  </table></div>
+  <p>汇报有三种：</p>
+  <ul>
+    <li><b>进度</b>：Prowl 记录下来并显示在界面上，不送给上级。</li>
+    <li><b>提问</b>：送给上级。上级是人时，变成「待你处理」里的一条。</li>
+    <li><b>结果</b>：最终汇报，包含一行摘要、产物（分支、PR、文件）和可选的正文。</li>
+  </ul>
+
+  <h3>最关键的变化：派发方不再阻塞</h3>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 792 438" width="792" height="438" role="img" aria-label="今天的派发：派发方必须阻塞等待回执" class="dg"><line x1="111.0" y1="56" x2="111.0" y2="428" class="ll"/><line x1="301.0" y1="56" x2="301.0" y2="428" class="ll"/><line x1="491.0" y1="56" x2="491.0" y2="428" class="ll"/><line x1="681.0" y1="56" x2="681.0" y2="428" class="ll"/><rect x="676.0" y="146.0" width="10" height="230.0" rx="3" class="bar work"/><rect x="296.0" y="70.0" width="10" height="358.0" rx="3" class="bar work"/><rect x="36.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="111.0" y="37.5" class="tb inv" text-anchor="middle">你</text><rect x="226.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="301.0" y="29.0" class="tb" text-anchor="middle">Lead</text><text x="301.0" y="45.0" class="ts" text-anchor="middle">派发方</text><rect x="416.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="491.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="491.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="606.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="681.0" y="29.0" class="tb" text-anchor="middle">Dev</text><text x="681.0" y="45.0" class="ts" text-anchor="middle">成员</text><g class="ar "><polyline points="308.0,100.0 475.0,100.0"/><polygon points="484.0,100.0 475.0,104.2 475.0,95.8"/></g><rect x="312.9" y="78.0" width="166.2" height="18.0" rx="3" class="lbg"/><text x="396.0" y="91.0" class="t m" text-anchor="middle">prowl agents dispatch</text><g class="ar "><polyline points="498.0,138.0 665.0,138.0"/><polygon points="674.0,138.0 665.0,142.2 665.0,133.8"/></g><rect x="557.0" y="116.0" width="58.0" height="18.0" rx="3" class="lbg"/><text x="586.0" y="129.0" class="t" text-anchor="middle">打入任务</text><rect x="438.0" y="146.0" width="106.0" height="44" rx="6" class="nt warn"/><text x="491.0" y="164.0" class="t" text-anchor="middle">记录只在内存里</text><text x="491.0" y="180.0" class="t" text-anchor="middle">重启即丢</text><g class="ar "><polyline points="308.0,248.0 475.0,248.0"/><polygon points="484.0,248.0 475.0,252.2 475.0,243.8"/></g><rect x="327.8" y="210.0" width="136.5" height="34.0" rx="3" class="lbg"/><text x="396.0" y="223.0" class="t m" text-anchor="middle">prowl agents wait</text><text x="396.0" y="239.0" class="t m" text-anchor="middle">--dispatch &lt;id&gt;</text><rect x="86.0" y="256.0" width="240.0" height="44" rx="6" class="nt warn"/><text x="206.0" y="274.0" class="t" text-anchor="middle">Lead 阻塞在 wait 上，回合不结束</text><text x="206.0" y="290.0" class="t" text-anchor="middle">这期间它没法回应你</text><g class="ar "><polyline points="674.0,368.0 507.0,368.0"/><polygon points="498.0,368.0 507.0,363.8 507.0,372.2"/></g><rect x="517.8" y="330.0" width="136.5" height="34.0" rx="3" class="lbg"/><text x="586.0" y="343.0" class="t m" text-anchor="middle">prowl agents</text><text x="586.0" y="359.0" class="t m" text-anchor="middle">dispatch-complete</text><g class="ar "><polyline points="484.0,406.0 317.0,406.0" stroke-dasharray="5 4"/><polygon points="308.0,406.0 317.0,401.8 317.0,410.2"/></g><rect x="349.6" y="384.0" width="92.8" height="18.0" rx="3" class="lbg"/><text x="396.0" y="397.0" class="t" text-anchor="middle">wait 返回回执</text></svg></div>
+    <figcaption><b>图 3</b>　今天。派发方要拿到结果，只能阻塞在 <code>agents wait</code> 上。这段时间它的回合不结束，你找它说话它也腾不出手。派发记录只在内存里，应用一重启就没了。
+      <div class="legend"><span><i class="w"></i>橙色条：这个 agent 的回合正在进行</span><span><i class="b"></i>红色条：卡在确认框</span><span>没有色条：空闲</span><span><i class="a"></i>绿色线：Prowl 主动送达</span></div>
+    </figcaption>
+  </figure>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 792 518" width="792" height="518" role="img" aria-label="提案中的派发：派发方结束回合，成员提交后由 Prowl 送一行通知" class="dg"><line x1="111.0" y1="56" x2="111.0" y2="508" class="ll"/><line x1="301.0" y1="56" x2="301.0" y2="508" class="ll"/><line x1="491.0" y1="56" x2="491.0" y2="508" class="ll"/><line x1="681.0" y1="56" x2="681.0" y2="508" class="ll"/><rect x="296.0" y="70.0" width="10" height="76.0" rx="3" class="bar work"/><rect x="296.0" y="224.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="676.0" y="146.0" width="10" height="162.0" rx="3" class="bar work"/><rect x="296.0" y="418.0" width="10" height="90.0" rx="3" class="bar work"/><rect x="36.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="111.0" y="37.5" class="tb inv" text-anchor="middle">你</text><rect x="226.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="301.0" y="29.0" class="tb" text-anchor="middle">Lead</text><text x="301.0" y="45.0" class="ts" text-anchor="middle">派发方</text><rect x="416.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="491.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="491.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="606.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="681.0" y="29.0" class="tb" text-anchor="middle">Dev</text><text x="681.0" y="45.0" class="ts" text-anchor="middle">成员</text><g class="ar "><polyline points="308.0,100.0 475.0,100.0"/><polygon points="484.0,100.0 475.0,104.2 475.0,95.8"/></g><rect x="301.7" y="78.0" width="188.6" height="18.0" rx="3" class="lbg"/><text x="396.0" y="91.0" class="t m" text-anchor="middle">prowl mission assign dev</text><g class="ar "><polyline points="498.0,138.0 665.0,138.0"/><polygon points="674.0,138.0 665.0,142.2 665.0,133.8"/></g><rect x="510.6" y="116.0" width="150.9" height="18.0" rx="3" class="lbg"/><text x="586.0" y="129.0" class="t" text-anchor="middle">一行任务提示 + 读取命令</text><rect x="242.0" y="146.0" width="118.0" height="28" rx="6" class="nt key"/><text x="301.0" y="164.0" class="t" text-anchor="middle">结束回合，不等待</text><g class="ar "><polyline points="118.0,216.0 285.0,216.0"/><polygon points="294.0,216.0 285.0,220.2 285.0,211.8"/></g><rect x="167.5" y="194.0" width="77.0" height="18.0" rx="3" class="lbg"/><text x="206.0" y="207.0" class="t" text-anchor="middle">顺便问一句…</text><g class="ar "><polyline points="294.0,254.0 127.0,254.0" stroke-dasharray="5 4"/><polygon points="118.0,254.0 127.0,249.8 127.0,258.2"/></g><rect x="177.0" y="232.0" width="58.0" height="18.0" rx="3" class="lbg"/><text x="206.0" y="245.0" class="t" text-anchor="middle">照常回答</text><g class="ar "><polyline points="674.0,300.0 507.0,300.0"/><polygon points="498.0,300.0 507.0,295.8 507.0,304.2"/></g><rect x="514.0" y="278.0" width="143.9" height="18.0" rx="3" class="lbg"/><text x="586.0" y="291.0" class="t m" text-anchor="middle">prowl task done T3</text><rect x="438.0" y="308.0" width="106.0" height="44" rx="6" class="nt "/><text x="491.0" y="326.0" class="t" text-anchor="middle">写入本机数据库</text><text x="491.0" y="342.0" class="t" text-anchor="middle">立即送给 Lead</text><g class="ar key"><polyline points="484.0,410.0 317.0,410.0"/><polygon points="308.0,410.0 317.0,405.8 317.0,414.2"/></g><rect x="320.8" y="372.0" width="150.4" height="34.0" rx="3" class="lbg"/><text x="396.0" y="385.0" class="t" text-anchor="middle">[Prowl] dev 提交了 T3</text><text x="396.0" y="401.0" class="t" text-anchor="middle">读取：prowl inbox</text><g class="ar "><polyline points="308.0,448.0 475.0,448.0"/><polygon points="484.0,448.0 475.0,452.2 475.0,443.8"/></g><rect x="312.9" y="426.0" width="166.2" height="18.0" rx="3" class="lbg"/><text x="396.0" y="439.0" class="t m" text-anchor="middle">prowl inbox read &lt;id&gt;</text><g class="ar "><polyline points="484.0,486.0 317.0,486.0" stroke-dasharray="5 4"/><polygon points="308.0,486.0 317.0,481.8 317.0,490.2"/></g><rect x="367.0" y="464.0" width="58.0" height="18.0" rx="3" class="lbg"/><text x="396.0" y="477.0" class="t" text-anchor="middle">结果正文</text></svg></div>
+    <figcaption><b>图 4</b>　提案。lead 派完任务就结束回合，所以它是空闲的，你随时可以和它对话。dev 做完后执行 <code>prowl task done</code>，Prowl 把结果记进数据库，再往 lead 的 pane 里打一行。lead 需要细节时再用命令去读。</figcaption>
+  </figure>
+</section>
+
+<section id="delivery">
+  <h2><span class="n">06</span>投递规则</h2>
+  <p>12 月 20 日定下的原则：<b>能送就立刻送。</b>对方正在工作也照送，它怎么处理由自己的 runtime 决定，Prowl 不干涉，也不为每个 runtime 做适配。Prowl 只保证两件事：不把文字打进错误的地方，以及状态记得对。</p>
+  <div class="tw"><table class="mx">
+    <tr><th>对方的状态</th><th>Prowl 怎么做</th><th>之后发生什么</th></tr>
+    <tr><td class="k">空闲</td><td><span class="cell now">立即送</span></td><td>开始一个新回合</td></tr>
+    <tr><td class="k">工作中</td><td><span class="cell now">立即送</span></td><td>由 runtime 决定：并入当前回合，或者排在当前回合之后</td></tr>
+    <tr><td class="k">卡在确认框</td><td><span class="cell hold">排队</span></td><td>确认框解除后送达</td></tr>
+    <tr><td class="k">有人正在输入</td><td><span class="cell hold">排队</span></td><td>输入框清空后送达</td></tr>
+  </table></div>
+  <p>任务、消息、通知、汇报都按这一张表处理。排队的理由只有这两种：成员正处在关卡的 workflow 里，也照常送达。</p>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 916 250" width="916" height="250" role="img" aria-label="一条待投递条目的处理：能送就立刻送，只有卡在确认框或有人正在输入时才排队" class="dg"><rect x="16" y="97" width="150" height="56" rx="8" class="bx "/><text x="91.0" y="120.5" class="tb" text-anchor="middle">新条目入库</text><text x="91.0" y="137.5" class="ts" text-anchor="middle">任务 · 消息 · 通知 · 汇报</text><g class="ar "><polyline points="166.0,125.0 177.0,125.0"/><polygon points="186.0,125.0 177.0,129.2 177.0,120.8"/></g><polygon points="266,77.0 346.0,125 266,173.0 186.0,125" class="bx dm"/><text x="266.0" y="121.0" class="t" text-anchor="middle">目标 agent</text><text x="266.0" y="137.0" class="t" text-anchor="middle">现在的状态？</text><g class="ar "><polyline points="266.0,77.0 266.0,44.0 461.0,44.0"/><polygon points="470.0,44.0 461.0,48.2 461.0,39.8"/></g><rect x="271.0" y="23.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="276.0" y="36.0" class="t" text-anchor="start">空闲，或正在工作</text><rect x="470" y="16" width="230" height="56" rx="8" class="bx key"/><text x="585.0" y="39.5" class="tb" text-anchor="middle">立即打入一行</text><text x="585.0" y="56.5" class="ts" text-anchor="middle">工作中的话，由 runtime 决定怎么接</text><g class="ar "><polyline points="266.0,173.0 266.0,206.0 461.0,206.0"/><polygon points="470.0,206.0 461.0,210.2 461.0,201.8"/></g><rect x="271.0" y="185.0" width="166.0" height="18.0" rx="3" class="lbg"/><text x="276.0" y="198.0" class="t" text-anchor="start">卡在确认框，或有人正在输入</text><rect x="470" y="178" width="230" height="56" rx="8" class="bx "/><text x="585.0" y="201.5" class="tb" text-anchor="middle">留在队列</text><text x="585.0" y="218.5" class="ts" text-anchor="middle">解除后合成一行打入</text><rect x="750" y="97" width="150" height="56" rx="8" class="bx "/><text x="825.0" y="120.5" class="tb" text-anchor="middle">agent 读取正文</text><text x="825.0" y="137.5" class="ts" text-anchor="middle">prowl inbox read</text><g class="ar "><polyline points="700.0,44.0 825.0,44.0 825.0,86.0"/><polygon points="825.0,95.0 820.8,86.0 829.2,86.0"/></g><g class="ar "><polyline points="700.0,206.0 825.0,206.0 825.0,164.0"/><polygon points="825.0,155.0 829.2,164.0 820.8,164.0"/></g><rect x="729.0" y="23.0" width="82.0" height="18.0" rx="3" class="lbg"/><text x="770.0" y="36.0" class="t" text-anchor="middle">状态：已送达</text><rect x="790.0" y="163.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="825.0" y="176.0" class="t" text-anchor="middle">状态：已读</text></svg></div>
+    <figcaption><b>图 5</b>　一个条目的处理流程。打进 pane 的只是一行标题和一条读取命令，正文由 agent 自己拉。Prowl 记三个状态：排队、已送达、已读。</figcaption>
+  </figure>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 832 606" width="832" height="606" role="img" aria-label="直接投递：对方工作中也立即送，只有卡在确认框时才排队" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="596" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="596" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="596" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="596" class="ll"/><rect x="511.0" y="108.0" width="10" height="226.0" rx="3" class="bar work"/><rect x="511.0" y="334.0" width="10" height="172.0" rx="3" class="bar block"/><rect x="511.0" y="506.0" width="10" height="90.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="116.0" y="37.5" class="tb" text-anchor="middle">Lead</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="516.0" y="37.5" class="tb" text-anchor="middle">Dev</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="716.0" y="37.5" class="tb inv" text-anchor="middle">你</text><line x1="8.0" y1="84" x2="824.0" y2="84" class="dv"/><rect x="332.0" y="75.0" width="167.9" height="18.0" rx="3" class="lbg"/><text x="416.0" y="88.0" class="td" text-anchor="middle">① 对方正在工作：照样立即送</text><g class="ar "><polyline points="123.0,138.0 300.0,138.0"/><polygon points="309.0,138.0 300.0,142.2 300.0,133.8"/></g><rect x="147.8" y="116.0" width="136.5" height="18.0" rx="3" class="lbg"/><text x="216.0" y="129.0" class="t m" text-anchor="middle">prowl message dev</text><g class="ar key"><polyline points="323.0,176.0 500.0,176.0"/><polygon points="509.0,176.0 500.0,180.2 500.0,171.8"/></g><rect x="375.0" y="154.0" width="82.0" height="18.0" rx="3" class="lbg"/><text x="416.0" y="167.0" class="t" text-anchor="middle">立即打入一行</text><rect x="268.0" y="184.0" width="96.0" height="28" rx="6" class="nt "/><text x="316.0" y="202.0" class="t" text-anchor="middle">状态：已送达</text><rect x="412.7" y="224.0" width="206.6" height="60" rx="6" class="nt "/><text x="516.0" y="242.0" class="t" text-anchor="middle">怎么处理由 runtime 决定</text><text x="516.0" y="258.0" class="t" text-anchor="middle">Codex：并入当前回合</text><text x="516.0" y="274.0" class="t" text-anchor="middle">Claude Code：排在当前回合之后</text><line x1="8.0" y1="310" x2="824.0" y2="310" class="dv"/><rect x="338.0" y="301.0" width="155.9" height="18.0" rx="3" class="lbg"/><text x="416.0" y="314.0" class="td" text-anchor="middle">② 对方卡在确认框：先排队</text><rect x="468.0" y="334.0" width="96.0" height="28" rx="6" class="nt warn"/><text x="516.0" y="352.0" class="t" text-anchor="middle">权限确认框</text><g class="ar "><polyline points="123.0,404.0 300.0,404.0"/><polygon points="309.0,404.0 300.0,408.2 300.0,399.8"/></g><rect x="147.8" y="382.0" width="136.5" height="18.0" rx="3" class="lbg"/><text x="216.0" y="395.0" class="t m" text-anchor="middle">prowl message dev</text><rect x="245.0" y="412.0" width="142.0" height="44" rx="6" class="nt warn"/><text x="316.0" y="430.0" class="t" text-anchor="middle">此时打字会被当成答案</text><text x="316.0" y="446.0" class="t" text-anchor="middle">状态：排队</text><g class="ar "><polyline points="709.0,498.0 532.0,498.0"/><polygon points="523.0,498.0 532.0,493.8 532.0,502.2"/></g><rect x="581.0" y="476.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="616.0" y="489.0" class="t" text-anchor="middle">回答确认框</text><g class="ar key"><polyline points="323.0,536.0 500.0,536.0"/><polygon points="509.0,536.0 500.0,540.2 500.0,531.8"/></g><rect x="381.0" y="514.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="416.0" y="527.0" class="t" text-anchor="middle">解除后送达</text><rect x="268.0" y="544.0" width="96.0" height="28" rx="6" class="nt "/><text x="316.0" y="562.0" class="t" text-anchor="middle">状态：已送达</text></svg></div>
+    <figcaption><b>图 6</b>　两种情形。① 对方正在工作，照样立即打入，之后怎么接由 runtime 决定。② 对方卡在权限确认框时，任何文字都会被当成答案，所以先排队，等人回答之后再送。</figcaption>
+  </figure>
+  <div class="tw"><table>
+    <tr><th>Runtime</th><th>工作中收到一行输入时</th></tr>
+    <tr><td class="k">Claude Code 2.1.318</td><td>进它自己的队列，当前回合结束后处理。12 月 20 日的演练里，工作中的 Claude Code 成员在送达后 7–33 秒就读了条目，然后继续干活</td></tr>
+    <tr><td class="k">Codex 0.166.0</td><td>并入当前回合</td></tr>
+    <tr><td class="k">其他 runtime</td><td>没有测过</td></tr>
+  </table></div>
+  <p class="note">上表是 2026-11-06 的实测记录（docs-ai 089.008），这次没有重测。它带来一个已知的限制：在 Claude Code 上，发给工作中 agent 的「停一下」要等当前回合结束才被看到。以后如果需要强制打断，可以单独加一个显式的中断操作，不在这次范围内。</p>
+
+  <h3>怎么确认一行 [Prowl] 是真的</h3>
+  <p>打进 pane 的那一行只是一个指针，不是凭据。任何能往 pane 里打字的东西都能伪造它，所以不靠它本身来建立信任：</p>
+  <ul>
+    <li><b>发送方的身份在入库时就确定了。</b>成员执行 <code>prowl message</code> 或 <code>prowl mission assign</code> 时，Prowl 从调用进程的归属判断它是谁，和今天判断 <code>dispatch-complete</code> 来自哪个 pane 是同一套机制，不靠它自己声明。</li>
+    <li><b>每一行都带条目编号，agent 只按 Prowl 返回的内容行事。</b>它执行 <code>prowl inbox read</code> 或 <code>prowl task read</code>，拿到的发送方和正文都来自库里。一行伪造的文字背后没有条目，一读就落空。</li>
+    <li><b>所以不需要在行里放短时 token。</b>agent 验证 token 的唯一办法也是去问 Prowl，而条目编号已经是这次查询。</li>
+    <li><b>成员的 pane 不接受别的 agent 用 <code>prowl send</code> 和 <code>prowl key</code> 打字。</b>同一个团队的成员也包括在内：它们之间用 <code>prowl message</code> 和任务沟通，由 Prowl 来打那一行。读别人的屏幕不受限制，方便 lead 排查。人的输入和手机端不受影响。</li>
+    <li><b>token 用在反方向。</b>个别情况下 Prowl 认不出调用方（比如 Codex 的共享后台进程），成员用启动时环境里的 Mission token 表明身份，workflow 今天就是这么做的。</li>
+  </ul>
+
+  <h3>「状态记得对」指什么</h3>
+  <ul>
+    <li><b>每个条目三个状态。</b>排队、已送达（文字已经打进去并提交）、已读（agent 执行了读取命令）。至于 agent 读完做了什么，Prowl 不管。</li>
+    <li><b>任务可以同时挂多个。</b>今天一个 pane 只能有一个待完成的派发。直接投递之后，每个任务有自己的编号，完成命令里带着编号（<code>prowl task done T4</code>），先做哪个由成员自己安排，回执不会对错。</li>
+    <li><b>状态由宿主判断，不靠 agent 自觉。</b>成员的回合结束了，没有还在跑的后台任务，手上却还有没交回执的任务，Prowl 先补一句提醒（和 workflow 现在的做法一样），仍没有就通知 lead。不设「巡逻 agent」。</li>
+    <li><b>不是每个条目都要叫醒人。</b>任务、消息、提问、被退回的任务会开始一个回合。「已接受」这类不需要行动的通知不单独叫醒空闲的成员，跟着下一行一起送。</li>
+    <li><b>要干的活走任务，不走消息。</b>消息没有回执，结构上没人知道它还没做完。演练里 lead 用消息追加了三项要求，随后自己忘了，就接受了任务。</li>
+    <li><b>只做很短的合并。</b>一两秒内到达同一目标的多条合成一行；排队期间攒下的也合成一行。</li>
+    <li><b>草稿保护不变。</b>输入框里有草稿、正在用输入法、或 2 秒内有本地编辑时，都不往里打字。</li>
+    <li><b>防止互相唤醒失控。</b>每个 Mission 有唤醒额度；通知不会被自动回复；重复条目会被丢弃。额度用完时 Mission 暂停，并在「待你处理」里出现一条。</li>
+  </ul>
+</section>
+
+<section id="escalation">
+  <h2><span class="n">07</span>上报与回复</h2>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 832 548" width="832" height="548" role="img" aria-label="一个问题沿着树逐级上报到人，回复沿原路返回" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="538" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="538" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="538" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="538" class="ll"/><rect x="711.0" y="70.0" width="10" height="54.0" rx="3" class="bar work"/><rect x="311.0" y="202.0" width="10" height="94.0" rx="3" class="bar work"/><rect x="311.0" y="410.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="711.0" y="486.0" width="10" height="52.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="116.0" y="29.0" class="tb inv" text-anchor="middle">你</text><text x="116.0" y="45.0" class="ts inv" text-anchor="middle">待你处理</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">总管</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">Mission A 的上级</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="516.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="516.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="716.0" y="29.0" class="tb" text-anchor="middle">Lead</text><text x="716.0" y="45.0" class="ts" text-anchor="middle">Mission A 的发言人</text><g class="ar "><polyline points="709.0,116.0 532.0,116.0"/><polygon points="523.0,116.0 532.0,111.8 532.0,120.2"/></g><rect x="536.6" y="78.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="616.0" y="91.0" class="t m" text-anchor="middle">prowl mission report</text><text x="616.0" y="107.0" class="t m" text-anchor="middle">--kind question</text><rect x="657.0" y="124.0" width="118.0" height="28" rx="6" class="nt "/><text x="716.0" y="142.0" class="t" text-anchor="middle">结束回合，等回复</text><g class="ar key"><polyline points="509.0,194.0 332.0,194.0"/><polygon points="323.0,194.0 332.0,189.8 332.0,198.2"/></g><rect x="336.4" y="172.0" width="159.3" height="18.0" rx="3" class="lbg"/><text x="416.0" y="185.0" class="t" text-anchor="middle">[Prowl] Mission A 提问</text><rect x="245.0" y="202.0" width="142.0" height="28" rx="6" class="nt "/><text x="316.0" y="220.0" class="t" text-anchor="middle">自己答不了，继续上报</text><g class="ar "><polyline points="323.0,288.0 500.0,288.0"/><polygon points="509.0,288.0 500.0,292.2 500.0,283.8"/></g><rect x="336.6" y="250.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="416.0" y="263.0" class="t m" text-anchor="middle">prowl mission report</text><text x="416.0" y="279.0" class="t m" text-anchor="middle">--kind question</text><g class="ar key"><polyline points="509.0,326.0 132.0,326.0"/><polygon points="123.0,326.0 132.0,321.8 132.0,330.2"/></g><rect x="246.6" y="304.0" width="138.9" height="18.0" rx="3" class="lbg"/><text x="316.0" y="317.0" class="t" text-anchor="middle">待你处理 +1，系统通知</text><g class="ar "><polyline points="123.0,364.0 500.0,364.0"/><polygon points="509.0,364.0 500.0,368.2 500.0,359.8"/></g><rect x="263.0" y="342.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="316.0" y="355.0" class="t" text-anchor="middle">在条目里输入回复</text><g class="ar "><polyline points="509.0,402.0 332.0,402.0"/><polygon points="323.0,402.0 332.0,397.8 332.0,406.2"/></g><rect x="359.2" y="380.0" width="113.7" height="18.0" rx="3" class="lbg"/><text x="416.0" y="393.0" class="t" text-anchor="middle">[Prowl] 人的回复</text><g class="ar "><polyline points="323.0,440.0 500.0,440.0"/><polygon points="509.0,440.0 500.0,444.2 500.0,435.8"/></g><rect x="340.3" y="418.0" width="151.4" height="18.0" rx="3" class="lbg"/><text x="416.0" y="431.0" class="t m" text-anchor="middle">prowl mission reply</text><g class="ar key"><polyline points="523.0,478.0 700.0,478.0"/><polygon points="709.0,478.0 700.0,482.2 700.0,473.8"/></g><rect x="553.2" y="456.0" width="125.7" height="18.0" rx="3" class="lbg"/><text x="616.0" y="469.0" class="t" text-anchor="middle">[Prowl] 上级的回复</text><rect x="668.0" y="486.0" width="96.0" height="28" rx="6" class="nt "/><text x="716.0" y="504.0" class="t" text-anchor="middle">继续干活</text></svg></div>
+    <figcaption><b>图 7</b>　lead 提问后就结束回合。问题先到它的上级；上级答不了，就用同一条命令继续上报，最后进入你的「待你处理」。你的回复沿原路返回。每一跳都只是一行文字，中间没有任何 agent 在等待。</figcaption>
+  </figure>
+  <p>人始终可以绕过这条线：任何成员都是一个真实的 pane，你可以直接点进去打字。「待你处理」只是把必须由人决定的事集中起来，免得你去翻每个 pane。</p>
+</section>
+
+<section id="adjudication">
+  <h2><span class="n">08</span>裁定与关卡</h2>
+  <p>成员交了活，或者子 Mission 交了结果，上级怎么决定下一步：验收、返工，还是跑某个 workflow？如果全靠团队的提示词和模型自觉，结果不可靠。提案把它分成三层：</p>
+  <div class="tw"><table>
+    <tr><th>层</th><th>谁负责</th><th>内容</th><th>例子</th></tr>
+    <tr><td class="k">结构</td><td>Prowl 强制</td><td>每个提交的任务都必须被裁定，去向只有三种</td><td>接受、退回返工、取消</td></tr>
+    <tr><td class="k">关卡</td><td>团队文件声明，Prowl 执行</td><td>固定的环节，不靠 lead 记得</td><td>dev 提交后先跑 Review Loop；所有任务裁定完才能发结果汇报；结果汇报必须有「验证」一节</td></tr>
+    <tr><td class="k">判断</td><td>lead</td><td>结果够不够好，接下来拆什么、派给谁</td><td>按 <code>protocol.md</code> 里写的协作方式</td></tr>
+  </table></div>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 770 236" width="770" height="236" role="img" aria-label="任务的状态：提交之后必须被接受或退回，退回的任务回到进行中" class="dg"><rect x="20" y="80" width="120" height="46" rx="8" class="bx "/><text x="80.0" y="107.0" class="tb" text-anchor="middle">已派发</text><rect x="200" y="80" width="120" height="46" rx="8" class="bx "/><text x="260.0" y="107.0" class="tb" text-anchor="middle">进行中</text><rect x="380" y="80" width="120" height="46" rx="8" class="bx key"/><text x="440.0" y="107.0" class="tb" text-anchor="middle">已提交</text><rect x="620" y="20" width="120" height="46" rx="8" class="bx "/><text x="680.0" y="47.0" class="tb" text-anchor="middle">已接受</text><rect x="620" y="140" width="120" height="46" rx="8" class="bx "/><text x="680.0" y="167.0" class="tb" text-anchor="middle">已退回</text><g class="ar "><polyline points="140.0,103.0 189.0,103.0"/><polygon points="198.0,103.0 189.0,107.2 189.0,98.8"/></g><g class="ar "><polyline points="320.0,103.0 369.0,103.0"/><polygon points="378.0,103.0 369.0,107.2 369.0,98.8"/></g><rect x="310.5" y="61.0" width="77.0" height="18.0" rx="3" class="lbg"/><text x="349.0" y="74.0" class="t m" text-anchor="middle">task done</text><g class="ar "><polyline points="500.0,95.0 609.6,51.3"/><polygon points="618.0,48.0 611.2,55.2 608.1,47.4"/></g><rect x="506.1" y="45.0" width="91.8" height="18.0" rx="3" class="lbg"/><text x="552.0" y="58.0" class="t m" text-anchor="middle">task accept</text><g class="ar "><polyline points="500.0,111.0 609.6,154.7"/><polygon points="618.0,158.0 608.1,158.6 611.2,150.8"/></g><rect x="506.1" y="145.0" width="91.8" height="18.0" rx="3" class="lbg"/><text x="552.0" y="158.0" class="t m" text-anchor="middle">task return</text><g class="ar "><polyline points="680.0,186.0 680.0,214.0 260.0,214.0 260.0,137.0"/><polygon points="260.0,128.0 264.2,137.0 255.8,137.0"/></g><rect x="345.0" y="195.0" width="250.0" height="18.0" rx="3" class="lbg"/><text x="470.0" y="208.0" class="t" text-anchor="middle">返工：同一个任务编号，默认回到同一个会话</text><text x="440.0" y="48.0" class="ts" text-anchor="middle">由派任务的一方裁定</text></svg></div>
+    <figcaption><b>图 8</b>　任务的状态。「已提交」不等于完成：派任务的一方必须执行 <code>prowl task accept</code> 或 <code>prowl task return</code>。没裁定的任务一直留在台账里，也会挡住结果汇报。今天的派发记录只有「完成」，没有验收这一步。</figcaption>
+  </figure>
+
+  <h3>在团队里跑 workflow 是标准用法</h3>
+  <p>workflow 的固定流程视为可信。关卡把 workflow 从头跑到尾，中间的来回 lead 不参与，只在结束后看最终结论、做最终判断。</p>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 832 494" width="832" height="494" role="img" aria-label="关卡把 Review Loop 跑完，lead 只看最终结论并做最终判断" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="484" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="484" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="484" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="484" class="ll"/><rect x="511.0" y="70.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="711.0" y="186.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="511.0" y="224.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="711.0" y="262.0" width="10" height="78.0" rx="3" class="bar work"/><rect x="111.0" y="394.0" width="10" height="90.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="116.0" y="37.5" class="tb" text-anchor="middle">Lead</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="516.0" y="37.5" class="tb" text-anchor="middle">Dev</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="716.0" y="37.5" class="tb" text-anchor="middle">Reviewer</text><g class="ar "><polyline points="509.0,100.0 332.0,100.0"/><polygon points="323.0,100.0 332.0,95.8 332.0,104.2"/></g><rect x="344.0" y="78.0" width="143.9" height="18.0" rx="3" class="lbg"/><text x="416.0" y="91.0" class="t m" text-anchor="middle">prowl task done T2</text><rect x="201.3" y="108.0" width="229.4" height="28" rx="6" class="nt key"/><text x="316.0" y="126.0" class="t" text-anchor="middle">关卡：dev 的提交先跑 Review Loop</text><g class="ar "><polyline points="323.0,178.0 700.0,178.0"/><polygon points="709.0,178.0 700.0,182.2 700.0,173.8"/></g><rect x="417.4" y="156.0" width="197.2" height="18.0" rx="3" class="lbg"/><text x="516.0" y="169.0" class="t" text-anchor="middle">启动 Review Loop（workflow）</text><g class="ar "><polyline points="709.0,216.0 532.0,216.0"/><polygon points="523.0,216.0 532.0,211.8 532.0,220.2"/></g><rect x="557.6" y="194.0" width="116.8" height="18.0" rx="3" class="lbg"/><text x="616.0" y="207.0" class="t" text-anchor="middle">第 1 轮：2 条问题</text><g class="ar "><polyline points="523.0,254.0 700.0,254.0"/><polygon points="709.0,254.0 700.0,258.2 700.0,249.8"/></g><rect x="581.0" y="232.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="616.0" y="245.0" class="t" text-anchor="middle">修复并答复</text><rect x="491.0" y="262.0" width="250.0" height="28" rx="6" class="nt "/><text x="616.0" y="280.0" class="t" text-anchor="middle">workflow 内部的来回，lead 不参与</text><g class="ar "><polyline points="709.0,332.0 332.0,332.0" stroke-dasharray="5 4"/><polygon points="323.0,332.0 332.0,327.8 332.0,336.2"/></g><rect x="463.6" y="310.0" width="104.8" height="18.0" rx="3" class="lbg"/><text x="516.0" y="323.0" class="t" text-anchor="middle">最终结论：clean</text><g class="ar key"><polyline points="309.0,386.0 132.0,386.0"/><polygon points="123.0,386.0 132.0,381.8 132.0,390.2"/></g><rect x="154.7" y="348.0" width="122.6" height="34.0" rx="3" class="lbg"/><text x="216.0" y="361.0" class="t" text-anchor="middle">[Prowl] T2 已提交</text><text x="216.0" y="377.0" class="t" text-anchor="middle">审查结论：clean</text><rect x="45.0" y="394.0" width="142.0" height="28" rx="6" class="nt "/><text x="116.0" y="412.0" class="t" text-anchor="middle">最终判断：范围和衔接</text><g class="ar "><polyline points="123.0,464.0 300.0,464.0"/><polygon points="309.0,464.0 300.0,468.2 300.0,459.8"/></g><rect x="136.6" y="442.0" width="158.8" height="18.0" rx="3" class="lbg"/><text x="216.0" y="455.0" class="t m" text-anchor="middle">prowl task accept T2</text></svg></div>
+    <figcaption><b>图 9</b>　dev 提交后，关卡启动 Review Loop。reviewer 报问题、dev 修、再审，这些都发生在 workflow 内部。结束后 lead 只收到一行最终结论，它判断的是审查管不到的事：范围对不对，和别的任务衔接得上吗。</figcaption>
+  </figure>
+  <div class="tw"><table>
+    <tr><th>审查的最终结论</th><th>之后</th></tr>
+    <tr><td class="k"><code>clean</code></td><td>通知 lead，由它接受或退回</td></tr>
+    <tr><td class="k"><code>not clean</code></td><td>跑满轮次仍有问题。通知 lead 并附上未解决的问题，lead 决定退回、接受并记下遗留，或者上报</td></tr>
+    <tr><td class="k"><code>needs user decision</code></td><td>作为一个提问交给 lead。在 Mission 里，成员的「上级」是 lead，不是你。lead 能答就答，答不了再用提问汇报往上送，只有树根才会进「待你处理」（演练后修改，见第 19 节）</td></tr>
+  </table></div>
+  <ul>
+    <li><b>提交带着 Prowl 量出来的事实。</b>每次提交，Prowl 附上当时的 HEAD、未提交的文件数、还在工作的成员。裁定的人看的是事实，不是成员的一句「工作区干净」。</li>
+    <li><b>还有活没了时，结果汇报发不出去。</b>有任务没裁定、有成员还在工作、或有成员没读的条目时，Prowl 拒绝结果汇报；发言人可以强制发出，汇报里会列出当时没了的东西。</li>
+    <li><b>关卡的通知把结论写在标题里</b>，并且先给 workflow 的最终总结，再给成员当初的报告，因为关卡期间代码可能又改过。</li>
+    <li><b>返工有上限。</b>同一个任务被退回超过 2 次，Prowl 不再送回成员，而是进「待你处理」，防止 lead 和成员之间无限打转。返工沿用同一个任务编号，默认回到同一个成员的同一个会话。</li>
+    <li><b>对子 Mission 也一样。</b>子 Mission 的结果汇报就是一次提交，上级接受或退回。退回的话，那个 Mission 的 lead 收到一个后续任务。</li>
+    <li><b>lead 忘了裁定怎么办。</b>它的回合结束时还有已提交未裁定的任务，Prowl 补一行提醒。这和成员没交回执时的处理是同一个机制。</li>
+    <li><b>关卡不是又一套流程语言。</b>第一版只有两种：成员提交后跑一个 workflow；结果汇报要求指定章节。「任务都已裁定才能发结果」属于结构层，所有团队都生效。更复杂的固定流程写成 workflow，由关卡去触发。</li>
+    <li><b>临时团队没有关卡</b>，但结构层仍然生效：任务照样要被裁定。</li>
+  </ul>
+<pre><code>gates:
+  submit:                         <span class="c"># when a member runs `task done`</span>
+    dev: { run: review }          <span class="c"># run the `review` workflow to its end, then tell the lead</span>
+  result:                         <span class="c"># before the spokesperson can send a result report</span>
+    require: all-tasks-settled
+    sections: [Summary, Changes, Verification, Open Questions]</code></pre>
+</section>
+
+<section id="lifecycle">
+  <h2><span class="n">09</span>生命周期与恢复</h2>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 920 216" width="920" height="216" role="img" aria-label="Mission 的状态：运行中、已暂停、已中断、已完成、已关闭，以及终态已归档" class="dg"><rect x="20" y="110" width="220" height="46" rx="8" class="bx key"/><text x="130.0" y="137.0" class="tb" text-anchor="middle">运行中</text><rect x="20" y="10" width="105" height="40" rx="8" class="bx "/><text x="72.5" y="34.0" class="tb" text-anchor="middle">已暂停</text><rect x="135" y="10" width="105" height="40" rx="8" class="bx "/><text x="187.5" y="34.0" class="tb" text-anchor="middle">已中断</text><rect x="330" y="110" width="130" height="46" rx="8" class="bx "/><text x="395.0" y="137.0" class="tb" text-anchor="middle">已完成</text><rect x="550" y="110" width="130" height="46" rx="8" class="bx "/><text x="615.0" y="137.0" class="tb" text-anchor="middle">已关闭</text><rect x="770" y="110" width="130" height="46" rx="8" class="bx "/><text x="835.0" y="128.5" class="tb" text-anchor="middle">已归档</text><text x="835.0" y="145.5" class="ts" text-anchor="middle">终态</text><g class="ar "><polyline points="50.0,110.0 50.0,61.0"/><polygon points="50.0,52.0 54.2,61.0 45.8,61.0"/></g><g class="ar "><polyline points="95.0,50.0 95.0,99.0"/><polygon points="95.0,108.0 90.8,99.0 99.2,99.0"/></g><rect x="15.0" y="83.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="44.0" y="96.0" class="t" text-anchor="end">暂停</text><rect x="96.0" y="61.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="101.0" y="74.0" class="t" text-anchor="start">继续</text><g class="ar "><polyline points="165.0,110.0 165.0,61.0"/><polygon points="165.0,52.0 169.2,61.0 160.8,61.0"/></g><g class="ar "><polyline points="210.0,50.0 210.0,99.0"/><polygon points="210.0,108.0 205.8,99.0 214.2,99.0"/></g><rect x="106.0" y="83.0" width="58.0" height="18.0" rx="3" class="lbg"/><text x="159.0" y="96.0" class="t" text-anchor="end">应用重启</text><rect x="211.0" y="61.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="216.0" y="74.0" class="t" text-anchor="start">恢复</text><g class="ar "><polyline points="240.0,124.0 319.0,124.0"/><polygon points="328.0,124.0 319.0,128.2 319.0,119.8"/></g><rect x="249.0" y="103.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="284.0" y="116.0" class="t" text-anchor="middle">结果被接受</text><g class="ar "><polyline points="330.0,144.0 251.0,144.0"/><polygon points="242.0,144.0 251.0,139.8 251.0,148.2"/></g><rect x="237.0" y="153.0" width="94.0" height="18.0" rx="3" class="lbg"/><text x="284.0" y="166.0" class="t" text-anchor="middle">退回或追加任务</text><g class="ar "><polyline points="460.0,133.0 539.0,133.0"/><polygon points="548.0,133.0 539.0,137.2 539.0,128.8"/></g><rect x="487.0" y="112.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="504.0" y="125.0" class="t" text-anchor="middle">关闭</text><text x="504.0" y="152.0" class="ts" text-anchor="middle">或 3 天无活动</text><g class="ar "><polyline points="680.0,133.0 759.0,133.0"/><polygon points="768.0,133.0 759.0,137.2 759.0,128.8"/></g><rect x="700.0" y="112.0" width="47.9" height="18.0" rx="3" class="lbg"/><text x="724.0" y="125.0" class="t" text-anchor="middle">3 天后</text><g class="ar "><polyline points="615.0,156.0 615.0,200.0 130.0,200.0 130.0,167.0"/><polygon points="130.0,158.0 134.2,167.0 125.8,167.0"/></g><rect x="309.0" y="181.0" width="142.0" height="18.0" rx="3" class="lbg"/><text x="380.0" y="194.0" class="t" text-anchor="middle">重开：成员带原会话恢复</text></svg></div>
+    <figcaption><b>图 10</b>　Mission 的状态。「已完成」和「已关闭」是两步，「已归档」是终态。运行中、已暂停、已中断的 Mission 永远不会被自动处理。</figcaption>
+  </figure>
+  <div class="tw"><table>
+    <tr><th>状态</th><th>含义</th><th>怎么到下一步</th></tr>
+    <tr><td class="k">已完成</td><td>上级接受了结果汇报。成员的 pane 都留着，还可以退回或追加任务</td><td>上级或人关闭；或者 3 天没有任何活动后自动关闭，关闭前一天在「待你处理」里提醒</td></tr>
+    <tr><td class="k">已关闭</td><td>成员都已解散，pane 已关。会话 ID 还在，可以整体重开</td><td>3 天后自动归档</td></tr>
+    <tr><td class="k">已归档</td><td>终态。从侧边栏和面板里消失，历史里只留一条摘要和结果链接，不能再恢复</td><td>无</td></tr>
+  </table></div>
+  <ul>
+    <li><b>关闭是一个明确的动作。</b>agent 用 <code>prowl mission close</code>，人在 Mission 面板或侧边栏上点关闭，两者都会关掉这个 Mission 的全部 pane。关闭前先让 lead 做一次回顾，把配合上的教训写进团队记忆（临时团队跳过）。成员手上还有没提交的任务时拒绝关闭，除非强制。</li>
+    <li><b>重开。</b>已关闭的 Mission 可以用 <code>prowl mission reopen</code> 整体恢复：每个成员都带着原会话重新启动。这和应用重启后的恢复是同一套机制。</li>
+    <li><b>worktree 不属于 Mission。</b>关闭不动它，所以之后可以在同一个 worktree 上重开刚才的 Mission，也可以起一个新的团队。</li>
+    <li><b>归档时顺手清理 worktree</b>，复用现有的安全检查。worktree 是这个 Mission 自己创建的，而且「清理已合并的 worktree」那套检查没发现任何只存在于本地的工作，就把它归档（不直接删除，之后由已有的「归档后自动删除」期限处理）。检查发现了东西、worktree 是人手动建的，或者上面还有别的未归档 Mission，都不碰。</li>
+  </ul>
+
+  <h3>成员的会话由 lead 决定</h3>
+  <p>每个 Mission 的 lead 都是一个新会话，在这个 Mission 存续期间一直是它。成员交了活之后，会话留着不动。lead 派下一个活的时候自己选：</p>
+  <div class="tw"><table>
+    <tr><th>lead 的选择</th><th>命令</th><th>适合</th></tr>
+    <tr><td class="k">接着用</td><td><code>prowl mission assign dev-1 …</code></td><td>返工，或者和上一个任务相关的后续。上下文还在</td></tr>
+    <tr><td class="k">换一个新会话</td><td><code>prowl mission assign dev --new …</code></td><td>不相干的新任务，或者上一个会话的上下文已经很满</td></tr>
+    <tr><td class="k">解散</td><td><code>prowl mission dismiss dev-1</code></td><td>活干完了。pane 关掉，会话 ID 还记着，之后可以用 <code>--resume dev-1</code> 叫回来</td></tr>
+  </table></div>
+  <p>团队文件只能给一个默认建议，不定死。</p>
+  <ul>
+    <li><b>lead 可以被替换。</b>台账（任务、状态、结果）存在 Prowl 的库里，不在 lead 的上下文里。<code>prowl mission status</code> 能把它紧凑地读回来。上下文被压缩、会话丢失或交接之后，新的 lead 读一遍台账就能接着干。</li>
+  </ul>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 832 494" width="832" height="494" role="img" aria-label="应用重启后恢复一个 Mission：成员带原会话重启，排队的条目补送" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="484" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="484" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="484" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="484" class="ll"/><rect x="511.0" y="70.0" width="10" height="60.0" rx="3" class="bar work"/><rect x="711.0" y="70.0" width="10" height="60.0" rx="3" class="bar work"/><rect x="511.0" y="416.0" width="10" height="68.0" rx="3" class="bar work"/><rect x="711.0" y="454.0" width="10" height="30.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="116.0" y="37.5" class="tb inv" text-anchor="middle">你</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="516.0" y="37.5" class="tb" text-anchor="middle">Lead</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="716.0" y="37.5" class="tb" text-anchor="middle">Dev</text><rect x="491.0" y="80.0" width="250.0" height="28" rx="6" class="nt "/><text x="616.0" y="98.0" class="t" text-anchor="middle">Mission 正常运行，成员都在干活</text><line x1="8.0" y1="144" x2="824.0" y2="144" class="dv"/><rect x="293.8" y="135.0" width="244.5" height="18.0" rx="3" class="lbg"/><text x="416.0" y="148.0" class="td" text-anchor="middle">Prowl 更新并重启：所有 agent 进程结束</text><rect x="198.2" y="168.0" width="235.6" height="44" rx="6" class="nt key"/><text x="316.0" y="186.0" class="t" text-anchor="middle">库里还在：Mission、成员的会话 ID、</text><text x="316.0" y="202.0" class="t" text-anchor="middle">任务、没送出的条目</text><rect x="491.0" y="224.0" width="250.0" height="28" rx="6" class="nt warn"/><text x="616.0" y="242.0" class="t" text-anchor="middle">Mission 显示为「已中断」</text><g class="ar "><polyline points="123.0,294.0 300.0,294.0"/><polygon points="309.0,294.0 300.0,298.2 300.0,289.8"/></g><rect x="181.0" y="272.0" width="70.0" height="18.0" rx="3" class="lbg"/><text x="216.0" y="285.0" class="t" text-anchor="middle">点「恢复」</text><g class="ar "><polyline points="323.0,332.0 500.0,332.0"/><polygon points="509.0,332.0 500.0,336.2 500.0,327.8"/></g><rect x="363.0" y="310.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="416.0" y="323.0" class="t" text-anchor="middle">带原会话重新启动</text><g class="ar "><polyline points="323.0,370.0 700.0,370.0"/><polygon points="709.0,370.0 700.0,374.2 700.0,365.8"/></g><rect x="463.0" y="348.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="516.0" y="361.0" class="t" text-anchor="middle">带原会话重新启动</text><g class="ar key"><polyline points="323.0,408.0 500.0,408.0"/><polygon points="509.0,408.0 500.0,412.2 500.0,403.8"/></g><rect x="341.2" y="386.0" width="149.7" height="18.0" rx="3" class="lbg"/><text x="416.0" y="399.0" class="t" text-anchor="middle">[Prowl] 补送排队的通知</text><g class="ar key"><polyline points="323.0,446.0 700.0,446.0"/><polygon points="709.0,446.0 700.0,450.2 700.0,441.8"/></g><rect x="415.2" y="424.0" width="201.5" height="18.0" rx="3" class="lbg"/><text x="516.0" y="437.0" class="t" text-anchor="middle">[Prowl] 任务 T2 被中断，请继续</text></svg></div>
+    <figcaption><b>图 11</b>　应用重启。Prowl 更新很频繁，每次更新都是一次重启，所有 agent 进程都会结束。库里留着 Mission、成员的原生会话 ID、任务和没送出的条目，所以可以让成员带着原会话重新启动，再把排队的条目补上。</figcaption>
+  </figure>
+
+  <h3>上限和控制开关</h3>
+  <p>agent 自己起 Mission 不需要人批准，靠上限兜底。</p>
+  <div class="tw"><table>
+    <tr><th>上限</th><th>默认值</th><th>超过时</th></tr>
+    <tr><td class="k">树的深度</td><td>3 层 Mission</td><td>拒绝启动</td></tr>
+    <tr><td class="k">每个 Mission 的成员数</td><td>6</td><td>拒绝启动</td></tr>
+    <tr><td class="k">同时存活的 Mission 成员总数</td><td>20</td><td>拒绝启动</td></tr>
+    <tr><td class="k">唤醒熔断</td><td>放宽到正常使用碰不到</td><td>Mission 暂停，进「待你处理」</td></tr>
+  </table></div>
+  <ul>
+    <li><b>「存活」怎么算。</b>只算挂在某个 Mission 下的成员，你自己手动开的 agent 不计入。空闲的也算，因为它随时会被唤醒；已解散的不算。所以 lead 及时解散干完活的成员，名额就能周转。</li>
+    <li><b>唤醒熔断</b>防的是两个 agent 互相回复停不下来，不是正常使用。</li>
+    <li><b>可以调，也可以临时放开。</b>所有上限都在全局设置里。撞到上限时 agent 可以向上申请，「待你处理」里出现一条，带三个选择：只允许这一次、在这个 Mission 内放宽、拒绝。</li>
+    <li><b>全局暂停。</b>工具栏上一个「暂停所有 Mission」。暂停后 Prowl 不再投递任何条目，正在跑的回合自然结束，然后全部停下。</li>
+    <li><b>可选的批准开关。</b>设置里「agent 启动 Mission 前需要我确认」，默认关。</li>
+    <li><b>权限确认框</b>仍然只由人回答。成员卡住时 lead 会收到一条通知，知道它在等人，不会干等。</li>
+    <li><b>新 worktree 上的「信任这个文件夹」。</b>新建的 worktree 对 runtime 来说是没见过的目录，成员一启动就可能卡在信任确认上，演练里 Pi 就遇到了。办法是给 Agent Profile 加一个启动选项「信任项目文件夹」：打开后，只要启动目录是你加进 Prowl 的仓库或它的 worktree，就带上该 runtime 的信任参数。启动 Mission 前 Prowl 还会预检一遍，哪个岗位可能被问到，在启动那一刻就告诉你。</li>
+  </ul>
+</section>
+
+<section id="workflow">
+  <h2><span class="n">10</span>与 Workflow 的关系</h2>
+  <div class="tw"><table>
+    <tr><th></th><th>Workflow</th><th>团队</th></tr>
+    <tr><td class="k">谁决定下一步</td><td>Prowl，按 YAML 里的步骤</td><td>lead，按它的岗位说明</td></tr>
+    <tr><td class="k">范围</td><td>一个 worktree，一次运行</td><td>一棵跨 worktree 的树，没有固定终点</td></tr>
+    <tr><td class="k">适合</td><td>固定流程：review loop、交接</td><td>策划、拆分、并行推进</td></tr>
+  </table></div>
+  <p>两者共用 bundle 格式、三种来源（内置、用户、仓库）、岗位到本机 Profile 的绑定、启动通路、往 pane 里送提示的通路和历史界面。团队可以点名成员能用哪些 workflow，也可以用关卡在固定的时刻触发它们。不引入第二套步骤语言。</p>
+</section>
+
+<section id="bundle">
+  <h2><span class="n">11</span>团队文件与临时团队</h2>
+  <p>一个目录 <code>feature-team.pwlteam/</code>，里面是 <code>team.yaml</code>、每个岗位一份说明、一份协作方式。</p>
+<pre><code>schema: prowl.team/v1
+id: feature-team
+name: Feature Team
+description: Plan, implement, review, and report one feature slice.
+seats:
+  lead:
+    charter: charters/lead.md
+    start: on-start            <span class="c"># on-start | on-demand</span>
+    writes: false
+  dev:
+    charter: charters/dev.md
+    count: 1..2
+    start: on-demand
+    writes: true
+  reviewer:
+    charter: charters/reviewer.md
+    start: on-demand
+    writes: false
+    suggest: { runtime: codex }   <span class="c"># a hint, as for a workflow launch role</span>
+leader: lead
+spokesperson: lead
+protocol: protocol.md             <span class="c"># working agreement, given to the lead</span>
+workflows: { review: prowl.review-loop }
+gates:
+  submit: { dev: { run: review } }
+  result: { require: all-tasks-settled }
+children: { allow: [solo-dev], max_depth: 3 }
+limits: { max_members: 6 }</code></pre>
+  <ul>
+    <li><b>三种来源。</b>内置（<code>prowl.*</code>）、用户（<code>~/.prowl/config/teams/</code>）、仓库（<code>&lt;repo&gt;/.prowl/teams/</code>）。用户级的团队随 <code>prowl sync</code> 到你的每台设备；仓库级的团队随仓库走，给项目定义专属的团队和岗位就用它。</li>
+    <li><b>冻结副本。</b>Mission 启动时保存一份 bundle 的副本，之后改文件不影响正在运行的 Mission。</li>
+    <li><b>流程是文字，规矩是关卡。</b><code>protocol.md</code> 用自然语言告诉 lead 这个团队怎么协作。Prowl 强制的是结构、关卡和上限。</li>
+    <li><b>岗位说明要能挺过上下文压缩。</b>Claude Code 在启动时用 <code>--append-system-prompt-file</code>，它属于系统提示。Codex 用 <code>-c developer_instructions=…</code>，压缩后的表现文档没写，需要实测。其他 runtime 靠每条任务提示里带上岗位名和「重新打印岗位说明」的命令。</li>
+    <li><b>内置团队是示例。</b>Solo、Feature Team、Review Desk。它们是可以复制修改的配方。</li>
+  </ul>
+
+  <h3>临时团队</h3>
+  <p>没有团队文件也能起 Mission。agent 或人直接点名 Profile 和岗位：</p>
+<pre><code>prowl mission start --adhoc --new-worktree --branch teams-sidebar \
+      --seat lead="Opus High" --seat dev="Fable High" --seat reviewer="Pi Reviewer" --brief -</code></pre>
+  <ul>
+    <li>岗位说明由发起者写进任务说明里，没有单独的文件。</li>
+    <li>没有关卡，也没有团队记忆；上限用全局默认值。任务的验收状态照常生效。</li>
+    <li><code>prowl team save &lt;mission&gt; --as &lt;id&gt;</code> 把一个用顺了的临时团队存成团队文件。</li>
+  </ul>
+</section>
+
+<section id="agents">
+  <h2><span class="n">12</span>身份与记忆</h2>
+  <p><b>身份。</b>成员有一条持久记录：所在 Mission、岗位、名字、Profile ID、原生会话 ID，以及当前的 pane（会变）。今天 pane 的 Profile 身份只在内存里，重启后 pane 还会换新的 UUID。</p>
+  <p><b>指令和 skills。</b>带 Dedicated Home 的 Claude Code 和 Codex Profile 已经支持，也能同步。你现在用 <code>agent-compiler</code> 在 Prowl 之外把「基础规范 + 角色 + skill 清单」编译进 Profile，这说明 Prowl 自己还缺这种组合能力。本提案不包含它，可以放在后面的切片里。</p>
+
+  <h3>三种记忆：我、我们、这里</h3>
+  <p>记忆跟着它描述的对象走。按这个原则分成三种：</p>
+  <div class="tw"><table>
+    <tr><th>记忆</th><th>回答什么</th><th>例子</th><th>存在哪</th><th>怎么跟着走</th></tr>
+    <tr><td class="k">个人<br>（Profile）</td><td>我怎么做事，用户喜欢什么</td><td>用户的语言习惯；审查时先看什么</td><td><code>config/profiles/&lt;uuid&gt;/memory/</code></td><td>是 Profile 的一部分，随 sync 到每台设备</td></tr>
+    <tr><td class="k">团队<br>（Agent Team）</td><td>我们怎么配合</td><td>按模块拆比按层拆返工少；上次 Mission 的教训</td><td>用户级团队：<code>config/teams/&lt;id&gt;.pwlteam/memory/</code></td><td>是团队的一部分，随 sync 到每台设备</td></tr>
+    <tr><td class="k">项目</td><td>这个项目有什么规矩和坑</td><td>构建不能并发；某个模块的约定</td><td><code>config/projects/&lt;项目标识&gt;/memory/</code></td><td>同步到每台设备，只在有这个项目的机器上生效</td></tr>
+  </table></div>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 920 306" width="920" height="306" role="img" aria-label="三种记忆在两台 Mac 之间同步：没有对应项目的机器上，那份项目记忆处于休眠" class="dg"><rect x="16" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="32.0" y="38.0" class="tb" text-anchor="start">Mac 1：有项目 A 和项目 B</text><rect x="32" y="52" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="326.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="32" y="102" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="326.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="32" y="152" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="326.0" y="177.0" class="ts" text-anchor="end">生效</text><rect x="32" y="202" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="326.0" y="227.0" class="ts" text-anchor="end">生效</text><rect x="564" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="580.0" y="38.0" class="tb" text-anchor="start">Mac 2：只有项目 A</text><rect x="580" y="52" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="874.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="580" y="102" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="874.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="580" y="152" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="874.0" y="177.0" class="ts" text-anchor="end">生效：按项目标识对上</text><rect x="580" y="202" width="308" height="40" rx="8" class="bx "/><text x="594.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="874.0" y="227.0" class="ts" text-anchor="end">休眠：本机没有项目 B</text><rect x="390" y="104" width="140" height="64" rx="8" class="bx "/><text x="460.0" y="131.5" class="tb" text-anchor="middle">prowl sync</text><text x="460.0" y="148.5" class="ts" text-anchor="middle">私有 Git 仓库</text><g class="ar "><polyline points="356.0,126.0 379.0,126.0"/><polygon points="388.0,126.0 379.0,130.2 379.0,121.8"/></g><g class="ar "><polyline points="390.0,146.0 367.0,146.0"/><polygon points="358.0,146.0 367.0,141.8 367.0,150.2"/></g><g class="ar "><polyline points="530.0,126.0 553.0,126.0"/><polygon points="562.0,126.0 553.0,130.2 553.0,121.8"/></g><g class="ar "><polyline points="564.0,146.0 541.0,146.0"/><polygon points="532.0,146.0 541.0,141.8 541.0,150.2"/></g><rect x="193.2" y="279.0" width="533.7" height="18.0" rx="3" class="lbg"/><text x="460.0" y="292.0" class="t" text-anchor="middle">三种记忆都在可同步的 config 目录里。项目记忆按项目标识（远程地址）归档，不按本机路径。</text></svg></div>
+    <figcaption><b>图 12</b>　迁移。三种记忆都放在可同步的 config 目录里。项目记忆按项目标识归档，和本机路径无关。Mac 2 没有项目 B，那份记忆照样同步过来，只是休眠；哪天在 Mac 2 上加入项目 B，按标识自动对上。</figcaption>
+  </figure>
+  <ul>
+    <li><b>团队记忆放什么。</b>团队自己配合时总结的经验。主要来源是 Mission 关闭时的回顾，平时成员也可以随手写。这是团队越用越顺的来源。临时团队没有定义可以挂靠，所以没有团队记忆，存成团队文件之后才开始积累。</li>
+    <li><b>为什么单独设项目记忆。</b>关于项目的知识最常用，也应该被在这个项目里工作的所有 agent 看到，不管它属于哪个团队。</li>
+    <li><b>项目记忆不放在仓库里。</b>agent 在某个 worktree 的分支上写的东西，要等合并后别的 worktree 才看得到；它还会混进提交和 PR。<code>~/.prowl/repo/&lt;名字&gt;-&lt;哈希&gt;/</code> 也不行，那里按本机路径归档，不同步。</li>
+    <li><b>项目标识。</b>取 <code>origin</code> 远程地址，规范化成 <code>host/owner/repo</code>。同一个仓库的所有 worktree 和所有克隆因此是同一个项目。fork 和上游算两个项目，以后需要时再加别名。没有 <code>origin</code> 的仓库和普通文件夹，记忆只留在本机，除非手动指定标识。</li>
+    <li><b>仓库级团队的记忆。</b>定义在仓库里，记忆默认存在你自己的 config 里，不进仓库。</li>
+    <li><b>分享给别人。</b>定义可以分享，记忆是你的私有数据。导出 Profile 或团队时默认不带记忆，可以选择带上。</li>
+    <li><b>原生记忆照常并用。</b>各家 runtime 自己的记忆留在它的 home 里，只在本机。Prowl 的记忆是能同步、能迁移的那一份。</li>
+  </ul>
+
+  <h3>写入：直接生效，不审批</h3>
+  <ul>
+    <li><b>一条命令就生效。</b><code>prowl memory add</code> 写入后立刻进入索引，不需要人或 lead 批准。</li>
+    <li><b>每条事实带出处。</b>哪个 Profile、哪个 Mission、哪个任务、什么时候写的。发现错了能追到来源。</li>
+    <li><b>设置里有一个记忆列表。</b>按个人、团队、项目分开，能看、能改、能删。新写入的标为「新」，不打扰你。</li>
+    <li><b>Git 历史兜底。</b>记忆在同步仓库里，每次变更都能回看和回滚。</li>
+    <li><b>把记忆提升成规矩要人确认。</b>改团队的 <code>protocol.md</code> 或仓库的 <code>AGENTS.md</code> 是在改定义，必须由人确认和授权。agent 可以提出修改，放进「待你处理」。</li>
+  </ul>
+
+  <h3>索引：一个生成的 MEMORY.md</h3>
+  <figure class="fig">
+    <div class="figb"><svg viewBox="0 0 900 124" width="900" height="124" role="img" aria-label="记忆的写入和加载：一条命令写一个事实文件，启动时只注入索引" class="dg"><rect x="14" y="20" width="156" height="84" rx="8" class="bx "/><text x="92.0" y="58.0" class="tb" text-anchor="middle">agent 学到一条</text><text x="92.0" y="74.0" class="tb" text-anchor="middle">值得记住的事</text><g class="ar "><polyline points="170.0,62.0 181.0,62.0"/><polygon points="190.0,62.0 181.0,66.2 181.0,57.8"/></g><rect x="190" y="20" width="156" height="84" rx="8" class="bx key"/><text x="268.0" y="57.5" class="tb m" text-anchor="middle">prowl memory add</text><text x="268.0" y="74.5" class="ts" text-anchor="middle">--to me | team | project</text><g class="ar "><polyline points="346.0,62.0 357.0,62.0"/><polygon points="366.0,62.0 357.0,66.2 357.0,57.8"/></g><rect x="366" y="20" width="156" height="84" rx="8" class="bx "/><text x="444.0" y="50.5" class="tb" text-anchor="middle">Prowl 写一个文件</text><text x="444.0" y="67.5" class="ts" text-anchor="middle">一条事实一个文件</text><text x="444.0" y="81.5" class="ts" text-anchor="middle">随 prowl sync 同步</text><g class="ar "><polyline points="522.0,62.0 533.0,62.0"/><polygon points="542.0,62.0 533.0,66.2 533.0,57.8"/></g><rect x="542" y="20" width="156" height="84" rx="8" class="bx "/><text x="620.0" y="50.5" class="tb" text-anchor="middle">重新生成索引</text><text x="620.0" y="67.5" class="ts" text-anchor="middle">MEMORY.md，每条一行</text><text x="620.0" y="81.5" class="ts" text-anchor="middle">不参与同步</text><g class="ar "><polyline points="698.0,62.0 709.0,62.0"/><polygon points="718.0,62.0 709.0,66.2 709.0,57.8"/></g><rect x="718" y="20" width="156" height="84" rx="8" class="bx key"/><text x="796.0" y="50.5" class="tb" text-anchor="middle">下次启动</text><text x="796.0" y="67.5" class="ts" text-anchor="middle">注入三份索引</text><text x="796.0" y="81.5" class="ts" text-anchor="middle">需要时再读单条</text></svg></div>
+    <figcaption><b>图 13</b>　写入是一条命令，由 Prowl 落成一个文件名唯一的事实文件。同一个 Profile 的多个实例可以同时写，Git 合并新文件不会冲突。启动时注入的是索引，不是全部事实。</figcaption>
+  </figure>
+<pre><code>memory/
+  MEMORY.md                         <span class="c"># generated index, one line for each fact; not synced</span>
+  facts/&lt;date&gt;-&lt;slug&gt;.md            <span class="c"># one fact in one file, with frontmatter</span>
+  archive/                          <span class="c"># retired facts; not in the index</span></code></pre>
+  <ul>
+    <li><b>需要索引。</b>它控制注入的大小，并指向各条事实。成员启动时，Prowl 把个人、团队、当前项目三份索引拼成一段，用和岗位说明相同的方式注入。</li>
+    <li><b>索引是生成的，不是手写的。</b>每条事实一行：标题加文件名，从事实文件的 frontmatter 生成。每台设备在事实有变化或拉取之后各自重新生成，所以它不参与同步，也不会有合并冲突。</li>
+    <li><b>有大小上限。</b>每份先定 200 行。</li>
+  </ul>
+
+  <h3>退出和淘汰</h3>
+  <p>分三级，越往后越不可逆，自动化程度也越低：</p>
+  <div class="tw"><table>
+    <tr><th>级别</th><th>效果</th><th>谁触发</th><th>可逆吗</th></tr>
+    <tr><td class="k">挤出索引</td><td>事实还在，只是不再随启动注入，用 <code>prowl memory search</code> 仍能找到</td><td>自动。索引超过上限时，最久没被读过的先出去</td><td>完全可逆，再被读到就回来</td></tr>
+    <tr><td class="k">退役</td><td>文件移到 <code>archive/</code>，不进索引，搜索时标明已退役</td><td>agent 发现它错了或过时了；人在设置列表里操作；整理记忆时批量处理</td><td>可逆，移回来即可</td></tr>
+    <tr><td class="k">删除</td><td>文件删掉</td><td>人；或者整理记忆时清理退役超过半年的</td><td>只能靠 Git 历史找回</td></tr>
+  </table></div>
+  <ul>
+    <li><b>可选的有效期。</b>写入时带 <code>--expires</code>，到期自动退役。用于本来就有时限的事实。</li>
+    <li><b>agent 可以退役任何人写的事实</b>，但必须写原因，并记下是谁退役的：<code>prowl memory retire &lt;id&gt; --reason</code>。</li>
+    <li><b>「谁读过哪条」只记在本机</b>，不写回事实文件，否则每读一次都会产生一次同步提交。两台设备的索引排序因此可能略有不同。</li>
+    <li><b>自动的只有第一级</b>，它是无损的。</li>
+  </ul>
+
+  <h3>要不要 dreaming</h3>
+  <p>需要，但不放在第一版，也不默认自动。</p>
+  <ul>
+    <li><b>为什么需要。</b>事实只增不减，迟早会重复、过时、互相矛盾。合并、改写需要模型来做。</li>
+    <li><b>怎么做。</b>一个内置 workflow「整理记忆」：让这个 Profile 自己（或者一个便宜的模型）读一遍事实，产出一组合并、退役和删除。每次整理是一个可以审查、可以回滚的提交。</li>
+    <li><b>什么时候跑。</b>先手动。索引超限，或者上次整理后又新增了很多条时，在「待你处理」里提醒。以后可以按 Profile 或团队设成在 Mission 关闭后自动跑。</li>
+  </ul>
+
+  <h3>没有独立 HOME 的 Profile</h3>
+  <p>可以加入团队，也有 Prowl 记忆。记忆按 Profile 的 ID 归档，索引和岗位说明都是启动时注入的，这些都不依赖 HOME。它缺的是独立的人设：</p>
+  <div class="tw"><table>
+    <tr><th>能力</th><th>没有独立 HOME</th><th>有独立 HOME</th></tr>
+    <tr><td class="k">加入团队、坐岗位、收岗位说明</td><td>可以</td><td>可以</td></tr>
+    <tr><td class="k">Prowl 的个人记忆</td><td>可以</td><td>可以</td></tr>
+    <tr><td class="k">专属的个人指令</td><td>没有，用的是全局 <code>~/.claude</code> 或 <code>~/.codex</code> 里的</td><td>有</td></tr>
+    <tr><td class="k">专属的 skills</td><td>没有，和你共用</td><td>有</td></tr>
+    <tr><td class="k">独立的账号和原生记忆</td><td>没有，和你共用</td><td>有</td></tr>
+  </table></div>
+  <ul>
+    <li><b>不强制要求独立 HOME。</b>没有它的 Profile 就是你平时用的那个默认 agent，加上自己的 Prowl 记忆。</li>
+    <li><b>提供「升级为独立身份」。</b>从一个 Profile 克隆出带独立 HOME 的版本，可选把全局的指令和 skills 复制过去当起点。登录信息不复制，第一次启动要重新登录。今天这是缺口：<code>profiles add --duplicate-of</code> 会丢掉 Dedicated Home，CLI 也没有开启它的参数。</li>
+  </ul>
+</section>
+
+<section id="ux">
+  <h2><span class="n">13</span>界面</h2>
+  <p>有了团队之后，你关注的单位从「单个 agent」变成了「Mission」。十个成员各占一行、各自亮灯，反而看不出哪里需要你。界面按四条原则设计，下面都是示意图，不是最终视觉。</p>
+  <ul>
+    <li><b>Mission 是关注的单位。</b>一个 Mission 在哪里都只占一行，成员收在里面。</li>
+    <li><b>同一份摘要，到处复用。</b>侧边栏、Active Agents、Agent Island、工具栏和手机上显示的是同一个汇总状态和同一句原因，不会各说各的。</li>
+    <li><b>正常运转时保持安静。</b>只有需要你的时候才用文字和颜色出声，其余时候只留一个低调的标记。</li>
+    <li><b>下钻不离开当前视图。</b>悬停预览成员，点一下展开，再点才跳到 pane。</li>
+  </ul>
+
+  <h3>Mission 的汇总状态</h3>
+  <p>成员各有各的状态，Mission 取其中最需要关注的一个，并配一句原因。这是所有界面共用的数据。</p>
+  <div class="tw"><table>
+    <tr><th>汇总状态</th><th>条件，按优先级从高到低</th><th>原因那一句的例子</th></tr>
+    <tr><td class="k">需要你</td><td>有发给你的提问、结果或请求；或者有成员卡在确认框</td><td>「提问：256 条上限要不要保留」「dev 卡在确认框」</td></tr>
+    <tr><td class="k">有问题</td><td>已暂停、已中断，或有任务退回超过上限</td><td>「已中断，可以恢复」「唤醒熔断，已暂停」</td></tr>
+    <tr><td class="k">运行中</td><td>至少一个成员在工作，或者关卡里的 workflow 在跑</td><td>「2 / 5 任务 · dev 在做 T3」「T2 审查中」</td></tr>
+    <tr><td class="k">等待中</td><td>没有成员在工作，但还有没做完的事</td><td>「等上级回复」「等 lead 裁定 T2」</td></tr>
+    <tr><td class="k">已完成</td><td>结果已被接受。你看过之前算未读</td><td>「5 / 5 任务 · PR 已开」</td></tr>
+  </table></div>
+  <p class="note">「等待中」是今天没有的状态。演练里已经看到这个问题：lead 派完活结束回合，在 Active Agents 里显示成「Done（未读）」，可它只是在等成员。空闲的原因说清楚，比一个灰点有用。</p>
+
+  <h3>Active Agents：一个团队占一行</h3>
+  <figure class="fig">
+    <div class="mockfig">
+      <div class="mock" role="img" aria-label="Active Agents 面板示意：每个 Mission 占一行，成员以头像显示">
+        <div class="hd">ACTIVE AGENTS　<span class="dim">2 个 Mission · 1 个 agent</span></div>
+        <div class="ar sel"><span class="dim">◆</span><span class="nm">Feature Team <span class="dim">· Prowl</span></span><span class="r2"><span class="st b">! 需要你</span></span><span class="t2">teams-mailbox · 提问：256 条上限要不要保留</span><span class="r2 ms"><span class="av">L</span><span class="av o sw">D</span><span class="av p si">R</span></span><i class="mk">1</i></div>
+        <div class="ar"><span class="dim">◆</span><span class="nm">临时团队 <span class="dim">· Prowl</span></span><span class="r2"><span class="st w">运行中</span></span><span class="t2">teams-sidebar · 2 / 4 任务 · dev 在做 T3</span><span class="r2 ms"><span class="av si">L</span><span class="av o sw">D</span></span><i class="mk">2</i></div>
+        <div class="ar l1"><span class="dim">◆</span><span class="nm">Solo Dev</span><span class="r2"><span class="st w">运行中</span></span><span class="t2">teams-sidebar-ui · 子 Mission</span><span class="r2 ms"><span class="av o sw">D</span></span><i class="mk">3</i></div>
+        <div class="ar"><span class="av g">O</span><span class="nm">Opus High <span class="dim">· Prowl Config</span></span><span class="r2"><span class="st i">空闲</span></span><span class="t2">main</span><span class="r2"></span><i class="mk">4</i></div>
+      </div>
+      <ol class="ann">
+        <li><i>1</i><span><b>一个 Mission 一行。</b>第一行是团队名和项目，右边是汇总状态；第二行是 worktree 和那一句原因，右边是成员头像。头像的外圈表示这个成员在工作，「需要你」时这一行排到最前。</span></li>
+        <li><i>2</i><span><b>点击这一行跳到 lead 的 pane</b>，因为你通常只和 lead 说话。点某个头像直接跳到那个成员。悬停预览成员列表，点行首的箭头展开成成员行。有成员卡在确认框时，这一行自动展开到它。</span></li>
+        <li><i>3</i><span><b>子 Mission 缩进在上级下面</b>，默认折成一行。</span></li>
+        <li><i>4</i><span><b>不在 Mission 里的 agent</b> 还是今天的样子。</span></li>
+      </ol>
+    </div>
+    <figcaption><b>图 14</b>　Active Agents 示意。三种排序方式照常适用，排的是行而不是成员。键盘上的「下一个 agent」在行之间移动；另加一对快捷键在当前 Mission 的成员之间移动。Agent Island 展开后的名册和这里完全一样，一页九行能放下的 Mission 也比今天多得多。</figcaption>
+  </figure>
+
+  <h3>Agent Island：数 Mission，不数成员</h3>
+  <figure class="fig">
+    <div class="mockfig">
+      <div class="mock pop" role="img" aria-label="Agent Island 示意：状态计数和提醒卡片都以 Mission 为单位">
+        <div class="isl"><span class="pillbar"><span class="st b">! 1</span><span class="st w">◐ 1</span><span class="st i">○ 1</span><span class="sp"></span><span class="dim">◆ ◆</span><span class="av g">O</span></span></div>
+        <div class="cells">
+          <div class="cell2"><div class="row"><span class="nm">Feature Team</span><span class="sp"></span><span class="st b">? 提问</span></div><div class="dim">Prowl · 256 条上限要不要保留</div></div>
+          <div class="cell2"><div class="row"><span class="nm">Feature Team</span><span class="sp"></span><span class="st b">! 卡住</span></div><div class="dim">Prowl · dev 在等权限确认</div></div>
+        </div>
+      </div>
+      <ol class="ann">
+        <li><i>+</i><span><b>横条上的计数以行为单位</b>：一个 Mission 算一个，不管它有几个成员。右边的图标也是团队标记。</span></li>
+        <li><i>+</i><span><b>提醒卡片有三种</b>，按这个顺序：发给你的提问和请求、成员卡在确认框、Mission 已完成。卡片上写的是团队名和那一句原因。</span></li>
+        <li><i>+</i><span><b>点卡片</b>：提问打开「待你处理」里的那一条；卡住的直接跳到那个成员的 pane；已完成的跳到 lead。</span></li>
+        <li><i>+</i><span>成员普通的回合结束不会出卡片，见下面的提醒规则。</span></li>
+      </ol>
+    </div>
+    <figcaption><b>图 15</b>　Agent Island 示意。它仍然只是 Active Agents 的投影，不自己判断状态。</figcaption>
+  </figure>
+
+  <h3>提醒规则：成员的回合结束不再打扰你</h3>
+  <p>今天每个 agent 回合结束都会标成 Done、响铃、给 Dock 加角标、把 worktree 顶到最前。在团队里这些产出是给 lead 的，不是给你的。规则按「这一回合是谁发起的」来分：</p>
+  <div class="tw"><table>
+    <tr><th>事件</th><th>今天</th><th>在 Mission 里</th></tr>
+    <tr><td class="k">Prowl 投递引发的回合结束了<br>（成员交活、lead 处理通知）</td><td>标为 Done，响铃，Dock 角标</td><td>不提醒，不标未读</td></tr>
+    <tr><td class="k">你亲手在某个 pane 里输入，它答完了</td><td>同上</td><td>照常提醒。这一回合是你发起的</td></tr>
+    <tr><td class="k">发给你的提问、结果、请求</td><td>没有这类事件</td><td>进「待你处理」，发系统通知，Dock 角标加一</td></tr>
+    <tr><td class="k">成员卡在确认框</td><td>Blocked</td><td>Blocked，并让所属 Mission 变成「需要你」</td></tr>
+    <tr><td class="k">Mission 暂停或中断</td><td>没有这类事件</td><td>通知一次</td></tr>
+  </table></div>
+
+  <h3>侧边栏：worktree 下面显示谁在干活</h3>
+  <figure class="fig">
+    <div class="mockfig">
+      <div class="mock" role="img" aria-label="侧边栏示意：worktree 行下面是一行 Mission，可以展开成成员行">
+        <div class="row"><span class="ico"></span><span class="nm">Prowl</span><span class="cnt">3</span></div>
+        <div class="row l1"><span class="dim">★</span><span class="nm">main</span><span class="cnt">2</span></div>
+        <div class="row l1 sel"><span class="dim">⑂</span><span class="nm">teams-mailbox</span><span class="cnt">3</span><span class="sp"></span><i class="mk">1</i></div>
+        <div class="row l2"><span class="dim">▾ ◆</span><span class="nm">Feature Team</span><span class="dim">2 / 5</span><span class="sp"></span><span class="st b">! 需要你</span><i class="mk">2</i></div>
+        <div class="row l3"><span class="av">L</span><span>lead</span><span class="sp"></span><span class="st i">等待</span><i class="mk">3</i></div>
+        <div class="row l3"><span class="av o sw">D</span><span>dev</span><span class="sp"></span><span class="st w">工作中</span></div>
+        <div class="row l3"><span class="av p si">R</span><span>reviewer</span><span class="sp"></span><span class="st i">空闲</span></div>
+        <div class="row l1"><span class="dim">⑂</span><span class="nm">teams-sidebar</span><span class="cnt">2</span></div>
+        <div class="row l2"><span class="dim">▸ ◆</span><span class="nm">临时团队</span><span class="dim">2 / 4</span><span class="sp"></span><span class="ms"><span class="av si">L</span><span class="av o sw">D</span></span><i class="mk">4</i></div>
+        <div class="sep"></div>
+        <div class="row"><span class="ico b"></span><span class="nm">Prowl Config</span></div>
+        <div class="row l1"><span class="dim">★</span><span class="nm">main</span><span class="cnt">2</span></div>
+        <div class="row l2"><span class="av">O</span><span>onevclaw</span><span class="dim">总管</span><span class="sp"></span><span class="st i">空闲</span><i class="mk">5</i></div>
+      </div>
+      <ol class="ann">
+        <li><i>1</i><span>worktree 行不变，顺序也不变。它的活动标记取 Mission 的汇总状态。</span></li>
+        <li><i>2</i><span><b>Mission 行</b>：团队名和任务进度。点击打开 Mission 面板，点箭头展开成员。需要你时才显示文字状态。</span></li>
+        <li><i>3</i><span><b>成员行</b>：岗位和状态。点击直接跳到它的 pane。头像用 Profile 的图标和颜色。</span></li>
+        <li><i>4</i><span><b>默认是折叠的</b>：正常运转时只有一行，成员以头像显示，不写状态文字。</span></li>
+        <li><i>5</i><span>不属于任何团队的 agent 也显示为一行，只用积木的人同样受益。</span></li>
+      </ol>
+    </div>
+    <figcaption><b>图 16</b>　侧边栏示意。它回答「这个 worktree 里有谁」，Active Agents 回答「现在该看哪里」，两处用同一份摘要。设置里可以关掉这些嵌套行。</figcaption>
+  </figure>
+
+  <h3>启动团队</h3>
+  <figure class="fig">
+    <div class="mockfig">
+      <div class="mock pop" role="img" aria-label="Agents 弹窗示意：新增启动团队一节">
+        <div class="hd">运行工作流</div>
+        <div class="row"><span class="dim">↻</span><span>Review Loop</span></div>
+        <div class="row"><span class="dim">⇢</span><span>Handoff</span></div>
+        <div class="sep"></div>
+        <div class="hd">启动团队</div>
+        <div class="row newrow"><span class="dim">◆</span><span class="nm">Feature Team</span><span class="dim">lead · dev · reviewer</span><span class="sp"></span><span class="dim">⋯</span></div>
+        <div class="row"><span class="dim">◆</span><span class="nm">Bugfix Pair</span><span class="dim">lead · dev</span><span class="sp"></span><span class="dim">⋯</span></div>
+        <div class="row"><span class="dim">◆</span><span class="nm">Solo Dev</span><span class="sp"></span><span class="dim">⋯</span></div>
+        <div class="row dim">管理团队…</div>
+        <div class="sep"></div>
+        <div class="hd">在此 worktree 新建 agent</div>
+        <div class="row"><span class="av">O</span><span>Opus High</span><span class="dim">Claude Code</span><span class="sp"></span><span class="dim">推荐</span></div>
+        <div class="row"><span class="av o">F</span><span>Fable High</span><span class="dim">Claude Code</span></div>
+        <div class="row"><span class="av p">P</span><span>Pi Reviewer</span><span class="dim">Pi</span></div>
+      </div>
+      <ol class="ann">
+        <li><i>+</i><span>在现有的 Agents 弹窗里加一节，规则和「运行工作流」完全一样。点一下就启动 lead。</span></li>
+        <li><i>+</i><span>只有岗位还没绑定 Profile，或者 worktree 需要选择时，才弹出启动表单。<b>⋯</b> 菜单里可以强制打开表单。</span></li>
+        <li><i>+</i><span>命令面板里对应「Start Group: &lt;名称&gt;」。</span></li>
+        <li><i>+</i><span>任务怎么给：直接在 lead 的 pane 里打字，或者填在启动表单的任务说明里。</span></li>
+      </ol>
+    </div>
+    <figcaption><b>图 17</b>　启动入口示意。复用现有的 Agent Profile 按钮，不增加新的工具栏元素。</figcaption>
+  </figure>
+
+  <h3>Mission 面板</h3>
+  <figure class="fig">
+    <div class="mockfig wide">
+      <div class="mock pop" role="img" aria-label="Mission 面板示意：成员、任务、子 Mission 和时间线">
+        <div class="row"><span class="dim">◆</span><span class="nm">Feature Team</span><span class="dim">teams-mailbox</span><span class="sp"></span><span class="st w">运行中 · 2 / 5 任务</span><span class="btn">暂停</span><span class="btn">关闭…</span></div>
+        <div class="row dim">由 onevclaw 发起（Prowl Config / main）</div>
+        <div class="sep"></div>
+        <div class="grid">
+          <span>成员</span>
+          <span><span class="av">L</span> lead <span class="st w">工作中</span>　<span class="av o">D</span> dev <span class="st w">工作中</span>　<span class="av p">R</span> reviewer <span class="st i">空闲</span></span>
+          <span>任务</span>
+          <div class="tl">
+            <div><span class="mono">T1</span><span>✓ Store schema</span><span class="dim">dev · 已接受</span><span class="btn">报告</span></div>
+            <div><span class="mono">T2</span><span>◐ Delivery queue</span><span class="dim">dev</span></div>
+            <div><span class="mono">T3</span><span>● Wake line</span><span class="dim">dev</span><span class="st d">已提交，待裁定</span></div>
+            <div><span class="mono">T4</span><span>· Inbox command</span><span class="dim">等 T2</span></div>
+          </div>
+          <span>子 Mission</span>
+          <span>◆ Solo Dev　<span class="dim">teams-mailbox-ui</span>　<span class="st w">运行中</span></span>
+          <span>时间线</span>
+          <div class="tl">
+            <div><span class="mono dim">14:02</span><span>lead → dev　任务 T2「Delivery queue」</span></div>
+            <div><span class="mono dim">14:31</span><span>dev → lead　通知：T1 完成</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption><b>图 18</b>　Mission 面板示意。从侧边栏的 Mission 行或工具栏的状态项打开，位置和 workflow 的运行面板一样。台账和时间线都来自 Prowl 的库，不需要问 lead。</figcaption>
+  </figure>
+
+  <h3>待你处理</h3>
+  <figure class="fig">
+    <div class="mockfig wide">
+      <div class="mock pop" role="img" aria-label="待你处理列表示意：一条提问和一条结果">
+        <div class="hd">待你处理（2）</div>
+        <div class="row"><span class="st b">? 提问</span><span class="nm">Feature Team</span><span class="dim">teams-mailbox</span></div>
+        <div class="row l1">「256 条的上限要不要保留成设置项？」</div>
+        <div class="row l1"><span class="field">输入回复…</span><span class="btn">回复</span><span class="btn">打开 Pane</span></div>
+        <div class="sep"></div>
+        <div class="row"><span class="st d">✓ 结果</span><span class="nm">Review Desk</span><span class="dim">main</span></div>
+        <div class="row l1">「PR 已审查：2 条发现，回复已起草」</div>
+        <div class="row l1"><span class="btn">打开报告</span><span class="btn">打开 PR</span></div>
+      </div>
+    </div>
+    <figcaption><b>图 19</b>　「待你处理」示意，放在工具栏铃铛的弹窗里。今天的未读状态一看就消失，也不持久。这里的条目会一直留着，直到你处理，重启后也在。回复会作为消息送给提问的成员。</figcaption>
+  </figure>
+
+  <h3>设置里的团队编辑器</h3>
+  <figure class="fig">
+    <div class="mockfig wide">
+      <div class="mock pop" role="img" aria-label="设置里的团队编辑器示意">
+        <div class="settings">
+          <div class="side">
+            <div class="hd">内置</div>
+            <div class="row">Solo</div>
+            <div class="row sel"><span class="nm">Feature Team</span></div>
+            <div class="row">Review Desk</div>
+            <div class="hd">我的</div>
+            <div class="row">Bugfix Pair</div>
+            <div class="hd">仓库 · Prowl</div>
+            <div class="row">Release Team</div>
+            <div class="sep"></div>
+            <div class="row dim">＋ 新建　用 Agent 创建…</div>
+          </div>
+          <div>
+            <div class="hd">岗位</div>
+            <table>
+              <tr><th>岗位</th><th>人数</th><th>启动</th><th>默认会话</th><th>可写</th><th>本机 Profile</th></tr>
+              <tr><td>lead</td><td>1</td><td>随 Mission</td><td>接着用</td><td>否</td><td>Opus High</td></tr>
+              <tr><td>dev</td><td>1–2</td><td>用到时</td><td>换新</td><td>是</td><td>Fable High</td></tr>
+              <tr><td>reviewer</td><td>1</td><td>用到时</td><td>接着用</td><td>否</td><td>Pi Reviewer</td></tr>
+            </table>
+            <div class="row dim">＋ 添加岗位　编辑岗位说明…</div>
+            <div class="grid">
+              <span>Lead</span><span><span class="field">lead ▾</span></span>
+              <span>发言人</span><span><span class="field">lead ▾</span></span>
+              <span>团队内消息</span><span><span class="field">成员之间可互发 ▾</span></span>
+              <span>协作方式</span><span><span class="field">protocol.md　编辑…</span></span>
+              <span>可用工作流</span><span><span class="field">Review Loop</span></span>
+              <span>关卡</span><span><span class="field">dev 提交后跑 Review Loop</span>　<span class="field">发结果前任务须裁定</span></span>
+              <span>子团队</span><span><span class="field">Solo Dev</span>　深度 3</span>
+              <span>上限</span><span>成员 6</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption><b>图 20</b>　设置 → Agents → 团队。左边按来源列出，右边是编辑器：拉几个岗位进来，指定 lead 和发言人，写协作方式。「本机 Profile」一列只是预览绑定结果，不写进团队文件。校验信息和 <code>prowl team validate</code> 一致。</figcaption>
+  </figure>
+
+  <h3>其他界面</h3>
+  <ul>
+    <li><b>标签页。</b>Mission 成员所在的 tab 用岗位名做标题（<code>lead</code>、<code>dev-1</code>），图标用 Profile 的，lead 排在最前。你点进任何一个 tab 都知道自己在和谁说话。</li>
+    <li><b>工具栏中间的状态项。</b>显示当前 worktree 的 Mission 摘要。关卡里的 workflow 在跑时，它作为 Mission 的一部分显示（「T2 审查中，第 1 轮」），不再另占一项。悬停预览 Mission 面板，点击固定。</li>
+    <li><b>不新增常驻的工具栏按钮。</b>「暂停所有 Mission」放在 Active Agents 面板的菜单、状态项的菜单和命令面板里。只有处于暂停时，工具栏上才出现一个提示。</li>
+    <li><b>命令面板。</b>前往某个 Mission、启动团队、打开「待你处理」、暂停或恢复所有 Mission、关闭或重开当前 Mission。</li>
+    <li><b>键盘。</b>「跳到最新未读」把「待你处理」算进去；另加「下一条待你处理」。</li>
+    <li><b>Shelf。</b>有 Mission 的 worktree 在书脊上带团队标记，书脊上的状态取汇总状态；tab 槽位显示岗位名。</li>
+    <li><b>Canvas 和手机。</b>Canvas 可以只显示某个 Mission 的卡片，卡片标题用岗位名。手机端按 Mission 分组，并显示「待你处理」。这两项排在后面的阶段。</li>
+    <li><b>无障碍。</b>Mission 行的朗读标签包含团队名、汇总状态和原因，状态同时用文字和形状表达。</li>
+  </ul>
+</section>
+
+<section id="cli">
+  <h2><span class="n">14</span>CLI 草案</h2>
+  <p>积木。每一条都能脱离团队单独使用：</p>
+<pre><code>prowl worktree create &lt;repository&gt; [--branch &lt;name&gt;] [--base &lt;ref&gt;] [--fetch] --json
+prowl worktree archive &lt;worktree&gt; --json
+prowl message &lt;target&gt; --text -                    <span class="c"># delivered at once, also to a working agent</span>
+prowl agents dispatch &lt;pane&gt; --prompt - --notify   <span class="c"># the receipt comes to the caller's inbox</span>
+prowl create tab &lt;worktree&gt; --profile &lt;p&gt; --prompt - --notify
+prowl inbox [--json]                               <span class="c"># the caller's waiting items</span>
+prowl inbox read &lt;id&gt;
+prowl agents resume &lt;member&gt;                       <span class="c"># start again with the saved session</span></code></pre>
+  <p>团队定义用 <code>prowl team</code>，运行中的实例用 <code>prowl mission</code>：</p>
+<pre><code>prowl team list | validate &lt;bundle&gt; | schema
+prowl team save &lt;mission&gt; --as &lt;id&gt;                <span class="c"># keep an ad hoc team as a file</span>
+
+prowl mission start &lt;team&gt; [--worktree &lt;id&gt; | --new-worktree --branch &lt;b&gt; --base &lt;ref&gt;] \
+      [--bind &lt;seat&gt;=&lt;profile&gt;] [--brief -] --json
+prowl mission start --adhoc --seat &lt;seat&gt;=&lt;profile&gt;… [--brief -] --json
+prowl mission status [&lt;mission&gt;] --json            <span class="c"># members, tasks, children, compact</span>
+prowl mission assign &lt;seat|member&gt; --brief - [--new | --resume &lt;member&gt;] [--title &lt;t&gt;]
+prowl mission report --kind progress|question|result --summary "&lt;one line&gt;" [--body -] [--artifact &lt;ref&gt;]…
+prowl mission reply &lt;report-id&gt; --text -           <span class="c"># the parent answers a question</span>
+prowl mission dismiss &lt;member&gt;
+prowl mission pause | resume | close | reopen [&lt;mission&gt;]
+
+prowl task read &lt;id&gt;
+prowl task done | fail &lt;id&gt; --summary "&lt;one line&gt;" [--report -] [--artifact &lt;ref&gt;]…
+prowl task accept &lt;id&gt;
+prowl task return &lt;id&gt; --reason -
+
+prowl memory add --to me|team|project --title "&lt;one line&gt;" --body - [--expires &lt;date&gt;]
+prowl memory list | show | search
+prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
+  <ul>
+    <li>Prowl 打进 pane 的每一行，结尾都是下一步要执行的那条命令，和 workflow 现在的做法一样。</li>
+    <li><b>成员不需要任何 skill。</b>启动时随岗位说明一起给它一张协议卡片：怎么读任务、提交、发消息、写记忆，以及不要用别的 <code>prowl</code> 命令去碰其他 pane。演练里成员只凭这张卡片就能正常协作。</li>
+    <li><b>lead 的指南由 app 自己提供。</b><code>prowl team guide</code> 打印完整的带队指南，和命令永远是同一个版本，也不依赖成员的 HOME 里装了什么。内置的 <code>prowl-team</code> skill 只是一个很短的入口，告诉会启动 Mission 的 agent 什么时候该用团队，并让它去读这份指南。</li>
+    <li><b>通用的 <code>prowl-cli</code> skill 不发给成员。</b>它讲的主要是读写别的 pane，这些在 Mission 里属于通道之外的动作。</li>
+    <li><code>task done</code> 接替 <code>agents dispatch-complete</code>，旧名字保留。</li>
+    <li>调用方是谁，仍然由 Prowl 从进程关系判断。成员不用传自己的 ID。</li>
+  </ul>
+</section>
+
+<section id="storage">
+  <h2><span class="n">15</span>存储</h2>
+  <div class="two">
+    <div class="card"><h4>可同步的配置</h4><span class="path">~/.prowl/config/</span><ul><li>团队文件（用户级）和团队记忆</li><li>Profile 的指令、skills、个人记忆</li><li>项目记忆</li><li>workflow 及其偏好</li></ul><span class="tag">文件 · 随 prowl sync 同步</span></div>
+    <div class="card"><h4>本机的协调状态</h4><span class="path">~/.prowl/state/coordination.sqlite</span><ul><li>Mission、成员、任务</li><li>消息、通知和它们的投递状态</li><li>待你处理</li><li>之后：workflow 运行的索引和状态</li></ul><span class="tag">SQLite · 不同步 · 新增</span></div>
+    <div class="card"><h4>本机的正文</h4><span class="path">~/.prowl/state/missions/&lt;id&gt;/</span><ul><li>任务说明、报告、消息正文</li><li>团队文件的冻结副本</li></ul><span class="tag">文件 · 不同步 · 新增</span></div>
+    <div class="card"><h4>本机的 Profile Home</h4><span class="path">~/.prowl/agent-profiles/&lt;uuid&gt;/</span><ul><li>登录信息、会话记录、原生记忆</li><li>岗位到 Profile 的绑定另存本机文件</li></ul><span class="tag">文件 · 不同步 · 已有</span></div>
+  </div>
+  <p><b>引入 SQLite，只放协调状态。</b>应用是唯一的写入者，CLI 仍然走 socket。</p>
+  <ul>
+    <li>「提交任务」「送达」「裁定」必须一起变化，需要事务。「某成员还有哪些没送的条目」「某个 worktree 里有哪些 Mission」这类查询用表来做很简单。</li>
+    <li>这些状态必须挺过重启。Prowl 更新频繁，每次更新都是一次重启。</li>
+    <li>应用今天没有任何数据库。Orca、Emdash、Vibe Kanban 都用 SQLite 存同类数据。</li>
+  </ul>
+  <p class="note">一条界线：库里只放事实和指针。给 agent 或人读的正文都是文件。可同步的配置继续用文件，不进数据库。</p>
+
+  <h3>要不要趁机把 workflow 迁进数据库</h3>
+  <p>建议迁，但单独做一个切片，不和数据库的第一个切片绑在一起。</p>
+  <ul>
+    <li><b>迁什么。</b>运行的索引和状态，也就是今天的 <code>history.json</code> 和 <code>run.json</code> 里的状态部分。提示词、交付物、action 输出、<code>log.md</code> 和冻结的 bundle 仍然是文件。</li>
+    <li><b>好处。</b>为了让 <code>run.json</code> 和 <code>history.json</code> 这一对文件保持一致而写的那些规则可以删掉；Mission 面板和 workflow 历史可以共用一套查询和界面；也为「重启后继续运行」打下基础，它在 063 的计划里是 V2 候选。</li>
+    <li><b>不需要迁移旧数据。</b>workflow 历史本来就只保留三天。新的运行写库，旧的运行自然过期。</li>
+    <li><b>时机。</b>等数据库先被派发记录和收件箱验证过再动 workflow，避免同时改两条关键路径。在路径里它是 A6。</li>
+  </ul>
+</section>
+
+<section id="tokens">
+  <h2><span class="n">16</span>Token 成本</h2>
+  <ol>
+    <li>不轮询，不阻塞等待。agent 结束回合，由 Prowl 唤醒。</li>
+    <li>短时间内到达同一目标的多条合成一行。</li>
+    <li>推标题，拉正文。</li>
+    <li>沿树向上的结果是一行加一个指针。上级不读下级的对话记录。</li>
+    <li>不相干的新任务可以换新会话，上下文从零开始；返工接着用原会话，不用重读。</li>
+    <li>人的指令从 Profile 的 home 加载；岗位说明每个会话只加载一次。</li>
+    <li>进度汇报不唤醒上级。</li>
+    <li>岗位可以通过绑定的 Profile 用更便宜的模型。</li>
+    <li>台账在上下文之外，所以上下文满了的 lead 可以换一个新的。</li>
+    <li>唤醒熔断和成员总数上限能叫停失控的 Mission。</li>
+  </ol>
+</section>
+
+<section id="landscape">
+  <h2><span class="n">17</span>别家怎么做</h2>
+  <div class="tw"><table>
+    <tr><th>工具</th><th>结构</th><th>结果怎么回来</th><th>状态存哪</th></tr>
+    <tr><td class="k">Orca</td><td>Run、Task、Dispatch；成员可以起在当前 worktree 或新的子 worktree；深度上限 4</td><td>成员发 <code>worker_done</code>；Orca 只打一行唤醒，agent 用 <code>check</code> 命令自己拉</td><td>SQLite</td></tr>
+    <tr><td class="k">Raft</td><td>聊天室：频道、线程、私信；agent 是常驻成员，没有 lead</td><td>消息或 @ 唤醒 agent；需要人审查时把任务指派给人</td><td>服务端数据库；<code>MEMORY.md</code> 和 <code>notes/</code> 在用户电脑上</td></tr>
+    <tr><td class="k">Augment Intent</td><td>专家角色；子 workspace 形成谱系树</td><td>事件驱动唤醒；给上级的汇报会合并；排队的消息在回合结束时送</td><td>本机</td></tr>
+    <tr><td class="k">Google Antigravity</td><td>用 Markdown 定义子 agent；预设 <code>/swarm</code>、<code>/teamwork</code></td><td>子 agent 发结果消息后进入空闲</td><td>未说明</td></tr>
+    <tr><td class="k">Claude Code agent teams</td><td>一个 lead 加若干队友，不能嵌套</td><td>推送：队友停下时自动通知 lead 并带上答案；消息在工具调用之间被读到</td><td>JSON 文件；lead 退出时团队配置被删除</td></tr>
+    <tr><td class="k">Codex 子 agent</td><td>线程树</td><td><code>send_message</code> 不触发回合；<code>followup_task</code> 在对方空闲时触发回合</td><td>未说明</td></tr>
+    <tr><td class="k">Cursor（研究文章）</td><td>树：planner、worker、judge</td><td>worker 做完后推送</td><td>未说明</td></tr>
+    <tr><td class="k">Gas Town</td><td>固定角色组成的树</td><td>nudge（打进终端，不持久）或 mail（持久）；由巡逻 agent 转发完成消息</td><td>Dolt SQL</td></tr>
+    <tr><td class="k">Conductor、Vibe Kanban</td><td>没有层级；用 API 或 MCP 起 workspace</td><td>上级轮询</td><td>Vibe Kanban 用 SQLite</td></tr>
+  </table></div>
+  <p>Raft 是聊天室模型，不是终端加 worktree 的 ADE。它很可能就是改名后的 Slock，这一点是从 slock.ai 的跳转推断的，没有核实。Orca 的 Orchestration 和本提案方向很接近，但它标为实验性，面板目前标着「暂时不可用」。</p>
+  <div class="two">
+    <div class="card"><h4>值得照做的</h4><ul>
+      <li>宿主唤醒，agent 拉取。做得好的几家都是推送，没有靠轮询的。</li>
+      <li>任务和消息分开。只有任务有完成记录。</li>
+      <li>有角色的树，而不是一群对等的 agent。Cursor 说 20 个带锁的对等 agent 只有两三个的产出。</li>
+      <li>给上级的汇报要合并。</li>
+      <li>团队是配方：角色文件和提示词。</li>
+      <li>跨项目只有一个「需要你」的入口；每个成员都是真实的 pane。</li>
+    </ul></div>
+    <div class="card"><h4>应该避开的</h4><ul>
+      <li>在每次完成的路径上放一个模型。Gas Town 的巡逻 agent 成了串行瓶颈；Cursor 的 integrator 角色「制造的瓶颈比解决的多」。</li>
+      <li>把角色层级写死在产品里。Intent 自己公布了每个协调功能的 token 成本。</li>
+      <li>拿看板当主界面。Orca 不再向新用户提供它的看板；Vibe Kanban 背后的公司已经关闭。</li>
+      <li>只靠轮询得知完成。</li>
+      <li>让 agent 自己写共享状态。Cursor 试过 agent 自管的锁文件，失败了。</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="gaps">
+  <h2><span class="n">18</span>缺口</h2>
+  <p>每一行都来自 2026-12-20 对代码或手册的核对（应用版本 2026.12.20）。</p>
+  <div class="tw"><table>
+    <tr><th>#</th><th>缺口</th><th>今天的依据</th><th>切片</th></tr>
+    <tr><td class="num">1</td><td>CLI 不能创建或归档 worktree</td><td>socket 路由里没有 worktree 命令，只有界面触发的 <code>RepositoriesFeature</code> 动作</td><td>A1a、A1b、A1c</td></tr>
+    <tr><td class="num">2</td><td>给别的 agent 发消息要求对方空闲</td><td><code>agents dispatch</code> 返回 <code>DISPATCH_TARGET_BUSY</code>；<code>agents.input</code> 接受工作中的 agent，但它是给人的输入用的，只有 Remote Mirror 调用，不带发送方</td><td>A2</td></tr>
+    <tr><td class="num">3</td><td>没有排队</td><td>对方忙、卡住或有草稿时直接报错，调用方得自己重试</td><td>A2</td></tr>
+    <tr><td class="num">4</td><td>派发方只能阻塞</td><td>回执的唯一消费者是 <code>agents wait --dispatch</code>；<code>AgentDispatchStore.observe</code> 只在进程内</td><td>A5</td></tr>
+    <tr><td class="num">5</td><td>协调状态重启即丢</td><td><code>AgentDispatchStore</code> 只在内存，上限 256 条；workflow 的运行在启动时被标记为中断</td><td>A3</td></tr>
+    <tr><td class="num">6</td><td>成员身份不持久</td><td><code>SurfaceLaunchProfile</code> 只在内存，不在布局快照里；pane 的环境变量里没有 Profile ID</td><td>A6</td></tr>
+    <tr><td class="num">7</td><td>不能恢复 agent 会话</td><td><code>AgentRuntimeAdapter</code> 的注释写明不通过它恢复原生会话</td><td>A6</td></tr>
+    <tr><td class="num">8</td><td>没有团队、Mission、树和汇报通道</td><td>代码里不存在</td><td>B1</td></tr>
+    <tr><td class="num">9</td><td>workflow 不能跨 worktree</td><td>DSL 第 1 节：「one fixed worktree」；launch role 没有 worktree 字段</td><td>有意为之，由团队覆盖</td></tr>
+    <tr><td class="num">10</td><td>侧边栏只知道 worktree 里有没有 agent 在忙</td><td><code>WorktreeRow</code> 下没有嵌套行；徽标数的是 tab</td><td>B5</td></tr>
+    <tr><td class="num">11</td><td>Active Agents 不能按团队分组，Canvas 不能筛选</td><td><code>ActiveAgentEntry</code> 只有 Profile 名字；<code>canvasCards</code> 取全部 tab</td><td>B6、D7</td></tr>
+    <tr><td class="num">12</td><td>人没有持久的待办列表</td><td>通知只在内存；手册写明它「isn't a durable inbox」</td><td>B2、B10</td></tr>
+    <tr><td class="num">13</td><td>不能在 Profile 之上叠加岗位说明</td><td>没有这个机制；<code>AgentSignalEvent</code> 没有上下文压缩事件</td><td>C2</td></tr>
+    <tr><td class="num">14</td><td>没有中立目录里的 Profile 记忆</td><td>Dedicated Home 里是 runtime 自己的记忆，只在本机</td><td>D2</td></tr>
+    <tr><td class="num">15</td><td>提示词和 skill 的组合在 Prowl 之外</td><td>你自己的 <code>agent-compiler</code></td><td>以后</td></tr>
+    <tr><td class="num">16</td><td>没有上限，也没有成本数据</td><td>没有 token 统计；只有 Mirror 的 Claude 适配器读了成本</td><td>B4、D8</td></tr>
+    <tr><td class="num">17</td><td>没有数据库</td><td>只有 JSON 文件和锁文件</td><td>A3</td></tr>
+    <tr><td class="num">18</td><td>手机端没有「待你处理」</td><td>Mirror 发的是 pane 列表；<code>role</code> 字段没有被赋值</td><td>D7</td></tr>
+    <tr><td class="num">19</td><td>任务没有验收这一步</td><td>派发记录只有 pending、completed、gone、abandoned 四种状态</td><td>A4</td></tr>
+    <tr><td class="num">20</td><td>一个 pane 只能挂一个待完成的派发</td><td>第二次 <code>dispatch</code> 返回 <code>DISPATCH_PENDING</code></td><td>A4</td></tr>
+    <tr><td class="num">21</td><td>CLI 不能创建带独立 HOME 的 Profile</td><td><code>profiles add</code> 没有对应参数；<code>--duplicate-of</code> 会丢掉 Dedicated Home</td><td>D6</td></tr>
+    <tr><td class="num">22</td><td>没有不依赖本机路径的项目标识</td><td>仓库设置按路径哈希归档在 <code>~/.prowl/repo/</code>，同步文档写明它不同步</td><td>D1</td></tr>
+  </table></div>
+  <p class="note">已经具备、不算缺口的：带任务说明启动到另一个 worktree（<code>create tab &lt;worktree&gt; --profile</code>）、八个 runtime 的回合结束 hook、岗位到 Profile 的绑定规则、bundle 格式和三种来源、配置目录的同步、Profile 的图标和颜色。</p>
+</section>
+
+<section id="roadmap">
+  <h2><span class="n">19</span>实现路径</h2>
+  <p>每个切片交付时都能单独使用。大小是相对值：<span class="pill s">小</span> <span class="pill m">中</span> <span class="pill l">大</span>。</p>
+
+  <h3>第 0 步：演练（已完成）</h3>
+  <p>12 月 20 日，用一个临时脚本顶替方案里的命令，让一个临时团队（lead、dev，外加关卡拉起的 reviewer）在新 worktree 里做了切片 A1：<code>prowl worktree create</code> 和 <code>archive</code>。到第一次结果汇报用了 3 小时 23 分钟，15 个条目，lead 被叫醒 6 次，没有任何轮询，没有问题送到你这里，你只动了一次手（文件夹信任确认框）。</p>
+  <div class="tw"><table>
+    <tr><th>看到了什么</th><th>方案怎么改</th><th>切片</th></tr>
+    <tr><td>各方回合结束后靠一行叫醒，lead 两次空等了 97 和 57 分钟，没有消耗；工作中的成员也能收到条目</td><td>不改，「推一行、自己拉正文」成立</td><td>A2、A5</td></tr>
+    <tr><td>一页岗位说明就够，成员不需要 skill</td><td>不改</td><td>B1a</td></tr>
+    <tr><td>reviewer 卡在新 worktree 的信任确认框，没人被告知</td><td>Profile 的信任选项；启动前检查；Mission 拉起的 pane 卡住时，Mission 变成「待你处理」并通知 lead</td><td>A9、B1b、B4</td></tr>
+    <tr><td>脚本在关卡期间压住了给成员的消息，lead 的答复晚到 9 分钟，审查以「等用户决定」收场</td><td>关卡期间不排队</td><td>C3a</td></tr>
+    <tr><td>lead 用消息追加了要求，成员还在做，lead 就接受了任务并发了结果</td><td>要干的活走任务；有成员在工作或有未读条目时拒绝结果汇报</td><td>B1a、B2、C4</td></tr>
+    <tr><td>结果里写「工作区干净」，实际有 4 个文件没提交。我核对后退回，lead 20 秒内补派了任务</td><td>提交附带 Prowl 量出的事实（HEAD、未提交文件数、在工作的成员）</td><td>A4、B2</td></tr>
+    <tr><td>审查的结论是「not clean」和「needs user decision」，脚本只告诉 lead「跑完了」；那个「用户决定」lead 13 秒就答了</td><td>结论写进通知标题；「needs user decision」先交给 lead</td><td>C3a</td></tr>
+    <tr><td>「已接受」的通知单独叫醒了空闲的成员；每次关卡新开一个 reviewer pane，用完没人关</td><td>不需要行动的通知不单独叫醒；关卡拉起的 pane 归 Mission 管</td><td>A5、B3、C3a、C3b</td></tr>
+    <tr><td>一个任务包了命令、app、契约、测试、文档，做了一小时</td><td>lead 的指南写明任务大小；A1 拆成 A1a、A1b、A1c</td><td>C4</td></tr>
+  </table></div>
+  <p class="note">完整的 15 条在 <code>docs-ai/103-agent-teams/002-protocol-spike.md</code>。没有测到的：Codex 成员、子 Mission、重启恢复、上下文压缩、Claude Code 和 Codex 的信任确认框。</p>
+
+  <div class="road">
+    <div class="phase">
+      <h4>A　积木</h4>
+      <p class="why">不引入团队的概念，每条都能单独用。</p>
+      <div class="slice"><b>A1a</b> <code>worktree create</code> <span class="pill l">大</span><span class="dep">演练已写出代码，在本地分支上</span></div>
+      <div class="slice"><b>A1b</b> <code>worktree archive</code> <span class="pill l">大</span><span class="dep">同上。依赖 A1a</span></div>
+      <div class="slice"><b>A1c</b> <code>worktree list</code> <span class="pill s">小</span></div>
+      <div class="slice"><b>A2</b> 发给工作中 agent 的消息 <span class="pill m">小–中</span><span class="dep">发送方署名；对卡住和有草稿的目标排队</span></div>
+      <div class="slice"><b>A3</b> 协调存储（SQLite） <span class="pill l">中–大</span></div>
+      <div class="slice"><b>A4</b> 任务：编号、一个 pane 多个、裁定 <span class="pill m">中</span><span class="dep">提交附带量出的事实。依赖 A3</span></div>
+      <div class="slice"><b>A5</b> 收件箱和通知 <span class="pill m">中</span><span class="dep">依赖 A2、A4</span></div>
+      <div class="slice"><b>A6</b> 成员身份和会话恢复 <span class="pill l">中–大</span><span class="dep">依赖 A3</span></div>
+      <div class="slice"><b>A7</b> workflow 运行索引入库 <span class="pill m">中</span><span class="dep">依赖 A3，在 A5 之后</span></div>
+      <div class="slice"><b>A8</b> 内置 skill 装进独立 HOME <span class="pill s">小</span></div>
+      <div class="slice"><b>A9</b> Profile 的文件夹信任选项 <span class="pill m">小–中</span></div>
+      <div class="mile">A2 完成：工作中的 agent 能收消息。A5 完成：总管不再阻塞。</div>
+    </div>
+    <div class="phase">
+      <h4>B　Mission 和临时团队</h4>
+      <p class="why">先不要团队文件，用起来再说。</p>
+      <div class="slice"><b>B1a</b> Mission 核心和临时团队 <span class="pill l">大</span><span class="dep">依赖 A1a、A1b、A2–A6</span></div>
+      <div class="slice"><b>B1b</b> Mission 的边界 <span class="pill m">中</span><span class="dep">跨 Mission 不能发消息、pane 保护、深度和人数上限、信任检查</span></div>
+      <div class="slice"><b>B2</b> 汇报和「待你处理」的数据与命令 <span class="pill m">中</span></div>
+      <div class="slice"><b>B3</b> 完成、关闭、重开、归档 <span class="pill m">中</span></div>
+      <div class="slice"><b>B4</b> 上限和控制开关 <span class="pill m">中</span></div>
+      <div class="slice"><b>B5</b> Mission 摘要和侧边栏 <span class="pill m">中</span></div>
+      <div class="slice"><b>B6</b> Active Agents 一个 Mission 一行 <span class="pill m">中</span></div>
+      <div class="slice"><b>B7</b> Agent Island <span class="pill s">小–中</span></div>
+      <div class="slice"><b>B8</b> Mission 内的提醒规则 <span class="pill m">中</span></div>
+      <div class="slice"><b>B9</b> Mission 面板和工具栏状态 <span class="pill l">中–大</span></div>
+      <div class="slice"><b>B10</b> 「待你处理」界面 <span class="pill m">中</span></div>
+      <div class="slice"><b>B11</b> Tab、Shelf、命令面板、键盘 <span class="pill m">中</span></div>
+      <div class="slice"><b>B12</b> 重启后恢复 Mission <span class="pill m">中</span></div>
+      <div class="mile">B 完成：故事一、二、三、五可以跑通（关卡除外）。</div>
+    </div>
+    <div class="phase">
+      <h4>C　团队文件</h4>
+      <p class="why">把用顺了的做法固化成文件。</p>
+      <div class="slice"><b>C1</b> 团队文件：格式、发现、校验 <span class="pill m">中</span></div>
+      <div class="slice"><b>C2</b> 从文件启动：绑定、冻结副本、岗位说明 <span class="pill l">大</span></div>
+      <div class="slice"><b>C3a</b> 关卡 <span class="pill l">中–大</span></div>
+      <div class="slice"><b>C3b</b> workflow 角色绑定到岗位 <span class="pill m">中</span><span class="dep">reviewer 用团队里的成员，不再每次新开 pane</span></div>
+      <div class="slice"><b>C4</b> 内置团队、指南和 skill、<code>team save</code> <span class="pill m">中</span></div>
+      <div class="slice"><b>C5</b> 从界面启动团队 <span class="pill m">中</span></div>
+      <div class="slice"><b>C6</b> 设置里的团队编辑器 <span class="pill l">大</span></div>
+      <div class="mile">C 完成：故事四可以跑通，关卡生效。</div>
+    </div>
+    <div class="phase">
+      <h4>D　记忆和延伸</h4>
+      <p class="why">D1–D3 不依赖 B，A3 之后就可以开始。</p>
+      <div class="slice"><b>D1</b> 项目标识 <span class="pill s">小</span></div>
+      <div class="slice"><b>D2</b> 记忆的存储和命令 <span class="pill m">中</span></div>
+      <div class="slice"><b>D3</b> 索引、注入、挤出索引 <span class="pill m">中</span></div>
+      <div class="slice"><b>D4</b> 设置里的记忆；改规矩要批准 <span class="pill m">中</span></div>
+      <div class="slice"><b>D5</b> 整理记忆的 workflow 和收尾回顾 <span class="pill m">中</span></div>
+      <div class="slice"><b>D6</b> 克隆出带独立 HOME 的 Profile <span class="pill s">小–中</span></div>
+      <div class="slice"><b>D7</b> 手机端和 Canvas <span class="pill m">中</span></div>
+      <div class="slice"><b>D8</b> Mission 的成本 <span class="pill s">小–中</span></div>
+    </div>
+  </div>
+  <p class="note">编号和 <code>docs-ai/103-agent-teams/slices.md</code> 一致，每个切片的范围和验证方式在那里。</p>
+  <p>为什么是这个顺序：A2 和 A5 马上有用，技术风险也最大，先做能尽早暴露问题。B 在 C 之前，是因为团队文件应该记录一套已经在临时团队里验证过的协作方式。</p>
+</section>
+
+<section id="risks">
+  <h2><span class="n">20</span>风险</h2>
+  <ul>
+    <li><b>每次唤醒都要 lead 跑一个完整回合。</b>合并能减少次数，不能消除成本。上下文很长的 lead 唤醒一次就很贵。</li>
+    <li><b>直接投递的效果因 runtime 而异。</b>在 Claude Code 上，发给工作中 agent 的消息要等当前回合结束才被处理，所以「叫停」不是即时的。其他 runtime 没有测过。</li>
+    <li><b>记忆会过时或出错。</b>错误的事实会被一再注入。每条事实要带来源和日期，查看和删除要方便，Git 历史是最后的保险。</li>
+    <li><b>agent 启动 agent。</b>用不受限的 Profile 时，一棵树可以在没有人的情况下一直长。在默认允许子团队之前，深度、成员数和唤醒次数的上限必须先到位。</li>
+    <li><b>成员的权限确认框会让整棵树停下</b>，直到有人回答。成员应该用很少弹确认的 Profile。</li>
+    <li><b>侧边栏变吵。</b>行数变多和「平静」的原则相冲突。默认每个 Mission 只显示一行。</li>
+    <li><b>和 workflow 概念重叠。</b>两个都能启动 agent 的概念容易让人混淆。第 10 节那张对比表要体现在界面和手册里。</li>
+    <li><b>没有回合结束 hook 的 runtime</b> 只能靠启发式判断，投递会慢一些。</li>
+    <li><b>lead 自己动手干活，或者过早收工。</b>这是 Claude Code teams 已知的毛病。岗位说明和「lead 不可写」的规则能减轻，不能根除。</li>
+  </ul>
+</section>
+
+<section id="decisions">
+  <h2><span class="n">21</span>已定事项</h2>
+  <p>12 月 20 日两轮讨论的结论。演练已经跑完（见第 19 节）。它改动了第 7 项里的一条细则，需要你确认：审查得出「needs user decision」时先交给 lead，而不是直接进「待你处理」。</p>
+  <div class="tw"><table>
+    <tr><th>#</th><th>事项</th><th>结论</th></tr>
+    <tr><td class="num">1</td><td>命名</td><td>定义叫 Agent Team，实例叫 Mission</td></tr>
+    <tr><td class="num">2</td><td>团队的来源</td><td>可以预先定义，也可以由 agent 挑 Profile 临时组成</td></tr>
+    <tr><td class="num">3</td><td>Mission 和 worktree</td><td>一个 Mission 只占一个 worktree，并行写代码用子 Mission</td></tr>
+    <tr><td class="num">4</td><td>投递方式</td><td>直接投递。接收方怎么处理由它自己决定，Prowl 只保证状态正确</td></tr>
+    <tr><td class="num">5</td><td>成员的会话</td><td>每个 Mission 的 lead 是新会话。成员是接着用、换新还是解散，由 lead 决定</td></tr>
+    <tr><td class="num">6</td><td>裁定</td><td>任务提交后必须被接受或退回，由 Prowl 强制。同一任务退回超过 2 次进「待你处理」</td></tr>
+    <tr><td class="num">7</td><td>关卡</td><td>关卡把 workflow 跑完，lead 只看最终结论。在团队里跑 workflow 是标准用法。演练后：「needs user decision」先作为提问交给 lead（待你确认）</td></tr>
+    <tr><td class="num">8</td><td>Mission 的结束</td><td>完成和关闭分两步；关闭会关掉全部 pane，也可以从面板上操作；已关闭的可以重开</td></tr>
+    <tr><td class="num">9</td><td>终态</td><td>已完成 3 天无活动自动关闭，已关闭 3 天后自动归档。归档时按现有安全检查清理 Mission 自己建的 worktree</td></tr>
+    <tr><td class="num">10</td><td>启动 Mission 的权限</td><td>不需要人批准。上限：深度 3 层、每个 Mission 6 个成员、同时存活的成员总数 20、唤醒熔断。可全局调整，也可经人批准临时放开</td></tr>
+    <tr><td class="num">11</td><td>控制开关</td><td>全局暂停；可选的「启动前需要我确认」，默认关</td></tr>
+    <tr><td class="num">12</td><td>权限确认框</td><td>第一版只由人回答</td></tr>
+    <tr><td class="num">13</td><td>记忆的种类</td><td>个人、团队、项目三种。团队记忆放配合的经验，项目知识归项目记忆</td></tr>
+    <tr><td class="num">14</td><td>记忆的位置</td><td>都在可同步的 config 里。项目记忆不放仓库，也不放按路径归档的目录</td></tr>
+    <tr><td class="num">15</td><td>项目标识</td><td><code>origin</code> 的规范化地址。fork 和上游算两个项目；没有 <code>origin</code> 的只留本机</td></tr>
+    <tr><td class="num">16</td><td>记忆的写入</td><td>直接生效，不审批。带出处，有列表，有 Git 历史</td></tr>
+    <tr><td class="num">17</td><td>记忆的淘汰</td><td>三级：挤出索引、退役、删除，外加可选有效期。agent 可以退役任何人写的事实，但要写原因</td></tr>
+    <tr><td class="num">18</td><td>改规矩</td><td>改团队的 <code>protocol.md</code> 或仓库的 <code>AGENTS.md</code> 必须由人确认和授权</td></tr>
+    <tr><td class="num">19</td><td>索引和 dreaming</td><td>生成的 <code>MEMORY.md</code>，不同步，每份 200 行。dreaming 做成显式的 workflow，不放第一版</td></tr>
+    <tr><td class="num">20</td><td>原生记忆</td><td>照常并用</td></tr>
+    <tr><td class="num">21</td><td>没有独立 HOME 的 Profile</td><td>可以加入团队并拥有记忆。另外提供「升级为独立身份」</td></tr>
+    <tr><td class="num">22</td><td>存储</td><td>协调状态用 SQLite。workflow 的运行索引和状态之后也迁进去，作为独立切片</td></tr>
+    <tr><td class="num">23</td><td>界面</td><td>侧边栏在 worktree 下嵌套行，不改顺序；「待你处理」放在铃铛弹窗和 Agent Island</td></tr>
+    <tr><td class="num">24</td><td>第一版的 runtime</td><td>Claude Code 和 Codex 做完整测试，其他走兜底路径</td></tr>
+    <tr><td class="num">25</td><td>推进顺序</td><td>先用现有 Profile 以 A1 为任务跑一轮演练（已完成），再写覆盖全部阶段的 <code>docs-ai</code> 计划（103），计划经 Review Loop 审查后开工</td></tr>
+  </table></div>
+</section>
+
+<section id="sources">
+  <h2><span class="n">附</span>来源</h2>
+  <p><b>Prowl</b>（2026-12-20 阅读）：<code>docs/overview.md</code>、<code>docs/concepts.md</code>、<code>PRODUCT.md</code>、<code>docs/components/</code> 下的 agent-profiles、active-agents、workflows、cli、handoff、notifications、agent-island、agent-detection、repositories-and-worktrees、sync-settings；<code>docs-ai</code> 的 063 计划、089.008、090 计划；以及对 <code>App/Sources</code> 的代码核对。</p>
+  <p><b>其他工具：</b></p>
+  <ul>
+    <li>Orca：<a href="https://orca.dev/docs/cli/orchestration">orca.dev/docs/cli/orchestration</a>、<a href="https://github.com/stablyai/orca">github.com/stablyai/orca</a></li>
+    <li>Raft：<a href="https://raft.build">raft.build</a>、<a href="https://docs.raft.build/welcome/">docs.raft.build</a></li>
+    <li>Augment Intent：<a href="https://intentapp.dev/docs">intentapp.dev/docs</a></li>
+    <li>Google Antigravity：<a href="https://www.antigravity.google/docs/subagents">antigravity.google/docs/subagents</a></li>
+    <li>Conductor：<a href="https://www.conductor.build/llms-full.txt">conductor.build/llms-full.txt</a></li>
+    <li>Vibe Kanban：<a href="https://github.com/BloopAI/vibe-kanban">github.com/BloopAI/vibe-kanban</a></li>
+    <li>Claude Code agent teams 与子 agent：<a href="https://code.claude.com/docs/en/agent-teams">code.claude.com/docs/en/agent-teams</a>、<a href="https://code.claude.com/docs/en/sub-agents">sub-agents</a></li>
+    <li>Codex 子 agent：<a href="https://learn.chatgpt.com/docs/agent-configuration/subagents">learn.chatgpt.com/docs/agent-configuration/subagents</a></li>
+    <li>Cursor：<a href="https://cursor.com/blog/scaling-agents">cursor.com/blog/scaling-agents</a></li>
+    <li>Gas Town：<a href="https://github.com/steveyegge/gastown">github.com/steveyegge/gastown</a></li>
+    <li>MCP Agent Mail：<a href="https://github.com/Dicklesworthstone/mcp_agent_mail">github.com/Dicklesworthstone/mcp_agent_mail</a></li>
+    <li>Factory Missions：<a href="https://factory.com/news/missions-architecture">factory.com/news/missions-architecture</a></li>
+    <li>Devin：<a href="https://docs.devin.ai/work-with-devin/advanced-capabilities">docs.devin.ai</a></li>
+    <li>Anthropic 多 agent 研究系统：<a href="https://www.anthropic.com/engineering/multi-agent-research-system">anthropic.com/engineering/multi-agent-research-system</a></li>
+    <li>Letta MemFS：<a href="https://docs.letta.com/letta-code/memfs">docs.letta.com/letta-code/memfs</a></li>
+  </ul>
+  <p>没有核实的：Raft 的前身是 Slock（从域名跳转推断）；关于 Gas Town 花费的说法。</p>
+</section>
+
+</main>
+</div>
+
+<script>
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  if (!links.length || !('IntersectionObserver' in window)) { return; }
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) { return; }
+      links.forEach(function (a) { a.classList.remove('on'); });
+      var link = byId[entry.target.id];
+      if (link) { link.classList.add('on'); }
+    });
+  }, { rootMargin: '-10% 0px -80% 0px' });
+  document.querySelectorAll('main section[id]').forEach(function (s) { observer.observe(s); });
+})();
+</script>
+</body>
+</html>

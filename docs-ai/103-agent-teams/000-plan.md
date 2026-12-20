@@ -1,0 +1,337 @@
+# 103 — Agent Teams and Missions: Plan
+
+| | |
+| --- | --- |
+| **Status** | Planned |
+| **Anchor date** | 2026-12-20 |
+| **Primary PRs** | (this plan); slices in [slices.md](slices.md) |
+| **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
+
+This entry has three more files:
+
+- [slices.md](slices.md) — living delivery plan: each phase and each PR slice, with its ID,
+  scope, dependencies, and verification.
+- [002-protocol-spike.md](002-protocol-spike.md) — the protocol test that ran before this plan
+  and what it changed.
+- [proposal.html](proposal.html) — the discussion paper (Chinese) with the user stories, the
+  sequence diagrams, and the UI mock-ups. It is a reference. When it and this plan disagree,
+  this plan is correct.
+
+## Background
+
+Prowl runs many agents side by side, and one agent can start and prompt another through the
+`prowl` CLI. Three limits stop an agent from driving parallel work in several worktrees:
+
+- **The dispatcher must block.** A result reaches the dispatcher only through
+  `prowl agents wait --dispatch`. While it waits, its turn does not end, and the person cannot
+  speak to it.
+- **The state is not durable.** Dispatch records are in memory
+  (`App/Sources/Features/Terminal/BusinessLogic/AgentDispatchStore.swift`, 256 records). A
+  workflow run is marked interrupted at launch. A pane gets a new UUID after a restart, and its
+  Agent Profile identity is lost. Prowl updates often, and each update is a restart.
+- **There is no structure above a pane.** No command makes a worktree. Nothing records which
+  agents work together, who leads, and who reports to whom. The sidebar shows one activity
+  mark for each worktree, not the agents in it.
+
+The discussion of 2026-12-12 and 2026-12-20 set the direction: the person speaks to one agent;
+that agent starts teams in worktrees; each team has one lead and one exit for its reports; the
+tree of teams grows downward. This must be a prepared orchestration, not free agent-to-agent
+chat.
+
+## Goals
+
+- **Agent Team**: a definition of seats, their instructions, gates, and limits. It is a bundle
+  that syncs with the config folder or travels with a repository. An agent can also make a
+  team ad hoc from Agent Profiles, with no file.
+- **Mission**: one team at work in one worktree, with one parent. Missions make a tree with
+  the person at the root. From the outside a Mission is the same as one agent: a task goes in,
+  and reports come out through one seat.
+- **No polling and no blocking.** Prowl delivers each item at once and records its state. An
+  agent ends its turn and Prowl wakes it.
+- **Adjudication is structure, not prompt text.** A submitted task must be accepted or
+  returned. Fixed steps are gates that Prowl runs. Only the judgement stays with the lead.
+- **Durable.** Missions, members, tasks, and items survive an app restart, and members can be
+  resumed with their native sessions.
+- **Visible.** The sidebar shows the agents and Missions in each worktree. One durable list
+  holds the items that need the person.
+- **Portable people.** Profiles, teams, and three kinds of memory sync between Macs.
+- **Building blocks.** Each layer is useful without the layer above it: primitives, then ad
+  hoc Missions, then team definitions.
+
+### Non-goals
+
+- A second step language. Fixed procedures stay workflows; a gate starts a workflow.
+- Free messages across Missions. Only the parent and the lead speak across the boundary.
+- A kanban board as the primary surface.
+- An agent that answers the permission prompt of another agent (first version: the person only).
+- A fixed role hierarchy in the product. Bundled teams are examples.
+- Integration with the team features of one runtime (for example Claude Code agent teams).
+- A change to the memory of a runtime. Native memory stays in use next to Prowl memory.
+- Sync of coordination state. It is local to one Mac.
+
+## Design / Approach
+
+### Terms
+
+| Term | Meaning |
+| --- | --- |
+| Agent Profile | The person: runtime, model, home, instructions, skills, memory. Exists; memory is new. |
+| Agent Team | A definition: seats, charters, protocol text, gates, limits. Bundle `*.pwlteam`, or ad hoc. |
+| Seat | A position in a team: duties, and who it reports to. |
+| Mission | One team at work in one worktree, with one parent. |
+| Member | An agent that holds a seat in a Mission. It has a durable name and a saved native session. |
+| Task | Work that one party gives to another. It is submitted, then accepted or returned. Extends `dispatch`. |
+| Message | Text between members of one Mission. No receipt. |
+| Notice | An event that Prowl writes to the inbox of a member. |
+| Report | A message from the spokesperson to the parent: `progress`, `question`, or `result`. |
+| Gate | A fixed step that a team file declares and Prowl runs. |
+| Needs You | The durable list of items that need the person. |
+
+### Structure rules
+
+1. A Mission has one home worktree. Parallel writing uses child Missions in other worktrees.
+2. A Mission has one parent: the person, or a member of another Mission. An agent that is not
+   in a Mission becomes a Mission with one seat when it starts its first Mission.
+3. Only two parties speak across the boundary of a Mission: the parent and the lead. Tasks and
+   replies go down. Reports go up, and only the spokesperson sends them.
+4. To the parent, "give a task to a member" and "start a Mission with a brief" are the same
+   operation. Both end with a submission that the parent accepts or returns.
+5. The tree has a depth limit. The default is three levels of Missions.
+6. The person can type in each pane, as today. Prowl makes no item for that text, and the
+   reminder rules of today apply to that turn.
+
+### Channels and delivery
+
+| | Task | Message | Notice | Report |
+| --- | --- | --- | --- | --- |
+| From → to | Lead → member; parent → lead of a child Mission | Member → member, same Mission | Prowl → a member, or the parent | Spokesperson → parent |
+| Receipt | Yes, and it must be adjudicated | No | No | A `result` report is the submission of the Mission |
+
+One delivery rule applies to all four (decision of 2026-12-20):
+
+| Target state | Prowl action |
+| --- | --- |
+| Idle | Deliver at once. A turn starts. |
+| Working | Deliver at once. The runtime decides how it takes the text. |
+| Blocked on a prompt | Hold in the queue. Deliver after the prompt is gone. |
+| A person types in the pane | Hold in the queue. The draft rules of today apply. |
+
+There is no other reason to hold. A member that is in a gate workflow gets its items as each
+other member does (spike finding 6).
+
+- Prowl types one line: a headline and the command that reads the body. The agent pulls the
+  body. The delivery uses `App/Sources/CLIService/AgentPromptDelivery.swift` and the readiness
+  rule of `agents.input`
+  ([089.008](../089-mirror-ios-redesign/008-s6-input-while-working.md)).
+- **Trust.** The typed line is a pointer, not an authority. Prowl identifies the sender of
+  each item when the item is made, from the process ancestry of the socket caller (the rule of
+  `App/Sources/CLIService/CLICommandContext.swift`). Each line carries the ID of its item, and
+  an agent acts only on what `prowl inbox read` or `prowl task read` returns for that ID. A
+  line that some other process typed has no item behind it. A token in the line adds nothing:
+  an agent can check a token only if it asks Prowl, and the item ID is that check. A pane of a
+  Mission member refuses `prowl send` and `prowl key` from each other agent, members of the
+  same Mission included: they use `prowl message` and tasks, and Prowl types the line. `prowl
+  read` and `prowl agents read` stay open for diagnosis. A member that Prowl
+  cannot identify from the process ancestry (the shared Codex daemon) identifies itself with a
+  token from its launch environment, as a workflow role does.
+- Prowl does not adapt keys to a runtime and does not wait for a turn end. It records three
+  states for each item: queued, delivered, read.
+- A task has an ID, and the completion command names it. Thus a member can hold more than one
+  task. Today a pane holds one pending dispatch
+  ([064.014](../064-agent-completion-signals/014-re-dispatch.md)).
+- Items that arrive for one target in a short time go as one line.
+- An item has a wake flag. A task, a message, a question, and a returned task start a turn. A
+  notice that needs no action (for example "accepted") does not: it goes with the next line
+  for that target and is in the inbox until then.
+- The host derives the state. If the turn of a member ends, the member has no open background
+  work, and a task has no receipt, Prowl sends one nudge, then a notice to the party that gave
+  the task. No agent patrols.
+- A request for work is a task, not a message. A message has no receipt, so no structure
+  knows that it is open. The guide and the charter card say so.
+
+### Adjudication and gates
+
+| Layer | Owner | Content |
+| --- | --- | --- |
+| Structure | Prowl | A submitted task must be accepted, returned, or cancelled. A task that is returned more than two times goes to Needs You. Prowl adds measured facts to each submission. A `result` report is refused while the Mission has open work. |
+| Gates | Team file; Prowl runs them | After a member submits: run a workflow to its end. Before a `result` report: the report has the given sections. |
+| Judgement | The lead | Is the result sufficient, and what comes next. |
+
+- **Facts of a submission.** Prowl adds what it can measure to each submission: the head
+  commit of the worktree, the count of files with changes that are not committed, and the
+  members that work at that moment. The adjudicator reads these facts and not a statement of
+  the member (spike finding 8).
+- **Open work.** Prowl refuses a `result` report while a task of the Mission is not settled, a
+  member works, or a member has an item that it did not read. The spokesperson can force the
+  report; the report then shows what was open (spike finding 7).
+- **A workflow inside a team is the intended use.** A gate runs the workflow to its end, and
+  the lead gets one notice. Its headline is the final verdict, and it links the final summary
+  of the workflow before the report of the member, because the gate can change the work after
+  the report (spike findings 9 and 11).
+- **Verdicts of Review Loop.** `clean` and `not clean` go to the lead as the verdict of the
+  submission. `needs user decision` goes to the lead as a question: in a Mission, the party
+  above a member is the lead. The lead answers, or sends the question up as a `question`
+  report. Only the root of the tree reaches Needs You (spike finding 10).
+- **Panes of a gate.** A pane that a gate workflow starts belongs to the Mission. It counts
+  for the limits, and the close of the Mission closes it. A workflow role can bind to a seat;
+  then the gate uses the member of that seat.
+- An ad hoc team has no gates, but the structure layer applies.
+
+### Mission lifecycle
+
+States: running, paused, interrupted, completed, closed, archived.
+
+- **Completed**: the parent accepted the `result` report. The panes stay. A returned result or
+  a new task makes the Mission run again.
+- **Closed**: an explicit action of the parent or the person (CLI, Mission panel, sidebar). It
+  dismisses all members and closes their panes, with the close protection of today: Prowl
+  lists the panes with protected work and continues only when forced. A closed Mission can be
+  reopened: each member starts again with its saved session.
+- **Archived**: the final state. Only a summary stays in the history.
+- A completed Mission with no activity for three days closes, with a reminder one day before.
+  A closed Mission is archived after three days. Running, paused, and interrupted Missions are
+  never changed automatically.
+- A Mission does not own its worktree. On archive, if the Mission made the worktree and the
+  check of [100](../100-merged-worktree-cleanup/000-plan.md) finds no work that exists only in
+  it, Prowl archives the worktree. In all other cases Prowl does not touch it.
+- The lead decides the session of a member for each assignment: continue the same session,
+  start a new session for the seat, or dismiss the member. Each Mission starts with a new
+  session for its lead.
+- After an app restart all agent processes are gone. The Mission is interrupted, and **Resume**
+  starts each member again with its native session and delivers the queue.
+
+### Limits and controls
+
+An agent starts a Mission without approval. Limits bound the growth.
+
+| Limit | Default | When reached |
+| --- | --- | --- |
+| Depth of the tree | 3 levels of Missions | The start is refused. |
+| Members in one Mission | 6 | The start is refused. |
+| Live Mission members, all Missions | 20 | The start is refused. |
+| Wake breaker | High; normal use does not reach it | The Mission pauses; an item goes to Needs You. |
+
+"Live" counts members of Missions only, idle members included, dismissed members not. Each
+limit is a global setting. An agent can ask for more; the request is an item in Needs You with
+three answers: this one time, for this Mission, or no. Two switches: **Pause All Missions**,
+and an optional "an agent needs my approval to start a Mission" (default off).
+
+### Team definitions
+
+A bundle `<id>.pwlteam/` holds `team.yaml`, one charter for each seat, and a protocol text.
+Sources are the same as for workflows: bundled (`prowl.*`), user
+(`~/.prowl/config/teams/`, synced), and repository (`<repo>/.prowl/teams/`). A seat names no
+profile. Prowl binds each seat to a local profile at start, with the rule of a workflow launch
+role (`docs-ai/063-agent-workflows/dsl-spec.md`). A Mission keeps a frozen copy of its bundle.
+The process is text for the lead; Prowl enforces the structure, the gates, and the limits.
+
+The charter of a seat must stay after a context compaction. Claude Code gets it with
+`--append-system-prompt-file`. Codex gets it with `-c developer_instructions=…` (to be
+verified). Other runtimes get the seat name and a re-read command in each task line.
+
+A profile without a Dedicated Home can hold a seat and has Prowl memory. It has no instructions
+or skills of its own, because a runtime loads those from its home. A later slice adds "clone
+this profile with a Dedicated Home".
+
+### Memory
+
+| Memory | Content | Location | Travels with |
+| --- | --- | --- | --- |
+| Personal | How this profile works; what the user prefers | `config/profiles/<uuid>/memory/` | The profile |
+| Team | What the team learned about its own cooperation | `config/teams/<id>.pwlteam/memory/` | The team |
+| Project | Rules and traps of one project | `config/projects/<project-id>/memory/` | The user; active only where the project exists |
+
+- The project ID is the normalized `origin` URL (`host/owner/repo`). A fork and its upstream are
+  two projects. A repository without `origin` has local memory only. The parser of
+  `App/Sources/Clients/Git/GitRemoteWebInfo.swift` is the starting point.
+- A write is effective at once, with no approval. Each fact is one file with its source
+  (profile, Mission, task, time). A generated `MEMORY.md` index (one line for each fact, 200
+  lines) is what a member gets at launch. Each Mac makes the index; it does not sync.
+- Three levels of removal: out of the index (automatic, least recently read first), retired
+  (moved to `archive/`; any agent can retire a fact with a reason), deleted (the person, or the
+  tidy step). A fact can have an expiry date.
+- A change to a team `protocol.md` or to a repository `AGENTS.md` needs the approval of the
+  person.
+- Tidy ("dreaming") is an explicit bundled workflow, not in the first version.
+
+### Storage
+
+| Data | Location | Synced |
+| --- | --- | --- |
+| Team definitions; personal, team, and project memory | Files in `~/.prowl/config/` | Yes |
+| Missions, members, tasks, items, delivery state, Needs You | SQLite, `~/.prowl/state/coordination.sqlite` | No |
+| Briefs, reports, message bodies, frozen bundles | Files, `~/.prowl/state/missions/<id>/` | No |
+
+The app is the only writer of the database; the CLI uses the socket. A row holds facts and
+pointers; text that an agent or a person reads is a file. The index and the state of workflow
+runs move into the same database in a separate slice; run content stays in files, and old
+runs expire (history keeps three days).
+
+### Surfaces
+
+UI principles: the Mission is the unit of attention and has one row in each surface; all
+surfaces show one summary (a roll-up state and one reason line); a surface is quiet while a
+Mission runs normally; a drill-down does not leave the view.
+
+- **CLI**: `prowl worktree`, `prowl message`, `prowl inbox`, `prowl task`, `prowl mission`,
+  `prowl team`, `prowl memory`. Each line that Prowl types ends with the next command, as
+  workflow lines do. The contracts follow `docs-ai/013-prowl-cli/contracts/`.
+- **Guidance for agents**: a member gets a short protocol card with its charter and needs no
+  skill in its home. A lead reads `prowl team guide`, which the app prints, so that the guide
+  and the commands are one version. The bundled `prowl-team` skill is a short entry for an
+  agent that starts Missions. The general `prowl-cli` skill is not given to members: its pane
+  commands are outside the channels of a Mission.
+- **Mission summary**: roll-up states needs you, problem, running, waiting, completed.
+  "Waiting" is new: a member that ended its turn and waits for another party is not Done.
+- **Sidebar**: one collapsed row for each Mission under its worktree, with member avatars; an
+  agent without a Mission is a row too. The order of worktrees does not change.
+- **Active Agents and Agent Island**: one row for each Mission, not one for each member. The
+  counts of the island count rows. Attention cells: items for the person, members on a
+  permission prompt, completed Missions.
+- **Reminders**: a turn that a delivery of Prowl started produces no Done mark and no
+  notification when it ends. A turn that the person started keeps the behavior of today.
+- **Agents popover and Command Palette**: start a team, with the admission rules of workflows.
+  No new permanent toolbar item.
+- **Mission panel and toolbar status item**: members, tasks and their states, child Missions,
+  timeline, pause, close, reopen. A gate workflow is a part of the Mission summary.
+- **Needs You**: in the bell popover; questions with a reply field, results, requests.
+- **Tabs and Shelf**: the tab of a member has its seat name and profile icon.
+- **Settings › Agents › Teams**: the list by source and the editor.
+
+## Alternatives & decisions
+
+| Decision | Alternatives | Reason |
+| --- | --- | --- |
+| Names: Agent Team, Mission | Work Group / Deployment; Crew | "Group" is the name of repository groups in the sidebar. Decision of onevcat, 2026-12-20. |
+| One Mission has one worktree | A Mission with many worktrees | The tree, the sidebar, and the one-writer rule become simple. |
+| Deliver at once; the runtime decides | Wait for the turn end; a steer option with keys for each runtime | Decision of onevcat: Prowl keeps the state correct and does not control how an agent takes input. |
+| Sessions of members: the lead decides | Fixed "persistent" or "per task" in the team file | Rework needs the old context; unrelated work does not. |
+| Adjudication and gates in Prowl | Only prompt text | A model that must remember a fixed step is not reliable. |
+| A gate runs the workflow to its end | Each review round goes to the lead | Fewer wakes; a workflow is trusted. |
+| `needs user decision` of a gate goes to the lead | Straight to Needs You | The lead is the "user" of a member, and the person speaks to one agent. In the spike the lead had the answer in 13 s. |
+| Measured facts on each submission; refusal of a result with open work | Trust the report | In the spike a report said "the working tree is clean" while a member still wrote. |
+| Three kinds of memory | Personal and team only | Project knowledge must reach each agent in the project. |
+| Project memory in the config folder | In the repository; in `~/.prowl/repo/<name>-<hash>/` | A branch hides it from other worktrees; the hash directory is local and keyed by path. |
+| Memory writes with no approval, three removal levels | An approval queue | Approval returns small decisions to the person. |
+| SQLite for coordination state | JSON files; one JSONL log for each Mission | Claims, deliveries, and receipts change together, and the state must survive a restart. |
+| Push from the host, pull by the agent | Polling; a patrol agent | See the research in [proposal.html](proposal.html), section 17. |
+| Limits with no approval | Approval for each start | The aim is less work for the person. |
+
+## Open questions
+
+- The behavior of a seat charter after a context compaction in Codex.
+- The default of the wake breaker. First data: the spike woke its lead 6 times in 3 h 23 min.
+- The folder trust behavior of Claude Code and Codex in a new worktree (slice A9 records it).
+- How a workflow role binds to a member of the Mission (for example the reviewer seat) and
+  not to a new pane. See slice C3b in [slices.md](slices.md).
+- Can one worktree hold two live Missions with teams? Recommended: `mission start` refuses
+  the second one unless forced, because of the one-writer rule. The Mission with one seat of
+  a coordinator does not count.
+- The exact table schema. The slice that adds the store defines it.
+
+## Amendments
+
+- Updated 2026-12-20: protocol spike before implementation; 15 findings. It changed the
+  delivery rules (no hold in a gate, wake flag, background work), the adjudication rules
+  (measured facts, refusal of a result with open work, the route of `needs user decision`),
+  and the slices — see [002-protocol-spike.md](002-protocol-spike.md).
