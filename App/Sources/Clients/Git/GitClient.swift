@@ -116,23 +116,16 @@ struct GitClient {
   }
 
   nonisolated func localBranchNames(for repoRoot: URL) async throws -> Set<String> {
-    let path = repoRoot.path(percentEncoded: false)
+    Set(try await localBranchRefs(for: repoRoot, operation: .branchNames).map { $0.lowercased() })
+  }
+
+  // A short ref can include "heads/" when a tag has the same name. Strip exactly the local namespace.
+  nonisolated private func localBranchRefs(for repoRoot: URL, operation: GitOperation) async throws -> [String] {
     let output = try await runGit(
-      operation: .branchNames,
-      arguments: [
-        "-C",
-        path,
-        "for-each-ref",
-        "--format=%(refname:short)",
-        "refs/heads",
-      ]
+      operation: operation,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "for-each-ref", "--format=%(refname)", "refs/heads"]
     )
-    let names =
-      output
-      .split(whereSeparator: \.isNewline)
-      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-      .filter { !$0.isEmpty }
-    return Set(names)
+    return parseRefLines(output, prefix: "refs/heads/")
   }
 
   nonisolated func isValidBranchName(_ branchName: String, for repoRoot: URL) async -> Bool {
@@ -188,16 +181,8 @@ struct GitClient {
 
   nonisolated func branchRefOptions(for repoRoot: URL) async throws -> [GitBranchRefOption] {
     let path = repoRoot.path(percentEncoded: false)
-    let localOutput = try await runGit(
-      operation: .branchRefs,
-      arguments: [
-        "-C",
-        path,
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/heads",
-      ]
-    )
+    let localRefs = try await localBranchRefs(for: repoRoot, operation: .branchRefs)
+      .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     let remoteOutput = try await runGit(
       operation: .branchRefs,
       arguments: [
@@ -208,8 +193,6 @@ struct GitClient {
         "refs/remotes",
       ]
     )
-    let localRefs = parseRefLines(localOutput, prefix: "refs/heads/")
-      .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     let remoteRefs = parseRefLines(remoteOutput, prefix: "refs/remotes/")
       // Drop `<remote>/HEAD` symbolic pointers: they resolve to a branch that is
       // already listed, and selecting one would derive an invalid `HEAD` branch

@@ -59,4 +59,6 @@ nonisolated struct WorktreeCreationReservation: Equatable, Sendable {
   /// Lowercased, as branch names compare. Nil until Prowl has made the name of a creation
   /// without one.
   var name: String?
+  /// True only after validation, when Git can list the checkout before the copy or cleanup ends.
+  var hidesCheckout = false
 }

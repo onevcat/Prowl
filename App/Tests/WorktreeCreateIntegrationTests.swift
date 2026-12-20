@@ -213,6 +213,16 @@ struct WorktreeCreateIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
+  @Test(.dependencies) func aBranchWithTheSameNameAsATagStillExists() async throws {
+    let fixture = try await makeFixture()
+    let app = "\(home)/code/app"
+    _ = try git(["branch", "stable"], in: app)
+    _ = try git(["tag", "stable"], in: app)
+    let result = await send(fixture, WorktreeCreateInput(repository: "app", branch: "stable", base: "main"))
+    #expect(result.error?.code == CLIErrorCode.branchAlreadyExists)
+    expectTheMacIsAsItWas(fixture)
+  }
+
   @Test(.dependencies) func aGeneratedNameUsesTheBaseRefOfTheRepository() async throws {
     let fixture = try await makeFixture()
 

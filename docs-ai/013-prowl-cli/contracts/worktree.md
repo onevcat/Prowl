@@ -93,7 +93,10 @@ it was, and the success payload has a `fetch_failed` warning.
 - **Background.** No alert, no creation panel, and no change of the selection, the focus or
   the front window, for a success and for a failure. The sidebar shows the pending row and
   its progress, as for a creation in the app. When the person selects the pending row, the
-  selection follows it to the new worktree.
+  selection follows it to the new worktree. A reload keeps that row until the attempt
+  ends, even when Git already lists the checkout. During the copy, `create tab` cannot
+  target the new worktree. If a project add read the worktree list before creation
+  finished, the app reads it again before it can close any tab from that list.
 - **One creation path.** The copy rules (ignored and untracked files), the location of the
   folder, and the setup script are those of a creation in the app: the command starts the
   same reducer action with a background origin.

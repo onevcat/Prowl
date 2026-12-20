@@ -1214,8 +1214,8 @@ struct RemoteRepositoryHostTests {
     state.repositories = [newer]
     state.isInitialLoadComplete = true
 
-    let reconciled = state.reconcilingReusedRemoteRepositories([captured], reusedIDs: [captured.id])
-    let notKept = state.reconcilingReusedRemoteRepositories([captured], reusedIDs: [])
+    let reconciled = state.reconciledRepositories([captured], reusedIDs: [captured.id])
+    let notKept = state.reconciledRepositories([captured], reusedIDs: [])
 
     #expect(reconciled == [newer])
     #expect(notKept == [captured])

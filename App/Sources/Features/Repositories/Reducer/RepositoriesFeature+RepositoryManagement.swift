@@ -65,6 +65,7 @@ extension RepositoriesFeature {
           state.backgroundRepositoryAddOutcomes[requestID] = outcomes
         }
       }
+      state.openLoadInvalidatedByCreation = false
       return loadRepositoriesAfterAdd(knownRemoteRepositories: state.retainedRemoteRepositories)
 
     case .backgroundRepositoryAddOutcomesConsumed(let requestID):
@@ -82,8 +83,15 @@ extension RepositoriesFeature {
       let roots,
       let reusedIDs
     ):
+      // Applying the old list even once would prune the first tab and stop its setup script.
+      // The add has saved its entries. Repeat only the read, in place of the deferred reload.
+      if state.openLoadInvalidatedByCreation {
+        state.openLoadInvalidatedByCreation = false
+        state.needsReloadAfterOpen = false
+        return loadRepositoriesAfterAdd(knownRemoteRepositories: state.retainedRemoteRepositories)
+      }
       state.isOpeningRepositories = false
-      let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
+      let repositories = state.reconciledRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
       state.snapshotPersistencePhase = state.snapshotPersistencePhase.afterLiveLoad(

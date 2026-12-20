@@ -671,10 +671,13 @@ extension RepositoriesFeature {
 
     case .pendingWorktreeProgressUpdated(let id, let progress):
       updatePendingWorktreeProgress(id, progress: progress, state: &state)
-      if let name = progress.worktreeName, let reservation = state.worktreeCreationReservations[id],
-        reservation.name == nil
-      {
-        state.worktreeCreationReservations[id]?.name = name.lowercased()
+      if let reservation = state.worktreeCreationReservations[id] {
+        if reservation.name == nil, let name = progress.worktreeName {
+          state.worktreeCreationReservations[id]?.name = name.lowercased()
+        }
+        if progress.stage == .creatingWorktree, !reservation.hidesCheckout {
+          state.worktreeCreationReservations[id]?.hidesCheckout = true
+        }
       }
       return .none
 
@@ -707,6 +710,9 @@ extension RepositoriesFeature {
         setSingleWorktreeSelection(worktree.id, state: &state, recordHistory: false)
       }
       insertWorktree(worktree, repositoryID: repositoryID, state: &state)
+      if state.isOpeningRepositories {
+        state.openLoadInvalidatedByCreation = true
+      }
       if case .background(let requestID) = origin {
         recordBackgroundWorktreeCreationOutcome(
           .created(

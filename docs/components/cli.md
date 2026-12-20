@@ -678,6 +678,8 @@ remote folder), `.data.base_ref` (absent when the branch started at `HEAD`), and
 `.data.warnings[]` (`code` is `fetch_failed`, `message`; absent without a warning). In text
 mode the warnings go to stderr.
 
+While Git checks out the branch and Prowl copies files, the worktree stays pending.
+A refresh cannot make it a target for `create tab` during this time.
 The command succeeds after the app has loaded the new worktree and its first tab exists. So
 `.data.worktree.id` is valid for `create tab` at once, and your tab cannot take the place of
 the first tab, which runs the setup script. When the first tab does not open in 10 seconds,

@@ -389,6 +389,137 @@ struct BackgroundWorktreeCreationTests {
     #expect(store.state.backgroundWorktreeCreationOutcomes.isEmpty)
   }
 
+  /// Git can list a checkout while wt is still copying files. No caller can open
+  /// its first tab until the creation has installed the setup script.
+  @Test(arguments: [false, true])
+  func aReloadKeepsTheSelectedCreationUntilItFinishes(interactive: Bool) async {
+    let fast = makeWorktree(id: "\(repoRoot)-worktrees/fast", name: "fast")
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree, fast, createdWorktree])
+    fixture.stream.holdsBeforeFinish.setValue(true)
+    var state = makeState(repositories: [repository])
+    state.selection = .worktree(mainWorktree.id)
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(
+      .worktreeCreation(
+        .createWorktreeInRepository(
+          repositoryID: repository.id, nameSource: .explicit(createdWorktree.name), baseRefSource: .repositorySetting,
+          fetchRemote: false, origin: interactive ? .interactive : .background(UUID()))))
+    await fixture.stream.held.waitUntilEntered()
+    let pendingID = store.state.pendingWorktrees[0].id
+    if !interactive { await store.send(.selectWorktree(pendingID)) }
+
+    await store.send(
+      .worktreeCreation(
+        .createRandomWorktreeSucceeded(
+          fast, repositoryID: repository.id, pendingID: "pending:fast", origin: .background(UUID()),
+          baseRef: "origin/main")))
+    await store.receive(\.repositoriesLoaded)
+    #expect(store.state.pendingWorktrees.map(\.id) == [pendingID])
+    #expect(store.state.selection == .worktree(pendingID))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: fast.id] != nil)
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] == nil)
+
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+    #expect(store.state.pendingWorktrees.isEmpty)
+    #expect(store.state.selection == .worktree(createdWorktree.id))
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+    #expect(store.state.pendingTerminalFocusWorktreeIDs.contains(createdWorktree.id) == interactive)
+  }
+
+  @Test func aCreationHidesOnlyItsOwnCheckoutOnACrossRepositoryReload() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree, createdWorktree])
+    let otherRoot = RepositoryLocation.local(URL(filePath: "/tmp/another-repository"))
+    let other = Worktree(name: createdWorktree.name, detail: "", location: otherRoot, repositoryLocation: otherRoot)
+    let otherRepository = Repository(location: otherRoot, name: "another", worktrees: [other])
+    var state = makeState(repositories: [repository, otherRepository])
+    state.selection = .worktree(mainWorktree.id)
+    let store = fixture.makeStore(initialState: state)
+    fixture.stream.holdsBeforeFinish.setValue(true)
+    await store.send(create(requestID: UUID(), name: .explicit(createdWorktree.name)))
+    await fixture.stream.held.waitUntilEntered()
+    let pendingID = store.state.pendingWorktrees[0].id
+    await store.send(.selectWorktree(pendingID))
+
+    let listed = makeRepository(worktrees: [mainWorktree, createdWorktree])
+    await store.send(
+      .repositoriesLoaded([listed, otherRepository], failures: [], roots: state.repositoryRoots, animated: false))
+    #expect(store.state.selection == .worktree(pendingID))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] == nil)
+    #expect(store.state.repositories[id: otherRepository.id]?.worktrees[id: other.id] == other)
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+    #expect(store.state.selection == .worktree(createdWorktree.id))
+  }
+
+  @Test func aReloadCannotPublishAWorktreeThatFailsDuringTheCopy() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree, createdWorktree])
+    fixture.stream.holdsBeforeFinish.setValue(true)
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "copy failed"))
+    var state = makeState(repositories: [repository])
+    state.selection = .worktree(mainWorktree.id)
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(create(requestID: UUID(), name: .explicit(createdWorktree.name)))
+    await fixture.stream.held.waitUntilEntered()
+    let pendingID = store.state.pendingWorktrees[0].id
+    await store.send(.selectWorktree(pendingID))
+    await store.send(.reloadRepositories(animated: false))
+    await store.receive(\.repositoriesLoaded)
+    #expect(store.state.selection == .worktree(pendingID))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] == nil)
+
+    let main = mainWorktree
+    fixture.listed.setValue([main])
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+    #expect(store.state.pendingWorktrees.isEmpty)
+    #expect(store.state.selection == .worktree(mainWorktree.id))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] == nil)
+  }
+
+  /// A project add captured the old list before the creation. Applying it even once
+  /// sends a prune that closes the first tab in the middle of its setup script.
+  @Test(arguments: [false, true])
+  func anAddCannotPruneANewWorktreeBeforeItsDeferredReload(remotePoll: Bool) async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree, createdWorktree])
+    var state = makeState(repositories: [repository])
+    state.isOpeningRepositories = true
+    let store = fixture.makeStore(initialState: state)
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit(createdWorktree.name)))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.receive(\.reloadRepositories)
+    #expect(store.state.needsReloadAfterOpen)
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+
+    if remotePoll {
+      // A poll carries the local state through the same action, but does not replace the add.
+      await store.send(
+        .repositoriesLoaded(
+          Array(store.state.repositories), failures: [], roots: state.repositoryRoots, animated: true,
+          readRepositoryIDs: [RemoteRepositoryFixtures.location("/srv/other").id]))
+      #expect(store.state.isOpeningRepositories)
+      #expect(created(requestID, in: store)?.isLoaded == false)
+    }
+    await store.send(
+      .repositoryManagement(.openRepositoriesFinished([repository], failures: [], roots: state.repositoryRoots)))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] != nil)
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+    #expect(created(requestID, in: store)?.isLoaded == false)
+    await store.receive(\.repositoryManagement.openRepositoriesFinished)
+    await store.finish()
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+    #expect(created(requestID, in: store)?.isLoaded == true)
+    #expect(!store.state.isOpeningRepositories)
+    #expect(!store.state.needsReloadAfterOpen)
+  }
+
   // MARK: - One creation for a branch name
 
   /// Two callers ask for the same branch. The second request is refused while the first one

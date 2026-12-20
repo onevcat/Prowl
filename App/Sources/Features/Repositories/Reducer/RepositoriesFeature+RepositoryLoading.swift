@@ -365,29 +365,10 @@ extension RepositoriesFeature {
     state: inout State,
     animated: Bool
   ) -> ApplyRepositoriesResult {
-    let previousCounts = Dictionary(
-      state.repositories.map { ($0.id, $0.worktrees.count) },
-      uniquingKeysWith: { first, _ in first }
-    )
+    // An increase in the count can come from any checkout. Only the attempt that
+    // owns a pending row can finish it while its repository is still present.
     let repositoryIDs = Set(repositories.map(\.id))
-    let newCounts = Dictionary(
-      repositories.map { ($0.id, $0.worktrees.count) },
-      uniquingKeysWith: { first, _ in first }
-    )
-    var addedCounts: [Repository.ID: Int] = [:]
-    for (id, newCount) in newCounts {
-      let oldCount = previousCounts[id] ?? 0
-      let added = newCount - oldCount
-      if added > 0 {
-        addedCounts[id] = added
-      }
-    }
-    let filteredPendingWorktrees = state.pendingWorktrees.filter { pending in
-      guard repositoryIDs.contains(pending.repositoryID) else { return false }
-      guard let remaining = addedCounts[pending.repositoryID], remaining > 0 else { return true }
-      addedCounts[pending.repositoryID] = remaining - 1
-      return false
-    }
+    let filteredPendingWorktrees = state.pendingWorktrees.filter { repositoryIDs.contains($0.repositoryID) }
     let availableWorktreeIDs = Set(repositories.flatMap { $0.worktrees.map(\.id) })
     let isKept = keepsHiddenRemoteID
     let isRemovedByLoad = removedWorktreeIDFilter(
@@ -610,14 +591,25 @@ extension RepositoriesFeature.State {
     isInitialLoadComplete ? Array(repositories.filter { $0.location.localURL == nil }) : []
   }
 
-  /// `loaded`, with the current version of each kept remote repository: a poll may have
-  /// changed it while the load ran.
-  func reconcilingReusedRemoteRepositories(
-    _ loaded: [Repository], reusedIDs: Set<Repository.ID>
-  ) -> [Repository] {
-    guard !reusedIDs.isEmpty else { return loaded }
-    return loaded.map { repository in
-      reusedIDs.contains(repository.id) ? (repositories[id: repository.id] ?? repository) : repository
+  /// A poll can update a reused remote repository during the read. Git can also
+  /// publish a branch before wt finishes copying files. Keep that checkout out of
+  /// the sidebar and CLI targets until its owner can open the first tab with setup.
+  func reconciledRepositories(_ loaded: [Repository], reusedIDs: Set<Repository.ID>) -> [Repository] {
+    guard !reusedIDs.isEmpty || !worktreeCreationReservations.isEmpty else { return loaded }
+    var hidden: [Repository.ID: Set<String>] = [:]
+    for reservation in worktreeCreationReservations.values where reservation.hidesCheckout {
+      if let name = reservation.name {
+        hidden[reservation.repositoryID, default: []].insert(name)
+      }
+    }
+    return loaded.map { snapshot in
+      let repository = reusedIDs.contains(snapshot.id) ? (repositories[id: snapshot.id] ?? snapshot) : snapshot
+      guard let names = hidden[repository.id] else { return repository }
+      var visible = repository.worktrees
+      visible.removeAll { names.contains($0.name.lowercased()) }
+      return Repository(
+        id: repository.id, location: repository.location, name: repository.name, kind: repository.kind,
+        worktrees: visible, workspace: repository.workspace)
     }
   }
 

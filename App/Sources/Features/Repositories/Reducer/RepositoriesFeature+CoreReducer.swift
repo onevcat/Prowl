@@ -225,12 +225,15 @@ extension RepositoriesFeature {
 
     case .repositoriesLoaded(
       let loadedRepositories, let failures, let roots, let animated, let reusedIDs, let readIDs):
-      // A repository removal can replace an in-flight open with its own load, which also
-      // covers a reload that the open deferred.
-      state.isOpeningRepositories = false
-      state.needsReloadAfterOpen = false
+      // A full load can replace the load of an add. A single remote poll only
+      // carries the local state and must leave the add and its deferred reload intact.
+      if readIDs == nil {
+        state.isOpeningRepositories = false
+        state.openLoadInvalidatedByCreation = false
+        state.needsReloadAfterOpen = false
+      }
       let wasAlreadyLoaded = state.isInitialLoadComplete
-      let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
+      let repositories = state.reconciledRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
       state.snapshotPersistencePhase = state.snapshotPersistencePhase.afterLiveLoad(
@@ -275,8 +278,9 @@ extension RepositoriesFeature {
         allEffects.append(.send(.delegate(.selectedWorktreeChanged(selectedWorktree))))
       }
       // A removal's load can replace the load of an add on the Mac that already saved.
-      if let effect = selectRepositoryAddedOnTheMac(
-        state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
+      if !state.isOpeningRepositories,
+        let effect = selectRepositoryAddedOnTheMac(
+          state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
       {
         allEffects.append(effect)
       }
@@ -340,7 +344,7 @@ extension RepositoriesFeature {
         })
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
-      allEffects.append(effectAfterLoad(state: &state))
+      if !state.isOpeningRepositories { allEffects.append(effectAfterLoad(state: &state)) }
       return .merge(allEffects)
 
     case .remoteRepositoryRefreshDue(let repositoryID):
