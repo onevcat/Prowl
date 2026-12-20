@@ -357,6 +357,230 @@ struct BackgroundWorktreeCreationTests {
     #expect(store.state.backgroundWorktreeCreationOutcomes.isEmpty)
   }
 
+  // MARK: - One creation for a branch name
+
+  /// Two callers ask for the same branch. The second request is refused while the first one
+  /// runs, also after the first caller gave up, so git never gets a second creation of the
+  /// branch and no cleanup of a loser can remove the worktree of the winner.
+  @Test func aSecondCreationOfTheSameBranchIsRefusedWhileTheFirstRuns() async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let first = UUID()
+    fixture.stream.holdsBeforeFinish.setValue(true)
+
+    await store.send(create(requestID: first, name: .explicit("Topic")))
+    await fixture.stream.held.waitUntilEntered()
+    let second = UUID()
+    await store.send(create(requestID: second, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    #expect(store.state.backgroundWorktreeCreationOutcomes[second] == .failed(.branchAlreadyExists, outputTail: []))
+
+    // The first caller disconnects. Its creation still holds the name.
+    await store.send(.worktreeCreation(.backgroundCreationOutcomeConsumed(first)))
+    let third = UUID()
+    await store.send(create(requestID: third, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    #expect(store.state.backgroundWorktreeCreationOutcomes[third] == .failed(.branchAlreadyExists, outputTail: []))
+
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+
+    #expect(fixture.stream.requests.value.map(\.name) == ["Topic"])
+    #expect(fixture.removedWorktrees.value.isEmpty)
+    #expect(fixture.delegates.value.filter { $0 == .worktreeCreated }.count == 1)
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] != nil)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+    #expect(store.state.pendingWorktrees.isEmpty)
+  }
+
+  /// A failed creation holds its name until its cleanup ends: the cleanup removes the
+  /// worktree at its destination on its branch, and a new creation of the branch must not
+  /// put its worktree there before that.
+  @Test func aNameStaysHeldUntilTheCleanupOfAFailedCreationEnds() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.holdsNextList.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+
+    await store.send(create(requestID: UUID(), name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await fixture.listHeld.waitUntilEntered()
+    #expect(store.state.pendingWorktrees.isEmpty)
+
+    let second = UUID()
+    await store.send(create(requestID: second, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    #expect(store.state.backgroundWorktreeCreationOutcomes[second] == .failed(.branchAlreadyExists, outputTail: []))
+    #expect(fixture.stream.requests.value.count == 1)
+
+    fixture.listHeld.release()
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+
+    // The name is free again.
+    fixture.stream.failure.setValue(nil)
+    let listed = [createdWorktree, mainWorktree]
+    fixture.listed.setValue(listed)
+    await store.send(create(requestID: UUID(), name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+    #expect(fixture.stream.requests.value.count == 2)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  /// A name that Prowl made for a running creation is held as a name that a caller gave.
+  @Test func aGeneratedNameIsHeldForLaterCreations() async throws {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    fixture.stream.holdsBeforeFinish.setValue(true)
+
+    await store.send(create(requestID: UUID()))
+    await fixture.stream.held.waitUntilEntered()
+    let generated = try #require(fixture.stream.requests.value.first?.name)
+    let second = UUID()
+    await store.send(create(requestID: second, name: .explicit(generated.uppercased())))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+
+    #expect(store.state.backgroundWorktreeCreationOutcomes[second] == .failed(.branchAlreadyExists, outputTail: []))
+    #expect(fixture.stream.requests.value.count == 1)
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  // MARK: - Selection after a failure
+
+  /// The person moved to another worktree while the creation ran. The failure changes no
+  /// selection, so the app gets no selection change (which would reset the Run Script prompt).
+  @Test func aFailureDoesNotReportTheSelectionThatThePersonMadeMeanwhile() async {
+    let other = makeWorktree(id: "\(repoRoot)-worktrees/other", name: "other")
+    let fixture = Fixture(created: createdWorktree, listed: [other, mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.stream.holdsBeforeFinish.setValue(true)
+    var state = makeState(repositories: [makeRepository(worktrees: [other, mainWorktree])])
+    state.selection = .worktree(mainWorktree.id)
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(create(requestID: UUID()))
+    await fixture.stream.held.waitUntilEntered()
+    await store.send(.selectWorktree(other.id))
+    fixture.delegates.setValue([])
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(store.state.selection == .worktree(other.id))
+    #expect(!fixture.delegates.value.contains(.selectedWorktreeChanged))
+  }
+
+  /// The person selected the pending row. The failure removes the row and restores the
+  /// selection from before the creation: that is a selection change, and the app gets it once.
+  @Test func aFailureReportsTheSelectionThatItRestoredFromThePendingRow() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.stream.holdsBeforeFinish.setValue(true)
+    var state = makeState(repositories: [repository])
+    state.selection = .worktree(mainWorktree.id)
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(create(requestID: UUID()))
+    await fixture.stream.held.waitUntilEntered()
+    await store.send(.selectWorktree(store.state.pendingWorktrees[0].id))
+    fixture.delegates.setValue([])
+    fixture.stream.held.release()
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(store.state.selection == .worktree(mainWorktree.id))
+    #expect(fixture.delegates.value.filter { $0 == .selectedWorktreeChanged }.count == 1)
+  }
+
+  // MARK: - A branch from HEAD
+
+  /// Without a base ref the branch starts at `HEAD`. A repository without a commit has no
+  /// `HEAD` commit: that is a base ref that names no commit, not a failure of git.
+  @Test func aBranchFromHeadNeedsACommitAtHead() async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    fixture.automaticBaseRef.setValue(nil)
+    fixture.commitIDs.setValue([:])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let refused = UUID()
+
+    await store.send(create(requestID: refused))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[refused] == .failed(.baseRefNotFound("HEAD"), outputTail: []))
+    #expect(fixture.calls.value == ["commit HEAD"])
+    #expect(fixture.stream.requests.value.isEmpty)
+
+    // With a commit at `HEAD`, the creation gets no base ref, as before.
+    fixture.commitIDs.setValue(["HEAD": "2222222222222222222222222222222222222222"])
+    let created = UUID()
+    await store.send(create(requestID: created))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+
+    #expect(fixture.stream.requests.value.map(\.baseRef) == [""])
+    #expect(self.created(created, in: store)?.baseRef == "")
+  }
+
+  // MARK: - Evidence that the worktree is loaded
+
+  /// A refresh of one remote repository sends a load that carries each other repository
+  /// as the state has it. That is no evidence that git lists the new worktree.
+  @Test func aLoadThatDidNotReadTheRepositorySettlesNothing() async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    var state = makeState(repositories: [makeRepository(worktrees: [createdWorktree, mainWorktree])])
+    let requestID = UUID()
+    state.awaitedBackgroundWorktreeCreationIDs = [requestID]
+    state.backgroundWorktreeCreationOutcomes[requestID] = .created(
+      .init(worktree: createdWorktree, repositoryID: repository.id, baseRef: "", fetchFailure: nil))
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(
+      .repositoriesLoaded(
+        Array(store.state.repositories), failures: [], roots: store.state.repositoryRoots, animated: false,
+        readRepositoryIDs: ["ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/other"]))
+    #expect(created(requestID, in: store)?.isLoaded == false)
+
+    await store.send(.reloadRepositories(animated: false))
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(created(requestID, in: store)?.isLoaded == true)
+  }
+
+  /// A reload keeps a remote repository as the state has it, and a poll can have removed
+  /// the worktree from the state while the load ran. The worktree must be in the state.
+  @Test func aKeptRemoteRepositoryWithoutTheWorktreeSettlesNothing() async {
+    let root = RemoteRepositoryFixtures.location("/srv/app")
+    let main = Worktree(name: "main", detail: "", location: root, repositoryLocation: root)
+    let added = Worktree(
+      name: "swift-otter", detail: "", location: RemoteRepositoryFixtures.location("/srv/app-worktrees/swift-otter"),
+      repositoryLocation: root)
+    let current = Repository(location: root, name: "app", worktrees: [main])
+    let snapshot = Repository(location: root, name: "app", worktrees: [added, main])
+    var state = makeState(repositories: [current])
+    let requestID = UUID()
+    state.awaitedBackgroundWorktreeCreationIDs = [requestID]
+    state.backgroundWorktreeCreationOutcomes[requestID] = .created(
+      .init(worktree: added, repositoryID: current.id, baseRef: "", fetchFailure: nil))
+    let fixture = Fixture(created: createdWorktree, listed: [])
+    let store = fixture.makeStore(initialState: state)
+
+    await store.send(
+      .repositoriesLoaded(
+        [snapshot], failures: [], roots: [root], animated: false, reusedRemoteRepositoryIDs: [current.id]))
+    await store.finish()
+
+    #expect(store.state.repositories[id: current.id]?.worktrees.count == 1)
+    #expect(created(requestID, in: store)?.isLoaded == false)
+  }
+
   /// The text for a CLI caller: a failed git command with its output, not the localized
   /// sentence of the alert.
   @Test func theDescriptionOfAFailedGitCommandIsTheCommandAndItsOutput() {
@@ -452,6 +676,11 @@ private final class Fixture: Sendable {
   let localBranchNames = LockIsolated<Set<String>>([])
   /// The commit of each ref that names one.
   let commitIDs = LockIsolated(["origin/main": "1111111111111111111111111111111111111111"])
+  /// The base ref that the repository gives a creation without one; nil when it has none.
+  let automaticBaseRef = LockIsolated<String?>("origin/main")
+  /// The next list of worktrees waits until the test releases `listHeld`.
+  let holdsNextList = LockIsolated(false)
+  let listHeld = HeldLookup()
   let fetchFailure = LockIsolated<String?>(nil)
   /// The fetches and the commit lookups, in order.
   let calls = LockIsolated<[String]>([])
@@ -488,7 +717,7 @@ private final class Fixture: Sendable {
       $0.gitClient.localBranchNames = { _ in fixture.localBranchNames.value }
       $0.gitClient.isValidBranchName = { _, _ in fixture.isValidBranchName.value }
       $0.gitClient.isBareRepository = { _ in false }
-      $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
+      $0.gitClient.automaticWorktreeBaseRef = { _ in fixture.automaticBaseRef.value }
       $0.gitClient.remoteNames = { _ in ["origin"] }
       $0.gitClient.fetchRemote = { remote, _ in
         fixture.calls.withValue { $0.append("fetch \(remote)") }
@@ -508,6 +737,11 @@ private final class Fixture: Sendable {
         return worktree.localURL ?? URL(fileURLWithPath: "/")
       }
       $0.gitClient.worktrees = { _ in
+        let holds = fixture.holdsNextList.withValue { holds in
+          defer { holds = false }
+          return holds
+        }
+        if holds { await fixture.listHeld.hold() }
         if fixture.failsWorktreeList.value {
           throw GitClientError.commandFailed(command: "wt ls", message: "no list")
         }

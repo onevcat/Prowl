@@ -221,6 +221,8 @@ struct RepositoriesFeature {
     )
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundCreationOutcomeConsumed(UUID)
+    /// The cleanup of the failed attempt with this pending row ID ended.
+    case creationCleanupFinished(Worktree.ID)
     case consumeSetupScript(Worktree.ID)
     case consumeTerminalFocus(Worktree.ID)
   }
@@ -489,6 +491,10 @@ struct RepositoriesFeature {
     var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
     /// The background adds whose caller still waits. An outcome is kept only for one of them.
     var awaitedBackgroundRepositoryAddIDs: Set<UUID> = []
+    /// The branch name that each worktree creation holds, by the ID of its pending row, from
+    /// the start of the attempt until its cleanup ends. A second creation of a held name in
+    /// the repository is refused, so two attempts never make, or clean up, one branch.
+    var worktreeCreationReservations: [Worktree.ID: WorktreeCreationReservation] = [:]
     /// What each background worktree creation did, by request, until its caller takes it.
     var backgroundWorktreeCreationOutcomes: [UUID: WorktreeCreationOutcome] = [:]
     /// The background worktree creations whose caller still waits. An outcome is kept only
@@ -632,9 +638,14 @@ struct RepositoriesFeature {
     /// `reusedRemoteRepositoryIDs` are the remote repositories that the load kept as they
     /// were; the reducer keeps its current version of them, which a poll may have updated
     /// while the load ran (docs-ai 084 B3f).
+    ///
+    /// `readRepositoryIDs` are the repositories that the sender read from git. Nil means each
+    /// repository of the list; a refresh of one remote repository names only that one, because
+    /// it carries the others as the state has them.
     case repositoriesLoaded(
       [Repository], failures: [LoadFailure], roots: [RepositoryLocation], animated: Bool,
-      reusedRemoteRepositoryIDs: Set<Repository.ID> = [])
+      reusedRemoteRepositoryIDs: Set<Repository.ID> = [],
+      readRepositoryIDs: Set<Repository.ID>? = nil)
     case refreshAllCustomTitles
     case refreshCustomTitle(RepositoryLocation)
     case customTitlesLoaded([Repository.ID: String])

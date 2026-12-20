@@ -52,3 +52,11 @@ nonisolated enum WorktreeCreationOutcome: Equatable, Sendable {
   /// The lines of output that a failure keeps.
   static let outputTailLimit = 20
 }
+
+/// The branch name that one worktree creation holds in its repository.
+nonisolated struct WorktreeCreationReservation: Equatable, Sendable {
+  let repositoryID: Repository.ID
+  /// Lowercased, as branch names compare. Nil until Prowl has made the name of a creation
+  /// without one.
+  var name: String?
+}

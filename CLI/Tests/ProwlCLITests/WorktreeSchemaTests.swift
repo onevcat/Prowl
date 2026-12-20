@@ -21,8 +21,7 @@ final class WorktreeSchemaTests: XCTestCase {
         worktree: worktree,
         baseRef: "origin/main",
         warnings: [
-          WorktreeCommandWarning(code: .fetchFailed, message: "git fetch failed: network unreachable"),
-          WorktreeCommandWarning(code: .initialTabNotReady, message: "The first tab did not open in time."),
+          WorktreeCommandWarning(code: .fetchFailed, message: "git fetch failed: network unreachable")
         ]
       ))
     // A worktree in a remote folder carries its host.

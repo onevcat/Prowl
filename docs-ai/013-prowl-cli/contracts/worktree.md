@@ -53,6 +53,12 @@ name, as the app does for a new worktree without a name. With it, the validation
 applies: no spaces, a valid Git branch name (`BRANCH_NAME_INVALID`), and no branch or
 worktree with the name, case ignored (`BRANCH_ALREADY_EXISTS`).
 
+A creation holds its branch name in its repository from its start until it ends; a failed
+creation holds it until its cleanup ends. A second creation of a held name fails with
+`BRANCH_ALREADY_EXISTS` before it runs git, also when the first caller disconnected. So two
+requests for one branch give one worktree and one refusal, and no cleanup removes the
+worktree of another request. A name that Prowl made is held in the same way.
+
 ### `--base`
 
 The ref that the branch starts at. Without it, the base ref of the repository settings
@@ -62,6 +68,8 @@ the local `HEAD` branch).
 After the fetch and before the creation, Prowl asks git for the commit of the final base
 ref (`git rev-parse --verify --quiet --end-of-options <ref>^{commit}`). A ref without a
 commit fails with `BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch.
+When no base ref applies, the branch starts at `HEAD`, and the check is for `HEAD`: a
+repository without a commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
 A ref that starts with `-` is a ref in this check and never an option of git; when it names
 a commit, the creation gets the commit id in its place. A creation in the app does not make
 this check.
@@ -85,13 +93,14 @@ it was, and the success payload has a `fetch_failed` warning.
   folder, and the setup script are those of a creation in the app: the command starts the
   same reducer action with a background origin.
 - **First tab.** The first tab of a new worktree runs the setup script; `create tab` does
-  not. The command answers after the first tab exists, so a `create tab` that follows cannot
-  take its place. The wait is at most 10 seconds; after that the success payload has an
-  `initial_tab_not_ready` warning.
-- **Stable id.** The command answers after a live load of the repository lists the new
-  worktree. `data.worktree.id` is the id of the worktree in that load, so it stays valid for
-  `create tab` and for each later command. The wait is at most 30 seconds after git made the
-  worktree; see `WORKTREE_CREATE_FAILED` below.
+  not. A success says that the first tab exists, so a `create tab` that follows cannot take
+  its place. The wait is at most 10 seconds; after that the command fails with
+  `WORKTREE_CREATE_FAILED` and `details.created`.
+- **Stable id.** The id of a new local worktree is its physical folder, as git lists it,
+  also when the folder for worktrees is behind a link. The command answers after a load of
+  the repository lists the new worktree, and `data.worktree.id` is the id of the worktree in
+  the app at that time. So it stays valid for `create tab` and for each later command. The
+  wait is at most 30 seconds after git made the worktree; see `WORKTREE_CREATE_FAILED` below.
 - **No time limit for the creation.** A copy of many files can take minutes. The client has
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
@@ -125,10 +134,8 @@ it was, and the success payload has a `fetch_failed` warning.
   folder. Give `worktree.id` to `create tab`.
 - `base_ref` is the ref that the branch started at, as the request or the settings named
   it. It is absent when the branch started at `HEAD`.
-- `warnings` is absent when there is none. Each warning has `code` and `message`:
-  - `fetch_failed`: the fetch failed, and the base ref can be out of date.
-  - `initial_tab_not_ready`: the first tab did not open in time. A tab that the caller
-    creates now can take its place, and then the setup script does not run.
+- `warnings` is absent when there is none. Each warning has `code` and `message`. The one
+  code is `fetch_failed`: the fetch failed, and the base ref can be out of date.
 
 JSON mode keeps `warnings` in stdout. Text mode prints the worktree, its id and its base ref
 on stdout, and each warning once on stderr.
@@ -146,11 +153,11 @@ The app takes each code from the case of a structured failure, never from locali
 | `TARGET_NOT_UNIQUE` | The reference matches more than one repository. `details.candidates[]` has `id`, `name` and `path` |
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `BRANCH_NAME_INVALID` | The branch name has a space or is not a valid Git branch name |
-| `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name |
-| `BASE_REF_NOT_FOUND` | The base ref names no commit. Nothing was created |
+| `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name, or another creation in Prowl holds the name |
+| `BASE_REF_NOT_FOUND` | The base ref names no commit; without a base ref, `HEAD` names none. Nothing was created |
 | `WORKTREE_CREATE_FAILED` | The creation failed for another reason; see the details below |
 
-`WORKTREE_CREATE_FAILED` has three forms:
+`WORKTREE_CREATE_FAILED` has four forms:
 
 - **Git, the placement, or the copy of files failed.** `details.output_tail` is an array
   with the last lines that the creation printed (at most 20, oldest first). It is absent
@@ -160,5 +167,9 @@ The app takes each code from the case of a structured failure, never from locali
 - **Git made the worktree, but no load listed it in 30 seconds.** `details` is
   `{"created": true, "path", "name"}`: the worktree is on the disk at `path`, on the branch
   `name`.
+- **The app has the worktree, but its first tab did not open in 10 seconds.** `details` has
+  the same shape. The worktree is in the sidebar, and `path` is its id. A tab that the
+  caller creates now can take the place of the first tab, and then the setup script does not
+  run.
 - **No details:** the project list did not load in 30 seconds, the repository is being
   removed, each default name is in use, or the command was cancelled.

@@ -48,17 +48,29 @@ struct WorktreeCreateIntegrationTests {
   }
 
   /// A Git repository with `origin/main` and a remote that cannot be fetched, a plain
-  /// folder, the loaded store, and the handler on the store. The first tab counts as open.
+  /// folder, a repository without a commit, a repository with a detached `HEAD`, the loaded
+  /// store, and the handler on the store. The first tab counts as open.
+  ///
+  /// The folder for new worktrees is behind a link (`worktrees` to `real-worktrees`): `wt`
+  /// prints the path through the link, and git lists the physical path.
   private func makeFixture() async throws -> Fixture {
     let app = "\(home)/code/app"
     let notes = "\(home)/code/notes"
-    for folder in [app, notes] {
+    let empty = "\(home)/code/empty"
+    let detached = "\(home)/code/detached"
+    for folder in [app, notes, empty, detached, "\(home)/real-worktrees"] {
       try fileManager.createDirectory(atPath: folder, withIntermediateDirectories: true)
     }
+    try fileManager.createSymbolicLink(atPath: "\(home)/worktrees", withDestinationPath: "\(home)/real-worktrees")
     _ = try git(["init", "-q", "-b", "main"], in: app)
     _ = try git(["commit", "-q", "--allow-empty", "-m", "start"], in: app)
     _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: app)
     _ = try git(["remote", "add", "origin", "\(home)/no-such-remote.git"], in: app)
+    // Another branch name than `main`, so that `main` names one repository.
+    _ = try git(["init", "-q", "-b", "trunk"], in: empty)
+    _ = try git(["init", "-q", "-b", "side"], in: detached)
+    _ = try git(["commit", "-q", "--allow-empty", "-m", "start"], in: detached)
+    _ = try git(["checkout", "-q", "--detach"], in: detached)
 
     @Shared(.settingsFile) var settingsFile
     $settingsFile.withLock {
@@ -67,7 +79,9 @@ struct WorktreeCreateIntegrationTests {
       $0.global.copyIgnoredOnWorktreeCreate = false
       $0.global.copyUntrackedOnWorktreeCreate = false
     }
-    let entries = [stored(app, kind: .git), stored(notes, kind: .plain)]
+    let entries = [
+      stored(app, kind: .git), stored(notes, kind: .plain), stored(empty, kind: .git), stored(detached, kind: .git),
+    ]
     // The app runs `wt` through the login shell of the person. The test runs the same
     // command without that shell.
     var shell = ShellClient.live
@@ -158,6 +172,9 @@ struct WorktreeCreateIntegrationTests {
 
     #expect(created.worktree.name == "feature/x")
     #expect(created.worktree.rootPath == fixture.repositoryID)
+    // The id is the physical folder, as git lists it, and not the path through the link.
+    #expect(created.worktree.id.contains("/real-worktrees/"), "\(created.worktree.id)")
+    #expect(created.worktree.id == created.worktree.path)
     #expect(created.baseRef == "origin/main")
     #expect(created.warnings?.map(\.code) == [.fetchFailed])
     #expect(fileManager.fileExists(atPath: created.worktree.path))
@@ -230,6 +247,23 @@ struct WorktreeCreateIntegrationTests {
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     #expect(!fileManager.fileExists(atPath: fixture.baseDirectory.path(percentEncoded: false)))
     #expect(fixture.store.state.repositories[id: fixture.repositoryID]?.worktrees.count == 1)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  /// A branch without a base ref starts at `HEAD`. A repository without a commit has none.
+  @Test(.dependencies) func aBranchFromHeadNeedsACommit() async throws {
+    let fixture = try await makeFixture()
+
+    let refused = await send(fixture, WorktreeCreateInput(repository: "empty", branch: "topic"))
+    #expect(refused.error?.code == CLIErrorCode.baseRefNotFound, "\(String(describing: refused.error))")
+    #expect(refused.error?.message == "The base ref 'HEAD' does not name a commit. Nothing was created.")
+    #expect(try git(["branch", "--format=%(refname:short)"], in: "\(home)/code/empty") == "")
+
+    // A detached `HEAD` names a commit.
+    let created = try payload(await send(fixture, WorktreeCreateInput(repository: "detached", branch: "topic")))
+    #expect(created.worktree.name == "topic")
+    #expect(created.baseRef == nil)
+    #expect(fileManager.fileExists(atPath: created.worktree.path))
     expectTheMacIsAsItWas(fixture)
   }
 

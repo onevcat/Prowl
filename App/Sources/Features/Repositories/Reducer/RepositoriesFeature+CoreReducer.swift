@@ -223,7 +223,8 @@ extension RepositoriesFeature {
       return loadRepositories(
         fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories)
 
-    case .repositoriesLoaded(let loadedRepositories, let failures, let roots, let animated, let reusedIDs):
+    case .repositoriesLoaded(
+      let loadedRepositories, let failures, let roots, let animated, let reusedIDs, let readIDs):
       // A repository removal can replace an in-flight open with its own load, which also
       // covers a reload that the open deferred.
       state.isOpeningRepositories = false
@@ -247,7 +248,8 @@ extension RepositoriesFeature {
       )
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
-      settleBackgroundWorktreeCreations(loaded: loadedRepositories, state: &state)
+      settleBackgroundWorktreeCreations(
+        loadedRepositoryIDs: readIDs ?? Set(loadedRepositories.map(\.id)), state: &state)
       pruneShowAllWorktreesRepositoryIDs(state: &state)
       // A remote repository that this load did not keep as it was came through its host.
       let failedIDs = Set(failures.map(\.rootID))

@@ -168,12 +168,9 @@ final class WorktreeCommandHandler: CommandHandler {
         WorktreeCreatedDetails(path: created.worktree.location.path, name: created.worktree.name))
     }
     let worktree = loaded.worktree
-    var warnings: [WorktreeCommandWarning] = []
-    if let fetchFailure = loaded.fetchFailure {
-      warnings.append(WorktreeCommandWarning(code: .fetchFailed, message: fetchFailure))
-    }
     // The first tab runs the setup script, and `create tab` does not. A tab that the caller
-    // creates before the first tab exists would take its place.
+    // creates before the first tab exists would take its place, so a success says that the
+    // first tab exists.
     if worktree.availability(of: .terminalTab).isAvailable {
       do {
         _ = try await poll(
@@ -182,14 +179,13 @@ final class WorktreeCommandHandler: CommandHandler {
           environment.hasTab(worktree.id) ? true : nil
         }
       } catch Failure.failed {
-        warnings.append(
-          WorktreeCommandWarning(
-            code: .initialTabNotReady,
-            message: """
-              The first tab of the worktree did not open in time. A tab that you create now can take its \
-              place, and then the setup script does not run.
-              """))
+        throw Failure.createdWithoutFirstTab(
+          WorktreeCreatedDetails(path: worktree.location.path, name: worktree.name))
       }
+    }
+    var warnings: [WorktreeCommandWarning] = []
+    if let fetchFailure = loaded.fetchFailure {
+      warnings.append(WorktreeCommandWarning(code: .fetchFailed, message: fetchFailure))
     }
     return WorktreeCreateCommandPayload(
       worktree: ListCommandWorktree(
@@ -233,6 +229,8 @@ final class WorktreeCommandHandler: CommandHandler {
     case creation(WorktreeCreationFailure, RepositoryReference, WorktreeCreateInput, [String])
     /// Git made the worktree, but no load listed it in time.
     case createdButNotLoaded(WorktreeCreatedDetails)
+    /// The app has the worktree, but its first tab did not open in time.
+    case createdWithoutFirstTab(WorktreeCreatedDetails)
     case failed(String)
   }
 
@@ -272,6 +270,15 @@ final class WorktreeCommandHandler: CommandHandler {
         CommandError(
           code: CLIErrorCode.worktreeCreateFailed,
           message: "git created the worktree at \(details.path), but Prowl did not load it in time.",
+          details: try? RawJSON(encoding: details)
+        )
+      case .createdWithoutFirstTab(let details):
+        CommandError(
+          code: CLIErrorCode.worktreeCreateFailed,
+          message: """
+            git created the worktree at \(details.path), but its first tab did not open in time. A tab that you \
+            create now can take its place, and then the setup script does not run.
+            """,
           details: try? RawJSON(encoding: details)
         )
       case .failed(let message):

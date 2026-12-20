@@ -459,7 +459,8 @@ list. Highlights:
 - Removing a repository does **not** delete files; deleting a worktree **does**
   remove its directory (and optionally its branch).
 - A worktree's `id` is its **path** (with trailing-slash normalization) — the same
-  identifier the [`prowl` CLI](cli.md) uses.
+  identifier the [`prowl` CLI](cli.md) uses. It is the physical folder, as git lists it:
+  when the folder for worktrees is behind a link, the id has the target of the link.
 - To create a worktree from an agent, use `prowl worktree create`, not
   `git worktree add`: a worktree that git makes by itself gets no copied files and
   no setup script.

@@ -301,17 +301,31 @@ struct CLIWorktreeCommandHandlerTests {
     #expect(payload.warnings == nil)
   }
 
-  @Test func aFirstTabThatDoesNotOpenIsAWarningOfTheSuccess() async throws {
+  /// A success says that `create tab` is safe. When the first tab does not open in time, the
+  /// answer is an error that says that the worktree exists, with its folder.
+  @Test func aFirstTabThatDoesNotOpenIsAnErrorWithTheFolder() async throws {
     let stub = AppStub()
     stub.onStart = { stub, id in
       stub.outcomes[id] = Self.created(fetchFailure: "git fetch failed: offline")
     }
 
-    let payload = try payload(await send(makeHandler(stub)))
+    let response = await send(makeHandler(stub))
 
-    #expect(payload.warnings?.map(\.code) == [.fetchFailed, .initialTabNotReady])
+    let error = try #require(response.error)
+    #expect(response.ok == false)
+    #expect(error.code == CLIErrorCode.worktreeCreateFailed)
+    let folder = "/Users/me/Projects/app-worktrees/swift-otter/"
+    #expect(
+      error.message == """
+        git created the worktree at \(folder), but its first tab did not open in time. A tab that you create \
+        now can take its place, and then the setup script does not run.
+        """)
+    #expect(
+      try #require(error.details).decode(as: WorktreeCreatedDetails.self)
+        == WorktreeCreatedDetails(path: folder, name: "swift-otter"))
     // 10 seconds of the injected clock.
     #expect(stub.polls == 200)
+    #expect(stub.consumed == stub.started.map(\.id))
   }
 
   /// The client disconnected: the handler stops and gives the outcome up. The creation is

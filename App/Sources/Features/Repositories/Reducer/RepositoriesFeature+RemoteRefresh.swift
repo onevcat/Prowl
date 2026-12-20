@@ -218,7 +218,8 @@ extension RepositoriesFeature {
       effects.append(
         .send(
           .repositoriesLoaded(
-            repositories, failures: state.currentLoadFailures, roots: state.repositoryRoots, animated: true)))
+            repositories, failures: state.currentLoadFailures, roots: state.repositoryRoots, animated: true,
+            readRepositoryIDs: [repository.id])))
     } else {
       for worktree in worktrees where repository.worktrees[id: worktree.id]?.name != worktree.name {
         updateWorktreeName(worktree.id, name: worktree.name, state: &state)

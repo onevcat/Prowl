@@ -2173,10 +2173,7 @@
       ],
       "properties": {
         "code": {
-          "enum": [
-            "fetch_failed",
-            "initial_tab_not_ready"
-          ]
+          "const": "fetch_failed"
         },
         "message": {
           "type": "string",

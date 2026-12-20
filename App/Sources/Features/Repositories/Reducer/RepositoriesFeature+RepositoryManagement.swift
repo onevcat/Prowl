@@ -101,7 +101,7 @@ extension RepositoriesFeature {
       )
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
-      settleBackgroundWorktreeCreations(loaded: loadedRepositories, state: &state)
+      settleBackgroundWorktreeCreations(loadedRepositoryIDs: Set(loadedRepositories.map(\.id)), state: &state)
       let rebindChange = recordLoadFailures(failures, state: &state)
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(

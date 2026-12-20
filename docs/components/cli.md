@@ -672,13 +672,16 @@ prowl create tab "$id" --profile Reviewer --background --json
 
 The result is `.data.worktree` (`id`, `name`, `path`, `root_path`, `kind`, and `host` for a
 remote folder), `.data.base_ref` (absent when the branch started at `HEAD`), and
-`.data.warnings[]` (`code`, `message`; absent without a warning). In text mode the warnings
-go to stderr.
+`.data.warnings[]` (`code` is `fetch_failed`, `message`; absent without a warning). In text
+mode the warnings go to stderr.
 
-The command returns after the app has loaded the new worktree and its first tab exists. So
+The command succeeds after the app has loaded the new worktree and its first tab exists. So
 `.data.worktree.id` is valid for `create tab` at once, and your tab cannot take the place of
 the first tab, which runs the setup script. When the first tab does not open in 10 seconds,
-the result has an `initial_tab_not_ready` warning.
+the command fails with `WORKTREE_CREATE_FAILED` and `.error.details.created`.
+
+One creation holds its branch name until it ends. A second `worktree create` for the same
+branch, at the same time, fails with `BRANCH_ALREADY_EXISTS` and runs no git command.
 
 The creation has no time limit, because a copy of many files can take minutes. When you
 stop the command, the creation continues in the app. This command only creates: archive and
@@ -1314,9 +1317,9 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
 | `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`) | No loaded repository or worktree matches the reference, or it matches more than one repository. For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
 | `NOT_GIT_REPOSITORY` | `worktree create`: the target is a plain folder or a workspace, which has no worktrees. |
-| `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name, or the repository already has a branch or a worktree with the name. Nothing was created; choose another name. |
-| `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
-| `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output. With `.error.details.created`, git made the worktree at `details.path` but Prowl did not load it in 30 seconds: find it in the sidebar, or use the path. Without details: the project list did not load, the repository is being removed, or no default name is free. |
+| `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. |
+| `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch); without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
+| `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output. With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again; find it in the sidebar, or use the path. Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |

@@ -361,7 +361,7 @@ struct GitClient {
                 guard let pathLine else {
                   throw GitClientError.commandFailed(command: command, message: "Empty output")
                 }
-                let worktreeURL = URL(fileURLWithPath: pathLine).standardizedFileURL
+                let worktreeURL = Self.listedWorktreeURL(forCreatedPath: pathLine)
                 let detail = Self.relativePath(from: repositoryRootURL, to: worktreeURL)
                 let resourceValues = try? worktreeURL.resourceValues(forKeys: [
                   .creationDateKey, .contentModificationDateKey,
@@ -396,6 +396,18 @@ struct GitClient {
         }
       }
     }
+  }
+
+  /// The URL of a new worktree as `worktrees(for:)` gives it after the next load. `wt`
+  /// prints the folder as the caller placed it, also through a link, and git lists the
+  /// physical folder. One spelling from the start keeps the ID of the worktree, and with it
+  /// its terminal state and its setup script, through that load.
+  nonisolated static func listedWorktreeURL(forCreatedPath path: String) -> URL {
+    guard let resolved = realpath(path, nil) else {
+      return URL(fileURLWithPath: path).standardizedFileURL
+    }
+    defer { free(resolved) }
+    return URL(fileURLWithPath: String(cString: resolved)).standardizedFileURL
   }
 
   /// The `wt` arguments of a creation; the remote host runs the same ones (docs-ai 084 B3c).

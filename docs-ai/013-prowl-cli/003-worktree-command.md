@@ -17,17 +17,20 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 | Topic | Decision |
 | --- | --- |
 | Execution | In the background, as `projects add` (docs-ai 099): no alert, no creation panel, no change of the selection, the focus or the front window. The sidebar shows the pending row and its progress as for a creation on the Mac |
+| Selection after a failure | A background creation never changed the selection, so its failure compares the selection across the failure handling: a selection that the person made meanwhile is no change, and a selected pending row that the failure removes is one. A creation from the Mac keeps its comparison with the selection from before the creation |
 | One creation path | The command starts `createWorktreeInRepository` with `origin: .background(requestID)`. Copy rules, placement, the setup script and the cleanup after a failure are the code that the Mac uses. `createRandomWorktreeInRepository` is not used, because it can open the creation panel |
 | Outcome | The reducer keeps a `WorktreeCreationOutcome` in `backgroundWorktreeCreationOutcomes[requestID]` only while the request is in `awaitedBackgroundWorktreeCreationIDs`. The handler sends `backgroundCreationOutcomeConsumed` on each way out, before it answers, so an abandoned request leaves nothing in the state |
 | Error codes | The creation effect reports a `WorktreeCreationFailure` case. The handler maps the case to a code. It reads no localized text |
 | `<repository>` | A repository id, path or name, or the id, path or name of one of its worktrees. An id or path match wins over a name match. The matches are merged by repository; more than one repository is `TARGET_NOT_UNIQUE`. A remote folder needs `alias:/path`; a bare path matches local folders only. The CLI resolves `.`, `..`, `./x` and `../x`, as `create tab` does |
 | Local preference | Not applied. `create tab` lets a local worktree win over a remote one with the same name, because a remote folder could not open a tab then. A remote repository can create a worktree, so the same name in two repositories is ambiguous. The error lists an id for each repository (message and `details.candidates`), so the caller can try again |
 | `--branch` | Absent: the `.random` name source. Present: the `.explicit` source with its validation |
+| One creation per branch | `worktreeCreationReservations` holds the branch name of each attempt, by pending row, from its start until its cleanup ends (`creationCleanupFinished`). The names that other attempts hold count as branches that exist, so a second request fails with `BRANCH_ALREADY_EXISTS` before git runs, also after the first caller disconnected. Without it, two attempts for one branch both reach `git worktree add`, and the cleanup of the one that fails removes the worktree of the other. A generated name is held from the moment it is chosen; two creations that generate the same name in the same instant are not covered |
 | `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, a background creation asks git for the commit of the final base ref (`rev-parse --verify --quiet --end-of-options <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac does not make this check |
 | Ref that starts with `-` | `--end-of-options` keeps it a ref in the check. `wt` and `git worktree add` have no such guard, so the creation gets the commit id in its place |
+| Branch from `HEAD` | Without a base ref, `wt` starts the branch at `HEAD`. The check then asks for the commit of `HEAD`, so a repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
 | `--fetch` | Forces the fetch. Absent: the global setting `fetchOriginBeforeWorktreeCreation`. The fetch is of the remote that the base ref names (`origin` for `origin/main`); a local base ref has no remote and nothing is fetched. A failed fetch does not stop the creation: the success payload has a `fetch_failed` warning |
-| Setup script | The first tab runs it, and `create tab` does not. The command returns after the first tab exists, so a `create tab` that follows cannot take its place. The wait has a limit of 10 seconds; after that the success payload has an `initial_tab_not_ready` warning |
-| Returned id | The id that is valid after the reload that follows the creation. The reducer marks the outcome as loaded when a live load lists the worktree, by id and then by its folder (`isSameDestination`, which resolves links), and keeps the worktree of the load. A repository that failed to load settles nothing. The handler waits for that mark for 30 seconds; after that the error says that the worktree exists (`details.created`, with `path` and `name`) |
+| Setup script | The first tab runs it, and `create tab` does not. A success says that the first tab exists, so a `create tab` that follows cannot take its place. The wait has a limit of 10 seconds; after that the command fails with `WORKTREE_CREATE_FAILED` and `details.created`. A success with a warning was the first design; the review replaced it, because a caller that reads only `ok` would then skip the setup script |
+| Returned id | One id from the start: `GitClient.listedWorktreeURL(forCreatedPath:)` gives a new local worktree the physical folder that git lists, also when the folder for worktrees is behind a link (`wt` prints the path through the link). The setup-script flag, the terminal state and the answer then use the same id. The reducer also marks the outcome as loaded only when the state has the worktree after a load that answered for its repository (`readRepositoryIDs`; a refresh of another remote repository is no evidence), and the handler waits for that mark for 30 seconds; after that the error says that the worktree exists (`details.created`, with `path` and `name`) |
 | Time limits | 30 seconds for the saved project list after launch. None for the creation itself: a copy of many files can take minutes. When the client disconnects, the handler stops and the creation continues |
 | Remote Mirror | Not exposed. `MirrorCommandRequest.Command` is a separate type and does not change |
 
@@ -69,12 +72,19 @@ Facts from the implementation:
 - A background creation sends `delegate(.selectedWorktreeChanged)` only when the selection
   did change (the person selected the pending row). That delegate resets the run-script
   prompt and the custom commands of the selected worktree in `AppFeature`.
-- The creation and the load spell a local folder in the same way
-  (`URL(fileURLWithPath:).standardizedFileURL`), and the remote creation script prints the
-  physical path. The integration test runs in a folder behind the `/var` link and resolves
-  the returned id through `resolveCLITabCreationTarget` after another reload.
+- The remote creation script prints the physical path. The local creation resolves the
+  path that `wt` prints. The integration test runs in a folder behind the `/var` link, with
+  the folder for worktrees behind one more link, and resolves the returned id through
+  `resolveCLITabCreationTarget` after another reload.
 - A separate commit adds the optional `host` object to the shared `worktree` definition of
   the schema bundle. The app sends it since docs-ai 084 C2, and the definition was closed.
+- The Review Loop of the task found four gaps, which a second commit closes: two requests
+  for one branch (the reservations above), the id of a worktree in a folder behind a link
+  together with the success without a first tab, a redundant selection delegate after a
+  failure, and the missing check of `HEAD`. Each has a regression test that failed first.
+  The change of `listedWorktreeURL` also applies to a creation from the Mac: there the
+  worktree lost its terminal state and its setup-script flag at the reload, when its folder
+  was behind a link.
 
 Verification on 2026-12-20: `make check`, `make build-cli`, `make test-cli-smoke`,
 `make test-cli-unit`, `make test-cli-integration`, `make build-app` and the full `make test`
@@ -82,8 +92,12 @@ passed. A separate Debug instance (`PROWL_DEBUG_DATA_DIRECTORY` and its own
 `PROWL_CLI_SOCKET`) with a temporary repository and a setup script that writes a marker
 file ran `worktree create --json`, then `create tab` with the returned id at once: both
 succeeded, the marker file existed, the pane of the main worktree kept the focus, and the
-`fetch_failed` warning showed for a remote that does not exist. A disconnect in the
-middle of a creation was not tried on the live app; the reducer and handler tests cover it.
+`fetch_failed` warning showed for a remote that does not exist. After the review fixes
+the same instance check ran with the folder for worktrees behind a link (the id was the
+physical folder, and the setup script ran), with two requests for one branch at the same
+time (one worktree, one `BRANCH_ALREADY_EXISTS`), and with a repository without a commit
+(`BASE_REF_NOT_FOUND` for `HEAD`). A disconnect in the middle of a creation was not tried
+on the live app; the reducer and handler tests cover it.
 
 Known limits:
 

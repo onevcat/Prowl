@@ -330,7 +330,21 @@ extension RepositoriesFeature {
       if origin == .interactive {
         setSingleWorktreeSelection(pendingID, state: &state, recordHistory: true)
       }
-      let existingNames = Set(repository.worktrees.map { $0.name.lowercased() })
+      // The names that other creations in this repository hold count as branches that
+      // exist: two attempts for one branch would both reach `git worktree add`, and the
+      // cleanup of the one that fails would remove the worktree of the other.
+      let heldNames = Set(
+        state.worktreeCreationReservations.values.lazy
+          .filter { $0.repositoryID == repository.id }
+          .compactMap(\.name))
+      var requestedName: String?
+      if case .explicit(let explicitName) = nameSource {
+        let trimmed = explicitName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        requestedName = trimmed.isEmpty ? nil : trimmed
+      }
+      state.worktreeCreationReservations[pendingID] = WorktreeCreationReservation(
+        repositoryID: repository.id, name: requestedName)
+      let existingNames = Set(repository.worktrees.map { $0.name.lowercased() }).union(heldNames)
       let repositoryHost = repositoryHost
       let repositoryLocation = repository.location
       let attempt = WorktreeCreationAttempt(
@@ -388,6 +402,9 @@ extension RepositoriesFeature {
               return
             }
             name = generatedName
+            // Hold the name before the next suspension, so a later creation does not take it.
+            progress.worktreeName = name
+            await send(.worktreeCreation(.pendingWorktreeProgressUpdated(id: pendingID, progress: progress)))
           case .explicit(let explicitName):
             let trimmed = explicitName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -522,14 +539,16 @@ extension RepositoriesFeature {
           // ref without a commit only as text. The check is after the fetch, so a ref that
           // the fetch brings counts. Nothing exists yet: there is nothing to clean up.
           var creationBaseRef = resolvedBaseRef
-          if origin != .interactive, !resolvedBaseRef.isEmpty {
-            guard let commit = try await repositoryHost.commitID(of: resolvedBaseRef, in: repositoryLocation)
+          if origin != .interactive {
+            // Without a base ref, `wt` starts the branch at `HEAD`.
+            let checkedRef = resolvedBaseRef.isEmpty ? "HEAD" : resolvedBaseRef
+            guard let commit = try await repositoryHost.commitID(of: checkedRef, in: repositoryLocation)
             else {
               await send(
                 attempt.failed(
-                  .baseRefNotFound(resolvedBaseRef),
+                  .baseRefNotFound(checkedRef),
                   title: String(localized: "Unable to create worktree"),
-                  message: String(localized: "The base ref \(resolvedBaseRef) does not name a commit.")
+                  message: String(localized: "The base ref \(checkedRef) does not name a commit.")
                 )
               )
               return
@@ -652,6 +671,11 @@ extension RepositoriesFeature {
 
     case .pendingWorktreeProgressUpdated(let id, let progress):
       updatePendingWorktreeProgress(id, progress: progress, state: &state)
+      if let name = progress.worktreeName, let reservation = state.worktreeCreationReservations[id],
+        reservation.name == nil
+      {
+        state.worktreeCreationReservations[id]?.name = name.lowercased()
+      }
       return .none
 
     case .createRandomWorktreeSucceeded(
@@ -674,6 +698,8 @@ extension RepositoriesFeature {
         }
       }
       removePendingWorktree(pendingID, state: &state)
+      // The worktree is in the repository now, so its name needs no reservation.
+      state.worktreeCreationReservations.removeValue(forKey: pendingID)
       // The person can select the pending row of a background creation; then the selection
       // follows it, as for a creation from the Mac.
       let followsPendingRow = state.selection == .worktree(pendingID)
@@ -715,7 +741,12 @@ extension RepositoriesFeature {
       let origin,
       let outputTail
     ):
-      let previousSelectedWorktree = state.worktree(for: previousSelection)
+      // A creation from the Mac selected its pending row without a delegate, so its failure
+      // compares with the selection from before the creation. A background creation never
+      // changed the selection: only this failure can change it, when the person selected the
+      // pending row. A selection that the person made meanwhile is not a change.
+      let comparedSelection = origin == .interactive ? previousSelection : state.selectedWorktreeID
+      let previousSelectedWorktree = state.worktree(for: comparedSelection)
       removePendingWorktree(pendingID, state: &state)
       restoreSelection(previousSelection, pendingID: pendingID, state: &state)
       let cleanup = cleanupFailedWorktree(
@@ -734,11 +765,17 @@ extension RepositoriesFeature {
       }
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(
-        previousSelectionID: previousSelection,
+        previousSelectionID: comparedSelection,
         previousSelectedWorktree: previousSelectedWorktree,
         selectedWorktreeID: state.selectedWorktreeID,
         selectedWorktree: selectedWorktree
       )
+      // The attempt holds its name until its cleanup ends: the cleanup removes the worktree
+      // at its destination on its branch.
+      let holdsName = state.worktreeCreationReservations[pendingID] != nil
+      if cleanup.worktree == nil {
+        state.worktreeCreationReservations.removeValue(forKey: pendingID)
+      }
       var effects: [Effect<Action>] = []
       if cleanup.didRemoveWorktree {
         effects.append(.send(.delegate(.repositoriesChanged(state.repositories))))
@@ -782,6 +819,9 @@ extension RepositoriesFeature {
               try? await repositoryHost.removeWorktree(ownedWorktree, deleteBranch: false)
             }
             _ = try? await repositoryHost.pruneWorktrees(in: repositoryLocation)
+            if holdsName {
+              await send(.worktreeCreation(.creationCleanupFinished(pendingID)))
+            }
             await send(.reloadRepositories(animated: true))
           }
         )
@@ -791,6 +831,10 @@ extension RepositoriesFeature {
     case .backgroundCreationOutcomeConsumed(let requestID):
       state.awaitedBackgroundWorktreeCreationIDs.remove(requestID)
       state.backgroundWorktreeCreationOutcomes.removeValue(forKey: requestID)
+      return .none
+
+    case .creationCleanupFinished(let pendingID):
+      state.worktreeCreationReservations.removeValue(forKey: pendingID)
       return .none
 
     case .consumeSetupScript(let id):
@@ -889,13 +933,19 @@ extension RepositoriesFeature {
     state.backgroundWorktreeCreationOutcomes[requestID] = outcome
   }
 
-  /// Marks each created worktree that the live load `loaded` lists, and takes the worktree
-  /// of the load: its ID is the ID that the app keeps (a creation and a load can spell one
-  /// folder in two ways). A repository that failed to load settles nothing.
-  func settleBackgroundWorktreeCreations(loaded: [Repository], state: inout State) {
+  /// Marks each created worktree that the state has after a live load, and takes the
+  /// worktree of the state: its ID is the ID that the app keeps (a creation and a load can
+  /// spell one folder in two ways). Call it after the load is applied.
+  ///
+  /// `loadedRepositoryIDs` are the repositories that the load answered for. A repository
+  /// that failed to load is not one of them, and neither is a repository that a refresh of
+  /// another repository only carried along: for them the state shows the worktree that the
+  /// creation put there, which is no evidence that git lists it.
+  func settleBackgroundWorktreeCreations(loadedRepositoryIDs: Set<Repository.ID>, state: inout State) {
     for (requestID, outcome) in state.backgroundWorktreeCreationOutcomes {
       guard case .created(var created) = outcome, !created.isLoaded,
-        let repository = loaded.first(where: { $0.id == created.repositoryID }),
+        loadedRepositoryIDs.contains(created.repositoryID),
+        let repository = state.repositories[id: created.repositoryID],
         let worktree = repository.worktrees[id: created.worktree.id]
           ?? repository.worktrees.first(where: {
             Self.isSameDestination($0.location, created.worktree.location)

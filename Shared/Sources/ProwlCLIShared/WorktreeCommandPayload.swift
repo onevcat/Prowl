@@ -24,9 +24,6 @@ public struct WorktreeCreateCommandPayload: Codable, Sendable, Equatable {
 nonisolated public enum WorktreeCommandWarningCode: String, Codable, Sendable {
   /// The fetch before the creation failed. The worktree starts at the base ref as it was.
   case fetchFailed = "fetch_failed"
-  /// The first tab, which runs the setup script, did not open in time. A tab that the caller
-  /// creates now can take its place, and then the setup script does not run.
-  case initialTabNotReady = "initial_tab_not_ready"
 }
 
 nonisolated public struct WorktreeCommandWarning: Codable, Sendable, Equatable {
@@ -54,7 +51,8 @@ public struct WorktreeCreateFailedDetails: Codable, Sendable, Equatable {
 }
 
 /// The `details` of a `WORKTREE_CREATE_FAILED` error after git created the worktree: Prowl
-/// did not show it in time. The worktree is on the disk at `path`.
+/// did not load it in time, or its first tab did not open in time. The worktree is on the
+/// disk at `path`.
 public struct WorktreeCreatedDetails: Codable, Sendable, Equatable {
   public let path: String
   /// The branch of the worktree.
