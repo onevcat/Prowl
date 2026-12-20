@@ -8,12 +8,24 @@ struct GitLineChangesReaderTests {
   @Test func readsWaitForASlotAndAllFinish() async {
     let running = LockIsolated(0)
     let maximum = LockIsolated(0)
+    let startedCount = LockIsolated(0)
+    let (secondStarted, secondStartedContinuation) = AsyncStream.makeStream(of: Void.self)
     let reader = GitLineChangesReader(limit: 2) { url in
       let count = running.withValue {
         $0 += 1
         return $0
       }
       maximum.withValue { $0 = max($0, count) }
+      let order = startedCount.withValue {
+        $0 += 1
+        return $0
+      }
+      // The first read waits for the second one, so two reads always overlap.
+      if order == 1 {
+        for await _ in secondStarted { break }
+      } else if order == 2 {
+        secondStartedContinuation.yield()
+      }
       for _ in 0..<20 { await Task.yield() }
       running.withValue { $0 -= 1 }
       return GitLineChanges(added: Int(url.lastPathComponent) ?? -1, removed: 0)

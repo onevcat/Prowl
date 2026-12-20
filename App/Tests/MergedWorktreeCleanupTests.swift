@@ -347,6 +347,56 @@ struct MergedWorktreeCleanupTests {
     #expect(store.state.deletingWorktreeIDs.isEmpty)
   }
 
+  @Test(.dependencies) func aLoadFromBeforeADeleteDoesNotBringTheWorktreeBack() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let first = makeWorktree(id: "\(repoRoot)/first", name: "first")
+    let second = makeWorktree(id: "\(repoRoot)/second", name: "second")
+    var state = makeState(worktrees: [main, first, second])
+    state.deletingWorktreeIDs = [first.id, second.id]
+    let (started, startedContinuation) = AsyncStream.makeStream(of: Void.self)
+    let (gate, gateContinuation) = AsyncStream.makeStream(of: Void.self)
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in
+        startedContinuation.yield()
+        for await _ in gate { break }
+        return [main, first, second]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.reloadRepositories(animated: false))
+    for await _ in started { break }
+    await store.send(.worktreeLifecycle(worktreeDeleted(first)))
+    gateContinuation.finish()
+    await store.finish()
+    await store.skipReceivedActions()
+
+    #expect(store.state.repositories[id: repoRoot]?.worktrees.map(\.id) == [main.id, second.id])
+    #expect(store.state.deletingWorktreeIDs == [second.id])
+  }
+
+  @Test(.dependencies) func aDeleteDuringAnOpenAsksForAReloadAfterIt() async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let first = makeWorktree(id: "\(repoRoot)/first", name: "first")
+    let second = makeWorktree(id: "\(repoRoot)/second", name: "second")
+    var state = makeState(worktrees: [main, first, second])
+    state.deletingWorktreeIDs = [first.id, second.id]
+    state.isOpeningRepositories = true
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+    store.exhaustivity = .off
+
+    await store.send(.worktreeLifecycle(worktreeDeleted(first)))
+    await store.finish()
+    await store.skipReceivedActions()
+
+    #expect(store.state.isOpeningRepositories)
+    #expect(store.state.needsReloadAfterOpen)
+  }
+
   @Test(.dependencies) func deleteSelectedAsksForConfirmationBeforeDeleting() async {
     let main = makeWorktree(id: repoRoot, name: "main")
     let selected = makeWorktree(id: "\(repoRoot)/selected", name: "selected")

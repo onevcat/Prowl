@@ -33,7 +33,9 @@ The log and a process sample showed one cause with several amplifiers:
 - **Local removals have four slots.** The limit covers `removeWorktree` and `deleteLocalBranch`.
   Remote hosts have their own command limit.
 - **One reload for a batch.** The reload runs when no delete is in flight. A failed delete can be
-  the last result of a batch, so it reloads too.
+  the last result of a batch, so it reloads too. Each finished delete still cancels a load in
+  flight, because a load from before the delete would put the row back. An open of repositories is
+  not cancelled: it reloads when it ends, as before.
 - **Relocated folders are deleted on a serial utility queue**, not on the cooperative pool.
 
 ### Alternatives

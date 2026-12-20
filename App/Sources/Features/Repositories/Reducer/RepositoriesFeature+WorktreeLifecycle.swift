@@ -527,6 +527,7 @@ extension RepositoriesFeature {
         presentNextForceDeleteBranchAlert(state: &state)
       }
       return .concatenate(
+        cancelLoadFromBeforeDelete(state: state),
         .merge(immediateEffects),
         .merge(followupEffects)
       )
@@ -560,10 +561,19 @@ extension RepositoriesFeature {
     }
   }
 
+  /// A load that started before a delete can still list the worktree and would put its row back.
+  /// The reload after the last delete replaces the cancelled load. An open must not be cancelled:
+  /// it has not saved its folders yet.
+  private func cancelLoadFromBeforeDelete(state: State) -> Effect<Action> {
+    state.isOpeningRepositories ? .none : .cancel(id: CancelID.load)
+  }
+
   /// Reloads when no delete is in flight. A reload reads every repository, so a batch delete must
   /// not start one for each worktree. A failed delete can be the last result of a batch.
+  /// During an open, the action only asks for a reload after it, so each delete can send it.
   private func reloadAfterLastDelete(state: State) -> Effect<Action> {
-    guard state.deletingWorktreeIDs.isEmpty, !state.repositories.isEmpty else { return .none }
+    guard state.deletingWorktreeIDs.isEmpty || state.isOpeningRepositories, !state.repositories.isEmpty
+    else { return .none }
     return .send(.reloadRepositories(animated: true))
   }
 
