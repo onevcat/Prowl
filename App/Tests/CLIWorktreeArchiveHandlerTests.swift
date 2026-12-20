@@ -44,13 +44,15 @@ struct CLIWorktreeArchiveHandlerTests {
     var outcomes: [UUID: WorktreeArchiveOutcome] = [:]
     var consumed: [UUID] = []
     var terminalStates: Set<Worktree.ID> = []
+    /// The worktrees in the saved archived list. Nil: each archive is saved at once.
+    var savedArchives: Set<Worktree.ID>?
     /// The calls of the handler, in order, with the number of polls at each call.
     var calls: [(name: String, polls: Int)] = []
     var polls = 0
     /// What the archive does when it starts: by default it ends at once, the list is saved,
     /// and the terminals are closed.
     var onStart: (AppStub, UUID) -> Void = { stub, id in
-      stub.outcomes[id] = .archived(.init(isSaved: true))
+      stub.outcomes[id] = .archived(.init())
     }
     var onPoll: (AppStub) -> Void = { _ in }
   }
@@ -91,6 +93,7 @@ struct CLIWorktreeArchiveHandlerTests {
     environment.archiveOutcome = { stub.outcomes[$0] }
     environment.consumeArchiveOutcome = { stub.consumed.append($0) }
     environment.hasTerminalState = { stub.terminalStates.contains($0) }
+    environment.isArchiveSaved = { stub.savedArchives?.contains($0) ?? true }
     return WorktreeCommandHandler(environment: environment)
   }
 
@@ -153,10 +156,54 @@ struct CLIWorktreeArchiveHandlerTests {
     #expect(stub.calls.map(\.name) == ["readiness"])
   }
 
+  /// The archive of another caller, or of the app, can be in flight: its list is not saved
+  /// yet, or its terminals are not closed yet. A success says both, also for this caller.
+  @Test func anArchivedWorktreeWaitsForTheSavedListAndTheTerminals() async throws {
+    let stub = AppStub()
+    stub.readiness[Self.topicID] = .alreadyArchived
+    stub.savedArchives = []
+    stub.terminalStates = [Self.topicID]
+    stub.onPoll = { stub in
+      if stub.polls == 3 { stub.savedArchives = [Self.topicID] }
+      if stub.polls == 6 { stub.terminalStates = [] }
+    }
+
+    let payload = try payload(await send(makeHandler(stub)))
+
+    #expect(payload.warnings?.map(\.code) == [.alreadyArchived])
+    #expect(stub.polls == 6)
+    #expect(stub.started.isEmpty)
+    #expect(stub.consumed.isEmpty)
+  }
+
+  @Test(arguments: [true, false])
+  func anArchivedWorktreeThatDoesNotSettleIsAnErrorThatSaysArchived(isSaved: Bool) async throws {
+    let stub = AppStub()
+    stub.readiness[Self.topicID] = .alreadyArchived
+    stub.savedArchives = isSaved ? [Self.topicID] : []
+    stub.terminalStates = isSaved ? [Self.topicID] : []
+
+    let response = await send(makeHandler(stub))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.worktreeArchiveFailed)
+    #expect(
+      error.message
+        == (isSaved
+          ? "Prowl archived the worktree topic, but its terminals did not close in time."
+          : "Prowl archived the worktree topic, but the archived list was not saved in time."))
+    #expect(
+      try #require(error.details).decode(as: WorktreeArchivedDetails.self)
+        == WorktreeArchivedDetails(id: Self.topicID, path: Self.topicID, name: "topic"))
+    // 10 seconds of the injected clock.
+    #expect(stub.polls == 200)
+    #expect(stub.started.isEmpty)
+  }
+
   /// The worktree was archived between the check and the reducer (another request ended).
   @Test func anOutcomeThatSaysAlreadyArchivedIsTheSameWarning() async throws {
     let stub = AppStub()
-    stub.onStart = { stub, id in stub.outcomes[id] = .archived(.init(isSaved: true, alreadyArchived: true)) }
+    stub.onStart = { stub, id in stub.outcomes[id] = .archived(.init(alreadyArchived: true)) }
 
     #expect(try payload(await send(makeHandler(stub))).warnings?.map(\.code) == [.alreadyArchived])
   }
@@ -175,7 +222,7 @@ struct CLIWorktreeArchiveHandlerTests {
         ])
     ]
     stub.onStart = { stub, id in
-      stub.outcomes[id] = .archived(.init(isSaved: true, skippedArchiveScript: true))
+      stub.outcomes[id] = .archived(.init(skippedArchiveScript: true))
     }
 
     let payload = try payload(
@@ -324,7 +371,7 @@ struct CLIWorktreeArchiveHandlerTests {
     stub.onStart = { _, _ in }
     stub.onPoll = { stub in
       guard stub.polls == 240, let id = stub.started.first?.id else { return }
-      stub.outcomes[id] = .archived(.init(isSaved: true))
+      stub.outcomes[id] = .archived(.init())
     }
 
     _ = try payload(await send(makeHandler(stub, pollInterval: .seconds(60))))
@@ -336,10 +383,9 @@ struct CLIWorktreeArchiveHandlerTests {
   @Test func archiveAnswersAfterTheListIsSavedAndTheTerminalsAreClosed() async throws {
     let stub = AppStub()
     stub.terminalStates = [Self.topicID]
-    stub.onStart = { stub, id in stub.outcomes[id] = .archived(.init(isSaved: false)) }
+    stub.savedArchives = []
     stub.onPoll = { stub in
-      guard let id = stub.started.first?.id else { return }
-      if stub.polls == 3 { stub.outcomes[id] = .archived(.init(isSaved: true)) }
+      if stub.polls == 3 { stub.savedArchives = [Self.topicID] }
       if stub.polls == 6 { stub.terminalStates = [] }
     }
 
@@ -353,7 +399,7 @@ struct CLIWorktreeArchiveHandlerTests {
   func anArchiveThatDoesNotSettleIsAnErrorThatSaysArchived(isSaved: Bool) async throws {
     let stub = AppStub()
     stub.terminalStates = isSaved ? [Self.topicID] : []
-    stub.onStart = { stub, id in stub.outcomes[id] = .archived(.init(isSaved: isSaved)) }
+    stub.savedArchives = isSaved ? [Self.topicID] : []
 
     let response = await send(makeHandler(stub))
 

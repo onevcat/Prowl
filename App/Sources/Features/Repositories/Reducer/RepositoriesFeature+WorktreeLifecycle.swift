@@ -101,19 +101,12 @@ extension RepositoriesFeature {
         return .none
       case .alreadyArchived:
         state.recordBackgroundArchiveOutcome(
-          .archived(.init(isSaved: true, alreadyArchived: true)), requestID: requestID)
+          .archived(.init(alreadyArchived: true)), requestID: requestID)
         return .none
       case .ready:
         state.backgroundWorktreeArchives[worktreeID] = BackgroundWorktreeArchive(requestID: requestID)
         return beginWorktreeArchive(worktreeID, repositoryID: repositoryID, isBackground: true, state: &state)
       }
-
-    case .backgroundArchiveSaved(let requestID):
-      if case .archived(var archived) = state.backgroundWorktreeArchiveOutcomes[requestID] {
-        archived.isSaved = true
-        state.backgroundWorktreeArchiveOutcomes[requestID] = .archived(archived)
-      }
-      return .none
 
     case .backgroundArchiveOutcomeConsumed(let requestID):
       state.awaitedBackgroundWorktreeArchiveIDs.remove(requestID)
@@ -173,7 +166,7 @@ extension RepositoriesFeature {
         }
         state.recordMergedWorktreeCleanupOutcome(.skipped, for: worktreeID)
         state.endBackgroundArchive(
-          of: worktreeID, with: .archived(.init(isSaved: true, alreadyArchived: true)))
+          of: worktreeID, with: .archived(.init(alreadyArchived: true)))
         return .none
       }
       let previousSelection = state.selectedWorktreeID
@@ -221,12 +214,8 @@ extension RepositoriesFeature {
       )
       var effects: [Effect<Action>] = [
         .send(.delegate(.repositoriesChanged(repositories))),
-        .run { send in
+        .run { _ in
           await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-          // A caller that waits answers only when the archived list is saved.
-          if let backgroundArchive {
-            await send(.worktreeLifecycle(.backgroundArchiveSaved(backgroundArchive.requestID)))
-          }
         },
       ]
       if wasPinned {

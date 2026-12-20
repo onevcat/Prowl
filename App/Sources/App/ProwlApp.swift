@@ -1493,6 +1493,9 @@ struct ProwlApp: App {
     environment.hasTerminalState = { worktreeID in
       terminalManager.stateIfExists(for: worktreeID) != nil
     }
+    environment.isArchiveSaved = { worktreeID in
+      RepositoryPersistenceClient.savedArchivedListContains(worktreeID)
+    }
     return WorktreeCommandHandler(environment: environment)
   }
 

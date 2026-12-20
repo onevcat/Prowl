@@ -69,7 +69,10 @@ extension WorktreeCommandHandler {
     let target: ResolvedWorktree
     switch start {
     case .alreadyArchived(let resolved):
-      return payload(for: resolved, archived: .init(isSaved: true, alreadyArchived: true))
+      // Nothing starts. The archive that put the worktree in the list can be in flight, for
+      // another caller or for the app: a success waits for its save and its terminals too.
+      try await waitUntilArchiveSettles(resolved)
+      return payload(for: resolved, archived: .init(alreadyArchived: true))
     case .started(let resolved):
       target = resolved
     }
@@ -131,23 +134,24 @@ extension WorktreeCommandHandler {
       }
       throw Failure.failed("The archive returned no result.")
     }
-    // The save and the close of the terminals are effects of the archive: a success says
-    // that both are done.
+    try await waitUntilArchiveSettles(target)
+    return archived
+  }
+
+  /// Waits, with a limit, until the saved archived list has the worktree and the app has no
+  /// terminal state for it. The save and the close of the terminals are effects of an
+  /// archive, and a success says that both are done. The wait reads the saved list and the
+  /// terminal state, not a record of one request: it holds for the archive of any caller.
+  private func waitUntilArchiveSettles(_ target: ResolvedWorktree) async throws {
     let worktreeID = target.worktree.id
     do {
-      return try await poll(
+      try await poll(
         until: environment.now().advanced(by: environment.archiveSettleTimeout), what: "the archive to settle"
-      ) { () -> WorktreeArchiveOutcome.Archived? in
-        guard case .archived(let current) = environment.archiveOutcome(requestID), current.isSaved,
-          !environment.hasTerminalState(worktreeID)
-        else { return nil }
-        return current
+      ) { () -> Void? in
+        environment.isArchiveSaved(worktreeID) && !environment.hasTerminalState(worktreeID) ? () : nil
       }
     } catch Failure.failed {
-      let isSaved = await MainActor.run { () -> Bool in
-        guard case .archived(let current) = environment.archiveOutcome(requestID) else { return archived.isSaved }
-        return current.isSaved
-      }
+      let isSaved = environment.isArchiveSaved(worktreeID)
       let name = target.worktree.name
       throw Failure.archivedButNotSettled(
         WorktreeArchivedDetails(

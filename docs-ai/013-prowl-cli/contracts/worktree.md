@@ -237,6 +237,12 @@ worktree that is busy. The meaning is that of `prowl close --force`.
   (`NOT_GIT_REPOSITORY`); the target is the main worktree (`WORKTREE_IS_MAIN`); the worktree
   is being deleted (`WORKTREE_BUSY`, `deleting`); an archive of the worktree runs
   (`WORKTREE_BUSY`, `archiving`). A refusal has no effect.
+- **Limit of `repository_removing`.** The app marks a repository as "being removed" only
+  while a removal still does work (the removal of a workspace together with its files).
+  The removal of a Git repository from Prowl ends that mark in the same step, before the
+  saved list and the reload that drop the repository. Until that reload ends, `list` still
+  shows the repository, and an archive of one of its worktrees starts as usual. The
+  creation of a worktree and the actions of the app have the same window.
 - **Protected terminal work.** An archive closes each terminal of the worktree: each tab and
   each split, also tabs that are not selected. The app asks the person before it closes
   terminal work; the CLI has nobody to ask. So without `--force`, the command checks each
@@ -265,16 +271,20 @@ worktree that is busy. The meaning is that of `prowl close --force`.
   archives the worktree, and gives an `archive_script_skipped` warning when the repository
   has an archive script. Without a script, nothing was skipped, and there is no warning.
 - **Already archived.** A worktree that is in the archived list is a success with an
-  `already_archived` warning. Nothing changes, and no script runs, so a retry after a
-  disconnect is safe.
+  `already_archived` warning. Nothing starts, and no script runs, so a retry after a
+  disconnect is safe. The archive that put the worktree in the list can still be in flight,
+  for another caller or for the app. So this success has the same meaning and the same
+  wait as each other success: see "When the command answers".
 - **One archive for a worktree.** While an archive of a worktree runs, a second request for
   it is refused with `WORKTREE_BUSY` (`archiving`), also when the first one came from the
   app or from its cleanup sheet. The script never runs twice, and each request keeps its
   own result.
 - **When the command answers.** A success says three things: the worktree is in the archived
-  list, the list is saved, and the terminals of the worktree are closed. The wait for the
-  save and for the terminals is at most 10 seconds after the archive; see
-  `WORKTREE_ARCHIVE_FAILED` below. After a success, `create tab` with the id fails.
+  list, the list is saved, and the terminals of the worktree are closed. The command reads
+  the saved list and the terminal state of the app for this, so it holds for an archive of
+  any caller, also with an `already_archived` warning. The wait for the save and for the
+  terminals is at most 10 seconds after the archive; see `WORKTREE_ARCHIVE_FAILED` below.
+  After a success, `create tab` with the id fails.
 - **Disconnect.** When the client disconnects, the command stops and the archive continues
   in the app, also its script. No alert shows when that archive fails.
 

@@ -75,6 +75,9 @@ final class WorktreeCommandHandler: CommandHandler {
     var consumeArchiveOutcome: @MainActor (UUID) -> Void = { _ in }
     /// Whether the app has a terminal state for the worktree. An archive removes it.
     var hasTerminalState: @MainActor (Worktree.ID) -> Bool = { _ in false }
+    /// Whether the saved archived list has the worktree. It reads the saved list, so it is
+    /// true for an archive of any caller, and of the app, only after its save.
+    var isArchiveSaved: @MainActor (Worktree.ID) -> Bool = { _ in true }
     /// How long the command waits, after the archive, for the saved list and for the
     /// terminals of the worktree to close.
     var archiveSettleTimeout: Duration = .seconds(10)

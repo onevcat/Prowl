@@ -41,6 +41,10 @@ struct WorktreeArchiveIntegrationTests {
     /// `repositoriesChanged` delegate; here the test does it.
     let terminalStates: LockIsolated<Set<Worktree.ID>>
     let protectedPanes: LockIsolated<[Worktree.ID: [WorktreeProtectedPane]]>
+    /// While true, the save of the archived list does not end.
+    let holdsSave: LockIsolated<Bool>
+    /// While true, the terminals of an archived worktree stay.
+    let holdsTerminals: LockIsolated<Bool>
 
     func worktree(_ name: String) throws -> Worktree {
       try #require(store.state.repositories[id: repository.id]?.worktrees.first { $0.name == name })
@@ -62,6 +66,8 @@ struct WorktreeArchiveIntegrationTests {
     let savedLists = LockIsolated<[[Worktree.ID]]>([])
     let terminalStates = LockIsolated<Set<Worktree.ID>>([])
     let protectedPanes = LockIsolated<[Worktree.ID: [WorktreeProtectedPane]]>([:])
+    let holdsSave = LockIsolated(false)
+    let holdsTerminals = LockIsolated(false)
     // The app runs the script through the login shell of the person. The test runs the
     // same command without that shell.
     var shell = ShellClient.live
@@ -79,6 +85,7 @@ struct WorktreeArchiveIntegrationTests {
       $0.repositoryPersistence.saveRepositoryEntries = { _ in }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.repositoryPersistence.saveArchivedWorktrees = { archived in
+        while holdsSave.value { await Task.yield() }
         savedLists.withValue { $0.append(archived.map(\.id)) }
       }
       $0.repositoryIconDetector.detect = { _ in nil }
@@ -113,14 +120,16 @@ struct WorktreeArchiveIntegrationTests {
     environment.consumeArchiveOutcome = { store.send(.worktreeLifecycle(.backgroundArchiveOutcomeConsumed($0))) }
     environment.hasTerminalState = { worktreeID in
       // As the app does after `repositoriesChanged`: an archived worktree keeps no terminal.
-      if store.state.isWorktreeArchived(worktreeID) {
+      if store.state.isWorktreeArchived(worktreeID), !holdsTerminals.value {
         terminalStates.withValue { _ = $0.remove(worktreeID) }
       }
       return terminalStates.value.contains(worktreeID)
     }
+    environment.isArchiveSaved = { worktreeID in savedLists.value.last?.contains(worktreeID) == true }
     return Fixture(
       store: store, handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
-      savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes)
+      savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes,
+      holdsSave: holdsSave, holdsTerminals: holdsTerminals)
   }
 
   private func send(_ fixture: Fixture, _ worktree: String, force: Bool = false) async -> CommandResponse {
@@ -172,6 +181,45 @@ struct WorktreeArchiveIntegrationTests {
     #expect(again.warnings?.map(\.code) == [.alreadyArchived])
     #expect(!fileManager.fileExists(atPath: "\(home)/ran-in-topic"))
     #expect(fixture.savedLists.value == [[topic.id]])
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  /// The first caller left while the save and the close of the terminals of its archive
+  /// were in flight. A retry is a success only after both.
+  @Test(.dependencies) func aRetryAfterADisconnectWaitsForTheSaveAndTheTerminals() async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran-$(basename \"$PWD\")-$$\"")
+    let topic = try fixture.worktree("topic")
+    fixture.terminalStates.setValue([topic.id])
+    fixture.holdsSave.setValue(true)
+    fixture.holdsTerminals.setValue(true)
+
+    let first = Task { await send(fixture, "topic") }
+    await waitUntil { fixture.store.state.isWorktreeArchived(topic.id) }
+    first.cancel()
+    #expect(await first.value.error?.code == CLIErrorCode.worktreeArchiveFailed)
+    #expect(fixture.store.state.awaitedBackgroundWorktreeArchiveIDs.isEmpty)
+
+    let answered = LockIsolated(false)
+    let retry = Task {
+      let response = await send(fixture, "topic")
+      answered.setValue(true)
+      return response
+    }
+    for _ in 0..<500 { await Task.yield() }
+    #expect(!answered.value, "The retry answered before the list was saved")
+
+    fixture.holdsSave.setValue(false)
+    await waitUntil { fixture.savedLists.value == [[topic.id]] }
+    for _ in 0..<500 { await Task.yield() }
+    #expect(!answered.value, "The retry answered while the terminals of the worktree stayed")
+
+    fixture.holdsTerminals.setValue(false)
+    let archived = try payload(await retry.value)
+    #expect(archived.warnings?.map(\.code) == [.alreadyArchived])
+    #expect(fixture.terminalStates.value.isEmpty)
+    // The script ran one time, for the first request.
+    let markers = try fileManager.contentsOfDirectory(atPath: home).filter { $0.hasPrefix("ran-topic-") }
+    #expect(markers.count == 1)
     expectTheMacIsAsItWas(fixture)
   }
 

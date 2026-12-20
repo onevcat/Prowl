@@ -28,11 +28,11 @@ nonisolated enum WorktreeArchiveReadiness: Equatable, Sendable {
   case refused(WorktreeArchiveFailure)
 }
 
-/// What a background archive did.
+/// What a background archive did. `archived` says that the worktree is in the archived
+/// list of the app. The save of that list and the close of the terminals are effects that
+/// end later: the caller reads the saved list and the terminal state for them.
 nonisolated enum WorktreeArchiveOutcome: Equatable, Sendable {
   struct Archived: Equatable, Sendable {
-    /// True when the archived list is saved.
-    var isSaved = false
     /// The worktree was in the archived list before the request.
     var alreadyArchived = false
     /// The repository has an archive script, and it did not run, because the worktree is

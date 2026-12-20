@@ -69,12 +69,11 @@ struct BackgroundWorktreeArchiveTests {
 
     fixture.script.held.release()
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
     await store.finish()
 
     #expect(store.state.archivedWorktrees.map(\.id) == [topic.id])
     #expect(store.state.archivingWorktreeIDs.isEmpty)
-    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init(isSaved: true)))
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init()))
     #expect(store.state.alert == alertOfThePerson)
     #expect(store.state.statusToast == nil)
     #expect(store.state.selection == .worktree(main.id))
@@ -89,8 +88,9 @@ struct BackgroundWorktreeArchiveTests {
     #expect(store.state.awaitedBackgroundWorktreeArchiveIDs.isEmpty)
   }
 
-  /// The outcome says when the archived list is saved, so the caller can wait for it.
-  @Test func theOutcomeIsSavedWhenTheListIsSaved() async {
+  /// The outcome says that the worktree is in the archived list. The save ends later, with
+  /// no action of its own: the caller reads the saved list (an archive of the app is the same).
+  @Test func theOutcomeDoesNotWaitForTheSaveOfTheList() async {
     let fixture = ArchiveFixture()
     fixture.holdsSave.setValue(true)
     let store = fixture.makeStore(initialState: makeLoadedState(script: nil))
@@ -99,14 +99,15 @@ struct BackgroundWorktreeArchiveTests {
     await store.send(archive(requestID))
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
     await fixture.saveHeld.waitUntilEntered()
-    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init(isSaved: false)))
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init()))
     #expect(store.state.archivedWorktrees.map(\.id) == [topic.id])
     #expect(fixture.script.directories.value.isEmpty)
+    #expect(fixture.savedLists.value.isEmpty)
 
     fixture.saveHeld.release()
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
     await store.finish()
-    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init(isSaved: true)))
+    #expect(fixture.savedLists.value == [[topic.id]])
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init()))
   }
 
   @Test func theArchiveOfTheSelectedWorktreeMovesTheSelectionAsInTheApp() async {
@@ -159,7 +160,7 @@ struct BackgroundWorktreeArchiveTests {
 
     #expect(
       store.state.backgroundWorktreeArchiveOutcomes[requestID]
-        == .archived(.init(isSaved: true, alreadyArchived: true)))
+        == .archived(.init(alreadyArchived: true)))
     #expect(fixture.script.directories.value.isEmpty)
     #expect(fixture.savedLists.value.isEmpty)
     #expect(store.state.archivedWorktrees.count == 1)
@@ -244,12 +245,12 @@ struct BackgroundWorktreeArchiveTests {
 
     await store.send(
       .worktreeLifecycle(.archiveWorktreeInBackground(requestID: requestID, remoteTopic.id, remote.id)))
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
+    await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
     await store.finish()
 
     #expect(
       store.state.backgroundWorktreeArchiveOutcomes[requestID]
-        == .archived(.init(isSaved: true, skippedArchiveScript: hasScript)))
+        == .archived(.init(skippedArchiveScript: hasScript)))
     #expect(store.state.archivedWorktrees.map(\.id) == [remoteTopic.id])
     #expect(store.state.statusToast == nil)
     #expect(fixture.script.directories.value.isEmpty)
@@ -270,7 +271,6 @@ struct BackgroundWorktreeArchiveTests {
     await store.send(.worktreeLifecycle(.backgroundArchiveOutcomeConsumed(requestID)))
     fixture.script.held.release()
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
     await store.finish()
 
     // The archive ends as if the caller waited: no alert, the worktree is archived.
@@ -325,11 +325,10 @@ struct BackgroundWorktreeArchiveTests {
 
     fixture.script.held.release()
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
     await store.finish()
 
     #expect(fixture.script.directories.value == [topic.id])
-    #expect(store.state.backgroundWorktreeArchiveOutcomes[first] == .archived(.init(isSaved: true)))
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[first] == .archived(.init()))
     #expect(store.state.backgroundWorktreeArchiveOutcomes[second] == .failed(.archiving, outputTail: []))
     #expect(store.state.archivedWorktrees.map(\.id) == [topic.id])
   }
@@ -350,13 +349,12 @@ struct BackgroundWorktreeArchiveTests {
     await fixture.saveHeld.waitUntilEntered()
     await store.send(archive(second))
     fixture.saveHeld.release()
-    await store.receive(\.worktreeLifecycle.backgroundArchiveSaved)
     await store.finish()
 
-    #expect(store.state.backgroundWorktreeArchiveOutcomes[first] == .archived(.init(isSaved: true)))
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[first] == .archived(.init()))
     #expect(
       store.state.backgroundWorktreeArchiveOutcomes[second]
-        == .archived(.init(isSaved: true, alreadyArchived: true)))
+        == .archived(.init(alreadyArchived: true)))
     #expect(store.state.archivedWorktrees.map(\.id) == [topic.id])
     #expect(fixture.savedLists.value.count == 1)
     #expect(store.state.backgroundWorktreeArchives.isEmpty)

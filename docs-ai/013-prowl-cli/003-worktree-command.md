@@ -52,8 +52,8 @@ An orchestrating agent archives a worktree that it has finished with. `unarchive
 | Protected terminal work | The archive closes each terminal of the worktree without a question (`prune` to `closeAllSurfaces`). Without `--force`, the handler asks `WorktreeTerminalState.closeProtectedPanes()`, which runs `closeProtectionCandidates` and `TerminalCloseConfirmationPolicy.decision` for each pane of each tab. A protected pane refuses the archive with `WORKTREE_PROTECTED` and `details.panes`; no script runs. `--force` skips this check and no other check, as `prowl close --force`. The check and the start are in one main-actor step without a suspension. The check runs once: the script time is not checked again, as in the app |
 | Archive script | It runs as in the app, without a time limit. A failure archives nothing and closes no terminal: `ARCHIVE_SCRIPT_FAILED` with `details.output_tail` (at most 20 lines) |
 | Remote worktree | The app does not run the archive script there. The command archives, shows no toast, and gives an `archive_script_skipped` warning only when the repository has an archive script: without one, nothing was skipped |
-| Already archived | Success with an `already_archived` warning, and no script. A retry after a disconnect is safe |
-| When the command answers | The worktree is in the archived list, `saveArchivedWorktrees` has returned (`backgroundArchiveSaved`), and the terminal state of the worktree is gone. The wait after the archive has a limit of 10 seconds; after that the error says that the worktree is archived (`details.archived`) |
+| Already archived | Success with an `already_archived` warning, and no script. A retry after a disconnect is safe. The command still waits for the saved list and for the terminals, as below |
+| When the command answers | The worktree is in the archived list, the saved archived list has the worktree (`RepositoryPersistenceClient.savedArchivedListContains`), and the terminal state of the worktree is gone. The handler reads both; no record of one request stands for them. The wait after the archive has a limit of 10 seconds; after that the error says that the worktree is archived (`details.archived`) |
 | Outcome | `backgroundWorktreeArchiveOutcomes` and `awaitedBackgroundWorktreeArchiveIDs`, as for `create`. The handler consumes the outcome before it answers |
 | Cancellation | `CancelID.archiveScript` is cancelled only by `cancelInFlight`, which needs a second script start for the worktree; `archivingWorktreeIDs` blocks that. The paths that drop the worktree from `archivingWorktreeIDs` while a script runs (`worktreeDeleted`, `cleanupWorktreeState`) and a script result for a worktree that is not in the set end the owner with an `interrupted` failure, so a waiter never waits without an end |
 
@@ -151,10 +151,16 @@ Facts from the implementation:
   for the app. The background start differs in three places only: it does not close the
   alert, it shows no toast for a remote worktree, and a failed script records an outcome
   in place of the alert. `archiveScriptFailed` has a new optional `exitCode`.
-- `archiveWorktreeApply` sends `backgroundArchiveSaved` after `saveArchivedWorktrees`
-  returns, only for a background archive, so an archive of the app sends no new action.
-- The handler waits for the saved list and for the terminal state of the worktree to leave
-  the terminal manager (`stateIfExists` is nil after `prune`).
+- `archiveWorktreeApply` and its save effect are as they were for the app. The handler
+  waits until the saved archived list has the worktree
+  (`RepositoryPersistenceClient.savedArchivedListContains`) and until the terminal state of
+  the worktree left the terminal manager (`stateIfExists` is nil after `prune`).
+- Review round 1 found that an in-memory record ("the outcome is saved", "the worktree is
+  in the archived list") stood for effects that end later: a retry after a disconnect, and
+  a request for a worktree that another caller archived, answered with a success before
+  the save and the close of the terminals. The first version had an `isSaved` field and a
+  `backgroundArchiveSaved` action; both are gone. Each success, also `already_archived`,
+  now waits on the saved list and on the terminal state.
 - A caller that left gets no outcome, and the archive still shows no alert: the owner entry
   of the archive stays until the archive ends.
 - `long_running_command` is narrower than its name. The close rule reads
@@ -186,6 +192,13 @@ tried on the live app; the reducer and handler tests cover them.
 
 Known limits:
 
+- `repository_removing` covers only a removal that still does work (a workspace with its
+  files). `confirmRemoveRepository` sets `removingRepositoryIDs` and `repositoryRemoved`
+  clears it in the same step, before the saved list and the reload drop the repository.
+  In that window an archive from the CLI starts, as an archive or a creation from the Mac
+  does. Review round 1 found this. A fix belongs in the removal flow (keep the mark until
+  a load that started after the removal drops the root, and clear it when the removal fails
+  or the folder is added again); it changes each reader of the mark.
 - `worktree archive` and `prowl close` do not protect a command that reports no progress
   (see the `long_running_command` fact above): an archive without `--force` closes a plain
   build, test run or development server. The contract, the manual and the skill tell the

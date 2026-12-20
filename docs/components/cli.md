@@ -726,7 +726,8 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   `.error.details.reason`: `archiving`, `deleting`, `repository_removing`) are refused, also
   with `--force`.
 - A worktree that is archived already is a success with an `already_archived` warning, so a
-  repeat is safe. For a remote worktree the archive script does not run; the result has an
+  repeat is safe. That success also waits until the list is saved and the terminals are
+  closed. For a remote worktree the archive script does not run; the result has an
   `archive_script_skipped` warning when the repository has a script.
 
 The result is `.data.worktree` (the values from before the archive) and `.data.warnings[]`
