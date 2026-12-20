@@ -414,6 +414,24 @@ struct RepositoriesFeatureTests {
     }
   }
 
+  @Test func filesChangedIgnoresAWorktreeThatIsBeingDeleted() async {
+    let worktree = makeWorktree(id: "/tmp/repo/feature", name: "feature", repoRoot: "/tmp/repo")
+    let repository = makeRepository(id: "/tmp/repo", worktrees: [worktree])
+    var state = makeState(repositories: [repository])
+    state.deletingWorktreeIDs = [worktree.id]
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.lineChanges = { _ in
+        Issue.record("A worktree that is being deleted needs no line count")
+        return nil
+      }
+    }
+
+    await store.send(.worktreeInfoEvent(.filesChanged(worktreeID: worktree.id)))
+    await store.finish()
+  }
+
   @Test func filesChangedKeepsAnIncompleteLineCountVisible() async {
     let worktree = makeWorktree(id: "/tmp/repo/feature", name: "feature", repoRoot: "/tmp/repo")
     let repository = makeRepository(id: "/tmp/repo", worktrees: [worktree])
@@ -4170,6 +4188,7 @@ struct RepositoriesFeatureTests {
           message: "fatal: cannot remove a locked working tree"
         )
       }
+      $0.gitClient.worktrees = { _ in [mainWorktree, worktree] }
     }
 
     await store.send(
@@ -4193,6 +4212,11 @@ struct RepositoriesFeatureTests {
             + "fatal: cannot remove a locked working tree"
         )
       }
+    }
+    await store.receive(\.reloadRepositories)
+    await store.receive(\.repositoriesLoaded) {
+      $0.isInitialLoadComplete = true
+      $0.snapshotPersistencePhase = .active
     }
     await store.finish()
 

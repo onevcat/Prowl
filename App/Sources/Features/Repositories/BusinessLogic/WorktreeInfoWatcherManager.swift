@@ -242,13 +242,18 @@ final class WorktreeInfoWatcherManager {
     if !newIDs.isEmpty && !isInitialWorktreeLoad {
       deferredLineChangeIDs.formUnion(newIDs)
     }
+    let previousWorktrees = self.worktrees
     self.worktrees = worktreesByID
     for worktree in uniqueWorktrees {
       configureWatcher(for: worktree)
-      if isInitialWorktreeLoad || !deferredLineChangeIDs.contains(worktree.id) {
+      if isInitialWorktreeLoad {
         emitLineChangesChanged(worktreeID: worktree.id)
       } else if newIDs.contains(worktree.id) {
         scheduleLineChangesRefresh(worktreeID: worktree.id, delay: deferredLineChangesRefreshDelay(for: worktree))
+      } else if previousWorktrees[worktree.id] != worktree, !deferredLineChangeIDs.contains(worktree.id) {
+        // An unchanged worktree keeps its counts: a batch delete sends one list for each deleted
+        // worktree, and a refresh of every worktree each time starts thousands of git processes.
+        emitLineChangesChanged(worktreeID: worktree.id)
       }
       syncLineChangesActivity(for: worktree.id)
     }

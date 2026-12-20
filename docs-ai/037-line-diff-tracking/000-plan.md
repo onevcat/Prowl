@@ -89,3 +89,6 @@ is described in [002-adaptive-debounce-and-untracked-lines.md](002-adaptive-debo
   badge (#491) — see [002-adaptive-debounce-and-untracked-lines.md](002-adaptive-debounce-and-untracked-lines.md)
 - Updated 2026-06-25: badge stuck after commit; HEAD watcher events were swallowed by the
   deferred gate (#508, #511) — see [003-deferred-refresh-after-commit.md](003-deferred-refresh-after-commit.md)
+- Updated 2026-12-20: a worktree list update no longer refreshes unchanged worktrees, and reads
+  share four slots — see
+  [100.003](../100-merged-worktree-cleanup/003-bulk-delete-stall.md)

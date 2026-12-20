@@ -83,3 +83,6 @@ it one by one.
   commits, uncommitted files, submodule state) instead of the merged PR state, and lists the
   risks of each worktree that it does not select. This replaces the "Safe to remove" rule in
   Design / Approach — see [002-lossless-selection.md](002-lossless-selection.md)
+- Updated 2026-12-20: A large batch delete stalled the app. Line-change reads and local removals
+  now have a limit, a list update refreshes only the worktrees that changed, and a batch reloads
+  once — see [003-bulk-delete-stall.md](003-bulk-delete-stall.md)

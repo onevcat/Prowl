@@ -154,6 +154,51 @@ struct WorktreeInfoWatcherManagerTests {
     try FileManager.default.removeItem(at: tempRepository.tempRoot)
   }
 
+  @Test func aWorktreeListUpdateRefreshesOnlyTheWorktreesThatChanged() async throws {
+    let clock = TestClock()
+    let shrinking = try makeTempRepository(worktreeNames: ["finch", "sparrow", "swift"])
+    let other = try makeTempRepository(worktreeNames: ["robin", "wren"])
+    defer {
+      try? FileManager.default.removeItem(at: shrinking.tempRoot)
+      try? FileManager.default.removeItem(at: other.tempRoot)
+    }
+    let manager = WorktreeInfoWatcherManager(
+      focusedInterval: .seconds(3_600),
+      unfocusedInterval: .seconds(3_600),
+      clock: clock
+    )
+    let (collector, task) = startCollecting(manager.eventStream())
+
+    manager.handleCommand(.setPullRequestTrackingEnabled(false))
+    manager.handleCommand(.setWorktrees(shrinking.worktrees + other.worktrees))
+    // A batch delete sends one shorter list for each deleted worktree.
+    manager.handleCommand(.setWorktrees(shrinking.worktrees.dropLast() + other.worktrees))
+    manager.handleCommand(.setWorktrees(shrinking.worktrees.dropLast(2) + other.worktrees))
+    await drainAsyncEvents(120)
+    for worktree in shrinking.worktrees + other.worktrees {
+      #expect(collector.filesChangedCount(worktreeID: worktree.id) == 1)
+    }
+
+    let robin = try #require(other.worktrees.first)
+    let renamed = Worktree(
+      id: robin.id,
+      name: "renamed",
+      detail: robin.detail,
+      location: robin.location,
+      repositoryLocation: robin.repositoryLocation
+    )
+    manager.handleCommand(
+      .setWorktrees(shrinking.worktrees.dropLast(2) + [renamed] + other.worktrees.dropFirst()))
+    await drainAsyncEvents(120)
+    #expect(collector.filesChangedCount(worktreeID: robin.id) == 2)
+    for worktree in shrinking.worktrees + other.worktrees.dropFirst() {
+      #expect(collector.filesChangedCount(worktreeID: worktree.id) == 1)
+    }
+
+    manager.handleCommand(.stop)
+    await task.value
+  }
+
   @Test func buildsWorktreeLookupWithoutTrappingOnDuplicateID() async throws {
     let tempWorktree = try makeTempWorktree()
     let duplicate = Worktree(

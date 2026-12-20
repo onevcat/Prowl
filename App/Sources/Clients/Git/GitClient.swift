@@ -1212,7 +1212,7 @@ struct GitClient {
           force: false
         )
       }
-      Task.detached {
+      Self.worktreeTrashQueue.async {
         try? FileManager.default.removeItem(at: relocatedURL)
       }
       return workingDirectory
@@ -1527,6 +1527,11 @@ struct GitClient {
       ]
     )
   }
+
+  /// Deletes relocated worktrees one at a time. A large worktree takes many seconds, so this work
+  /// must not hold a thread of the cooperative pool.
+  nonisolated private static let worktreeTrashQueue = DispatchQueue(
+    label: "com.onevcat.prowl.worktree-trash", qos: .utility)
 
   nonisolated private static func relocateWorktreeDirectory(_ worktreeURL: URL) -> URL? {
     let fileManager = FileManager.default
