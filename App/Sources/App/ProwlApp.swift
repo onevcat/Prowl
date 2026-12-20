@@ -770,6 +770,7 @@ struct ProwlApp: App {
       )
     }
     let projectsHandler = Self.makeProjectsHandler(appStore: appStore)
+    let worktreeHandler = Self.makeWorktreeHandler(appStore: appStore, terminalManager: terminalManager)
     let agentsHandler = AgentsCommandHandler {
       var decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
       var screenDetectionsBySurfaceID: [UUID: AgentScreenDetection] = [:]
@@ -1228,6 +1229,7 @@ struct ProwlApp: App {
       agentsWaitHandler: agentWaitHandler,
       profilesHandler: profilesHandler,
       projectsHandler: projectsHandler,
+      worktreeHandler: worktreeHandler,
       focusHandler: focusHandler,
       sendHandler: sendHandler,
       keyHandler: keyHandler,
@@ -1429,6 +1431,47 @@ struct ProwlApp: App {
         },
         loadFailure: { root in
           appStore.state.repositories.loadFailuresByID[root]
+        }
+      )
+    )
+  }
+
+  private static func makeWorktreeHandler(
+    appStore: StoreOf<AppFeature>,
+    terminalManager: WorktreeTerminalManager
+  ) -> WorktreeCommandHandler {
+    WorktreeCommandHandler(
+      environment: WorktreeCommandHandler.Environment(
+        isReady: {
+          appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
+        },
+        repositories: {
+          WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
+        },
+        fetchesBeforeCreation: {
+          @Shared(.settingsFile) var settingsFile
+          return settingsFile.global.fetchOriginBeforeWorktreeCreation
+        },
+        startCreation: { requestID, request in
+          appStore.send(
+            .repositories(
+              .worktreeCreation(
+                .createWorktreeInRepository(
+                  repositoryID: request.repositoryID,
+                  nameSource: request.nameSource,
+                  baseRefSource: request.baseRefSource,
+                  fetchRemote: request.fetchRemote,
+                  origin: .background(requestID)
+                ))))
+        },
+        outcome: { requestID in
+          appStore.state.repositories.backgroundWorktreeCreationOutcomes[requestID]
+        },
+        consumeOutcome: { requestID in
+          appStore.send(.repositories(.worktreeCreation(.backgroundCreationOutcomeConsumed(requestID))))
+        },
+        hasTab: { worktreeID in
+          terminalManager.stateIfExists(for: worktreeID)?.tabManager.tabs.isEmpty == false
         }
       )
     )

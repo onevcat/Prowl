@@ -387,6 +387,10 @@ struct RepositoryHostTests {
         recordLocalGitCall("isValidBranchName")
         return true
       },
+      commitID: { _, _ in
+        recordLocalGitCall("commitID")
+        return nil
+      },
       branchRefs: { _ in
         recordLocalGitCall("branchRefs")
         return []

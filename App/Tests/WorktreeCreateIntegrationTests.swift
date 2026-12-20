@@ -1,0 +1,264 @@
+import ComposableArchitecture
+import ConcurrencyExtras
+import DependenciesTestSupport
+import Foundation
+import ProwlCLIShared
+import Sharing
+import Testing
+
+@testable import Prowl
+
+/// `worktree create` against the real repositories reducer and real Git, in temporary folders
+/// (docs-ai 013.003): the id of the answer is the id that the app keeps after its reload, a
+/// refused creation leaves no folder and no branch, and the selection stays as it is.
+@MainActor
+@Suite(.timeLimit(.minutes(2)))
+struct WorktreeCreateIntegrationTests {
+  private let home: String
+  private let fileManager = FileManager.default
+
+  init() throws {
+    // The temporary folder is behind a link (`/var` for `/private/var`), as a repository of a
+    // person can be.
+    let folder = fileManager.temporaryDirectory.appending(path: "prowl-worktree-create-\(UUID().uuidString)")
+    try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+    home = folder.path(percentEncoded: false).trimmingTrailingSlash
+  }
+
+  private func git(_ arguments: [String], in directory: String) throws -> String {
+    try runFixtureGit(
+      ["-c", "user.name=Prowl", "-c", "user.email=prowl@example.com"] + arguments,
+      in: URL(filePath: directory, directoryHint: .isDirectory))
+  }
+
+  /// The app stores a path as `standardizedFileURL` gives it, with a trailing slash.
+  private func stored(_ path: String, kind: Repository.Kind) -> PersistedRepositoryEntry {
+    let standardized = URL(fileURLWithPath: path).standardizedFileURL.path(percentEncoded: false)
+    let entry = PersistedRepositoryEntry(path: standardized, kind: kind)
+    return RepositoryEntryNormalizer.normalize([entry]).first ?? entry
+  }
+
+  private struct Fixture {
+    let store: StoreOf<RepositoriesFeature>
+    let handler: WorktreeCommandHandler
+    let repositoryID: Repository.ID
+    let mainWorktreeID: Worktree.ID
+    /// The folder that holds the worktrees of the repository.
+    let baseDirectory: URL
+  }
+
+  /// A Git repository with `origin/main` and a remote that cannot be fetched, a plain
+  /// folder, the loaded store, and the handler on the store. The first tab counts as open.
+  private func makeFixture() async throws -> Fixture {
+    let app = "\(home)/code/app"
+    let notes = "\(home)/code/notes"
+    for folder in [app, notes] {
+      try fileManager.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+    _ = try git(["init", "-q", "-b", "main"], in: app)
+    _ = try git(["commit", "-q", "--allow-empty", "-m", "start"], in: app)
+    _ = try git(["update-ref", "refs/remotes/origin/main", "HEAD"], in: app)
+    _ = try git(["remote", "add", "origin", "\(home)/no-such-remote.git"], in: app)
+
+    @Shared(.settingsFile) var settingsFile
+    $settingsFile.withLock {
+      $0.global.defaultWorktreeBaseDirectoryPath = "\(home)/worktrees"
+      $0.global.fetchOriginBeforeWorktreeCreation = false
+      $0.global.copyIgnoredOnWorktreeCreate = false
+      $0.global.copyUntrackedOnWorktreeCreate = false
+    }
+    let entries = [stored(app, kind: .git), stored(notes, kind: .plain)]
+    // The app runs `wt` through the login shell of the person. The test runs the same
+    // command without that shell.
+    var shell = ShellClient.live
+    shell.runLoginStreamImpl = { executable, arguments, directory, _ in
+      ShellClient.live.runStream(executable, arguments, directory)
+    }
+    let creationGit = GitClient(shell: shell)
+    let store = Store(initialState: RepositoriesFeature.State()) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
+      $0.repositoryPersistence.loadRepositoryEntries = { entries }
+      $0.repositoryPersistence.saveRepositoryEntries = { _ in }
+      $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
+      $0.repositoryIconDetector.detect = { _ in nil }
+      $0.gitClient.createWorktreeStream = { creationGit.createWorktreeStream($0) }
+    }
+    store.send(.loadPersistedRepositories)
+    await waitUntil { store.state.snapshotPersistencePhase.hasLoadedLiveRepositories }
+    let repository = try #require(store.state.repositories[id: entries[0].path])
+    let main = try #require(repository.worktrees.first)
+    store.send(.selectWorktree(main.id))
+
+    let handler = WorktreeCommandHandler(
+      environment: .init(
+        isReady: { store.state.snapshotPersistencePhase.hasLoadedLiveRepositories },
+        repositories: { WorktreeCommandHandler.repositoryReferences(in: store.state) },
+        fetchesBeforeCreation: {
+          @Shared(.settingsFile) var settingsFile
+          return settingsFile.global.fetchOriginBeforeWorktreeCreation
+        },
+        startCreation: { requestID, request in
+          store.send(
+            .worktreeCreation(
+              .createWorktreeInRepository(
+                repositoryID: request.repositoryID, nameSource: request.nameSource,
+                baseRefSource: request.baseRefSource, fetchRemote: request.fetchRemote,
+                origin: .background(requestID))))
+        },
+        outcome: { store.state.backgroundWorktreeCreationOutcomes[$0] },
+        consumeOutcome: { store.send(.worktreeCreation(.backgroundCreationOutcomeConsumed($0))) },
+        hasTab: { _ in true },
+        sleep: { _ in await Task.yield() },
+        pollInterval: .zero,
+        loadTimeout: .seconds(60)
+      )
+    )
+    return Fixture(
+      store: store,
+      handler: handler,
+      repositoryID: repository.id,
+      mainWorktreeID: main.id,
+      baseDirectory: ProwlPaths.worktreeBaseDirectory(
+        for: URL(fileURLWithPath: app), globalDefaultPath: "\(home)/worktrees", repositoryOverridePath: nil)
+    )
+  }
+
+  private func send(_ fixture: Fixture, _ input: WorktreeCreateInput) async -> CommandResponse {
+    await fixture.handler.handle(envelope: CommandEnvelope(output: .json, command: .worktreeCreate(input)))
+  }
+
+  private func payload(_ response: CommandResponse) throws -> WorktreeCreateCommandPayload {
+    #expect(response.ok, "\(String(describing: response.error))")
+    return try JSONDecoder().decode(WorktreeCreateCommandPayload.self, from: try #require(response.data).bytes)
+  }
+
+  /// Nothing of the request stays in the state, and the app shows what it showed before.
+  private func expectTheMacIsAsItWas(_ fixture: Fixture, sourceLocation: SourceLocation = #_sourceLocation) {
+    let state = fixture.store.state
+    #expect(state.selection == .worktree(fixture.mainWorktreeID), sourceLocation: sourceLocation)
+    #expect(state.alert == nil, sourceLocation: sourceLocation)
+    #expect(state.worktreeCreationPrompt == nil, sourceLocation: sourceLocation)
+    #expect(state.pendingWorktrees.isEmpty, sourceLocation: sourceLocation)
+    #expect(state.pendingTerminalFocusWorktreeIDs.isEmpty, sourceLocation: sourceLocation)
+    #expect(state.backgroundWorktreeCreationOutcomes.isEmpty, sourceLocation: sourceLocation)
+    #expect(state.awaitedBackgroundWorktreeCreationIDs.isEmpty, sourceLocation: sourceLocation)
+  }
+
+  @Test(.dependencies) func theIDOfTheAnswerNamesTheWorktreeForCreateTab() async throws {
+    let fixture = try await makeFixture()
+    let app = "\(home)/code/app"
+
+    // A failed fetch does not stop the creation; the answer has the warning.
+    let created = try payload(
+      await send(
+        fixture,
+        WorktreeCreateInput(repository: fixture.repositoryID, branch: "feature/x", base: "origin/main", fetch: true)))
+
+    #expect(created.worktree.name == "feature/x")
+    #expect(created.worktree.rootPath == fixture.repositoryID)
+    #expect(created.baseRef == "origin/main")
+    #expect(created.warnings?.map(\.code) == [.fetchFailed])
+    #expect(fileManager.fileExists(atPath: created.worktree.path))
+    #expect(try git(["branch", "--list", "feature/x"], in: app).contains("feature/x"))
+    #expect(fixture.store.state.pendingSetupScriptWorktreeIDs.contains(created.worktree.id))
+    expectTheMacIsAsItWas(fixture)
+
+    // The id stays valid after another reload, and `create tab` resolves it, also as a path
+    // without the trailing slash.
+    fixture.store.send(.reloadRepositories(animated: false))
+    await waitUntil {
+      fixture.store.state.repositories[id: fixture.repositoryID]?.worktrees[id: created.worktree.id] != nil
+        && !fixture.store.state.isRefreshingWorktrees
+    }
+    for reference in [created.worktree.id, created.worktree.path.trimmingTrailingSlash] {
+      let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: fixture.store.state)
+      guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(reference, worktrees: contexts) else {
+        Issue.record("create tab must resolve \(reference)")
+        continue
+      }
+      #expect(target.worktreeID == created.worktree.id)
+      #expect(
+        ProwlApp.resolveCLITerminalWorktree(
+          id: target.worktreeID, repositories: Array(fixture.store.state.repositories))?.name == "feature/x")
+    }
+
+    // The same name again is a structured failure, by the worktree and by the branch.
+    let again = await send(fixture, WorktreeCreateInput(repository: "app", branch: "feature/x"))
+    #expect(again.error?.code == CLIErrorCode.branchAlreadyExists)
+    _ = try git(["branch", "only-a-branch"], in: app)
+    let branch = await send(fixture, WorktreeCreateInput(repository: "app", branch: "only-a-branch"))
+    #expect(branch.error?.code == CLIErrorCode.branchAlreadyExists)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  @Test(.dependencies) func aGeneratedNameUsesTheBaseRefOfTheRepository() async throws {
+    let fixture = try await makeFixture()
+
+    // The repository resolves by one of its worktrees, here the branch of the main worktree.
+    let created = try payload(await send(fixture, WorktreeCreateInput(repository: "main")))
+
+    #expect(!created.worktree.name.isEmpty)
+    #expect(created.baseRef == "origin/main")
+    #expect(created.warnings == nil)
+    #expect(fileManager.fileExists(atPath: created.worktree.path))
+    #expect(fixture.store.state.repositories[id: fixture.repositoryID]?.worktrees[id: created.worktree.id] != nil)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  @Test(.dependencies) func aRefusedCreationLeavesNoFolderAndNoBranch() async throws {
+    let fixture = try await makeFixture()
+    let app = "\(home)/code/app"
+    let cases: [(WorktreeCreateInput, String)] = [
+      (WorktreeCreateInput(repository: "app", branch: "topic", base: "origin/gone"), CLIErrorCode.baseRefNotFound),
+      // A ref that looks like an option of git is a ref that names no commit.
+      (WorktreeCreateInput(repository: "app", branch: "topic", base: "--detach"), CLIErrorCode.baseRefNotFound),
+      (WorktreeCreateInput(repository: "app", branch: "bad name"), CLIErrorCode.branchNameInvalid),
+      (WorktreeCreateInput(repository: "app", branch: "bad..name"), CLIErrorCode.branchNameInvalid),
+      (WorktreeCreateInput(repository: "app", branch: "-topic"), CLIErrorCode.branchNameInvalid),
+      (WorktreeCreateInput(repository: "notes"), CLIErrorCode.notGitRepository),
+      (WorktreeCreateInput(repository: "\(home)/code/missing"), CLIErrorCode.targetNotFound),
+    ]
+
+    for (input, code) in cases {
+      let response = await send(fixture, input)
+      #expect(response.error?.code == code, "\(input): \(String(describing: response.error))")
+    }
+
+    #expect(try git(["branch", "--format=%(refname:short)"], in: app) == "main\n")
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    #expect(!fileManager.fileExists(atPath: fixture.baseDirectory.path(percentEncoded: false)))
+    #expect(fixture.store.state.repositories[id: fixture.repositoryID]?.worktrees.count == 1)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  @Test(.dependencies) func aFailureOfGitCarriesTheEndOfItsOutput() async throws {
+    let fixture = try await makeFixture()
+    let app = "\(home)/code/app"
+    // Git refuses a destination that is a folder with a file in it.
+    let destination = fixture.baseDirectory.appending(path: "taken", directoryHint: .isDirectory)
+    try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+    try Data("kept\n".utf8).write(to: destination.appending(path: "file.txt"))
+
+    let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "taken"))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.worktreeCreateFailed)
+    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    #expect(details.outputTail.contains { $0.contains("already exists") }, "\(details.outputTail)")
+    // The folder was there before, so the cleanup keeps it, and git has no worktree for it.
+    // (`git worktree add -b` makes the branch before it fails here, as for a creation from the Mac.)
+    #expect(fileManager.fileExists(atPath: destination.appending(path: "file.txt").path(percentEncoded: false)))
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    expectTheMacIsAsItWas(fixture)
+  }
+}
+
+extension String {
+  fileprivate nonisolated var trimmingTrailingSlash: String {
+    var value = self
+    while value.count > 1, value.hasSuffix("/") { value.removeLast() }
+    return value
+  }
+}

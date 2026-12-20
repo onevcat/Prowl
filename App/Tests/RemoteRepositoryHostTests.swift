@@ -220,6 +220,19 @@ struct RemoteRepositoryHostTests {
     #expect(await host.isValidBranchName("feature/next", in: location))
     #expect(await host.isValidBranchName("bad..name", in: location) == false)
     #expect(await host.automaticWorktreeBaseRef(in: location) == (await local.automaticWorktreeBaseRef(for: root)))
+    // The commit of a ref. A ref that names no commit, or that looks like an option, is nil
+    // and not an error; a folder that is no repository is an error.
+    let sideCommit = try await local.commitID(of: "side", for: root)
+    #expect(sideCommit?.isEmpty == false)
+    #expect(try await host.commitID(of: "side", in: location) == sideCommit)
+    #expect(try await local.commitID(of: "HEAD", for: root) == sideCommit)
+    for ref in ["gone", "origin/gone", "--detach", "-h"] {
+      #expect(try await local.commitID(of: ref, for: root) == nil, "\(ref)")
+      #expect(try await host.commitID(of: ref, in: location) == nil, "\(ref)")
+    }
+    await #expect(throws: (any Error).self) {
+      try await local.commitID(of: "HEAD", for: fixture.main.appending(path: "no-such-folder"))
+    }
     #expect(try await host.isBareRepository(location) == false)
     #expect(try await host.untrackedFileCount(in: location) == 1)
     #expect(try await host.ignoredFileCount(in: location) == (try await local.ignoredFileCount(for: root)))

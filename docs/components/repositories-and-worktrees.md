@@ -145,6 +145,11 @@ files (`copyIgnoredOnWorktreeCreate`) and/or untracked files
 **Setup script:** if the repo defines a setup script, it runs automatically in the
 new worktree (see [custom-actions](custom-actions.md)).
 
+**From the CLI:** `prowl worktree create <repository>` creates a worktree without the
+prompt and in the background: the selection, the focus and the front window do not
+change, and a failure shows no alert. The pending row, the copy rules, the location
+and the setup script are the same. See [cli](cli.md#prowl-worktree-create).
+
 ## External worktree changes
 
 Prowl watches Git's worktree registry for worktrees added, removed, or moved by
@@ -455,3 +460,6 @@ list. Highlights:
   remove its directory (and optionally its branch).
 - A worktree's `id` is its **path** (with trailing-slash normalization) — the same
   identifier the [`prowl` CLI](cli.md) uses.
+- To create a worktree from an agent, use `prowl worktree create`, not
+  `git worktree add`: a worktree that git makes by itself gets no copied files and
+  no setup script.

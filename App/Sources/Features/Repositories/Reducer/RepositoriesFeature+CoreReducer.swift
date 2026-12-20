@@ -247,6 +247,7 @@ extension RepositoriesFeature {
       )
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
+      settleBackgroundWorktreeCreations(loaded: loadedRepositories, state: &state)
       pruneShowAllWorktreesRepositoryIDs(state: &state)
       // A remote repository that this load did not keep as it was came through its host.
       let failedIDs = Set(failures.map(\.rootID))

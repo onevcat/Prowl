@@ -9,6 +9,7 @@ enum GitOperation: String {
   case repoIsBare = "repo_is_bare"
   case branchNames = "branch_names"
   case branchNameValidation = "branch_name_validation"
+  case commitLookup = "commit_lookup"
   case branchRefs = "branch_refs"
   case defaultRemoteBranchRef = "default_remote_branch_ref"
   case localHeadRef = "local_head_ref"

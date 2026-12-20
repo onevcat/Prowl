@@ -56,6 +56,9 @@
       "$ref": "#/$defs/foldersListResponse"
     },
     {
+      "$ref": "#/$defs/worktreeCreateResponse"
+    },
+    {
       "$ref": "#/$defs/skillsResponse"
     },
     {
@@ -2161,6 +2164,49 @@
         }
       }
     },
+    "worktreeCommandWarning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "fetch_failed",
+            "initial_tab_not_ready"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "worktreeCreateData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree"
+      ],
+      "properties": {
+        "worktree": {
+          "$ref": "#/$defs/worktree"
+        },
+        "base_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warnings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/worktreeCommandWarning"
+          }
+        }
+      }
+    },
     "agentReadSession": {
       "type": "object",
       "additionalProperties": false,
@@ -3552,6 +3598,58 @@
             },
             "schema_version": {
               "const": "prowl.cli.folders.list.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "worktreeCreateResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "worktree.create"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.create.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/worktreeCreateData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "worktree.create"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.create.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

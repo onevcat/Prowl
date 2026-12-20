@@ -148,6 +148,31 @@ struct GitClient {
     }
   }
 
+  /// The commit that `ref` names, or nil when it names none. `--end-of-options` keeps a ref
+  /// that starts with `-` a ref: git does not read it as an option.
+  nonisolated func commitID(of ref: String, for repoRoot: URL) async throws -> String? {
+    let arguments = [
+      "-C", repoRoot.path(percentEncoded: false),
+      "rev-parse", "--verify", "--quiet", "--end-of-options", "\(ref)^{commit}",
+    ]
+    let git = try await resolveGit(false)
+    do {
+      let commit = try await git.run(arguments, shell: shell).stdout
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return commit.isEmpty ? nil : commit
+    } catch let error as RemoteRepositoryHostError {
+      // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
+      throw error
+    } catch let error as ShellClientError where error.exitCode == 1 {
+      // With `--quiet`, exit code 1 is the answer that the ref names no commit.
+      return nil
+    } catch {
+      let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
+      throw wrapShellError(
+        error, operation: .commitLookup, command: command, directory: gitWorkingDirectory(arguments))
+    }
+  }
+
   nonisolated func isBareRepository(for repoRoot: URL) async throws -> Bool {
     let path = repoRoot.path(percentEncoded: false)
     let output = try await runGit(

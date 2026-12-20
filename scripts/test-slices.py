@@ -49,7 +49,8 @@ GROUPS = (
     {
         "AgentIslandHoverAnimationTests", "AppFeatureAppActivityTests", "AppFeatureSettingsSelectionTests",
         "CLIProjectsCommandHandlerTests", "CodexConfigReadProcessTests",
-        "RepositoriesBackgroundAddTests", "RepositoriesOpenReloadRaceTests",
+        "BackgroundWorktreeCreationTests", "RepositoriesBackgroundAddTests",
+        "RepositoriesOpenReloadRaceTests",
         "WorkflowRoleBadgeTests", "WorkflowStartContextTests",
     },
     {

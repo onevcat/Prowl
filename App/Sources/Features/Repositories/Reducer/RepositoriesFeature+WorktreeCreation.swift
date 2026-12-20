@@ -284,19 +284,28 @@ extension RepositoriesFeature {
       )
 
     case .createWorktreeInRepository(
-      let repositoryID, let nameSource, let baseRefSource, let fetchRemote, let placement):
+      let repositoryID, let nameSource, let baseRefSource, let fetchRemote, let placement, let origin):
+      if case .background(let requestID) = origin {
+        state.awaitedBackgroundWorktreeCreationIDs.insert(requestID)
+      }
       guard let repository = state.repositories[id: repositoryID] else {
-        state.alert = messageAlert(
-          title: String(localized: "Unable to create worktree"),
-          message: String(localized: "Unable to resolve a repository for the new worktree.")
-        )
+        rejectWorktreeCreation(
+          .repositoryNotFound,
+          message: String(localized: "Unable to resolve a repository for the new worktree."),
+          origin: origin, state: &state)
+        return .none
+      }
+      // A creation from the Mac checks this before it reaches this action.
+      if origin != .interactive, !repository.capabilities.supportsWorktrees {
+        rejectWorktreeCreation(
+          .notGitRepository, message: String(localized: "This folder doesn't support worktrees."),
+          origin: origin, state: &state)
         return .none
       }
       if state.removingRepositoryIDs.contains(repository.id) {
-        state.alert = messageAlert(
-          title: String(localized: "Unable to create worktree"),
-          message: String(localized: "This repository is being removed.")
-        )
+        rejectWorktreeCreation(
+          .repositoryBeingRemoved, message: String(localized: "This repository is being removed."),
+          origin: origin, state: &state)
         return .none
       }
       let previousSelection = state.selectedWorktreeID
@@ -317,12 +326,23 @@ extension RepositoriesFeature {
           progress: WorktreeCreationProgress(stage: .loadingLocalBranches)
         )
       )
-      setSingleWorktreeSelection(pendingID, state: &state, recordHistory: true)
+      // A background creation shows its pending row and leaves the selection as it is.
+      if origin == .interactive {
+        setSingleWorktreeSelection(pendingID, state: &state, recordHistory: true)
+      }
       let existingNames = Set(repository.worktrees.map { $0.name.lowercased() })
       let repositoryHost = repositoryHost
       let repositoryLocation = repository.location
+      let attempt = WorktreeCreationAttempt(
+        pendingID: pendingID,
+        previousSelection: previousSelection,
+        repositoryID: repository.id,
+        repositoryLocation: repositoryLocation,
+        origin: origin
+      )
       return .run { send in
         var newWorktreeName: String?
+        var fetchFailure: String?
         var createdWorktreeLocation: RepositoryLocation?
         var progress = WorktreeCreationProgress(stage: .loadingLocalBranches)
         var progressUpdateThrottle = WorktreeCreationProgressUpdateThrottle(
@@ -362,18 +382,8 @@ extension RepositoriesFeature {
                   """
               )
               await send(
-                .worktreeCreation(
-                  .createRandomWorktreeFailed(
-                    title: String(localized: "No available worktree names"),
-                    message: message,
-                    pendingID: pendingID,
-                    previousSelection: previousSelection,
-                    repositoryID: repository.id,
-                    repositoryLocation: repositoryLocation,
-                    name: nil,
-                    worktreeLocation: nil
-                  )
-                )
+                attempt.failed(
+                  .noAvailableName, title: String(localized: "No available worktree names"), message: message)
               )
               return
             }
@@ -382,69 +392,33 @@ extension RepositoriesFeature {
             let trimmed = explicitName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
               await send(
-                .worktreeCreation(
-                  .createRandomWorktreeFailed(
-                    title: String(localized: "Branch name required"),
-                    message: String(localized: "Enter a branch name to create a worktree."),
-                    pendingID: pendingID,
-                    previousSelection: previousSelection,
-                    repositoryID: repository.id,
-                    repositoryLocation: repositoryLocation,
-                    name: nil,
-                    worktreeLocation: nil
-                  )
-                )
+                attempt.failed(
+                  .branchNameInvalid, title: String(localized: "Branch name required"),
+                  message: String(localized: "Enter a branch name to create a worktree."))
               )
               return
             }
             guard !trimmed.contains(where: \.isWhitespace) else {
               await send(
-                .worktreeCreation(
-                  .createRandomWorktreeFailed(
-                    title: String(localized: "Branch name invalid"),
-                    message: String(localized: "Branch names can't contain spaces."),
-                    pendingID: pendingID,
-                    previousSelection: previousSelection,
-                    repositoryID: repository.id,
-                    repositoryLocation: repositoryLocation,
-                    name: nil,
-                    worktreeLocation: nil
-                  )
-                )
+                attempt.failed(
+                  .branchNameInvalid, title: String(localized: "Branch name invalid"),
+                  message: String(localized: "Branch names can't contain spaces."))
               )
               return
             }
             guard await repositoryHost.isValidBranchName(trimmed, in: repositoryLocation) else {
               await send(
-                .worktreeCreation(
-                  .createRandomWorktreeFailed(
-                    title: String(localized: "Branch name invalid"),
-                    message: String(localized: "Enter a valid git branch name and try again."),
-                    pendingID: pendingID,
-                    previousSelection: previousSelection,
-                    repositoryID: repository.id,
-                    repositoryLocation: repositoryLocation,
-                    name: nil,
-                    worktreeLocation: nil
-                  )
-                )
+                attempt.failed(
+                  .branchNameInvalid, title: String(localized: "Branch name invalid"),
+                  message: String(localized: "Enter a valid git branch name and try again."))
               )
               return
             }
             guard !existing.contains(trimmed.lowercased()) else {
               await send(
-                .worktreeCreation(
-                  .createRandomWorktreeFailed(
-                    title: String(localized: "Branch name already exists"),
-                    message: String(localized: "Choose a different branch name and try again."),
-                    pendingID: pendingID,
-                    previousSelection: previousSelection,
-                    repositoryID: repository.id,
-                    repositoryLocation: repositoryLocation,
-                    name: nil,
-                    worktreeLocation: nil
-                  )
-                )
+                attempt.failed(
+                  .branchAlreadyExists, title: String(localized: "Branch name already exists"),
+                  message: String(localized: "Choose a different branch name and try again."))
               )
               return
             }
@@ -541,6 +515,28 @@ extension RepositoriesFeature {
             } catch {
               let errorMessage = "git fetch failed: \(error.localizedDescription)"
               progress.appendOutputLine(errorMessage, maxLines: worktreeCreationProgressLineLimit)
+              fetchFailure = "git fetch failed: \(Self.worktreeCreationErrorDescription(error))"
+            }
+          }
+          // A caller that waits needs a failure that names its cause, and `wt` reports a base
+          // ref without a commit only as text. The check is after the fetch, so a ref that
+          // the fetch brings counts. Nothing exists yet: there is nothing to clean up.
+          var creationBaseRef = resolvedBaseRef
+          if origin != .interactive, !resolvedBaseRef.isEmpty {
+            guard let commit = try await repositoryHost.commitID(of: resolvedBaseRef, in: repositoryLocation)
+            else {
+              await send(
+                attempt.failed(
+                  .baseRefNotFound(resolvedBaseRef),
+                  title: String(localized: "Unable to create worktree"),
+                  message: String(localized: "The base ref \(resolvedBaseRef) does not name a commit.")
+                )
+              )
+              return
+            }
+            // `wt` and `git worktree add` read a ref that starts with `-` as an option.
+            if resolvedBaseRef.hasPrefix("-") {
+              creationBaseRef = commit
             }
           }
           progress.copyIgnored = copyIgnored
@@ -555,7 +551,7 @@ extension RepositoriesFeature {
             name: name,
             copyIgnored: copyIgnored,
             copyUntracked: copyUntracked,
-            baseRef: resolvedBaseRef,
+            baseRef: creationBaseRef,
             directoryOverride: directoryOverride
           )
           await send(
@@ -573,7 +569,7 @@ extension RepositoriesFeature {
               repoRoot: worktreePlacement.repositoryRootURL,
               baseDirectory: worktreeBaseDirectory,
               copyFiles: GitWorktreeCreateRequest.CopyFiles(ignored: copyIgnored, untracked: copyUntracked),
-              baseRef: resolvedBaseRef,
+              baseRef: creationBaseRef,
               directoryOverride: directoryOverride
             )
           )
@@ -611,7 +607,10 @@ extension RepositoriesFeature {
                   .createRandomWorktreeSucceeded(
                     newWorktree,
                     repositoryID: repository.id,
-                    pendingID: pendingID
+                    pendingID: pendingID,
+                    origin: origin,
+                    baseRef: resolvedBaseRef,
+                    fetchFailure: fetchFailure
                   )
                 )
               )
@@ -639,17 +638,13 @@ extension RepositoriesFeature {
             )
           }
           await send(
-            .worktreeCreation(
-              .createRandomWorktreeFailed(
-                title: String(localized: "Unable to create worktree"),
-                message: error.localizedDescription,
-                pendingID: pendingID,
-                previousSelection: previousSelection,
-                repositoryID: repository.id,
-                repositoryLocation: repositoryLocation,
-                name: newWorktreeName,
-                worktreeLocation: createdWorktreeLocation
-              )
+            attempt.failed(
+              .creationFailed(Self.worktreeCreationErrorDescription(error)),
+              title: String(localized: "Unable to create worktree"),
+              message: error.localizedDescription,
+              name: newWorktreeName,
+              worktreeLocation: createdWorktreeLocation,
+              outputTail: Array(progress.outputLines.suffix(WorktreeCreationOutcome.outputTailLimit))
             )
           )
         }
@@ -662,27 +657,50 @@ extension RepositoriesFeature {
     case .createRandomWorktreeSucceeded(
       let worktree,
       let repositoryID,
-      let pendingID
+      let pendingID,
+      let origin,
+      let baseRef,
+      let fetchFailure
     ):
       analyticsClient.capture("worktree_created", [String: Any]?.none)
       state.pendingSetupScriptWorktreeIDs.insert(worktree.id)
-      state.pendingTerminalFocusWorktreeIDs.insert(worktree.id)
+      // The first tab of a background creation opens without the focus.
+      if origin == .interactive {
+        state.pendingTerminalFocusWorktreeIDs.insert(worktree.id)
+      }
       state.$prowlCreatedWorktreeIDs.withLock {
         if !$0.contains(worktree.id) {
           $0.append(worktree.id)
         }
       }
       removePendingWorktree(pendingID, state: &state)
-      if state.selection == .worktree(pendingID) {
+      // The person can select the pending row of a background creation; then the selection
+      // follows it, as for a creation from the Mac.
+      let followsPendingRow = state.selection == .worktree(pendingID)
+      if followsPendingRow {
         setSingleWorktreeSelection(worktree.id, state: &state, recordHistory: false)
       }
       insertWorktree(worktree, repositoryID: repositoryID, state: &state)
-      return .merge(
+      if case .background(let requestID) = origin {
+        recordBackgroundWorktreeCreationOutcome(
+          .created(
+            WorktreeCreationOutcome.Created(
+              worktree: worktree, repositoryID: repositoryID, baseRef: baseRef, fetchFailure: fetchFailure)),
+          requestID: requestID,
+          state: &state
+        )
+      }
+      var effects: [Effect<Action>] = [
         .send(.reloadRepositories(animated: false)),
         .send(.delegate(.repositoriesChanged(state.repositories))),
-        .send(.delegate(.selectedWorktreeChanged(state.worktree(for: state.selectedWorktreeID)))),
-        .send(.delegate(.worktreeCreated(worktree)))
-      )
+      ]
+      // The delegate resets the state of the selected worktree in the app, so a background
+      // creation that left the selection alone does not send it.
+      if origin == .interactive || followsPendingRow {
+        effects.append(.send(.delegate(.selectedWorktreeChanged(state.worktree(for: state.selectedWorktreeID)))))
+      }
+      effects.append(.send(.delegate(.worktreeCreated(worktree))))
+      return .merge(effects)
 
     case .createRandomWorktreeFailed(
       let title,
@@ -692,7 +710,10 @@ extension RepositoriesFeature {
       let repositoryID,
       let repositoryLocation,
       let name,
-      let worktreeLocation
+      let worktreeLocation,
+      let failure,
+      let origin,
+      let outputTail
     ):
       let previousSelectedWorktree = state.worktree(for: previousSelection)
       removePendingWorktree(pendingID, state: &state)
@@ -704,7 +725,13 @@ extension RepositoriesFeature {
         worktreeLocation: worktreeLocation,
         state: &state
       )
-      state.alert = messageAlert(title: title, message: message)
+      switch origin {
+      case .interactive:
+        state.alert = messageAlert(title: title, message: message)
+      case .background(let requestID):
+        recordBackgroundWorktreeCreationOutcome(
+          .failed(failure, outputTail: outputTail), requestID: requestID, state: &state)
+      }
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(
         previousSelectionID: previousSelection,
@@ -761,6 +788,11 @@ extension RepositoriesFeature {
       }
       return .merge(effects)
 
+    case .backgroundCreationOutcomeConsumed(let requestID):
+      state.awaitedBackgroundWorktreeCreationIDs.remove(requestID)
+      state.backgroundWorktreeCreationOutcomes.removeValue(forKey: requestID)
+      return .none
+
     case .consumeSetupScript(let id):
       state.pendingSetupScriptWorktreeIDs.remove(id)
       return .none
@@ -777,6 +809,101 @@ extension RepositoriesFeature {
         return .none
       }
       return reduceWorktreeCreation(state: &state, action: action)
+    }
+  }
+}
+
+/// What each end of one creation attempt carries back to the reducer.
+nonisolated struct WorktreeCreationAttempt: Sendable {
+  let pendingID: Worktree.ID
+  let previousSelection: Worktree.ID?
+  let repositoryID: Repository.ID
+  let repositoryLocation: RepositoryLocation
+  let origin: WorktreeCreationOrigin
+
+  /// The action for a failed attempt. `title` and `message` are the alert of a creation from
+  /// the Mac. `name` and `worktreeLocation` are the branch and the folder that the attempt
+  /// made, for the cleanup; nil when it made none.
+  func failed(
+    _ failure: WorktreeCreationFailure,
+    title: String,
+    message: String,
+    name: String? = nil,
+    worktreeLocation: RepositoryLocation? = nil,
+    outputTail: [String] = []
+  ) -> RepositoriesFeature.Action {
+    .worktreeCreation(
+      .createRandomWorktreeFailed(
+        title: title,
+        message: message,
+        pendingID: pendingID,
+        previousSelection: previousSelection,
+        repositoryID: repositoryID,
+        repositoryLocation: repositoryLocation,
+        name: name,
+        worktreeLocation: worktreeLocation,
+        failure: failure,
+        origin: origin,
+        outputTail: outputTail
+      )
+    )
+  }
+}
+
+extension RepositoriesFeature {
+  /// A creation that cannot start: an alert for the person on the Mac, the outcome for a
+  /// caller that waits.
+  func rejectWorktreeCreation(
+    _ failure: WorktreeCreationFailure,
+    message: String,
+    origin: WorktreeCreationOrigin,
+    state: inout State
+  ) {
+    switch origin {
+    case .interactive:
+      state.alert = messageAlert(title: String(localized: "Unable to create worktree"), message: message)
+    case .background(let requestID):
+      recordBackgroundWorktreeCreationOutcome(.failed(failure, outputTail: []), requestID: requestID, state: &state)
+    }
+  }
+
+  /// The description of a creation error for a caller that waits. A failed git command is
+  /// in fixed English with the output of git, because a CLI caller reads it; any other
+  /// error has its own description.
+  nonisolated static func worktreeCreationErrorDescription(_ error: any Error) -> String {
+    let error = (error as? RemoteWorktreeCreationError)?.underlying ?? error
+    if case GitClientError.commandFailed(let command, let message) = error {
+      return message.isEmpty ? "Git command failed: \(command)" : "Git command failed: \(command)\n\(message)"
+    }
+    return error.localizedDescription
+  }
+
+  /// Keeps the outcome for its caller. A caller that gave up does not take it, so it is not
+  /// kept.
+  func recordBackgroundWorktreeCreationOutcome(
+    _ outcome: WorktreeCreationOutcome,
+    requestID: UUID,
+    state: inout State
+  ) {
+    guard state.awaitedBackgroundWorktreeCreationIDs.contains(requestID) else { return }
+    state.backgroundWorktreeCreationOutcomes[requestID] = outcome
+  }
+
+  /// Marks each created worktree that the live load `loaded` lists, and takes the worktree
+  /// of the load: its ID is the ID that the app keeps (a creation and a load can spell one
+  /// folder in two ways). A repository that failed to load settles nothing.
+  func settleBackgroundWorktreeCreations(loaded: [Repository], state: inout State) {
+    for (requestID, outcome) in state.backgroundWorktreeCreationOutcomes {
+      guard case .created(var created) = outcome, !created.isLoaded,
+        let repository = loaded.first(where: { $0.id == created.repositoryID }),
+        let worktree = repository.worktrees[id: created.worktree.id]
+          ?? repository.worktrees.first(where: {
+            Self.isSameDestination($0.location, created.worktree.location)
+          })
+      else { continue }
+      created.worktree = worktree
+      created.isLoaded = true
+      state.backgroundWorktreeCreationOutcomes[requestID] = .created(created)
     }
   }
 }

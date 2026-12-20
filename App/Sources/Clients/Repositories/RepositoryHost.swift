@@ -78,6 +78,12 @@ nonisolated struct RepositoryHost: Sendable {
     return await local.isValidBranchName(name, url)
   }
 
+  /// The commit that `ref` names in `repository`; nil when it names none.
+  func commitID(of ref: String, in repository: RepositoryLocation) async throws -> String? {
+    if let host = try await remoteHost(repository) { return try await host.commitID(of: ref, at: repository.path) }
+    return try await local.commitID(ref, localURL(repository))
+  }
+
   func branchRefs(in repository: RepositoryLocation) async throws -> [String] {
     if let host = try await remoteHost(repository) { return try await host.branchRefs(at: repository.path) }
     return try await local.branchRefs(localURL(repository))

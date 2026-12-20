@@ -167,6 +167,17 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "worktree.create",
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeCreateCommandPayload.self)
+      {
+        print(renderWorktreeCreate(payload))
+        for line in worktreeWarningLines(payload.warnings) {
+          FileHandle.standardError.write(Data((line + "\n").utf8))
+        }
+        return
+      }
+
       if response.command == "canvas",
          let data = response.data,
          let payload = try? data.decode(as: CanvasCommandPayload.self)
@@ -483,6 +494,9 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
       return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
     }
+    if command == "worktree.create" {
+      return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
+    }
     if command == "agents.dispatch",
       let details = try? error.details?.decode(as: AgentDispatchErrorDetails.self)
     {
@@ -615,6 +629,40 @@ enum OutputRenderer {
       lines.append("  worktree: \(worktreeID)")
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// E.g. `created: Prowl:swift-otter  /Users/me/Projects/Prowl-worktrees/swift-otter/`, then
+  /// the id for `create tab` and the base ref.
+  static func renderWorktreeCreate(_ payload: WorktreeCreateCommandPayload) -> String {
+    let worktree = payload.worktree
+    var lines = [
+      "created: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)",
+      "  \("id:".dim) \(worktree.id)",
+    ]
+    if let baseRef = payload.baseRef {
+      lines.append("  \("base:".dim) \(baseRef)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  static func worktreeWarningLines(_ warnings: [WorktreeCommandWarning]?) -> [String] {
+    (warnings ?? []).map { "warning: [\($0.code.rawValue)] \($0.message)" }
+  }
+
+  /// The details of a `worktree create` error: the output of git, the worktree that exists,
+  /// or the repositories that the reference names.
+  static func worktreeErrorDetailLines(_ error: CommandError) -> [String] {
+    guard let details = error.details else { return [] }
+    if let created = try? details.decode(as: WorktreeCreatedDetails.self) {
+      return ["  worktree: \(created.name)  \(created.path)"]
+    }
+    if let failed = try? details.decode(as: WorktreeCreateFailedDetails.self) {
+      return failed.outputTail.map { "  \($0)" }
+    }
+    if let ambiguous = try? details.decode(as: WorktreeRepositoryCandidatesDetails.self) {
+      return ambiguous.candidates.map { "  \($0.name)  \($0.id)" }
+    }
+    return []
   }
 
   /// The folder, then one line per subfolder, e.g. `  Prowl/  repository, added`.

@@ -162,6 +162,10 @@ nonisolated struct RemoteRepositoryHost: Sendable {
     await GitClient.local.isValidBranchName(name, for: URL(filePath: "/", directoryHint: .isDirectory))
   }
 
+  func commitID(of ref: String, at path: String) async throws -> String? {
+    try await git.commitID(of: ref, for: Self.url(path))
+  }
+
   func branchRefs(at path: String) async throws -> [String] {
     try await git.branchRefs(for: Self.url(path))
   }

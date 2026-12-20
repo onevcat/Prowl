@@ -1,0 +1,164 @@
+# `prowl worktree` Contract
+
+## Status
+
+Current version: `prowl.cli.worktree.create.v1`.
+
+Added 2026-12-20 ([013.003](../003-worktree-command.md)). `worktree` is the command group for
+the worktrees of a repository. V1 has `create`. An orchestrating agent uses it to make a
+worktree when nobody is at the Mac, then opens tabs in it with `create tab`.
+
+## Input
+
+```bash
+prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
+```
+
+Wire input: `worktreeCreate` with `repository`, optional `branch`, optional `base`, and
+`fetch` (sent only when `true`). An empty or blank `repository`, `branch` or `base` fails
+with `INVALID_ARGUMENT`, in the CLI before transport and in the app.
+
+### `<repository>`
+
+A reference to one loaded repository:
+
+- its id, its path, or its name (the folder name);
+- or the id, the path, or the name (the branch) of one of its worktrees.
+
+Rules:
+
+1. An id or a path names one folder, so an id or path match wins over a name match. Names
+   are tried only when no id and no path matches.
+2. The matches are merged by repository. Two worktrees of one repository are one match.
+3. One repository: the target. None: `TARGET_NOT_FOUND`. More than one:
+   `TARGET_NOT_UNIQUE` (for example `main`, the branch of the main worktree in most
+   repositories). The message lists an id for each repository, and `error.details.candidates`
+   has `id`, `name` and `path` for each, so the caller can try again with an id.
+4. A path matches with or without its trailing slash, as text. The CLI resolves `.`, `..`,
+   `./…` and `../…` against the current directory, as `create tab` does. Any other spelling
+   goes to the app as typed.
+5. A remote folder is `alias:/path`, or its id. A bare path matches local folders only.
+6. **No local preference.** `create tab` lets a local worktree win over a remote one with
+   the same name. `worktree create` does not: a name in a local and in a remote repository
+   is `TARGET_NOT_UNIQUE`.
+7. A plain folder or a workspace resolves, and then fails with `NOT_GIT_REPOSITORY`.
+
+The command waits until the saved project list has loaded after launch (at most 30
+seconds), so a repository of the Mac does not count as unknown during the launch.
+
+### `--branch`
+
+The branch of the new worktree. The worktree `name` is the branch. Without it, Prowl makes a
+name, as the app does for a new worktree without a name. With it, the validation of the app
+applies: no spaces, a valid Git branch name (`BRANCH_NAME_INVALID`), and no branch or
+worktree with the name, case ignored (`BRANCH_ALREADY_EXISTS`).
+
+### `--base`
+
+The ref that the branch starts at. Without it, the base ref of the repository settings
+applies; when that is not set, the automatic base ref (the default branch of `origin`, else
+the local `HEAD` branch).
+
+After the fetch and before the creation, Prowl asks git for the commit of the final base
+ref (`git rev-parse --verify --quiet --end-of-options <ref>^{commit}`). A ref without a
+commit fails with `BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch.
+A ref that starts with `-` is a ref in this check and never an option of git; when it names
+a commit, the creation gets the commit id in its place. A creation in the app does not make
+this check.
+
+### `--fetch`
+
+Fetches before the creation. Without it, the global setting **Fetch origin before worktree
+creation** decides, as in the app. The fetch is of the remote that the base ref names
+(`origin` for `origin/main`). A local base ref names no remote, and nothing is fetched.
+
+A fetch that fails does not stop the creation. The worktree then starts at the base ref as
+it was, and the success payload has a `fetch_failed` warning.
+
+## Behavior
+
+- **Background.** No alert, no creation panel, and no change of the selection, the focus or
+  the front window, for a success and for a failure. The sidebar shows the pending row and
+  its progress, as for a creation in the app. When the person selects the pending row, the
+  selection follows it to the new worktree.
+- **One creation path.** The copy rules (ignored and untracked files), the location of the
+  folder, and the setup script are those of a creation in the app: the command starts the
+  same reducer action with a background origin.
+- **First tab.** The first tab of a new worktree runs the setup script; `create tab` does
+  not. The command answers after the first tab exists, so a `create tab` that follows cannot
+  take its place. The wait is at most 10 seconds; after that the success payload has an
+  `initial_tab_not_ready` warning.
+- **Stable id.** The command answers after a live load of the repository lists the new
+  worktree. `data.worktree.id` is the id of the worktree in that load, so it stays valid for
+  `create tab` and for each later command. The wait is at most 30 seconds after git made the
+  worktree; see `WORKTREE_CREATE_FAILED` below.
+- **No time limit for the creation.** A copy of many files can take minutes. The client has
+  no transport timeout either.
+- **Disconnect.** When the client disconnects, the command stops and the creation continues
+  in the app. `prowl list` does not show a worktree without a tab; the sidebar shows the
+  result.
+
+## Success
+
+```json
+{
+  "ok": true,
+  "command": "worktree.create",
+  "schema_version": "prowl.cli.worktree.create.v1",
+  "data": {
+    "worktree": {
+      "id": "/Users/me/.prowl/repos/app/swift-otter/",
+      "name": "swift-otter",
+      "path": "/Users/me/.prowl/repos/app/swift-otter/",
+      "root_path": "/Users/me/Projects/app/",
+      "kind": "git"
+    },
+    "base_ref": "origin/main",
+    "warnings": [
+      { "code": "fetch_failed", "message": "git fetch failed: …" }
+    ]
+  }
+}
+```
+
+- `worktree` is the worktree object of `list` (`#/$defs/worktree`), with `host` for a remote
+  folder. Give `worktree.id` to `create tab`.
+- `base_ref` is the ref that the branch started at, as the request or the settings named
+  it. It is absent when the branch started at `HEAD`.
+- `warnings` is absent when there is none. Each warning has `code` and `message`:
+  - `fetch_failed`: the fetch failed, and the base ref can be out of date.
+  - `initial_tab_not_ready`: the first tab did not open in time. A tab that the caller
+    creates now can take its place, and then the setup script does not run.
+
+JSON mode keeps `warnings` in stdout. Text mode prints the worktree, its id and its base ref
+on stdout, and each warning once on stderr.
+
+## Errors
+
+The command uses the common error envelope in
+[`cli-output-schema.json`](../../../CLI/Sources/ProwlCLIContracts/Resources/cli-output-schema.json).
+The app takes each code from the case of a structured failure, never from localized text.
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENT` | `repository`, `branch` or `base` is empty |
+| `TARGET_NOT_FOUND` | No loaded repository or worktree matches the reference; or the repository left Prowl before the creation started |
+| `TARGET_NOT_UNIQUE` | The reference matches more than one repository. `details.candidates[]` has `id`, `name` and `path` |
+| `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
+| `BRANCH_NAME_INVALID` | The branch name has a space or is not a valid Git branch name |
+| `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name |
+| `BASE_REF_NOT_FOUND` | The base ref names no commit. Nothing was created |
+| `WORKTREE_CREATE_FAILED` | The creation failed for another reason; see the details below |
+
+`WORKTREE_CREATE_FAILED` has three forms:
+
+- **Git, the placement, or the copy of files failed.** `details.output_tail` is an array
+  with the last lines that the creation printed (at most 20, oldest first). It is absent
+  when nothing was printed. The cleanup is that of the app: it removes the worktree and the
+  folder that this attempt made. `git worktree add -b` can make the branch before it fails
+  (for example when the destination folder exists); the cleanup does not delete a branch.
+- **Git made the worktree, but no load listed it in 30 seconds.** `details` is
+  `{"created": true, "path", "name"}`: the worktree is on the disk at `path`, on the branch
+  `name`.
+- **No details:** the project list did not load in 30 seconds, the repository is being
+  removed, each default name is in use, or the command was cancelled.

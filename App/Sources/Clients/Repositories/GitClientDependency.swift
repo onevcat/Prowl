@@ -7,6 +7,8 @@ struct GitClientDependency: Sendable {
   var pruneWorktrees: @Sendable (URL) async throws -> Void
   var localBranchNames: @Sendable (URL) async throws -> Set<String>
   var isValidBranchName: @Sendable (String, URL) async -> Bool
+  /// The commit that a ref names; nil when it names none.
+  var commitID: @Sendable (_ ref: String, _ repoRoot: URL) async throws -> String?
   var branchRefs: @Sendable (URL) async throws -> [String]
   var branchRefOptions: @Sendable (URL) async throws -> [GitBranchRefOption]
   var remoteBranchRefs: @Sendable (String) async throws -> GitRemoteBranchRefs
@@ -55,6 +57,7 @@ extension GitClientDependency: DependencyKey {
     isValidBranchName: { branchName, repoRoot in
       await GitClient.local.isValidBranchName(branchName, for: repoRoot)
     },
+    commitID: { ref, repoRoot in try await GitClient.local.commitID(of: ref, for: repoRoot) },
     branchRefs: { try await GitClient.local.branchRefs(for: $0) },
     branchRefOptions: { try await GitClient.local.branchRefOptions(for: $0) },
     remoteBranchRefs: { try await GitClient.local.remoteBranchRefs(for: $0) },

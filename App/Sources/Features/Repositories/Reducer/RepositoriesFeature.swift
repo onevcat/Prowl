@@ -163,7 +163,10 @@ struct RepositoriesFeature {
       nameSource: WorktreeCreationNameSource,
       baseRefSource: WorktreeCreationBaseRefSource,
       fetchRemote: Bool,
-      placement: WorktreePlacementOverride = WorktreePlacementOverride()
+      placement: WorktreePlacementOverride = WorktreePlacementOverride(),
+      /// `.background` keeps the selection, shows no alert, checks the base ref, and keeps
+      /// the outcome in `backgroundWorktreeCreationOutcomes` (docs-ai 013.003).
+      origin: WorktreeCreationOrigin = .interactive
     )
     /// The prompt could not load, such as when a remote host's home could not be read.
     case promptLoadFailed(message: String)
@@ -194,7 +197,12 @@ struct RepositoriesFeature {
     case createRandomWorktreeSucceeded(
       Worktree,
       repositoryID: Repository.ID,
-      pendingID: Worktree.ID
+      pendingID: Worktree.ID,
+      origin: WorktreeCreationOrigin = .interactive,
+      /// The ref that the branch started at; empty for `HEAD`.
+      baseRef: String = "",
+      /// The message of the fetch that failed before the creation.
+      fetchFailure: String? = nil
     )
     case createRandomWorktreeFailed(
       title: String,
@@ -205,8 +213,14 @@ struct RepositoriesFeature {
       repositoryLocation: RepositoryLocation,
       name: String?,
       /// The directory this attempt created, if any. Cleanup removes only this directory.
-      worktreeLocation: RepositoryLocation?
+      worktreeLocation: RepositoryLocation?,
+      failure: WorktreeCreationFailure = .creationFailed(""),
+      origin: WorktreeCreationOrigin = .interactive,
+      /// The last lines that the creation printed.
+      outputTail: [String] = []
     )
+    /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
+    case backgroundCreationOutcomeConsumed(UUID)
     case consumeSetupScript(Worktree.ID)
     case consumeTerminalFocus(Worktree.ID)
   }
@@ -475,6 +489,11 @@ struct RepositoriesFeature {
     var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
     /// The background adds whose caller still waits. An outcome is kept only for one of them.
     var awaitedBackgroundRepositoryAddIDs: Set<UUID> = []
+    /// What each background worktree creation did, by request, until its caller takes it.
+    var backgroundWorktreeCreationOutcomes: [UUID: WorktreeCreationOutcome] = [:]
+    /// The background worktree creations whose caller still waits. An outcome is kept only
+    /// for one of them.
+    var awaitedBackgroundWorktreeCreationIDs: Set<UUID> = []
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }

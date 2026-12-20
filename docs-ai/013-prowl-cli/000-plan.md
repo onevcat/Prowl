@@ -124,3 +124,5 @@ package manager:
   the same four-layer contract with deterministic `create pane` (#710), per-pane identity
   (#713), and typed Profile launch plus `profiles list` (#714). The living contracts under
   `contracts/` and `docs/components/cli.md` remain the current truth.
+- Updated 2026-12-20: `prowl worktree create` makes a worktree in the background for an
+  orchestrating agent — see [003-worktree-command.md](003-worktree-command.md)
