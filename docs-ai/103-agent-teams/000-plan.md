@@ -81,12 +81,12 @@ chat.
 | Mission | One team at work in one worktree, with one parent. |
 | Member | An agent that holds a seat in a Mission. It has a durable name and a saved native session. |
 | Task | Work that one party gives to another. It is submitted, then accepted or returned. Extends `dispatch`. |
-| Message | Text between members of one Mission. No receipt. |
+| Message | Text between members of one Mission. No receipt. With `--ask` it is a question and expects a reply. |
 | Notice | An event that Prowl writes to the inbox of a member. |
 | Report | A message from the lead to the parent: `progress`, `question`, or `result`. |
 | Gate | A fixed step that a team file declares and Prowl runs. |
 | Submission | One attempt to complete a task. A returned task keeps its ID; its next submission gets the next number. |
-| Waiting | The state of an agent that ended its turn because another party must act first (see Delivery). |
+| Waiting | The state of an agent that ended its turn because another party must act first (see Obligations). |
 | Needs You | The durable list of items that need the person. |
 
 ### Structure rules
@@ -129,10 +129,9 @@ other member does (spike finding 6). **Pause** stops the delivery of a full Miss
 control of the person or the wake breaker, not a delivery rule. The Mission summary shows when
 items wait for a draft or a prompt, because a forgotten draft can hold a queue for a long time.
 
-- Prowl types one line: a headline and the command that reads the body. The agent pulls the
-  body. The delivery uses `App/Sources/CLIService/AgentPromptDelivery.swift` and the readiness
-  rule of `agents.input`
-  ([089.008](../089-mirror-ios-redesign/008-s6-input-while-working.md)).
+- Prowl types one line: a headline and the command that reads the body. The agent pulls the body.
+  The delivery uses `App/Sources/CLIService/AgentPromptDelivery.swift` and the readiness rule of
+  `agents.input` ([089.008](../089-mirror-ios-redesign/008-s6-input-while-working.md)).
 - **Trust.** The typed line is a pointer, not an authority. Prowl identifies the sender of
   each item when the item is made, with the caller resolution of today
   (`App/Sources/CLIService/CLICommandContext.swift`: the process ancestry, and the thread map
@@ -141,17 +140,22 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   process typed has no item behind it. A token in the line adds nothing: an agent can check a
   token only if it asks Prowl, and the item ID is that check. (The lines of a workflow step keep
   their step token.)
-- **Who can put text or work into the pane of a member.** One policy covers each path: `prowl
-  send`, `prowl key`, `prowl agents dispatch`, `prowl message`, tasks, and a workflow that
-  names the pane as a role. `prowl read` and `prowl agents read` stay open for diagnosis.
+- **Who can speak to whom.** One policy, in one place of the app, applies when the sender *or*
+  the target is a member. It covers each path: `prowl send`, `prowl key`, `prowl agents
+  dispatch`, the socket command `agents.input`, messages, tasks, reports, and a workflow that
+  names a pane as a role. `prowl read` and `prowl agents read` stay open for diagnosis. A shell
+  pane with no agent is not in the policy.
 
-  | Caller | Result |
+  | Sender → target | Result |
   | --- | --- |
-  | The person: keys in the pane, Remote Mirror, or the CLI in a Prowl pane that has no agent | Allowed, as today |
-  | A member of the same Mission | `prowl message`; from the lead also tasks. `send`, `key`, and `agents dispatch` are refused, and the error names the correct command |
-  | The parent | Tasks and replies, to the lead only |
-  | Each other agent | Refused |
-  | A caller that Prowl cannot identify | Refused. Prowl does not assume that it is the person |
+  | The person → a member. The person is: keys in the pane, the authenticated connection of Remote Mirror, or the CLI in a Prowl pane that has no agent | Allowed, as today |
+  | Prowl → a member: items, and the steps of a workflow that the policy let start | Allowed |
+  | A member → itself: `prowl workflow run` with its own pane as the source | Allowed; the roles of the run can be new panes or, in a gate, seats |
+  | A member → a member of the same Mission | `prowl message`; from the lead also tasks. The other paths are refused, and the error names the correct command |
+  | The parent → the lead, and the lead → the parent (a coordinator too) | Tasks and replies down, reports up; nothing else |
+  | A member → each other agent: a member of another Mission, a different coordinator, an agent in no Mission | Refused |
+  | Each other agent, or a caller that Prowl cannot identify → a member | Refused. Prowl does not assume that an unknown caller is the person |
+  | A member starts an agent with `prowl create` | Refused; the error names `mission assign` and `mission start`. Otherwise the limits and the close of the Mission do not see that agent |
 
 - **A member that Prowl cannot identify.** A member launch must give a process that Prowl can
   identify. For Codex 0.156 and later this is `--no-daemon`: today Prowl adds it only when the
@@ -168,9 +172,9 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   task. Today a pane holds one pending dispatch
   ([064.014](../064-agent-completion-signals/014-re-dispatch.md)), and a workflow step is such a
   dispatch too. Thus `prowl workflow run` refuses a source pane or a role pane with a pending
-  dispatch, and a step message to such a pane fails. The store separates the two: the receipt
-  of a workflow step is its own record, a task does not block a workflow, and neither can
-  complete the other. A pane still belongs to one workflow run at a time.
+  dispatch, and a step message to such a pane fails. The store separates the two: the receipt of a
+  workflow step is its own record, a task does not block a workflow, and neither can complete the
+  other. A pane still belongs to one workflow run at a time.
 - Items that arrive for one target in a short time go as one line.
 - An item has a wake flag. A task, a message, a question, and a returned task start a turn. A
   notice that needs no action (for example "accepted") does not: it goes with the next line
@@ -178,37 +182,58 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
 - **Items belong to the member, not to its pane or session.** An item that needs an action and
   that the member did not read is delivered again, with the same ID, one time when the turn of
   the member ends, and one time after each resume or restart.
-- The host derives the state. If the turn of a member ends, the member has no open background
-  work, and it is not waiting, Prowl sends one nudge for its open tasks and for submissions
-  that it did not adjudicate, then a notice to the party above it. No agent patrols.
-- **Waiting** is not a stall and gets no nudge. An agent waits when it ended its turn and one
-  of these is true: a task that it gave has no submission yet; a child Mission of it has not
-  reported; its own submission is in a gate or is not adjudicated; or it sent a message or a
-  `question` after it took the task and the receiver has not answered. The last case ends when
-  the receiver ends a turn with no answer. Without this rule, each lead that assigns work and
-  ends its turn gets a nudge for its own task.
 - A request for work is a task, not a message. A message has no receipt, so no structure
   knows that it is open. The guide and the charter card say so.
+
+### Obligations
+
+An obligation is one thing that one party must do next. Tasks, submissions, gate attempts, and
+questions have different lifetimes, so the rules are for obligations, and the state of a member
+is derived from them.
+
+| State of the work | Who must act | Legal actions | What wakes the party that must act |
+| --- | --- | --- | --- |
+| Task held: assigned, working, or returned | The member that holds it | Holder: submit (`done` or `fail`). Giver: cancel, move | The task, or the return with its reason |
+| Submission in a gate | Prowl | Giver: cancel the gate | — |
+| Submission to adjudicate | The giver. When the giver returns it a third time, the person | Return, move, cancel; accept, but not a `fail`; start the gate again | The submission, or the end of the gate. A working giver gets it too |
+| Question: `message --ask`, or a `question` report | The receiver | Reply. The sender can withdraw it | The question |
+| Settled: accepted or cancelled | Nobody | None. A cancelled task never becomes open again | — |
+
+- **The nudge.** When the turn of a member ends and it has no open background work, Prowl looks
+  at each obligation of that member. It sends one nudge that names the obligations that are not
+  excused, and later one notice to the party above the member. No agent patrols.
+- **Excused.** An obligation is excused only while it waits for a different party. A held task is
+  excused while a task that its holder gave is held by someone else or is in a gate. A held task or
+  an adjudication is excused while a question *about it* has no reply: a question names its task,
+  and the default is the only open one. A reply is never excused. Thus a lead that waits for task
+  B must still settle the submission of task A, but a lead that sent the decision about A to its
+  parent can end its turn. A plain message excuses nothing.
+- **The end of a wait always wakes.** The submission, the end of a gate, the reply, and the notice
+  "no answer" (the receiver ended a turn, got its nudge, and did not reply) are items that start
+  a turn. When the person cancels or moves a task, the giver gets such an item too. A question to
+  the person waits with no limit: it is in Needs You. After each such item the rule of the nudge
+  applies again.
+- **Waiting** is the state of a member that ended its turn and has only excused obligations, or
+  has a submission that a different party must settle.
+- **A holder that is not there.** `prowl task return` to a member that is gone or dismissed
+  changes nothing, and its error gives the choices: resume the member and return, `prowl task
+  move <id> --to <member>`, or cancel. A move gives the task, with its history and the reason,
+  to a different holder. The move of a submission counts as a return.
+- **Dismiss.** A member with a held task, a submission in a gate, or a question to answer is not
+  dismissed; the error lists them. A submission that waits for adjudication does not stop the
+  dismiss: the giver owns it. With force, Prowl cancels the held tasks and the gate. The lead
+  cannot be dismissed: close the Mission, or start a new session for the lead.
+- **The third return** is an item in Needs You. The person answers it: return one more time, move,
+  accept (not a `fail`), or cancel.
 
 ### Adjudication and gates
 
 | Layer | Owner | Content |
 | --- | --- | --- |
-| Structure | Prowl | A submitted or failed task must be accepted, returned, or cancelled. A task that is returned more than two times goes to Needs You. Prowl adds measured facts to each submission. A `result` report is refused while the Mission has open work. |
+| Structure | Prowl | Each submission must be settled or returned (see Obligations). A task that is returned more than two times goes to Needs You. Prowl adds measured facts to each submission. A `result` report is refused while the Mission has open work. |
 | Gates | Team file; Prowl runs them | After a member submits: run a workflow to its end. Before a `result` report: the report has the given sections. |
 | Judgement | The lead | Is the result sufficient, and what comes next. |
 
-- **States of a task.** assigned → working → submitted → in gate (only with a gate) → to
-  adjudicate → accepted, or returned (then working again). `failed` is a submission that says
-  that the work cannot be done; the party that gave the task returns or cancels it. Accepted
-  and cancelled are the two *settled* states. A task that waits for a gate cannot be accepted
-  or returned; the lead can cancel the gate.
-- **Return to a member that is not there.** A return never goes to nobody. When the member was
-  dismissed, or its pane or session is gone, `prowl task return` does not change the task and
-  its error gives the choices: resume the member, give the task to a different member (`--to
-  <seat|member>`), or cancel it. A return into a closed Mission needs a reopen first.
-- **The third return** is an item in Needs You. The person answers it: return one more time,
-  accept, or cancel.
 - **Facts of a submission.** Prowl adds what it can measure to each submission: the head
   commit of the worktree, the count of files with changes that are not committed, and the
   members that work at that moment. The adjudicator reads these facts and not a statement of
@@ -223,7 +248,10 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   the lead gets one notice. Its headline is the final verdict, and it links the final summary
   of the workflow before the report of the member, because the gate can change the work after
   the report (spike findings 9 and 11). No "submitted" notice goes to the lead before that.
-- **One record for each gate attempt.** The key is the task and the number of the submission.
+- **One record for each gate attempt.** The key is the task, the number of the submission, and the
+  number of the attempt; the record names the workflow run. A submission has at most one active
+  attempt, and only the newest attempt counts: a retry puts the submission back in the gate, and
+  the notice of an older attempt then shows the state of the newest one. Old records stay.
   Prowl saves the attempt before the workflow starts, and saves the verdict, the fresh facts,
   and a copy of the final summary in the files of the Mission before it makes the notice. Thus
   a restart does not lose a verdict, and a paused Mission keeps the summary longer than the
@@ -231,7 +259,7 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
 - **A gate that gives no verdict.** The start was refused (for example a limit, or a pane that
   is gone), the run failed, a person cancelled it, or a restart interrupted it. Each case ends
   the attempt as "no verdict" with its reason, and the lead gets the notice. The lead starts
-  the gate again, accepts or returns the submission, or cancels the task. Prowl does not start
+  the gate again or settles the submission. Prowl does not start
   an interrupted gate again by itself, because a workflow can have steps that are not safe to
   repeat. After a restart, Prowl first reads the record of the run: a run that ended before the
   quit gives its verdict.
@@ -247,7 +275,7 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
 - **Panes of a workflow.** A pane that a gate workflow starts, or a workflow that a member
   starts, belongs to the Mission. It counts for the limits, and the close of the Mission closes
   it. A workflow role can bind to a seat; then the gate uses the member of that seat, and the
-  workflow cannot close that pane.
+  workflow cannot close that pane or start a different one in its place.
 - An ad hoc team has no gates, but the structure layer applies.
 
 ### Mission lifecycle
@@ -264,7 +292,7 @@ States: running, paused, interrupted, completed, closed, archived.
   gate that runs, child Missions that are not closed, and panes with protected work. With
   force, Prowl closes the child Missions first, cancels the gates and the open tasks, and then
   closes the panes. A closed Mission can be reopened: each member starts again with its saved
-  session.
+  session. It has no open task then; the parent gives a new one.
 - **Archived**: the final state. Only a summary stays in the history.
 - A completed Mission with no activity for three days closes, with a reminder one day before.
   A closed Mission is archived after three days. Running, paused, and interrupted Missions are
@@ -276,9 +304,16 @@ States: running, paused, interrupted, completed, closed, archived.
   pause; after the wake breaker, this also sets the breaker back to zero.
 - A Mission does not own its worktree. On archive, if the Mission made the worktree and the
   check of [100](../100-merged-worktree-cleanup/000-plan.md) finds no work that exists only in
-  it, Prowl archives the worktree. In all other cases Prowl does not touch it. A worktree that
-  a different Mission uses (a Mission that is not archived), or that has a live agent, always
-  stays.
+  it, Prowl archives the worktree. In all other cases Prowl does not touch it, and it never
+  archives a worktree that has a live agent or that a different Mission uses.
+- **A Mission protects its worktree.** A Mission *uses* its worktree until it is closed. Each path
+  that archives or deletes a worktree asks one guard: the sidebar, the cleanup sheet of
+  [100](../100-merged-worktree-cleanup/000-plan.md), the CLI, and the automatic action after a
+  merged pull request, which today asks nobody
+  (`App/Sources/Features/Repositories/Reducer/RepositoriesFeature+GithubIntegration.swift`). An
+  automatic action waits until the Mission is closed. An action of the person shows the Missions
+  and offers to close them first. A CLI command fails with the list. A closed Mission holds
+  nothing; its reopen fails when the worktree is gone.
 - The lead decides the session of a member for each assignment: continue the same session,
   start a new session for the seat, or dismiss the member. Each Mission starts with a new
   session for its lead.
@@ -434,6 +469,8 @@ Mission runs normally; a drill-down does not leave the view.
 | Memory writes with no approval, three removal levels | An approval queue | Approval returns small decisions to the person. |
 | The lead is the only spokesperson | A `spokesperson` field in the team file | Only the parent and the lead speak across the boundary. A second voice needs rules for who answers. |
 | A gate with no verdict goes to the lead | Start an interrupted gate again after a restart | One path for four cases (refused, failed, cancelled, interrupted), and no step runs two times without a decision. |
+| One table of obligations | Rules for each of tasks, gates, and waiting agents | The reviews of this plan found the same gap three times: a rule for a full member where the owner was one task, one submission, or one attempt. |
+| The speaker policy checks both ends | Check only the pane of the target | A member could speak to each agent outside its Mission. |
 | Receipts of workflow steps are separate from tasks | Keep one pending record for each pane | A member with a second task could not enter its gate. The start of the review of this plan failed with `DISPATCH_PENDING` for this reason. |
 | Team memory is outside the bundle | `<id>.pwlteam/memory/` | Bundled and repository teams have no writable bundle in the config folder. |
 | SQLite for coordination state | JSON files; one JSONL log for each Mission | Claims, deliveries, and receipts change together, and the state must survive a restart. |
