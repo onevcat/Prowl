@@ -1311,8 +1311,12 @@ final class WorktreeTerminalState {
     let surfaceIDs = trees[tabId]?.leaves().map(\.id) ?? []
     if let content = closeConfirmationContent(surfaceIDs: surfaceIDs, mode: confirmation) {
       guard await confirmCloseSuspending(content) else { return false }
-      // The tab may have gone while the alert was up.
-      guard tabManager.tabs.contains(where: { $0.id == tabId }) else { return false }
+      // The answer covers the panes the tab had when the alert went up. If the
+      // tab has gone or its panes changed meanwhile (a split from the CLI, a
+      // pane that exited), close nothing: the caller can ask again.
+      guard tabManager.tabs.contains(where: { $0.id == tabId }),
+        Set(trees[tabId]?.leaves().map(\.id) ?? []) == Set(surfaceIDs)
+      else { return false }
     }
     return closeTab(tabId, confirmation: .skip)
   }

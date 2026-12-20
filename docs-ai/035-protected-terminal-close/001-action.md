@@ -64,7 +64,9 @@ the problem. For a CLI close this froze Remote Mirror's listener (it starts on
   and `closeTabSuspendingForConfirmation(_:confirmation:)` are the closes for
   such callers; the CLI close providers in `ProwlApp.swift` use them. The main
   actor keeps running during the prompt, so both check the target again after
-  the answer and return `false` when it is gone.
+  the answer and return `false` when it is gone. The tab close also returns
+  `false` when the tab's panes are not the ones it asked about: a pane split
+  off during the prompt must not close with an answer given before it existed.
 - `TerminalCloseConfirmationGate.runSuspending(_:)` holds the gate across the
   suspension: a second protected close during the prompt is still cancelled.
 - Still in place, and still freezing the main queue while their prompt is open:

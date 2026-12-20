@@ -1195,7 +1195,7 @@ command may trigger GUI confirmation; `--force` skips it only after positive
 identification. The command waits until someone answers the prompt on the Mac; other
 CLI requests and Remote Mirror keep working meanwhile. It returns `CLOSE_FAILED` when
 the prompt is cancelled, when another close prompt is already open, or when the
-target went away before the answer. The close is undoable in the GUI for Ghostty's `undo-timeout`
+target went away, or a tab's panes changed, before the answer. The close is undoable in the GUI for Ghostty's `undo-timeout`
 (5 s by default): the pane's process keeps running until then, but the CLI treats
 the close as final — the old handle is dead, and a restored pane appears with a
 new handle.

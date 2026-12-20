@@ -117,6 +117,74 @@ struct TerminalCloseConfirmationGateTests {
     #expect(await first.value == false)
   }
 
+  @Test func suspendingTabCloseClosesTheTabWhenItsPanesDidNotChange() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    state.presentSuspendingCloseConfirmation = { _ in true }
+
+    #expect(await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab)))
+    #expect(state.tabManager.tabs.isEmpty)
+  }
+
+  @Test func suspendingTabCloseKeepsEverythingWhenAPaneWasAddedDuringTheConfirmation() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let protected = fixture.pane
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in
+      await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab))
+    }
+    await prompt.waitUntilShown()
+    let added = try state.createSplit(of: protected, direction: .right, initialInput: nil).get()
+
+    prompt.answer(true)
+    #expect(await close.value == false)
+    #expect(state.tabManager.tabs.map(\.id) == [tab])
+    #expect(Set(state.splitTree(for: tab).leaves().map(\.id)) == [protected, added])
+  }
+
+  @Test func suspendingTabCloseFailsWhenTheTabWentAwayDuringTheConfirmation() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in
+      await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab))
+    }
+    await prompt.waitUntilShown()
+    #expect(state.closeTab(tab, confirmation: .skip))
+
+    prompt.answer(true)
+    #expect(await close.value == false)
+  }
+
+  /// A tab whose only pane has marked text, so closing the tab asks first.
+  private func makeStateWithProtectedTab() throws -> ProtectedTab {
+    let state = WorktreeTerminalState(
+      runtime: GhosttyRuntime(),
+      worktree: Worktree(
+        id: "/tmp/close-test", name: "close-test", detail: "",
+        workingDirectory: URL(fileURLWithPath: "/tmp/close-test"),
+        repositoryRootURL: URL(fileURLWithPath: "/tmp")
+      ),
+      skipsSurfaceCreationForTesting: true
+    )
+    let tab = try #require(state.createTab())
+    let surfaceID = try #require(state.focusedSurfaceId(in: tab))
+    let surface = try #require(state.surfaceView(for: surfaceID))
+    surface.setMarkedText("draft", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange())
+    return ProtectedTab(state: state, tab: tab, pane: surfaceID)
+  }
+
+  private struct ProtectedTab {
+    let state: WorktreeTerminalState
+    let tab: TerminalTabID
+    let pane: UUID
+  }
+
   /// A pane with marked text is protected, so closing it asks first.
   private func makeStateWithProtectedSurface() -> (WorktreeTerminalState, GhosttySurfaceView) {
     let runtime = GhosttyRuntime()
