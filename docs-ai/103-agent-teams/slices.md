@@ -621,15 +621,19 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
 ### D1 — Project identity
 
 - **Scope.** A project ID from the normalized `origin` URL (`host/owner/repo`). The folder
-  `~/.prowl/config/projects/<project-id>/`. A repository with no `origin` has no ID unless the
+  `~/.prowl/config/memory/projects/<project-id>/` uses it as its name, with a rule that makes
+  the ID a safe folder name. A repository with no `origin` has no ID unless the
   person sets one; its memory is local (the storage table of the plan).
 - **Verify.** Two clones and all worktrees of one repository give the same ID over SSH and
   HTTPS URLs. A fork gives a different ID.
 
 ### D2 — Personal and project memory: store and CLI
 
-- **Scope.** Fact files with frontmatter (title, source profile, Mission, task, time, optional
-  expiry) in the locations of the plan. `prowl memory add --to me|project`, `list`, `show`,
+- **Scope.** One store type for the memory tree of the plan (`~/.prowl/config/memory/`): a store
+  is a folder with one file for each fact and `archive/` for the retirement records, and the
+  kind of the store is only its key. This slice adds the stores `profiles/<profile-uuid>/` and
+  `projects/<project-id>/`. Fact files have frontmatter (title, source profile, Mission, task,
+  time, optional expiry). `prowl memory add --to me|project`, `list`, `show`,
   `search`, `retire <id> --reason`. `--to team` fails with a clear error until D10. A write is
   effective at once. The rules of the plan for two Macs: unique file names, no change to a fact
   file, a retirement is a new file, and expiry is a date that a reader checks. `--to me` needs a
@@ -639,12 +643,14 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   retires is out of `memory list` and shows the reason and the name of the agent with
   `--retired`. Two clones of one config repository retire the same fact and expire a second one;
   `prowl sync` merges them with no conflict. A repository with no `origin` writes nothing to the
-  config folder.
+  config folder. A personal fact is in `config/memory/profiles/`, and the folder of the profile in
+  `config/profiles/` does not change. `prowl sync` carries the new tree with no change to its
+  rules.
 
 ### D3 — Index, injection, and removal from the index
 
-- **Scope.** A generated `MEMORY.md` for each store, in `~/.prowl/state/memory/` (not synced;
-  made again after a change or a pull). An agent that Prowl starts from a profile gets the indexes
+- **Scope.** A generated `MEMORY.md` for each store, in `~/.prowl/state/memory/` with the same
+  folders as the config tree (not synced; made again after a change or a pull). An agent that Prowl starts from a profile gets the indexes
   of its personal store and of the project store at launch. Read counts stay in the coordination
   store. When a store has more than 200 facts that can be in the index, the facts that were read
   least recently leave it.
@@ -655,13 +661,16 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
 ### D4 — Memory in Settings; changes to rules need approval
 
 - **Scope.** A list of facts by store in Settings, with edit, retire, and delete; new facts are
-  marked. `prowl memory propose --target agents|protocol --patch -`: the request of an agent to
+  marked. A store whose profile or team was deleted stays and shows as "no owner", with the
+  actions delete and move to a different owner; the delete of a profile or a team says that its
+  memory stays. `prowl memory propose --target agents|protocol --patch -`: the request of an agent to
   change a repository `AGENTS.md` or the `protocol.md` of a user team. It is a Needs You item with
   the diff; Prowl applies it only after approval, and refuses it when the file changed after the
   request.
 - **Verify.** A proposal for `AGENTS.md`, and one for the `protocol.md` of a user team in
   `config/teams/`, change the file only after the approval. A proposal for a bundled team is
-  refused.
+  refused. After the delete of a profile, its facts are in the list under "no owner", and a move
+  gives them to a second profile.
 
 ### D5 — Tidy workflow
 
@@ -704,7 +713,8 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
 
 ### D10 — Team memory
 
-- **Scope.** The team store of the plan with its team key, and `prowl memory add --to team`. A
+- **Scope.** The team store of the plan, `config/memory/teams/<team-key>/`, with the store type
+  of D2, and `prowl memory add --to team`. A
   member of a Mission from a bundle gets the index of the team store with its charter. When the
   parent accepts the result of such a Mission, the lead gets one item that starts a turn: write
   what the team learned. It is best effort and not an obligation: the Mission stays completed, and
@@ -712,7 +722,8 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   it, the close protection applies, as for each working agent: a close needs force, and a timer
   tries again the next day. An ad hoc Mission has no team store and gets no such item.
 - **Verify.** A user team and a repository team with the same ID keep their facts apart. A write for
-  a bundled team makes no folder in `config/teams/`, and `team list` does not change. A lead gets
+  a bundled team goes to `config/memory/teams/`, makes no folder in `config/teams/`, and `team
+  list` does not change. A lead gets
   the item once after the accept. A close before the delivery works with no force; a close while
   the lead writes lists its pane. An ad hoc Mission gets no item.
 

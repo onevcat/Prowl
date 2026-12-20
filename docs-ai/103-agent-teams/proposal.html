@@ -667,20 +667,33 @@ limits: { max_members: 6 }</code></pre>
   <p>记忆跟着它描述的对象走。按这个原则分成三种：</p>
   <div class="tw"><table>
     <tr><th>记忆</th><th>回答什么</th><th>例子</th><th>存在哪</th><th>怎么跟着走</th></tr>
-    <tr><td class="k">个人<br>（Profile）</td><td>我怎么做事，用户喜欢什么</td><td>用户的语言习惯；审查时先看什么</td><td><code>config/profiles/&lt;uuid&gt;/memory/</code></td><td>是 Profile 的一部分，随 sync 到每台设备</td></tr>
-    <tr><td class="k">团队<br>（Agent Team）</td><td>我们怎么配合</td><td>按模块拆比按层拆返工少；上次 Mission 的教训</td><td><code>config/team-memory/&lt;团队标识&gt;/</code>。不放在团队文件里：内置团队和仓库里的团队在 config 下没有可写的目录</td><td>随 sync 到每台设备</td></tr>
-    <tr><td class="k">项目</td><td>这个项目有什么规矩和坑</td><td>构建不能并发；某个模块的约定</td><td><code>config/projects/&lt;项目标识&gt;/memory/</code></td><td>同步到每台设备，只在有这个项目的机器上生效</td></tr>
+    <tr><td class="k">个人<br>（Profile）</td><td>我怎么做事，用户喜欢什么</td><td>用户的语言习惯；审查时先看什么</td><td><code>config/memory/profiles/&lt;uuid&gt;/</code></td><td>按 UUID 对上，随 sync 到每台设备</td></tr>
+    <tr><td class="k">团队<br>（Agent Team）</td><td>我们怎么配合</td><td>按模块拆比按层拆返工少；上次 Mission 的教训</td><td><code>config/memory/teams/&lt;团队标识&gt;/</code></td><td>按团队的来源和 ID 对上，随 sync 到每台设备</td></tr>
+    <tr><td class="k">项目</td><td>这个项目有什么规矩和坑</td><td>构建不能并发；某个模块的约定</td><td><code>config/memory/projects/&lt;项目标识&gt;/</code></td><td>同步到每台设备，只在有这个项目的机器上生效</td></tr>
   </table></div>
+  <p><b>三种记忆在同一棵目录里，内部结构完全一样</b>（12 月 20 日确定）。一个目录就是一个记忆库：一个事实一个文件，退役记录放在 <code>archive/</code>。三种记忆的区别只是用什么当键。</p>
+<pre><code>~/.prowl/config/memory/           <span class="c"># synced</span>
+  profiles/&lt;profile-uuid&gt;/        <span class="c"># personal</span>
+  teams/&lt;team-key&gt;/               <span class="c"># team: bundled, user, and repository teams alike</span>
+  projects/&lt;project-id&gt;/          <span class="c"># project</span>
+
+~/.prowl/state/memory/            <span class="c"># this Mac only: generated MEMORY.md indexes, same three folders</span></code></pre>
+  <ul>
+    <li><b>一套实现，一条同步规则。</b>存储、索引、淘汰、设置里的列表都只认「一个目录是一个库」。「只增不改、退役是新增文件」只需要对这一棵目录成立。</li>
+    <li><b>定义和记忆分开。</b><code>profiles/&lt;uuid&gt;/</code> 里是编译出来的指令和 skills，团队文件要过校验，agent 随手写的事实不混进去。内置团队和仓库里的团队在 config 下本来没有目录，现在三种来源用同一种键。</li>
+    <li><b>跟着走靠键，不靠目录嵌套。</b>Profile 的 UUID 和项目标识在每台 Mac 上都一样，同步过去自然对得上。代价是：拷贝或导出一个 Profile 目录不会自动带上它的记忆。</li>
+    <li><b>主人没了，记忆留着。</b>删除 Profile 或团队时不删它的记忆库，设置里标成「无主」，可以删除或者转给别的主人。记忆删错了找不回来，所以从不自动删。</li>
+  </ul>
   <figure class="fig">
-    <div class="figb"><svg viewBox="0 0 920 306" width="920" height="306" role="img" aria-label="三种记忆在两台 Mac 之间同步：没有对应项目的机器上，那份项目记忆处于休眠" class="dg"><rect x="16" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="32.0" y="38.0" class="tb" text-anchor="start">Mac 1：有项目 A 和项目 B</text><rect x="32" y="52" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="326.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="32" y="102" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="326.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="32" y="152" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="326.0" y="177.0" class="ts" text-anchor="end">生效</text><rect x="32" y="202" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="326.0" y="227.0" class="ts" text-anchor="end">生效</text><rect x="564" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="580.0" y="38.0" class="tb" text-anchor="start">Mac 2：只有项目 A</text><rect x="580" y="52" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="874.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="580" y="102" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="874.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="580" y="152" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="874.0" y="177.0" class="ts" text-anchor="end">生效：按项目标识对上</text><rect x="580" y="202" width="308" height="40" rx="8" class="bx "/><text x="594.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="874.0" y="227.0" class="ts" text-anchor="end">休眠：本机没有项目 B</text><rect x="390" y="104" width="140" height="64" rx="8" class="bx "/><text x="460.0" y="131.5" class="tb" text-anchor="middle">prowl sync</text><text x="460.0" y="148.5" class="ts" text-anchor="middle">私有 Git 仓库</text><g class="ar "><polyline points="356.0,126.0 379.0,126.0"/><polygon points="388.0,126.0 379.0,130.2 379.0,121.8"/></g><g class="ar "><polyline points="390.0,146.0 367.0,146.0"/><polygon points="358.0,146.0 367.0,141.8 367.0,150.2"/></g><g class="ar "><polyline points="530.0,126.0 553.0,126.0"/><polygon points="562.0,126.0 553.0,130.2 553.0,121.8"/></g><g class="ar "><polyline points="564.0,146.0 541.0,146.0"/><polygon points="532.0,146.0 541.0,141.8 541.0,150.2"/></g><rect x="193.2" y="279.0" width="533.7" height="18.0" rx="3" class="lbg"/><text x="460.0" y="292.0" class="t" text-anchor="middle">三种记忆都在可同步的 config 目录里。项目记忆按项目标识（远程地址）归档，不按本机路径。</text></svg></div>
-    <figcaption><b>图 12</b>　迁移。三种记忆都放在可同步的 config 目录里。项目记忆按项目标识归档，和本机路径无关。Mac 2 没有项目 B，那份记忆照样同步过来，只是休眠；哪天在 Mac 2 上加入项目 B，按标识自动对上。</figcaption>
+    <div class="figb"><svg viewBox="0 0 920 306" width="920" height="306" role="img" aria-label="三种记忆在两台 Mac 之间同步：没有对应项目的机器上，那份项目记忆处于休眠" class="dg"><rect x="16" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="32.0" y="38.0" class="tb" text-anchor="start">Mac 1：有项目 A 和项目 B</text><rect x="32" y="52" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="326.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="32" y="102" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="326.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="32" y="152" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="326.0" y="177.0" class="ts" text-anchor="end">生效</text><rect x="32" y="202" width="308" height="40" rx="8" class="bx key"/><text x="46.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="326.0" y="227.0" class="ts" text-anchor="end">生效</text><rect x="564" y="16" width="340" height="252" rx="12" class="bx ct"/><text x="580.0" y="38.0" class="tb" text-anchor="start">Mac 2：只有项目 A</text><rect x="580" y="52" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="77.0" class="t" text-anchor="start">个人记忆 · 审核员</text><text x="874.0" y="77.0" class="ts" text-anchor="end">生效</text><rect x="580" y="102" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="127.0" class="t" text-anchor="start">团队记忆 · Feature Team</text><text x="874.0" y="127.0" class="ts" text-anchor="end">生效</text><rect x="580" y="152" width="308" height="40" rx="8" class="bx key"/><text x="594.0" y="177.0" class="t" text-anchor="start">项目记忆 · 项目 A</text><text x="874.0" y="177.0" class="ts" text-anchor="end">生效：按项目标识对上</text><rect x="580" y="202" width="308" height="40" rx="8" class="bx "/><text x="594.0" y="227.0" class="t" text-anchor="start">项目记忆 · 项目 B</text><text x="874.0" y="227.0" class="ts" text-anchor="end">休眠：本机没有项目 B</text><rect x="390" y="104" width="140" height="64" rx="8" class="bx "/><text x="460.0" y="131.5" class="tb" text-anchor="middle">prowl sync</text><text x="460.0" y="148.5" class="ts" text-anchor="middle">私有 Git 仓库</text><g class="ar "><polyline points="356.0,126.0 379.0,126.0"/><polygon points="388.0,126.0 379.0,130.2 379.0,121.8"/></g><g class="ar "><polyline points="390.0,146.0 367.0,146.0"/><polygon points="358.0,146.0 367.0,141.8 367.0,150.2"/></g><g class="ar "><polyline points="530.0,126.0 553.0,126.0"/><polygon points="562.0,126.0 553.0,130.2 553.0,121.8"/></g><g class="ar "><polyline points="564.0,146.0 541.0,146.0"/><polygon points="532.0,146.0 541.0,141.8 541.0,150.2"/></g><rect x="147.3" y="279.0" width="625.4" height="18.0" rx="3" class="lbg"/><text x="460.0" y="292.0" class="t" text-anchor="middle">三种记忆都在 config/memory/ 这一棵可同步的目录里。项目记忆按项目标识（远程地址）归档，不按本机路径。</text></svg></div>
+    <figcaption><b>图 12</b>　迁移。三种记忆都在 <code>config/memory/</code> 这一棵可同步的目录里。项目记忆按项目标识归档，和本机路径无关。Mac 2 没有项目 B，那份记忆照样同步过来，只是休眠；哪天在 Mac 2 上加入项目 B，按标识自动对上。</figcaption>
   </figure>
   <ul>
     <li><b>团队记忆放什么。</b>团队自己配合时总结的经验。主要来源是 Mission 关闭时的回顾，平时成员也可以随手写。这是团队越用越顺的来源。临时团队没有定义可以挂靠，所以没有团队记忆，存成团队文件之后才开始积累。</li>
     <li><b>为什么单独设项目记忆。</b>关于项目的知识最常用，也应该被在这个项目里工作的所有 agent 看到，不管它属于哪个团队。</li>
     <li><b>项目记忆不放在仓库里。</b>agent 在某个 worktree 的分支上写的东西，要等合并后别的 worktree 才看得到；它还会混进提交和 PR。<code>~/.prowl/repo/&lt;名字&gt;-&lt;哈希&gt;/</code> 也不行，那里按本机路径归档，不同步。</li>
     <li><b>项目标识。</b>取 <code>origin</code> 远程地址，规范化成 <code>host/owner/repo</code>。同一个仓库的所有 worktree 和所有克隆因此是同一个项目。fork 和上游算两个项目，以后需要时再加别名。没有 <code>origin</code> 的仓库和普通文件夹，记忆只留在本机，除非手动指定标识。</li>
-    <li><b>仓库级团队的记忆。</b>定义在仓库里，记忆默认存在你自己的 config 里，不进仓库。</li>
+    <li><b>仓库级团队的记忆。</b>定义在仓库里，记忆在你自己的 <code>config/memory/teams/</code> 里，不进仓库。</li>
     <li><b>分享给别人。</b>定义可以分享，记忆是你的私有数据。导出 Profile 或团队时默认不带记忆，可以选择带上。</li>
     <li><b>原生记忆照常并用。</b>各家 runtime 自己的记忆留在它的 home 里，只在本机。Prowl 的记忆是能同步、能迁移的那一份。</li>
   </ul>
@@ -1229,7 +1242,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="k">worktree 保护</td><td>Mission 没关闭之前，任何归档或删除 worktree 的路径都会被挡住，包括 PR 合并后的自动清理</td></tr>
     <tr><td class="k">两台 Mac 写记忆</td><td>事实文件只增不改，退役是新增一个文件，所以同步不会冲突</td></tr>
   </table></div>
-  <p>审查时替你选的默认值，请过目：lead 就是唯一的发言人；团队记忆放在 <code>config/team-memory/</code>；自动成为「单人 Mission」的总管占一层深度，但不算进 20 个存活成员；从 Terminal.app 这类外部终端对成员执行 <code>prowl send</code> 会被拒绝（在 Prowl 里没有 agent 的 pane 里执行则可以）。</p>
+  <p>审查时替你选的默认值，请过目：lead 就是唯一的发言人；自动成为「单人 Mission」的总管占一层深度，但不算进 20 个存活成员；从 Terminal.app 这类外部终端对成员执行 <code>prowl send</code> 会被拒绝（在 Prowl 里没有 agent 的 pane 里执行则可以）。</p>
   <p>为什么是这个顺序：A2 和 A5 马上有用，技术风险也最大，先做能尽早暴露问题。B 在 C 之前，是因为团队文件应该记录一套已经在临时团队里验证过的协作方式。</p>
 </section>
 
@@ -1266,7 +1279,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">11</td><td>控制开关</td><td>全局暂停；可选的「启动前需要我确认」，默认关</td></tr>
     <tr><td class="num">12</td><td>权限确认框</td><td>第一版只由人回答</td></tr>
     <tr><td class="num">13</td><td>记忆的种类</td><td>个人、团队、项目三种。团队记忆放配合的经验，项目知识归项目记忆</td></tr>
-    <tr><td class="num">14</td><td>记忆的位置</td><td>都在可同步的 config 里。项目记忆不放仓库，也不放按路径归档的目录</td></tr>
+    <tr><td class="num">14</td><td>记忆的位置</td><td>三种记忆都在 <code>config/memory/</code> 一棵目录里，分 <code>profiles/</code>、<code>teams/</code>、<code>projects/</code>，结构相同。不放进 Profile 目录和团队文件，也不放仓库或按路径归档的目录。主人被删除后记忆保留，标为「无主」</td></tr>
     <tr><td class="num">15</td><td>项目标识</td><td><code>origin</code> 的规范化地址。fork 和上游算两个项目；没有 <code>origin</code> 的只留本机</td></tr>
     <tr><td class="num">16</td><td>记忆的写入</td><td>直接生效，不审批。带出处，有列表，有 Git 历史</td></tr>
     <tr><td class="num">17</td><td>记忆的淘汰</td><td>三级：挤出索引、退役、删除，外加可选有效期。agent 可以退役任何人写的事实，但要写原因</td></tr>

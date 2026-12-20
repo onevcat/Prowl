@@ -398,25 +398,36 @@ this profile with a Dedicated Home".
 
 ### Memory
 
-| Memory | Content | Location | Travels with |
+| Memory | Content | Store | Key |
 | --- | --- | --- | --- |
-| Personal | How this profile works; what the user prefers | `config/profiles/<uuid>/memory/` | The profile |
-| Team | What the team learned about its own cooperation | `config/team-memory/<team-key>/` | The user's config folder |
-| Project | Rules and traps of one project | `config/projects/<project-id>/memory/` | The user; active only where the project exists |
+| Personal | How this profile works; what the user prefers | `config/memory/profiles/<profile-uuid>/` | The UUID of the profile |
+| Team | What the team learned about its own cooperation | `config/memory/teams/<team-key>/` | The source of the team and its ID |
+| Project | Rules and traps of one project | `config/memory/projects/<project-id>/` | The normalized `origin` URL |
 
+- **One tree, one layout.** All Prowl memory is in `~/.prowl/config/memory/`, and each store has
+  the same layout: one file for each fact, and `archive/` for the retirement records. The store
+  code, the index, the removal rules, the Settings list, and the sync rules know one thing, "a
+  folder is a store"; the three kinds differ only in their key.
+- **Memory is not inside a definition.** A profile folder holds files that Prowl and a compiler
+  write (`profile.json`, instructions, skills), and a team bundle must pass validation. Facts that
+  agents write stay out of both. A store follows its owner through the key: the UUID of a profile
+  and the ID of a project are the same on each Mac. A copy or an export of a profile folder does
+  not carry its memory.
+- **A store whose owner is gone stays.** When a profile or a team is deleted, Prowl keeps its
+  store, and Settings shows it as "no owner" with the actions delete and move to a different
+  owner. A wrong delete of memory cannot be undone, so it is never automatic.
 - The project ID is the normalized `origin` URL (`host/owner/repo`). A fork and its upstream are
   two projects. A repository without `origin` has local memory only, in
-  `~/.prowl/state/memory/`, unless the person gives it an ID. The parser of
+  `~/.prowl/state/memory/projects/`, unless the person gives it an ID. The parser of
   `App/Sources/Clients/Git/GitRemoteWebInfo.swift` is the starting point.
 - The team key names the source of the team and its ID: `prowl.*` for a bundled team, `user`
-  and the ID, or the project ID and the ID for a repository team. Memory is not inside the
-  bundle: a folder for a bundled or repository team in `config/teams/` would be an invalid team
-  or would shadow the real one, and two teams with one ID would share their memory. A team with
-  no definition (ad hoc) has no team memory.
+  and the ID, or the project ID and the ID for a repository team. Thus bundled, user, and
+  repository teams have stores of the same kind, and two teams with one ID do not share their
+  memory. A team with no definition (ad hoc) has no team memory.
 - A write is effective at once, with no approval. Each fact is one file with its source
   (profile, Mission, task, time). A generated `MEMORY.md` index (one line for each fact, 200
-  lines) is what a member gets at launch. Each Mac makes the index in `~/.prowl/state/`, not in
-  the config folder; it does not sync.
+  lines) is what a member gets at launch. Each Mac makes the index in `~/.prowl/state/memory/`,
+  with the same three folders as the config tree; it does not sync.
 - Three levels of removal: out of the index (automatic, least recently read first), retired (any
   agent can retire a fact with a reason), deleted (the person, or the tidy step). A fact can
   have an expiry date.
@@ -434,7 +445,8 @@ this profile with a Dedicated Home".
 
 | Data | Location | Synced |
 | --- | --- | --- |
-| Team definitions; personal, team, and project memory | Files in `~/.prowl/config/` | Yes |
+| Team definitions | Files, `~/.prowl/config/teams/` | Yes |
+| Personal, team, and project memory | Files, `~/.prowl/config/memory/` | Yes |
 | Missions, members, tasks, items, delivery state, Needs You | SQLite, `~/.prowl/state/coordination.sqlite` | No |
 | Briefs, reports, message bodies, gate summaries, frozen bundles | Files, `~/.prowl/state/missions/<id>/` | No |
 | Memory indexes; memory of a repository with no `origin` | Files, `~/.prowl/state/memory/` | No |
@@ -504,7 +516,7 @@ Mission runs normally; a drill-down does not leave the view.
 | A deferred cleanup decides again | Run the old confirmed action after the close | The merge can be days old. The branch, the files, and the users of the worktree can be different. |
 | The speaker policy checks both ends | Check only the pane of the target | A member could speak to each agent outside its Mission. |
 | Receipts of workflow steps are separate from tasks | Keep one pending record for each pane | A member with a second task could not enter its gate. The start of the review of this plan failed with `DISPATCH_PENDING` for this reason. |
-| Team memory is outside the bundle | `<id>.pwlteam/memory/` | Bundled and repository teams have no writable bundle in the config folder. |
+| One memory tree, `config/memory/`, with a store for each key | `profiles/<uuid>/memory/`, `<id>.pwlteam/memory/`, and `projects/<id>/memory/` | Decision of onevcat, 2026-12-20. One layout gives one implementation and one sync rule; profile folders hold compiled files; bundled and repository teams have no writable bundle in the config folder. |
 | SQLite for coordination state | JSON files; one JSONL log for each Mission | Claims, deliveries, and receipts change together, and the state must survive a restart. |
 | Push from the host, pull by the agent | Polling; a patrol agent | See the research in [proposal.html](proposal.html), section 17. |
 | Limits with no approval | Approval for each start | The aim is less work for the person. |
