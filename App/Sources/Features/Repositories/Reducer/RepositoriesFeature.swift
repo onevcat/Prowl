@@ -235,7 +235,6 @@ struct RepositoriesFeature {
     /// Archives for a caller that waits (docs-ai 013.003): no alert and no toast, an alert
     /// that shows stays, and the outcome goes to `backgroundWorktreeArchiveOutcomes`.
     case archiveWorktreeInBackground(requestID: UUID, Worktree.ID, Repository.ID)
-    /// The archived list with the worktree of this background request is saved.
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundArchiveOutcomeConsumed(UUID)
     case archiveScriptProgressUpdated(worktreeID: Worktree.ID, progress: ArchiveScriptProgress)

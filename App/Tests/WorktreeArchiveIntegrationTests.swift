@@ -223,6 +223,34 @@ struct WorktreeArchiveIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
+  /// The person removes the repository while the archive script of one of its worktrees
+  /// runs. The command ends with an error when the script ends; it reports no success.
+  @Test(.dependencies) func aRepositoryThatLeavesDuringTheScriptEndsTheCommandWithAnError() async throws {
+    let fixture = try await makeFixture(
+      script: "touch \"\(home)/started\"; while [ ! -f \"\(home)/go\" ]; do sleep 0.05; done")
+    let topic = try fixture.worktree("topic")
+
+    let command = Task { await send(fixture, "topic") }
+    await waitUntil { fileManager.fileExists(atPath: "\(home)/started") }
+    // The load after the removal of the repository: the state has no repository any more.
+    fixture.store.send(.repositoriesLoaded([], failures: [], roots: [], animated: false))
+    #expect(fixture.store.state.repositories.isEmpty)
+    fileManager.createFile(atPath: "\(home)/go", contents: nil)
+    let response = await command.value
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.targetNotFound)
+    #expect(error.message == "The worktree topic is not in Prowl any more.")
+    let state = fixture.store.state
+    #expect(!state.isWorktreeArchived(topic.id))
+    #expect(fixture.savedLists.value.isEmpty)
+    #expect(state.alert == nil)
+    #expect(state.archivingWorktreeIDs.isEmpty)
+    #expect(state.backgroundWorktreeArchives.isEmpty)
+    #expect(state.backgroundWorktreeArchiveOutcomes.isEmpty)
+    #expect(state.awaitedBackgroundWorktreeArchiveIDs.isEmpty)
+  }
+
   @Test(.dependencies) func aFailedScriptArchivesNothingAndCarriesItsOutput() async throws {
     let fixture = try await makeFixture(script: "echo step one; echo broken >&2; exit 3")
     let topic = try fixture.worktree("topic")

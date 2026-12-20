@@ -457,9 +457,12 @@ struct BackgroundWorktreeArchiveTests {
     #expect(store.state.alert == alertOfThePerson)
   }
 
-  /// The worktree leaves the repository list while its script runs (a reload after git
-  /// removed it). The script ends, and the archive has no worktree to archive.
-  @Test func aWorktreeThatLeftTheListDuringItsArchiveEndsTheWait() async {
+  /// The worktree, or its whole repository, leaves the state while the script runs (a
+  /// reload after git removed the worktree, or after the person removed the repository).
+  /// The script ends, the archive has no target, and the caller gets a failure: it does
+  /// not wait for ever, and it gets no success.
+  @Test(arguments: [false, true])
+  func aTargetThatLeftTheStateDuringItsArchiveEndsTheWaitWithAFailure(repositoryLeaves: Bool) async {
     let fixture = ArchiveFixture()
     fixture.script.holdsBeforeEnd.setValue(true)
     let store = fixture.makeStore(initialState: makeLoadedState())
@@ -467,9 +470,13 @@ struct BackgroundWorktreeArchiveTests {
 
     await store.send(archive(requestID))
     await fixture.script.held.waitUntilEntered()
-    let withoutTopic = makeRepository(worktrees: [other, main])
+    let remaining = repositoryLeaves ? [] : [makeRepository(worktrees: [other, main])]
     await store.send(
-      .repositoriesLoaded([withoutTopic], failures: [], roots: [withoutTopic.location], animated: false))
+      .repositoriesLoaded(remaining, failures: [], roots: remaining.map(\.location), animated: false))
+    #expect(store.state.repositories[id: repository.id] == nil || !repositoryLeaves)
+    // The script still runs, so the request has no outcome yet.
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == nil)
+
     fixture.script.held.release()
     await store.receive(\.worktreeLifecycle.archiveScriptSucceeded)
     await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
@@ -477,7 +484,10 @@ struct BackgroundWorktreeArchiveTests {
 
     #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .failed(.worktreeNotFound, outputTail: []))
     #expect(store.state.backgroundWorktreeArchives.isEmpty)
+    #expect(store.state.archivingWorktreeIDs.isEmpty)
     #expect(store.state.archivedWorktrees.isEmpty)
+    #expect(fixture.savedLists.value.isEmpty)
+    #expect(store.state.alert == alertOfThePerson)
   }
 
   // MARK: - The archive of the app is as it was

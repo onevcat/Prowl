@@ -195,10 +195,15 @@ Known limits:
 - `repository_removing` covers only a removal that still does work (a workspace with its
   files). `confirmRemoveRepository` sets `removingRepositoryIDs` and `repositoryRemoved`
   clears it in the same step, before the saved list and the reload drop the repository.
-  In that window an archive from the CLI starts, as an archive or a creation from the Mac
-  does. Review round 1 found this. A fix belongs in the removal flow (keep the mark until
-  a load that started after the removal drops the root, and clear it when the removal fails
-  or the folder is added again); it changes each reader of the mark.
+  In that window an archive from the CLI starts, as `worktree create`, an archive from the
+  app, and a creation from the app do. Review round 1 found this. A fix belongs in the
+  removal flow (keep the mark until a load that started after the removal drops the root,
+  and clear it when the removal fails or the folder is added again); it changes each
+  reader of the mark. Decision of the mission lead (2026-12-20): no fix in this entry; it
+  is a separate task for the removal flow. A target that leaves the state while the
+  archive script runs ends the command with an error, not with a success and not with a
+  wait that has no end (test
+  `aTargetThatLeftTheStateDuringItsArchiveEndsTheWaitWithAFailure`).
 - `worktree archive` and `prowl close` do not protect a command that reports no progress
   (see the `long_running_command` fact above): an archive without `--force` closes a plain
   build, test run or development server. The contract, the manual and the skill tell the
