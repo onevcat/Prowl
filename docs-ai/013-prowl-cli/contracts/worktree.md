@@ -242,10 +242,17 @@ worktree that is busy. The meaning is that of `prowl close --force`.
   The removal of a Git repository from Prowl ends that mark in the same step, before the
   saved list and the reload that drop the repository. Until that reload ends, `list` still
   shows the repository, and an archive of one of its worktrees starts as usual.
-  `worktree create` and an archive from the app have the same window. When the repository
-  or the worktree leaves the app while the archive script runs, the command ends with an
-  error when the script ends (`TARGET_NOT_FOUND`, or `WORKTREE_ARCHIVE_FAILED` for a
-  worktree that was deleted): it does not wait for ever, and it reports no success.
+  `worktree create` and an archive from the app have the same window.
+- **A target that leaves during the archive.** The command then ends with an error: it
+  reports no success, and it does not wait for ever. The error and its time depend on how
+  the target left:
+  - The app deletes the worktree (a delete that ends while the script runs). The command
+    answers at once with `WORKTREE_ARCHIVE_FAILED`, without details. The archive script can
+    still run at that time: this answer is not a sign that the script ended.
+  - A reload drops the worktree or its repository (git removed the worktree, or the person
+    removed the repository). The script continues, and the command answers when it ends.
+    After a script that ended with success, the archive has no target: `TARGET_NOT_FOUND`.
+    After a script that failed: `ARCHIVE_SCRIPT_FAILED`, as for each failed script.
 - **Protected terminal work.** An archive closes each terminal of the worktree: each tab and
   each split, also tabs that are not selected. The app asks the person before it closes
   terminal work; the CLI has nobody to ask. So without `--force`, the command checks each

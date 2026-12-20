@@ -490,6 +490,34 @@ struct BackgroundWorktreeArchiveTests {
     #expect(store.state.alert == alertOfThePerson)
   }
 
+  /// The same, with a script that fails: the failure of the script is the outcome, as for
+  /// each failed script. The target that left changes nothing of it.
+  @Test func aFailedScriptOfATargetThatLeftTheStateIsTheFailureOfTheScript() async {
+    let fixture = ArchiveFixture()
+    fixture.script.holdsBeforeEnd.setValue(true)
+    fixture.script.exitCode.setValue(3)
+    let store = fixture.makeStore(initialState: makeLoadedState())
+    let requestID = UUID()
+
+    await store.send(archive(requestID))
+    await fixture.script.held.waitUntilEntered()
+    await store.send(.repositoriesLoaded([], failures: [], roots: [], animated: false))
+    #expect(store.state.repositories.isEmpty)
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == nil)
+
+    fixture.script.held.release()
+    await store.receive(\.worktreeLifecycle.archiveScriptFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeArchiveOutcomes[requestID] == .failed(.scriptFailed(exitCode: 3), outputTail: []))
+    #expect(store.state.backgroundWorktreeArchives.isEmpty)
+    #expect(store.state.archivingWorktreeIDs.isEmpty)
+    #expect(store.state.archivedWorktrees.isEmpty)
+    #expect(fixture.savedLists.value.isEmpty)
+    #expect(store.state.alert == alertOfThePerson)
+  }
+
   // MARK: - The archive of the app is as it was
 
   @Test func anArchiveFromTheAppIsAsItWas() async {
