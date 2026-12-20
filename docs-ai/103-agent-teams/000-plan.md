@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | (this plan); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has three more files:
