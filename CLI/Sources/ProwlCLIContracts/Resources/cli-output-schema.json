@@ -3604,6 +3604,7 @@
       ]
     },
     "worktreeCreateResponse": {
+      "description": "Experimental response for prowl worktree create.",
       "oneOf": [
         {
           "type": "object",

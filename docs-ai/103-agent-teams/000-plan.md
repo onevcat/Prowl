@@ -642,3 +642,5 @@ Mission runs normally; a drill-down does not leave the view.
   delivery rules (no hold in a gate, wake flag, background work), the adjudication rules
   (measured facts, refusal of a result with open work, the route of `needs user decision`),
   and the slices — see [002-protocol-spike.md](002-protocol-spike.md).
+- Updated 2026-12-20: A1a adds the experimental `prowl worktree create` command.
+  See [004-worktree-create.md](004-worktree-create.md).

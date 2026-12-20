@@ -160,7 +160,7 @@ struct WorktreeCreateIntegrationTests {
     #expect(state.awaitedBackgroundWorktreeCreationIDs.isEmpty, sourceLocation: sourceLocation)
   }
 
-  @Test(.dependencies) func theIDOfTheAnswerNamesTheWorktreeForCreateTab() async throws {
+  @Test("worktree-create", .dependencies) func theIDOfTheAnswerNamesTheWorktreeForCreateTab() async throws {
     let fixture = try await makeFixture()
     let app = "\(home)/code/app"
 
@@ -182,24 +182,27 @@ struct WorktreeCreateIntegrationTests {
     #expect(fixture.store.state.pendingSetupScriptWorktreeIDs.contains(created.worktree.id))
     expectTheMacIsAsItWas(fixture)
 
-    // The id stays valid after another reload, and `create tab` resolves it, also as a path
-    // without the trailing slash.
+    func expectTabTarget() {
+      for reference in [created.worktree.id, created.worktree.path.trimmingTrailingSlash] {
+        let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: fixture.store.state)
+        guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(reference, worktrees: contexts) else {
+          Issue.record("create tab must resolve \(reference)")
+          continue
+        }
+        #expect(target.worktreeID == created.worktree.id)
+        #expect(
+          ProwlApp.resolveCLITerminalWorktree(
+            id: target.worktreeID, repositories: Array(fixture.store.state.repositories))?.name == "feature/x")
+      }
+    }
+
+    expectTabTarget()
     fixture.store.send(.reloadRepositories(animated: false))
     await waitUntil {
       fixture.store.state.repositories[id: fixture.repositoryID]?.worktrees[id: created.worktree.id] != nil
         && !fixture.store.state.isRefreshingWorktrees
     }
-    for reference in [created.worktree.id, created.worktree.path.trimmingTrailingSlash] {
-      let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: fixture.store.state)
-      guard case .success(let target) = ProwlApp.resolveCLITabCreationTarget(reference, worktrees: contexts) else {
-        Issue.record("create tab must resolve \(reference)")
-        continue
-      }
-      #expect(target.worktreeID == created.worktree.id)
-      #expect(
-        ProwlApp.resolveCLITerminalWorktree(
-          id: target.worktreeID, repositories: Array(fixture.store.state.repositories))?.name == "feature/x")
-    }
+    expectTabTarget()
 
     // The same name again is a structured failure, by the worktree and by the branch.
     let again = await send(fixture, WorktreeCreateInput(repository: "app", branch: "feature/x"))

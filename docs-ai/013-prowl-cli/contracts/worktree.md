@@ -2,6 +2,9 @@
 
 ## Status
 
+**Experimental.** This contract can change until acceptance of release 1 of
+[Agent Teams](../../103-agent-teams/slices.md).
+
 Current version: `prowl.cli.worktree.create.v1`.
 
 Added 2026-12-20 ([013.003](../003-worktree-command.md)). `worktree` is the command group for

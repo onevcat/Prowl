@@ -639,6 +639,8 @@ read does not return within 10 seconds because macOS asks on the Mac (`no_answer
 
 ### `prowl worktree create`
 
+This command is experimental. Its contract can change.
+
 Create a worktree in a repository, in the background. Use it when nobody is at the Mac: the
 selection, the focus and the front window do not change, and no alert or panel opens. The
 sidebar shows the new row and its progress.
