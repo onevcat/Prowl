@@ -180,7 +180,9 @@ class Instance:
             raise
 
     def send(self, pane, text):
-        self.run("send", "--no-wait", "--pane", pane, text)
+        # Supply a private pipe. A CI runner can leave readable data on inherited stdin.
+        sent = self.run("send", "--no-wait", "--pane", pane, text=text)
+        require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
     def screen(self, pane):
         return self.run("read", "--pane", pane)["text"]
