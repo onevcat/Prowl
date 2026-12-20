@@ -38,6 +38,21 @@ def jobs(paths):
     return (app, cli) if paths else (True, True)
 
 
+def acceptance(paths):
+    # Include the app boundaries that launch, identify, and type into an agent.
+    if not paths:
+        return True
+    for path in paths:
+        if path.startswith(("docs/", "docs-ai/")) or path in ("README.md", "CHANGELOG.md"):
+            continue
+        if path.startswith(("App/Sources/", "App/Tests/")):
+            if re.search(r"Agent|Coordination|Mission|Workflow|Terminal|Ghostty|CLIService|ProwlApp|ProwlPaths", path):
+                return True
+        elif not path.startswith(("CLI/Tests/", "Mirror/Relay/Tests/")):
+            return True
+    return False
+
+
 if __name__ == "__main__":
     paths = changed_paths(os.environ.get("PR_BASE", ""))
     app, cli = jobs(paths)
@@ -45,3 +60,4 @@ if __name__ == "__main__":
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"app={str(app).lower()}", file=output)
         print(f"cli={str(cli).lower()}", file=output)
+        print(f"acceptance={str(acceptance(paths)).lower()}", file=output)

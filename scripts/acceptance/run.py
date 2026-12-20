@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Run delivery-states in a private instance of Prowl Debug."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def wait_for(description, observe, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = observe()
+        if result:
+            return result
+        time.sleep(0.1)
+    raise TimeoutError(description)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def descendants(root):
+    children = {}
+    for row in subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True).splitlines():
+        pid, parent = map(int, row.split())
+        children.setdefault(parent, []).append(pid)
+    pending = [root]
+    result = set()
+    while pending:
+        for child in children.get(pending.pop(), []):
+            result.add(child)
+            pending.append(child)
+    return result
+
+
+@contextmanager
+def private_bundle(source, root):
+    # cfprefsd can ignore HOME and CFFIXED_USER_HOME. Give it a disposable
+    # domain for both launches, so it never reads or writes the developer's.
+    domain = "com.onevcat.prowl.acceptance." + uuid.uuid4().hex
+    preferences = Path.home() / "Library/Preferences" / f"{domain}.plist"
+    require(not preferences.exists(), "The preferences domain is already in use")
+    app = root / source.name
+    subprocess.run(["cp", "-cR", source, app], check=True)
+    subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", domain,
+                    app / "Contents/Info.plist"], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+    (root / "logs/domain").write_text(domain)
+    try:
+        yield app
+    finally:
+        # The daemon can leave an empty plist after it removes the keys.
+        subprocess.run(["defaults", "delete", domain], capture_output=True)
+        preferences.unlink(missing_ok=True)
+        require(not preferences.exists(), "The preferences file survived quit")
+        shutil.rmtree(app)
+
+
+class Instance:
+    def __init__(self, app: Path, root: Path):
+        self.root = root
+        self.logs = root / "logs"
+        home = root / "home"
+        home.mkdir()
+        (root / "data").mkdir()
+        self.socket = root / "cli.sock"
+        require(len(os.fsencode(self.socket)) < 104, "Use a shorter path for the acceptance directory")
+        self.executable = app / "Contents/MacOS/ProwlApp"
+        self.cli = app / "Contents/Resources/prowl-cli/prowl"
+        self.stub = root / "prowl-stub"
+        self.process = None
+        self.env = dict(
+            USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
+            HOME=str(home), CFFIXED_USER_HOME=str(home), ZDOTDIR=str(home),
+            TMPDIR=str(root) + "/", PATH=f"{root}:/usr/bin:/bin:/usr/sbin:/sbin",
+            PROWL_DEBUG_DATA_DIRECTORY=str(root / "data"), PROWL_CLI_SOCKET=str(self.socket),
+            PROWL_STUB_ROOT=str(root),
+        )
+        (home / ".zshrc").write_text('export PATH="$PROWL_STUB_ROOT:$PATH"\n')
+        subprocess.run(["xcrun", "swiftc", "-D", "DEBUG", HERE / "stub.swift", "-o", self.stub], check=True)
+
+    def start(self):
+        require(not self.socket.exists(), "The previous socket is still present")
+        with (self.logs / "app.log").open("a") as log:
+            self.process = subprocess.Popen(
+                [self.executable, "-AppleLanguages", "(en)"], env=self.env, cwd=self.root,
+                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        wait_for("Start the Debug instance", lambda: self.socket.exists() or self.process.poll() is not None, 60)
+        require(self.process.poll() is None, "The app exited during startup")
+        listing = self.run("list")
+        require((self.root / "data/prowl-ghostty-term-program.conf").is_file(),
+                "The app did not isolate its Ghostty overrides")
+        require("caller" not in listing, "The controller must be outside all panes")
+        return listing["items"]
+
+    def stop(self):
+        if self.process is None:
+            return
+        process = self.process
+        try:
+            require(process.poll() is None, "The app exited before quit")
+            children = descendants(process.pid)
+            subprocess.run([self.stub, "--quit", str(process.pid)], check=True, timeout=10, env=self.env)
+            require(process.wait(15) == 0, "The app did not quit normally")
+            require(not self.socket.exists(), "Quit left a socket")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            self.process = None
+        for name in ("pid", "job"):
+            for path in self.logs.glob(f"*/{name}"):
+                children.add(int(path.read_text()))
+        wait_for(f"Processes survived quit among {children}", lambda: not any(map(alive, children)))
+
+    def run(self, *args, text=None, error=None):
+        result = subprocess.run(
+            [self.cli, *args, "--json"], input=text, capture_output=True, text=True,
+            env=self.env, cwd=self.root, timeout=35,
+        )
+        with (self.logs / "cli.jsonl").open("a") as log:
+            log.write(json.dumps(dict(args=args, output=result.stdout, stderr=result.stderr)) + "\n")
+        payload = json.loads(result.stdout)
+        if error:
+            require(result.returncode != 0 and not payload["ok"] and payload["error"]["code"] == error, payload)
+            return payload["error"]
+        require(result.returncode == 0 and payload["ok"], payload)
+        return payload["data"]
+
+    def launch(self, worktree, profile, script):
+        created = self.run("create", "tab", "--worktree", worktree, "--profile", profile)
+        pane = created["target"]["pane"]["id"]
+        shutil.copyfile(script, self.root / f"{pane}.json")
+        self.state(pane, "idle", "idle", "session-start")
+        return pane
+
+    def state(self, pane, status, reason, event=None):
+        def matches():
+            for agent in self.run("agents")["agents"]:
+                if agent["id"] != pane:
+                    continue
+                if agent["type"] != "prowl-stub" or agent["status"] != status:
+                    continue
+                if agent.get("detection_reason") != f"osc.{reason}" or agent.get("screen_reason") != "screen.delegated":
+                    continue
+                signals = agent["signals"]
+                if event and (signals.get("last", {}).get("event") != event
+                              or signals["last"]["source"] != "hook_prowl-stub"
+                              or signals["last_binding"] != "current"):
+                    continue
+                if any(c["source"] == "hook_prowl-stub" and c["state"] == "verified_live"
+                       and c["confidence"] == "exact" and "turn-ended" in c["events"] for c in signals["channels"]):
+                    return agent
+        try:
+            return wait_for(f"{pane} must show {status} (osc.{reason}, {event})", matches)
+        except TimeoutError:
+            self.screen(pane)
+            raise
+
+    def send(self, pane, text):
+        self.run("send", "--no-wait", "--pane", pane, text)
+
+    def screen(self, pane):
+        return self.run("read", "--pane", pane)["text"]
+
+    def dispatch(self, pane, error=None):
+        return self.run("agents", "dispatch", pane, "--prompt", "-", text="check the fixture", error=error)
+
+    def refusal(self, pane):
+        # The edit guard runs before the draft and readiness checks. Every
+        # attempt must fail and leave the byte stream unchanged.
+        received = self.logs / pane / "input"
+        before = received.read_bytes()
+
+        def check():
+            error = self.dispatch(pane, "DISPATCH_TARGET_BUSY")
+            require(received.read_bytes() == before, "Dispatch typed into a protected pane")
+            details = error["details"]
+            if details.get("input", {}).get("reason") != "editing":
+                return details
+
+        return wait_for("The edit guard did not release the pane", check)
+
+
+def delivery_states(app):
+    require(not app.start(), "The test instance must start empty")
+    repo = app.root / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, env=app.env)
+    subprocess.run(["git", "-C", repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+    target = app.run("open", str(repo))["target"]
+    worktree = target["worktree"]["id"]
+    profile = "Acceptance"
+    app.run("profiles", "add", "--runtime", "prowl-stub", "--name", profile)
+    script = HERE / "delivery-states.json"
+    worker = app.launch(worktree, profile, script)
+    other = app.launch(worktree, profile, script)
+    require(worker != other, "Expected separate panes")
+
+    app.send(other, "work")
+    app.state(other, "working", "working")
+    app.send(other, "ask")
+    app.state(other, "blocked", "blocked.permission", "needs-input")
+    require("Allow access?" in app.screen(other), "Missing permission prompt")
+    blocked = app.refusal(other)
+    require(blocked["observation"]["status"] == "blocked", blocked)
+    app.state(other, "blocked", "blocked.permission", "needs-input")
+    print("PASS working and permission prompt", flush=True)
+
+    panes = {entry["pane"]["id"]: entry["pane"] for entry in app.run("list")["items"]}
+    require(panes[other]["focused"] and not panes[worker]["focused"], "Expected the worker in the background")
+    dispatch = app.dispatch(worker)["dispatch"]
+    require(dispatch["state"] == "pending", dispatch)
+    result = app.run("agents", "wait", "--dispatch", dispatch["id"], "--timeout", "15")
+    receipt = result["receipt"]
+    require(receipt["id"] == dispatch["id"] and receipt["state"] == "completed"
+            and receipt["outcome"] == "succeeded" and receipt["summary"] == "Fixture checked", result)
+    app.state(worker, "done", "done", "turn-ended")
+    commands = (app.logs / worker / "commands.jsonl").read_text().splitlines()
+    caller, completion = [json.loads(line)["data"] for line in commands]
+    require(caller["caller"]["pane"]["id"] == worker, caller)
+    require(completion["receipt"] == receipt and not completion["replayed"], completion)
+    require(result["target"]["pane"]["id"] == worker, result)
+    print("PASS dispatch, process ancestry, verified turn and receipt", flush=True)
+
+    app.send(other, "answer")
+    app.state(other, "idle", "idle")
+    app.send(other, "edit")
+    wait_for("The draft did not appear", lambda: "Stub> keep this" in app.screen(other))
+    draft = app.refusal(other)["input"]
+    require(draft["reason"] == "draft" and draft["draft"] == {"text": "keep this", "is_complete": True}, draft)
+    require(app.screen(other).rstrip().endswith("Stub> keep this"), "The draft changed")
+    print("PASS draft protection", flush=True)
+
+    app.send(worker, "work")
+    app.state(worker, "working", "working")
+    app.send(worker, "job")
+    job = app.logs / worker / "job"
+    wait_for("No background job", job.exists)
+    app.state(worker, "done", "done", "turn-ended")
+    require(alive(int(job.read_text())), "Background work must outlive the turn")
+    app.send(worker, "work")
+    app.state(worker, "working", "working")
+    app.send(worker, "fail")
+    app.state(worker, "done", "error", "turn-ended")
+    require(not alive(int(job.read_text())), "The job did not stop")
+    app.send(worker, "exit")
+    wait_for("The agent did not exit", lambda: all(a["id"] != worker for a in app.run("agents")["agents"]))
+    print("PASS background job, error and exit", flush=True)
+
+    old = {entry["pane"]["id"] for entry in app.run("list")["items"]}
+    require(other in old, "No live stub at quit")
+    app.stop()
+    restored = app.start()
+    require(old.isdisjoint(entry["pane"]["id"] for entry in restored), restored)
+    app.run("open", str(repo))
+    current = app.run("list")["items"]
+    require(current and old.isdisjoint(entry["pane"]["id"] for entry in current), current)
+    require(not app.run("agents")["agents"], "A stub survived restart")
+    app.stop()
+    print("PASS delivery-states, quit and restart", flush=True)
+
+
+if __name__ == "__main__":
+    bundle = Path(sys.argv[1]).resolve()
+    require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
+    output = Path("build/acceptance").resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(dir=output))
+    print(f"Acceptance logs in {root}/logs", flush=True)
+    (root / "logs").mkdir()
+    with private_bundle(bundle, root) as copy:
+        instance = Instance(copy, root)
+        try:
+            delivery_states(instance)
+        finally:
+            instance.stop()

@@ -149,7 +149,7 @@ command is useful alone.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Stub agent and the acceptance runner | M–L | — | Planned |
+| T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
 | A1a | `prowl worktree create` | L | — | Code on a local branch (spike); no PR |
 | A1b | `prowl worktree archive` | L | A1a | Code on a local branch (spike); no PR |
 | A2 | Messages to a working agent | S–M | T1 | Planned |

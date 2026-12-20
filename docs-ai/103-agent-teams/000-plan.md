@@ -633,6 +633,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- Updated 2026-12-20: T1 adds the Debug stub and the acceptance runner — see
+  [003-stub-acceptance.md](003-stub-acceptance.md).
 - Updated 2026-12-20: three independent reviews of the plan. They added: version numbers on
   each action, the digest after a resume, the second check at the accept of a result, a durable
   coordinator, person-only actions, the empty brief, the early worktree guard, gates for ad hoc

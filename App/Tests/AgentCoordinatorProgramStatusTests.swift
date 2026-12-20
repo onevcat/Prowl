@@ -79,9 +79,12 @@ struct AgentCoordinatorProgramStatusTests {
   /// Only producers whose baseline replayed inside Prowl may drive the decision.
   @Test func defaultTableVerifiesKnownProducers() async {
     for agent in DetectedAgent.allCases {
-      let verified: [DetectedAgent] = [
+      var verified: [DetectedAgent] = [
         .claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok, .copilot, .qwen, .qoder,
       ]
+      #if DEBUG
+        verified.append(.stub)
+      #endif
       let expected: ProgramStatusSupport = verified.contains(agent) ? .verified : .unverified
       #expect(ProgramStatusSupport.level(for: agent) == expected, "\(agent)")
     }

@@ -1,0 +1,45 @@
+# Acceptance tests with a stub agent
+
+Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
+`delivery-states`. It needs no model, account, Accessibility permission or installed CLI.
+The CI job uses the same target. The app opens a window and can take focus.
+
+Each run creates a private directory in `build/acceptance/`. It contains the executable,
+a Git repository, the home directory, app data, socket and logs. Use a short checkout path
+so the socket path fits in 103 bytes. The runner signs a private copy of the Debug app
+with an ad hoc signature and a unique bundle ID. It starts the executable directly and
+requests a normal quit by process ID. The two launches use one preferences domain.
+The runner removes the copy and the temporary preferences when the test ends.
+It checks the exit of the app, its descendants, the
+stubs and their background jobs. A restart uses the same data directory. The runner checks
+pane IDs again after it opens the repository.
+
+## Read a failure
+
+The first line of the runner gives the log directory. Read `cli.jsonl` for the controller
+commands and responses and `app.log` for the app output. Each pane has its own directory.
+`input` contains the exact bytes from the terminal, including paste delimiters and Enter.
+`commands.jsonl` contains the output from the CLI children. The private hook bridge has
+no standard output. Keep test data free of secrets. CI retains the logs for seven days.
+
+## Write a stub script
+
+The runner copies a script for each pane before it sends a line. See
+`scripts/acceptance/delivery-states.json`. Each key matches the first line of one input.
+The stub reads a bracketed paste as a unit, echoes it in the composer and waits for Enter.
+A dispatch starts with `[Prowl] ` and includes the completion protocol after the first line.
+A key selects an ordered list of actions. An unknown key or action stops the stub with an error.
+
+| Action | Effect |
+| --- | --- |
+| `["state", "working"]` or `["state", "idle"]` | Report a root state through OSC 7501. |
+| `["state", "permission"]` | Show a prompt, report blocked and send a needs-input hook. |
+| `["draft", "keep this"]` | Fill the composer and report idle. The next input appends to the draft. |
+| `["state", "background"]` | Start a real child, report it as working and end the root turn. The next state stops the job. |
+| `["state", "done"]` or `["state", "error"]` | Report the end state and send a turn-ended hook. |
+| `["prowl", "list"]` | Run the bundled CLI with the given arguments and `--json`. No shell interprets them. |
+| `["exit"]` | Return to the pane shell. |
+
+Add expectations in `scripts/acceptance/run.py`. Wait for an observable change. A deadline
+detects a hang. It must never advance a script. T1 scripts describe one stub at a time.
+T2 defines the shared scenario format.

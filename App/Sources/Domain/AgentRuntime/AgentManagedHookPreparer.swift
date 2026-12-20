@@ -90,6 +90,16 @@ nonisolated enum AgentManagedHookPreparer {
       plan.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName] == nil
       ? nil : plan.invocation.arguments.indices.last
     switch capability.runtime {
+    #if DEBUG
+      case .stub:
+        // The stub calls the bundled bridge directly. Give it the same launch token and socket.
+        return AgentManagedHookPreparation(
+          preparedInvocation: .init(
+            invocation: plan.invocation, argumentValues: [:],
+            environmentValues: ["PROWL_STUB_CLI": resources.bundledCLIPath]),
+          capability: capability, launchCWD: inheritedCWD, forwardingArgv: nil, warning: nil
+        )
+    #endif
     case .claude:
       return await prepareClaude(
         plan: plan,
@@ -499,7 +509,7 @@ nonisolated enum AgentManagedHookPreparer {
           },
           warning: merged.warning
         )
-      case .claude, .codex, .copilot, .pi, .omp, .opencode:
+      default:
         return AgentManagedHookPreparation(
           preparedInvocation: nil,
           capability: capability,

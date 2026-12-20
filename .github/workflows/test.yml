@@ -35,6 +35,7 @@ jobs:
     outputs:
       app: ${{ steps.scope.outputs.app }}
       cli: ${{ steps.scope.outputs.cli }}
+      acceptance: ${{ steps.scope.outputs.acceptance }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,6 +47,31 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/ci_test_scope.py
+
+  acceptance:
+    needs: scope
+    if: needs.scope.outputs.acceptance == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      MISE_HTTP_TIMEOUT: 120
+      MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: git submodule update --init ThirdParty/git-wt
+      - uses: ./.github/actions/setup-mise
+      - run: MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
+      - run: make acceptance
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-logs
+          path: build/acceptance/*/logs/
+          retention-days: 7
 
   checks:
     runs-on: xcode-27
