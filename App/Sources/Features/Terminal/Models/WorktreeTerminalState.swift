@@ -195,6 +195,11 @@ final class WorktreeTerminalState {
   }
 
   var surfaceAgentStates: [UUID: PaneAgentState] = [:]
+  /// Shows the close confirmation for a caller that suspends on it. Tests replace it.
+  @ObservationIgnored var presentSuspendingCloseConfirmation:
+    @MainActor (TerminalCloseConfirmationAlert.Content) async -> Bool = {
+      await TerminalCloseConfirmationAlert.confirmOutsideMainQueue($0)
+    }
   @ObservationIgnored var agentDetectionCoordinators: [UUID: AgentDetectionCoordinator] = [:]
   /// The most recent tab created in the foreground (focused), until Canvas
   /// claims it to focus and reveal the new card. Background creations, layout
@@ -1294,6 +1299,26 @@ final class WorktreeTerminalState {
       recordClosedTab(record)
     }
     return true
+  }
+
+  /// `closeTab(_:confirmation:)` for a caller that runs as a main-actor job
+  /// (the CLI socket): the confirmation suspends it instead of blocking the
+  /// main queue.
+  func closeTabSuspendingForConfirmation(
+    _ tabId: TerminalTabID,
+    confirmation: TerminalCloseConfirmationMode
+  ) async -> Bool {
+    let surfaceIDs = trees[tabId]?.leaves().map(\.id) ?? []
+    if let content = closeConfirmationContent(surfaceIDs: surfaceIDs, mode: confirmation) {
+      guard await confirmCloseSuspending(content) else { return false }
+      // The answer covers the panes the tab had when the alert went up. If the
+      // tab has gone or its panes changed meanwhile (a split from the CLI, a
+      // pane that exited), close nothing: the caller can ask again.
+      guard tabManager.tabs.contains(where: { $0.id == tabId }),
+        Set(trees[tabId]?.leaves().map(\.id) ?? []) == Set(surfaceIDs)
+      else { return false }
+    }
+    return closeTab(tabId, confirmation: .skip)
   }
 
   func closeOtherTabs(keeping tabId: TerminalTabID) {

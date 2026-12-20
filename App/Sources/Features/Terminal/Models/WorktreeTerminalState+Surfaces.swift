@@ -197,16 +197,34 @@ extension WorktreeTerminalState {
     surfaceIDs: [UUID],
     mode: TerminalCloseConfirmationMode
   ) -> Bool {
-    guard !surfaceIDs.isEmpty else { return true }
-    switch mode {
-    case .skip:
-      return true
-    case .prompt(let target):
-      let candidates = closeProtectionCandidates(surfaceIDs: surfaceIDs)
-      let decision = TerminalCloseConfirmationPolicy.decision(for: candidates)
-      guard decision.requiresConfirmation else { return true }
-      return presentCloseConfirmation(target: target, decision: decision)
+    guard let content = closeConfirmationContent(surfaceIDs: surfaceIDs, mode: mode) else { return true }
+    return TerminalCloseConfirmationGate.run { TerminalCloseConfirmationAlert.confirm(content) } ?? false
+  }
+
+  /// Asks for a caller that runs as a main-actor job: it suspends instead of
+  /// blocking the main queue. Everything else on the main actor keeps running
+  /// meanwhile, so check the target again afterwards.
+  func confirmCloseSuspending(_ content: TerminalCloseConfirmationAlert.Content) async -> Bool {
+    let confirmed = await TerminalCloseConfirmationGate.runSuspending {
+      await presentSuspendingCloseConfirmation(content)
     }
+    return confirmed ?? false
+  }
+
+  /// The alert to show before closing the surfaces, or `nil` when none is needed.
+  func closeConfirmationContent(
+    surfaceIDs: [UUID],
+    mode: TerminalCloseConfirmationMode
+  ) -> TerminalCloseConfirmationAlert.Content? {
+    guard !surfaceIDs.isEmpty, case .prompt(let target) = mode else { return nil }
+    let candidates = closeProtectionCandidates(surfaceIDs: surfaceIDs)
+    let decision = TerminalCloseConfirmationPolicy.decision(for: candidates)
+    guard decision.requiresConfirmation else { return nil }
+    return TerminalCloseConfirmationAlert.Content(
+      messageText: localizedMessageText(for: target),
+      informativeText: closeConfirmationMessage(for: decision),
+      confirmButtonTitle: localizedConfirmButtonTitle(for: target)
+    )
   }
 
   func closeProtectionCandidates(surfaceIDs: [UUID]) -> [TerminalCloseProtectionCandidate] {
@@ -223,22 +241,6 @@ extension WorktreeTerminalState {
         hasMarkedText: surfaces[surfaceID]?.hasMarkedText() ?? false
       )
     }
-  }
-
-  func presentCloseConfirmation(
-    target: TerminalCloseConfirmationTarget,
-    decision: TerminalCloseConfirmationDecision
-  ) -> Bool {
-    let confirmed = TerminalCloseConfirmationGate.run {
-      let alert = NSAlert()
-      alert.messageText = localizedMessageText(for: target)
-      alert.informativeText = closeConfirmationMessage(for: decision)
-      alert.alertStyle = .warning
-      alert.addButton(withTitle: localizedConfirmButtonTitle(for: target))
-      alert.addButton(withTitle: String(localized: "Cancel"))
-      return alert.runModal() == .alertFirstButtonReturn
-    }
-    return confirmed ?? false
   }
 
   func closeConfirmationMessage(for decision: TerminalCloseConfirmationDecision) -> String {
@@ -1116,6 +1118,21 @@ extension WorktreeTerminalState {
   ) -> Bool {
     guard let view = surfaces[surfaceID] else { return false }
     return closeSurface(view, confirmation: confirmation, retainForUndo: retainForUndo)
+  }
+
+  /// `closeSurface(id:confirmation:)` for a caller that runs as a main-actor
+  /// job (the CLI socket): the confirmation suspends it instead of blocking
+  /// the main queue.
+  func closeSurfaceSuspendingForConfirmation(
+    id surfaceID: UUID,
+    confirmation: TerminalCloseConfirmationMode = .prompt(.pane)
+  ) async -> Bool {
+    guard surfaces[surfaceID] != nil else { return false }
+    if let content = closeConfirmationContent(surfaceIDs: [surfaceID], mode: confirmation) {
+      guard await confirmCloseSuspending(content) else { return false }
+    }
+    // The pane may have gone while the alert was up; then this returns false.
+    return closeSurface(id: surfaceID, confirmation: .skip)
   }
 
   /// Ghostty asked to close the surface. `processAlive` is Ghostty's

@@ -64,7 +64,7 @@ extension TabTarget {
 final class TabCommandHandler: CommandHandler {
   typealias ResolveProvider = @MainActor (TargetSelector) -> Result<TabResolvedTarget, TargetResolverError>
   typealias CreateTabProvider = @MainActor (TabResolvedTarget, String?) -> TabResolvedTarget?
-  typealias CloseTabProvider = @MainActor (TabResolvedTarget, Bool) -> Bool
+  typealias CloseTabProvider = @MainActor (TabResolvedTarget, Bool) async -> Bool
 
   private let resolveProvider: ResolveProvider
   private let createTab: CreateTabProvider
@@ -80,7 +80,6 @@ final class TabCommandHandler: CommandHandler {
     self.closeTab = closeTab
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     guard case .tab(let input) = envelope.command else {
       return errorResponse(code: CLIErrorCode.tabFailed, message: "Invalid command.")
@@ -105,7 +104,7 @@ final class TabCommandHandler: CommandHandler {
     case .create:
       return handleCreate(input: input, target: target)
     case .close:
-      return handleClose(input: input, target: target)
+      return await handleClose(input: input, target: target)
     }
   }
 
@@ -125,8 +124,8 @@ final class TabCommandHandler: CommandHandler {
     return success(action: .create, target: createdTarget)
   }
 
-  private func handleClose(input: TabInput, target: TabResolvedTarget) -> CommandResponse {
-    guard closeTab(target, input.force) else {
+  private func handleClose(input: TabInput, target: TabResolvedTarget) async -> CommandResponse {
+    guard await closeTab(target, input.force) else {
       return errorResponse(code: CLIErrorCode.tabFailed, message: "Failed to close tab.")
     }
     return success(action: .close, target: target)

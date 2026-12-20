@@ -1,8 +1,12 @@
+import AppKit
+import GhosttyKit
 import Testing
 
 @testable import Prowl
 
+/// Serialized: the gate is app-global, and the suspending tests hold it across a suspension.
 @MainActor
+@Suite(.serialized)
 struct TerminalCloseConfirmationGateTests {
   @Test func runExecutesWhenGateIsFree() {
     let result = TerminalCloseConfirmationGate.run { true }
@@ -25,5 +29,205 @@ struct TerminalCloseConfirmationGateTests {
     _ = TerminalCloseConfirmationGate.run { true }
     let second = TerminalCloseConfirmationGate.run { false }
     #expect(second == false)
+  }
+
+  @Test func gateStaysHeldWhileASuspendingConfirmationWaits() async {
+    let prompt = PendingPrompt()
+    let outer = Task { @MainActor in
+      await TerminalCloseConfirmationGate.runSuspending { await prompt.ask() }
+    }
+    await prompt.waitUntilShown()
+
+    #expect(TerminalCloseConfirmationGate.isPresenting)
+    #expect(TerminalCloseConfirmationGate.run { true } == nil)
+    #expect(await TerminalCloseConfirmationGate.runSuspending { true } == nil)
+
+    prompt.answer(true)
+    #expect(await outer.value == true)
+    #expect(TerminalCloseConfirmationGate.isPresenting == false)
+  }
+
+  // MARK: - Closes that suspend for the confirmation (the CLI socket)
+
+  @Test func suspendingCloseLeavesTheMainActorFreeAndKeepsThePaneOnCancel() async {
+    let (state, surface) = makeStateWithProtectedSurface()
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in await state.closeSurfaceSuspendingForConfirmation(id: surface.id) }
+    await prompt.waitUntilShown()
+    // The test body runs here, on the main actor, while the close waits.
+    #expect(state.surfaces[surface.id] != nil)
+
+    prompt.answer(false)
+    #expect(await close.value == false)
+    #expect(state.surfaces[surface.id] != nil)
+  }
+
+  @Test func suspendingCloseClosesThePaneOnceConfirmed() async {
+    let (state, surface) = makeStateWithProtectedSurface()
+    var shown: [TerminalCloseConfirmationAlert.Content] = []
+    state.presentSuspendingCloseConfirmation = { content in
+      shown.append(content)
+      return true
+    }
+
+    #expect(await state.closeSurfaceSuspendingForConfirmation(id: surface.id))
+    #expect(state.surfaces[surface.id] == nil)
+    #expect(shown.map(\.messageText) == ["Close Terminal Pane?"])
+    #expect(shown.map(\.confirmButtonTitle) == ["Close Pane"])
+  }
+
+  @Test func suspendingCloseFailsWhenThePaneWentAwayDuringTheConfirmation() async {
+    let (state, surface) = makeStateWithProtectedSurface()
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in await state.closeSurfaceSuspendingForConfirmation(id: surface.id) }
+    await prompt.waitUntilShown()
+    #expect(state.closeSurface(id: surface.id, confirmation: .skip))
+
+    prompt.answer(true)
+    #expect(await close.value == false)
+  }
+
+  @Test func suspendingCloseDoesNotAskWhenForcedOrUnprotected() async {
+    let (state, surface) = makeStateWithProtectedSurface()
+    state.presentSuspendingCloseConfirmation = { _ in
+      Issue.record("A forced close must not ask")
+      return false
+    }
+    #expect(await state.closeSurfaceSuspendingForConfirmation(id: surface.id, confirmation: .skip))
+    #expect(state.surfaces[surface.id] == nil)
+    #expect(await state.closeSurfaceSuspendingForConfirmation(id: surface.id) == false)
+  }
+
+  @Test func secondProtectedCloseIsCancelledWhileAConfirmationWaits() async {
+    let (state, surface) = makeStateWithProtectedSurface()
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let first = Task { @MainActor in await state.closeSurfaceSuspendingForConfirmation(id: surface.id) }
+    await prompt.waitUntilShown()
+    #expect(await state.closeSurfaceSuspendingForConfirmation(id: surface.id) == false)
+    #expect(state.closeSurface(id: surface.id) == false)
+    #expect(state.surfaces[surface.id] != nil)
+
+    prompt.answer(false)
+    #expect(await first.value == false)
+  }
+
+  @Test func suspendingTabCloseClosesTheTabWhenItsPanesDidNotChange() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    state.presentSuspendingCloseConfirmation = { _ in true }
+
+    #expect(await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab)))
+    #expect(state.tabManager.tabs.isEmpty)
+  }
+
+  @Test func suspendingTabCloseKeepsEverythingWhenAPaneWasAddedDuringTheConfirmation() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let protected = fixture.pane
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in
+      await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab))
+    }
+    await prompt.waitUntilShown()
+    let added = try state.createSplit(of: protected, direction: .right, initialInput: nil).get()
+
+    prompt.answer(true)
+    #expect(await close.value == false)
+    #expect(state.tabManager.tabs.map(\.id) == [tab])
+    #expect(Set(state.splitTree(for: tab).leaves().map(\.id)) == [protected, added])
+  }
+
+  @Test func suspendingTabCloseFailsWhenTheTabWentAwayDuringTheConfirmation() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let (state, tab) = (fixture.state, fixture.tab)
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    let close = Task { @MainActor in
+      await state.closeTabSuspendingForConfirmation(tab, confirmation: .prompt(.tab))
+    }
+    await prompt.waitUntilShown()
+    #expect(state.closeTab(tab, confirmation: .skip))
+
+    prompt.answer(true)
+    #expect(await close.value == false)
+  }
+
+  /// A tab whose only pane has marked text, so closing the tab asks first.
+  private func makeStateWithProtectedTab() throws -> ProtectedTab {
+    let state = WorktreeTerminalState(
+      runtime: GhosttyRuntime(),
+      worktree: Worktree(
+        id: "/tmp/close-test", name: "close-test", detail: "",
+        workingDirectory: URL(fileURLWithPath: "/tmp/close-test"),
+        repositoryRootURL: URL(fileURLWithPath: "/tmp")
+      ),
+      skipsSurfaceCreationForTesting: true
+    )
+    let tab = try #require(state.createTab())
+    let surfaceID = try #require(state.focusedSurfaceId(in: tab))
+    let surface = try #require(state.surfaceView(for: surfaceID))
+    surface.setMarkedText("draft", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange())
+    return ProtectedTab(state: state, tab: tab, pane: surfaceID)
+  }
+
+  private struct ProtectedTab {
+    let state: WorktreeTerminalState
+    let tab: TerminalTabID
+    let pane: UUID
+  }
+
+  /// A pane with marked text is protected, so closing it asks first.
+  private func makeStateWithProtectedSurface() -> (WorktreeTerminalState, GhosttySurfaceView) {
+    let runtime = GhosttyRuntime()
+    let surface = GhosttySurfaceView(
+      runtime: runtime, workingDirectory: nil, context: GHOSTTY_SURFACE_CONTEXT_TAB,
+      skipsSurfaceCreationForTesting: true
+    )
+    let state = WorktreeTerminalState(
+      runtime: runtime,
+      worktree: Worktree(
+        id: "/tmp/close-test", name: "close-test", detail: "",
+        workingDirectory: URL(fileURLWithPath: "/tmp/close-test"),
+        repositoryRootURL: URL(fileURLWithPath: "/tmp")
+      ),
+      skipsSurfaceCreationForTesting: true
+    )
+    state.surfaces[surface.id] = surface
+    surface.setMarkedText("draft", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange())
+    return (state, surface)
+  }
+}
+
+/// A confirmation that stays open until the test answers it.
+@MainActor
+private final class PendingPrompt {
+  private let shown = AsyncStream<Void>.makeStream()
+  private let answers = AsyncStream<Bool>.makeStream()
+
+  func ask() async -> Bool {
+    shown.continuation.yield()
+    for await answer in answers.stream {
+      return answer
+    }
+    return false
+  }
+
+  func waitUntilShown() async {
+    for await _ in shown.stream {
+      return
+    }
+  }
+
+  func answer(_ confirmed: Bool) {
+    answers.continuation.yield(confirmed)
   }
 }
