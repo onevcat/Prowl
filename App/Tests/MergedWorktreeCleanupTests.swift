@@ -315,6 +315,38 @@ struct MergedWorktreeCleanupTests {
     #expect(store.state.pendingForceDeleteBranchRequests.isEmpty)
   }
 
+  @Test(.dependencies, arguments: [false, true])
+  func batchDeleteReloadsOnceAfterTheLastResult(lastDeleteFails: Bool) async {
+    let main = makeWorktree(id: repoRoot, name: "main")
+    let first = makeWorktree(id: "\(repoRoot)/first", name: "first")
+    let second = makeWorktree(id: "\(repoRoot)/second", name: "second")
+    var state = makeState(worktrees: [main, first, second])
+    state.deletingWorktreeIDs = [first.id, second.id]
+    let loadCount = LockIsolated(0)
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in
+        loadCount.withValue { $0 += 1 }
+        return lastDeleteFails ? [main, second] : [main]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.worktreeLifecycle(worktreeDeleted(first)))
+    await store.finish()
+    await store.skipReceivedActions()
+    #expect(loadCount.value == 0)
+
+    await store.send(
+      .worktreeLifecycle(
+        lastDeleteFails ? .deleteWorktreeFailed("locked", worktreeID: second.id) : worktreeDeleted(second)))
+    await store.finish()
+    await store.skipReceivedActions()
+    #expect(loadCount.value == 1)
+    #expect(store.state.deletingWorktreeIDs.isEmpty)
+  }
+
   @Test(.dependencies) func deleteSelectedAsksForConfirmationBeforeDeleting() async {
     let main = makeWorktree(id: repoRoot, name: "main")
     let selected = makeWorktree(id: "\(repoRoot)/selected", name: "selected")
@@ -440,6 +472,16 @@ struct MergedWorktreeCleanupTests {
   }
 
   // MARK: - Helpers
+
+  private func worktreeDeleted(_ worktree: Worktree) -> RepositoriesFeature.WorktreeLifecycleAction {
+    .worktreeDeleted(
+      worktree.id,
+      repositoryID: repoRoot,
+      selectionWasRemoved: false,
+      nextSelection: nil,
+      forceDeleteBranchRequest: nil
+    )
+  }
 
   private func makeWorktree(id: String, name: String) -> Worktree {
     Worktree(

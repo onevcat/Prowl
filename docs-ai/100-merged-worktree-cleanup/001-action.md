@@ -43,4 +43,5 @@ None known.
 
 - The sheet was not checked visually in a running Debug app in this change.
 - Concurrent `git worktree remove` calls on one repository follow the existing batch-delete
-  behavior; a large batch may show git lock errors as per-row failures.
+  behavior; a large batch may show git lock errors as per-row failures. Since
+  2026-12-20 at most four local removals run at once ([003](003-bulk-delete-stall.md)).

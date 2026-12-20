@@ -492,9 +492,7 @@ extension RepositoriesFeature {
       if selectionChanged {
         immediateEffects.append(.send(.delegate(.selectedWorktreeChanged(selectedWorktree))))
       }
-      var followupEffects: [Effect<Action>] = [
-        state.repositories.isEmpty ? .none : .send(.reloadRepositories(animated: true))
-      ]
+      var followupEffects: [Effect<Action>] = [reloadAfterLastDelete(state: state)]
       if wasPinned {
         let pinnedWorktreeIDs = state.pinnedWorktreeIDs
         followupEffects.append(
@@ -535,11 +533,12 @@ extension RepositoriesFeature {
 
     case .deleteWorktreeFailed(let message, let worktreeID):
       state.deletingWorktreeIDs.remove(worktreeID)
+      let reloadEffect = reloadAfterLastDelete(state: state)
       if state.recordMergedWorktreeCleanupOutcome(.failed(message), for: worktreeID) {
-        return .none
+        return reloadEffect
       }
       state.alert = messageAlert(title: String(localized: "Unable to delete worktree"), message: message)
-      return .none
+      return reloadEffect
 
     case .forceDeleteBranchConfirmed(let request):
       state.alert = nil
@@ -559,6 +558,13 @@ extension RepositoriesFeature {
       state.alert = messageAlert(title: String(localized: "Unable to delete branch"), message: message)
       return .none
     }
+  }
+
+  /// Reloads when no delete is in flight. A reload reads every repository, so a batch delete must
+  /// not start one for each worktree. A failed delete can be the last result of a batch.
+  private func reloadAfterLastDelete(state: State) -> Effect<Action> {
+    guard state.deletingWorktreeIDs.isEmpty, !state.repositories.isEmpty else { return .none }
+    return .send(.reloadRepositories(animated: true))
   }
 
   var worktreeLifecycleReducer: some ReducerOf<Self> {

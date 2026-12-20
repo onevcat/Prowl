@@ -1154,7 +1154,8 @@ extension RepositoriesFeature {
           }
         }
       case .filesChanged(let worktreeID):
-        guard let worktree = state.worktree(for: worktreeID),
+        guard !state.deletingWorktreeIDs.contains(worktreeID),
+          let worktree = state.worktree(for: worktreeID),
           worktree.availability(of: .lineCounts).isAvailable
         else {
           return .none

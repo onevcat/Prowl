@@ -42,6 +42,10 @@ struct GitClientDependency: Sendable {
   var removalRisks: @Sendable (_ worktreeURL: URL, _ mergedPullRequestHead: String?) async -> [GitRemovalRisk]
 }
 
+/// A batch delete starts one removal for each worktree at once, and each removal runs several git
+/// commands (docs-ai 100.003).
+private nonisolated let localRemovalLimiter = ConcurrencyLimiter(limit: 4)
+
 extension GitClientDependency: DependencyKey {
   static let liveValue = GitClientDependency(
     repoRoot: { try await GitClient.local.repoRoot(for: $0) },
@@ -71,16 +75,20 @@ extension GitClientDependency: DependencyKey {
       GitClient.local.createWorktreeStream(request)
     },
     removeWorktree: { worktree, deleteBranch in
-      try await GitClient.local.removeWorktree(worktree, deleteBranch: deleteBranch)
+      try await localRemovalLimiter.run {
+        try await GitClient.local.removeWorktree(worktree, deleteBranch: deleteBranch)
+      }
     },
     deleteLocalBranch: { branchName, repoRoot, force in
-      try await GitClient.local.deleteLocalBranch(named: branchName, for: repoRoot, force: force)
+      try await localRemovalLimiter.run {
+        try await GitClient.local.deleteLocalBranch(named: branchName, for: repoRoot, force: force)
+      }
     },
     isBareRepository: { repoRoot in
       try await GitClient.local.isBareRepository(for: repoRoot)
     },
     branchName: { await GitClient.local.branchName(for: $0) },
-    lineChanges: { await GitClient.local.lineChanges(at: $0) },
+    lineChanges: { await GitLineChangesReader.local.lineChanges(at: $0) },
     renameBranch: { worktreeURL, branchName in
       try await GitClient.local.renameBranch(in: worktreeURL, to: branchName)
     },
