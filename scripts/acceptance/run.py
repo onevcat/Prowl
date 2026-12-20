@@ -61,6 +61,11 @@ def private_bundle(source, root):
     domain = "com.onevcat.prowl.acceptance." + uuid.uuid4().hex
     preferences = Path.home() / "Library/Preferences" / f"{domain}.plist"
     require(not preferences.exists(), "The preferences domain is already in use")
+    # Metal uses Darwin's per-user cache even with a private HOME and TMPDIR.
+    cache_root = Path(subprocess.check_output(["getconf", "DARWIN_USER_CACHE_DIR"], text=True).strip())
+    require(cache_root.is_absolute(), "Missing Darwin user cache directory")
+    cache = cache_root / domain
+    require(not os.path.lexists(cache), "The bundle cache is already in use")
     app = root / source.name
     subprocess.run(["cp", "-cR", source, app], check=True)
     subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", domain,
@@ -75,6 +80,9 @@ def private_bundle(source, root):
         preferences.unlink(missing_ok=True)
         require(not preferences.exists(), "The preferences file survived quit")
         shutil.rmtree(app)
+        if cache.is_dir():
+            shutil.rmtree(cache)
+        require(not os.path.lexists(cache), "The bundle cache survived quit")
 
 
 class Instance:
@@ -89,6 +97,7 @@ class Instance:
         self.executable = app / "Contents/MacOS/ProwlApp"
         self.cli = app / "Contents/Resources/prowl-cli/prowl"
         self.stub = root / "prowl-stub"
+        self.signal_before_input = {}
         self.process = None
         self.env = dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
@@ -156,6 +165,14 @@ class Instance:
         self.state(pane, "idle", "idle", "session-start")
         return pane
 
+    def signal_time(self, pane):
+        for agent in self.run("agents")["agents"]:
+            if agent["id"] == pane:
+                at = agent["signals"]["last"]["at"]
+                require(at, f"Missing signal timestamp for {pane}")
+                return at
+        raise AssertionError(f"No agent in {pane}")
+
     def state(self, pane, status, reason, event=None):
         def matches():
             for agent in self.run("agents")["agents"]:
@@ -166,10 +183,14 @@ class Instance:
                 if agent.get("detection_reason") != f"osc.{reason}" or agent.get("screen_reason") != "screen.delegated":
                     continue
                 signals = agent["signals"]
-                if event and (signals.get("last", {}).get("event") != event
-                              or signals["last"]["source"] != "hook_prowl-stub"
-                              or signals["last_binding"] != "current"):
-                    continue
+                if event:
+                    last = signals.get("last", {})
+                    if (last.get("event") != event or last["source"] != "hook_prowl-stub"
+                            or signals["last_binding"] != "current" or not last.get("at")):
+                        continue
+                    # OSC can report the new state while the hook still belongs to the previous turn.
+                    if event != "session-start" and last["at"] <= self.signal_before_input[pane]:
+                        continue
                 if any(c["source"] == "hook_prowl-stub" and c["state"] == "verified_live"
                        and c["confidence"] == "exact" and "turn-ended" in c["events"] for c in signals["channels"]):
                     return agent
@@ -180,6 +201,7 @@ class Instance:
             raise
 
     def send(self, pane, text):
+        self.signal_before_input[pane] = self.signal_time(pane)
         # Supply a private pipe. A CI runner can leave readable data on inherited stdin.
         sent = self.run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
@@ -188,6 +210,8 @@ class Instance:
         return self.run("read", "--pane", pane)["text"]
 
     def dispatch(self, pane, error=None):
+        if not error:
+            self.signal_before_input[pane] = self.signal_time(pane)
         return self.run("agents", "dispatch", pane, "--prompt", "-", text="check the fixture", error=error)
 
     def refusal(self, pane):
@@ -195,6 +219,7 @@ class Instance:
         # attempt must fail and leave the byte stream unchanged.
         received = self.logs / pane / "input"
         before = received.read_bytes()
+        signal = self.signal_time(pane)
 
         def check():
             error = self.dispatch(pane, "DISPATCH_TARGET_BUSY")
@@ -203,7 +228,9 @@ class Instance:
             if details.get("input", {}).get("reason") != "editing":
                 return details
 
-        return wait_for("The edit guard did not release the pane", check)
+        details = wait_for("The edit guard did not release the pane", check)
+        require(self.signal_time(pane) == signal, "A refused dispatch changed the signal")
+        return details
 
 
 def delivery_states(app):

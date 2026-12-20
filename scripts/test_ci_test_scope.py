@@ -48,6 +48,12 @@ class TestScope(unittest.TestCase):
 
     def test_acceptance_covers_coordination_and_its_boundaries(self):
         for path in [
+            "App/Sources/Features/App/Reducer/AppFeature.swift",
+            "App/Sources/Features/App/Models/LaunchRestoreMode.swift",
+            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+CoreReducer.swift",
+            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+RepositoryManagement.swift",
+            "App/Sources/Features/Settings/BusinessLogic/UserGlobalSettingsStore.swift",
+            "App/Sources/Features/Settings/Models/UserGlobalSettings.swift",
             "App/Sources/Domain/Workflow/WorkflowRunMachine.swift",
             "App/Sources/Features/Terminal/BusinessLogic/AgentDispatchStore.swift",
             "App/Sources/CLIService/CLICommandContext.swift",

@@ -46,7 +46,10 @@ def acceptance(paths):
         if path.startswith(("docs/", "docs-ai/")) or path in ("README.md", "CHANGELOG.md"):
             continue
         if path.startswith(("App/Sources/", "App/Tests/")):
-            if re.search(r"Agent|Coordination|Mission|Workflow|Terminal|Ghostty|CLIService|ProwlApp|ProwlPaths", path):
+            if re.search(
+                r"Agent|Coordination|Mission|Workflow|Terminal|Ghostty|CLIService|ProwlApp|ProwlPaths"
+                r"|AppFeature|LaunchRestore|UserGlobalSettings|RepositoriesFeature", path
+            ):
                 return True
         elif not path.startswith(("CLI/Tests/", "Mirror/Relay/Tests/")):
             return True

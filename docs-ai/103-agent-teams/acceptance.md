@@ -14,7 +14,8 @@ a Git repository, the home directory, app data, socket and logs. Use a short che
 so the socket path fits in 103 bytes. The runner signs a private copy of the Debug app
 with an ad hoc signature and a unique bundle ID. It starts the executable directly and
 requests a normal quit by process ID. The two launches use one preferences domain.
-The runner removes the copy and the temporary preferences when the test ends.
+The runner removes the copy, temporary preferences and the Metal cache for this bundle ID
+on success or failure. LaunchServices can keep a temporary registration of the app copy.
 It checks the exit of the app, its descendants, the
 stubs and their background jobs. A restart uses the same data directory. The runner checks
 pane IDs again after it opens the repository.
@@ -25,7 +26,9 @@ The first line of the runner gives the log directory. Read `cli.jsonl` for the c
 commands and responses and `app.log` for the app output. Each pane has its own directory.
 `input` contains the exact bytes from the terminal, including paste delimiters and Enter.
 `commands.jsonl` contains the output from the CLI children. The private hook bridge has
-no standard output. Keep test data free of secrets. CI retains the logs for seven days.
+no standard output. A new turn must have a new `signals.last.at` value. OSC status alone
+can change before the hook arrives. A refused dispatch must keep the same signal.
+Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Write a stub script
 
