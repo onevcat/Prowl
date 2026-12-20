@@ -189,40 +189,65 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
 
 An obligation is one thing that one party must do next. Tasks, submissions, gate attempts, and
 questions have different lifetimes, so the rules are for obligations, and the state of a member
-is derived from them.
+is derived from them. Obligations have links: a task can serve a task that its giver holds, a
+question is about one task, and a forwarded question serves the first question. When a giver
+holds more than one task, or an agent has more than one open task, the command must name the link.
 
 | State of the work | Who must act | Legal actions | What wakes the party that must act |
 | --- | --- | --- | --- |
 | Task held: assigned, working, or returned | The member that holds it | Holder: submit (`done` or `fail`). Giver: cancel, move | The task, or the return with its reason |
 | Submission in a gate | Prowl | Giver: cancel the gate | — |
 | Submission to adjudicate | The giver. When the giver returns it a third time, the person | Return, move, cancel; accept, but not a `fail`; start the gate again | The submission, or the end of the gate. A working giver gets it too |
-| Question: `message --ask`, or a `question` report | The receiver | Reply. The sender can withdraw it | The question |
-| Settled: accepted or cancelled | Nobody | None. A cancelled task never becomes open again | — |
+| Open question: `message --ask`, or a `question` report | The receiver | Receiver: reply, or forward it to the party above it. Sender: withdraw | The question |
+| Task settled: accepted or cancelled | Nobody | None. A cancelled task never becomes open again | — |
+| Question closed: answered, withdrawn, or no answer | Nobody | None. A late reply arrives as a plain message that names the question | The end of the question wakes its sender, except a withdrawal by the sender |
 
-- **The nudge.** When the turn of a member ends and it has no open background work, Prowl looks
-  at each obligation of that member. It sends one nudge that names the obligations that are not
-  excused, and later one notice to the party above the member. No agent patrols.
-- **Excused.** An obligation is excused only while it waits for a different party. A held task is
-  excused while a task that its holder gave is held by someone else or is in a gate. A held task or
-  an adjudication is excused while a question *about it* has no reply: a question names its task,
-  and the default is the only open one. A reply is never excused. Thus a lead that waits for task
-  B must still settle the submission of task A, but a lead that sent the decision about A to its
-  parent can end its turn. A plain message excuses nothing.
-- **The end of a wait always wakes.** The submission, the end of a gate, the reply, and the notice
-  "no answer" (the receiver ended a turn, got its nudge, and did not reply) are items that start
-  a turn. When the person cancels or moves a task, the giver gets such an item too. A question to
-  the person waits with no limit: it is in Needs You. After each such item the rule of the nudge
-  applies again.
-- **Waiting** is the state of a member that ended its turn and has only excused obligations, or
-  has a submission that a different party must settle.
+- **The nudge.** When the turn of a member ends, Prowl looks at each obligation of that member. It
+  sends one nudge that names the obligations that are not excused, and later one notice to the
+  party above the member. No agent patrols.
+- **Excused.** An obligation is excused only while a linked thing of a different party is open:
+  - a held task, while a task that serves it is held by someone else or is in a gate;
+  - a held task or an adjudication, while a question about it is open;
+  - a question to answer, while the forwarded question is open;
+  - a held task, while the holder has open background work. Prowl cannot know which task a shell
+    job serves, so this excuses all held tasks, but never an adjudication or a reply. The reason
+    line of the Mission shows it.
+
+  Thus a lead that waits for task B must still settle the submission of task A, and a member with
+  tasks X and Y that gave away a part of X gets a nudge for Y. A plain message excuses nothing.
+- **The end of a wait always wakes.** The submission, the end of a gate, the reply, and "no
+  answer" are items that start a turn. When the person cancels or moves a task, the giver gets
+  such an item too. After each such item the rule of the nudge applies again.
+- **The end of a question.** "No answer": the receiver ended a turn, got its nudge, and did not
+  reply or forward. A question to the person has no such end: it stays in Needs You. Prowl withdraws
+  a question when its reason is gone: its task is submitted by the sender, settled, or moved; its
+  sender is dismissed; or the Mission closes. It then also withdraws the forwarded question and
+  removes the item from Needs You.
+- **Waiting** is the state of a member that ended its turn, has no obligation that is not excused,
+  and has an excused obligation or a submission that a different party must settle.
 - **A holder that is not there.** `prowl task return` to a member that is gone or dismissed
   changes nothing, and its error gives the choices: resume the member and return, `prowl task
   move <id> --to <member>`, or cancel. A move gives the task, with its history and the reason,
   to a different holder. The move of a submission counts as a return.
 - **Dismiss.** A member with a held task, a submission in a gate, or a question to answer is not
   dismissed; the error lists them. A submission that waits for adjudication does not stop the
-  dismiss: the giver owns it. With force, Prowl cancels the held tasks and the gate. The lead
-  cannot be dismissed: close the Mission, or start a new session for the lead.
+  dismiss: the giver owns it. With force, Prowl cancels the held tasks and the gate, and the
+  questions to it end with "no answer". The lead cannot be dismissed: close the Mission, or start
+  a new session for the lead.
+- **Commands are names for transitions.** The table has one implementation in the app. Each command
+  that changes an obligation or a member goes through it, with the same checks and the same
+  authority, or is refused with the name of the correct command. This includes the general
+  commands:
+
+  | Command | On a Mission |
+  | --- | --- |
+  | `prowl task done` or `fail`, `agents dispatch-complete` | Refused on the brief of a Mission: only the `result` report of the lead submits it, as done or as failed, with the checks of that report |
+  | `prowl task move` | Refused on the brief: it belongs to the lead |
+  | `prowl agents dispatch-abandon` | The same as `prowl task cancel`: only the giver or the person. Outside Missions it stays as today |
+  | `prowl agents resume` | Refused on a member; the error names `mission assign --resume`, which checks the limits |
+  | `prowl close` on the pane of a member, from an agent | Refused; the error names `mission dismiss` and `mission close`. The person can close each pane |
+  | `prowl workflow cancel` on a gate run | The same as the cancel of the gate: only the giver or the person |
+
 - **The third return** is an item in Needs You. The person answers it: return one more time, move,
   accept (not a `fail`), or cancel.
 
@@ -238,12 +263,12 @@ is derived from them.
   commit of the worktree, the count of files with changes that are not committed, and the
   members that work at that moment. The adjudicator reads these facts and not a statement of
   the member (spike finding 8). After a gate, Prowl measures them again.
-- **Open work.** Prowl refuses a `result` report while one of these is true: a task that a
-  member of this Mission gave (to a member, or to a child Mission) is not settled; a gate
-  runs; a member other than the lead works or has open background work; a member has an item
-  that needs an action and that it did not read. The turn of the lead that sends the report,
-  the task that the report submits, and notices that need no action do not count. The lead can
-  force the report; the report then shows what was open (spike finding 7).
+- **Open work.** Prowl refuses a `result` report while one of these is true: a task that a member
+  of this Mission gave (to a member, or to a child Mission) is not settled; a gate runs; a member
+  other than the lead works or has open background work; a member has an item that needs an action
+  and that it did not read; a question between members is open. The turn of the lead that sends
+  the report, the task that the report submits, and notices that need no action do not count. The
+  lead can force the report; the report then shows what was open (spike finding 7).
 - **A workflow inside a team is the intended use.** A gate runs the workflow to its end, and
   the lead gets one notice. Its headline is the final verdict, and it links the final summary
   of the workflow before the report of the member, because the gate can change the work after
@@ -287,11 +312,11 @@ States: running, paused, interrupted, completed, closed, archived.
 - **Completed**: the parent accepted the `result` report. The panes stay. A new task makes the
   Mission run again.
 - **Closed**: an explicit action of the parent or the person (CLI, Mission panel, sidebar). It
-  dismisses all members and closes their panes, with the close protection of today. Without
-  force, Prowl changes nothing and lists what stops the close: tasks that are not settled, a
-  gate that runs, child Missions that are not closed, and panes with protected work. With
-  force, Prowl closes the child Missions first, cancels the gates and the open tasks, and then
-  closes the panes. A closed Mission can be reopened: each member starts again with its saved
+  dismisses all members and closes their panes, with the close protection of today. Without force,
+  Prowl changes nothing and lists what stops the close: tasks that are not settled, open
+  questions, a gate that runs, child Missions that are not closed, and panes with protected work.
+  With force, Prowl closes the child Missions first, cancels the gates and the open tasks, and
+  then closes the panes. A closed Mission can be reopened: each member starts again with its saved
   session. It has no open task then; the parent gives a new one.
 - **Archived**: the final state. Only a summary stays in the history.
 - A completed Mission with no activity for three days closes, with a reminder one day before.
@@ -311,9 +336,14 @@ States: running, paused, interrupted, completed, closed, archived.
   [100](../100-merged-worktree-cleanup/000-plan.md), the CLI, and the automatic action after a
   merged pull request, which today asks nobody
   (`App/Sources/Features/Repositories/Reducer/RepositoriesFeature+GithubIntegration.swift`). An
-  automatic action waits until the Mission is closed. An action of the person shows the Missions
-  and offers to close them first. A CLI command fails with the list. A closed Mission holds
-  nothing; its reopen fails when the worktree is gone.
+  action of the person shows the Missions and offers to close them first. A CLI command fails with
+  the list. A closed Mission holds nothing; its reopen fails when the worktree is gone.
+- **An automatic action is never kept for later.** While a Mission uses the worktree, the action
+  does not run. When the last Mission closes, Prowl decides again from the facts of that moment:
+  the setting is still on, the pull request of the branch that is checked out now is merged, no
+  Mission and no live agent uses the worktree, and the check of
+  [100](../100-merged-worktree-cleanup/000-plan.md) finds no work that exists only in it. If one
+  is false or not known, the worktree stays, and the person can use the cleanup sheet.
 - The lead decides the session of a member for each assignment: continue the same session,
   start a new session for the seat, or dismiss the member. Each Mission starts with a new
   session for its lead.
@@ -470,6 +500,8 @@ Mission runs normally; a drill-down does not leave the view.
 | The lead is the only spokesperson | A `spokesperson` field in the team file | Only the parent and the lead speak across the boundary. A second voice needs rules for who answers. |
 | A gate with no verdict goes to the lead | Start an interrupted gate again after a restart | One path for four cases (refused, failed, cancelled, interrupted), and no step runs two times without a decision. |
 | One table of obligations | Rules for each of tasks, gates, and waiting agents | The reviews of this plan found the same gap three times: a rule for a full member where the owner was one task, one submission, or one attempt. |
+| General commands go through the Mission transitions | Checks only in the new commands | `task done`, `dispatch-complete`, `dispatch-abandon`, and `agents resume` could go around the checks of a report, the giver, and the limits. |
+| A deferred cleanup decides again | Run the old confirmed action after the close | The merge can be days old. The branch, the files, and the users of the worktree can be different. |
 | The speaker policy checks both ends | Check only the pane of the target | A member could speak to each agent outside its Mission. |
 | Receipts of workflow steps are separate from tasks | Keep one pending record for each pane | A member with a second task could not enter its gate. The start of the review of this plan failed with `DISPATCH_PENDING` for this reason. |
 | Team memory is outside the bundle | `<id>.pwlteam/memory/` | Bundled and repository teams have no writable bundle in the config folder. |

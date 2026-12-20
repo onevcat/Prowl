@@ -142,13 +142,15 @@ A slice ID does not change after this plan merges. A slice that must be split ge
 ### A4b — Adjudication and facts
 
 - **Scope.** `prowl task accept <id>`, `prowl task return <id> --reason -`, `prowl task cancel
-  <id>`, `prowl task move <id> --to <pane>`, with the legal actions of the obligation table and a
+  <id>`, `prowl task move <id> --to <pane>`, and an option that names the task that a new task
+  serves, with the legal actions of the obligation table and a
   number for each submission. Adjudication is optional for a task outside a Mission: nothing
   waits for it. A third return fails with a clear error (the Needs You path comes in B2). A
   return to an agent that is gone changes nothing and names `task move` and `task cancel` (A6 adds
   the resume). Prowl adds measured facts to each submission: the head commit of the worktree and
   the count of files with changes that are not committed. `task read` of a submitted task shows
-  them first.
+  them first. The transitions are in one place, and `dispatch-complete` and `dispatch-abandon` use
+  them; for a task outside a Mission, `dispatch-abandon` keeps the authority of today.
 - **Verify.** Only the party that gave a task can accept, return, move, or cancel it. A returned
   task keeps its ID, and its second submission has the number 2. A `fail` cannot be accepted. A
   submission from a worktree with a changed file shows the count. After the pane of the holder
@@ -163,25 +165,30 @@ A slice ID does not change after this plan merges. A slice that must be split ge
   queued, delivered, read. Items for one target in a short time go as one line. Each line carries
   the item ID, and the sender that `inbox read` shows is the one that Prowl identified from the
   process ancestry. An item has a wake flag: a notice that needs no action ("accepted") starts no
-  turn and goes with the next line. The nudge waits while the agent has open background work (the
-  idle veto of [064](../064-agent-completion-signals/000-plan.md) for child work and shell jobs),
-  and it uses the rules of the plan for excused obligations. `prowl message` (A2) also becomes an
-  item: the line is a pointer and the body is in the inbox. `prowl message --ask` makes a
-  question, and `prowl message --reply <id>` answers it. `--task <id>` names the task that the
-  question is about. An item that needs an action and is not read is delivered one more time when
-  the turn of the receiver ends.
-- **Verify.** A line that `prowl send` types with a made-up ID has no item: `inbox read` fails.
-  A coordinator starts two workers with `--notify`, ends its turn, and gets one
-  line for each submission with no `agents wait`. A notice for a coordinator on a permission
-  prompt waits. `agents wait --dispatch` still works. An "accepted" notice for an idle agent
-  starts no turn. An agent that ends its turn with a shell job in the background gets no nudge
-  until the job ends. A coordinator that has a task of its own, gives a task to a worker, and ends
-  its turn gets no nudge for its own task. A coordinator that has the submission of worker A and
-  waits for worker B gets a nudge for A only. An agent that asks with `--ask` and ends its turn gets
-  no nudge; when the receiver ends its turn with no reply, the receiver gets a nudge, and after
-  that the sender gets the notice "no answer", which starts a turn. A plain message changes
-  nothing for the nudge. An item that arrives in a working turn and is not read
-  is typed one more time after that turn, with the same ID.
+  turn and goes with the next line. The nudge uses the rules of the plan for excused obligations
+  and their links; open background work is the idle veto of
+  [064](../064-agent-completion-signals/000-plan.md) for child work and shell jobs. `prowl
+  message` (A2) also becomes an item: the line is a pointer and the body is in the inbox. `prowl
+  message --ask` makes a question, and `prowl message --reply <id>` answers it. `--task <id>`
+  names the task that the question is about. A question can be forwarded and withdrawn, and it
+  ends by the rules of the plan. An item that needs an action and is not read is delivered one
+  more time when the turn of the receiver ends.
+- **Verify.** A line that `prowl send` types with a made-up ID has no item: `inbox read` fails. A
+  coordinator starts two workers with `--notify`, ends its turn, and gets one line for each
+  submission with no `agents wait`. A notice for a coordinator on a permission prompt waits.
+  `agents wait --dispatch` still works. An "accepted" notice for an idle agent starts no turn. An
+  agent that ends its turn with a shell job in the background gets no nudge until the job ends. A
+  coordinator that has a task of its own, gives a task to a worker, and ends its turn gets no
+  nudge for its own task. A coordinator that has the submission of worker A and waits for worker B
+  gets a nudge for A only. An agent that asks with `--ask` and ends its turn gets no nudge; when
+  the receiver ends its turn with no reply, the receiver gets a nudge, and after that the sender
+  gets the notice "no answer", which starts a turn, and a reply after that arrives as a plain
+  message. An agent with tasks X and Y that gave a task for X to a worker gets a nudge for Y only,
+  before and after it submits X. A background job does not stop the nudge for a submission that
+  waits. An agent that forwards a question and ends its turn gets no nudge, and the first sender
+  gets no "no answer". When a task is cancelled, its open question is gone from the inbox of the
+  receiver. A plain message changes nothing for the nudge. An item that arrives in a working turn
+  and is not read is typed one more time after that turn, with the same ID.
 
 ### A6 — Durable agent identity and resume
 
@@ -191,7 +198,7 @@ A slice ID does not change after this plan merges. A slice that must be split ge
   (Claude Code and Codex first; `App/Sources/Domain/AgentRuntime/AgentRuntimeAdapter.swift`
   gets a resume intent). Open tasks and inbox items follow the agent to its new pane, and items
   that need an action and are not read are delivered again. A dispatch that A3 marked
-  interrupted becomes active again.
+  interrupted becomes active again. (B1a makes this command refuse a member of a Mission.)
 - **Verify.** Close a pane, resume the agent, and it continues its session; a queued item is
   delivered to the new pane. The same after an app restart, also for an item that was delivered
   but not read before the quit. A runtime with no resume support returns a clear error that names
@@ -235,7 +242,7 @@ A slice ID does not change after this plan merges. A slice that must be split ge
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | B1a | Mission core and ad hoc teams | L | A1a, A4b, A5, A6 | Planned |
-| B1b | Mission boundaries | M–L | B1a, A1b, A9 | Planned |
+| B1b | Mission boundaries | M | B1a, A9 | Planned |
 | B1c | Member sessions | M | B1b | Planned |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | Planned |
 | B3 | Lifecycle: complete, close, reopen, archive | M–L | A1b, B1c, B2 | Planned |
@@ -248,6 +255,7 @@ A slice ID does not change after this plan merges. A slice that must be split ge
 | B10 | Needs You UI | M | B2 | Planned |
 | B11 | Tabs, Shelf, Command Palette, keyboard | M | B3, B4, B5, B10 | Planned |
 | B12 | Resume a Mission after a restart | M | B3, B4, B5 | Planned |
+| B13 | Missions protect their worktree | M | B3 | Planned |
 
 UI principles for B5–B11 (see section 13 of [proposal.html](proposal.html)): the Mission is the
 unit of attention and has one row in each surface; all surfaces show the same summary; a
@@ -256,23 +264,25 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
 ### B1a — Mission core and ad hoc teams
 
 - **Scope.** Tables for Missions, members, and events. `prowl mission start --adhoc --seat
-  <seat>=<profile>… [--worktree | --new-worktree …] [--brief -]`, `prowl mission status`,
-  `prowl mission log`, `prowl mission assign <seat|member>`, which starts a seat on demand.
-  Members get names (`lead`, `dev-1`). The parent is the caller, or the person. An agent that is
-  in no Mission becomes a coordinator on its first start; an agent that Prowl cannot identify
-  gets an error with the correction. The limits for depth, members, and live members apply from
-  this slice, with fixed defaults (settings come in B4). A member launch gives the charter and
-  waits; it makes no task of its own. Each member gets a short protocol card with the charter:
-  the commands of its seat that exist (read a task, submit, message), the rule that it uses no
-  other `prowl` command on other panes, and the rule that a request for work is a task and not a
-  message. The card goes with the system prompt option of the runtime where one exists (Claude
-  Code `--append-system-prompt-file`), so that it stays after a context compaction; other
-  runtimes get it as the first text, and each line that Prowl types names the command that prints
-  it again. A member needs no skill in its home. A member whose pane closes is "gone", and the
-  party that gave its open tasks gets one notice. Each change of a Mission is an event row;
-  `mission log` prints the timeline.
+  <seat>=<profile>… [--worktree | --new-worktree …] [--brief -]`, `prowl mission status`, `prowl
+  mission log`, `prowl mission assign <seat|member>`, which starts a seat on demand. Members get
+  names (`lead`, `dev-1`). The parent is the caller, or the person. An agent that is in no Mission
+  becomes a coordinator on its first start; an agent that Prowl cannot identify gets an error with
+  the correction. The limits for depth, members, and live members apply from this slice, with
+  fixed defaults (settings come in B4). A member launch gives the charter and waits; it makes no
+  task of its own. Each member gets a short protocol card with the charter: the commands of its
+  seat that exist (read a task, submit, message), the rule that it uses no other `prowl` command
+  on other panes, and the rule that a request for work is a task and not a message. The card goes
+  with the system prompt option of the runtime where one exists (Claude Code
+  `--append-system-prompt-file`), so that it stays after a context compaction; other runtimes get
+  it as the first text, and each line that Prowl types names the command that prints it again. A
+  member needs no skill in its home. A member whose pane closes is "gone", and the party that gave
+  its open tasks gets one notice. Each change of a Mission is an event row; `mission log` prints
+  the timeline. `prowl agents resume` refuses a member, and `prowl task move` refuses a brief.
 - **Out.** The policy for member panes (B1b). Resume, replace, and dismiss of a member (B1c).
-  Reports to the parent (B2): until then the lead submits the brief with `prowl task done`.
+  Reports to the parent (B2): until then the lead submits the brief with `prowl task done`, and B2
+  removes that way. The protection of the worktree (B13): until then archive and delete behave
+  as today.
 - **Verify.** An agent starts an ad hoc Mission in a new worktree, the lead assigns two tasks
   to a seat that starts on demand, and `mission status` shows members and tasks. The lead submits
   the brief and the parent accepts it. `mission log` shows each assignment, delivery, read, and
@@ -289,11 +299,10 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   the person; the same socket command from an agent is not. A coordinator is not a member: its
   pane and its messages to agents in no Mission keep the behavior of today. The member token of
   the plan for a caller that the process ancestry does not show, and the check that a Codex member
-  runs with no shared daemon. The worktree guard of the plan for archive and delete: an action of
-  the person is refused with the list of Missions (B3 adds the offer to close them), and an
-  automatic action waits. Before `mission start` launches members, it checks each seat: when the
-  profile of a seat can stop on a folder trust prompt in the target worktree (A9 data), the start
-  response says so.
+  runs with no shared daemon. `prowl close` from an agent on the pane of a member follows the
+  command table of the plan. Before `mission start` launches members, it checks each seat: when
+  the profile of a seat can stop on a folder trust prompt in the target worktree (A9 data), the
+  start response says so.
 - **Verify.** Refused: a message from a member to a member of a different Mission, to an agent in no
   Mission, and to a coordinator that is not its parent; `send`, `agents dispatch`, `agents.input`,
   and a workflow role from an agent outside the Mission into a member pane; `prowl create
@@ -301,9 +310,7 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   person and from the phone; `prowl workflow run` of a member on its own pane, with all its steps;
   an agent in no Mission to a coordinator. With test doubles for the caller: a token of member 1
   from the pane of member 2, a token of an earlier launch, and a token from the shared Codex daemon
-  are refused. A Codex profile in a Mission completes a task. A pull request that merges while a
-  Mission works in its worktree archives or deletes nothing, also when the Mission has no live
-  pane.
+  are refused. A Codex profile in a Mission completes a task.
 
 ### B1c — Member sessions
 
@@ -325,7 +332,9 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
 - **Scope.** `prowl mission report --kind progress|question|result`, `prowl mission reply`. A
   question can name a task (`--task`); a lead that sent a submission up as a question gets no
   nudge for it. Only the lead reports. A `result` report submits the task that the parent gave;
-  the parent accepts or returns it. Prowl refuses a `result` report while the Mission has open
+  the parent accepts or returns it. From this slice `prowl task done`, `task fail`, and
+  `dispatch-complete` refuse the brief and name the report, and the report can say "failed".
+  Prowl refuses a `result` report while the Mission has open
   work (the definition of the plan); `--force` sends it, and the submission then lists what was
   open. The facts of A4b on the submission also name the members that work. Needs You items in the
   store: questions and results for the person, a task that was returned more than two times, and
@@ -339,7 +348,10 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   works on a message of the lead, and while a member has an unread message. It is sent with no
   force directly after the lead accepted the last task, also when the "accepted" notice is not
   read. After the third return, the person can return the task, move it, accept it (not a `fail`),
-  or cancel it.
+  or cancel it. The parent of a child question forwards it to the person and ends two turns: the
+  child gets no "no answer", and the reply of the person reaches it through the parent. The brief
+  cannot be submitted with `task done` or `dispatch-complete` while a child works. An agent that
+  did not give a task cannot cancel it with `dispatch-abandon`.
 
 ### B3 — Lifecycle: complete, close, reopen, archive
 
@@ -351,13 +363,12 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   days → close, with a reminder one day before; closed for three days → archive. On archive, the
   worktree rule of the plan with the check of [100](../100-merged-worktree-cleanup/000-plan.md)
   and the archive path of A1b. Reopen follows the rules of a start: the limits, the second Mission
-  in a worktree, and an error when the worktree is gone. The worktree guard of B1b gets its end:
-  an archive or delete by the person offers to close the Missions first, and an automatic action
-  that waited runs after the close.
+  in a worktree, and an error when the worktree is gone.
 - **Verify.** Reopen starts each member with its session; when they do not all fit in the limit, it
   starts none. A running Mission is never closed by a timer. A close with a protected pane or an
   open child Mission fails with the list; a timer never forces. A worktree with local-only work,
-  one that the person made, and one that a second Mission or a live agent uses, stay.
+  one that the person made, and one that a second Mission or a live agent uses, stay. A forced
+  close with an open question to the person removes the item from Needs You.
 
 ### B4 — Limits and controls
 
@@ -470,6 +481,21 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   lead after the resume. A member whose session cannot be resumed continues its task in a new
   session.
 
+### B13 — Missions protect their worktree
+
+- **Scope.** The worktree guard of the plan, in the worktree lifecycle
+  (`App/Sources/Features/Repositories/Reducer/RepositoriesFeature+WorktreeLifecycle.swift`), so that
+  each path asks it: the sidebar, the cleanup sheet, `prowl worktree archive`, and the action after
+  a merged pull request. A person gets the offer to close the Missions first. The new decision
+  for an automatic action after the last close, with the check of
+  [100](../100-merged-worktree-cleanup/002-lossless-selection.md). It comes after B3, because
+  before that slice nothing could end the protection.
+- **Verify.** For Archive and for Delete: a pull request that merges while a Mission works, is
+  interrupted, or waits for its parent changes nothing. After the merge, a file is changed or a
+  different branch is checked out, and a timer closes the Mission: the worktree stays. With two
+  Missions, the close of the first one changes nothing. With no risk, the close of the last one
+  runs the action. `prowl worktree archive` fails with the list of Missions.
+
 ## Phase C — Team definitions
 
 | ID | Slice | Size | Depends on | Status |
@@ -513,12 +539,12 @@ surface is quiet while a Mission runs normally; a drill-down does not leave the 
   the submission. The rules of the plan apply: the verdict in the headline, the gate summary
   before the report, new facts, a saved copy of the summary, the queue of gates for one member,
   the mapping of Review Loop verdicts, the attempt number, and "no verdict" with its reason.
-  `prowl task gate <id> --retry | --cancel`. `gates.result`: `sections` (the refusal of a result
-  with open work is structure, in B2). A member in a gate gets its items with no hold. The panes
-  of the gate belong to the Mission: they count for the limits, a prompt in them sends the notice
-  of B4, a run that needs attention makes the Mission "needs you", a pause holds the next step,
-  and `mission close` stops the gate and closes them. The notifications of the run go through the
-  Mission (B8 rule).
+  `prowl task gate <id> --retry | --cancel`; `prowl workflow cancel` on a gate run follows the
+  command table. `gates.result`: `sections` (the refusal of a result with open work is structure,
+  in B2). A member in a gate gets its items with no hold. The panes of the gate belong to the
+  Mission: they count for the limits, a prompt in them sends the notice of B4, a run that needs
+  attention makes the Mission "needs you", a pause holds the next step, and `mission close` stops
+  the gate and closes them. The notifications of the run go through the Mission (B8 rule).
 - **Verify.** A submission with a `review` gate reaches the lead only after the workflow ends,
   with the verdict in the line; `task accept` before that is refused. A message of the lead
   reaches a member in the middle of a gate. Two submissions of one member run two gates, one after
