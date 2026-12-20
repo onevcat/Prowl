@@ -2,7 +2,12 @@
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
 `delivery-states`. It needs no model, account, Accessibility permission or installed CLI.
-The CI job uses the same target. The app opens a window and can take focus.
+The app opens a window and can take focus.
+
+In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
+test slice runs the same script on the Debug app that it built for its tests. Look for
+**Run acceptance (delivery-states)** in **build (0)** and the **acceptance-logs** artifact.
+The step has a five-minute timeout.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path

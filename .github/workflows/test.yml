@@ -48,31 +48,6 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/ci_test_scope.py
 
-  acceptance:
-    needs: scope
-    if: needs.scope.outputs.acceptance == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 35
-    permissions:
-      contents: read
-    env:
-      MISE_HTTP_TIMEOUT: 120
-      MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: git submodule update --init ThirdParty/git-wt
-      - uses: ./.github/actions/setup-mise
-      - run: MISE_EXEC_AUTO_INSTALL=true MISE_DISABLE_TOOLS=node,npm:create-dmg make ensure-ghostty
-      - run: make acceptance
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: acceptance-logs
-          path: build/acceptance/*/logs/
-          retention-days: 7
-
   checks:
     runs-on: xcode-27
     timeout-minutes: 25
@@ -266,6 +241,20 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
+      # All slices build the same Debug app. Run the pane scenario once on its own copy.
+      - name: Run acceptance (delivery-states)
+        id: acceptance
+        if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
+        timeout-minutes: 5
+        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
+      - name: Upload acceptance logs
+        if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-logs
+          path: build/acceptance/*/logs/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Collect mirror diagnostics
         if: failure() || cancelled()
         shell: bash

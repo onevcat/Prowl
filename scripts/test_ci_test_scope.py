@@ -57,6 +57,9 @@ class TestScope(unittest.TestCase):
             "scripts/acceptance/stub.swift", "Makefile", ".github/workflows/test.yml",
         ]:
             with self.subTest(path=path):
-                self.assertTrue(scope.acceptance(["README.md", path]))
+                paths = ["README.md", path]
+                self.assertTrue(scope.acceptance(paths))
+                # The first app slice supplies the Debug product and runs acceptance.
+                self.assertTrue(scope.jobs(paths)[0])
         self.assertTrue(scope.acceptance([]))
         self.assertFalse(scope.acceptance(["docs/test.md", "App/Sources/Features/Settings/Views/X.swift"]))
