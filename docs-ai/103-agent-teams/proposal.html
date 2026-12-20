@@ -272,7 +272,7 @@ figcaption b { color: var(--ink); }
   <p class="banner">第三版已合入 12 月 20 日两轮讨论的全部结论，汇总在第 21 节。界面一节按「Mission 是关注的单位」重新设计过。相对第二版的主要变化：关卡把 workflow 跑完、lead 只看最终结论；Mission 增加已完成、已关闭、已归档三个状态；记忆的写入、淘汰和项目标识；上限和控制开关；没有独立 HOME 的 Profile。命令名和文件名仍是暂定名。外部工具的情况来自子 agent 的网络调研，没有逐条人工核对。</p>
   <ul class="kp">
     <li><b>一个 Mission，一个 worktree</b>Agent Team 是一份定义。把它派到某个 worktree 去执行，就是一个 Mission。要并行写代码就起子 Mission，于是自然成树。</li>
-    <li><b>Mission 对外像一个 agent</b>进来的只有任务，出去的只有汇报，而且只有发言人能汇报。这就是统一出口。</li>
+    <li><b>Mission 对外像一个 agent</b>进来的只有任务，出去的只有汇报，而且只有 lead 能汇报。这就是统一出口。</li>
     <li><b>精心调配的编排</b>不是任意的 agent 对 agent 聊天。通道只有任务、消息、通知、汇报四种，谁能对谁说什么由结构决定。</li>
     <li><b>Prowl 当邮差和账房</b>agent 不轮询也不阻塞。能送就立刻送，状态由 Prowl 记录；只推标题，正文由 agent 自己拉取。</li>
     <li><b>判断归 lead，规矩归 Prowl</b>接受还是返工由 lead 判断。「必须验收」「提交后先审查」这类关卡写在团队文件里，由 Prowl 强制。</li>
@@ -303,14 +303,14 @@ figcaption b { color: var(--ink); }
 <section id="overview">
   <h2><span class="n">02</span>一图看懂</h2>
   <figure class="fig">
-    <div class="figb"><svg viewBox="0 0 920 566" width="920" height="566" role="img" aria-label="人、总管、两个 Mission 和一个子 Mission 组成的树：任务向下，汇报向上" class="dg"><rect x="330" y="16" width="120" height="44" rx="8" class="bx human"/><text x="390.0" y="42.0" class="tb inv" text-anchor="middle">你</text><rect x="620" y="16" width="190" height="44" rx="8" class="bx key"/><text x="715.0" y="33.5" class="tb" text-anchor="middle">待你处理</text><text x="715.0" y="50.5" class="ts" text-anchor="middle">提问 · 结果 · 失败</text><g class="ar key"><polyline points="620.0,38.0 461.0,38.0" stroke-dasharray="5 4"/><polygon points="452.0,38.0 461.0,33.8 461.0,42.2"/></g><rect x="513.0" y="17.0" width="46.0" height="18.0" rx="3" class="lbg"/><text x="536.0" y="30.0" class="t" text-anchor="middle">提醒你</text><rect x="220" y="112" width="340" height="88" rx="12" class="bx ct"/><text x="236.0" y="132.0" class="tb" text-anchor="start">Mission：总管（单人团队）</text><text x="236.0" y="148.0" class="ts" text-anchor="start">worktree：Prowl Config / main</text><rect x="330" y="158" width="120" height="30" rx="15" class="bx mb lead"/><text x="390.0" y="177.5" class="t" text-anchor="middle">onevclaw</text><g class="ar "><polyline points="390.0,60.0 390.0,101.0"/><polygon points="390.0,110.0 385.8,101.0 394.2,101.0"/></g><rect x="393.0" y="77.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="398.0" y="90.0" class="t" text-anchor="start">对话</text><g class="ar key"><polyline points="560.0,172.0 715.0,172.0 715.0,71.0" stroke-dasharray="5 4"/><polygon points="715.0,62.0 719.2,71.0 710.8,71.0"/></g><rect x="578.0" y="151.0" width="118.0" height="18.0" rx="3" class="lbg"/><text x="637.0" y="164.0" class="t" text-anchor="middle">汇报（提问、结果）</text><rect x="24" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="40.0" y="302.0" class="tb" text-anchor="start">Mission A：Feature Team</text><text x="40.0" y="318.0" class="ts" text-anchor="start">worktree：teams-mailbox</text><rect x="46" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="104.0" y="363.5" class="t" text-anchor="middle">lead · 发言人</text><rect x="202" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="242.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="322" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="372.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="162.0,359.0 191.0,359.0"/><polygon points="200.0,359.0 191.0,363.2 191.0,354.8"/></g><text x="181.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="282.0,356.0 311.0,356.0"/><polygon points="320.0,356.0 311.0,360.2 311.0,351.8"/></g><g class="ar "><polyline points="322.0,366.0 293.0,366.0"/><polygon points="284.0,366.0 293.0,361.8 293.0,370.2"/></g><text x="302.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="234.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><rect x="476" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="492.0" y="302.0" class="tb" text-anchor="start">Mission B：临时团队</text><text x="492.0" y="318.0" class="ts" text-anchor="start">worktree：teams-sidebar</text><rect x="498" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="556.0" y="363.5" class="t" text-anchor="middle">lead · 发言人</text><rect x="654" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="694.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="774" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="824.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="614.0,359.0 643.0,359.0"/><polygon points="652.0,359.0 643.0,363.2 643.0,354.8"/></g><text x="633.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="734.0,356.0 763.0,356.0"/><polygon points="772.0,356.0 763.0,360.2 763.0,351.8"/></g><g class="ar "><polyline points="774.0,366.0 745.0,366.0"/><polygon points="736.0,366.0 745.0,361.8 745.0,370.2"/></g><text x="754.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="686.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><g class="ar "><polyline points="330.0,200.0 207.7,275.3"/><polygon points="200.0,280.0 205.5,271.7 209.9,278.9"/></g><rect x="219.0" y="223.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="248.0" y="236.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="246.0,280.0 368.3,204.7" stroke-dasharray="5 4"/><polygon points="376.0,200.0 370.5,208.3 366.1,201.1"/></g><rect x="321.0" y="239.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="326.0" y="252.0" class="t tk" text-anchor="start">汇报</text><g class="ar "><polyline points="420.0,200.0 601.7,276.5"/><polygon points="610.0,280.0 600.1,280.4 603.3,272.6"/></g><rect x="469.0" y="243.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="498.0" y="256.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="656.0,280.0 474.3,203.5" stroke-dasharray="5 4"/><polygon points="466.0,200.0 475.9,199.6 472.7,207.4"/></g><rect x="573.0" y="219.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="578.0" y="232.0" class="t tk" text-anchor="start">汇报</text><rect x="60" y="486" width="330" height="62" rx="12" class="bx ct"/><text x="76.0" y="506.0" class="tb" text-anchor="start">Mission C：Solo Dev</text><text x="76.0" y="522.0" class="ts" text-anchor="start">worktree：teams-mailbox-ui（从 A 的分支拉出）</text><g class="ar "><polyline points="150.0,432.0 150.0,475.0"/><polygon points="150.0,484.0 145.8,475.0 154.2,475.0"/></g><rect x="113.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="142.0" y="462.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="190.0,484.0 190.0,443.0" stroke-dasharray="5 4"/><polygon points="190.0,434.0 194.2,443.0 185.8,443.0"/></g><rect x="193.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="198.0" y="462.0" class="t tk" text-anchor="start">汇报</text><rect x="440" y="458" width="456" height="98" rx="10" class="bx lg"/><g class="ar "><polyline points="456.0,480.0 493.0,480.0"/><polygon points="502.0,480.0 493.0,484.2 493.0,475.8"/></g><text x="514.0" y="484.0" class="t" text-anchor="start">任务：向下，有回执，必须被接受或退回</text><g class="ar key"><polyline points="456.0,502.0 493.0,502.0" stroke-dasharray="5 4"/><polygon points="502.0,502.0 493.0,506.2 493.0,497.8"/></g><text x="514.0" y="506.0" class="t" text-anchor="start">汇报：向上，只有发言人能发</text><rect x="456" y="516" width="46" height="16" rx="5" class="bx ct"/><text x="514.0" y="528.0" class="t" text-anchor="start">虚线框：一个 Mission，占一个 worktree</text><text x="514.0" y="548.0" class="ts" text-anchor="start">这棵树有 3 层 Mission，也就是默认的深度上限</text></svg></div>
+    <div class="figb"><svg viewBox="0 0 920 566" width="920" height="566" role="img" aria-label="人、总管、两个 Mission 和一个子 Mission 组成的树：任务向下，汇报向上" class="dg"><rect x="330" y="16" width="120" height="44" rx="8" class="bx human"/><text x="390.0" y="42.0" class="tb inv" text-anchor="middle">你</text><rect x="620" y="16" width="190" height="44" rx="8" class="bx key"/><text x="715.0" y="33.5" class="tb" text-anchor="middle">待你处理</text><text x="715.0" y="50.5" class="ts" text-anchor="middle">提问 · 结果 · 失败</text><g class="ar key"><polyline points="620.0,38.0 461.0,38.0" stroke-dasharray="5 4"/><polygon points="452.0,38.0 461.0,33.8 461.0,42.2"/></g><rect x="513.0" y="17.0" width="46.0" height="18.0" rx="3" class="lbg"/><text x="536.0" y="30.0" class="t" text-anchor="middle">提醒你</text><rect x="220" y="112" width="340" height="88" rx="12" class="bx ct"/><text x="236.0" y="132.0" class="tb" text-anchor="start">Mission：总管（单人团队）</text><text x="236.0" y="148.0" class="ts" text-anchor="start">worktree：Prowl Config / main</text><rect x="330" y="158" width="120" height="30" rx="15" class="bx mb lead"/><text x="390.0" y="177.5" class="t" text-anchor="middle">onevclaw</text><g class="ar "><polyline points="390.0,60.0 390.0,101.0"/><polygon points="390.0,110.0 385.8,101.0 394.2,101.0"/></g><rect x="393.0" y="77.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="398.0" y="90.0" class="t" text-anchor="start">对话</text><g class="ar key"><polyline points="560.0,172.0 715.0,172.0 715.0,71.0" stroke-dasharray="5 4"/><polygon points="715.0,62.0 719.2,71.0 710.8,71.0"/></g><rect x="578.0" y="151.0" width="118.0" height="18.0" rx="3" class="lbg"/><text x="637.0" y="164.0" class="t" text-anchor="middle">汇报（提问、结果）</text><rect x="24" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="40.0" y="302.0" class="tb" text-anchor="start">Mission A：Feature Team</text><text x="40.0" y="318.0" class="ts" text-anchor="start">worktree：teams-mailbox</text><rect x="46" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="104.0" y="363.5" class="t" text-anchor="middle">lead</text><rect x="202" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="242.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="322" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="372.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="162.0,359.0 191.0,359.0"/><polygon points="200.0,359.0 191.0,363.2 191.0,354.8"/></g><text x="181.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="282.0,356.0 311.0,356.0"/><polygon points="320.0,356.0 311.0,360.2 311.0,351.8"/></g><g class="ar "><polyline points="322.0,366.0 293.0,366.0"/><polygon points="284.0,366.0 293.0,361.8 293.0,370.2"/></g><text x="302.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="234.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><rect x="476" y="282" width="420" height="150" rx="12" class="bx ct"/><text x="492.0" y="302.0" class="tb" text-anchor="start">Mission B：临时团队</text><text x="492.0" y="318.0" class="ts" text-anchor="start">worktree：teams-sidebar</text><rect x="498" y="344" width="116" height="30" rx="15" class="bx mb lead"/><text x="556.0" y="363.5" class="t" text-anchor="middle">lead</text><rect x="654" y="344" width="80" height="30" rx="15" class="bx mb "/><text x="694.0" y="363.5" class="t" text-anchor="middle">dev</text><rect x="774" y="344" width="100" height="30" rx="15" class="bx mb "/><text x="824.0" y="363.5" class="t" text-anchor="middle">reviewer</text><g class="ar "><polyline points="614.0,359.0 643.0,359.0"/><polygon points="652.0,359.0 643.0,363.2 643.0,354.8"/></g><text x="633.0" y="351.0" class="ts" text-anchor="middle">任务</text><g class="ar "><polyline points="734.0,356.0 763.0,356.0"/><polygon points="772.0,356.0 763.0,360.2 763.0,351.8"/></g><g class="ar "><polyline points="774.0,366.0 745.0,366.0"/><polygon points="736.0,366.0 745.0,361.8 745.0,370.2"/></g><text x="754.0" y="349.0" class="ts" text-anchor="middle">审查</text><text x="686.0" y="402.0" class="ts" text-anchor="middle">团队内：任务、消息、通知按岗位往来，不出 Mission</text><g class="ar "><polyline points="330.0,200.0 207.7,275.3"/><polygon points="200.0,280.0 205.5,271.7 209.9,278.9"/></g><rect x="219.0" y="223.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="248.0" y="236.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="246.0,280.0 368.3,204.7" stroke-dasharray="5 4"/><polygon points="376.0,200.0 370.5,208.3 366.1,201.1"/></g><rect x="321.0" y="239.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="326.0" y="252.0" class="t tk" text-anchor="start">汇报</text><g class="ar "><polyline points="420.0,200.0 601.7,276.5"/><polygon points="610.0,280.0 600.1,280.4 603.3,272.6"/></g><rect x="469.0" y="243.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="498.0" y="256.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="656.0,280.0 474.3,203.5" stroke-dasharray="5 4"/><polygon points="466.0,200.0 475.9,199.6 472.7,207.4"/></g><rect x="573.0" y="219.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="578.0" y="232.0" class="t tk" text-anchor="start">汇报</text><rect x="60" y="486" width="330" height="62" rx="12" class="bx ct"/><text x="76.0" y="506.0" class="tb" text-anchor="start">Mission C：Solo Dev</text><text x="76.0" y="522.0" class="ts" text-anchor="start">worktree：teams-mailbox-ui（从 A 的分支拉出）</text><g class="ar "><polyline points="150.0,432.0 150.0,475.0"/><polygon points="150.0,484.0 145.8,475.0 154.2,475.0"/></g><rect x="113.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="142.0" y="462.0" class="t" text-anchor="end">任务</text><g class="ar key"><polyline points="190.0,484.0 190.0,443.0" stroke-dasharray="5 4"/><polygon points="190.0,434.0 194.2,443.0 185.8,443.0"/></g><rect x="193.0" y="449.0" width="34.0" height="18.0" rx="3" class="lbg"/><text x="198.0" y="462.0" class="t tk" text-anchor="start">汇报</text><rect x="440" y="458" width="456" height="98" rx="10" class="bx lg"/><g class="ar "><polyline points="456.0,480.0 493.0,480.0"/><polygon points="502.0,480.0 493.0,484.2 493.0,475.8"/></g><text x="514.0" y="484.0" class="t" text-anchor="start">任务：向下，有回执，必须被接受或退回</text><g class="ar key"><polyline points="456.0,502.0 493.0,502.0" stroke-dasharray="5 4"/><polygon points="502.0,502.0 493.0,506.2 493.0,497.8"/></g><text x="514.0" y="506.0" class="t" text-anchor="start">汇报：向上，只有 lead 能发</text><rect x="456" y="516" width="46" height="16" rx="5" class="bx ct"/><text x="514.0" y="528.0" class="t" text-anchor="start">虚线框：一个 Mission，占一个 worktree</text><text x="514.0" y="548.0" class="ts" text-anchor="start">这棵树有 3 层 Mission，也就是默认的深度上限</text></svg></div>
     <figcaption><b>图 1</b>　人在最上面，只和总管对话。总管把任务派给两个 Mission，每个 Mission 占一个 worktree：一个用预先定义的团队，一个是临时组的。Mission A 的 lead 又起了一个子 Mission C。任务沿实线向下，汇报沿虚线向上；需要人决定的事最后汇到「待你处理」。</figcaption>
   </figure>
   <p>五条规则：</p>
   <ol>
     <li><b>一个 Mission 只有一个 worktree。</b>并行写代码靠另起子 Mission，不靠在同一个 worktree 里放多个写入者。</li>
     <li><b>一个 Mission 只有一个上级。</b>上级是人，或者另一个 Mission 里的某个成员。没有加入任何团队的 agent，在它第一次启动团队时自动成为「单人 Mission」，这样每个参与者都有统一的地址。</li>
-    <li><b>跨 Mission 只有一条线。</b>线的两端是上级和这个 Mission 的 lead（发言人）。向下走的是任务和回复，向上走的是汇报。成员之间的消息不能跨出 Mission。</li>
+    <li><b>跨 Mission 只有一条线。</b>线的两端是上级和这个 Mission 的 lead。lead 就是唯一的发言人，团队文件不能另指定一个。向下走的是任务和回复，向上走的是汇报。成员之间的消息不能跨出 Mission。</li>
     <li><b>派给成员和派给子团队是同一个操作。</b>对上级来说都是一个任务，都要由它接受或退回。</li>
     <li><b>树有深度上限。</b>默认最多 3 层 Mission：总管一层，团队一层，子团队一层。每多一层，汇报就多转一手，也多一次唤醒。团队文件可以把自己的上限调低，全局设置是硬上限。</li>
   </ol>
@@ -399,13 +399,13 @@ figcaption b { color: var(--ink); }
     <tr><td class="k">任务</td><td>一方交给另一方的工作；提交后必须被接受或退回</td><td>在 <code>dispatch</code> 上扩展</td></tr>
     <tr><td class="k">消息</td><td>成员之间的文字，没有回执</td><td><span class="pill new">新增</span>（底层通路已有）</td></tr>
     <tr><td class="k">通知</td><td>Prowl 写进成员收件箱的事件</td><td><span class="pill new">新增</span></td></tr>
-    <tr><td class="k">汇报</td><td>发言人发给上级的消息</td><td><span class="pill new">新增</span></td></tr>
+    <tr><td class="k">汇报</td><td>lead 发给上级的消息</td><td><span class="pill new">新增</span></td></tr>
     <tr><td class="k">关卡</td><td>团队文件里声明、由 Prowl 执行的固定环节</td><td><span class="pill new">新增</span></td></tr>
   </table></div>
 
   <h3>人归 Profile，岗位归团队</h3>
   <figure class="fig">
-    <div class="figb"><svg viewBox="0 0 920 360" width="920" height="360" role="img" aria-label="Agent Profile 是人，岗位写在团队文件里；同一个 Profile 可以坐在多个团队的岗位上" class="dg"><text x="150.0" y="24.0" class="tb" text-anchor="middle">人：Agent Profile（定义和记忆随 sync 同步）</text><text x="690.0" y="24.0" class="tb" text-anchor="middle">岗位：写在团队文件里（不含模型和账号）</text><rect x="40" y="50" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="75.5" class="tb" text-anchor="middle">Opus High</text><text x="150.0" y="92.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="140" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="165.5" class="tb" text-anchor="middle">审核员</text><text x="150.0" y="182.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="230" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="255.5" class="tb" text-anchor="middle">Fable High</text><text x="150.0" y="272.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="500" y="40" width="380" height="152" rx="12" class="bx ct"/><text x="516.0" y="60.0" class="ts" text-anchor="start">Feature Team · 用户级，随 sync 同步</text><rect x="500" y="208" width="380" height="118" rx="12" class="bx ct"/><text x="516.0" y="228.0" class="ts" text-anchor="start">Review Desk · 仓库级，在仓库的 .prowl/teams/ 里</text><rect x="620" y="72" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="91.5" class="t" text-anchor="middle">lead</text><rect x="620" y="110" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="129.5" class="t" text-anchor="middle">dev</text><rect x="620" y="148" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="167.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="242" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="261.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="280" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="299.5" class="t" text-anchor="middle">发信人 · 发言人</text><path d="M260,80 C440.0,80 440.0,87 620,87" class="cv "/><path d="M260,260 C440.0,260 440.0,125 620,125" class="cv "/><path d="M260,260 C440.0,260 440.0,295 620,295" class="cv "/><path d="M260,170 C440.0,170 440.0,163 620,163" class="cv key"/><path d="M260,170 C440.0,170 440.0,257 620,257" class="cv key"/><rect x="187.7" y="333.0" width="504.6" height="18.0" rx="3" class="lbg"/><text x="440.0" y="346.0" class="t" text-anchor="middle">「审核员」是同一个人，坐在两个团队的岗位上。绑定在启动 Mission 时解析，记在本机。</text></svg></div>
+    <div class="figb"><svg viewBox="0 0 920 360" width="920" height="360" role="img" aria-label="Agent Profile 是人，岗位写在团队文件里；同一个 Profile 可以坐在多个团队的岗位上" class="dg"><text x="150.0" y="24.0" class="tb" text-anchor="middle">人：Agent Profile（定义和记忆随 sync 同步）</text><text x="690.0" y="24.0" class="tb" text-anchor="middle">岗位：写在团队文件里（不含模型和账号）</text><rect x="40" y="50" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="75.5" class="tb" text-anchor="middle">Opus High</text><text x="150.0" y="92.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="140" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="165.5" class="tb" text-anchor="middle">审核员</text><text x="150.0" y="182.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="40" y="230" width="220" height="60" rx="8" class="bx "/><text x="150.0" y="255.5" class="tb" text-anchor="middle">Fable High</text><text x="150.0" y="272.5" class="ts" text-anchor="middle">指令 · skills · 记忆</text><rect x="500" y="40" width="380" height="152" rx="12" class="bx ct"/><text x="516.0" y="60.0" class="ts" text-anchor="start">Feature Team · 用户级，随 sync 同步</text><rect x="500" y="208" width="380" height="118" rx="12" class="bx ct"/><text x="516.0" y="228.0" class="ts" text-anchor="start">Review Desk · 仓库级，在仓库的 .prowl/teams/ 里</text><rect x="620" y="72" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="91.5" class="t" text-anchor="middle">lead</text><rect x="620" y="110" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="129.5" class="t" text-anchor="middle">dev</text><rect x="620" y="148" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="167.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="242" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="261.5" class="t" text-anchor="middle">reviewer</text><rect x="620" y="280" width="200" height="30" rx="15" class="bx mb"/><text x="720.0" y="299.5" class="t" text-anchor="middle">lead</text><path d="M260,80 C440.0,80 440.0,87 620,87" class="cv "/><path d="M260,260 C440.0,260 440.0,125 620,125" class="cv "/><path d="M260,260 C440.0,260 440.0,295 620,295" class="cv "/><path d="M260,170 C440.0,170 440.0,163 620,163" class="cv key"/><path d="M260,170 C440.0,170 440.0,257 620,257" class="cv key"/><rect x="187.7" y="333.0" width="504.6" height="18.0" rx="3" class="lbg"/><text x="440.0" y="346.0" class="t" text-anchor="middle">「审核员」是同一个人，坐在两个团队的岗位上。绑定在启动 Mission 时解析，记在本机。</text></svg></div>
     <figcaption><b>图 2</b>　左边是人，右边是岗位。团队文件只写岗位，不写用哪个 Profile。启动 Mission 时 Prowl 才把岗位绑定到本机的 Profile，规则和 workflow 的 launch role 一样：先用记住的选择，其次是 <code>suggest</code> 匹配，再次是仓库的推荐 Profile，都没有就问你。所以团队文件可以放进仓库分享。</figcaption>
   </figure>
 </section>
@@ -415,7 +415,7 @@ figcaption b { color: var(--ink); }
   <p>Mission 里只有这四种通道。谁能用哪一种由岗位决定，不是谁都能找谁聊。</p>
   <div class="tw"><table>
     <tr><th></th><th>任务</th><th>消息</th><th>通知</th><th>汇报</th></tr>
-    <tr><td class="k">谁发给谁</td><td>lead 给成员；上级给子 Mission 的 lead</td><td>同一个 Mission 内，成员给成员</td><td>Prowl 给派任务的一方</td><td>发言人给上级</td></tr>
+    <tr><td class="k">谁发给谁</td><td>lead 给成员；上级给子 Mission 的 lead</td><td>同一个 Mission 内，成员给成员</td><td>Prowl 给派任务的一方</td><td>lead 给上级</td></tr>
     <tr><td class="k">回执</td><td>有，而且要被裁定</td><td>没有</td><td>没有</td><td>结果汇报就是整个 Mission 的回执</td></tr>
     <tr><td class="k">对方拿到什么</td><td>一行提示加读取命令</td><td>一行标题加读取命令</td><td>一行标题加读取命令</td><td>一行加读取命令</td></tr>
   </table></div>
@@ -492,7 +492,7 @@ figcaption b { color: var(--ink); }
 <section id="escalation">
   <h2><span class="n">07</span>上报与回复</h2>
   <figure class="fig">
-    <div class="figb"><svg viewBox="0 0 832 548" width="832" height="548" role="img" aria-label="一个问题沿着树逐级上报到人，回复沿原路返回" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="538" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="538" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="538" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="538" class="ll"/><rect x="711.0" y="70.0" width="10" height="54.0" rx="3" class="bar work"/><rect x="311.0" y="202.0" width="10" height="94.0" rx="3" class="bar work"/><rect x="311.0" y="410.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="711.0" y="486.0" width="10" height="52.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="116.0" y="29.0" class="tb inv" text-anchor="middle">你</text><text x="116.0" y="45.0" class="ts inv" text-anchor="middle">待你处理</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">总管</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">Mission A 的上级</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="516.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="516.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="716.0" y="29.0" class="tb" text-anchor="middle">Lead</text><text x="716.0" y="45.0" class="ts" text-anchor="middle">Mission A 的发言人</text><g class="ar "><polyline points="709.0,116.0 532.0,116.0"/><polygon points="523.0,116.0 532.0,111.8 532.0,120.2"/></g><rect x="536.6" y="78.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="616.0" y="91.0" class="t m" text-anchor="middle">prowl mission report</text><text x="616.0" y="107.0" class="t m" text-anchor="middle">--kind question</text><rect x="657.0" y="124.0" width="118.0" height="28" rx="6" class="nt "/><text x="716.0" y="142.0" class="t" text-anchor="middle">结束回合，等回复</text><g class="ar key"><polyline points="509.0,194.0 332.0,194.0"/><polygon points="323.0,194.0 332.0,189.8 332.0,198.2"/></g><rect x="336.4" y="172.0" width="159.3" height="18.0" rx="3" class="lbg"/><text x="416.0" y="185.0" class="t" text-anchor="middle">[Prowl] Mission A 提问</text><rect x="245.0" y="202.0" width="142.0" height="28" rx="6" class="nt "/><text x="316.0" y="220.0" class="t" text-anchor="middle">自己答不了，继续上报</text><g class="ar "><polyline points="323.0,288.0 500.0,288.0"/><polygon points="509.0,288.0 500.0,292.2 500.0,283.8"/></g><rect x="336.6" y="250.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="416.0" y="263.0" class="t m" text-anchor="middle">prowl mission report</text><text x="416.0" y="279.0" class="t m" text-anchor="middle">--kind question</text><g class="ar key"><polyline points="509.0,326.0 132.0,326.0"/><polygon points="123.0,326.0 132.0,321.8 132.0,330.2"/></g><rect x="246.6" y="304.0" width="138.9" height="18.0" rx="3" class="lbg"/><text x="316.0" y="317.0" class="t" text-anchor="middle">待你处理 +1，系统通知</text><g class="ar "><polyline points="123.0,364.0 500.0,364.0"/><polygon points="509.0,364.0 500.0,368.2 500.0,359.8"/></g><rect x="263.0" y="342.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="316.0" y="355.0" class="t" text-anchor="middle">在条目里输入回复</text><g class="ar "><polyline points="509.0,402.0 332.0,402.0"/><polygon points="323.0,402.0 332.0,397.8 332.0,406.2"/></g><rect x="359.2" y="380.0" width="113.7" height="18.0" rx="3" class="lbg"/><text x="416.0" y="393.0" class="t" text-anchor="middle">[Prowl] 人的回复</text><g class="ar "><polyline points="323.0,440.0 500.0,440.0"/><polygon points="509.0,440.0 500.0,444.2 500.0,435.8"/></g><rect x="340.3" y="418.0" width="151.4" height="18.0" rx="3" class="lbg"/><text x="416.0" y="431.0" class="t m" text-anchor="middle">prowl mission reply</text><g class="ar key"><polyline points="523.0,478.0 700.0,478.0"/><polygon points="709.0,478.0 700.0,482.2 700.0,473.8"/></g><rect x="553.2" y="456.0" width="125.7" height="18.0" rx="3" class="lbg"/><text x="616.0" y="469.0" class="t" text-anchor="middle">[Prowl] 上级的回复</text><rect x="668.0" y="486.0" width="96.0" height="28" rx="6" class="nt "/><text x="716.0" y="504.0" class="t" text-anchor="middle">继续干活</text></svg></div>
+    <div class="figb"><svg viewBox="0 0 832 548" width="832" height="548" role="img" aria-label="一个问题沿着树逐级上报到人，回复沿原路返回" class="dg"><line x1="116.0" y1="56" x2="116.0" y2="538" class="ll"/><line x1="316.0" y1="56" x2="316.0" y2="538" class="ll"/><line x1="516.0" y1="56" x2="516.0" y2="538" class="ll"/><line x1="716.0" y1="56" x2="716.0" y2="538" class="ll"/><rect x="711.0" y="70.0" width="10" height="54.0" rx="3" class="bar work"/><rect x="311.0" y="202.0" width="10" height="94.0" rx="3" class="bar work"/><rect x="311.0" y="410.0" width="10" height="38.0" rx="3" class="bar work"/><rect x="711.0" y="486.0" width="10" height="52.0" rx="3" class="bar work"/><rect x="41.0" y="10" width="150" height="46" rx="8" class="ac human"/><text x="116.0" y="29.0" class="tb inv" text-anchor="middle">你</text><text x="116.0" y="45.0" class="ts inv" text-anchor="middle">待你处理</text><rect x="241.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="316.0" y="29.0" class="tb" text-anchor="middle">总管</text><text x="316.0" y="45.0" class="ts" text-anchor="middle">Mission A 的上级</text><rect x="441.0" y="10" width="150" height="46" rx="8" class="ac system"/><text x="516.0" y="29.0" class="tb" text-anchor="middle">Prowl</text><text x="516.0" y="45.0" class="ts" text-anchor="middle">邮差 + 账房</text><rect x="641.0" y="10" width="150" height="46" rx="8" class="ac agent"/><text x="716.0" y="29.0" class="tb" text-anchor="middle">Lead</text><text x="716.0" y="45.0" class="ts" text-anchor="middle">Mission A 的 lead</text><g class="ar "><polyline points="709.0,116.0 532.0,116.0"/><polygon points="523.0,116.0 532.0,111.8 532.0,120.2"/></g><rect x="536.6" y="78.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="616.0" y="91.0" class="t m" text-anchor="middle">prowl mission report</text><text x="616.0" y="107.0" class="t m" text-anchor="middle">--kind question</text><rect x="657.0" y="124.0" width="118.0" height="28" rx="6" class="nt "/><text x="716.0" y="142.0" class="t" text-anchor="middle">结束回合，等回复</text><g class="ar key"><polyline points="509.0,194.0 332.0,194.0"/><polygon points="323.0,194.0 332.0,189.8 332.0,198.2"/></g><rect x="336.4" y="172.0" width="159.3" height="18.0" rx="3" class="lbg"/><text x="416.0" y="185.0" class="t" text-anchor="middle">[Prowl] Mission A 提问</text><rect x="245.0" y="202.0" width="142.0" height="28" rx="6" class="nt "/><text x="316.0" y="220.0" class="t" text-anchor="middle">自己答不了，继续上报</text><g class="ar "><polyline points="323.0,288.0 500.0,288.0"/><polygon points="509.0,288.0 500.0,292.2 500.0,283.8"/></g><rect x="336.6" y="250.0" width="158.8" height="34.0" rx="3" class="lbg"/><text x="416.0" y="263.0" class="t m" text-anchor="middle">prowl mission report</text><text x="416.0" y="279.0" class="t m" text-anchor="middle">--kind question</text><g class="ar key"><polyline points="509.0,326.0 132.0,326.0"/><polygon points="123.0,326.0 132.0,321.8 132.0,330.2"/></g><rect x="246.6" y="304.0" width="138.9" height="18.0" rx="3" class="lbg"/><text x="316.0" y="317.0" class="t" text-anchor="middle">待你处理 +1，系统通知</text><g class="ar "><polyline points="123.0,364.0 500.0,364.0"/><polygon points="509.0,364.0 500.0,368.2 500.0,359.8"/></g><rect x="263.0" y="342.0" width="106.0" height="18.0" rx="3" class="lbg"/><text x="316.0" y="355.0" class="t" text-anchor="middle">在条目里输入回复</text><g class="ar "><polyline points="509.0,402.0 332.0,402.0"/><polygon points="323.0,402.0 332.0,397.8 332.0,406.2"/></g><rect x="359.2" y="380.0" width="113.7" height="18.0" rx="3" class="lbg"/><text x="416.0" y="393.0" class="t" text-anchor="middle">[Prowl] 人的回复</text><g class="ar "><polyline points="323.0,440.0 500.0,440.0"/><polygon points="509.0,440.0 500.0,444.2 500.0,435.8"/></g><rect x="340.3" y="418.0" width="151.4" height="18.0" rx="3" class="lbg"/><text x="416.0" y="431.0" class="t m" text-anchor="middle">prowl mission reply</text><g class="ar key"><polyline points="523.0,478.0 700.0,478.0"/><polygon points="709.0,478.0 700.0,482.2 700.0,473.8"/></g><rect x="553.2" y="456.0" width="125.7" height="18.0" rx="3" class="lbg"/><text x="616.0" y="469.0" class="t" text-anchor="middle">[Prowl] 上级的回复</text><rect x="668.0" y="486.0" width="96.0" height="28" rx="6" class="nt "/><text x="716.0" y="504.0" class="t" text-anchor="middle">继续干活</text></svg></div>
     <figcaption><b>图 7</b>　lead 提问后就结束回合。问题先到它的上级；上级答不了，就用同一条命令继续上报，最后进入你的「待你处理」。你的回复沿原路返回。每一跳都只是一行文字，中间没有任何 agent 在等待。</figcaption>
   </figure>
   <p>人始终可以绕过这条线：任何成员都是一个真实的 pane，你可以直接点进去打字。「待你处理」只是把必须由人决定的事集中起来，免得你去翻每个 pane。</p>
@@ -526,7 +526,7 @@ figcaption b { color: var(--ink); }
   </table></div>
   <ul>
     <li><b>提交带着 Prowl 量出来的事实。</b>每次提交，Prowl 附上当时的 HEAD、未提交的文件数、还在工作的成员。裁定的人看的是事实，不是成员的一句「工作区干净」。</li>
-    <li><b>还有活没了时，结果汇报发不出去。</b>有任务没裁定、有成员还在工作、或有成员没读的条目时，Prowl 拒绝结果汇报；发言人可以强制发出，汇报里会列出当时没了的东西。</li>
+    <li><b>还有活没了时，结果汇报发不出去。</b>有任务没裁定、有成员还在工作、或有成员没读的条目时，Prowl 拒绝结果汇报；lead 可以强制发出，汇报里会列出当时没了的东西。</li>
     <li><b>关卡的通知把结论写在标题里</b>，并且先给 workflow 的最终总结，再给成员当初的报告，因为关卡期间代码可能又改过。</li>
     <li><b>返工有上限。</b>同一个任务被退回超过 2 次，Prowl 不再送回成员，而是进「待你处理」，防止 lead 和成员之间无限打转。返工沿用同一个任务编号，默认回到同一个成员的同一个会话。</li>
     <li><b>对子 Mission 也一样。</b>子 Mission 的结果汇报就是一次提交，上级接受或退回。退回的话，那个 Mission 的 lead 收到一个后续任务。</li>
@@ -537,7 +537,7 @@ figcaption b { color: var(--ink); }
 <pre><code>gates:
   submit:                         <span class="c"># when a member runs `task done`</span>
     dev: { run: review }          <span class="c"># run the `review` workflow to its end, then tell the lead</span>
-  result:                         <span class="c"># before the spokesperson can send a result report</span>
+  result:                         <span class="c"># before the lead can send a result report</span>
     require: all-tasks-settled
     sections: [Summary, Changes, Verification, Open Questions]</code></pre>
 </section>
@@ -632,7 +632,6 @@ seats:
     writes: false
     suggest: { runtime: codex }   <span class="c"># a hint, as for a workflow launch role</span>
 leader: lead
-spokesperson: lead
 protocol: protocol.md             <span class="c"># working agreement, given to the lead</span>
 workflows: { review: prowl.review-loop }
 gates:
@@ -669,7 +668,7 @@ limits: { max_members: 6 }</code></pre>
   <div class="tw"><table>
     <tr><th>记忆</th><th>回答什么</th><th>例子</th><th>存在哪</th><th>怎么跟着走</th></tr>
     <tr><td class="k">个人<br>（Profile）</td><td>我怎么做事，用户喜欢什么</td><td>用户的语言习惯；审查时先看什么</td><td><code>config/profiles/&lt;uuid&gt;/memory/</code></td><td>是 Profile 的一部分，随 sync 到每台设备</td></tr>
-    <tr><td class="k">团队<br>（Agent Team）</td><td>我们怎么配合</td><td>按模块拆比按层拆返工少；上次 Mission 的教训</td><td>用户级团队：<code>config/teams/&lt;id&gt;.pwlteam/memory/</code></td><td>是团队的一部分，随 sync 到每台设备</td></tr>
+    <tr><td class="k">团队<br>（Agent Team）</td><td>我们怎么配合</td><td>按模块拆比按层拆返工少；上次 Mission 的教训</td><td><code>config/team-memory/&lt;团队标识&gt;/</code>。不放在团队文件里：内置团队和仓库里的团队在 config 下没有可写的目录</td><td>随 sync 到每台设备</td></tr>
     <tr><td class="k">项目</td><td>这个项目有什么规矩和坑</td><td>构建不能并发；某个模块的约定</td><td><code>config/projects/&lt;项目标识&gt;/memory/</code></td><td>同步到每台设备，只在有这个项目的机器上生效</td></tr>
   </table></div>
   <figure class="fig">
@@ -955,7 +954,6 @@ limits: { max_members: 6 }</code></pre>
             <div class="row dim">＋ 添加岗位　编辑岗位说明…</div>
             <div class="grid">
               <span>Lead</span><span><span class="field">lead ▾</span></span>
-              <span>发言人</span><span><span class="field">lead ▾</span></span>
               <span>团队内消息</span><span><span class="field">成员之间可互发 ▾</span></span>
               <span>协作方式</span><span><span class="field">protocol.md　编辑…</span></span>
               <span>可用工作流</span><span><span class="field">Review Loop</span></span>
@@ -967,7 +965,7 @@ limits: { max_members: 6 }</code></pre>
         </div>
       </div>
     </div>
-    <figcaption><b>图 20</b>　设置 → Agents → 团队。左边按来源列出，右边是编辑器：拉几个岗位进来，指定 lead 和发言人，写协作方式。「本机 Profile」一列只是预览绑定结果，不写进团队文件。校验信息和 <code>prowl team validate</code> 一致。</figcaption>
+    <figcaption><b>图 20</b>　设置 → Agents → 团队。左边按来源列出，右边是编辑器：拉几个岗位进来，指定 lead，写协作方式。「本机 Profile」一列只是预览绑定结果，不写进团队文件。校验信息和 <code>prowl team validate</code> 一致。</figcaption>
   </figure>
 
   <h3>其他界面</h3>
@@ -1117,7 +1115,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">8</td><td>没有团队、Mission、树和汇报通道</td><td>代码里不存在</td><td>B1</td></tr>
     <tr><td class="num">9</td><td>workflow 不能跨 worktree</td><td>DSL 第 1 节：「one fixed worktree」；launch role 没有 worktree 字段</td><td>有意为之，由团队覆盖</td></tr>
     <tr><td class="num">10</td><td>侧边栏只知道 worktree 里有没有 agent 在忙</td><td><code>WorktreeRow</code> 下没有嵌套行；徽标数的是 tab</td><td>B5</td></tr>
-    <tr><td class="num">11</td><td>Active Agents 不能按团队分组，Canvas 不能筛选</td><td><code>ActiveAgentEntry</code> 只有 Profile 名字；<code>canvasCards</code> 取全部 tab</td><td>B6、D7</td></tr>
+    <tr><td class="num">11</td><td>Active Agents 不能按团队分组，Canvas 不能筛选</td><td><code>ActiveAgentEntry</code> 只有 Profile 名字；<code>canvasCards</code> 取全部 tab</td><td>B6、D9</td></tr>
     <tr><td class="num">12</td><td>人没有持久的待办列表</td><td>通知只在内存；手册写明它「isn't a durable inbox」</td><td>B2、B10</td></tr>
     <tr><td class="num">13</td><td>不能在 Profile 之上叠加岗位说明</td><td>没有这个机制；<code>AgentSignalEvent</code> 没有上下文压缩事件</td><td>C2</td></tr>
     <tr><td class="num">14</td><td>没有中立目录里的 Profile 记忆</td><td>Dedicated Home 里是 runtime 自己的记忆，只在本机</td><td>D2</td></tr>
@@ -1125,8 +1123,8 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td class="num">16</td><td>没有上限，也没有成本数据</td><td>没有 token 统计；只有 Mirror 的 Claude 适配器读了成本</td><td>B4、D8</td></tr>
     <tr><td class="num">17</td><td>没有数据库</td><td>只有 JSON 文件和锁文件</td><td>A3</td></tr>
     <tr><td class="num">18</td><td>手机端没有「待你处理」</td><td>Mirror 发的是 pane 列表；<code>role</code> 字段没有被赋值</td><td>D7</td></tr>
-    <tr><td class="num">19</td><td>任务没有验收这一步</td><td>派发记录只有 pending、completed、gone、abandoned 四种状态</td><td>A4</td></tr>
-    <tr><td class="num">20</td><td>一个 pane 只能挂一个待完成的派发</td><td>第二次 <code>dispatch</code> 返回 <code>DISPATCH_PENDING</code></td><td>A4</td></tr>
+    <tr><td class="num">19</td><td>任务没有验收这一步</td><td>派发记录只有 pending、completed、gone、abandoned 四种状态</td><td>A4b</td></tr>
+    <tr><td class="num">20</td><td>一个 pane 只能挂一个待完成的派发</td><td>第二次 <code>dispatch</code> 返回 <code>DISPATCH_PENDING</code></td><td>A4a</td></tr>
     <tr><td class="num">21</td><td>CLI 不能创建带独立 HOME 的 Profile</td><td><code>profiles add</code> 没有对应参数；<code>--duplicate-of</code> 会丢掉 Dedicated Home</td><td>D6</td></tr>
     <tr><td class="num">22</td><td>没有不依赖本机路径的项目标识</td><td>仓库设置按路径哈希归档在 <code>~/.prowl/repo/</code>，同步文档写明它不同步</td><td>D1</td></tr>
   </table></div>
@@ -1146,12 +1144,13 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <tr><td>reviewer 卡在新 worktree 的信任确认框，没人被告知</td><td>Profile 的信任选项；启动前检查；Mission 拉起的 pane 卡住时，Mission 变成「待你处理」并通知 lead</td><td>A9、B1b、B4</td></tr>
     <tr><td>脚本在关卡期间压住了给成员的消息，lead 的答复晚到 9 分钟，审查以「等用户决定」收场</td><td>关卡期间不排队</td><td>C3a</td></tr>
     <tr><td>lead 用消息追加了要求，成员还在做，lead 就接受了任务并发了结果</td><td>要干的活走任务；有成员在工作或有未读条目时拒绝结果汇报</td><td>B1a、B2、C4</td></tr>
-    <tr><td>结果里写「工作区干净」，实际有 4 个文件没提交。我核对后退回，lead 20 秒内补派了任务</td><td>提交附带 Prowl 量出的事实（HEAD、未提交文件数、在工作的成员）</td><td>A4、B2</td></tr>
+    <tr><td>结果里写「工作区干净」，实际有 4 个文件没提交。我核对后退回，lead 20 秒内补派了任务</td><td>提交附带 Prowl 量出的事实（HEAD、未提交文件数、在工作的成员）</td><td>A4b、B2</td></tr>
     <tr><td>审查的结论是「not clean」和「needs user decision」，脚本只告诉 lead「跑完了」；那个「用户决定」lead 13 秒就答了</td><td>结论写进通知标题；「needs user decision」先交给 lead</td><td>C3a</td></tr>
     <tr><td>「已接受」的通知单独叫醒了空闲的成员；每次关卡新开一个 reviewer pane，用完没人关</td><td>不需要行动的通知不单独叫醒；关卡拉起的 pane 归 Mission 管</td><td>A5、B3、C3a、C3b</td></tr>
+    <tr><td>挂着派发的 pane 不能当 workflow 的 source（计划审查启动时被 <code>DISPATCH_PENDING</code> 挡住）</td><td>workflow 步骤的回执和任务分开记录，手上有任务也能进关卡</td><td>A4a</td></tr>
     <tr><td>一个任务包了命令、app、契约、测试、文档，做了一小时</td><td>lead 的指南写明任务大小；A1 拆成 A1a、A1b、A1c</td><td>C4</td></tr>
   </table></div>
-  <p class="note">完整的 15 条在 <code>docs-ai/103-agent-teams/002-protocol-spike.md</code>。没有测到的：Codex 成员、子 Mission、重启恢复、上下文压缩、Claude Code 和 Codex 的信任确认框。</p>
+  <p class="note">退回之后 21 分钟重新提交并被接受，全程 3 小时 46 分钟。完整的 16 条在 <code>docs-ai/103-agent-teams/002-protocol-spike.md</code>。没有测到的：Codex 成员、子 Mission、重启恢复、上下文压缩、Claude Code 和 Codex 的信任确认框。</p>
 
   <div class="road">
     <div class="phase">
@@ -1161,11 +1160,12 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
       <div class="slice"><b>A1b</b> <code>worktree archive</code> <span class="pill l">大</span><span class="dep">同上。依赖 A1a</span></div>
       <div class="slice"><b>A1c</b> <code>worktree list</code> <span class="pill s">小</span></div>
       <div class="slice"><b>A2</b> 发给工作中 agent 的消息 <span class="pill m">小–中</span><span class="dep">发送方署名；对卡住和有草稿的目标排队</span></div>
-      <div class="slice"><b>A3</b> 协调存储（SQLite） <span class="pill l">中–大</span></div>
-      <div class="slice"><b>A4</b> 任务：编号、一个 pane 多个、裁定 <span class="pill m">中</span><span class="dep">提交附带量出的事实。依赖 A3</span></div>
-      <div class="slice"><b>A5</b> 收件箱和通知 <span class="pill m">中</span><span class="dep">依赖 A2、A4</span></div>
-      <div class="slice"><b>A6</b> 成员身份和会话恢复 <span class="pill l">中–大</span><span class="dep">依赖 A3</span></div>
-      <div class="slice"><b>A7</b> workflow 运行索引入库 <span class="pill m">中</span><span class="dep">依赖 A3，在 A5 之后</span></div>
+      <div class="slice"><b>A3</b> 协调存储（SQLite） <span class="pill l">中–大</span><span class="dep">依赖 A2</span></div>
+      <div class="slice"><b>A4a</b> 任务：编号、一个 pane 多个、与 workflow 步骤分开 <span class="pill m">中</span><span class="dep">依赖 A2、A3</span></div>
+      <div class="slice"><b>A4b</b> 裁定和提交的事实 <span class="pill m">小–中</span><span class="dep">接受、退回、取消、转交。依赖 A4a</span></div>
+      <div class="slice"><b>A5</b> 收件箱和通知 <span class="pill m">中</span><span class="dep">提问和回复、催促规则。依赖 A4b</span></div>
+      <div class="slice"><b>A6</b> 成员身份和会话恢复 <span class="pill l">中–大</span><span class="dep">依赖 A5</span></div>
+      <div class="slice"><b>A7</b> workflow 运行索引入库 <span class="pill m">中</span><span class="dep">依赖 A3</span></div>
       <div class="slice"><b>A8</b> 内置 skill 装进独立 HOME <span class="pill s">小</span></div>
       <div class="slice"><b>A9</b> Profile 的文件夹信任选项 <span class="pill m">小–中</span></div>
       <div class="mile">A2 完成：工作中的 agent 能收消息。A5 完成：总管不再阻塞。</div>
@@ -1173,10 +1173,11 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     <div class="phase">
       <h4>B　Mission 和临时团队</h4>
       <p class="why">先不要团队文件，用起来再说。</p>
-      <div class="slice"><b>B1a</b> Mission 核心和临时团队 <span class="pill l">大</span><span class="dep">依赖 A1a、A1b、A2–A6</span></div>
-      <div class="slice"><b>B1b</b> Mission 的边界 <span class="pill m">中</span><span class="dep">跨 Mission 不能发消息、pane 保护、深度和人数上限、信任检查</span></div>
-      <div class="slice"><b>B2</b> 汇报和「待你处理」的数据与命令 <span class="pill m">中</span></div>
-      <div class="slice"><b>B3</b> 完成、关闭、重开、归档 <span class="pill m">中</span></div>
+      <div class="slice"><b>B1a</b> Mission 核心和临时团队 <span class="pill l">大</span><span class="dep">依赖 A1a、A4b、A5、A6</span></div>
+      <div class="slice"><b>B1b</b> Mission 的边界 <span class="pill m">中</span><span class="dep">谁能对谁说话的统一规则。和 B1a 同一个版本发布。依赖 A9</span></div>
+      <div class="slice"><b>B1c</b> 成员会话 <span class="pill m">中</span><span class="dep">换新、恢复、解散、任务转交</span></div>
+      <div class="slice"><b>B2</b> 汇报和「待你处理」的数据与命令 <span class="pill l">中–大</span></div>
+      <div class="slice"><b>B3</b> 完成、关闭、重开、归档 <span class="pill l">中–大</span><span class="dep">依赖 A1b</span></div>
       <div class="slice"><b>B4</b> 上限和控制开关 <span class="pill m">中</span></div>
       <div class="slice"><b>B5</b> Mission 摘要和侧边栏 <span class="pill m">中</span></div>
       <div class="slice"><b>B6</b> Active Agents 一个 Mission 一行 <span class="pill m">中</span></div>
@@ -1186,6 +1187,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
       <div class="slice"><b>B10</b> 「待你处理」界面 <span class="pill m">中</span></div>
       <div class="slice"><b>B11</b> Tab、Shelf、命令面板、键盘 <span class="pill m">中</span></div>
       <div class="slice"><b>B12</b> 重启后恢复 Mission <span class="pill m">中</span></div>
+      <div class="slice"><b>B13</b> Mission 保护它的 worktree <span class="pill m">中</span><span class="dep">PR 合并后的自动归档不会收走正在用的 worktree</span></div>
       <div class="mile">B 完成：故事一、二、三、五可以跑通（关卡除外）。</div>
     </div>
     <div class="phase">
@@ -1193,7 +1195,7 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
       <p class="why">把用顺了的做法固化成文件。</p>
       <div class="slice"><b>C1</b> 团队文件：格式、发现、校验 <span class="pill m">中</span></div>
       <div class="slice"><b>C2</b> 从文件启动：绑定、冻结副本、岗位说明 <span class="pill l">大</span></div>
-      <div class="slice"><b>C3a</b> 关卡 <span class="pill l">中–大</span></div>
+      <div class="slice"><b>C3a</b> 关卡 <span class="pill l">大</span><span class="dep">依赖 C2、B8、B12</span></div>
       <div class="slice"><b>C3b</b> workflow 角色绑定到岗位 <span class="pill m">中</span><span class="dep">reviewer 用团队里的成员，不再每次新开 pane</span></div>
       <div class="slice"><b>C4</b> 内置团队、指南和 skill、<code>team save</code> <span class="pill m">中</span></div>
       <div class="slice"><b>C5</b> 从界面启动团队 <span class="pill m">中</span></div>
@@ -1202,18 +1204,32 @@ prowl memory retire &lt;id&gt; --reason "&lt;one line&gt;"</code></pre>
     </div>
     <div class="phase">
       <h4>D　记忆和延伸</h4>
-      <p class="why">D1–D3 不依赖 B，A3 之后就可以开始。</p>
+      <p class="why">D1、D2 随时可以开始，D3 只依赖 A3。</p>
       <div class="slice"><b>D1</b> 项目标识 <span class="pill s">小</span></div>
-      <div class="slice"><b>D2</b> 记忆的存储和命令 <span class="pill m">中</span></div>
+      <div class="slice"><b>D2</b> 个人和项目记忆：存储和命令 <span class="pill m">中</span></div>
       <div class="slice"><b>D3</b> 索引、注入、挤出索引 <span class="pill m">中</span></div>
       <div class="slice"><b>D4</b> 设置里的记忆；改规矩要批准 <span class="pill m">中</span></div>
-      <div class="slice"><b>D5</b> 整理记忆的 workflow 和收尾回顾 <span class="pill m">中</span></div>
-      <div class="slice"><b>D6</b> 克隆出带独立 HOME 的 Profile <span class="pill s">小–中</span></div>
-      <div class="slice"><b>D7</b> 手机端和 Canvas <span class="pill m">中</span></div>
+      <div class="slice"><b>D5</b> 整理记忆的 workflow <span class="pill m">中</span></div>
+      <div class="slice"><b>D6</b> 克隆出带独立 HOME 的 Profile <span class="pill s">小–中</span><span class="dep">不带环境变量和额外参数，避免带走密钥</span></div>
+      <div class="slice"><b>D7</b> 手机端的 Mission <span class="pill m">中</span></div>
       <div class="slice"><b>D8</b> Mission 的成本 <span class="pill s">小–中</span></div>
+      <div class="slice"><b>D9</b> 单个 Mission 的 Canvas <span class="pill s">小–中</span></div>
+      <div class="slice"><b>D10</b> 团队记忆 <span class="pill m">中</span><span class="dep">结果被接受后提醒 lead 写下团队的经验</span></div>
     </div>
   </div>
   <p class="note">编号和 <code>docs-ai/103-agent-teams/slices.md</code> 一致，每个切片的范围和验证方式在那里。</p>
+  <h3>计划审查之后</h3>
+  <p>计划在 PR #1251 上跑了三轮 Review Loop。审查员提了 16 条，全部成立并已改进文档。前两轮的问题集中在同一处：规则写给了「整个成员」，真正该管的是某一个任务、某一次提交或某一次关卡。所以计划里加了一张<b>义务表</b>：每一行是「谁必须接着做什么」，催促、等待、退回、解散都从这张表推出来。这一节之外的正文没有逐条跟着改，细节以计划文档为准。</p>
+  <div class="tw"><table>
+    <tr><th>补上的规则</th><th>内容</th></tr>
+    <tr><td class="k">谁能对谁说话</td><td>发送方或接收方有一个是成员，就查同一张表。Prowl 认不出身份的调用者不能往成员的 pane 里发内容；成员不能用 <code>prowl create</code> 自己拉起 agent</td></tr>
+    <tr><td class="k">任务跟着成员走</td><td>pane 关了、成员被解散，任务和未读条目还在。新增 <code>prowl task move</code>，把任务转交给别人</td></tr>
+    <tr><td class="k">关卡有记录</td><td>每次尝试单独记一条，结论先存盘再通知。启动被拒、失败、被取消、被重启打断都算「没有结论」，交给 lead 决定重跑还是直接裁定，不自动重跑</td></tr>
+    <tr><td class="k">提问有终点</td><td>回答、转交、撤回、无人回答。提问期间不催提问的人</td></tr>
+    <tr><td class="k">worktree 保护</td><td>Mission 没关闭之前，任何归档或删除 worktree 的路径都会被挡住，包括 PR 合并后的自动清理</td></tr>
+    <tr><td class="k">两台 Mac 写记忆</td><td>事实文件只增不改，退役是新增一个文件，所以同步不会冲突</td></tr>
+  </table></div>
+  <p>审查时替你选的默认值，请过目：lead 就是唯一的发言人；团队记忆放在 <code>config/team-memory/</code>；自动成为「单人 Mission」的总管占一层深度，但不算进 20 个存活成员；从 Terminal.app 这类外部终端对成员执行 <code>prowl send</code> 会被拒绝（在 Prowl 里没有 agent 的 pane 里执行则可以）。</p>
   <p>为什么是这个顺序：A2 和 A5 马上有用，技术风险也最大，先做能尽早暴露问题。B 在 C 之前，是因为团队文件应该记录一套已经在临时团队里验证过的协作方式。</p>
 </section>
 
