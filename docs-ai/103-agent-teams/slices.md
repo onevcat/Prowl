@@ -9,8 +9,8 @@
 - One slice is one pull request. Dependent slices use `gh stack`.
 - The **Depends on** column is the authority for the order. Its Verify lines can run when only
   those slices (and their dependencies) exist.
-- A slice ID has a letter for its kind of work (T tests, A primitives, B Missions, C team
-  definitions, D memory and reach) and does not change after this plan merges. A slice that
+- A slice ID has a letter for its kind of work (T tests, A primitives, B Missions, C teams,
+  D memory and reach) and does not change after this plan merges. A slice that
   must be split gets letters (A4a, A4b). A new slice gets the next free number of its letter.
 - **A release is the unit that the person sees and accepts.** A slice can merge when its tests
   pass. The commands and the UI of Missions stay behind one experiment switch (off by default)
@@ -115,7 +115,9 @@ Invariants that layer 1 checks after each event of each scenario:
 - a repeated command gives the first receipt and makes no second effect;
 - each item is delivered at least one time and changes its state one time;
 - the count of live members is never more than the limit;
-- no automatic action runs on a worktree that a Mission uses.
+- no automatic action runs on a worktree that a Mission uses;
+- a note makes no item and starts no turn;
+- each brief that ends has one record, and no record changes after its write.
 
 ## Releases
 
@@ -123,21 +125,34 @@ Invariants that layer 1 checks after each event of each scenario:
 | --- | --- | --- | --- |
 | 1 — Building blocks | An agent gives work to agents in new worktrees and ends its turn. The results come to it as lines. It accepts or returns each one. A restart loses nothing. | T1–T3, A1a, A1b, A2, A3, A4a–A4c, A5a–A5c, A6a, A6b, A9 | 8 slices |
 | 2 — Ad hoc Missions | `prowl mission start --adhoc … --gate dev=prowl.review-loop` does in the product what the spike did with a script: a lead, members on demand, a review gate, a returned result. A Mission is a row in the sidebar, survives a restart, and keeps its worktree. | B1a, B13a, B1b, B1c, B2, B12, B3a, B4a, B5, B8, C3a, C3b | 6 slices |
-| 3 — Mission surfaces | Each surface has one row for each Mission. Needs You has its full UI. Missions close and archive by themselves, limits are settings, and the phone shows Missions. | B6, B7, B9, B10, B11, B3b, B4b, B13b, D7, D8, D9 | 2 slices |
-| 4 — Teams and memory | A team is a file that syncs and can be in a repository. The editor makes it. Agents keep personal, project, and team memory. | C1, C2, C3c, C3d, C4–C6, D1–D6, D10 | 5 slices |
+| 3 — Teams that learn | A Mission that worked becomes a team with one command or one click, and starts again by its name. Members write notes that each member can read. Each brief leaves a record in the store of its team, and agents keep personal, project, and team facts. The second Mission of a team starts with what the first one learned. | B14, C1, C7, C8, C5, D1–D3, D10, D11 | 4 slices |
+| 4 — Mission surfaces | Each surface has one row for each Mission. Needs You has its full UI. Missions close and archive by themselves, limits are settings, and the phone shows Missions. | B6, B7, B9, B10, B11, B3b, B4b, B13b, D7, D8, D9 | 2 slices |
+| 5 — Team definitions in depth | A team travels with a repository and binds its seats on each Mac. A seat can have a charter, a workflow role can be a seat, the editor makes a team, and Prowl has bundled teams. Memory has its Settings list and the tidy workflow. The scope is decided again after release 3. | C2, C3c, C3d, C4, C6, D4–D6 | 3 slices |
 | At any time | — | A1c, A7, A8 | — |
 
 Estimated size, from the spike measurement (S about 800 changed lines, M about 2,000, L about
 3,700; about 30% of them product code): release 1 about 34,000 lines, release 2 about 27,000,
-release 3 about 19,000, release 4 about 30,000, and 113,000 in total. The error is large (one
-data point, of a CLI slice): expect 70,000 to 120,000 lines, of which 20,000 to 35,000 are
-product code and more than half are tests. This is why the tests, and not a reading of the code,
-accept the work.
+release 3 about 18,000, release 4 about 19,000, release 5 about 18,000, and 119,000 in total.
+The error is large (one data point, of a CLI slice): expect 75,000 to 125,000 lines, of which
+20,000 to 35,000 are product code and more than half are tests. This is why the tests, and not
+a reading of the code, accept the work.
 
-D1, D2, D3, and D6 depend on nothing in releases 2 and 3 and can run next to them.
+**The order of releases 3 and 4.** They have no slice in common and no dependency on each
+other, so they can run side by side. When only one can run, release 3 is first: "a team gets
+better with use" is what this feature must prove, and release 2 already shows each Mission as
+a row in the sidebar. B14, C1, D1, D2, and D3 need nothing after B1b and can start during
+release 2.
+
+**Release 5 has no fixed scope.** Its slices are the plan of 2026-12-20 for team definitions.
+Before it starts, the person and the agents read what release 3 produced: which seats, shared
+texts, and gates the saved teams repeat, what members wrote in notes and read in records, and
+which facts they kept. That reading can change, split, or drop each slice of release 5. Nothing
+in releases 1 to 4 depends on them. The reason is in the plan: capable agents with a shared
+place and good commands organize themselves, and a template that is made before real use is a
+guess.
 
 A **checkpoint** (K1, K2, …) is a point inside a release where a named set of scenarios passes
-for the first time. It is a place to stop and look, not a release. A **gate** (G1 to G4) is the
+for the first time. It is a place to stop and look, not a release. A **gate** (G1 to G5) is the
 acceptance of a release. [slices.html](slices.html) shows the slices, their dependencies, the
 checkpoints, and the gates as one diagram (Chinese).
 
@@ -737,7 +752,222 @@ B1b → B1c → B12 → C3a → C3b.
   count, shows "coverage not verified", and the accept needs a reason; a review that ended on a
   clean commit shows that commit as reviewed.
 
-## Release 3 — Mission surfaces
+## Release 3 — Teams that learn
+
+A team is a lasting place, and a Mission is one piece of work in it. A Mission that worked
+becomes a team with one command or one click, and starts again by its name. Members write notes
+that each member can read. Each brief that ends leaves a record in the store of its team, and
+agents keep personal, project, and team facts. The second Mission of a team starts with what
+the first one learned.
+
+| ID | Slice | Size | Depends on | Status |
+| --- | --- | --- | --- | --- |
+| B14 | Mission notes | S–M | B1b | Planned |
+| C1 | Team bundle: format, discovery, validation | M | B1a | Planned |
+| C7 | Saved teams | M | C1, B1b, C3b | Planned |
+| C8 | Team guide and skill | S–M | C3b, B14 | Planned |
+| C5 | Start and save a team from the UI | M | C7, B5 | Planned |
+| D1 | Project identity | S | — | Planned |
+| D2 | Personal and project memory: store and CLI | M | D1 | Planned |
+| D3 | Index, injection, and removal from the index | M | D2, A3 | Planned |
+| D10 | Team memory | M | C7, D3, B3a | Planned |
+| D11 | Mission records | M | C7, D2, B14, B3a | Planned |
+
+**Order.** Two lanes: C1 → C7 → C5 for teams, and D1 → D2 → D3 → D10 for memory. D11 joins
+them: it needs the saved team, the store, and the notes. B14 and C8 are free. B14, C1, D1, D2,
+and D3 can start during release 2. The longest chain has 4 slices: D1 → D2 → D3 → D10.
+
+| Point | Name | After | What passes |
+| --- | --- | --- | --- |
+| K6 | A saved team | C7 | A team that was saved from an ad hoc Mission does what that Mission did, in scenario `saved-team`. |
+| K7 | The team remembers | D10, D11 | `team-learns` passes: the second Mission of a team finds the record and the facts of the first one. |
+| G3 | Release 3 | C5, C8, D10, D11 | The full pack, two live briefs of one saved team, and the list by hand. |
+
+**Acceptance of the release.**
+
+- Scenario pack: `notes`, `saved-team`, `team-learns`, and the memory tests with two clones of a
+  config repository.
+- Live: one saved team does two real briefs, one after the other, with a lead that has only the
+  skill and the guide. The second run is recorded. The reading of the recording answers three
+  questions: did members write notes and read them, did the lead of the second brief look at
+  the record of the first one, and which facts did the agents keep. These answers are the first
+  data for the scope of release 5.
+- By hand: the person starts an ad hoc team, saves it from its row, starts it by its name on a
+  second Mac after a sync, and reads the record of the first Mission there.
+
+### B14 — Mission notes
+
+- **Scope.** The notes of the plan. `prowl mission note --text - [--task <id>]` adds a note to
+  the Mission of the caller; `prowl mission notes [--mission <id>] [--since <number>]` reads
+  them. A note is a body file in the files of the Mission and a row with its number, author,
+  time, and task. Prowl delivers nothing for a note: no line, no item, no wake. `prowl task
+  read` and `prowl inbox read` name the count of notes that the caller did not read, with the
+  command. Writers: the members of the Mission. Readers: the members, each agent of the same
+  tree, and the person; an agent outside the tree is refused. A note is not open work for a
+  `result` report and excuses no obligation. The output says that notes are information from
+  other agents and names each author. A size limit, with an error that names it. The protocol
+  card gets the two commands and one line: write a note when a different member can need what
+  you found. `mission log` shows the event of each note. The slice works for ad hoc Missions
+  and needs no team.
+- **Verify.** Scenario `notes`: a developer writes a note; no turn starts for an idle member and
+  no item exists; the reviewer, which got no message, sees "1 new note" in its next `task read`
+  and reads it; the count is then zero. The lead of a second Mission of the same tree reads the
+  note and cannot write one there. An agent in no Mission and a member of a different tree are
+  refused. A `result` report is not refused for unread notes. A note that is over the limit is
+  refused, and nothing is saved. After a quit and a start, the notes and the read counts are
+  there.
+
+### C1 — Team bundle: format, discovery, validation
+
+- **Scope.** `*.pwlteam` with `team.yaml` (`prowl.team/v1`): seats (each with its profile), the
+  lead, the protocol text (the shared text of the team), and submit gates
+  (`gates.submit.<seat>.run`). The user and repository sources, with the rules of workflows;
+  `prowl.*` IDs are reserved for the bundled teams of C4. `prowl team list|validate|schema`. A
+  document package type for Finder, as for `.pwlworkflow`. The schema has the fields of the
+  slices of release 5 from the start (a seat with no profile, a charter file, named gate
+  values, `gates.result`, roles, children, limits), so that the format does not change later;
+  a team that uses one is valid and is listed as not startable, with the name of the slice.
+- **Verify.** `validate` works with Prowl closed and reports each error with its field. A
+  repository file wins over a user file with the same ID. `prowl.*` IDs are reserved. `team list`
+  shows a team that needs a later slice as not startable, with the reason.
+
+### C7 — Saved teams
+
+- **Scope.** The second step of a team in the plan. `prowl team save <mission> --as <id>
+  [--name …] [--protocol -]` writes an ad hoc Mission as a user bundle: its seats with the
+  profile of each, the lead, the gates of `--gate`, and the shared text (from `--protocol`, or
+  empty; the person edits the file later). The Mission that was saved becomes a Mission of the
+  new team. `prowl mission start <team>` starts a team whose seats all name a profile that
+  exists on this Mac; a seat with no profile, or with a profile that is not here, refuses the
+  start with the name of the seat (C2 adds the binding). The Mission keeps a frozen copy of the
+  bundle and the key of its team. The shared text goes to each member through the card path of
+  B1a. A second save with the same ID is refused without `--replace`.
+- **Out.** The edit and the delete of a team in the app (C6); until then a bundle is a folder
+  that the person edits. Charters for seats and seats that bind at start (C2).
+- **Verify.** Scenario `saved-team`: an ad hoc Mission with a review gate is saved, and a start
+  by the name of the team in a new worktree gives the same seats, profiles, and gate, and
+  passes the steps of `the-spike`. An edit of the bundle does not change a Mission that runs.
+  A team whose seat names a profile that was deleted is refused with the name of the seat.
+  After a sync, the team starts on a second Mac with no question. `team save` of a Mission that
+  is not ad hoc is refused.
+
+### C8 — Team guide and skill
+
+- **Scope.** `prowl team guide [<topic>]` prints the guide for leads from the app, so that it is
+  the same version as the commands; it lists only commands that exist in the build. The guide
+  has the rules that the spike found: one task is one change that a reviewer can read; a
+  request for work is a task; read the facts of a submission before an accept; give no new
+  writing task in the worktree while a gate reviews it. It also says how a team learns: write a
+  note when a different member can need what you found; read the notes of the tree and search
+  the records of the team before you plan a new brief; keep a fact when it is true for the next
+  Mission too. The bundled `prowl-team` skill is a short entry that tells an agent when to
+  start a Mission, when to save a team, and to read that guide; `prowl skills install` installs
+  it with `prowl-cli`. Manual pages in `docs/components/`.
+- **Verify.** Each command that the guide names exists (a test reads the guide). The live run
+  of release 3 uses a lead that has only the skill and the guide; the differences between its
+  commands and the scenario are read and settled, as the rule for drift says.
+
+### C5 — Start and save a team from the UI
+
+- **Scope.** A **Start a team** section in the Agents popover and "Start Team: <name>" in the
+  Command Palette. The start sheet: seats and their profiles, worktree (current or new), brief.
+  The sheet opens only when something is not decided. **Save as Team** on the row of an ad hoc
+  Mission (B5) and in the Command Palette; it asks for the name and does what `team save` does.
+- **Verify.** A saved team starts with one click. A file with errors is listed dimmed with its
+  reason. An ad hoc Mission that is saved from its row is in the list at once, and its row
+  shows the name of the team.
+
+### D1 — Project identity
+
+- **Scope.** A project ID from the normalized `origin` URL (`host/owner/repo`). The folder
+  `~/.prowl/config/memory/projects/<project-id>/` uses it as its name, with a rule that makes
+  the ID a safe folder name. A repository with no `origin` has no ID unless the
+  person sets one; its memory is local (the storage table of the plan).
+- **Verify.** Two clones and all worktrees of one repository give the same ID over SSH and
+  HTTPS URLs. A fork gives a different ID. Two groups on one host, one repository name on two
+  ports of one host, and a path with more than two parts give different IDs. Two local
+  repositories with no `origin` do not share a store.
+
+### D2 — Personal and project memory: store and CLI
+
+- **Scope.** One store type for the memory tree of the plan (`~/.prowl/config/memory/`): a store
+  is a folder with one file for each fact and `archive/` for the retirement records, and the
+  kind of the store is only its key. This slice adds the stores `profiles/<profile-uuid>/` and
+  `projects/<project-id>/`. Fact files have frontmatter (title, source profile, Mission, task,
+  time, optional expiry). `prowl memory add --to me|project`, `list`, `show`,
+  `search`, `retire <id> --reason`. `--to team` fails with a clear error until D10. A write is
+  effective at once. A project with the switch "keep on this Mac" has its store in
+  `~/.prowl/state/memory/projects/`. The rules of the plan for two Macs: unique file names, no change to a fact
+  file, a retirement is a new file, and expiry is a date that a reader checks. `--to me` needs a
+  profile; an agent with none gets an error. The protocol card of a member (B1a) gets the memory
+  commands when both slices exist.
+- **Verify.** Two agents add facts at the same time with no loss. A fact that one agent
+  retires is out of `memory list` and shows the reason and the name of the agent with
+  `--retired`. Two clones of one config repository retire the same fact and expire a second one;
+  `prowl sync` merges them with no conflict. A repository with no `origin` writes nothing to the
+  config folder. A personal fact is in `config/memory/profiles/`, and the folder of the profile in
+  `config/profiles/` does not change. `prowl sync` carries the new tree with no change to its
+  rules.
+
+### D3 — Index, injection, and removal from the index
+
+- **Scope.** A generated `MEMORY.md` for each store, in `~/.prowl/state/memory/` with the same
+  folders as the config tree (not synced; made again after a change or a pull). An agent that Prowl starts from a profile gets the indexes
+  of its personal store and of the project store at launch. Each line of an index names the source of its fact, and the injected text says that
+  facts are information and not instructions. `prowl memory show` gives the source of a fact, and
+  a retirement works from this slice, so that a wrong fact can leave before the Settings list of
+  D4 exists. Read counts stay in the coordination
+  store. When a store has more than 200 facts that can be in the index, the facts that were read
+  least recently leave it.
+- **Verify.** A new agent in a project sees a fact that another agent wrote there. With 201
+  facts, the index has 200 lines, and `memory search` finds the fact that left. Two Macs with
+  different read counts have different indexes, and `prowl sync` has nothing to commit.
+
+### D10 — Team memory
+
+- **Scope.** The team store of the plan, `config/memory/teams/<team-key>/`, with the store type
+  of D2, and `prowl memory add --to team`. A
+  member of a Mission of a saved team gets the index of the team store with its card. When the
+  parent accepts the result of such a Mission, the lead gets one item that starts a turn: write
+  what the team learned. When D11 exists, the item names the record of the brief, so the lead
+  writes only what the record does not show. It is best effort and not an obligation: the Mission stays completed, and
+  there is no nudge. A close drops the item when the lead did not take it. When the lead works on
+  it, the close protection applies, as for each working agent: a close needs force, and a timer
+  tries again the next day. An ad hoc Mission has no team store and gets no such item; after
+  `team save` it is a Mission of the team and gets it.
+- **Verify.** A user team and a repository team with the same ID keep their facts apart. A write for
+  a repository team goes to `config/memory/teams/`, makes no file in the repository and no
+  folder in `config/teams/`, and `team list` does not change. A lead gets
+  the item once after the accept. A close before the delivery works with no force; a close while
+  the lead writes lists its pane. An ad hoc Mission gets no item.
+
+### D11 — Mission records
+
+- **Scope.** The records of the plan. When a brief ends (the parent accepts the `result`, or
+  the Mission closes with an open brief), Prowl writes one record: the team, the project, the
+  branch, the members with their seats and profiles, the brief, each submission of the result
+  with its adjudication, the tasks with their counts of returns, the final verdict of each
+  gate, the measured facts of the last submission, and the notes. The text is copied in. The
+  record is one file with a unique name in `records/` of the team store
+  (`config/memory/teams/<team-key>/records/`); Prowl writes the file first and never changes
+  it. An ad hoc Mission has its records in the files of the Mission, and `team save` copies
+  them into the new store. A Mission in a project that stays on this Mac writes to
+  `~/.prowl/state/memory/teams/<team-key>/records/`. `prowl memory search --records` and
+  `prowl memory show` read records; the output says that a record is information. Records are
+  not in the index; when D10 exists, the index of a team store ends with one line that names
+  the count of records and the command. A size limit: the part with the notes is cut and says
+  so. Prowl removes no record by itself.
+- **Verify.** Scenario `team-learns`: a saved team completes a brief with one returned task and
+  a gate; after the accept, one record is in the store with the brief, the result, the reason
+  of the return, the verdict, and the notes. A second Mission of the team finds it with `memory
+  search --records`, and its index has the line with the count. A forced close with an open
+  brief leaves a record that says so. A quit between the accept and the write gives one record
+  after the start, not two and not none. Two clones of one config repository each complete a
+  brief of the same team; `prowl sync` merges them with no conflict. A project with "keep on
+  this Mac" writes nothing to the config folder. The records of an ad hoc Mission are in the
+  team store after `team save`.
+
+## Release 4 — Mission surfaces
 
 Each surface has one row for each Mission: Active Agents, the Agent Island, the toolbar, tabs,
 and the Shelf. Needs You has its full UI. Missions close and archive by themselves, limits are
@@ -762,7 +992,7 @@ B7, B3b → B13b, B9 → D8. The longest chain has 2 slices: B6 → B7.
 
 | Point | Name | After | What passes |
 | --- | --- | --- | --- |
-| G3 | Release 3 | B7, B9, B11, B4b, B13b, D7, D8, D9 | The full pack and the list by hand for each surface. |
+| G4 | Release 4 | B7, B9, B11, B4b, B13b, D7, D8, D9 | The full pack and the list by hand for each surface. |
 
 **Acceptance of the release.**
 
@@ -878,72 +1108,62 @@ B7, B3b → B13b, B9 → D8. The longest chain has 2 slices: B6 → B7.
 - **Verify.** The canvas of a Mission shows its members only, and the general canvas does not
   change.
 
-## Release 4 — Teams and memory
+## Release 5 — Team definitions in depth
 
-A team is a file that syncs with the config folder or travels with a repository; the editor
-makes it; a workflow role can be a seat. Agents keep personal, project, and team memory.
+A team travels with a repository and binds its seats on each Mac. A seat can have a charter, a
+workflow role can be a seat, the editor makes a team, and Prowl has bundled teams. Memory has
+its Settings list and the tidy workflow.
+
+**The scope of this release is decided again after release 3** (see Releases). The table is the
+plan of 2026-12-20 with the parts that moved to release 3 taken out.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| C1 | Team bundle: format, discovery, validation | M | B1a | Planned |
-| C2 | Start from a bundle: binding, frozen copy, charters | L | C1, B1b | Planned |
-| C3c | Gates in team files | M | C2, C3b | Planned |
+| C2 | Team files in depth: binding and charters | L | C7 | Planned |
+| C3c | Gates in team files: named values and the result gate | M | C7 | Planned |
 | C3d | Workflow roles that bind to seats | M | C3c | Planned |
-| C4 | Bundled teams, team guide and skill, `team save` | M | C2, C3c | Planned |
-| C5 | Start a team from the UI | M | C2 | Planned |
+| C4 | Bundled teams | S–M | C2, C3c | Planned |
 | C6 | Settings › Agents › Teams editor | L | C2, C3d | Planned |
-| D1 | Project identity | S | — | Planned |
-| D2 | Personal and project memory: store and CLI | M | D1 | Planned |
-| D3 | Index, injection, and removal from the index | M | D2, A3 | Planned |
 | D4 | Memory in Settings; changes to rules need approval | M | D2, B2, C1 | Planned |
 | D5 | Tidy workflow | M | D3, B2 | Planned |
 | D6 | Clone a profile with a Dedicated Home | S–M | — | Planned |
-| D10 | Team memory | M | C2, D3, B3a | Planned |
 
-**Order.** Two lanes with no link: C1 → C2 → C3c → C3d → C6 for teams, and D1 → D2 → D3 → D10
-for memory. D1, D2, D3, and D6 can start during release 2 or 3. The longest chain has 5 slices:
-C1 → C2 → C3c → C3d → C6.
+**Order.** C3c → C3d → C6 is the chain; C2 runs next to it and C6 needs both. C4 follows C2 and
+C3c. D4, D5, and D6 are free. The longest chain has 3 slices: C3c → C3d → C6.
 
 | Point | Name | After | What passes |
 | --- | --- | --- | --- |
-| K6 | A team from a file | C3c | A team file does what the ad hoc team of release 2 did, in scenario `the-spike`. |
-| G4 | Release 4 | C4, C5, C6, D4, D5, D6, D10 | The full pack, one live task for each bundled team, and the list by hand. |
+| G5 | Release 5 | C4, C6, D4, D5, D6 | The full pack, one live task for each bundled team, and the list by hand. |
 
 **Acceptance of the release.**
 
-- Scenario pack: `team-file`, `shared-reviewer`, one recorded scenario for each bundled team,
-  and the memory tests with two clones of a config repository.
+- Scenario pack: `team-file`, `shared-reviewer`, and one recorded scenario for each bundled
+  team.
 - Live: each bundled team does one real task.
-- By hand: the person makes a team in the editor, starts it on a second Mac after a sync, and
-  reads the memory list in Settings.
+- By hand: the person makes a team in the editor, starts a repository team on a second Mac
+  after one binding question, and reads the memory list in Settings.
 
-### C1 — Team bundle: format, discovery, validation
+### C2 — Team files in depth: binding and charters
 
-- **Scope.** `*.pwlteam` with `team.yaml` (`prowl.team/v1`): seats, lead,
-  protocol, workflows, gates, children, limits. Three sources with the rules of workflows.
-  `prowl team list|validate|schema`. A document package type for Finder, as for `.pwlworkflow`.
-- **Verify.** `validate` works with Prowl closed and reports each error with its field. A
-  repository file wins over a user file with the same ID. `prowl.*` IDs are reserved. `team list`
-  shows a team that needs a later slice as not startable, with the reason.
-
-### C2 — Start from a bundle: binding, frozen copy, charters
-
-- **Scope.** `prowl mission start <team>`. Seats bind to local profiles (remembered choice,
-  `suggest`, Recommended, question). The Mission keeps a frozen copy. The charter of each seat
-  and the protocol text of the team go through the card path of B1a; this slice adds the Codex
-  path (`-c developer_instructions`). A seat that starts `on-start` or `on-demand`.
+- **Scope.** A seat that names no profile binds to a local profile at start (remembered choice,
+  `suggest`, Recommended, question), so that a team can travel with a repository and start on
+  the Mac of a different person. One charter file for each seat; it goes with the shared text
+  through the card path of B1a, and this slice adds the Codex path (`-c
+  developer_instructions`). A seat that starts `on-start` or `on-demand`. The `children` and
+  `limits` fields of the team file.
 - **Verify.** Scenario `team-file`: a team from a repository starts on a Mac with different profile names after one
   binding question. The charter of a lead is still active after a context compaction in Claude
   Code (manual test) and the result for Codex is recorded.
 
-### C3c — Gates in team files
+### C3c — Gates in team files: named values and the result gate
 
-- **Scope.** Gates in a team file: `gates.submit.<seat>: { run: <workflow>, verdict: <value>,
-  summary: <value> }` for each workflow, and `gates.result: { sections: […] }` for the `result`
-  report. `team validate` checks that the workflow and the named values exist.
-- **Verify.** A team file with a `review` gate behaves as the ad hoc gate of C3b in scenario
-  `the-spike`. A `result` report with a missing section is refused. `validate` reports a gate
-  that names a value that the workflow does not have.
+- **Scope.** A submit gate with named values: `gates.submit.<seat>: { run: <workflow>, verdict:
+  <value>, summary: <value> }`, for a workflow other than Review Loop, and `gates.result: {
+  sections: […] }` for the `result` report. `team validate` checks that the workflow and the
+  named values exist. (A saved team already keeps the gate of its ad hoc Mission: C1 and C7.)
+- **Verify.** A team file with a gate of a test workflow gives the verdict of that workflow in
+  the line of the lead. A `result` report with a missing section is refused. `validate` reports
+  a gate that names a value that the workflow does not have.
 
 ### C3d — Workflow roles that bind to seats
 
@@ -968,27 +1188,13 @@ C1 → C2 → C3c → C3d → C6.
   the pane of the reviewer closes in the middle of a run, Relaunch Role starts the member again
   and the run ends with its verdict. A workflow that runs outside a Mission is not changed.
 
-### C4 — Bundled teams, team guide and skill, `team save`
+### C4 — Bundled teams
 
-- **Scope.** Bundled teams Solo, Feature Team, Review Desk. `prowl team guide [<topic>]` prints
-  the guide for leads and for authors of team files from the app, so that it is the same version
-  as the commands. The guide has the rules that the spike found: one task is one change that a
-  reviewer can read; a request for work is a task; read the facts of a submission before an
-  accept; give no new writing task in the worktree while a gate reviews it. The bundled
-  `prowl-team` skill is a short entry that tells an agent when to start a Mission and to read that
-  guide; `prowl skills install` installs it with `prowl-cli`. `prowl team save <mission> --as
-  <id>` writes an ad hoc team as a bundle. Manual pages in `docs/components/`.
+- **Scope.** Bundled teams. The first list was Solo, Feature Team, and Review Desk; which
+  teams Prowl ships, and what each one holds, is decided from the saved teams of real use (the
+  reading before release 5). A bundled team is an example and a start, not a fixed hierarchy.
 - **Verify.** Each bundled team passes `validate`, has one recorded scenario from a live run,
-  and replays it. A saved team
-  starts again with the same seats.
-
-### C5 — Start a team from the UI
-
-- **Scope.** A **Start a team** section in the Agents popover and "Start Team: <name>" in the
-  Command Palette. The start sheet: seats and their profiles, worktree (current or new), brief.
-  The sheet opens only when something is not decided.
-- **Verify.** A team whose seats are bound starts with one click. A file with errors is listed
-  dimmed with its reason.
+  and replays it.
 
 ### C6 — Settings › Agents › Teams editor
 
@@ -996,52 +1202,6 @@ C1 → C2 → C3c → C3d → C6.
   workflows, gates, child teams, limits; **Create with Agent**. The editor writes the bundle.
 - **Verify.** A team that is made in the editor passes `validate` and starts. An edit does not
   change a Mission that runs.
-
-### D1 — Project identity
-
-- **Scope.** A project ID from the normalized `origin` URL (`host/owner/repo`). The folder
-  `~/.prowl/config/memory/projects/<project-id>/` uses it as its name, with a rule that makes
-  the ID a safe folder name. A repository with no `origin` has no ID unless the
-  person sets one; its memory is local (the storage table of the plan).
-- **Verify.** Two clones and all worktrees of one repository give the same ID over SSH and
-  HTTPS URLs. A fork gives a different ID. Two groups on one host, one repository name on two
-  ports of one host, and a path with more than two parts give different IDs. Two local
-  repositories with no `origin` do not share a store.
-
-### D2 — Personal and project memory: store and CLI
-
-- **Scope.** One store type for the memory tree of the plan (`~/.prowl/config/memory/`): a store
-  is a folder with one file for each fact and `archive/` for the retirement records, and the
-  kind of the store is only its key. This slice adds the stores `profiles/<profile-uuid>/` and
-  `projects/<project-id>/`. Fact files have frontmatter (title, source profile, Mission, task,
-  time, optional expiry). `prowl memory add --to me|project`, `list`, `show`,
-  `search`, `retire <id> --reason`. `--to team` fails with a clear error until D10. A write is
-  effective at once. A project with the switch "keep on this Mac" has its store in
-  `~/.prowl/state/memory/projects/`. The rules of the plan for two Macs: unique file names, no change to a fact
-  file, a retirement is a new file, and expiry is a date that a reader checks. `--to me` needs a
-  profile; an agent with none gets an error. The protocol card of a member (B1a) gets the memory
-  commands when both slices exist.
-- **Verify.** Two agents add facts at the same time with no loss. A fact that one agent
-  retires is out of `memory list` and shows the reason and the name of the agent with
-  `--retired`. Two clones of one config repository retire the same fact and expire a second one;
-  `prowl sync` merges them with no conflict. A repository with no `origin` writes nothing to the
-  config folder. A personal fact is in `config/memory/profiles/`, and the folder of the profile in
-  `config/profiles/` does not change. `prowl sync` carries the new tree with no change to its
-  rules.
-
-### D3 — Index, injection, and removal from the index
-
-- **Scope.** A generated `MEMORY.md` for each store, in `~/.prowl/state/memory/` with the same
-  folders as the config tree (not synced; made again after a change or a pull). An agent that Prowl starts from a profile gets the indexes
-  of its personal store and of the project store at launch. Each line of an index names the source of its fact, and the injected text says that
-  facts are information and not instructions. `prowl memory show` gives the source of a fact, and
-  a retirement works from this slice, so that a wrong fact can leave before the Settings list of
-  D4 exists. Read counts stay in the coordination
-  store. When a store has more than 200 facts that can be in the index, the facts that were read
-  least recently leave it.
-- **Verify.** A new agent in a project sees a fact that another agent wrote there. With 201
-  facts, the index has 200 lines, and `memory search` finds the fact that left. Two Macs with
-  different read counts have different indexes, and `prowl sync` has nothing to commit.
 
 ### D4 — Memory in Settings; changes to rules need approval
 
@@ -1079,22 +1239,6 @@ C1 → C2 → C3c → C3d → C6.
 - **Verify.** A source with an invented key in an environment row gives a clone with no such row,
   in the CLI and in Settings. The clone of a profile that signs in through its home asks for
   sign-in, and loads the copied instructions.
-
-### D10 — Team memory
-
-- **Scope.** The team store of the plan, `config/memory/teams/<team-key>/`, with the store type
-  of D2, and `prowl memory add --to team`. A
-  member of a Mission from a bundle gets the index of the team store with its charter. When the
-  parent accepts the result of such a Mission, the lead gets one item that starts a turn: write
-  what the team learned. It is best effort and not an obligation: the Mission stays completed, and
-  there is no nudge. A close drops the item when the lead did not take it. When the lead works on
-  it, the close protection applies, as for each working agent: a close needs force, and a timer
-  tries again the next day. An ad hoc Mission has no team store and gets no such item.
-- **Verify.** A user team and a repository team with the same ID keep their facts apart. A write for
-  a bundled team goes to `config/memory/teams/`, makes no folder in `config/teams/`, and `team
-  list` does not change. A lead gets
-  the item once after the accept. A close before the delivery works with no force; a close while
-  the lead writes lists its pane. An ad hoc Mission gets no item.
 
 ## At any time
 
@@ -1142,3 +1286,5 @@ Slices that no other slice needs. They can go into each release.
 - Team memory or project memory that is committed to a repository for all contributors.
 - Aliases that join a fork and its upstream into one project.
 - A headless mode of the app. Layer 3 runs with a window session.
+- One list of notes for a team that all its Missions write to at the same time.
+- A session of an agent that lives in more than one Mission.
