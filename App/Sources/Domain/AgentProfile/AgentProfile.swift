@@ -30,6 +30,18 @@ nonisolated enum AgentProfileRuntime: String, Codable, CaseIterable, Identifiabl
 
   var id: String { rawValue }
 
+  /// The runtimes that Settings offers, plus `selected` so that a picker can show the stored value.
+  /// The Debug stub is only for the acceptance runner, which adds it through the CLI. The everyday
+  /// Debug app can share its settings file with Release, and Release cannot decode a stub profile.
+  static func selectableCases(including selected: Self? = nil) -> [Self] {
+    allCases.filter { runtime in
+      #if DEBUG
+        if runtime == .stub { return runtime == selected }
+      #endif
+      return true
+    }
+  }
+
   var agent: DetectedAgent {
     switch self {
     case .claude: .claude

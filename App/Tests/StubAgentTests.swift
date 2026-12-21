@@ -77,6 +77,15 @@
       step(.init(root: .done), .idle, "osc.done")
     }
 
+    @Test func settingsDoNotOfferTheStub() throws {
+      let others = AgentProfileRuntime.allCases.filter { $0 != .stub }
+      #expect(AgentProfileRuntime.selectableCases() == others)
+      #expect(AgentProfileRuntime.selectableCases(including: .claude) == others)
+      // The editor of a stub profile that the runner added must still show its runtime.
+      #expect(AgentProfileRuntime.selectableCases(including: .stub) == AgentProfileRuntime.allCases)
+      #expect(AgentProfileRuntime(rawValue: "prowl-stub") == .stub)
+    }
+
     @Test func profileRegistersTurnSignals() throws {
       let runtime = try #require(AgentRuntimeAdapterRegistry.adapter(for: .stub))
       let hooks = try #require(runtime.signalHooks)
