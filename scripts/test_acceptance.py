@@ -1,9 +1,11 @@
 from contextlib import nullcontext
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from acceptance import run
 
@@ -92,6 +94,51 @@ class TestAcceptanceSignals(unittest.TestCase):
 
         with patch.object(self.app, "run", reply), self.assertRaisesRegex(AssertionError, "signal"):
             self.app.refusal("worker")
+
+
+class TestInstance(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        with patch.object(run.subprocess, "run"):
+            self.app = run.Instance(Path("Debug.app"), Path(tmp.name))
+        self.app.logs.mkdir()
+
+    def test_failed_quit_kills_the_process_group_and_the_panes(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        self.app.process = process
+        quit = subprocess.TimeoutExpired("prowl-stub", 10)
+        with patch.object(run, "descendants", return_value={2000, 2001}), \
+             patch.object(run.subprocess, "run", side_effect=quit), \
+             patch.object(run.os, "killpg") as killpg, \
+             patch.object(run.os, "kill", side_effect=[None, ProcessLookupError()]) as kill, \
+             self.assertRaises(subprocess.TimeoutExpired):
+            self.app.stop()
+        killpg.assert_called_once_with(1234, signal.SIGKILL)
+        self.assertCountEqual(kill.call_args_list, [call(2000, signal.SIGKILL), call(2001, signal.SIGKILL)])
+        process.wait.assert_called_once_with()
+        self.assertIsNone(self.app.process)
+
+
+class TestSignals(unittest.TestCase):
+    def test_terminate_and_hangup_run_the_cleanup(self):
+        child = """
+import os, signal, sys
+from acceptance import run
+run.install_signal_handlers()
+try:
+    os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+    signal.pause()
+finally:
+    sys.stdout.write("cleaned")
+"""
+        for name in ("SIGTERM", "SIGHUP"):
+            with self.subTest(signal=name):
+                result = subprocess.run([sys.executable, "-c", child, name], capture_output=True, text=True,
+                                        cwd=Path(__file__).resolve().parent, timeout=10)
+                self.assertEqual(result.returncode, 128 + getattr(signal, name))
+                self.assertEqual(result.stdout, "cleaned")
 
 
 class TestPrivateBundle(unittest.TestCase):

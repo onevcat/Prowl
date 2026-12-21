@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -149,15 +150,21 @@ class Instance:
         if self.process is None:
             return
         process = self.process
+        children = descendants(process.pid)
         try:
             require(process.poll() is None, "The app exited before quit")
-            children = descendants(process.pid)
             subprocess.run([self.stub, "--quit", str(process.pid)], check=True, timeout=10, env=self.env)
             require(process.wait(15) == 0, "The app did not quit normally")
             require(not self.socket.exists(), "Quit left a socket")
         finally:
             if process.poll() is None:
-                process.kill()
+                # The normal quit failed. The app has its own process group, and the pane
+                # shells have their own sessions.
+                for pid, kill in ((process.pid, os.killpg), *((child, os.kill) for child in children)):
+                    try:
+                        kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
                 process.wait()
             self.process = None
         for name in ("pid", "job"):
@@ -333,7 +340,21 @@ def delivery_states(app):
     print("PASS delivery-states, quit and restart", flush=True)
 
 
+def exit_on_signal(signum, frame):
+    # The default action skips the cleanup in the finally blocks. Ignore a second signal,
+    # so that it cannot stop the cleanup.
+    for other in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(other, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+def install_signal_handlers():
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, exit_on_signal)
+
+
 if __name__ == "__main__":
+    install_signal_handlers()
     bundle = Path(sys.argv[1]).resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
     output = Path("build/acceptance").resolve()
