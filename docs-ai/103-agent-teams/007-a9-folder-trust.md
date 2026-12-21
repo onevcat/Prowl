@@ -92,12 +92,31 @@ What this means for Missions:
 - The Codex override is a candidate for a later mapping only with a way to give any path; it is
   not used now.
 
+## Verification
+
+Pi 1.10.0 on mbp14, in an isolated Debug instance built from `7e2313c8a` (the head after the
+review; the final head only merges `main` with T1 into it). The repository had
+`.agents/skills/x/SKILL.md` and `.pi/settings.json`, and the new worktree was a linked worktree
+outside the repository folder. Every prompt was answered "Do not trust (this session only)", and
+`~/.pi/agent/trust.json` had the same hash before and after.
+
+| Case | Result |
+| --- | --- |
+| Option off, new worktree: the prompt is shown | PASS |
+| Option on, new worktree: no prompt; the line starts with `cd '<worktree>' &&` and has `--approve` once, before the managed hook argument | PASS |
+| Option on, `--path` to a folder outside all Prowl projects: no `--approve`, the prompt is shown | PASS |
+| A plain folder project without `.git`: no `--approve`, the prompt is shown | PASS |
+| A plain folder project with `.git` | SKIPPED: `prowl projects add` refuses it; `aPlainFolderProjectWithAGitEntryIsNotTrusted` covers it |
+
+The pane text is in the pull request.
+
 ## Open items
 
 - Plain folder projects (`Repository.Kind.plain`) are not trusted. onevclaw asks onevcat at G1
   whether to widen it.
-- The Verify of the slice (a Pi profile with the option on starts in a new worktree with no
-  trust prompt; the same profile in a folder that is not a Prowl project still asks) runs on
-  mbp14: the Pi of mini is broken and older than 0.79.0, and is not reinstalled for this slice.
+- The editor toggle was not checked in the window; feature and CLI tests cover it. G1 adds a
+  window image with the window export of T2.
+- A Pi older than 0.79.0 was not run: the Pi of mini is broken and older than 0.79.0, and is not
+  reinstalled for this slice.
 - A mapping for another runtime needs a measured one-launch argument first; the table above
   names the candidates.
