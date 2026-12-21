@@ -242,7 +242,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
       # All slices build the same Debug app. Run the pane scenario once on its own copy.
-      - name: Run acceptance (delivery-states)
+      - name: Run acceptance (delivery-states, message-states)
         id: acceptance
         if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
         timeout-minutes: 5

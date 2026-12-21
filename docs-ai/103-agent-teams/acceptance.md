@@ -1,13 +1,13 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`. It needs no model, account, Accessibility permission or installed CLI.
+`delivery-states`, then `message-states` on the same data directory. It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
-**Run acceptance (delivery-states)** in **build (0)** and the **acceptance-logs-…** artifact.
-The step has a five-minute timeout.
+**Run acceptance (delivery-states, message-states)** in **build (0)** and the **acceptance-logs-…** artifact.
+The step has a five-minute timeout. `message-states` adds about half a minute.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -41,6 +41,8 @@ The runner copies a script for each pane before it sends a line. See
 `scripts/acceptance/delivery-states.json`. Each key matches the first line of one input.
 The stub reads a bracketed paste as a unit, echoes it in the composer and waits for Enter.
 A dispatch starts with `[Prowl] ` and includes the completion protocol after the first line.
+A `prowl message` line is one line, `[Prowl] <sender>: <text>`; the key is the whole line
+(`scripts/acceptance/message-states.json`).
 A key selects an ordered list of actions. An unknown key or action stops the stub with an error.
 
 | Action | Effect |

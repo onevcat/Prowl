@@ -223,9 +223,7 @@ final class AgentDispatchCommandHandler: CommandHandler {
     target: TabResolvedTarget, text: String, needsReceipt: Bool, policy: AgentDraftPolicy
   ) async -> CommandResponse? {
     // A blocked agent has no composer either, so its reason comes before the composer check.
-    guard needsReceipt else {
-      return humanInputRefusal(target: target) ?? protectionRefusal(target, text: text, policy: policy)
-    }
+    guard needsReceipt else { return humanInputRefusal(target: target, text: text, policy: policy) }
     if let refusal = remoteAgentRefusal(conditionSnapshot(target), target: target, needsReceipt: needsReceipt) {
       return refusal
     }
@@ -250,38 +248,39 @@ final class AgentDispatchCommandHandler: CommandHandler {
 
   /// Human input goes in as typed text, also while the agent works: the agent queues or steers
   /// it by its own rules, as with the Mac keyboard (docs-ai 089 S6). Only automation waits for
-  /// the turn to end. A question or a permission on screen would take the text as its answer,
-  /// so a blocked agent is refused. A `needs-input` level alone does not refuse: it stays until
-  /// the turn ends, also after the question was answered, and like any level that predates the
-  /// call it counts only where the detector agrees. The input protection still requires an
-  /// empty composer, which a question or permission on screen does not leave.
-  private func humanInputRefusal(target: TabResolvedTarget) -> CommandResponse? {
+  /// the turn to end. The rule is `AgentInputReadiness`, which `prowl message` shares.
+  private func humanInputRefusal(
+    target: TabResolvedTarget, text: String, policy: AgentDraftPolicy
+  ) -> CommandResponse? {
     let snapshot = conditionSnapshot(target)
-    guard snapshot.isLive else {
+    switch AgentInputReadiness.evaluate(snapshot, protection: { inputProtection(target, text, policy) }) {
+    case .ready:
+      return nil
+    case .gone:
       return failure(
         code: CLIErrorCode.agentGone,
         message: "The selected agent pane is gone.",
         details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals)
       )
-    }
-    guard snapshot.agent != nil else {
+    case .noAgent:
       return failure(
         code: CLIErrorCode.agentNotFound,
         message: "The selected pane hosts no detected agent to send the message to.",
         details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals)
       )
-    }
-    let state = AgentConditionEvidence.normalizedState(snapshot)
-    guard AgentConditionEvidence.detectorReports(.blocked, normalizedState: state) else { return nil }
-    return failure(
-      code: CLIErrorCode.dispatchTargetBusy,
-      message: "The pane's agent waits for an answer. Answer it before you send a message.",
-      details: AgentDispatchErrorDetails(
-        target: TabTarget(from: target),
-        observation: heuristicObservation(snapshot, state: state),
-        signals: snapshot.signals
+    case .blocked(let state):
+      return failure(
+        code: CLIErrorCode.dispatchTargetBusy,
+        message: "The pane's agent waits for an answer. Answer it before you send a message.",
+        details: AgentDispatchErrorDetails(
+          target: TabTarget(from: target),
+          observation: heuristicObservation(snapshot, state: state),
+          signals: snapshot.signals
+        )
       )
-    )
+    case .inputRefused(let refusal):
+      return refusalFailure(refusal, target: target)
+    }
   }
 
   /// Nil when the pane hosts an idle agent; otherwise the structured refusal.

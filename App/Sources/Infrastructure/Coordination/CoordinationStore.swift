@@ -12,9 +12,18 @@ final class CoordinationStore {
 
   struct HeldMessage: Equatable {
     let id: String
+    /// The sender as the delivered line names it.
     let sender: String
+    /// The pane UUID.
     let target: String
     let text: String
+  }
+
+  /// How a held message leaves the store. A dropped message is never delivered; the event's
+  /// actor names the cause (`app.restart`, `app.pane-closed`, `app.agent-gone`).
+  enum HeldMessageExit: Equatable {
+    case delivered
+    case dropped(cause: String)
   }
 
   @TaskLocal static var actor = "app"
@@ -31,6 +40,7 @@ final class CoordinationStore {
     try storage.prepare(bodies)
     try database.migrate()
     try interruptPending()
+    try dropHeldMessages()
   }
 
   private func interruptPending() throws {
@@ -44,6 +54,24 @@ final class CoordinationStore {
       for row in rows {
         try event("dispatch.interrupted", id: row[0], actor: "app.restart", at: time)
       }
+    }
+  }
+
+  /// A restored pane is a new surface, so no held message can find its target again (A2).
+  private func dropHeldMessages() throws {
+    let rows = try database.run("SELECT id, body FROM held_messages ORDER BY rowid")
+    guard !rows.isEmpty else { return }
+    let time = Date()
+    try database.transaction {
+      try database.run("DELETE FROM held_messages")
+      for row in rows {
+        try event("message.dropped", id: row[0], actor: "app.restart", at: time)
+      }
+    }
+    for name in rows.map({ $0[1] }) where UUID(uuidString: name) != nil {
+      let url = bodies.appending(path: name)
+      guard (try? storage.validate(url, allowMissing: true)) != nil else { continue }
+      try? FileManager.default.removeItem(at: url)
     }
   }
 
@@ -161,7 +189,7 @@ final class CoordinationStore {
       try database.run(
         "INSERT INTO held_messages(id, sender, target, body) VALUES (?, ?, ?, ?)",
         [message.id, message.sender, message.target, body])
-      try event("message.held", id: message.id, actor: message.sender)
+      try event("message.held", id: message.id, actor: Self.actor)
     }
   }
 
@@ -172,7 +200,7 @@ final class CoordinationStore {
     }
   }
 
-  func removeHeldMessage(id: String) throws {
+  func removeHeldMessage(id: String, exit: HeldMessageExit) throws {
     guard
       let name = try database.run("SELECT body FROM held_messages WHERE id = ?", [id]).first?.first
     else { return }
@@ -180,7 +208,10 @@ final class CoordinationStore {
     try storage.validate(bodies.appending(path: name), allowMissing: true)
     try database.transaction {
       try database.run("DELETE FROM held_messages WHERE id = ?", [id])
-      try event("message.removed", id: id, actor: Self.actor)
+      switch exit {
+      case .delivered: try event("message.delivered", id: id, actor: Self.actor)
+      case .dropped(let cause): try event("message.dropped", id: id, actor: cause)
+      }
     }
     try? FileManager.default.removeItem(at: bodies.appending(path: name))
   }

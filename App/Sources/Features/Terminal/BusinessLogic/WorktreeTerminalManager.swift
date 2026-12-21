@@ -25,6 +25,8 @@ final class WorktreeTerminalManager {
   @ObservationIgnored private var deferredForwardingRecords: [UUID: CodexForwardingRecord] = [:]
   @ObservationIgnored private let agentObservationStore: AgentObservationStore
   @ObservationIgnored private let agentDispatchStore: AgentDispatchStore
+  /// `prowl message` lines that wait for their pane (docs-ai 103 A2).
+  @ObservationIgnored let heldMessages: HeldMessageQueue
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
   @ObservationIgnored private let codexShellEnvironmentResolver:
     @Sendable (URL, String?) async -> CodexShellLaunchEnvironment?
@@ -88,6 +90,7 @@ final class WorktreeTerminalManager {
     self.agentObservationStore = AgentObservationStore(
       bufferCapacity: agentObservationBufferCapacity)
     self.agentDispatchStore = agentDispatchStore
+    self.heldMessages = HeldMessageQueue(store: agentDispatchStore.coordination)
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery
@@ -1100,12 +1103,14 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
+      heldMessages.targetChanged(entry.surfaceID.uuidString)
       emit(.agentEntryChanged(entry))
     }
     state.onAgentEntryRemoved = { [weak self, weak state] surfaceID in
       guard let self else { return }
       revokeManagedHook(surfaceID: surfaceID, state: state)
       agentObservationStore.publishAgentRemoved(surfaceID: surfaceID)
+      heldMessages.targetChanged(surfaceID.uuidString)
       emit(.agentEntryRemoved(surfaceID))
     }
     state.onSurfaceClosed = { [weak self, weak state] surfaceID in
@@ -1113,6 +1118,7 @@ final class WorktreeTerminalManager {
       revokeManagedHook(surfaceID: surfaceID, state: state)
       agentObservationStore.publishSurfaceClosed(surfaceID: surfaceID)
       agentDispatchStore.surfaceClosed(surfaceID: surfaceID)
+      heldMessages.targetClosed(surfaceID.uuidString)
     }
     state.onAgentProfileSurfacePrepared = { [weak self] surfaceID, plan in
       guard let self, containsSurface(surfaceID) else { return false }
@@ -1804,6 +1810,7 @@ final class WorktreeTerminalManager {
       self.preferredFontSize = nil
       self.agentObservationStore = AgentObservationStore(bufferCapacity: 64)
       self.agentDispatchStore = AgentDispatchStore()
+      self.heldMessages = HeldMessageQueue(store: nil)
       self.codexConfigReadProcess = CodexConfigReadProcess()
       self.codexShellEnvironmentResolver = { _, _ in nil }
       self.codexVersionQuery = { _ in nil }

@@ -1,0 +1,204 @@
+import Foundation
+import ProwlCLIShared
+
+/// The line `prowl message` types into the target pane: `[Prowl] <sender>: <body>`. The body and
+/// the sender come from other processes, so the line has no control character and no line
+/// break: a line break would submit early where the agent does not take bracketed paste, and a
+/// control character could start an escape sequence. Each run of line breaks becomes ` ⏎ `.
+nonisolated enum AgentMessageLine {
+  static let outsideProwl = "outside Prowl"
+  static let maximumSenderCharacterCount = 80
+  static let lineBreak = " ⏎ "
+
+  static func render(sender: String, body: String) -> String {
+    "[Prowl] \(self.sender(sender)): \(flatten(body, lineBreak: lineBreak))"
+  }
+
+  static func sender(_ label: String) -> String {
+    let flat = flatten(label, lineBreak: " ").trimmingCharacters(in: .whitespaces)
+    guard !flat.isEmpty else { return outsideProwl }
+    return flat.count > maximumSenderCharacterCount
+      ? String(flat.prefix(maximumSenderCharacterCount - 1)) + "…" : flat
+  }
+
+  private static func flatten(_ text: String, lineBreak: String) -> String {
+    text.split(whereSeparator: \.isNewline)
+      .map { line in
+        String(
+          String.UnicodeScalarView(
+            line.unicodeScalars.compactMap { scalar in
+              if scalar == "\t" { return " " }
+              return scalar.properties.generalCategory == .control ? nil : scalar
+            }))
+      }
+      .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+      .joined(separator: lineBreak)
+  }
+}
+
+/// `prowl message <pane> --text -` (docs-ai 103 A2): types one line of information into an
+/// agent that already runs. The readiness rule of `agents.input` decides: an idle or working
+/// agent takes the line at once, by its own rules for a running turn. An agent on a question or
+/// a permission, or a pane where someone is typing, gets it later from `HeldMessageQueue`. Prowl
+/// never types into a draft and never replaces one.
+@MainActor
+final class MessageCommandHandler: CommandHandler {
+  typealias ResolveTarget = AgentDispatchCommandHandler.ResolveTarget
+  /// The caller's pane, if it runs inside one.
+  typealias ResolveCaller = @MainActor (CLICommandContext) -> CallerPane?
+  /// How a line names a pane: its agent or Profile name and its handle.
+  typealias SenderLabel = @MainActor (CallerPane) -> String
+  /// The readiness of the pane for the line about to go in.
+  typealias Readiness = @MainActor (TabResolvedTarget, String) -> AgentInputReadiness
+  /// Types the line and presses Enter, refusing any draft.
+  typealias Deliver = @MainActor (TabResolvedTarget, String) async -> AgentLineOutcome
+
+  nonisolated static let agentGoneCause = "app.agent-gone"
+
+  private let queue: HeldMessageQueue
+  private let resolveTarget: ResolveTarget
+  private let resolveCaller: ResolveCaller
+  private let senderLabel: SenderLabel
+  private let readiness: Readiness
+  private let deliver: Deliver
+  private let makeID: @MainActor () -> String
+  /// A pane with a delivery in flight: a newer message waits behind it, so the order holds.
+  private var delivering: Set<String> = []
+
+  init(
+    queue: HeldMessageQueue,
+    resolveTarget: @escaping ResolveTarget,
+    resolveCaller: @escaping ResolveCaller = { _ in nil },
+    senderLabel: @escaping SenderLabel = { _ in AgentMessageLine.outsideProwl },
+    readiness: @escaping Readiness,
+    deliver: @escaping Deliver,
+    makeID: @escaping @MainActor () -> String = { UUID().uuidString }
+  ) {
+    self.queue = queue
+    self.resolveTarget = resolveTarget
+    self.resolveCaller = resolveCaller
+    self.senderLabel = senderLabel
+    self.readiness = readiness
+    self.deliver = deliver
+    self.makeID = makeID
+    queue.attempt = { [weak self] message in
+      await self?.attempt(message) ?? .hold
+    }
+  }
+
+  func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
+    guard case .message(let input) = envelope.command else {
+      return failure(code: CLIErrorCode.invalidArgument, message: "Expected a message command.")
+    }
+    if let message = input.validationErrorMessage {
+      let empty = input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      return failure(code: empty ? CLIErrorCode.emptyInput : CLIErrorCode.invalidArgument, message: message)
+    }
+    let target: TabResolvedTarget
+    switch resolveTarget(input.pane) {
+    case .failure(.notFound(let message)):
+      return failure(code: CLIErrorCode.targetNotFound, message: message)
+    case .failure(.notUnique(let message)):
+      return failure(code: CLIErrorCode.targetNotUnique, message: message)
+    case .success(let resolved):
+      target = resolved
+    }
+    let caller = context.callerProcessID == nil ? nil : resolveCaller(context)
+    if let caller, caller.surfaceID.uuidString == target.paneID {
+      return failure(code: CLIErrorCode.invalidArgument, message: "An agent cannot send a message to its own pane.")
+    }
+    let sender = AgentMessageLine.sender(caller.map(senderLabel) ?? AgentMessageLine.outsideProwl)
+    let message = CoordinationStore.HeldMessage(
+      id: makeID(), sender: sender, target: target.paneID, text: input.text)
+    let line = AgentMessageLine.render(sender: sender, body: input.text)
+
+    // A newer message never passes an older one for the same pane.
+    if queue.holds(target: target.paneID) || delivering.contains(target.paneID) {
+      return hold(message, target: target)
+    }
+    switch readiness(target, line) {
+    case .gone:
+      return failure(code: CLIErrorCode.agentGone, message: "The selected agent pane is gone.")
+    case .noAgent:
+      return failure(
+        code: CLIErrorCode.agentNotFound, message: "The selected pane hosts no detected agent to send the message to.")
+    case .blocked, .inputRefused:
+      return hold(message, target: target)
+    case .ready:
+      break
+    }
+    delivering.insert(target.paneID)
+    let outcome = await deliver(target, line)
+    delivering.remove(target.paneID)
+    switch outcome {
+    case .submitted:
+      return success(.delivered, message: message, target: target)
+    case .refused, .notInserted:
+      // Nothing was typed: the box changed between the check and the delivery.
+      return hold(message, target: target)
+    case .notSubmitted:
+      return failure(
+        code: CLIErrorCode.messageFailed,
+        message:
+          "The message delivery is unconfirmed. Its text may remain in the target pane; check it before retrying."
+      )
+    }
+  }
+
+  private func hold(_ message: CoordinationStore.HeldMessage, target: TabResolvedTarget) -> CommandResponse {
+    do {
+      try queue.enqueue(message)
+    } catch HeldMessageQueue.EnqueueFailure.full {
+      return failure(
+        code: CLIErrorCode.messageQueueFull,
+        message: "\(HeldMessageQueue.capacityPerTarget) messages already wait for this pane. "
+          + "Wait for its agent to take them before sending more.")
+    } catch {
+      return failure(code: CLIErrorCode.messageFailed, message: "The message could not be held for the pane.")
+    }
+    return success(.queued, message: message, target: target)
+  }
+
+  /// One retry of a held message, for `HeldMessageQueue`.
+  private func attempt(_ message: CoordinationStore.HeldMessage) async -> HeldMessageQueue.Attempt {
+    guard case .success(let target) = resolveTarget(message.target) else {
+      return .drop(cause: HeldMessageQueue.paneClosedCause)
+    }
+    let line = AgentMessageLine.render(sender: message.sender, body: message.text)
+    switch readiness(target, line) {
+    case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
+    case .noAgent: return .drop(cause: Self.agentGoneCause)
+    case .blocked, .inputRefused: return .hold
+    case .ready: break
+    }
+    guard delivering.insert(target.paneID).inserted else { return .hold }
+    defer { delivering.remove(target.paneID) }
+    // `notSubmitted` stays held: the next attempt presses Enter on the same unedited line.
+    guard case .submitted = await deliver(target, line) else { return .hold }
+    return .delivered
+  }
+
+  private func success(
+    _ status: MessageDeliveryStatus, message: CoordinationStore.HeldMessage, target: TabResolvedTarget
+  ) -> CommandResponse {
+    do {
+      return try CommandResponse(
+        ok: true, command: "message", schemaVersion: "prowl.cli.message.v1",
+        data: RawJSON(
+          encoding: MessageCommandPayload(
+            status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender)))
+    } catch {
+      return failure(code: CLIErrorCode.messageFailed, message: "Failed to encode the message receipt.")
+    }
+  }
+
+  private func failure(code: String, message: String) -> CommandResponse {
+    CommandResponse(
+      ok: false, command: "message", schemaVersion: "prowl.cli.message.v1",
+      error: CommandError(code: code, message: message))
+  }
+}

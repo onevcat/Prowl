@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run delivery-states in a private instance of Prowl Debug."""
+"""Run delivery-states and message-states in a private instance of Prowl Debug."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -362,6 +363,69 @@ def delivery_states(app):
     print("PASS delivery-states, quit and restart", flush=True)
 
 
+def message_states(app):
+    # Runs after delivery-states, on the same data folder: the repository and the profile exist.
+    app.start()
+    worktree = app.run("open", str(app.root / "repo"))["target"]["worktree"]["id"]
+    pane = app.launch(worktree, "Acceptance", HERE / "message-states.json")
+    received = app.logs / pane / "input"
+
+    def message(text, status):
+        data = app.run("message", pane, "--text", "-", text=text)
+        require(data["status"] == status and data["sender"] == "outside Prowl"
+                and data["target"]["pane"]["id"] == pane, data)
+        return data["message_id"]
+
+    def arrives(line):
+        wait_for(f"{line} did not arrive", lambda: f"[Prowl] outside Prowl: {line}".encode() in received.read_bytes())
+
+    def stays_out(before, seconds=3):
+        # Longer than the edit guard and several retries of the queue.
+        time.sleep(seconds)
+        require(received.read_bytes() == before, "A message was typed into a protected pane")
+
+    app.send(pane, "work")
+    app.state(pane, "working", "working")
+    time.sleep(2.5)  # The edit guard of the last send.
+    message("ping while working", "delivered")
+    arrives("ping while working")
+    print("PASS message to a working agent", flush=True)
+
+    app.send(pane, "ask")
+    app.state(pane, "blocked", "blocked.permission", "needs-input")
+    before = received.read_bytes()
+    held = message("after the prompt\nsecond line", "queued")
+    stays_out(before)
+    require("Allow access?" in app.screen(pane), "The permission prompt changed")
+    app.send(pane, "answer")
+    arrives("after the prompt ⏎ second line")
+    app.state(pane, "idle", "idle")
+    print("PASS queued behind a permission prompt, delivered after the answer", flush=True)
+
+    app.send(pane, "edit")
+    wait_for("The draft did not appear", lambda: "Stub> keep this" in app.screen(pane))
+    before = received.read_bytes()
+    dropped = message("behind the draft", "queued")
+    stays_out(before)
+    require(app.screen(pane).rstrip().endswith("Stub> keep this"), "The draft changed")
+    app.run("message", pane, "--text", "-", text="x" * 4001, error="INVALID_ARGUMENT")
+    print("PASS draft protection and body limit", flush=True)
+
+    app.stop()
+    app.start()
+    app.stop()
+    with sqlite3.connect(app.root / "data/state/coordination.sqlite") as database:
+        require(not database.execute("SELECT id FROM held_messages").fetchall(), "A held message survived restart")
+        events = database.execute(
+            "SELECT kind, actor FROM events WHERE record_id IN (?, ?) ORDER BY sequence", (held, dropped)).fetchall()
+    kinds = [kind for kind, _ in events]
+    require(kinds == ["message.held", "message.delivered", "message.held", "message.dropped"], events)
+    # The runner is outside all panes, so the store names it by process.
+    require(events[0][1].startswith("cli:") and events[2][1].startswith("cli:"), events)
+    require(events[1][1] == "app" and events[3][1] in ("app.pane-closed", "app.restart"), events)
+    print("PASS message-states, quit drops what still waits", flush=True)
+
+
 def exit_on_signal(signum, frame):
     # The default action skips the cleanup in the finally blocks. Ignore a second signal,
     # so that it cannot stop the cleanup.
@@ -388,5 +452,6 @@ if __name__ == "__main__":
         instance = Instance(copy, root)
         try:
             delivery_states(instance)
+            message_states(instance)
         finally:
             instance.stop()

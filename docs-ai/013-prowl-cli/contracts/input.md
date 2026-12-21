@@ -9,7 +9,7 @@ and the executable [schema bundle](schema.md).
 ```text
 prowl [path]
 prowl open [path]
-prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | profiles | projects | folders | skills | focus | canvas | read | send | key | handoff | create | close
+prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | message | profiles | projects | folders | skills | focus | canvas | read | send | key | handoff | create | close
 ```
 
 Bare path forms (`/`, `./`, `../`, `~/`, `file://`, `.`, `..`) enter `open`.
@@ -116,6 +116,16 @@ control characters other than newline and tab. `--on-draft` defaults to `refuse`
 `replace` is sent on the wire (`on_draft`). `dispatch-complete` takes no id; it forwards
 a launch-scoped `PROWL_DISPATCH_ID` only when present. See [agents-wait.md](agents-wait.md).
 
+## Message grammar (experimental)
+
+```bash
+prowl message <pN|pane-uuid> --text -
+```
+
+`message` requires a pane-only target and `--text -`: the body is piped UTF-8 stdin, trailing
+line breaks dropped, non-empty, at most 4,000 characters, and free of control characters other
+than line breaks and tab. See [message.md](message.md).
+
 ## Canvas grammar
 
 ```text
@@ -132,6 +142,7 @@ prowl canvas fit [--show]
 - `agents read <pN|pane-uuid>` is a pane-only semantic snapshot, no selectors or
   focus fallback.
 - `agents dispatch <pN|pane-uuid>` is pane-only as well; it never falls back to focus.
+- `message <pN|pane-uuid>` is pane-only as well; it never falls back to focus.
 - `agents signal` accepts no selector. Its source is the caller pane resolved from the
   socket peer process ancestry, never UI focus or `PROWL_PANE_ID`.
 - `handoff` defaults to the calling pane, not UI focus.

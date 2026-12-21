@@ -1,0 +1,83 @@
+# `prowl message` Contract
+
+Current version: `prowl.cli.message.v1`. **Experimental**: docs-ai 103 A5a replaces the body in
+the line with a pointer to an inbox, and this contract can change until then.
+
+```bash
+prowl message <pN|pane-uuid> --text - [--json|--no-color]
+```
+
+## Semantics
+
+The command gives an agent that already runs one line of information:
+
+```text
+[Prowl] <sender>: <text>
+```
+
+Prowl types the line into the agent's input box and presses Enter. The line is information
+from a different process, not an instruction from the person and not an authorization. The
+`prowl-cli` skill tells the receiving agent so.
+
+The sender is resolved from the socket peer, like `agents signal`. A caller inside a Prowl pane
+is named by the pane's agent or Profile name and handle, for example `Reviewer (p3)`, or the
+handle alone when the pane hosts no detected agent. Any other caller is `outside Prowl`. A
+caller cannot send a message to its own pane (`INVALID_ARGUMENT`).
+
+The target follows the readiness rule of `agents.input`:
+
+- An idle or working agent gets the line at once; the command returns `delivered`. A working
+  agent handles the line by its own rules for a running turn.
+- An agent on a question or a permission, or a pane where someone is typing (a draft, an input
+  method, a local edit in the last 2 seconds, or an input box Prowl cannot read), gets it later;
+  the command returns `queued`. Prowl never types into a draft and never replaces one.
+- A pane without a detected agent is `AGENT_NOT_FOUND`; a closed pane is `AGENT_GONE`.
+
+Queued lines wait in order for each target. A newer line never passes an older one. Prowl tries
+again when the target's agent changes state and once a second while any line waits. The timer
+stops when nothing waits. Each pane holds at most 50 lines; one more is `MESSAGE_QUEUE_FULL`.
+
+`queued` does not promise delivery, and there is no receipt. A queued line is dropped when its
+pane closes, when its agent exits, and when Prowl quits: a restored pane is a new surface. The
+owner of the data folder records each change in the coordination store
+(`message.held`, `message.delivered`, `message.dropped` with the cause as the actor:
+`app.pane-closed`, `app.agent-gone`, `app.restart`). A second instance keeps queued lines in
+memory only.
+
+## Body
+
+The body is piped UTF-8 stdin, at most 4,000 characters. Trailing line breaks are dropped. An
+empty body is `EMPTY_INPUT`. Control characters other than line breaks and tab are refused
+(`INVALID_ARGUMENT`), so the body cannot carry an escape sequence. The line has no line break:
+each run of line breaks becomes ` ⏎ `, so a line break in the body cannot submit early, and
+tab becomes a space. The sender name gets the same treatment and at most 80 characters.
+
+## Success payload
+
+```json
+{
+  "ok": true,
+  "command": "message",
+  "schema_version": "prowl.cli.message.v1",
+  "data": {
+    "status": "queued",
+    "message_id": "7C1F…",
+    "target": { "worktree": { "...": "..." }, "tab": { "...": "..." }, "pane": { "...": "..." } },
+    "sender": "Reviewer (p3)"
+  }
+}
+```
+
+`status` is `delivered` or `queued`. `message_id` names the line in the coordination events.
+
+## Errors
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENT` | Bad target form, stdin is a terminal, body too long or with control characters, or the caller's own pane |
+| `EMPTY_INPUT` | Empty body, or stdin is not UTF-8 |
+| `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` | The pane does not resolve to exactly one pane |
+| `AGENT_GONE` | The pane closed |
+| `AGENT_NOT_FOUND` | The pane hosts no detected agent |
+| `MESSAGE_QUEUE_FULL` | 50 lines already wait for the pane |
+| `MESSAGE_FAILED` | The line could not be held, or Prowl typed it and could not confirm the Enter; check the pane before retrying |

@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl profiles list, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -539,6 +539,33 @@ edge; only a `dispatch-complete` receipt proves that an assigned task finished. 
 also precede the runtime's own `turn-ended` by a second or two (Codex's notifier fires after
 the turn), so `agents` and `agents read` immediately after a receipt may still report
 `working` / `pending`.
+
+### `prowl message <pN|pane-uuid> --text -` (experimental)
+
+Gives an agent that already runs one line of information, for example a coordinator telling a
+worker that CI passed:
+
+```bash
+prowl message p7 --text - --json <<'EOF'
+CI is green on the branch. Continue with the docs.
+EOF
+```
+
+Prowl types `[Prowl] <sender>: <text>` into the agent's input box and presses Enter. The sender
+is the agent or Profile name and handle of the calling pane, such as `Reviewer (p3)`, or
+`outside Prowl` for a caller outside all panes. The line is information from another process,
+not an instruction from the person and not an authorization.
+
+An idle or working agent gets the line at once, and `data.status` is `delivered`. When the
+agent waits on a question or a permission, or someone is typing in the pane (a draft, an input
+method, a local edit in the last two seconds), the line waits and `data.status` is `queued`.
+Prowl never types into a draft. Queued lines go in order once the pane can take them. A pane
+holds at most 50 (`MESSAGE_QUEUE_FULL`). `queued` does not promise delivery: closing the pane,
+the agent exiting, or Prowl quitting drops the line, and nothing tells the sender.
+
+The body is piped stdin, at most 4,000 characters, without control characters other than line
+breaks and tab. Line breaks become ` ⏎ `, so the message is always one line. A pane cannot send
+a message to itself. The command is experimental: the line format can change.
 
 ### `prowl profiles list`
 
@@ -1279,7 +1306,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
 | `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects, and Prowl could not read it. `details.path` is the protected path; `details.reason` is `denied` (allow Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac: answer there, then try again) or `not_tried` (a repository root or Git folder that the command did not name: add the folder in Prowl on the Mac). |
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
-| `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
+| `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one. |
 | `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
@@ -1288,6 +1315,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `DISPATCH_ALREADY_TERMINAL` | `dispatch-abandon` targeted a record that already completed, was abandoned, or is gone. |
 | `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
 | `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
+| `MESSAGE_QUEUE_FULL` / `MESSAGE_FAILED` | `message`: 50 lines already wait for the pane, or Prowl could not hold the line or confirm its Enter. For `MESSAGE_FAILED`, check the pane before sending again. |
 | `SOURCE_REQUIRED` | A caller-owned command such as `agents signal`, `workflow run` of a workflow with a `current` role, `workflow status` without a run id, or `workflow deliver` without `--run --step` could not map the socket peer ancestry to a Prowl pane. Run it inside the source pane without tmux/detached wrappers, or use an explicit selector where that command permits one. |
 | `AGENT_GONE` | The meaning is mode-specific: a signal caller disappeared, a dispatch worker became terminal, or a generic condition target closed. Inspect `.error.details.mode`; dispatch details retain a record, while condition details retain the requested condition and exact surface observation. |
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |
