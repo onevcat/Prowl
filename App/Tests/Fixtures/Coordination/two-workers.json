@@ -1,20 +1,20 @@
 {
-  "version": 1,
+  "version": 2,
   "roles": ["one", "two", "lead"],
   "scripts": {
     "lead": {
-      "start": [["dispatch", "one", "inspect tests"]],
-      "next": [["dispatch", "two", "inspect docs"]],
-      "read one": [["wait", "one"]],
-      "read two": [["wait", "two"]]
+      "start": [["dispatch", "tests", "one", "inspect tests"]],
+      "next": [["dispatch", "docs", "two", "inspect docs"]],
+      "read one": [["wait", "tests"]],
+      "read two": [["wait", "docs"]]
     },
     "one": {
       "[Prowl] inspect tests": [["state", "working"]],
-      "submit": [["list"], ["complete", "Tests checked"], ["state", "done"]]
+      "submit": [["list"], ["complete", "tests", "Tests checked"], ["state", "done"]]
     },
     "two": {
       "[Prowl] inspect docs": [["state", "working"]],
-      "submit": [["list"], ["complete", "Docs checked"], ["state", "done"]]
+      "submit": [["list"], ["complete", "docs", "Docs checked"], ["state", "done"]]
     }
   },
   "steps": [
@@ -22,6 +22,6 @@
     ["two", "submit"], ["one", "submit"],
     ["lead", "read one"], ["lead", "read two"]
   ],
-  "events": [["bound", "one"], ["bound", "two"], ["completed", "two"], ["completed", "one"]],
-  "receipts": {"one": "Tests checked", "two": "Docs checked"}
+  "events": [["bound", "tests"], ["bound", "docs"], ["completed", "docs"], ["completed", "tests"]],
+  "receipts": {"tests": "Tests checked", "docs": "Docs checked"}
 }
