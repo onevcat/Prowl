@@ -207,7 +207,7 @@ command is useful alone.
 | A6a | Durable agent identity and resume | M | A3 | Planned |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
-| A9 | Folder trust option for profiles | S–M | — | Planned |
+| A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |
 
 [A1a-review]: 004-worktree-create.md
 [A1b-review]: 005-worktree-archive.md

@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1262 (T2); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -842,7 +842,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 - The behavior of a seat charter after a context compaction in Codex.
 - The default of the wake breaker. First data: the spike woke its lead 6 times in 3 h 23 min.
-- The folder trust behavior of Claude Code and Codex in a new worktree (slice A9 records it).
+- The folder trust behavior of Claude Code and Codex in a new worktree: answered in
+  [007](007-a9-folder-trust.md).
 - How a workflow role binds to a member of the Mission (for example the reviewer seat) and
   not to a new pane. See slice C3d in [slices.md](slices.md).
 - How does each runtime show a turn that ends with an error (a usage limit), and can Prowl
@@ -864,6 +865,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-21 — [A3, coordination store and event log](006-coordination-store.md) (#1257). A second
   instance retains in-memory dispatch so existing workflows still run.
+- 2026-12-21 — [A9, folder trust option for profiles](007-a9-folder-trust.md) (#1258). Only Pi has a
+  mapping; the launch folder must be the target Git worktree or inside it, so a plain folder
+  project is not trusted yet.
 
 - Updated 2026-12-21: the joint evaluation of #1256 (two reviewers, one report). It kept the
   five releases and the three choices of the amendment below, and changed these rules: a save

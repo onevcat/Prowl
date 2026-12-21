@@ -63,6 +63,15 @@ struct ProfileFieldOptions: ParsableArguments {
   @Option(name: .customLong("execution-mode"), help: "'standard' or 'unrestricted'.")
   var executionMode: String?
 
+  @Option(
+    name: .customLong("trust-project-folders"),
+    help: ArgumentHelp(
+      "'true' or 'false'. True: a launch in a Git repository or worktree of Prowl skips the folder trust prompt.",
+      discussion: "Only for a runtime that 'profiles runtimes' lists with folder trust."
+    )
+  )
+  var trustProjectFolders: Bool?
+
   @Flag(
     name: .customLong("confirm-unrestricted"),
     help: "Store the Profile also when it runs unrestricted (by its mode or by its Extra Arguments)."
@@ -129,6 +138,7 @@ struct ProfilesAddCommand: ParsableCommand {
       model: fields.model,
       reasoningEffort: fields.reasoningEffort,
       executionMode: fields.executionMode,
+      trustProjectFolders: fields.trustProjectFolders,
       duplicateOf: duplicateOf,
       sourceRevision: sourceRevision,
       confirmUnrestricted: fields.confirmUnrestricted
@@ -166,11 +176,14 @@ struct ProfilesUpdateCommand: ParsableCommand {
     guard UUID(uuidString: id) != nil else {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "The Profile must be given as a UUID.")
     }
-    guard fields.name != nil || fields.model != nil || fields.reasoningEffort != nil || fields.executionMode != nil
+    guard
+      fields.name != nil || fields.model != nil || fields.reasoningEffort != nil || fields.executionMode != nil
+        || fields.trustProjectFolders != nil
     else {
       throw ExitError(
         code: CLIErrorCode.invalidArgument,
-        message: "Give at least one of --name, --model, --reasoning-effort and --execution-mode."
+        message:
+          "Give at least one of --name, --model, --reasoning-effort, --execution-mode and --trust-project-folders."
       )
     }
     return ProfilesUpdateInput(
@@ -180,6 +193,7 @@ struct ProfilesUpdateCommand: ParsableCommand {
       model: fields.model,
       reasoningEffort: fields.reasoningEffort,
       executionMode: fields.executionMode,
+      trustProjectFolders: fields.trustProjectFolders,
       confirmUnrestricted: fields.confirmUnrestricted
     )
   }

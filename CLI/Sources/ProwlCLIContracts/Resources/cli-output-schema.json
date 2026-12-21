@@ -1351,6 +1351,9 @@
         },
         "has_advanced": {
           "type": "boolean"
+        },
+        "trust_project_folders": {
+          "type": "boolean"
         }
       }
     },
@@ -1942,6 +1945,9 @@
               "unrestricted"
             ]
           }
+        },
+        "supports_project_trust": {
+          "type": "boolean"
         },
         "models": {
           "type": "array",

@@ -30,6 +30,9 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
   public let effectiveExecutionMode: ProfilesCommandEffectiveExecutionMode?
   /// True when the Profile has environment rows, Extra Arguments or a Dedicated Home.
   public let hasAdvanced: Bool?
+  /// True when a launch in a Git repository or worktree of Prowl skips the folder trust prompt
+  /// of the runtime (docs-ai 103/007).
+  public let trustProjectFolders: Bool?
 
   public init(
     id: String,
@@ -43,7 +46,8 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
     revision: String? = nil,
     executionMode: String? = nil,
     effectiveExecutionMode: ProfilesCommandEffectiveExecutionMode? = nil,
-    hasAdvanced: Bool? = nil
+    hasAdvanced: Bool? = nil,
+    trustProjectFolders: Bool? = nil
   ) {
     self.id = id
     self.name = name
@@ -57,6 +61,7 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
     self.executionMode = executionMode
     self.effectiveExecutionMode = effectiveExecutionMode
     self.hasAdvanced = hasAdvanced
+    self.trustProjectFolders = trustProjectFolders
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -65,6 +70,7 @@ public struct ProfilesCommandProfile: Codable, Sendable, Equatable {
     case executionMode = "execution_mode"
     case effectiveExecutionMode = "effective_execution_mode"
     case hasAdvanced = "has_advanced"
+    case trustProjectFolders = "trust_project_folders"
   }
 }
 
@@ -110,6 +116,8 @@ public struct ProfilesCommandRuntime: Codable, Sendable, Equatable {
   public let supportsReasoningEffort: Bool
   /// The modes a Profile of this runtime can select. Empty when the runtime has no choice.
   public let executionModes: [String]
+  /// True when a Profile of this runtime can set Trust Project Folders (docs-ai 103/007).
+  public let supportsProjectTrust: Bool?
   /// Suggested models, best first. A Profile can also carry a model that is not listed.
   public let models: [ProfilesCommandModel]
   /// Suggested reasoning efforts for a model without its own list.
@@ -122,6 +130,7 @@ public struct ProfilesCommandRuntime: Codable, Sendable, Equatable {
     supportsModel: Bool,
     supportsReasoningEffort: Bool,
     executionModes: [String],
+    supportsProjectTrust: Bool? = nil,
     models: [ProfilesCommandModel],
     reasoningEfforts: [String]
   ) {
@@ -131,6 +140,7 @@ public struct ProfilesCommandRuntime: Codable, Sendable, Equatable {
     self.supportsModel = supportsModel
     self.supportsReasoningEffort = supportsReasoningEffort
     self.executionModes = executionModes
+    self.supportsProjectTrust = supportsProjectTrust
     self.models = models
     self.reasoningEfforts = reasoningEfforts
   }
@@ -140,6 +150,7 @@ public struct ProfilesCommandRuntime: Codable, Sendable, Equatable {
     case supportsModel = "supports_model"
     case supportsReasoningEffort = "supports_reasoning_effort"
     case executionModes = "execution_modes"
+    case supportsProjectTrust = "supports_project_trust"
     case reasoningEfforts = "reasoning_efforts"
   }
 }

@@ -280,7 +280,8 @@ struct AppFeaturePlainFolderTerminalTests {
       name: repository.name,
       detail: repository.localURL!.path(percentEncoded: false),
       workingDirectory: repository.localURL!,
-      repositoryRootURL: repository.localURL!
+      repositoryRootURL: repository.localURL!,
+      isGitCheckout: false
     )
   }
 }
