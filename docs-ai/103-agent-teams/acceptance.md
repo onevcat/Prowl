@@ -1,14 +1,14 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states` and `two-workers`, including a restart after every write. After the full
-`delivery-states` trace, the same instance runs `message-states`. It needs no model, account, Accessibility permission or installed CLI.
+`delivery-states`, `message-states` and `two-workers`, including a restart after every write.
+It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step has a seven-minute timeout for the eight runs and `message-states`.
+The step has a seven-minute timeout for the twelve runs.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -44,9 +44,9 @@ during `make test`. The runner expands role names and receipt IDs for each trigg
 The stub reads a bracketed paste as one input and waits for Enter. It runs CLI commands
 without a shell. Deadlines catch hangs and never trigger a scripted action.
 
-`message-states` still uses a plain stub script, `scripts/acceptance/message-states.json`.
-Each key is the whole first line of one input. A `prowl message` line is one line,
-`[Prowl] <sender>: <text>`. A4b moves the script to the scenario format.
+`message-states` has its own private app. Swift exercises the message handler and persistent
+queue with simulated input readiness and delivery. The real-pane runner checks the bytes
+of each paste and Enter, the protected input, and the source of each event.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 
