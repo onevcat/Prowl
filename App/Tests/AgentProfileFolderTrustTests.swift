@@ -1,4 +1,5 @@
 import Foundation
+import IdentifiedCollections
 import Testing
 
 @testable import Prowl
@@ -7,6 +8,7 @@ import Testing
 @MainActor
 struct AgentProfileFolderTrustTests {
   private let homeBase = URL(fileURLWithPath: "/base", isDirectory: true)
+  private let checkedFolder = URL(fileURLWithPath: "/work/wt", isDirectory: true)
 
   // MARK: - Mapping and the stored option
 
@@ -67,7 +69,7 @@ struct AgentProfileFolderTrustTests {
     for profile in [off, unmapped] {
       let plan = try AgentProfileLaunchPlanner.plan(for: profile, homeBaseDirectory: homeBase)
       #expect(plan.pendingProjectTrustArguments.isEmpty, "\(profile.runtime)")
-      #expect(plan.resolvingProjectTrust(trusted: true) == plan)
+      #expect(plan.resolvingProjectTrust(trustedFolder: checkedFolder) == plan)
     }
   }
 
@@ -76,11 +78,15 @@ struct AgentProfileFolderTrustTests {
     let plan = try AgentProfileLaunchPlanner.plan(
       for: profile, intent: .prompt("Review the diff."), homeBaseDirectory: homeBase)
 
-    let trusted = plan.resolvingProjectTrust(trusted: true)
+    let trusted = plan.resolvingProjectTrust(trustedFolder: checkedFolder)
 
     #expect(trusted.invocation.arguments == ["--approve", "--model", "sonnet", "Review the diff."])
     #expect(trusted.pendingProjectTrustArguments.isEmpty)
     #expect(trusted.surfaceEnvironment == plan.surfaceEnvironment)
+    #expect(trusted.trustedLaunchFolder == checkedFolder)
+    // The typed line changes to the checked folder first: the shell's startup files cannot
+    // move the trusted launch elsewhere.
+    #expect(trusted.terminalInput.hasPrefix("cd '/work/wt' && "))
     #expect(trusted.terminalInput.contains("'pi' '--approve' '--model' 'sonnet'"))
     // The prompt still rides its carrier: the last argument is replaced by it.
     #expect(!trusted.terminalInput.contains("Review the diff."))
@@ -90,12 +96,14 @@ struct AgentProfileFolderTrustTests {
     let profile = AgentProfile(name: "Pi", runtime: .pi, trustsProjectFolders: true)
     let plan = try AgentProfileLaunchPlanner.plan(for: profile, homeBaseDirectory: homeBase)
 
-    let untrusted = plan.resolvingProjectTrust(trusted: false)
+    let untrusted = plan.resolvingProjectTrust(trustedFolder: nil)
 
     #expect(untrusted.invocation == plan.invocation)
     #expect(untrusted.pendingProjectTrustArguments.isEmpty)
+    #expect(untrusted.trustedLaunchFolder == nil)
+    #expect(untrusted.terminalInput == plan.terminalInput)
     // A second decision changes nothing: the first one is final.
-    #expect(untrusted.resolvingProjectTrust(trusted: true) == untrusted)
+    #expect(untrusted.resolvingProjectTrust(trustedFolder: checkedFolder) == untrusted)
   }
 
   @Test func argumentCarriersMoveWithTheInsertedArguments() {
@@ -113,17 +121,57 @@ struct AgentProfileFolderTrustTests {
       pendingProjectTrustArguments: ["--approve"]
     )
 
-    let trusted = plan.resolvingProjectTrust(trusted: true)
+    let trusted = plan.resolvingProjectTrust(trustedFolder: checkedFolder)
 
     #expect(trusted.invocation.arguments == ["--approve", "-e", "", "prompt"])
     #expect(trusted.argumentCarriers == [2: "PROWL_LAUNCH_HOOK_ARG_0"])
+  }
+
+  @Test func theTrustedLineRunsInTheCheckedFolderWhenTheShellMovedAway() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let worktree = try makeFolder(root, "wt", gitEntry: .file)
+    let outside = try makeFolder(root, "elsewhere")
+    let checked = try #require(AgentProfileLaunchPlanner.trustedProjectFolder(worktree, within: worktree))
+    // `pwd -P` stands in for the runtime and its trust argument, to show the folder it starts in.
+    let plan = AgentProfileLaunchPlan(
+      profileID: UUID(),
+      profileName: "Pi",
+      runtime: .pi,
+      invocation: AgentInvocation(executable: "/bin/pwd", arguments: []),
+      commandEnvironment: [],
+      placement: .tab,
+      splitDirection: .right,
+      surfaceEnvironment: [:],
+      dedicatedHome: nil,
+      pendingProjectTrustArguments: ["-P"]
+    ).resolvingProjectTrust(trustedFolder: checked)
+
+    // A startup file that changes the folder runs before the typed line.
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [
+      "-c", "cd \(AgentInvocation.shellQuote(outside.path(percentEncoded: false))) && \(plan.terminalInput)",
+    ]
+    let output = Pipe()
+    process.standardOutput = output
+    try process.run()
+    process.waitUntilExit()
+    let printed = try #require(String(bytes: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    #expect(process.terminationStatus == 0)
+    // `pwd -P` prints `/private/var/...`; Foundation's resolved form drops `/private`.
+    let printedFolder = URL(fileURLWithPath: printed, isDirectory: true).resolvingSymlinksInPath()
+    #expect(AgentProfileLaunchPlanner.pathString(printedFolder) == AgentProfileLaunchPlanner.pathString(checked))
+    #expect(AgentProfileLaunchPlanner.pathString(printedFolder) != AgentProfileLaunchPlanner.pathString(outside))
   }
 
   @Test func theManagedPiHookKeepsTheTrustArgumentFirst() throws {
     let profile = AgentProfile(name: "Pi", runtime: .pi, trustsProjectFolders: true)
     let plan = try AgentProfileLaunchPlanner.plan(
       for: profile, intent: .prompt("Go."), homeBaseDirectory: homeBase
-    ).resolvingProjectTrust(trusted: true)
+    ).resolvingProjectTrust(trustedFolder: checkedFolder)
 
     let prepared = ExtensionFlagHookRenderer.prepare(
       invocation: plan.invocation,
@@ -227,6 +275,44 @@ struct AgentProfileFolderTrustTests {
     #expect(try frozenArguments(outside) == [])
     // The repository of the worktree is another Prowl worktree: only the target one counts.
     #expect(try frozenArguments(repository) == [])
+
+    let request = AgentProfileLaunchRequest(
+      plan: plan, placement: .tab(background: false), workingDirectoryOverride: worktree)
+    let frozen = try state.freezeAgentProfileLaunchContext(request).get()
+    let checked = AgentProfileLaunchPlanner.pathString(worktree.resolvingSymlinksInPath())
+    #expect(frozen.request.plan.terminalInput.hasPrefix("cd \(AgentInvocation.shellQuote(checked)) && "))
+  }
+
+  @Test func aPlainFolderProjectWithAGitEntryIsNotTrusted() throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    // `git init` in a folder that was added as a plain folder: the project stays plain.
+    let folder = try makeFolder(root, "notes", gitEntry: .folder)
+    let repository = Repository(
+      id: folder.path(percentEncoded: false),
+      location: .local(folder),
+      name: "notes",
+      kind: .plain,
+      worktrees: []
+    )
+    let terminalWorktree = try #require(repository.terminalWorktree)
+    #expect(!terminalWorktree.isGitCheckout)
+    let state = WorktreeTerminalState(
+      runtime: GhosttyRuntime(),
+      worktree: terminalWorktree,
+      defaultFontSize: nil,
+      skipsSurfaceCreationForTesting: true
+    )
+    let profile = AgentProfile(name: "Pi", runtime: .pi, trustsProjectFolders: true)
+    let plan = try AgentProfileLaunchPlanner.plan(for: profile, homeBaseDirectory: homeBase)
+
+    let frozen = try state.freezeAgentProfileLaunchContext(
+      AgentProfileLaunchRequest(plan: plan, placement: .tab(background: false), workingDirectoryOverride: folder)
+    ).get()
+
+    #expect(frozen.request.plan.invocation.arguments.isEmpty)
+    #expect(frozen.request.plan.trustedLaunchFolder == nil)
+    #expect(frozen.request.plan.pendingProjectTrustArguments.isEmpty)
   }
 
   // MARK: - Helpers

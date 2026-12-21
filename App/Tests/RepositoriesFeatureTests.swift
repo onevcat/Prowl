@@ -2501,7 +2501,8 @@ struct RepositoriesFeatureTests {
       name: repository.name,
       detail: repository.localURL!.path(percentEncoded: false),
       workingDirectory: repository.localURL!,
-      repositoryRootURL: repository.localURL!
+      repositoryRootURL: repository.localURL!,
+      isGitCheckout: false
     )
     let sentCommands = LockIsolated<[TerminalClient.Command]>([])
     let store = TestStore(initialState: initialState) {
@@ -2636,7 +2637,8 @@ struct RepositoriesFeatureTests {
           name: repository.name,
           detail: repository.localURL!.path(percentEncoded: false),
           workingDirectory: repository.localURL!,
-          repositoryRootURL: repository.localURL!
+          repositoryRootURL: repository.localURL!,
+          isGitCheckout: false
         )
     )
     await store.receive(\.delegate.selectedWorktreeChanged)
@@ -8024,7 +8026,8 @@ struct RepositoriesFeatureTests {
       name: repository.name,
       detail: repository.localURL!.path(percentEncoded: false),
       workingDirectory: repository.localURL!,
-      repositoryRootURL: repository.localURL!
+      repositoryRootURL: repository.localURL!,
+      isGitCheckout: false
     )
     #expect(
       sentCommands.value == [

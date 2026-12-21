@@ -35,15 +35,21 @@ arguments aside (`pendingProjectTrustArguments`), and
 changes the argv:
 
 - The launch folder is trusted when it is the folder of the target Prowl worktree or inside it,
-  and that folder has a `.git` entry (a folder for a repository, a file for a linked worktree).
-  A plain folder project is not trusted (decision of the brief, 2026-12-21: trust starts narrow;
-  widening it is a separate slice after G1).
+  that worktree is a Git checkout in the project model (`Worktree.isGitCheckout`), and its
+  folder has a `.git` entry (a folder for a repository, a file for a linked worktree). A plain
+  folder project or a workspace is not trusted, also after `git init` in it (decision of the
+  brief, 2026-12-21: trust starts narrow; widening it is a separate slice after G1).
 - Both paths resolve their symbolic links first. A link inside the worktree that points out of
   it is not trusted. A folder that does not exist is not trusted.
 - Only the target worktree counts. A pane that moved to another Prowl project with `cd`, or a
   `--path` outside the worktree, is not trusted.
 - When trusted, the arguments go first in the argv: the prompt stays last, and argument carriers
   move with them. Otherwise they are dropped. Either way the decision is final for that plan.
+- The command is typed into the shell of the new pane, after its startup files ran, and a
+  startup file can change the folder. So a trusted line starts with `cd '<checked folder>' &&`
+  (the folder with its links resolved): the runtime starts in the folder that Prowl checked,
+  never in the folder that the shell moved to. `env -C` would keep the first token, but macOS
+  gained it late (FreeBSD 14.2), so the shell's own `cd` is used.
 
 The Launch Preview of the editor shows the command without the trust argument, because it has
 no launch folder. Nothing is written to the runtime's own trust list: a later manual launch in

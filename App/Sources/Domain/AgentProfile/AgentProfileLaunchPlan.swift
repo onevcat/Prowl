@@ -96,6 +96,10 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
   /// Trust arguments that wait for the launch folder (docs-ai 103/007). Empty when the Profile
   /// does not trust project folders, or after `resolvingProjectTrust` decided.
   let pendingProjectTrustArguments: [String]
+  /// The folder that `resolvingProjectTrust` trusted, resolved. The typed line changes to it
+  /// before the runtime starts, so the trust arguments apply to the folder Prowl checked even
+  /// when the shell's startup files change the folder (docs-ai 103/007).
+  let trustedLaunchFolder: URL?
 
   init(
     profileID: UUID,
@@ -112,7 +116,8 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
     profileEnvironmentOverrides: [String: String] = [:],
     dedicatedHome: URL?,
     sessionConfigRoot: URL? = nil,
-    pendingProjectTrustArguments: [String] = []
+    pendingProjectTrustArguments: [String] = [],
+    trustedLaunchFolder: URL? = nil
   ) {
     self.profileID = profileID
     self.profileName = profileName
@@ -129,6 +134,7 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
     self.dedicatedHome = dedicatedHome
     self.sessionConfigRoot = sessionConfigRoot ?? dedicatedHome
     self.pendingProjectTrustArguments = pendingProjectTrustArguments
+    self.trustedLaunchFolder = trustedLaunchFolder
   }
 
   /// The exact line typed into the new pane; doubles as the launch preview.
@@ -161,8 +167,12 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
     for carrier in carrierNames.reversed() {
       environmentTokens.insert(contentsOf: ["-u", carrier], at: 0)
     }
-    guard !environmentTokens.isEmpty else { return invocationInput }
-    return (["env"] + environmentTokens + [invocationInput]).joined(separator: " ")
+    let commandInput =
+      environmentTokens.isEmpty
+      ? invocationInput : (["env"] + environmentTokens + [invocationInput]).joined(separator: " ")
+    guard let trustedLaunchFolder else { return commandInput }
+    return
+      "cd \(AgentInvocation.shellQuote(AgentProfileLaunchPlanner.pathString(trustedLaunchFolder))) && \(commandInput)"
   }
 
   var previewText: String { terminalInput }
@@ -241,7 +251,8 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       profileEnvironmentOverrides: profileEnvironmentOverrides,
       dedicatedHome: dedicatedHome,
       sessionConfigRoot: sessionConfigRoot,
-      pendingProjectTrustArguments: pendingProjectTrustArguments
+      pendingProjectTrustArguments: pendingProjectTrustArguments,
+      trustedLaunchFolder: trustedLaunchFolder
     )
   }
 
@@ -265,17 +276,19 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       profileEnvironmentOverrides: profileEnvironmentOverrides,
       dedicatedHome: dedicatedHome,
       sessionConfigRoot: sessionConfigRoot,
-      pendingProjectTrustArguments: pendingProjectTrustArguments
+      pendingProjectTrustArguments: pendingProjectTrustArguments,
+      trustedLaunchFolder: trustedLaunchFolder
     )
   }
 
-  /// The plan for one launch folder (docs-ai 103/007). When `trusted`, the pending trust
-  /// arguments go first in the argv; otherwise they are dropped and the runtime asks as it
+  /// The plan for one launch folder (docs-ai 103/007). With a `trustedFolder` (resolved, from
+  /// `trustedProjectFolder`), the pending trust arguments go first in the argv and the typed
+  /// line changes to that folder first; without one they are dropped and the runtime asks as it
   /// does without the option. Argument carriers are argv indexes, so they move with the
   /// arguments. A plan with no pending arguments is returned as it is.
-  func resolvingProjectTrust(trusted: Bool) -> AgentProfileLaunchPlan {
+  func resolvingProjectTrust(trustedFolder: URL?) -> AgentProfileLaunchPlan {
     guard !pendingProjectTrustArguments.isEmpty else { return self }
-    let prefix = trusted ? pendingProjectTrustArguments : []
+    let prefix = trustedFolder == nil ? [] : pendingProjectTrustArguments
     var carriers: [Int: String] = [:]
     for (index, carrier) in argumentCarriers { carriers[index + prefix.count] = carrier }
     return AgentProfileLaunchPlan(
@@ -292,7 +305,8 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       surfaceEnvironment: surfaceEnvironment,
       profileEnvironmentOverrides: profileEnvironmentOverrides,
       dedicatedHome: dedicatedHome,
-      sessionConfigRoot: sessionConfigRoot
+      sessionConfigRoot: sessionConfigRoot,
+      trustedLaunchFolder: trustedFolder
     )
   }
 
@@ -337,7 +351,8 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       profileEnvironmentOverrides: profileEnvironmentOverrides,
       dedicatedHome: dedicatedHome,
       sessionConfigRoot: sessionConfigRoot,
-      pendingProjectTrustArguments: pendingProjectTrustArguments
+      pendingProjectTrustArguments: pendingProjectTrustArguments,
+      trustedLaunchFolder: trustedLaunchFolder
     )
   }
 
@@ -373,7 +388,8 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       profileEnvironmentOverrides: profileEnvironmentOverrides,
       dedicatedHome: dedicatedHome,
       sessionConfigRoot: sessionConfigRoot,
-      pendingProjectTrustArguments: pendingProjectTrustArguments
+      pendingProjectTrustArguments: pendingProjectTrustArguments,
+      trustedLaunchFolder: trustedLaunchFolder
     )
   }
 }
@@ -755,16 +771,29 @@ nonisolated enum AgentProfileLaunchPlanner {
     within project: URL,
     fileManager: FileManager = .default
   ) -> Bool {
+    trustedProjectFolder(folder, within: project, fileManager: fileManager) != nil
+  }
+
+  /// The launch folder with its symbolic links resolved when it is trusted, else nil. See
+  /// `isTrustedProjectFolder`.
+  static func trustedProjectFolder(
+    _ folder: URL,
+    within project: URL,
+    fileManager: FileManager = .default
+  ) -> URL? {
     var isDirectory: ObjCBool = false
     guard fileManager.fileExists(atPath: folder.path(percentEncoded: false), isDirectory: &isDirectory),
       isDirectory.boolValue
-    else { return false }
+    else { return nil }
     let canonicalProject = project.resolvingSymlinksInPath().standardizedFileURL
     guard fileManager.fileExists(atPath: canonicalProject.appending(path: ".git").path(percentEncoded: false))
-    else { return false }
+    else { return nil }
     let canonicalFolder = folder.resolvingSymlinksInPath().standardizedFileURL
-    return pathString(canonicalFolder) == pathString(canonicalProject)
-      || isContained(canonicalFolder, in: canonicalProject)
+    guard
+      pathString(canonicalFolder) == pathString(canonicalProject)
+        || isContained(canonicalFolder, in: canonicalProject)
+    else { return nil }
+    return canonicalFolder
   }
 
   static func isContained(_ url: URL, in base: URL) -> Bool {

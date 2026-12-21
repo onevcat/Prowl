@@ -748,12 +748,14 @@ final class WorktreeTerminalState {
       case .split(_, let direction, let background):
         .split(anchor: anchor, direction: direction, background: background)
       }
-    // The trust arguments wait for the launch folder (docs-ai 103/007).
+    // The trust arguments wait for the launch folder (docs-ai 103/007). Only a Git checkout
+    // counts: a plain folder or a workspace is not trusted, also when it has a `.git` entry.
     let plan =
       request.plan.pendingProjectTrustArguments.isEmpty
       ? request.plan
       : request.plan.resolvingProjectTrust(
-        trusted: AgentProfileLaunchPlanner.isTrustedProjectFolder(inheritedCWD, within: worktreeDirectory)
+        trustedFolder: worktree.isGitCheckout
+          ? AgentProfileLaunchPlanner.trustedProjectFolder(inheritedCWD, within: worktreeDirectory) : nil
       )
     return .success(
       FrozenAgentProfileLaunchContext(

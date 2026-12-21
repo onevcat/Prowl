@@ -346,7 +346,11 @@ is made at launch, after Prowl knows the launch folder:
 - The folder of a pane that you moved somewhere else with `cd`, a folder given
   with `prowl create tab --path` outside the worktree, a plain folder project, and a symbolic link
   inside the worktree that points out of it are not trusted: the runtime asks as
-  it does without the option.
+  it does without the option. A plain folder project stays untrusted after
+  `git init` in it.
+- A trusted launch first changes to the folder that Prowl checked
+  (`cd '<folder>' && ...`), so the trust argument applies to that folder even
+  when your shell's startup files change the folder of a new pane.
 - Nothing is saved to the runtime's own trust list. A later manual launch in the
   same folder asks again.
 - The Launch Preview shows the command without the trust argument, because it
