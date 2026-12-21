@@ -53,12 +53,13 @@ targets, the order, the limit, the drops, the retry timer and the store events.
 `CoordinationStoreTests` checks the drop on open. The CLI tests check parsing, the limits, the
 wire model, the text output and the schema.
 
-The acceptance runner adds `message-states` after `delivery-states`, in the same instance and
-with the same stub: a line to a working stub returns `delivered` and reaches its input; a
+The acceptance runner adds `message-states` after the full `delivery-states` trace, in the same
+instance and with the same stub. It restarts the instance and waits until every tab of the
+restore is back before it opens its pane. Then: a line to a working stub returns `delivered` and reaches its input; a
 two-line body sent during a permission prompt returns `queued`, types nothing for three
 seconds, and arrives as one line after the answer; a line behind a draft returns `queued` and
 leaves the draft as it was; after a restart no held row remains and the store has the four
-events. The scenario uses the T1 format; T2 or A4b moves it to the shared format.
+events. The script keeps the T1 format; A4b moves it to the scenario format of T2.
 
 A hands-on check ran once on `938fca592` with real agents, in a private Debug bundle and a
 throwaway repository, on the cheapest models (Claude Code 2.1.353 with `claude-haiku-5-5`,
@@ -77,6 +78,12 @@ Codex 0.177.3 with `gpt-6-luna`):
 - After A6a gives an agent a durable identity, a held line could wait across a restart and go
   to the resumed agent instead of being dropped.
 - `queued` has no receipt. A5a decides whether the inbox reports delivery to the sender.
+- After a launch, the CLI socket is ready before the layout restore. The restore closes the
+  surfaces that it finds, so a tab that `create tab` opens in that interval disappears, and a
+  `message` to it gets `TARGET_NOT_FOUND`. In CI run 50852309329 the app log has the new
+  surface before `applySnapshot: closing existing surfaces before restore`. An agent can meet
+  this after a restart too. For now the caller waits for the restored tabs (the acceptance
+  runner does). To do before G1.
 
 ## Refs
 

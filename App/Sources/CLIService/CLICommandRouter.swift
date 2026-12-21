@@ -20,6 +20,7 @@ final class CLICommandRouter {
   private let messageHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
   private let projectsHandler: any CommandHandler
+  private let worktreeHandler: any CommandHandler
   private let focusHandler: any CommandHandler
   private let sendHandler: any CommandHandler
   private let keyHandler: any CommandHandler
@@ -46,6 +47,7 @@ final class CLICommandRouter {
     messageHandler: any CommandHandler = StubCommandHandler(command: "message"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
     projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
+    worktreeHandler: any CommandHandler = StubCommandHandler(command: "worktree"),
     focusHandler: any CommandHandler = StubCommandHandler(command: "focus"),
     sendHandler: any CommandHandler = StubCommandHandler(command: "send"),
     keyHandler: any CommandHandler = StubCommandHandler(command: "key"),
@@ -71,6 +73,7 @@ final class CLICommandRouter {
     self.messageHandler = messageHandler
     self.profilesHandler = profilesHandler
     self.projectsHandler = projectsHandler
+    self.worktreeHandler = worktreeHandler
     self.focusHandler = focusHandler
     self.sendHandler = sendHandler
     self.keyHandler = keyHandler
@@ -104,6 +107,7 @@ final class CLICommandRouter {
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
+    case .worktreeCreate, .worktreeArchive: handler = worktreeHandler
     case .focus: handler = focusHandler
     case .send: handler = sendHandler
     case .key: handler = keyHandler

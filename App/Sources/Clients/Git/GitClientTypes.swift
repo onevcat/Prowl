@@ -9,13 +9,16 @@ enum GitOperation: String {
   case repoIsBare = "repo_is_bare"
   case branchNames = "branch_names"
   case branchNameValidation = "branch_name_validation"
+  case commitLookup = "commit_lookup"
   case branchRefs = "branch_refs"
   case defaultRemoteBranchRef = "default_remote_branch_ref"
   case localHeadRef = "local_head_ref"
   case ignoredFileCount = "ignored_file_count"
   case untrackedFileCount = "untracked_file_count"
   case branchRename = "branch_rename"
+  case branchCreate = "branch_create"
   case branchDelete = "branch_delete"
+  case branchConfigRemove = "branch_config_remove"
   case lineChanges = "line_changes"
   case diffNameStatus = "diff_name_status"
   case outgoingChangesComparison = "outgoing_changes_comparison"
@@ -162,6 +165,21 @@ nonisolated enum GitRemoteMatcher {
     remotes
       .sorted { $0.count > $1.count }
       .first { ref.hasPrefix("\($0)/") }
+  }
+
+  /// The remote to fetch before a branch starts at `baseRef`; nil for a ref that names no
+  /// remote-tracking branch. The short spelling (`origin/main`) and the spellings with the
+  /// namespace (`remotes/origin/main`, `refs/remotes/origin/main`) name the same branch, so
+  /// they give the same remote. Only the match reads the ref without its namespace: git
+  /// gets the ref as the caller gave it.
+  static func remoteToFetch(forBaseRef baseRef: String, from remotes: [String]) -> String? {
+    if let remote = matchingRemote(for: baseRef, from: remotes) {
+      return remote
+    }
+    for namespace in ["refs/remotes/", "remotes/"] where baseRef.hasPrefix(namespace) {
+      return matchingRemote(for: String(baseRef.dropFirst(namespace.count)), from: remotes)
+    }
+    return nil
   }
 }
 

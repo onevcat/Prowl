@@ -367,6 +367,77 @@ public struct ProjectsAddInput: Codable, Sendable, Equatable {
   }
 }
 
+/// `worktree create` (docs-ai 013.003): creates a worktree in the background. The selection,
+/// the focus and the front window of the Mac stay as they are.
+public struct WorktreeCreateInput: Codable, Sendable, Equatable {
+  /// A repository id, path or name, or the id, path or name of one of its worktrees.
+  public let repository: String
+  /// The branch of the new worktree. Absent: Prowl makes a name.
+  public let branch: String?
+  /// The ref that the branch starts at. Absent: the base ref of the repository settings.
+  public let base: String?
+  /// True fetches the remote of the base ref first. False leaves the fetch to the setting of
+  /// the Mac.
+  public let fetch: Bool
+
+  public init(repository: String, branch: String? = nil, base: String? = nil, fetch: Bool = false) {
+    self.repository = repository
+    self.branch = branch
+    self.base = base
+    self.fetch = fetch
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case repository, branch, base, fetch
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    repository = try container.decode(String.self, forKey: .repository)
+    branch = try container.decodeIfPresent(String.self, forKey: .branch)
+    base = try container.decodeIfPresent(String.self, forKey: .base)
+    fetch = try container.decodeIfPresent(Bool.self, forKey: .fetch) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(repository, forKey: .repository)
+    try container.encodeIfPresent(branch, forKey: .branch)
+    try container.encodeIfPresent(base, forKey: .base)
+    if fetch { try container.encode(true, forKey: .fetch) }
+  }
+}
+
+/// `worktree archive` (docs-ai 013.003): archives a worktree in the background.
+public struct WorktreeArchiveInput: Codable, Sendable, Equatable {
+  /// A worktree id, path or name.
+  public let worktree: String
+  /// True archives also when the worktree has terminal work that Prowl protects: the
+  /// archive closes it.
+  public let force: Bool
+
+  public init(worktree: String, force: Bool = false) {
+    self.worktree = worktree
+    self.force = force
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case worktree, force
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    worktree = try container.decode(String.self, forKey: .worktree)
+    force = try container.decodeIfPresent(Bool.self, forKey: .force) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(worktree, forKey: .worktree)
+    if force { try container.encode(true, forKey: .force) }
+  }
+}
+
 public struct ProfilesRuntimesInput: Codable, Sendable {
   public init() {}
 }

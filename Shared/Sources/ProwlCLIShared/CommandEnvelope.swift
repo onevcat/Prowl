@@ -34,6 +34,8 @@ public enum Command: Codable, Sendable {
   case projectsResolve(ProjectsResolveInput)
   case projectsAdd(ProjectsAddInput)
   case foldersList(FoldersListInput)
+  case worktreeCreate(WorktreeCreateInput)
+  case worktreeArchive(WorktreeArchiveInput)
   case focus(FocusInput)
   case send(SendInput)
   case key(KeyInput)
@@ -67,6 +69,8 @@ public enum Command: Codable, Sendable {
     case .projectsResolve: "projects.resolve"
     case .projectsAdd: "projects.add"
     case .foldersList: "folders.list"
+    case .worktreeCreate: "worktree.create"
+    case .worktreeArchive: "worktree.archive"
     case .focus: "focus"
     case .send: "send"
     case .key: "key"

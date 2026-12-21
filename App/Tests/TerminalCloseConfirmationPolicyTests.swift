@@ -74,6 +74,25 @@ struct TerminalCloseConfirmationPolicyTests {
     }
   }
 
+  /// The archive from the CLI: nobody views panes there, so a result that nobody saw does
+  /// not protect. Work that runs or waits still does, and so does recent input.
+  @Test func anUnseenResultDoesNotProtectWhenItIsNotAsked() {
+    func decision(_ state: AgentDisplayState, editingAge: TimeInterval? = nil) -> TerminalCloseConfirmationDecision {
+      TerminalCloseConfirmationPolicy.decision(
+        for: [
+          TerminalCloseProtectionCandidate(
+            hasAgent: true, agentDisplayState: state, commandRunningDuration: nil, editingAge: editingAge)
+        ],
+        protectsUnseenResult: false
+      )
+    }
+
+    #expect(decision(.done).requiresConfirmation == false)
+    #expect(decision(.working).reasons == [.agentActive])
+    #expect(decision(.blocked).reasons == [.agentActive])
+    #expect(decision(.done, editingAge: 1).reasons == [.recentInput])
+  }
+
   @Test func agentIdleDoesNotRequireConfirmation() {
     let decision = TerminalCloseConfirmationPolicy.decision(
       for: [

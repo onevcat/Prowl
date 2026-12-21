@@ -115,6 +115,55 @@ struct CLICommandRouterTests {
   }
 
   @MainActor
+  @Test func routerDispatchesWorktreeCreateToTheWorktreeHandler() async {
+    let router = CLICommandRouter()
+    let response = await router.route(
+      CommandEnvelope(output: .json, command: .worktreeCreate(WorktreeCreateInput(repository: "app"))))
+    #expect(response.command == "worktree")
+    #expect(response.error?.code == "NOT_IMPLEMENTED")
+
+    let handled = await CLICommandRouter(
+      worktreeHandler: WorktreeCommandHandler(
+        environment: .init(
+          isReady: { true },
+          repositories: { [] },
+          fetchesBeforeCreation: { false },
+          startCreation: { _, _ in },
+          outcome: { _ in nil },
+          consumeOutcome: { _ in },
+          hasTab: { _ in false }
+        ))
+    ).route(CommandEnvelope(output: .json, command: .worktreeCreate(WorktreeCreateInput(repository: "app"))))
+    #expect(handled.command == "worktree.create")
+    #expect(handled.schemaVersion == "prowl.cli.worktree.create.v1")
+    #expect(handled.error?.code == CLIErrorCode.targetNotFound)
+  }
+
+  @MainActor
+  @Test func routerDispatchesWorktreeArchiveToTheWorktreeHandler() async {
+    let envelope = CommandEnvelope(output: .json, command: .worktreeArchive(WorktreeArchiveInput(worktree: "topic")))
+    let stub = await CLICommandRouter().route(envelope)
+    #expect(stub.command == "worktree")
+    #expect(stub.error?.code == "NOT_IMPLEMENTED")
+
+    let handled = await CLICommandRouter(
+      worktreeHandler: WorktreeCommandHandler(
+        environment: .init(
+          isReady: { true },
+          repositories: { [] },
+          fetchesBeforeCreation: { false },
+          startCreation: { _, _ in },
+          outcome: { _ in nil },
+          consumeOutcome: { _ in },
+          hasTab: { _ in false }
+        ))
+    ).route(envelope)
+    #expect(handled.command == "worktree.archive")
+    #expect(handled.schemaVersion == "prowl.cli.worktree.archive.v1")
+    #expect(handled.error?.code == CLIErrorCode.targetNotFound)
+  }
+
+  @MainActor
   @Test func routerDispatchesCanvasToCanvasHandler() async {
     let router = CLICommandRouter()
     let response = await router.route(CommandEnvelope(output: .json, command: .canvas(CanvasInput(action: .status))))

@@ -187,6 +187,7 @@ extension RepositoriesFeature {
       state.alert = nil
       state.isRefreshingWorktrees = false
       let knownRemoteRepositories = state.retainedRemoteRepositories
+      let creationGeneration = state.worktreeCreationGeneration
       return .run { send in
         let entries = await shownEntries(await loadPersistedRepositoryEntries())
         let roots = entries.map(\.location)
@@ -198,7 +199,8 @@ extension RepositoriesFeature {
             failures: failures,
             roots: roots,
             animated: false,
-            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories),
+            creationGeneration: creationGeneration
           )
         )
       }
@@ -221,15 +223,30 @@ extension RepositoriesFeature {
         return .none
       }
       return loadRepositories(
-        fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories)
+        fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories,
+        creationGeneration: state.worktreeCreationGeneration)
 
-    case .repositoriesLoaded(let loadedRepositories, let failures, let roots, let animated, let reusedIDs):
-      // A repository removal can replace an in-flight open with its own load, which also
-      // covers a reload that the open deferred.
-      state.isOpeningRepositories = false
-      state.needsReloadAfterOpen = false
+    case .repositoriesLoaded(
+      let loadedRepositories, let failures, let roots, let animated, let reusedIDs, let readIDs,
+      let creationGeneration):
+      // A full load that read a repository before a creation in it ended would drop the new
+      // worktree and close its first tab. Read again; the add and its deferred reload stay
+      // as they are until that read. A poll checks its own result (`remoteRepositoryRefreshed`).
+      if readIDs == nil,
+        state.readsBeforeWorktreeCreation(loadedRepositories, reusedIDs: reusedIDs, since: creationGeneration)
+      {
+        return loadRepositories(
+          fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories,
+          creationGeneration: state.worktreeCreationGeneration)
+      }
+      // A full load can replace the load of an add. A single remote poll only
+      // carries the local state and must leave the add and its deferred reload intact.
+      if readIDs == nil {
+        state.isOpeningRepositories = false
+        state.needsReloadAfterOpen = false
+      }
       let wasAlreadyLoaded = state.isInitialLoadComplete
-      let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
+      let repositories = state.reconciledRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
       state.snapshotPersistencePhase = state.snapshotPersistencePhase.afterLiveLoad(
@@ -247,6 +264,8 @@ extension RepositoriesFeature {
       )
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
+      settleBackgroundWorktreeCreations(
+        loadedRepositoryIDs: readIDs ?? Set(loadedRepositories.map(\.id)), state: &state)
       pruneShowAllWorktreesRepositoryIDs(state: &state)
       // A remote repository that this load did not keep as it was came through its host.
       let failedIDs = Set(failures.map(\.rootID))
@@ -272,8 +291,9 @@ extension RepositoriesFeature {
         allEffects.append(.send(.delegate(.selectedWorktreeChanged(selectedWorktree))))
       }
       // A removal's load can replace the load of an add on the Mac that already saved.
-      if let effect = selectRepositoryAddedOnTheMac(
-        state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
+      if !state.isOpeningRepositories,
+        let effect = selectRepositoryAddedOnTheMac(
+          state: &state, canSelect: wasAlreadyLoaded && !wasRestoringSnapshot)
       {
         allEffects.append(effect)
       }
@@ -301,9 +321,7 @@ extension RepositoriesFeature {
       if applyResult.didPruneArchivedWorktrees {
         let archivedWorktrees = state.archivedWorktrees
         allEffects.append(
-          .run { _ in
-            await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-          }
+          saveArchivedWorktreesEffect(archivedWorktrees)
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {
@@ -337,14 +355,14 @@ extension RepositoriesFeature {
         })
       allEffects.append(refreshWorkspaceChildrenEffect(state: state))
       allEffects.append(syncRemoteRefreshSchedules(state: &state))
-      allEffects.append(effectAfterLoad(state: &state))
+      if !state.isOpeningRepositories { allEffects.append(effectAfterLoad(state: &state)) }
       return .merge(allEffects)
 
     case .remoteRepositoryRefreshDue(let repositoryID):
       return reduceRemoteRefreshDue(repositoryID, state: &state)
 
-    case .remoteRepositoryRefreshed(let repositoryID, let result):
-      return reduceRemoteRefreshed(repositoryID, result, state: &state)
+    case .remoteRepositoryRefreshed(let repositoryID, let result, let creationGeneration):
+      return reduceRemoteRefreshed(repositoryID, result, creationGeneration: creationGeneration, state: &state)
 
     case .setRemoteRefreshActive(let isActive):
       return setRemoteRefreshActive(isActive, state: &state)

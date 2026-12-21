@@ -63,6 +63,28 @@ nonisolated public enum CLIErrorCode {
   /// `projects add`: the folder makes another root than the `expected_root` of the request.
   public static let projectTargetChanged = "PROJECT_TARGET_CHANGED"
 
+  // Worktree
+  /// `worktree create`: the branch name is empty, has a space, or is not a valid Git branch name.
+  public static let branchNameInvalid = "BRANCH_NAME_INVALID"
+  /// `worktree create`: the repository already has a branch or a worktree with the name.
+  public static let branchAlreadyExists = "BRANCH_ALREADY_EXISTS"
+  /// `worktree create`: the base ref does not name a commit. Nothing was created.
+  public static let baseRefNotFound = "BASE_REF_NOT_FOUND"
+  /// `worktree create`: the target is a plain folder or a workspace, which has no worktrees.
+  public static let notGitRepository = "NOT_GIT_REPOSITORY"
+  public static let worktreeCreateFailed = "WORKTREE_CREATE_FAILED"
+  /// `worktree archive`: the target is the main worktree of its repository.
+  public static let worktreeIsMain = "WORKTREE_IS_MAIN"
+  /// `worktree archive`: another operation holds the worktree; `details.reason` names it.
+  public static let worktreeBusy = "WORKTREE_BUSY"
+  /// `worktree archive` without `--force`: the archive would close terminal work that Prowl
+  /// protects. `details.panes` names the panes and the reasons. Nothing changed.
+  public static let worktreeProtected = "WORKTREE_PROTECTED"
+  /// `worktree archive`: the archive script of the repository failed. The worktree is not
+  /// archived, and its terminals stay.
+  public static let archiveScriptFailed = "ARCHIVE_SCRIPT_FAILED"
+  public static let worktreeArchiveFailed = "WORKTREE_ARCHIVE_FAILED"
+
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"
   /// `canvas layout|fit` while Canvas is hidden and `--show` was not given.

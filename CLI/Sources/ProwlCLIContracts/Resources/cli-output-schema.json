@@ -59,6 +59,12 @@
       "$ref": "#/$defs/foldersListResponse"
     },
     {
+      "$ref": "#/$defs/worktreeCreateResponse"
+    },
+    {
+      "$ref": "#/$defs/worktreeArchiveResponse"
+    },
+    {
       "$ref": "#/$defs/skillsResponse"
     },
     {
@@ -153,6 +159,27 @@
             "plain",
             "workspace"
           ]
+        },
+        "host": {
+          "$ref": "#/$defs/worktreeHost"
+        }
+      }
+    },
+    "worktreeHost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "label"
+      ],
+      "properties": {
+        "profile_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -2203,6 +2230,86 @@
         }
       }
     },
+    "worktreeCommandWarning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "const": "fetch_failed"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "worktreeCreateData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree"
+      ],
+      "properties": {
+        "worktree": {
+          "$ref": "#/$defs/worktree"
+        },
+        "base_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warnings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/worktreeCommandWarning"
+          }
+        }
+      }
+    },
+    "worktreeArchiveWarning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "already_archived",
+            "archive_script_skipped",
+            "unseen_result"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "worktreeArchiveData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree"
+      ],
+      "properties": {
+        "worktree": {
+          "$ref": "#/$defs/worktree"
+        },
+        "warnings": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/worktreeArchiveWarning"
+          }
+        }
+      }
+    },
     "agentReadSession": {
       "type": "object",
       "additionalProperties": false,
@@ -3646,6 +3753,112 @@
             },
             "schema_version": {
               "const": "prowl.cli.folders.list.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "worktreeCreateResponse": {
+      "description": "Experimental response for prowl worktree create.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "worktree.create"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.create.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/worktreeCreateData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "worktree.create"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.create.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "worktreeArchiveResponse": {
+      "description": "Experimental response for prowl worktree archive.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "worktree.archive"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.archive.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/worktreeArchiveData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "worktree.archive"
+            },
+            "schema_version": {
+              "const": "prowl.cli.worktree.archive.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

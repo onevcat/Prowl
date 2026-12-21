@@ -71,7 +71,22 @@ struct RepositoryHostTests {
       _ = try await host.untrackedFileCount(in: location)
     }
     await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      try await host.createBranch(named: "next", in: location, startPoint: "main")
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
       _ = try await host.deleteLocalBranch(named: "main", in: location, force: true)
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      _ = try await host.protectedBranchNames(in: location)
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      _ = try await host.checkedOutBranchRefs(in: location)
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      try await host.deleteBranch(named: "next", ifAt: "1111111111111111111111111111111111111111", in: location)
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      try await host.removeBranchConfig(named: "next", in: location)
     }
     await #expect(throws: RepositoryHostError.remoteUnavailable(worktree.location)) {
       _ = try await host.removeWorktree(worktree, deleteBranch: false)
@@ -387,6 +402,10 @@ struct RepositoryHostTests {
         recordLocalGitCall("isValidBranchName")
         return true
       },
+      commitID: { _, _ in
+        recordLocalGitCall("commitID")
+        return nil
+      },
       branchRefs: { _ in
         recordLocalGitCall("branchRefs")
         return []
@@ -427,10 +446,23 @@ struct RepositoryHostTests {
         recordLocalGitCall("removeWorktree")
         return URL(fileURLWithPath: "/")
       },
+      createBranch: { _, _, _ in
+        recordLocalGitCall("createBranch")
+      },
       deleteLocalBranch: { _, _, _ in
         recordLocalGitCall("deleteLocalBranch")
         return .deleted
       },
+      protectedBranchNames: { _ in
+        recordLocalGitCall("protectedBranchNames")
+        return []
+      },
+      checkedOutBranchRefs: { _ in
+        recordLocalGitCall("checkedOutBranchRefs")
+        return []
+      },
+      deleteBranchIfAt: { _, _, _ in recordLocalGitCall("deleteBranchIfAt") },
+      removeBranchConfig: { _, _ in recordLocalGitCall("removeBranchConfig") },
       isBareRepository: { _ in
         recordLocalGitCall("isBareRepository")
         return false

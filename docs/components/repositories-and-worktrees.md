@@ -133,10 +133,16 @@ progress through stages: reading local branches → choosing a name → checking
 mode → resolving the base ref → fetching → creating. A **Pending** row shows the
 live status until it's ready.
 
-If creation fails, the error shows the end of Git's output, where Git and hooks
-report the cause. Prowl removes the worktree folder only if this attempt created it
-on the new branch, and keeps the branch. A Git hook that exits with an error fails
-the creation, even when the checkout itself succeeded.
+Prowl first makes the new branch with `git branch`, which fails when a branch with the
+name exists, then `wt` checks it out in the new folder. If creation fails, the error shows
+the end of Git's output, where Git and hooks report the cause. Prowl removes the worktree
+folder only if this attempt created it on the new branch, and deletes the branch only when
+this attempt made it and the branch is still at its start commit. A branch that got a
+commit, a branch that a worktree still has checked out, and a branch that Prowl cannot be
+sure it made (the connection to a remote host dropped, or `git branch` failed and the branch
+exists after it) stay; delete such a branch yourself after you check it. For a project on this Mac, a destination that is a file or a folder
+that is not empty fails before Git runs. A Git hook that exits with an error fails the
+creation, even when the checkout itself succeeded.
 
 **Copying uncommitted files:** new worktrees can optionally copy `.gitignore`'d
 files (`copyIgnoredOnWorktreeCreate`) and/or untracked files
@@ -144,6 +150,11 @@ files (`copyIgnoredOnWorktreeCreate`) and/or untracked files
 
 **Setup script:** if the repo defines a setup script, it runs automatically in the
 new worktree (see [custom-actions](custom-actions.md)).
+
+**From the CLI:** `prowl worktree create <repository>` creates a worktree without the
+prompt and in the background: the selection, the focus and the front window do not
+change, and a failure shows no alert. The pending row, the copy rules, the location
+and the setup script are the same. See [cli](cli.md#prowl-worktree-create).
 
 ## External worktree changes
 
@@ -276,6 +287,14 @@ Archiving hides a worktree from the main list without deleting it.
   them and asks first; Cancel keeps the previous period and the worktrees.
 
 The **main worktree cannot be archived.**
+
+**From the CLI:** `prowl worktree archive <worktree>` archives in the background: no
+alert and no toast, and the archive script runs as above. An archive closes each
+terminal of the worktree, so without `--force` the command archives nothing while a
+pane there has an agent that works, a command that has reported progress for 10
+seconds or more, or recent input. A command that reports no progress (a plain build,
+a development server) is not protected and closes with the worktree. See
+[cli](cli.md#prowl-worktree-archive).
 
 ## Deleting a worktree
 
@@ -454,4 +473,8 @@ list. Highlights:
 - Removing a repository does **not** delete files; deleting a worktree **does**
   remove its directory (and optionally its branch).
 - A worktree's `id` is its **path** (with trailing-slash normalization) — the same
-  identifier the [`prowl` CLI](cli.md) uses.
+  identifier the [`prowl` CLI](cli.md) uses. It is the physical folder, as git lists it:
+  when the folder for worktrees is behind a link, the id has the target of the link.
+- To create a worktree from an agent, use `prowl worktree create`, not
+  `git worktree add`: a worktree that git makes by itself gets no copied files and
+  no setup script.

@@ -65,7 +65,8 @@ extension RepositoriesFeature {
           state.backgroundRepositoryAddOutcomes[requestID] = outcomes
         }
       }
-      return loadRepositoriesAfterAdd(knownRemoteRepositories: state.retainedRemoteRepositories)
+      return loadRepositoriesAfterAdd(
+        knownRemoteRepositories: state.retainedRemoteRepositories, creationGeneration: state.worktreeCreationGeneration)
 
     case .backgroundRepositoryAddOutcomesConsumed(let requestID):
       state.awaitedBackgroundRepositoryAddIDs.remove(requestID)
@@ -80,10 +81,19 @@ extension RepositoriesFeature {
       let loadedRepositories,
       let failures,
       let roots,
-      let reusedIDs
+      let reusedIDs,
+      let creationGeneration
     ):
+      // Applying the old list even once would prune the first tab and stop its setup script.
+      // The add has saved its entries. Repeat only the read, in place of the deferred reload.
+      if state.readsBeforeWorktreeCreation(loadedRepositories, reusedIDs: reusedIDs, since: creationGeneration) {
+        state.needsReloadAfterOpen = false
+        return loadRepositoriesAfterAdd(
+          knownRemoteRepositories: state.retainedRemoteRepositories,
+          creationGeneration: state.worktreeCreationGeneration)
+      }
       state.isOpeningRepositories = false
-      let repositories = state.reconcilingReusedRemoteRepositories(loadedRepositories, reusedIDs: reusedIDs)
+      let repositories = state.reconciledRepositories(loadedRepositories, reusedIDs: reusedIDs)
       state.isRefreshingWorktrees = false
       let wasRestoringSnapshot = state.snapshotPersistencePhase == .restoring
       state.snapshotPersistencePhase = state.snapshotPersistencePhase.afterLiveLoad(
@@ -101,6 +111,7 @@ extension RepositoriesFeature {
       )
       state.repositoryRoots = roots
       state.isInitialLoadComplete = true
+      settleBackgroundWorktreeCreations(loadedRepositoryIDs: Set(loadedRepositories.map(\.id)), state: &state)
       let rebindChange = recordLoadFailures(failures, state: &state)
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(
@@ -140,9 +151,7 @@ extension RepositoriesFeature {
       if applyResult.didPruneArchivedWorktrees {
         let archivedWorktrees = state.archivedWorktrees
         allEffects.append(
-          .run { _ in
-            await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-          }
+          saveArchivedWorktreesEffect(archivedWorktrees)
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {
@@ -381,7 +390,8 @@ extension RepositoriesFeature {
       )
 
     case .repositoryEntryRemoved:
-      return loadRepositoriesAfterRemoval(knownRemoteRepositories: state.retainedRemoteRepositories)
+      return loadRepositoriesAfterRemoval(
+        knownRemoteRepositories: state.retainedRemoteRepositories, creationGeneration: state.worktreeCreationGeneration)
 
     case .openRepositorySettings(let repositoryID):
       return .send(.delegate(.openRepositorySettings(repositoryID)))
@@ -547,7 +557,7 @@ extension RepositoriesFeature {
   /// Loads every repository after an add. It reads the saved list when it starts, so it also
   /// shows each change that was saved before, and a later load that replaces it shows this
   /// add too. Like every load, it upgrades the saved entries first.
-  func loadRepositoriesAfterAdd(knownRemoteRepositories: [Repository]) -> Effect<Action> {
+  func loadRepositoriesAfterAdd(knownRemoteRepositories: [Repository], creationGeneration: Int) -> Effect<Action> {
     .run { send in
       let shownEntries = await shownEntries(await loadPersistedRepositoryEntries())
       let roots = shownEntries.map(\.location)
@@ -559,7 +569,8 @@ extension RepositoriesFeature {
             repositories,
             failures: failures,
             roots: roots,
-            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories),
+            creationGeneration: creationGeneration
           )
         ))
     }
@@ -585,7 +596,7 @@ extension RepositoriesFeature {
   /// Loads every repository after a removal. Like the load after an add, it reads the saved
   /// list when it starts: another change can report before this removal does, and a list
   /// that this removal saved would not have that change.
-  func loadRepositoriesAfterRemoval(knownRemoteRepositories: [Repository]) -> Effect<Action> {
+  func loadRepositoriesAfterRemoval(knownRemoteRepositories: [Repository], creationGeneration: Int) -> Effect<Action> {
     .run { send in
       let shownEntries = await shownEntries(await repositoryPersistence.loadRepositoryEntries())
       let roots = shownEntries.map(\.location)
@@ -597,7 +608,8 @@ extension RepositoriesFeature {
           failures: failures,
           roots: roots,
           animated: true,
-          reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+          reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories),
+          creationGeneration: creationGeneration
         )
       )
     }

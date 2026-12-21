@@ -120,7 +120,9 @@ final class Stub {
     composer = ""
     for action in actions {
       if action == ["exit"] { return false }
-      if action.first == "prowl", action.count > 1 {
+      if action.first == "dispatch", action.count == 3 {
+        try command(["agents", "dispatch", action[1], "--prompt", "-", "--json"], input: Data(action[2].utf8))
+      } else if action.first == "prowl", action.count > 1 {
         try command(Array(action.dropFirst()) + ["--json"])
       } else if action.count == 2, action.first == "draft" {
         composer = action[1]

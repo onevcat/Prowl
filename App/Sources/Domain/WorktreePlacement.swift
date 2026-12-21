@@ -109,11 +109,16 @@ nonisolated enum WorktreePlacement: Equatable, Sendable {
 nonisolated enum WorktreePlacementError: Error, Equatable, LocalizedError {
   /// A remote folder's base directory or path override starts with `~user`.
   case anotherUsersHome(String)
+  /// The destination of a new local worktree is a file or a folder that is not empty.
+  /// `git worktree add -b` makes the branch before it refuses such a destination.
+  case destinationNotEmpty(String)
 
   var errorDescription: String? {
     switch self {
     case .anotherUsersHome(let path):
       String(localized: "Remote projects cannot use another user's home (\(path)). Use an absolute path.")
+    case .destinationNotEmpty(let path):
+      String(localized: "\(path) already exists and is not an empty folder. Use another name or folder.")
     }
   }
 }

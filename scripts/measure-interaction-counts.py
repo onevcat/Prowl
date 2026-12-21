@@ -39,7 +39,8 @@ medians, `--merge A.json B.json --output C.json` combines the samples of reports
 app, and `--summarize A.json ...` prints the Markdown table of each report.
 
 Run `make measure-interaction-counts` (it builds the Debug app first) or call this
-script with `--app <path to Prowl Debug.app>`.
+script with `--app <path to Prowl Debug.app>`. Ordinary products are measured
+on a private signed copy so they never share the developer's preferences.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ import ctypes
 import json
 import os
 import platform
+import plistlib
 import shutil
 import signal
 import statistics
@@ -59,6 +61,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from acceptance.run import private_bundle
+from prowl_instance import ProwlInstance
 
 
 def import_lldb():
@@ -131,73 +136,6 @@ def seed_repositories(root: Path, repo_count: int, extra_worktrees: int) -> list
       paths.append(path)
     groups.append(paths)
   return groups
-
-
-class ProwlInstance:
-  def __init__(self, app: Path, workdir: Path, language: str, app_env: list[str] | None = None):
-    self.app = app
-    self.app_env = app_env or []
-    self.workdir = workdir
-    self.language = language
-    self.home = workdir / "home"
-    self.data = workdir / "data"
-    self.socket = workdir / "cli.sock"
-    self.cli = app / "Contents/Resources/prowl-cli/prowl"
-    self.pid: int | None = None
-
-  def launch(self) -> int:
-    self.home.mkdir(parents=True, exist_ok=True)
-    self.data.mkdir(parents=True, exist_ok=True)
-    executable_dir = self.app / "Contents/MacOS/ProwlApp"
-    before = set(self._pids(executable_dir))
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_CHILD_SESSION"}
-    run(
-      [
-        "open", "-n", "-g",
-        "--env", f"CFFIXED_USER_HOME={self.home}",
-        "--env", f"PROWL_DEBUG_DATA_DIRECTORY={self.data}",
-        "--env", f"PROWL_CLI_SOCKET={self.socket}",
-        *[arg for pair in self.app_env for arg in ("--env", pair)],
-        str(self.app),
-        "--args", "-AppleLanguages", f"({self.language})",
-      ],
-      env=env,
-    )
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-      new = set(self._pids(executable_dir)) - before
-      if new and self.socket.exists():
-        self.pid = max(new)
-        return self.pid
-      time.sleep(0.25)
-    raise RuntimeError("Prowl did not start or did not open its CLI socket within 60 s")
-
-  @staticmethod
-  def _pids(executable_dir: Path) -> list[int]:
-    result = subprocess.run(["pgrep", "-f", str(executable_dir)], capture_output=True, text=True)
-    return [int(line) for line in result.stdout.split()]
-
-  def cli_json(self, *args: str, timeout: float = 60) -> dict:
-    env = dict(os.environ, PROWL_CLI_SOCKET=str(self.socket))
-    result = subprocess.run(
-      [str(self.cli), *args, "--json"], capture_output=True, text=True, env=env, timeout=timeout
-    )
-    try:
-      payload = json.loads(result.stdout)
-    except json.JSONDecodeError as error:
-      raise RuntimeError(f"prowl {' '.join(args)} returned no JSON: {result.stdout}{result.stderr}") from error
-    if not payload.get("ok", False):
-      raise RuntimeError(f"prowl {' '.join(args)} failed: {json.dumps(payload)}")
-    return payload
-
-  def terminate(self) -> None:
-    if self.pid is None:
-      return
-    subprocess.run(["kill", str(self.pid)], capture_output=True)
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and subprocess.run(["kill", "-0", str(self.pid)], capture_output=True).returncode == 0:
-      time.sleep(0.2)
-    subprocess.run(["kill", "-9", str(self.pid)], capture_output=True)
 
 
 class Counter:
@@ -500,14 +438,22 @@ def main() -> int:
   app = args.app.resolve()
   if not (app / "Contents/Resources/prowl-cli/prowl").exists():
     parser.error(f"{app} has no bundled prowl CLI")
-  lldb = import_lldb() if args.mode == "counts" else None
-
+  domain = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
   # Unix socket paths are limited to 104 bytes, so the work directory stays short.
   workdir = Path(tempfile.mkdtemp(prefix="prowl-perf-", dir="/tmp")).resolve()
-  defaults_domain = run(["defaults", "read", str(app / "Contents/Info.plist"), "CFBundleIdentifier"]).stdout.strip()
-  defaults_backup = workdir / "defaults-backup.plist"
-  had_defaults = subprocess.run(["defaults", "export", defaults_domain, str(defaults_backup)], capture_output=True).returncode == 0
+  try:
+    if domain.startswith("com.onevcat.prowl.acceptance."):
+      return measure(app, workdir, args)
+    (workdir / "logs").mkdir()
+    with private_bundle(app, workdir) as copy:
+      return measure(copy, workdir, args)
+  finally:
+    if not args.keep_workdir:
+      shutil.rmtree(workdir, ignore_errors=True)
 
+
+def measure(app, workdir, args):
+  lldb = import_lldb() if args.mode == "counts" else None
   instance = ProwlInstance(app, workdir, args.language, args.app_env)
   counter: Counter | None = None
   samples: list[StepSample] = []
@@ -554,16 +500,11 @@ def main() -> int:
         samples.append(sample)
         print(f"round {round_index + 1} {step:<18} {sample.counts} {sample.seconds:.2f}s", file=sys.stderr)
   finally:
-    if counter is not None:
-      counter.detach()
-    instance.terminate()
-    if had_defaults:
-      subprocess.run(["defaults", "delete", defaults_domain], capture_output=True)
-      subprocess.run(["defaults", "import", defaults_domain, str(defaults_backup)], capture_output=True)
-    else:
-      subprocess.run(["defaults", "delete", defaults_domain], capture_output=True)
-    if not args.keep_workdir:
-      shutil.rmtree(workdir, ignore_errors=True)
+    try:
+      if counter is not None:
+        counter.detach()
+    finally:
+      instance.terminate()
 
   summary = summarize(samples)
   report = {
@@ -595,7 +536,7 @@ def main() -> int:
 
 
 def _exit_on_signal(signum, _frame) -> None:
-  # Raise instead of dying, so that `main` restores the defaults domain and stops the app.
+  # Raise instead of dying, so that the app stops before the private bundle is removed.
   raise SystemExit(128 + signum)
 
 

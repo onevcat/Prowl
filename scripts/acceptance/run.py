@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Run delivery-states and message-states in a private instance of Prowl Debug."""
+"""Replay coordination scenarios in a private instance of Prowl Debug."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
+import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,10 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from prowl_instance import ProwlInstance
+
+FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
 
 
 def require(condition, detail):
@@ -59,7 +64,7 @@ def descendants(root):
 def command_results(path):
     # The CLI children write one compact JSON response per line. Skip all other output.
     results = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(errors="replace").splitlines():
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
@@ -121,29 +126,28 @@ def private_bundle(source, root):
         remove_private_bundle(domain, preferences, app, cache)
 
 
-class Instance:
-    def __init__(self, app: Path, root: Path):
+def compile_stub(path):
+    subprocess.run(["xcrun", "swiftc", "-D", "DEBUG", HERE / "stub.swift", "-o", path], check=True)
+
+
+class Instance(ProwlInstance):
+    def __init__(self, app: Path, root: Path, stub=None):
         self.root = root
         self.logs = root / "logs"
         home = root / "home"
-        home.mkdir()
-        (root / "data").mkdir()
-        self.socket = root / "cli.sock"
-        require(len(os.fsencode(self.socket)) < 104, "Use a shorter path for the acceptance directory")
-        self.executable = app / "Contents/MacOS/ProwlApp"
-        self.cli = app / "Contents/Resources/prowl-cli/prowl"
         self.stub = root / "prowl-stub"
         self.signal_before_input = {}
-        self.process = None
-        self.env = dict(
+        super().__init__(app, root, environment=dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
-            HOME=str(home), CFFIXED_USER_HOME=str(home), ZDOTDIR=str(home),
+            ZDOTDIR=str(home),
             TMPDIR=str(root) + "/", PATH=f"{root}:/usr/bin:/bin:/usr/sbin:/sbin",
-            PROWL_DEBUG_DATA_DIRECTORY=str(root / "data"), PROWL_CLI_SOCKET=str(self.socket),
             PROWL_STUB_ROOT=str(root),
-        )
+        ))
         (home / ".zshrc").write_text('export PATH="$PROWL_STUB_ROOT:$PATH"\n')
-        subprocess.run(["xcrun", "swiftc", "-D", "DEBUG", HERE / "stub.swift", "-o", self.stub], check=True)
+        if stub is None:
+            compile_stub(self.stub)
+        else:
+            shutil.copy2(stub, self.stub)
 
     def start(self):
         require(not self.socket.exists(), "The previous socket is still present")
@@ -151,15 +155,14 @@ class Instance:
         overrides = self.root / "data/prowl-ghostty-term-program.conf"
         overrides.unlink(missing_ok=True)
         with (self.logs / "app.log").open("a") as log:
-            self.process = subprocess.Popen(
-                [self.executable, "-AppleLanguages", "(en)"], env=self.env, cwd=self.root,
-                stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-            )
-        wait_for("Start the Debug instance", lambda: self.socket.exists() or self.process.poll() is not None, 60)
-        require(self.process.poll() is None, "The app exited during startup")
+            super().launch(log)
         listing = self.run("list")
         require(overrides.is_file(), "The app did not isolate its Ghostty overrides")
         require("caller" not in listing, "The controller must be outside all panes")
+        if self.env.get("PROWL_ACCEPTANCE_WINDOW") == "1":
+            image = self.root / "windows" / f"{self.pid}.png"
+            wait_for("Missing private window export", lambda: image.exists() and image.stat().st_size > 8)
+            require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
 
     def stop(self):
@@ -206,10 +209,9 @@ class Instance:
         require(result.returncode == 0 and payload["ok"], payload)
         return payload["data"]
 
-    def launch(self, worktree, profile, script):
+    def launch_stub(self, worktree, profile):
         created = self.run("create", "tab", "--worktree", worktree, "--profile", profile)
         pane = created["target"]["pane"]["id"]
-        shutil.copyfile(script, self.root / f"{pane}.json")
         self.state(pane, "idle", "idle", "session-start")
         return pane
 
@@ -281,96 +283,265 @@ class Instance:
         return details
 
 
-def delivery_states(app):
-    require(not app.start(), "The test instance must start empty")
-    repo = app.root / "repo"
-    subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, env=app.env)
-    subprocess.run(["git", "-C", repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
-                    "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
-    target = app.run("open", str(repo))["target"]
-    worktree = target["worktree"]["id"]
-    profile = "Acceptance"
-    app.run("profiles", "add", "--runtime", "prowl-stub", "--name", profile)
-    script = HERE / "delivery-states.json"
-    worker = app.launch(worktree, profile, script)
-    other = app.launch(worktree, profile, script)
-    require(worker != other, "Expected separate panes")
+def load_scenario(name):
+    scenario = json.loads((FIXTURES / f"{name}.json").read_text())
+    validate(scenario)
+    return scenario
 
-    app.send(other, "work")
-    app.state(other, "working", "working")
-    app.send(other, "ask")
-    app.state(other, "blocked", "blocked.permission", "needs-input")
-    require("Allow access?" in app.screen(other), "Missing permission prompt")
-    blocked = app.refusal(other)
-    require(blocked["observation"]["status"] == "blocked", blocked)
-    app.state(other, "blocked", "blocked.permission", "needs-input")
-    print("PASS working and permission prompt", flush=True)
 
-    panes = {entry["pane"]["id"]: entry["pane"] for entry in app.run("list")["items"]}
-    require(panes[other]["focused"] and not panes[worker]["focused"], "Expected the worker in the background")
-    dispatch = app.dispatch(worker)["dispatch"]
-    require(dispatch["state"] == "pending", dispatch)
-    result = app.run("agents", "wait", "--dispatch", dispatch["id"], "--timeout", "15")
-    receipt = result["receipt"]
-    require(receipt["id"] == dispatch["id"] and receipt["state"] == "completed"
-            and receipt["outcome"] == "succeeded" and receipt["summary"] == "Fixture checked", result)
-    app.state(worker, "done", "done", "turn-ended")
-    results = command_results(app.logs / worker / "commands.jsonl")
-    callers = [result for result in results if "caller" in result]
-    completions = [result for result in results if "receipt" in result]
-    require(len(callers) == 1 and len(completions) == 1, results)
-    caller, completion = callers[0], completions[0]
-    require(caller["caller"]["pane"]["id"] == worker, caller)
-    require(completion["receipt"] == receipt and not completion["replayed"], completion)
-    require(result["target"]["pane"]["id"] == worker, result)
-    print("PASS dispatch, process ancestry, verified turn and receipt", flush=True)
+def variants(scenario):
+    yield None
+    yield from range(1, len(scenario["events"]) + 1)
 
-    app.send(other, "answer")
-    app.state(other, "idle", "idle")
-    app.send(other, "edit")
-    wait_for("The draft did not appear", lambda: "Stub> keep this" in app.screen(other))
-    draft = app.refusal(other)["input"]
-    require(draft["reason"] == "draft" and draft["draft"] == {"text": "keep this", "is_complete": True}, draft)
-    require(app.screen(other).rstrip().endswith("Stub> keep this"), "The draft changed")
-    print("PASS draft protection", flush=True)
 
-    app.send(worker, "work")
-    app.state(worker, "working", "working")
-    app.send(worker, "job")
-    job = app.logs / worker / "job"
-    wait_for("No background job", job.exists)
-    app.state(worker, "done", "done", "turn-ended")
-    require(alive(int(job.read_text())), "Background work must outlive the turn")
-    app.send(worker, "work")
-    app.state(worker, "working", "working")
-    app.send(worker, "fail")
-    app.state(worker, "done", "error", "turn-ended")
-    require(not alive(int(job.read_text())), "The job did not stop")
-    app.send(worker, "exit")
-    wait_for("The agent did not exit", lambda: all(a["id"] != worker for a in app.run("agents")["agents"]))
-    print("PASS background job, error and exit", flush=True)
+def validate(case):
+    roles = case["roles"]
+    require(case["version"] == 1 and len(set(roles)) == len(roles) and "driver" not in roles, roles)
+    scripts = case["scripts"]
+    require(set(scripts) - {"driver"} == set(roles), scripts.keys())
+    events, bound, receipts, read = [], set(), {}, set()
+    used = set()
+    for role, trigger in case["steps"]:
+        used.add((role, trigger))
+        actions = scripts[role][trigger]
+        require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
+        require(role != "driver" or all(a[0] in ("reject", "dispatch", "wait") for a in actions), actions)
+        for action in actions:
+            op, *args = action
+            if op == "dispatch":
+                target, text = args
+                require(target in roles and target not in bound and text, action)
+                key = "[Prowl] " + text
+                require(scripts[target][key] == [["state", "working"]], key)
+                used.add((target, key))
+                bound.add(target)
+                events.append(["bound", target])
+            elif op == "complete":
+                require(role in bound and role not in receipts and len(args) == 1 and args[0], action)
+                receipts[role] = args[0]
+                events.append(["completed", role])
+            elif op == "wait":
+                require(len(args) == 1 and args[0] in receipts, action)
+                read.add(args[0])
+            elif op == "reject":
+                require(role == "driver" and len(args) == 2 and args[0] in roles and args[1] in ("permission", "draft"), action)
+            elif op == "state":
+                require(len(args) == 1 and args[0] in ("working", "permission", "idle", "background", "error", "done"), action)
+            elif op == "draft":
+                require(len(args) == 1 and args[0], action)
+            else:
+                require(action in (["list"], ["exit"]), action)
+        # A step may create at most one write, so every prefix is interruptible.
+        require(sum(a[0] in ("dispatch", "complete") for a in actions) <= 1, actions)
+    require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
+    require(events == case["events"] and receipts == case["receipts"] and read == bound, case)
 
-    old = {entry["pane"]["id"] for entry in app.run("list")["items"]}
-    require(other in old, "No live stub at quit")
-    app.stop()
-    restored = app.start()
-    require(old.isdisjoint(entry["pane"]["id"] for entry in restored), restored)
-    app.run("open", str(repo))
-    current = app.run("list")["items"]
-    require(current and old.isdisjoint(entry["pane"]["id"] for entry in current), current)
-    require(not app.run("agents")["agents"], "A stub survived restart")
-    app.stop()
-    print("PASS delivery-states, quit and restart", flush=True)
+
+class Replay:
+    def __init__(self, app, case):
+        self.app = app
+        self.case = case
+        self.panes = {}
+        self.ids = {}
+        self.receipts = {}
+        self.expected = []
+        self.jobs = {}
+        self.drafts = {}
+        self.senders = {}
+
+    def setup(self):
+        app = self.app
+        require(not app.start(), "The test instance must start empty")
+        self.repo = app.root / "repo"
+        subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+        worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
+        app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
+        for role in self.case["roles"]:
+            pane = app.launch_stub(worktree, "Acceptance")
+            require(pane not in self.panes.values(), "Expected separate panes")
+            self.panes[role] = pane
+            # The worker can react before dispatch returns. Install incoming triggers first.
+            self.write_script(role)
+
+    def write_script(self, role, trigger=None, actions=None):
+        script = {key: value for key, value in self.case["scripts"][role].items() if key.startswith("[Prowl] ")}
+        if trigger is not None:
+            script[trigger] = actions
+        path = self.app.root / f"{self.panes[role]}.json"
+        path.with_suffix(".tmp").write_text(json.dumps(script))
+        path.with_suffix(".tmp").replace(path)
+
+    def check_store(self):
+        path = self.app.data / "state/coordination.sqlite"
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            log = db.execute("SELECT kind, record_id, actor FROM events ORDER BY sequence").fetchall()
+            rows = dict(db.execute("SELECT id, state FROM dispatches"))
+        finally:
+            db.close()
+        expected = [("dispatch." + kind, self.ids[role]) for kind, role in self.expected]
+        require([(kind, key) for kind, key, _ in log] == expected, (log, expected))
+        for (_, _, actor), (kind, role) in zip(log, self.expected):
+            if kind == "interrupted":
+                require(actor == "app.restart", log)
+            elif kind == "bound" and self.senders[role] == "driver":
+                require(actor.startswith("cli:"), log)
+            else:
+                source = self.senders[role] if kind == "bound" else role
+                require(actor == "pane:" + self.panes[source], log)
+        require(len(set(self.ids.values())) == len(self.ids), self.ids)
+        states = {self.ids[role]: "pending" if kind == "bound" else kind for kind, role in self.expected}
+        require(rows == states, (rows, states))
+
+    def check_receipt(self, role, result):
+        receipt = result["receipt"]
+        require(receipt["id"] == self.ids[role] and receipt["state"] == "completed"
+                and receipt["outcome"] == "succeeded" and receipt["summary"] == self.case["receipts"][role], result)
+        require(self.receipts.setdefault(role, receipt) == receipt, result)
+
+    def check_wait(self, role, result):
+        self.check_receipt(role, result)
+        require(result["target"]["pane"]["id"] == self.panes[role], result)
+
+    def state(self, role, value):
+        app, pane = self.app, self.panes[role]
+        if value == "permission":
+            app.state(pane, "blocked", "blocked.permission", "needs-input")
+            require("Allow access?" in app.screen(pane), "Missing permission prompt")
+        elif value in ("done", "background", "error"):
+            app.state(pane, "done", "error" if value == "error" else "done", "turn-ended")
+            if value == "background":
+                job = app.logs / pane / "job"
+                wait_for("No background job", job.exists)
+                self.jobs[role] = int(job.read_text())
+                require(alive(self.jobs[role]), "Background work must outlive the turn")
+            elif role in self.jobs:
+                require(not alive(self.jobs.pop(role)), "The job did not stop")
+        else:
+            app.state(pane, value, value)
+
+    def step(self, role, trigger):
+        app = self.app
+        actions = self.case["scripts"][role][trigger]
+        pane = self.panes.get(role)
+        if pane:
+            commands = []
+            for op, *args in actions:
+                if op == "dispatch":
+                    target, prompt = args
+                    commands.append(["dispatch", self.panes[target], prompt])
+                elif op == "wait":
+                    commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
+                elif op == "complete":
+                    commands.append(["prowl", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", args[0]])
+                elif op == "list":
+                    commands.append(["prowl", "list"])
+                else:
+                    commands.append([op, *args])
+            self.write_script(role, trigger, commands)
+            path = app.logs / pane / "commands.jsonl"
+            index = len(command_results(path)) if path.exists() else 0
+            app.send(pane, trigger)
+
+        for op, *args in actions:
+            if pane and op in ("dispatch", "complete", "wait", "list"):
+                responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
+                result = responses[0]
+                index += 1
+            if op == "dispatch":
+                target, prompt = args
+                worker = self.panes[target]
+                if not pane:
+                    panes = {item["pane"]["id"]: item["pane"] for item in app.run("list")["items"]}
+                    require(not panes[worker]["focused"] and panes[self.panes[self.case["roles"][-1]]]["focused"],
+                            "Expected the worker in the background")
+                    result = app.run("agents", "dispatch", worker, "--prompt", "-", text=prompt)
+                dispatch = result["dispatch"]
+                require(dispatch["state"] == "pending" and result["target"]["pane"]["id"] == worker, result)
+                self.senders[target] = role
+                self.ids[target] = dispatch["id"]
+                self.expected.append(["bound", target])
+                self.state(target, "working")
+            elif op == "list":
+                require(result["caller"]["pane"]["id"] == pane, result)
+            elif op == "complete":
+                self.check_receipt(role, result)
+                require(not result["replayed"], result)
+                self.expected.append(["completed", role])
+            elif op == "wait":
+                target = args[0]
+                if not pane:
+                    result = app.run("agents", "wait", "--dispatch", self.ids[target], "--timeout", "15")
+                self.check_wait(target, result)
+            elif op == "state":
+                self.state(role, args[0])
+            elif op == "draft":
+                self.drafts[role] = args[0]
+                wait_for("The draft did not appear", lambda: app.screen(pane).rstrip().endswith("Stub> " + args[0]))
+            elif op == "reject":
+                target, reason = args
+                worker = self.panes[target]
+                details = app.refusal(worker)
+                if reason == "permission":
+                    require(details["observation"]["status"] == "blocked", details)
+                    self.state(target, "permission")
+                else:
+                    draft = details["input"]
+                    text = self.drafts[target]
+                    require(draft["reason"] == "draft" and draft["draft"] == {"text": text, "is_complete": True}, draft)
+                    require(app.screen(worker).rstrip().endswith("Stub> " + text), "The draft changed")
+            elif op == "exit":
+                wait_for("The agent did not exit", lambda: all(a["id"] != pane for a in app.run("agents")["agents"]))
+            else:
+                raise AssertionError(op)
+        # The stub may already have submitted its receipt when we read the preceding
+        # list response. A trigger contains at most one write, so check at its boundary.
+        self.check_store()
+
+    def play(self, stop_after):
+        app = self.app
+        self.setup()
+        for role, trigger in self.case["steps"]:
+            self.step(role, trigger)
+            if len(self.expected) == stop_after:
+                break
+        require(self.expected == self.case["events"][:stop_after], self.expected)
+        old = {entry["pane"]["id"] for entry in app.run("list")["items"]}
+        require(old.intersection(self.panes.values()), "No live stub at quit")
+        app.stop()
+        restored = app.start()
+        require(old.isdisjoint(entry["pane"]["id"] for entry in restored), restored)
+        app.run("open", str(self.repo))
+        current = app.run("list")["items"]
+        require(current and old.isdisjoint(entry["pane"]["id"] for entry in current), current)
+        require(not app.run("agents")["agents"], "A stub survived restart")
+        for role, key in self.ids.items():
+            args = ("agents", "wait", "--dispatch", key, "--timeout", "5")
+            if role in self.receipts:
+                self.check_wait(role, app.run(*args))
+            else:
+                details = app.run(*args, error="DISPATCH_INTERRUPTED")["details"]
+                require(details["record"]["id"] == key and details["record"]["state"] == "interrupted"
+                        and details["target"]["pane"]["id"] == self.panes[role], details)
+                self.expected.append(["interrupted", role])
+        self.check_store()
 
 
 def message_states(app):
-    # Runs after delivery-states, on the same data folder: the repository and the profile exist.
+    # Runs after the full delivery-states replay, in the same instance: the repository and the
+    # profile exist. The format stays the plain stub script until A4b unifies the two.
+    tabs = {item["tab"]["id"] for item in app.run("list")["items"]}
+    require(tabs, "delivery-states left no tab to restore")
+    app.stop()
     app.start()
     worktree = app.run("open", str(app.root / "repo"))["target"]["worktree"]["id"]
-    # delivery-states quit with tabs open. Their restore closes the surfaces it finds, so a tab
-    # created before it would disappear: wait for the restored tabs first.
-    wait_for("The layout restore", lambda: app.run("list")["items"], 30)
-    pane = app.launch(worktree, "Acceptance", HERE / "message-states.json")
+    # The socket opens before the layout restore, and the restore closes the surfaces it finds,
+    # including the tab that open may create. Wait for every restored tab before a new one.
+    wait_for("The layout restore", lambda: tabs <= {item["tab"]["id"] for item in app.run("list")["items"]}, 30)
+    pane = app.launch_stub(worktree, "Acceptance")
+    shutil.copyfile(HERE / "message-states.json", app.root / f"{pane}.json")
     received = app.logs / pane / "input"
 
     def message(text, status):
@@ -420,7 +591,7 @@ def message_states(app):
     app.stop()
     app.start()
     app.stop()
-    with sqlite3.connect(app.root / "data/state/coordination.sqlite") as database:
+    with sqlite3.connect(app.data / "state/coordination.sqlite") as database:
         require(not database.execute("SELECT id FROM held_messages").fetchall(), "A held message survived restart")
         events = database.execute(
             "SELECT kind, actor FROM events WHERE record_id IN (?, ?) ORDER BY sequence", (held, dropped)).fetchall()
@@ -430,6 +601,39 @@ def message_states(app):
     require(events[0][1].startswith("cli:") and events[2][1].startswith("cli:"), events)
     require(events[1][1] == "app" and events[3][1] in ("app.pane-closed", "app.restart"), events)
     print("PASS message-states, quit drops what still waits", flush=True)
+
+
+def run_pack(bundle, names, export_window=None):
+    output = Path("build/acceptance").resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as build:
+        stub = Path(build) / "prowl-stub"
+        compile_stub(stub)
+        for name in names:
+            run_scenario(bundle, output, stub, name, export_window == name)
+
+
+def run_scenario(bundle, output, stub, name, export):
+    case = load_scenario(name)
+    for prefix in variants(case):
+        started = time.monotonic()
+        root = Path(tempfile.mkdtemp(dir=output))
+        label = f"{name} quit after {prefix}" if prefix else name
+        print(f"{label}: {root}/logs", flush=True)
+        (root / "logs").mkdir()
+        (root / "logs/scenario").write_text(label)
+        with private_bundle(bundle, root) as copy:
+            instance = Instance(copy, root, stub)
+            if export and prefix is None:
+                (root / "windows").mkdir(mode=0o700)
+                instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
+            try:
+                Replay(instance, case).play(prefix)
+                if name == "delivery-states" and prefix is None:
+                    message_states(instance)
+            finally:
+                instance.stop()
+        print(f"PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
 
 
 def exit_on_signal(signum, frame):
@@ -447,17 +651,15 @@ def install_signal_handlers():
 
 if __name__ == "__main__":
     install_signal_handlers()
-    bundle = Path(sys.argv[1]).resolve()
+    names = sorted(path.stem for path in FIXTURES.glob("*.json"))
+    require({"delivery-states", "two-workers"}.issubset(names), "Missing required scenarios")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--scenario", choices=names)
+    parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
+    args = parser.parse_args()
+    if args.scenario and args.export_window and args.scenario != args.export_window:
+        parser.error("The export must name a selected scenario")
+    bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    output = Path("build/acceptance").resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(dir=output))
-    print(f"Acceptance logs in {root}/logs", flush=True)
-    (root / "logs").mkdir()
-    with private_bundle(bundle, root) as copy:
-        instance = Instance(copy, root)
-        try:
-            delivery_states(instance)
-            message_states(instance)
-        finally:
-            instance.stop()
+    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window)

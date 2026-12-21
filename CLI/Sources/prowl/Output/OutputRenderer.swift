@@ -175,6 +175,28 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "worktree.create",
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeCreateCommandPayload.self)
+      {
+        print(renderWorktreeCreate(payload))
+        for line in worktreeWarningLines(payload.warnings) {
+          FileHandle.standardError.write(Data((line + "\n").utf8))
+        }
+        return
+      }
+
+      if response.command == "worktree.archive",
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeArchiveCommandPayload.self)
+      {
+        print(renderWorktreeArchive(payload))
+        for line in worktreeWarningLines(payload.warnings) {
+          FileHandle.standardError.write(Data((line + "\n").utf8))
+        }
+        return
+      }
+
       if response.command == "canvas",
          let data = response.data,
          let payload = try? data.decode(as: CanvasCommandPayload.self)
@@ -500,6 +522,9 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
       return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
     }
+    if command == "worktree.create" || command == "worktree.archive" {
+      return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
+    }
     if command == "agents.dispatch",
       let details = try? error.details?.decode(as: AgentDispatchErrorDetails.self)
     {
@@ -632,6 +657,56 @@ enum OutputRenderer {
       lines.append("  worktree: \(worktreeID)")
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// E.g. `created: Prowl:swift-otter  /Users/me/Projects/Prowl-worktrees/swift-otter/`, then
+  /// the id for `create tab` and the base ref.
+  static func renderWorktreeCreate(_ payload: WorktreeCreateCommandPayload) -> String {
+    let worktree = payload.worktree
+    var lines = [
+      "created: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)",
+      "  \("id:".dim) \(worktree.id)",
+    ]
+    if let baseRef = payload.baseRef {
+      lines.append("  \("base:".dim) \(baseRef)")
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// E.g. `archived: Prowl:swift-otter  /Users/me/Projects/Prowl-worktrees/swift-otter/`.
+  static func renderWorktreeArchive(_ payload: WorktreeArchiveCommandPayload) -> String {
+    let worktree = payload.worktree
+    return "archived: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)"
+  }
+
+  static func worktreeWarningLines(_ warnings: [WorktreeCommandWarning]?) -> [String] {
+    (warnings ?? []).map { "warning: [\($0.code.rawValue)] \($0.message)" }
+  }
+
+  /// The details of a `worktree` error: the output of git or of the archive script, the
+  /// worktree that exists or is archived, the candidates of an ambiguous reference, the
+  /// protected panes, or the operation that holds the worktree.
+  static func worktreeErrorDetailLines(_ error: CommandError) -> [String] {
+    guard let details = error.details else { return [] }
+    if let archived = try? details.decode(as: WorktreeArchivedDetails.self) {
+      return ["  worktree: \(archived.name)  \(archived.displayPath)", "  id: \(archived.id)"]
+    }
+    if let protected = try? details.decode(as: WorktreeProtectedDetails.self) {
+      return protected.panes.map { pane in
+        "  pane \(pane.id): \(pane.reasons.map(\.rawValue).joined(separator: ", "))"
+      }
+    }
+    if let created = try? details.decode(as: WorktreeCreatedDetails.self) {
+      // `label:path` for a remote folder: a bare path would name a folder of this Mac.
+      return ["  worktree: \(created.name)  \(created.displayPath)"] + (created.id.map { ["  id: \($0)"] } ?? [])
+    }
+    if let failed = try? details.decode(as: WorktreeOutputTailDetails.self) {
+      return failed.outputTail.map { "  \($0)" } + (failed.keptBranch.map { ["  kept branch: \($0)"] } ?? [])
+    }
+    if let ambiguous = try? details.decode(as: WorktreeCandidatesDetails.self) {
+      return ambiguous.candidates.map { "  \($0.name)  \($0.id)" }
+    }
+    return []
   }
 
   /// The folder, then one line per subfolder, e.g. `  Prowl/  repository, added`.

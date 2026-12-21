@@ -1,13 +1,14 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, then `message-states` on the same data directory. It needs no model, account, Accessibility permission or installed CLI.
+`delivery-states` and `two-workers`, including a restart after every write. After the full
+`delivery-states` trace, the same instance runs `message-states`. It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
-**Run acceptance (delivery-states, message-states)** in **build (0)** and the **acceptance-logs-…** artifact.
-The step has a five-minute timeout. `message-states` adds about half a minute.
+**Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
+The step has a seven-minute timeout for the eight runs and `message-states`.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -35,26 +36,33 @@ a new `signals.last.at` value. OSC status alone can change before the hook arriv
 dispatch must keep the same signal.
 Keep test data free of secrets. CI retains the logs for seven days.
 
-## Write a stub script
+## Replay a scenario
 
-The runner copies a script for each pane before it sends a line. See
-`scripts/acceptance/delivery-states.json`. Each key matches the first line of one input.
-The stub reads a bracketed paste as a unit, echoes it in the composer and waits for Enter.
-A dispatch starts with `[Prowl] ` and includes the completion protocol after the first line.
-A `prowl message` line is one line, `[Prowl] <sender>: <text>`; the key is the whole line
-(`scripts/acceptance/message-states.json`).
-A key selects an ordered list of actions. An unknown key or action stops the stub with an error.
+The [scenario README](../../App/Tests/Fixtures/Coordination/README.md) specifies inputs,
+actions, event order and expected receipts. The Swift harness loads the same files
+during `make test`. The runner expands role names and receipt IDs for each trigger.
+The stub reads a bracketed paste as one input and waits for Enter. It runs CLI commands
+without a shell. Deadlines catch hangs and never trigger a scripted action.
 
-| Action | Effect |
-| --- | --- |
-| `["state", "working"]` or `["state", "idle"]` | Report a root state through OSC 7501. |
-| `["state", "permission"]` | Show a prompt, report blocked and send a needs-input hook. |
-| `["draft", "keep this"]` | Fill the composer and report idle. The next input appends to the draft. |
-| `["state", "background"]` | Start a real child, report it as working and end the root turn. The next state stops the job. |
-| `["state", "done"]` or `["state", "error"]` | Report the end state and send a turn-ended hook. |
-| `["prowl", "list"]` | Run the bundled CLI with the given arguments and `--json`. No shell interprets them. |
-| `["exit"]` | Return to the pane shell. |
+`message-states` still uses a plain stub script, `scripts/acceptance/message-states.json`.
+Each key is the whole first line of one input. A `prowl message` line is one line,
+`[Prowl] <sender>: <text>`. A4b moves the script to the scenario format.
 
-Add expectations in `scripts/acceptance/run.py`. Wait for an observable change. A deadline
-detects a hang. It must never advance a script. T1 scripts describe one stub at a time.
-T2 defines the shared scenario format.
+To run one file against an existing Debug product, set `APP` to its full path and run
+
+```bash
+python3 scripts/acceptance/run.py "$APP" --scenario two-workers
+```
+
+## Optional local window evidence
+
+Add `--export-window two-workers` to that command to save one PNG per launch of
+the full trace in its private `windows/` directory. The runner sets
+`PROWL_ACCEPTANCE_WINDOW=1` for that trace only. The default, quit variants and
+CI leave it off. CI uploads only `logs/`. Never put images there.
+
+This Debug-only observer checks the acceptance bundle and data directory and
+exports only the main window of its own process. It can show AppKit layout
+and wording. It cannot prove desktop visibility, occlusion, Metal rendering or
+whether a button works. Use a native screenshot and a real interaction for those.
+Never infer protocol order or scheduling from an image timestamp.

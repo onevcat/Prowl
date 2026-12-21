@@ -193,11 +193,11 @@ command is useful alone.
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
-| A1a | `prowl worktree create` | L | — | Code on a local branch (spike); no PR |
-| A1b | `prowl worktree archive` | L | A1a | Code on a local branch (spike); no PR |
+| A1a | `prowl worktree create` | L | — | [In review][A1a-review] |
+| A1b | `prowl worktree archive` | L | A1a | [In review][A1b-review] |
 | A2 | Messages to a working agent | S–M | T1 | [In review, #1260](008-a2-agent-messages.md) |
 | A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
-| T2 | Coordination harness and scenario files | M | A3, T1 | Planned |
+| T2 | Coordination harness and scenario files | M | A3, T1 | [In review, #1262](009-coordination-harness.md) |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | Planned |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
@@ -208,6 +208,9 @@ command is useful alone.
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
 | A9 | Folder trust option for profiles | S–M | — | Planned |
+
+[A1a-review]: 004-worktree-create.md
+[A1b-review]: 005-worktree-archive.md
 
 **Order.** T1 first: each later slice uses it. Then two lanes: A3 → A4a → A4b → A4c → A5a → A5b
 → A5c → A6b is the long chain; T2, A6a, and T3 run next to it. A1a, A1b, A2, and A9 are free.
@@ -261,7 +264,7 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   (`App/Sources/Features/Repositories/Reducer/RepositoriesFeature+WorktreeCreation.swift`), so the
   names, the copy rules, the location, and the setup script apply. It shows no sheet and does not
   change the selection or the focus. The success means that the first tab of the worktree exists.
-- **Verify.** The returned `worktree.id` is accepted by `prowl create tab` at once. Errors are
+- **Verify.** Scenario `worktree-create`. The returned `worktree.id` is accepted by `prowl create tab` at once. Errors are
   structured: invalid branch name, branch exists, missing base, not a Git repository, Git
   failure with the end of the output. A failed fetch is a warning.
 - **State.** The protocol spike made this slice ([002-protocol-spike.md](002-protocol-spike.md)).
@@ -277,7 +280,8 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   is a success with a warning.
 - **Out.** Delete of a worktree. A new protection rule for a plain command that reports no
   progress (a known gap of `prowl close` too; a separate fix).
-- **Verify.** A failed archive script leaves the worktree and shows no alert. After a success,
+- **Verify.** Scenario `worktree-archive`. A failed archive script leaves the worktree and
+  shows no alert. After a success,
   `prowl create tab` refuses the ID, also after an app restart.
 
 ### A2 — Messages to a working agent
