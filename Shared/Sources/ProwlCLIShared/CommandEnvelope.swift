@@ -25,6 +25,7 @@ public enum Command: Codable, Sendable {
   case agentsDispatchComplete(DispatchCompleteInput)
   case agentsDispatchAbandon(DispatchAbandonInput)
   case agentsWait(AgentWaitInput)
+  case agentsResume(AgentsResumeInput)
   case message(MessageInput)
   case profiles(ProfilesInput)
   case profilesRuntimes(ProfilesRuntimesInput)
@@ -61,6 +62,7 @@ public enum Command: Codable, Sendable {
     case .agentsDispatchComplete: "agents.dispatch-complete"
     case .agentsDispatchAbandon: "agents.dispatch-abandon"
     case .agentsWait: "agents.wait"
+    case .agentsResume: "agents.resume"
     case .message: "message"
     case .profiles: "profiles"
     case .profilesRuntimes: "profiles.runtimes"

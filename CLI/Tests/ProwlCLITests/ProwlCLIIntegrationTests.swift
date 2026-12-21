@@ -3079,6 +3079,61 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(text.stderr.contains("error [AGENTS_FAILED]"), text.stderr)
   }
 
+  func testAgentsResumeRoundTripsOverSocketInTextMode() throws {
+    let payload = AgentsResumePayload(
+      agentID: "A1", pane: AgentsResumePane(id: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", handle: 4),
+      runtime: "codex", sessionID: "019f4e9e", profile: AgentsResumeProfile(id: "P1", name: "Coder"))
+    let response = try CommandResponse(
+      ok: true,
+      command: "agents.resume",
+      schemaVersion: "prowl.cli.agents.resume.v1",
+      data: RawJSON(encoding: payload)
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-resume"),
+      response: response,
+      args: ["agents", "resume", "A1", "--timeout", "60"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .agentsResume(let input) = envelope.command else { return XCTFail("Expected agents.resume envelope") }
+    XCTAssertEqual(input, AgentsResumeInput(agentID: "A1", timeoutSeconds: 60))
+    XCTAssertEqual(
+      result.stdout.trimmingCharacters(in: .newlines),
+      """
+      Resumed agent A1 in p4 (6E1A2A10-D99F-4E3F-920C-D93AA3C05764)
+        runtime: codex  session=019f4e9e
+        profile: Coder (current settings)
+      """)
+  }
+
+  func testAgentsResumeRefusalKeepsItsReasonInJSON() throws {
+    let response = CommandResponse(
+      ok: false,
+      command: "agents.resume",
+      schemaVersion: "prowl.cli.agents.resume.v1",
+      error: CommandError(
+        code: CLIErrorCode.agentResumeRefused,
+        message: "The worktree of the agent is gone, archiving, or deleting.",
+        details: try RawJSON(encoding: AgentsResumeErrorDetails(reason: "worktree-missing")))
+    )
+
+    let (_, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-resume-refused"),
+      response: response,
+      args: ["agents", "resume", "A1", "--json"]
+    )
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    let object = try jsonObject(from: result.stdout)
+    XCTAssertEqual(object["command"] as? String, "agents.resume")
+    let error = try XCTUnwrap(object["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, CLIErrorCode.agentResumeRefused)
+    XCTAssertEqual((error["details"] as? [String: Any])?["reason"] as? String, "worktree-missing")
+  }
+
   func testListRendersPanesFromAnAppThatOmitsVisibility() throws {
     let socketPath = temporarySocketPath(suffix: "list-no-visible")
     let data = try RawJSON(

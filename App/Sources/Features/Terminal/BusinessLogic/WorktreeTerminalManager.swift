@@ -331,14 +331,21 @@ final class WorktreeTerminalManager {
     codexForwardingRecordStore?.discardUnexposed(record)
   }
 
+  /// `resuming` names the gone record of `prowl agents resume` (docs-ai 103 A6a): the launch
+  /// reuses that record and starts no new one.
   func launchPreparedAgentProfile(
     _ preparation: PreparedAgentProfileLaunch,
-    in worktree: Worktree
+    in worktree: Worktree,
+    resuming agentID: String? = nil
   ) -> Result<LaunchedSurface, AgentProfileLaunchError> {
     let result = state(for: worktree).launchAgentProfile(preparation.context.request)
     switch result {
     case .success(let surface):
-      agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
+      if let agentID {
+        agentRecords.resumeLaunched(agentID: agentID, surfaceID: surface.surfaceID)
+      } else {
+        agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
+      }
     case .failure:
       if let record = preparation.context.request.plan.hookRegistration?.forwardingRecord {
         codexForwardingRecordStore?.discardUnexposed(record)
@@ -1410,6 +1417,12 @@ final class WorktreeTerminalManager {
 
   private func containsSurface(_ surfaceID: UUID) -> Bool {
     states.values.contains { $0.surfaceView(for: surfaceID) != nil }
+  }
+
+  /// Whether the pane hosts a detected agent now; nil when no worktree has the pane.
+  func paneHostsAgent(_ surfaceID: UUID) -> Bool? {
+    guard let state = states.values.first(where: { $0.surfaceView(for: surfaceID) != nil }) else { return nil }
+    return state.surfaceAgentStates[surfaceID]?.detectedAgent != nil
   }
 
   @discardableResult

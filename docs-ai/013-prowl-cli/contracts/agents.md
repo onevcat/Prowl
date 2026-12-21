@@ -4,6 +4,7 @@ Current version: `prowl.cli.agents.v1`.
 
 ```bash
 prowl agents [--gone] [--json]
+prowl agents resume <agent-id> [--timeout <1...300>] [--json]
 ```
 
 The command is global discovery and accepts no target selector. It returns
@@ -32,6 +33,56 @@ and `changed` (ISO-8601). A record exists only for a Profile launch, and only in
 that owns the data folder; a second instance answers `--gone` with `AGENTS_FAILED`. The
 request sends `gone` only when it is set. An app from before `--gone` ignores the flag and
 returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks to update Prowl.
+
+## Resume
+
+```bash
+prowl agents resume <agent-id> [--timeout <1...300>] [--json]
+```
+
+Command `agents.resume`, version `prowl.cli.agents.resume.v1` (docs-ai 103 A6a). The command
+starts the agent of a record again in its native session. It opens a background tab in the
+worktree of the record and starts the Profile with its **current** settings (a changed model or
+argument applies) and the resume form of its runtime: `--resume <id>` for Claude Code, the
+`codex resume` subcommand with the options after it and the ID last for Codex. The resume has
+no prompt. The launch reuses the record: it keeps its `agent_id`, becomes live with the new
+pane as `last_pane`, and writes `agent.resumed` with the caller as the actor. It does not
+make a new record.
+
+The command returns when the new pane hosts the agent of the record: the detector (for the
+runtime of the record, with `exact` confidence) or the managed hook of the launch reports the
+session ID of the record in that pane. The first idle screen is no proof. `--timeout` bounds
+this wait (default 30 seconds); it is sent as `timeout_seconds`. The data is `agent_id`,
+`pane` (`id`, and `handle` or `null`), `runtime`, `session_id`, and `profile` (`id`, `name`,
+and `settings`, which is always `current`). Text output prints the record, the `pN` handle, the
+session, and the Profile with "(current settings)".
+
+Errors, in the order that Prowl checks them:
+
+- `AGENTS_FAILED`: a second Prowl instance, which has no store (as for `--gone`), or the store
+  could not be read.
+- `AGENT_NOT_FOUND`: no record has the ID.
+- `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
+  except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
+- `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
+  session with `exact` confidence), `live` (the agent of the record still runs), `pane-live`
+  (`last_pane` exists again and hosts an agent; a `last_pane` with only a shell does not
+  refuse), `resuming` (another call resumes the same ID now; this call opens no pane),
+  `profile-deleted`, `runtime-changed` (the Profile now runs another runtime),
+  `worktree-missing` (the worktree is gone, archived, archiving, or deleting), or
+  `worktree-changed` (the path holds a worktree with another ID, root, or branch). A refusal
+  opens no pane.
+- `AGENT_RESUME_FAILED`, with `details.cause` and, when the launch opened one, `details.pane`
+  (`id`, `handle`): `timeout`, `agent-exit` (the agent started and exited without the
+  session), `pane-closed`, `store-failed`, or `launch-failed` (no pane). The record stays gone
+  and the pane stays open, so the caller can `prowl read` it. Prowl does not try again.
+
+A record that is live while its pane has no agent (the agent ended before the detector first
+saw it) ends as `gone` (`agent-exit`) first, and the resume goes on. An app from before
+`agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
+success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
+The response schema is `#/$defs/agentsResumeResponse` (errors may carry
+`#/$defs/agentsResumeErrorDetails`).
 
 `detection_reason` can report `native.working`, `native.blocked`, or `native.idle`
 for process-scoped native evidence, and `osc.working`, `osc.idle`, `osc.done`,

@@ -51,6 +51,26 @@ public struct AgentsInput: Codable, Sendable, Equatable {
   }
 }
 
+/// `prowl agents resume <agent-id>` (docs-ai 103 A6a).
+public struct AgentsResumeInput: Codable, Sendable, Equatable {
+  /// How long the app waits for the new pane to host the agent of the record.
+  public static let defaultTimeoutSeconds = 30
+  public static let maximumTimeoutSeconds = 300
+
+  public let agentID: String
+  public let timeoutSeconds: Int
+
+  public init(agentID: String, timeoutSeconds: Int = Self.defaultTimeoutSeconds) {
+    self.agentID = agentID
+    self.timeoutSeconds = timeoutSeconds
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case agentID = "agent_id"
+    case timeoutSeconds = "timeout_seconds"
+  }
+}
+
 public enum DispatchCompletionOutcome: String, Codable, CaseIterable, Sendable {
   case succeeded
   case failed

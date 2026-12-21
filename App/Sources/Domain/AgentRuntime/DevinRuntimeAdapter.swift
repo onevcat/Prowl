@@ -34,6 +34,7 @@ nonisolated struct DevinRuntimeAdapter: AgentRuntimeAdapter {
       AgentInvocation(executable: "devin", arguments: options + ["--", prompt])
     case .headless(let prompt):
       AgentInvocation(executable: "devin", arguments: options + ["--print", "--", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }

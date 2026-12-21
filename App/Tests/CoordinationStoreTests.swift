@@ -389,6 +389,57 @@ struct CoordinationStoreTests {
     #expect(try owner.dispatch(id: id) == nil)
   }
 
+  /// docs-ai 103 A6a: a hook session whose write failed stays pending. The next report writes it
+  /// (not the detector's ID), and so does the end of the record.
+  @Test func aFailedHookSessionIsWrittenAtTheNextReportAndBeforeTheRecordEnds() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery("agent.session", in: root)
+    let owner = try CoordinationStore(baseDirectory: root)
+    let book = AgentRecordBook(store: owner)
+    let worktree = Worktree(
+      id: "/tmp/repo/hooks", name: "hooks", detail: "", workingDirectory: URL(fileURLWithPath: "/tmp/repo/hooks"),
+      repositoryRootURL: URL(fileURLWithPath: "/tmp/repo"))
+    let plan = AgentProfileLaunchPlan(
+      profileID: UUID(), profileName: "Reviewer", runtime: .claude,
+      invocation: AgentInvocation(executable: "claude", arguments: []), commandEnvironment: [], placement: .tab,
+      splitDirection: .right, surfaceEnvironment: [:], dedicatedHome: nil)
+    let pane = UUID()
+    let closing = UUID()
+    book.launched(plan, surfaceID: pane, in: worktree)
+    book.launched(plan, surfaceID: closing, in: worktree)
+    func session(_ surfaceID: UUID) throws -> String? {
+      try owner.agent(id: try #require(book.agentID(surfaceID: surfaceID)))?.sessionID
+    }
+    func detect(_ session: String, in surfaceID: UUID) {
+      book.detected(
+        ActiveAgentEntry(
+          id: surfaceID, worktreeID: worktree.id, worktreeName: "hooks", workingDirectory: nil,
+          tabID: TerminalTabID(rawValue: UUID()), paneTitle: "Agent", surfaceID: surfaceID, paneIndex: 1,
+          iconLookupToken: "claude", agent: .claude,
+          session: AgentSession(id: session, transcriptPath: nil, source: .processLog, confidence: .exact),
+          rawState: .working, displayState: .working, lastChangedAt: Date()))
+    }
+
+    book.hookReported(sessionID: "hooked", surfaceID: pane)
+    detect("lagging", in: pane)
+    #expect(try session(pane) == nil)
+    try recover(owner)
+    detect("lagging", in: pane)
+    #expect(try session(pane) == "hooked")
+    // Only now does the hook own the session.
+    detect("later", in: pane)
+    #expect(try session(pane) == "hooked")
+
+    try owner.removeHeldMessage(id: "ready", exit: .delivered)
+    book.hookReported(sessionID: "last-words", surfaceID: closing)
+    let agentID = try #require(book.agentID(surfaceID: closing))
+    try recover(owner)
+    book.surfaceClosed(closing)
+    let gone = try #require(try owner.agent(id: agentID))
+    #expect(gone.state == .gone && gone.sessionID == "last-words")
+  }
+
   private func temporaryRoot() -> URL {
     FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   }

@@ -76,6 +76,14 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "agents.resume",
+         let data = response.data,
+         let payload = try? data.decode(as: AgentsResumePayload.self)
+      {
+        print(resumeText(payload))
+        return
+      }
+
       if response.command == "agents.read",
          let data = response.data,
          let payload = try? data.decode(as: AgentReadCommandPayload.self)
@@ -444,6 +452,19 @@ enum OutputRenderer {
     }.joined(separator: "\n")
   }
 
+  /// `prowl agents resume`: the record and the pane that hosts its agent now.
+  static func resumeText(_ payload: AgentsResumePayload) -> String {
+    [
+      "Resumed agent \(payload.agentID) in \(resumePaneLabel(payload.pane))",
+      "  runtime: \(payload.runtime)  session=\(payload.sessionID)",
+      "  profile: \(payload.profile.name) (\(payload.profile.settings) settings)",
+    ].joined(separator: "\n")
+  }
+
+  static func resumePaneLabel(_ pane: AgentsResumePane) -> String {
+    pane.handle.map { "p\($0) (\(pane.id))" } ?? pane.id
+  }
+
   /// `  remote=alice@box [stale]`: the host plus every qualifier that makes the state weaker
   /// than a fresh probed observation.
   static func remoteLabel(_ remote: AgentsCommandRemote) -> String {
@@ -554,6 +575,12 @@ enum OutputRenderer {
     }
     if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
+    }
+    if command == "agents.resume", let details = try? error.details?.decode(as: AgentsResumeErrorDetails.self) {
+      if let reason = details.reason { lines.append("  reason: \(reason)") }
+      if let cause = details.cause { lines.append("  cause: \(cause)") }
+      if let pane = details.pane { lines.append("  pane: \(resumePaneLabel(pane))") }
+      return lines.joined(separator: "\n")
     }
     if command == "agents.dispatch",
       let details = try? error.details?.decode(as: AgentDispatchErrorDetails.self)

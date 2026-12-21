@@ -17,6 +17,7 @@ final class CLICommandRouter {
   private let agentsDispatchCompleteHandler: any CommandHandler
   private let agentsDispatchAbandonHandler: any CommandHandler
   private let agentsWaitHandler: any CommandHandler
+  private let agentsResumeHandler: any CommandHandler
   private let messageHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
   private let projectsHandler: any CommandHandler
@@ -44,6 +45,7 @@ final class CLICommandRouter {
     agentsDispatchCompleteHandler: any CommandHandler = StubCommandHandler(command: "agents.dispatch-complete"),
     agentsDispatchAbandonHandler: any CommandHandler = StubCommandHandler(command: "agents.dispatch-abandon"),
     agentsWaitHandler: any CommandHandler = StubCommandHandler(command: "agents.wait"),
+    agentsResumeHandler: any CommandHandler = StubCommandHandler(command: "agents.resume"),
     messageHandler: any CommandHandler = StubCommandHandler(command: "message"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
     projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
@@ -70,6 +72,7 @@ final class CLICommandRouter {
     self.agentsDispatchCompleteHandler = agentsDispatchCompleteHandler
     self.agentsDispatchAbandonHandler = agentsDispatchAbandonHandler
     self.agentsWaitHandler = agentsWaitHandler
+    self.agentsResumeHandler = agentsResumeHandler
     self.messageHandler = messageHandler
     self.profilesHandler = profilesHandler
     self.projectsHandler = projectsHandler
@@ -104,6 +107,7 @@ final class CLICommandRouter {
     case .agentsDispatchComplete: handler = agentsDispatchCompleteHandler
     case .agentsDispatchAbandon: handler = agentsDispatchAbandonHandler
     case .agentsWait: handler = agentsWaitHandler
+    case .agentsResume: handler = agentsResumeHandler
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
@@ -120,7 +124,7 @@ final class CLICommandRouter {
     case .canvas: handler = canvasHandler
     }
     switch envelope.command {
-    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .workflow, .message:
+    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message:
       let actor =
         resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
         ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"

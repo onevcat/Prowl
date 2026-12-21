@@ -355,3 +355,48 @@ final class CoordinationStore {
     }
   }
 }
+
+// MARK: - Agent resume (docs-ai 103 A6a)
+
+extension CoordinationStore {
+  /// The record of `id` in either state, or nil when the store has none.
+  func agent(id: String) throws -> AgentRecord? {
+    guard
+      let row = try database.run(
+        "SELECT created, changed, state, detail, body FROM agents WHERE id = ?", [id]
+      ).first
+    else { return nil }
+    guard let created = Double(row[0]), let changed = Double(row[1]),
+      let state = AgentRecord.State(rawValue: row[2])
+    else { throw Failure.invalidRecord }
+    let reason = AgentRecord.GoneReason(rawValue: row[3])
+    guard (state == .gone) == (reason != nil) else { throw Failure.invalidRecord }
+    let body = try JSONDecoder().decode(AgentRecordBody.self, from: Data(row[4].utf8))
+    return AgentRecord(
+      id: id, created: Date(timeIntervalSinceReferenceDate: created),
+      changed: Date(timeIntervalSinceReferenceDate: changed), state: state, goneReason: reason,
+      profileID: body.profileID, runtime: body.runtime, sessionID: body.sessionID, worktree: body.worktree,
+      lastPane: body.lastPane)
+  }
+
+  /// A gone record is live again in its new pane. The resume confirms after the call that asked
+  /// for it returns to the router, so the caller passes its actor (`pane:`, `cli:`, or `app`).
+  func resumeAgent(
+    id: String, lastPane: String, worktree: AgentRecord.Worktree, actor: String, at time: Date = Date()
+  ) throws {
+    guard let worktreeText = String(data: try JSONEncoder().encode(worktree), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    try database.transaction {
+      try database.run(
+        """
+        UPDATE agents SET state = 'live', detail = '', changed = ?,
+          body = json_set(body, '$.last_pane', ?, '$.worktree', json(?))
+        WHERE id = ? AND state = 'gone'
+        """,
+        [String(time.timeIntervalSinceReferenceDate), lastPane, worktreeText, id])
+      try requireChange()
+      try event("agent.resumed", id: id, actor: actor, at: time)
+    }
+  }
+}

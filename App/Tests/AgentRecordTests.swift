@@ -1,3 +1,4 @@
+import Clocks
 import Foundation
 import ProwlCLIShared
 import SQLite3
@@ -164,6 +165,193 @@ struct AgentRecordTests {
     #expect(response.error?.code == CLIErrorCode.agentsFailed)
     #expect(response.command == "agents")
   }
+
+  // MARK: - Resume
+
+  @Test func aResumeReusesTheRecordWithTheCurrentProfileSettings() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, oldPane) = try fixture.goneRecord()
+    // The Profile changed its model after the first launch: the resume uses the new one.
+    let handler = fixture.resumeHandler(profile: fixture.profile(model: "claude-haiku-5-5")) { pane in
+      fixture.reportExactSession("S1", in: pane)
+    }
+
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+
+    let payload = try #require(try response.data?.decode(as: AgentsResumePayload.self))
+    let pane = try #require(fixture.launchedPanes.first)
+    #expect(fixture.launchedPanes.count == 1 && pane != oldPane)
+    #expect(fixture.launchedPlans.map(\.invocation.arguments) == [["--model", "claude-haiku-5-5", "--resume", "S1"]])
+    #expect(
+      payload
+        == AgentsResumePayload(
+          agentID: agentID, pane: .init(id: pane.uuidString, handle: fixture.state.paneHandle(for: pane)),
+          runtime: "claude", sessionID: "S1",
+          profile: .init(id: fixture.profileID.uuidString, name: "Reviewer", settings: "current")))
+    #expect(fixture.manager.agentRecords.agentIDsBySurfaceID == [pane: agentID])
+    #expect(!fixture.manager.agentRecords.isResuming(agentID))
+    let record = try #require(try fixture.owner.agents(state: .live).first)
+    #expect(record.id == agentID && record.lastPane == pane.uuidString && record.sessionID == "S1")
+    #expect(try fixture.owner.agents(state: .gone).isEmpty)
+    #expect(try fixture.events().last == ["agent.resumed", "app", agentID])
+    // The resumed record lives on by the usual rules.
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    #expect(try fixture.owner.agents(state: .gone).first?.goneReason == .paneClosed)
+  }
+
+  /// The pane hosts the agent of the record only when it reports the session of the record, and
+  /// the record becomes live with the actor of the call, after the call left the router.
+  @Test func aResumeWaitsForTheSessionOfTheRecordAndASecondResumeIsRefused() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    let clock = TestClock()
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: clock)
+    let task = Task {
+      await CoordinationStore.$actor.withValue("cli:42") {
+        await handler.handle(envelope: RecordFixture.resume(agentID))
+      }
+    }
+    await waitUntil { fixture.launchedPanes.count == 1 }
+    let pane = try #require(fixture.launchedPanes.first)
+    #expect(fixture.manager.agentRecords.resumeProgress(agentID: agentID) == .waiting(surfaceID: pane))
+
+    let second = await handler.handle(envelope: RecordFixture.resume(agentID))
+    #expect(second.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try second.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "resuming")
+    #expect(fixture.launchedPanes.count == 1)
+
+    // An idle screen without the session, or another session, is no proof.
+    fixture.state.onAgentEntryChanged?(try fixture.entry(pane, agent: .claude, session: "S2", .exact))
+    fixture.state.onAgentEntryChanged?(try fixture.entry(pane, agent: .claude, session: "S1", .high))
+    #expect(fixture.manager.agentRecords.resumeProgress(agentID: agentID) == .waiting(surfaceID: pane))
+    fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+
+    let response = try #require(await advance(clock, by: .milliseconds(200), until: task))
+    #expect(response.ok)
+    #expect(try fixture.owner.agents(state: .live).first?.lastPane == pane.uuidString)
+    #expect(try fixture.events().last == ["agent.resumed", "cli:42", agentID])
+  }
+
+  @Test func aResumeThatTimesOutOrWhoseAgentExitsLeavesTheRecordGoneAndThePaneOpen() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock())
+
+    let timedOut = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+    #expect(timedOut.error?.code == CLIErrorCode.agentResumeFailed)
+    let first = try #require(fixture.launchedPanes.first)
+    let details = try #require(try timedOut.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+    #expect(details.cause == "timeout" && details.pane?.id == first.uuidString)
+    #expect(fixture.state.surfaceView(for: first) != nil)
+    #expect(!fixture.manager.agentRecords.isResuming(agentID))
+    // A late session in that pane does not take the record back.
+    fixture.state.onAgentEntryChanged?(try fixture.entry(first, agent: .claude, session: "S1", .exact))
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: first) == nil)
+
+    // The agent starts and exits without the session (a missing session file).
+    let exiting = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock()) { pane in
+      fixture.reportExactSession("new", in: pane)
+      fixture.state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude)
+      fixture.state.removeAgentEntryIfNeeded(surfaceID: pane)
+    }
+    let exited = await exiting.handle(envelope: RecordFixture.resume(agentID))
+    let second = try #require(fixture.launchedPanes.last)
+    let exitDetails = try #require(try exited.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+    #expect(exited.error?.code == CLIErrorCode.agentResumeFailed)
+    #expect(exitDetails.cause == "agent-exit" && exitDetails.pane?.id == second.uuidString)
+    #expect(try fixture.owner.agents(state: .live).isEmpty)
+    #expect(try fixture.owner.agents(state: .gone).first?.id == agentID)
+    #expect(try fixture.events().filter { $0[0] == "agent.resumed" }.isEmpty)
+  }
+
+  @Test func eachRefusalOpensNoPane() async throws {
+    let fixture = try RecordFixture()
+    func refusal(_ handler: AgentResumeCommandHandler, _ agentID: String) async throws -> String? {
+      let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+      #expect(response.error?.code == CLIErrorCode.agentResumeRefused)
+      return try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason
+    }
+    let profile = fixture.profile()
+    let (agentID, _) = try fixture.goneRecord()
+    #expect(try await refusal(fixture.resumeHandler(profile: nil), agentID) == "profile-deleted")
+    var codex = profile
+    codex.runtime = .codex
+    #expect(try await refusal(fixture.resumeHandler(profile: codex), agentID) == "runtime-changed")
+    #expect(
+      try await refusal(fixture.resumeHandler(profile: profile, worktree: .missing), agentID) == "worktree-missing")
+    #expect(
+      try await refusal(fixture.resumeHandler(profile: profile, worktree: .changed), agentID) == "worktree-changed")
+
+    let (unknownSession, _) = try fixture.goneRecord(session: nil)
+    #expect(try await refusal(fixture.resumeHandler(profile: profile), unknownSession) == "session-unknown")
+
+    // The agent of a live record still runs.
+    let livePane = try fixture.launch()
+    let liveID = try #require(fixture.manager.agentRecords.agentID(surfaceID: livePane))
+    fixture.state.onAgentEntryChanged?(try fixture.entry(livePane, agent: .claude, session: "S1", .exact))
+    fixture.state.surfaceAgentStates[livePane] = PaneAgentState(detectedAgent: .claude)
+    #expect(try await refusal(fixture.resumeHandler(profile: profile), liveID) == "live")
+
+    // The last pane stays and hosts an agent again; with only a shell it does not refuse.
+    let (endedID, endedPane) = try fixture.endedRecord()
+    fixture.state.surfaceAgentStates[endedPane] = PaneAgentState(detectedAgent: .codex)
+    #expect(try await refusal(fixture.resumeHandler(profile: profile), endedID) == "pane-live")
+    #expect(fixture.launchedPanes.isEmpty)
+    fixture.state.surfaceAgentStates[endedPane] = PaneAgentState()
+    let shell = fixture.resumeHandler(profile: profile, clock: YieldingClock())
+    #expect(
+      await shell.handle(envelope: RecordFixture.resume(endedID, timeout: 1)).error?.code
+        == CLIErrorCode.agentResumeFailed)
+    #expect(fixture.launchedPanes.count == 1)
+
+    let missing = await fixture.resumeHandler(profile: profile).handle(envelope: RecordFixture.resume("nope"))
+    #expect(missing.error?.code == CLIErrorCode.agentNotFound)
+  }
+
+  @Test func aRuntimeWithoutAResumeFormAndASecondInstanceAreRefused() async throws {
+    let fixture = try RecordFixture()
+    let record = AgentRecord(
+      id: "pi-agent", created: Date(), changed: Date(), state: .live, profileID: fixture.profileID.uuidString,
+      runtime: "pi", sessionID: "S1",
+      worktree: .init(id: "/tmp/repo/records", path: "/tmp/repo/records", root: "/tmp/repo", branch: "records"),
+      lastPane: UUID().uuidString)
+    try fixture.owner.startAgent(record)
+    try fixture.owner.retireAgent(id: "pi-agent", reason: .agentExit)
+    let unsupported = await fixture.resumeHandler(profile: fixture.profile()).handle(
+      envelope: RecordFixture.resume("pi-agent"))
+    #expect(unsupported.error?.code == CLIErrorCode.agentResumeUnsupported)
+    #expect(unsupported.command == "agents.resume")
+
+    let secondInstance = AgentResumeCommandHandler(
+      records: AgentRecordBook(store: nil), paneHostsAgent: { _ in nil }, profile: { _ in nil },
+      worktree: { _ in .missing }, launch: { _, _, _ in .failure(.createFailed("unused")) }, paneHandle: { _ in nil })
+    let response = await secondInstance.handle(envelope: RecordFixture.resume("pi-agent"))
+    #expect(response.error?.code == CLIErrorCode.agentsFailed)
+  }
+
+  /// The agent ended before the detector first saw it: the record ends as `agent-exit` first.
+  @Test func aLiveRecordWithoutAnAgentEndsAndTheResumeGoesOn() async throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { newPane in
+      fixture.reportExactSession("S1", in: newPane)
+    }
+
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+
+    #expect(response.ok)
+    let newPane = try #require(fixture.launchedPanes.first)
+    #expect(fixture.manager.agentRecords.agentIDsBySurfaceID == [newPane: agentID])
+    #expect(
+      try fixture.events() == [
+        ["agent.started", "app", agentID], ["agent.session", "app", agentID],
+        ["agent.gone", "app.agent-gone", agentID],
+        ["agent.resumed", "app", agentID],
+      ])
+  }
+
 }
 
 @MainActor
@@ -222,6 +410,78 @@ private final class RecordFixture {
 
   func sessionID() throws -> String? {
     try owner.agents(state: .live).first?.sessionID
+  }
+
+  // MARK: Resume
+
+  private(set) var launchedPanes: [UUID] = []
+  private(set) var launchedPlans: [AgentProfileLaunchPlan] = []
+
+  static func resume(_ agentID: String, timeout: Int = AgentsResumeInput.defaultTimeoutSeconds) -> CommandEnvelope {
+    CommandEnvelope(output: .json, command: .agentsResume(AgentsResumeInput(agentID: agentID, timeoutSeconds: timeout)))
+  }
+
+  func profile(model: String? = nil) -> AgentProfile {
+    AgentProfile(id: profileID, name: "Reviewer", runtime: .claude, model: model)
+  }
+
+  func reportExactSession(_ session: String, in pane: UUID) {
+    guard let entry = try? self.entry(pane, agent: .claude, session: session, .exact) else { return }
+    state.onAgentEntryChanged?(entry)
+  }
+
+  /// A record whose pane closed after the detector saw its session.
+  func goneRecord(session: String? = "S1") throws -> (agentID: String, pane: UUID) {
+    let pane = try launch()
+    let agentID = try #require(manager.agentRecords.agentID(surfaceID: pane))
+    if let session { state.onAgentEntryChanged?(try entry(pane, agent: .claude, session: session, .exact)) }
+    #expect(state.closeSurface(id: pane, confirmation: .skip))
+    return (agentID, pane)
+  }
+
+  /// A record whose agent ended while its pane stays, with only a shell.
+  func endedRecord() throws -> (agentID: String, pane: UUID) {
+    let pane = try launch()
+    let agentID = try #require(manager.agentRecords.agentID(surfaceID: pane))
+    state.onAgentEntryChanged?(try entry(pane, agent: .claude, session: "S1", .exact))
+    state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude)
+    state.removeAgentEntryIfNeeded(surfaceID: pane)
+    return (agentID, pane)
+  }
+
+  /// The handler with the launch boundary of the app: the resume plan of the Profile, launched
+  /// through `launchPreparedAgentProfile`. `launched` stands in for the detector of the new pane.
+  func resumeHandler(
+    profile: AgentProfile?,
+    worktree check: AgentResumeCommandHandler.WorktreeCheck = .ready(RecordFixture.worktree),
+    clock: any Clock<Duration> = YieldingClock(),
+    launched: @escaping @MainActor (UUID) -> Void = { _ in }
+  ) -> AgentResumeCommandHandler {
+    AgentResumeCommandHandler(
+      records: manager.agentRecords,
+      paneHostsAgent: { [manager] in manager.paneHostsAgent($0) },
+      profile: { id in profile?.id.uuidString == id ? profile : nil },
+      worktree: { _ in check },
+      launch: { [self] profile, worktree, resume in
+        let plan: AgentProfileLaunchPlan
+        do {
+          plan = try AgentProfileLaunchPlanner.plan(
+            for: profile, intent: .resume(sessionID: resume.sessionID), homeBaseDirectory: root)
+        } catch {
+          return .failure(.createFailed("The resume could not be planned."))
+        }
+        launchedPlans.append(plan)
+        switch manager.launchPreparedAgentProfile(Self.prepared(plan), in: worktree, resuming: resume.agentID) {
+        case .success(let surface):
+          launchedPanes.append(surface.surfaceID)
+          launched(surface.surfaceID)
+          return .success(surface.surfaceID)
+        case .failure:
+          return .failure(.createFailed("The resume could not open a pane."))
+        }
+      },
+      paneHandle: { [state] in state.paneHandle(for: $0) },
+      clock: clock)
   }
 
   /// Read beside the live store: its folder lock keeps `CoordinationDatabase` out.

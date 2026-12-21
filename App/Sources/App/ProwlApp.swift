@@ -744,6 +744,66 @@ struct ProwlApp: App {
     return formatter
   }
 
+  /// `prowl agents resume` (docs-ai 103 A6a): the Profile launch path of `create tab --profile`,
+  /// in a background tab, with the resume form of the runtime and the record of the agent.
+  static func makeAgentResumeHandler(
+    appStore: StoreOf<AppFeature>,
+    terminalManager: WorktreeTerminalManager
+  ) -> AgentResumeCommandHandler {
+    AgentResumeCommandHandler(
+      records: terminalManager.agentRecords,
+      paneHostsAgent: { terminalManager.paneHostsAgent($0) },
+      profile: { id in
+        @Shared(.userGlobalSettings) var settings
+        return settings.agentProfiles.first { $0.id.uuidString == id }
+      },
+      worktree: { agentResumeWorktree($0, in: appStore.state.repositories) },
+      launch: { profile, worktree, resume in
+        let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
+        guard case .success(let target) = resolveCLITabCreationTarget(worktree.id, worktrees: contexts) else {
+          return .failure(.createFailed("The worktree of the agent is no longer available."))
+        }
+        let request = CLIProfileLaunchRequest(
+          resource: .tab, target: target, profile: profile, prompt: nil, path: nil, direction: nil,
+          background: true, dispatchID: nil, resume: resume)
+        let prepared: CLIProfileLaunchRequest
+        switch await prepareCLIProfileLaunch(request, appStore: appStore, terminalManager: terminalManager) {
+        case .success(let value): prepared = value
+        case .failure(let failure): return .failure(failure)
+        }
+        return launchCLIProfile(prepared, appStore: appStore, terminalManager: terminalManager).flatMap { launched in
+          UUID(uuidString: launched.paneID).map { .success($0) }
+            ?? .failure(.createFailed("The launched Profile pane could not be resolved."))
+        }
+      },
+      paneHandle: { surfaceID in
+        terminalManager.allWorktreeStates.lazy.compactMap { $0.paneHandle(for: surfaceID) }.first
+      }
+    )
+  }
+
+  /// The worktree at the path of an agent record: `missing` when it is gone, archived, archiving,
+  /// or deleting; `changed` when the path holds a worktree with another ID, root, or branch.
+  static func agentResumeWorktree(
+    _ recorded: AgentRecord.Worktree,
+    in state: RepositoriesFeature.State
+  ) -> AgentResumeCommandHandler.WorktreeCheck {
+    for repository in state.repositories {
+      let candidates = Array(repository.worktrees) + [repository.terminalWorktree].compactMap(\.self)
+      guard let worktree = candidates.first(where: { $0.location.path == recorded.path }) else { continue }
+      if state.removingRepositoryIDs.contains(repository.id) || state.archivingWorktreeIDs.contains(worktree.id)
+        || state.deletingWorktreeIDs.contains(worktree.id) || state.isWorktreeArchived(worktree.id)
+      {
+        return .missing
+      }
+      guard worktree.id == recorded.id, worktree.repositoryLocation.path == recorded.root,
+        worktree.name == recorded.branch
+      else { return .changed }
+      return .ready(worktree)
+    }
+    return .missing
+  }
+
   /// `prowl message` (docs-ai 103 A2): the line goes in under the `agents.input` readiness rule
   /// and never over a draft.
   static func makeMessageHandler(
@@ -1274,6 +1334,7 @@ struct ProwlApp: App {
       agentsDispatchCompleteHandler: dispatchCompleteHandler,
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
+      agentsResumeHandler: makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager),
       messageHandler: makeMessageHandler(
         appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
@@ -1759,7 +1820,9 @@ struct ProwlApp: App {
     else {
       return .failure(.createFailed("The resolved worktree is no longer available."))
     }
-    let intent = request.prompt.map(AgentStartIntent.prompt) ?? .interactive
+    let intent =
+      request.resume.map { AgentStartIntent.resume(sessionID: $0.sessionID) }
+      ?? request.prompt.map(AgentStartIntent.prompt) ?? .interactive
     let plan: AgentProfileLaunchPlan
     do {
       plan = try AgentProfileLaunchPlanner.plan(
@@ -1806,7 +1869,8 @@ struct ProwlApp: App {
           direction: request.direction,
           background: request.background,
           dispatchID: nil,
-          preparedLaunch: preparation
+          preparedLaunch: preparation,
+          resume: request.resume
         )
       )
     }
@@ -1854,7 +1918,7 @@ struct ProwlApp: App {
       }
     }
     let launched: LaunchedSurface
-    switch terminalManager.launchPreparedAgentProfile(preparation, in: worktree) {
+    switch terminalManager.launchPreparedAgentProfile(preparation, in: worktree, resuming: request.resume?.agentID) {
     case .success(let surface):
       launched = surface
     case .failure(let error):

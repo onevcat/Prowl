@@ -26,6 +26,13 @@ nonisolated public enum CLIErrorCode {
   public static let agentUnsupported = "AGENT_UNSUPPORTED"
   public static let agentReadFailed = "AGENT_READ_FAILED"
   public static let agentGone = "AGENT_GONE"
+  /// `agents resume`: the runtime of the record has no resume form (docs-ai 103 A6a).
+  public static let agentResumeUnsupported = "AGENT_RESUME_UNSUPPORTED"
+  /// `agents resume` refused before it opened a pane; `details.reason` names why.
+  public static let agentResumeRefused = "AGENT_RESUME_REFUSED"
+  /// `agents resume` opened a pane that did not host the agent of the record. The record stays
+  /// gone and the pane stays open; `details` has the pane and the cause.
+  public static let agentResumeFailed = "AGENT_RESUME_FAILED"
   public static let dispatchContextRequired = "DISPATCH_CONTEXT_REQUIRED"
   public static let dispatchSourceMismatch = "DISPATCH_SOURCE_MISMATCH"
   public static let dispatchNotFound = "DISPATCH_NOT_FOUND"

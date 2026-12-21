@@ -32,6 +32,9 @@
       "$ref": "#/$defs/agentsWaitResponse"
     },
     {
+      "$ref": "#/$defs/agentsResumeResponse"
+    },
+    {
       "$ref": "#/$defs/messageResponse"
     },
     {
@@ -1401,6 +1404,147 @@
           "items": {
             "$ref": "#/$defs/agentsGoneAgent"
           }
+        }
+      }
+    },
+    "agentsResumePane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "handle"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "agentsResumeData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "pane",
+        "runtime",
+        "session_id",
+        "profile"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pane": {
+          "$ref": "#/$defs/agentsResumePane"
+        },
+        "runtime": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "settings"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "settings": {
+              "const": "current"
+            }
+          }
+        }
+      }
+    },
+    "agentsResumeErrorDetails": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "session-unknown",
+                "live",
+                "pane-live",
+                "resuming",
+                "profile-deleted",
+                "runtime-changed",
+                "worktree-missing",
+                "worktree-changed"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cause"
+          ],
+          "properties": {
+            "cause": {
+              "enum": [
+                "timeout",
+                "agent-exit",
+                "pane-closed",
+                "store-failed",
+                "launch-failed"
+              ]
+            },
+            "pane": {
+              "$ref": "#/$defs/agentsResumePane"
+            }
+          }
+        }
+      ]
+    },
+    "agentsResumeError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {
+          "$ref": "#/$defs/agentsResumeErrorDetails"
         }
       }
     },
@@ -3501,6 +3645,58 @@
             },
             "error": {
               "$ref": "#/$defs/agentsWaitError"
+            }
+          }
+        }
+      ]
+    },
+    "agentsResumeResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "agents.resume"
+            },
+            "schema_version": {
+              "const": "prowl.cli.agents.resume.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/agentsResumeData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "agents.resume"
+            },
+            "schema_version": {
+              "const": "prowl.cli.agents.resume.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/agentsResumeError"
             }
           }
         }
