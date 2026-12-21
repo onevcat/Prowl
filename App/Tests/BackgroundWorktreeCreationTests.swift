@@ -528,6 +528,64 @@ struct BackgroundWorktreeCreationTests {
     #expect(!store.state.needsReloadAfterOpen)
   }
 
+  /// A project removal ends during an add, and its load replaces the load of the add. That
+  /// load read the list before the creation ended. It must not clear the deferred reload of
+  /// the creation, nor drop the new worktree and close its first tab.
+  @Test func aRemovalLoadDuringAnAddCannotDropANewWorktree() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    var state = makeState(repositories: [repository])
+    state.isOpeningRepositories = true
+    let store = fixture.makeStore(initialState: state)
+    let requestID = UUID()
+    fixture.holdsNextList.setValue(true)
+
+    await store.send(.repositoryManagement(.repositoryEntryRemoved))
+    await fixture.listHeld.waitUntilEntered()
+    await store.send(create(requestID: requestID, name: .explicit(createdWorktree.name)))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.receive(\.reloadRepositories)
+    #expect(store.state.needsReloadAfterOpen)
+
+    // Git lists the worktree now; the held read has the list from before.
+    let listed = [createdWorktree, mainWorktree]
+    fixture.listed.setValue(listed)
+    fixture.listHeld.release()
+    await store.receive(\.repositoriesLoaded)
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] != nil)
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+    #expect(store.state.isOpeningRepositories)
+    #expect(created(requestID, in: store)?.isLoaded == false)
+
+    // The new read lists the worktree, and it ends the add.
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] != nil)
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(createdWorktree.id))
+    #expect(created(requestID, in: store)?.isLoaded == true)
+    #expect(!store.state.isOpeningRepositories)
+    #expect(!store.state.needsReloadAfterOpen)
+  }
+
+  /// A load that started after the creation is applied as it is.
+  @Test func aLoadThatStartedAfterACreationIsApplied() async {
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+
+    await store.send(create(requestID: UUID(), name: .explicit(createdWorktree.name)))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(store.state.worktreeCreationGeneration == 1)
+    #expect(store.state.lastWorktreeCreationGenerations[repository.id] == 1)
+
+    let main = mainWorktree
+    fixture.listed.setValue([main])
+    await store.send(.reloadRepositories(animated: false))
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: createdWorktree.id] == nil)
+  }
+
   // MARK: - One creation for a branch name
 
   /// Two callers ask for the same branch. The second request is refused while the first one
@@ -1036,11 +1094,13 @@ private final class Fixture: Sendable {
           defer { holds = false }
           return holds
         }
+        // The list as git had it when the read started.
+        let listed = fixture.listed.value
         if holds { await fixture.listHeld.hold() }
         if fixture.failsWorktreeList.value {
           throw GitClientError.commandFailed(command: "wt ls", message: "no list")
         }
-        return fixture.listed.value
+        return listed
       }
       $0.gitClient.createWorktreeStream = { request in
         fixture.stream.requests.withValue { $0.append(request) }

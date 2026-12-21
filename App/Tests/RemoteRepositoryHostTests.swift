@@ -982,6 +982,67 @@ struct RemoteRepositoryHostTests {
     await store.finish(timeout: .seconds(10))
   }
 
+  /// A poll that read the host before a creation ended lacks the new worktree. Its list is
+  /// not applied, so it cannot drop the worktree and close its first tab; a new poll starts
+  /// at once.
+  @Test(.dependencies) func aPollThatReadTheHostBeforeACreationDoesNotDropTheNewWorktree() async throws {
+    let fixture = try await GitFixture()
+    defer { fixture.remove() }
+    let clock = TestClock()
+    let holdsNextScript = LockIsolated(false)
+    let held = HeldLookup()
+    let lane = GitFixture.localLane
+    var holding = lane
+    holding.runScript = { script, limits in
+      let outcome = try await lane.runScript(script, limits)
+      let holds = holdsNextScript.withValue { holds in
+        defer { holds = false }
+        return holds
+      }
+      if holds { await held.hold() }
+      return outcome
+    }
+    let repository = try await fixture.loadedRepository()
+    let store = TestStore(initialState: RepositoriesFeature.State()) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0[RemoteRepositoryHostClient.self] = fixture.remoteClient(lane: holding)
+      $0.continuousClock = clock
+    }
+    store.exhaustivity = .off
+
+    await store.send(.repositoriesLoaded([repository], failures: [], roots: [repository.location], animated: false))
+    // The poll reads the host, then waits before it answers.
+    holdsNextScript.setValue(true)
+    await clock.advance(by: RepositoriesFeature.remoteRefreshBackgroundInterval)
+    await store.receive(\.remoteRepositoryRefreshDue)
+    await held.waitUntilEntered()
+
+    // The creation ends while the poll waits.
+    let added = try await fixture.addWorktree("added", branch: "added")
+    let worktree = Worktree(
+      name: "added", detail: "",
+      location: RemoteRepositoryFixtures.location(added.path(percentEncoded: false).trimmingSuffix("/")),
+      repositoryLocation: repository.location)
+    await store.send(
+      .worktreeCreation(
+        .createRandomWorktreeSucceeded(
+          worktree, repositoryID: repository.id, pendingID: "pending:added", origin: .background(UUID()))))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: worktree.id] != nil)
+
+    held.release()
+    await store.receive(\.remoteRepositoryRefreshed, timeout: .seconds(30))
+    #expect(store.state.repositories[id: repository.id]?.worktrees[id: worktree.id] != nil)
+    // The old list is not applied: a new poll starts at once, without the clock.
+    await store.receive(\.remoteRepositoryRefreshDue, timeout: .seconds(10))
+    await store.receive(\.remoteRepositoryRefreshed, timeout: .seconds(30))
+    #expect(Set(store.state.repositories[id: repository.id]?.worktrees.map(\.name) ?? []) == ["trunk", "added"])
+    #expect(store.state.pendingSetupScriptWorktreeIDs.contains(worktree.id))
+
+    await store.send(.repositoriesLoaded([], failures: [], roots: [], animated: false))
+    await store.finish(timeout: .seconds(10))
+  }
+
   /// A worktree that appears on the host updates the repository as a load would; changed
   /// remote URLs refresh the pull requests.
   @Test(.dependencies) func aPollReloadsForNewWorktreesAndRefreshesPullRequestsForNewRemotes() async throws {

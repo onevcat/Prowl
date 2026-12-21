@@ -725,9 +725,9 @@ extension RepositoriesFeature {
         setSingleWorktreeSelection(worktree.id, state: &state, recordHistory: false)
       }
       insertWorktree(worktree, repositoryID: repositoryID, state: &state)
-      if state.isOpeningRepositories {
-        state.openLoadInvalidatedByCreation = true
-      }
+      // A load or a poll that read the repository before now lacks the worktree.
+      state.worktreeCreationGeneration += 1
+      state.lastWorktreeCreationGenerations[repositoryID] = state.worktreeCreationGeneration
       if case .background(let requestID) = origin {
         recordBackgroundWorktreeCreationOutcome(
           .created(

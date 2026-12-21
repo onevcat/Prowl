@@ -165,7 +165,8 @@ extension RepositoriesFeature {
   func loadRepositories(
     fallbackRoots: [RepositoryLocation] = [],
     animated: Bool = false,
-    knownRemoteRepositories: [Repository]
+    knownRemoteRepositories: [Repository],
+    creationGeneration: Int
   ) -> Effect<Action> {
     let repositoryHost = repositoryHost
     return .run { [animated, fallbackRoots] send in
@@ -184,7 +185,8 @@ extension RepositoriesFeature {
           failures: failures,
           roots: roots,
           animated: animated,
-          reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+          reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories),
+          creationGeneration: creationGeneration
         )
       )
     }
@@ -589,6 +591,17 @@ extension RepositoriesFeature.State {
   /// is done: their refresh cadence keeps them current (docs-ai 084 B3f).
   var retainedRemoteRepositories: [Repository] {
     isInitialLoadComplete ? Array(repositories.filter { $0.location.localURL == nil }) : []
+  }
+
+  /// Whether a load that started at `generation` read a repository before a creation in it
+  /// ended. Its list lacks the new worktree, and applying it would close the first tab. A
+  /// remote repository that the load kept as it was (`reusedIDs`) was not read.
+  func readsBeforeWorktreeCreation(
+    _ loaded: [Repository], reusedIDs: Set<Repository.ID>, since generation: Int
+  ) -> Bool {
+    loaded.contains { repository in
+      !reusedIDs.contains(repository.id) && (lastWorktreeCreationGenerations[repository.id] ?? 0) > generation
+    }
   }
 
   /// A poll can update a reused remote repository during the read. Git can also

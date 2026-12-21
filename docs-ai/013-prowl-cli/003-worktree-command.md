@@ -26,6 +26,7 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 | `--branch` | Absent: the `.random` name source. Present: the `.explicit` source with its validation |
 | One creation per branch | `worktreeCreationReservations` holds the branch name of each attempt, by pending row, from its start until its cleanup ends (`creationCleanupFinished`). The names that other attempts hold count as branches that exist, so a second request fails with `BRANCH_ALREADY_EXISTS` before git runs, also after the first caller disconnected. Without it, two attempts for one branch both reach `git worktree add`, and the cleanup of the one that fails removes the worktree of the other. A generated name is held from the moment it is chosen; two creations that generate the same name in the same instant are not covered |
 | Branch after a failure | The attempt passed the validation, so no branch had the name before git ran. `createRandomWorktreeFailed` carries `createdBranch` once `wt` starts, and the cleanup deletes it with `git branch -d` (`force: false`) after it removed the worktree. A branch with commits of its own, a protected name (`main`, `master`, the default branch), and a branch that a worktree still has checked out stay. A failure before git ran deletes nothing. For a local repository, a destination that is a file or a folder that is not empty fails before git runs (`WorktreePlacementError.destinationNotEmpty`): `git worktree add -b` makes the branch before it refuses it. A creation from the Mac has the same cleanup |
+| Lists from before a creation | `worktreeCreationGeneration` counts the creations that ended with a worktree, and `lastWorktreeCreationGenerations` keeps the value of the last one in each repository. A load (`repositoriesLoaded` with `readRepositoryIDs` nil, `openRepositoriesFinished`) and a remote poll (`remoteRepositoryRefreshed`) carry the value from their start. When a repository that the result read (not a remote repository that the load kept as it was) had a creation after that value, the result is not applied and changes no state: a full load reads again as a reload (`loadRepositories`), the load of an add reads again as the load of an add, and a poll starts a new poll at once. This replaces the flag `openLoadInvalidatedByCreation`, which a full load during an add cleared (a project removal starts one) |
 | `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, a background creation asks git for the commit of the final base ref (`rev-parse --verify --quiet <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac does not make this check |
 | Ref that starts with `-` | `BASE_REF_NOT_FOUND` before the fetch, and no git command gets it: no branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add` read it as an option. `GitClient.commitID` also gives nil for it without git. The first version used `rev-parse --end-of-options`, which Git before 2.30 does not know: `--verify` then exits 1 for each ref, so each background creation on a remote host with such a Git (Ubuntu 20.04 has 2.25) failed with `BASE_REF_NOT_FOUND` |
 | Branch from `HEAD` | Without a base ref, `wt` starts the branch at `HEAD`. The check then asks for the commit of `HEAD`, so a repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
@@ -119,14 +120,10 @@ Known limits:
   through a link that the app does not store (`/private/tmp/…` for `/tmp/…`) does not
   match. `create tab` has the same limit; use the id, the name, or `.`.
 - Remote folders: a reload keeps a loaded remote repository as it is, so the reload after
-  a creation is no proof that the host lists the worktree, and the remote refresh has no
-  fence against a poll that started before a creation (also for a creation from the Mac).
-  Such a poll can drop the new worktree and its first tab until a later poll. The second
-  review round found this. A fix belongs in the remote refresh (cancel the poll in flight,
-  start a new one, and take the outcome as loaded only from a poll that started after the
-  creation, also while polling is paused), and it needs a check on a real SSH host.
-  Decision of the mission lead (2026-12-20): the code stays as it is and the contract keeps
-  the limit; the fix is not part of this entry and is reported as a follow-up task.
+  a creation is no proof that the host lists the worktree. A poll that started before a
+  creation is not applied (see "Lists from before a creation"); before the review of PR
+  1252 it could drop the new worktree and close its first tab. The fix was not checked on a
+  real SSH host; the reducer test uses the remote scripts through a local lane.
 - The text of a failed git command (`fetch_failed`, `WORKTREE_CREATE_FAILED`) is fixed
   English with the output of git. Any other error text (the placement, a remote host) is
   the localized description of the error. No code depends on a text.

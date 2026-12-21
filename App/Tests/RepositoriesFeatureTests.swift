@@ -5660,6 +5660,8 @@ struct RepositoriesFeatureTests {
         $0.append(newWorktree.id)
       }
       $0.repositories = [updatedRepository]
+      $0.worktreeCreationGeneration = 1
+      $0.lastWorktreeCreationGenerations = [repository.id: 1]
     }
 
     await store.receive(\.reloadRepositories)

@@ -96,8 +96,10 @@ it was, and the success payload has a `fetch_failed` warning.
   its progress, as for a creation in the app. When the person selects the pending row, the
   selection follows it to the new worktree. A reload keeps that row until the attempt
   ends, even when Git already lists the checkout. During the copy, `create tab` cannot
-  target the new worktree. If a project add read the worktree list before creation
-  finished, the app reads it again before it can close any tab from that list.
+  target the new worktree. A load of the project list (for a reload, a project add or a
+  project removal) or a poll of a remote host that read the worktrees of the repository
+  before the creation ended is not applied: the app reads them again. So no list from
+  before the creation closes the first tab.
 - **One creation path.** The copy rules (ignored and untracked files), the location of the
   folder, and the setup script are those of a creation in the app: the command starts the
   same reducer action with a background origin.
@@ -110,13 +112,11 @@ it was, and the success payload has a `fetch_failed` warning.
   the repository lists the new worktree, and `data.worktree.id` is the id of the worktree in
   the app at that time. So it stays valid for `create tab` and for each later command. The
   wait is at most 30 seconds after git made the worktree; see `WORKTREE_CREATE_FAILED` below.
-- **Remote folders.** The guarantees for the id and the first tab are complete for a
-  repository on this Mac. A reload does not read a remote folder again; a poll of its host
+- **Remote folders.** A reload does not read a remote folder again; a poll of its host
   does. So for a remote folder the command answers when the app has the worktree from the
-  creation itself. A poll that started before the creation can end after the answer: the
-  app then drops the new worktree and its first tab until a later poll lists it, and a
-  `create tab` in that time fails with `TARGET_NOT_FOUND`. A creation in the app has the
-  same window. This is a known limit; see [013.003](../003-worktree-command.md).
+  creation itself. A poll that started before the creation and ends after it is not
+  applied, and a new poll starts at once (see **Background**). A creation in the app has
+  the same rule.
 - **No time limit for the creation.** A copy of many files can take minutes. The client has
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
