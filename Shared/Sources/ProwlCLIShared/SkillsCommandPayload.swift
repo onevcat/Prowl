@@ -82,6 +82,8 @@ public struct SkillsCommandSkill: Codable, Equatable, Sendable {
   /// Canonical bundled skill directory.
   public let path: String
   public let targets: [SkillsCommandTargetStatus]
+  /// One entry for each eligible Dedicated Home (docs-ai 103.014).
+  public let profiles: [SkillsCommandProfileStatus]
 
   public init(
     id: String,
@@ -89,7 +91,8 @@ public struct SkillsCommandSkill: Codable, Equatable, Sendable {
     description: String,
     audience: ProwlSkillAudience,
     path: String,
-    targets: [SkillsCommandTargetStatus]
+    targets: [SkillsCommandTargetStatus],
+    profiles: [SkillsCommandProfileStatus] = []
   ) {
     self.id = id
     self.name = name
@@ -97,6 +100,142 @@ public struct SkillsCommandSkill: Codable, Equatable, Sendable {
     self.audience = audience
     self.path = path
     self.targets = targets
+    self.profiles = profiles
+  }
+}
+
+/// The status of one skill link in a Dedicated Home. The first four values have the meaning of
+/// `SkillsCommandStatus`; `installed_different_source` is a link to another copy of the app.
+public enum SkillsProfileStatus: String, Codable, Equatable, Sendable {
+  case notInstalled = "not_installed"
+  case installed
+  case installedDifferentSource = "installed_different_source"
+  case broken
+  /// The home does not exist yet.
+  case skipped
+  /// `install` refuses this slot; `reason` tells why.
+  case conflict
+}
+
+/// Why a Dedicated Home or one of its slots is `skipped` or in `conflict`.
+public enum SkillsProfileReason: String, Codable, Equatable, Sendable {
+  /// `<root>/agent-profiles/<UUID>` does not exist. The first launch of the profile makes it.
+  case homeMissing = "home_missing"
+  /// The home or `agent-profiles` is a link or not a folder.
+  case homeUnsafe = "home_unsafe"
+  /// `<home>/skills` is a file, or a link other than the managed link of the sync.
+  case skillsUnsafe = "skills_unsafe"
+  /// The skills folder is synced, but Prowl cannot read the Git state of the sync repository.
+  case syncUnavailable = "sync_unavailable"
+  /// The sync repository tracks the slot.
+  case tracked
+  /// A real file or folder, or a link that does not point into a Prowl app, is in the slot.
+  case occupied
+}
+
+public struct SkillsCommandProfileStatus: Codable, Equatable, Sendable {
+  /// The profile UUID.
+  public let id: String
+  public let name: String
+  /// `claude` or `codex`: the runtime and also the target that selects the profile.
+  public let runtime: String
+  /// The link slot in the Dedicated Home.
+  public let path: String
+  public let status: SkillsProfileStatus
+  /// `<home>/skills` is the managed link into the sync repository.
+  public let synced: Bool
+  /// Present for `skipped` and `conflict`.
+  public let reason: SkillsProfileReason?
+  /// Where a link in the slot points, when it is not this app.
+  public let destination: String?
+
+  public init(
+    id: String,
+    name: String,
+    runtime: String,
+    path: String,
+    status: SkillsProfileStatus,
+    synced: Bool,
+    reason: SkillsProfileReason? = nil,
+    destination: String? = nil
+  ) {
+    self.id = id
+    self.name = name
+    self.runtime = runtime
+    self.path = path
+    self.status = status
+    self.synced = synced
+    self.reason = reason
+    self.destination = destination
+  }
+}
+
+/// The outcome of `install` or `uninstall` in one Dedicated Home.
+public enum SkillsProfileChangeStatus: String, Codable, Equatable, Sendable {
+  /// Every slot of the home was handled; `results` has them.
+  case done = "ok"
+  /// Nothing was changed: the home does not exist yet.
+  case skipped
+  /// Nothing was changed in this home: one slot or the home itself is unsafe.
+  case conflict
+}
+
+public struct SkillsCommandProfileChange: Codable, Equatable, Sendable {
+  public let id: String
+  public let name: String
+  public let runtime: String
+  /// `<home>/skills`.
+  public let path: String
+  public let synced: Bool
+  public let status: SkillsProfileChangeStatus
+  /// Present for `skipped` and `conflict`.
+  public let reason: SkillsProfileReason?
+  /// What to do, for `skipped` and `conflict`.
+  public let message: String?
+  /// Empty for `skipped` and `conflict`.
+  public let results: [SkillsCommandResult]
+
+  public init(
+    id: String,
+    name: String,
+    runtime: String,
+    path: String,
+    synced: Bool,
+    status: SkillsProfileChangeStatus,
+    reason: SkillsProfileReason? = nil,
+    message: String? = nil,
+    results: [SkillsCommandResult] = []
+  ) {
+    self.id = id
+    self.name = name
+    self.runtime = runtime
+    self.path = path
+    self.synced = synced
+    self.status = status
+    self.reason = reason
+    self.message = message
+    self.results = results
+  }
+}
+
+/// The `details` of a `TARGET_NOT_UNIQUE` error of `--profile`: the profiles with that name.
+public struct SkillsProfileCandidatesDetails: Codable, Equatable, Sendable {
+  public struct Candidate: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let runtime: String
+
+    public init(id: String, name: String, runtime: String) {
+      self.id = id
+      self.name = name
+      self.runtime = runtime
+    }
+  }
+
+  public let candidates: [Candidate]
+
+  public init(candidates: [Candidate]) {
+    self.candidates = candidates
   }
 }
 
@@ -130,13 +269,22 @@ public struct SkillsChangePayload: Codable, Equatable, Sendable {
   /// The scope root: the home directory for `user`, the project root for `project`.
   public let root: String
   public let results: [SkillsCommandResult]
+  /// Dedicated Homes, for user scope only; omitted for project scope.
+  public let profiles: [SkillsCommandProfileChange]?
   /// Project-scope hygiene note; omitted for user scope.
   public let note: String?
 
-  public init(scope: ProwlSkillScope, root: String, results: [SkillsCommandResult], note: String? = nil) {
+  public init(
+    scope: ProwlSkillScope,
+    root: String,
+    results: [SkillsCommandResult],
+    profiles: [SkillsCommandProfileChange]? = nil,
+    note: String? = nil
+  ) {
     self.scope = scope
     self.root = root
     self.results = results
+    self.profiles = profiles
     self.note = note
   }
 }

@@ -1,0 +1,285 @@
+// ProwlCLI/Skills/ProfileSkillHomes.swift
+// Bundled skill links in the Dedicated Homes of Claude Code and Codex profiles (docs-ai 103.014).
+
+import Foundation
+import ProwlCLIShared
+
+/// Reads and changes `<root>/agent-profiles/<UUID>/skills/<skill id>`. The rules are stricter than
+/// in the user home: Prowl never creates a home, never follows an unexpected link, and replaces
+/// only a link that points into a copy of the Prowl app.
+struct ProfileSkillHomes {
+  /// Runs `git` with arguments in a repository.
+  typealias Git = @Sendable (URL, [String]) throws -> ConfigSyncProcessOutput
+
+  let paths: ConfigSyncPaths
+  let git: Git
+
+  static let liveGit: Git = { repository, arguments in
+    let shell = try ConfigSyncShell.current()
+    return try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository) }
+  }
+
+  struct Problem: Equatable {
+    let status: SkillsProfileChangeStatus
+    let reason: SkillsProfileReason
+    let message: String
+  }
+
+  /// A profile that can hold bundled skill links, with the target of its runtime.
+  struct Profile: Equatable {
+    let summary: SavedProfileSummary
+    let target: SkillInstallTarget
+  }
+
+  /// One profile home, inspected before any change.
+  struct Home {
+    let profile: SavedProfileSummary
+    let target: SkillInstallTarget
+    let skillsDirectory: URL
+    let synced: Bool
+    /// Paths under `profiles/<UUID>/skills` that the sync repository tracks.
+    let tracked: Set<String>
+    let problem: Problem?
+  }
+
+  enum Slot: Equatable {
+    case absent
+    case installed
+    /// A link to the same skill in another copy of the app (for example Debug and Release).
+    case otherApp(destination: String)
+    case broken(destination: String)
+    case foreignLink(destination: String)
+    case realItem
+    case tracked
+
+    var replaceable: Bool {
+      switch self {
+      case .absent, .installed, .otherApp, .broken: true
+      case .foreignLink, .realItem, .tracked: false
+      }
+    }
+
+    var commandStatus: SkillsCommandStatus {
+      switch self {
+      case .absent: .notInstalled
+      case .installed: .installed
+      case .otherApp: .installedDifferentSource
+      case .broken: .broken
+      // Never in a result: a home with such a slot is a conflict.
+      case .foreignLink, .realItem, .tracked: .installedDifferentSource
+      }
+    }
+  }
+
+  // MARK: - Profiles
+
+  /// Bound Claude Code and Codex profiles with a name, in folder name order.
+  func eligibleProfiles() -> [Profile] {
+    paths.savedProfiles().compactMap(Self.eligible)
+  }
+
+  static func eligible(_ summary: SavedProfileSummary) -> Profile? {
+    guard summary.hasDedicatedHomeFiles, let target = target(for: summary) else { return nil }
+    return Profile(summary: summary, target: target)
+  }
+
+  /// `claude` → the `claude` target, `codex` → the `codex` target. Other runtimes have no target.
+  static func target(for profile: SavedProfileSummary) -> SkillInstallTarget? {
+    guard profile.runtime == "claude" || profile.runtime == "codex" else { return nil }
+    return SkillInstallTarget.target(id: profile.runtime)
+  }
+
+  // MARK: - Inspection
+
+  /// Reads the home and its skills folder; it never writes. Slot problems are part of `problem`.
+  func inspect(_ eligible: Profile, skills: [BundledSkill]) -> Home {
+    let profile = eligible.summary
+    let target = eligible.target
+    let home = paths.dedicatedHome(for: profile.id)
+    let skillsDirectory = home.appending(path: "skills", directoryHint: .isDirectory)
+    func result(synced: Bool = false, tracked: Set<String> = [], _ problem: Problem?) -> Home {
+      Home(
+        profile: profile, target: target, skillsDirectory: skillsDirectory, synced: synced, tracked: tracked,
+        problem: problem)
+    }
+
+    for folder in [home.deletingLastPathComponent(), home] {
+      switch Self.kind(folder) {
+      case nil:
+        return result(
+          Problem(
+            status: .skipped, reason: .homeMissing,
+            message: "\(display(home)) does not exist. Launch the profile once, then install again."))
+      case .typeDirectory?:
+        continue
+      default:
+        return result(
+          Problem(
+            status: .conflict, reason: .homeUnsafe,
+            message: "\(display(folder)) is a link or not a folder. Prowl does not follow it; fix the folder by hand."))
+      }
+    }
+
+    var synced = false
+    switch Self.kind(skillsDirectory) {
+    case nil, .typeDirectory?:
+      break
+    case .typeSymbolicLink? where isManagedSyncLink(skillsDirectory, profile: profile):
+      synced = true
+    default:
+      return result(
+        Problem(
+          status: .conflict, reason: .skillsUnsafe,
+          message: "\(display(skillsDirectory)) is a file or a link that Prowl does not manage. "
+            + "Prowl does not follow it; replace it with a folder, or link it from Settings › Sync."))
+    }
+
+    var tracked: Set<String> = []
+    if synced {
+      guard let found = trackedPaths(profile) else {
+        return result(
+          synced: true,
+          Problem(
+            status: .conflict, reason: .syncUnavailable,
+            message: "\(display(skillsDirectory)) is synced, but Prowl cannot read the Git state of "
+              + "\(display(paths.config)). Check the sync with `prowl sync status`, then try again."))
+      }
+      tracked = found
+    }
+
+    let partial = result(synced: synced, tracked: tracked, nil)
+    for skill in skills {
+      let (path, slot) = self.slot(partial, skill: skill)
+      if let problem = Self.problem(for: slot, path: path) {
+        return result(synced: synced, tracked: tracked, problem)
+      }
+    }
+    return partial
+  }
+
+  /// The slot of one skill. In a synced folder, a path that Git tracks is `tracked` whatever it is.
+  func slot(_ home: Home, skill: BundledSkill) -> (path: String, slot: Slot) {
+    let linkPath = Self.display(home.skillsDirectory.appending(path: skill.id, directoryHint: .notDirectory))
+    if home.synced {
+      let relative = "profiles/\(home.profile.directory)/skills/\(skill.id)"
+      if home.tracked.contains(where: { $0 == relative || $0.hasPrefix(relative + "/") }) {
+        return (linkPath, .tracked)
+      }
+    }
+    let slot: Slot =
+      switch SymlinkInstaller.status(linkPath: linkPath, source: ProwlSkillInstaller.sourcePath(skill)) {
+      case .notInstalled: .absent
+      case .installed: .installed
+      case .broken(_, let destination): .broken(destination: destination)
+      case .installedDifferentSource(_, nil): .realItem
+      case .installedDifferentSource(_, let destination?):
+        ProwlSkills.isAppBundleSkillPath(destination, skillID: skill.id)
+          ? .otherApp(destination: destination) : .foreignLink(destination: destination)
+      }
+    return (linkPath, slot)
+  }
+
+  static func problem(for slot: Slot, path: String) -> Problem? {
+    switch slot {
+    case .absent, .installed, .otherApp, .broken:
+      return nil
+    case .foreignLink(let destination):
+      return Problem(
+        status: .conflict, reason: .occupied,
+        message: "\(path) is a link to \(destination), which is not a Prowl app. Remove it yourself, then try again.")
+    case .realItem:
+      return Problem(
+        status: .conflict, reason: .occupied,
+        message: "\(path) is a real file or folder. Prowl never replaces it; move it away, then try again.")
+    case .tracked:
+      return Problem(
+        status: .conflict, reason: .tracked,
+        message: "\(path) is a copy in the sync repository. Deleting it will sync the deletion to other Macs; "
+          + "if you do not need it on any Mac, delete it and sync, then try again.")
+    }
+  }
+
+  // MARK: - Changes
+
+  /// Links every skill into a home without a problem. All slots were checked by `inspect`.
+  func install(_ home: Home, skills: [BundledSkill]) throws -> [SkillsCommandResult] {
+    if Self.kind(home.skillsDirectory) == nil {
+      try FileManager.default.createDirectory(at: home.skillsDirectory, withIntermediateDirectories: false)
+    }
+    return try skills.map { skill in
+      let (path, before) = slot(home, skill: skill)
+      guard before.replaceable else { throw Self.changed(path) }
+      if home.synced {
+        // The line goes in first, so that a sync never sees the link without it.
+        try ConfigSyncLocalExclude.add(excludeLine(home, skill), in: paths.config)
+      }
+      if before != .installed {
+        try SymlinkInstaller.install(source: ProwlSkillInstaller.sourcePath(skill), linkPath: path)
+      }
+      return SkillsCommandResult(
+        skill: skill.id, target: home.target.id, path: path, before: before.commandStatus,
+        after: slot(home, skill: skill).slot.commandStatus)
+    }
+  }
+
+  /// Removes the links of Prowl apps and broken links; never a real file or folder.
+  func uninstall(_ home: Home, skills: [BundledSkill]) throws -> [SkillsCommandResult] {
+    try skills.map { skill in
+      let (path, before) = slot(home, skill: skill)
+      guard before.replaceable else { throw Self.changed(path) }
+      if before != .absent {
+        try SymlinkInstaller.uninstall(linkPath: path)
+      }
+      if home.synced {
+        try ConfigSyncLocalExclude.remove(excludeLine(home, skill), in: paths.config)
+      }
+      return SkillsCommandResult(
+        skill: skill.id, target: home.target.id, path: path, before: before.commandStatus,
+        after: slot(home, skill: skill).slot.commandStatus)
+    }
+  }
+
+  // MARK: - Helpers
+
+  private func excludeLine(_ home: Home, _ skill: BundledSkill) -> String {
+    ConfigSyncPaths.skillLinkExcludeLine(directory: home.profile.directory, skillID: skill.id)
+  }
+
+  /// The link that Settings › Sync makes (docs-ai 102.007): exactly the portable folder, and it
+  /// resolves to a folder.
+  private func isManagedSyncLink(_ link: URL, profile: SavedProfileSummary) -> Bool {
+    let portable = paths.portableProfileItem(directory: profile.directory, filename: "skills")
+    guard (try? FileManager.default.destinationOfSymbolicLink(atPath: Self.display(link))) == portable.path else {
+      return false
+    }
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: portable.path, isDirectory: &isDirectory) && isDirectory.boolValue
+  }
+
+  /// `nil` when the sync repository is missing or Git fails.
+  private func trackedPaths(_ profile: SavedProfileSummary) -> Set<String>? {
+    guard Self.kind(paths.config.appending(path: ".git", directoryHint: .notDirectory)) == .typeDirectory,
+      let output = try? git(paths.config, ["ls-files", "-z", "--", "profiles/\(profile.directory)/skills"]),
+      output.succeeded
+    else { return nil }
+    return Set(output.stdout.split(separator: "\0").map(String.init))
+  }
+
+  private static func changed(_ path: String) -> ExitError {
+    ExitError(
+      code: CLIErrorCode.skillsFailed,
+      message: "\(path) changed while Prowl worked on it. Check it, then run the command again.")
+  }
+
+  private func display(_ url: URL) -> String { Self.display(url) }
+
+  static func display(_ url: URL) -> String {
+    url.path(percentEncoded: false).trimmingTrailingPathSeparator()
+  }
+
+  /// lstat: a link at the leaf is not followed.
+  static func kind(_ url: URL) -> FileAttributeType? {
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: display(url)) else { return nil }
+    return attributes[.type] as? FileAttributeType ?? .typeUnknown
+  }
+}

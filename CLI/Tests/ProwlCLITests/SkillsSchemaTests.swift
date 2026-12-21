@@ -67,6 +67,45 @@ final class SkillsSchemaTests: XCTestCase {
     }
   }
 
+  func testSchemaAcceptsProfileEntriesAndTiesReasonsAndDestinationsToStatuses() throws {
+    let id = "6F0C2A2E-1B7A-4C9D-9E59-2D2C1E7C0B11"
+    func list(_ profile: String) -> String {
+      #"{"ok":true,"command":"skills","schema_version":"prowl.cli.skills.v1","data":{"action":"list","skills":[{"id":"prowl-cli","name":"prowl-cli","description":"Drive Prowl.","audience":"user","path":"/skills/prowl-cli","targets":[\#(target)],"profiles":[\#(profile)]}]}}"#
+    }
+    func install(_ profile: String) -> String {
+      #"{"ok":true,"command":"skills","schema_version":"prowl.cli.skills.v1","data":{"action":"install","scope":"user","root":"/Users/me","results":[],"profiles":[\#(profile)]}}"#
+    }
+    let slot = "/Users/me/.prowl/agent-profiles/\(id)/skills/prowl-cli"
+    let head = #""id":"\#(id)","name":"Work","runtime":"claude","path":"\#(slot)""#
+    let result =
+      #"{"skill":"prowl-cli","target":"claude","path":"\#(slot)","before":"not_installed","after":"installed"}"#
+    let valid = [
+      list(#"{\#(head),"status":"installed","synced":true}"#),
+      list(#"{\#(head),"status":"installed_different_source","synced":false,"destination":"/Other/Prowl.app/Contents/Resources/skills/prowl-cli"}"#),
+      list(#"{\#(head),"status":"broken","synced":false,"destination":"/gone"}"#),
+      list(#"{\#(head),"status":"skipped","synced":false,"reason":"home_missing"}"#),
+      list(#"{\#(head),"status":"conflict","synced":false,"reason":"occupied","destination":"/mine"}"#),
+      install(#"{\#(head),"synced":false,"status":"ok","results":[\#(result)]}"#),
+      install(#"{\#(head),"synced":true,"status":"conflict","reason":"tracked","message":"In the sync repository.","results":[]}"#),
+    ]
+    for instance in valid {
+      try assertValidity(instance, expected: true)
+    }
+    let invalid = [
+      list(#"{\#(head),"status":"conflict","synced":false}"#),
+      list(#"{\#(head),"status":"broken","synced":false}"#),
+      list(#"{\#(head),"status":"installed","synced":false,"reason":"occupied"}"#),
+      list(#"{\#(head),"status":"installed","synced":false,"runtime":"trae"}"#),
+      list(#"{\#(head),"status":"skipped","synced":false,"reason":"unknown"}"#),
+      install(#"{\#(head),"synced":false,"status":"skipped","reason":"home_missing","results":[]}"#),
+      install(#"{\#(head),"synced":false,"status":"skipped","reason":"home_missing","message":"m","results":[\#(result)]}"#),
+      install(#"{\#(head),"synced":false,"status":"ok","reason":"occupied","results":[]}"#),
+    ]
+    for instance in invalid {
+      try assertValidity(instance, expected: false)
+    }
+  }
+
   func testPayloadRoundTripsThroughCodable() throws {
     let listed = SkillsCommandPayload.list(
       SkillsListPayload(skills: [
