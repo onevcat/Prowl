@@ -10,24 +10,10 @@ extension RepositoriesFeature {
   ) -> Effect<Action> {
     switch action {
     case .requestArchiveWorktree(let worktreeID, let repositoryID):
-      if state.removingRepositoryIDs.contains(repositoryID) {
-        return .none
-      }
-      guard let repository = state.repositories[id: repositoryID],
+      guard state.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID) == .ready,
+        let repository = state.repositories[id: repositoryID],
         let worktree = repository.worktrees[id: worktreeID]
       else {
-        return .none
-      }
-      if state.isMainWorktree(worktree) {
-        return .none
-      }
-      if state.deletingWorktreeIDs.contains(worktree.id) {
-        return .none
-      }
-      if state.archivingWorktreeIDs.contains(worktree.id) {
-        return .none
-      }
-      if state.isWorktreeArchived(worktree.id) {
         return .none
       }
       if state.isWorktreeMerged(worktree) {
@@ -51,22 +37,9 @@ extension RepositoriesFeature {
       var validTargets: [ArchiveWorktreeTarget] = []
       var seenWorktreeIDs: Set<Worktree.ID> = []
       for target in targets {
-        guard seenWorktreeIDs.insert(target.worktreeID).inserted else { continue }
-        if state.removingRepositoryIDs.contains(target.repositoryID) {
-          continue
-        }
-        guard let repository = state.repositories[id: target.repositoryID],
-          let worktree = repository.worktrees[id: target.worktreeID]
-        else {
-          continue
-        }
-        if state.isMainWorktree(worktree)
-          || state.deletingWorktreeIDs.contains(worktree.id)
-          || state.archivingWorktreeIDs.contains(worktree.id)
-          || state.isWorktreeArchived(worktree.id)
-        {
-          continue
-        }
+        guard seenWorktreeIDs.insert(target.worktreeID).inserted,
+          state.worktreeArchiveReadiness(worktreeID: target.worktreeID, repositoryID: target.repositoryID) == .ready
+        else { continue }
         validTargets.append(target)
       }
       guard !validTargets.isEmpty else {
@@ -767,8 +740,8 @@ extension RepositoriesFeature {
 }
 
 extension RepositoriesFeature.State {
-  /// Whether an archive of the worktree can start now. The CLI handler and the reducer use
-  /// this one rule.
+  /// Whether an archive of the worktree can start now. The CLI handler, the reducer, and the
+  /// archive requests of the app use this one rule.
   func worktreeArchiveReadiness(worktreeID: Worktree.ID, repositoryID: Repository.ID) -> WorktreeArchiveReadiness {
     guard let repository = repositories[id: repositoryID] else { return .refused(.worktreeNotFound) }
     if removingRepositoryIDs.contains(repositoryID) { return .refused(.repositoryBeingRemoved) }
