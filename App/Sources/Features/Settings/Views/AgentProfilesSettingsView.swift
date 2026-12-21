@@ -34,7 +34,7 @@ struct AgentProfilesSettingsView: View {
       }
       HStack(spacing: 8) {
         Menu {
-          ForEach(AgentProfileRuntime.allCases) { runtime in
+          ForEach(AgentProfileRuntime.selectableCases()) { runtime in
             Button(AgentRuntimeAdapterRegistry.displayName(for: runtime)) {
               store.send(.addProfile(runtime))
             }

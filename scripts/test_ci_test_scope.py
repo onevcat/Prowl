@@ -45,3 +45,30 @@ class TestScope(unittest.TestCase):
             self.assertEqual(scope.jobs(paths), (True, True))
             for missing in ["", "0" * 40, "HEAD", git("rev-parse", "HEAD")]:
                 self.assertEqual(scope.jobs(scope.changed_paths(missing, tmp)), (True, True))
+
+    def test_acceptance_covers_coordination_and_its_boundaries(self):
+        for path in [
+            "App/Sources/Features/App/Reducer/AppFeature.swift",
+            "App/Sources/Features/App/Models/LaunchRestoreMode.swift",
+            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+CoreReducer.swift",
+            "App/Sources/Features/Repositories/Reducer/RepositoriesFeature+RepositoryManagement.swift",
+            "App/Sources/Features/Settings/BusinessLogic/UserGlobalSettingsStore.swift",
+            "App/Sources/Features/Settings/Models/UserGlobalSettings.swift",
+            "App/Sources/Domain/Workflow/WorkflowRunMachine.swift",
+            "App/Sources/Features/Terminal/BusinessLogic/AgentDispatchStore.swift",
+            "App/Sources/CLIService/CLICommandContext.swift",
+            "App/Sources/Domain/Coordination/Store.swift",
+            "App/Sources/Domain/AgentDetection/DetectedAgent.swift",
+            "App/Sources/Features/Settings/BusinessLogic/SettingsFilePersistence.swift",
+            "App/Sources/Clients/Git/GitClient.swift", "App/Sources/App/WindowSurfacing.swift",
+            "Shared/Sources/ProwlCLIShared/InputModels.swift", "CLI/Sources/prowl/Commands/AgentsHookCommand.swift",
+            "scripts/acceptance/stub.swift", "Makefile", ".github/workflows/test.yml",
+        ]:
+            with self.subTest(path=path):
+                paths = ["README.md", path]
+                self.assertTrue(scope.acceptance(paths))
+                # The first app slice supplies the Debug product and runs acceptance.
+                self.assertTrue(scope.jobs(paths)[0])
+        self.assertTrue(scope.acceptance([]))
+        self.assertFalse(scope.acceptance(["docs/test.md", "App/Sources/Features/Settings/Views/X.swift"]))
+        self.assertFalse(scope.acceptance(["App/Sources/Clients/Github/X.swift", "App/Sources/App/X.swift"]))

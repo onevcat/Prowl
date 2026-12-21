@@ -619,6 +619,11 @@ measure-cpu: # Steady-state CPU + per-symbol attribution of the running Prowl De
 capture-spike: # Sample the running Prowl Debug app the moment CPU crosses a threshold (THRESHOLD=150 DURATION=10)
 	@bash scripts/capture-cpu-spike.sh $(or $(THRESHOLD),150) $(or $(DURATION),10)
 
+.PHONY: acceptance
+acceptance: build-app # Run delivery-states in an isolated Debug app with real panes
+	@products="$$(xcodebuild -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -configuration Debug -showBuildSettings -clonedSourcePackagesDirPath $(SPM_CACHE_DIR) 2>/dev/null | awk -F' = ' '/ BUILT_PRODUCTS_DIR / && !seen++ {print $$2}')"; \
+	python3 scripts/acceptance/run.py "$$products/Prowl Debug.app"
+
 INTERACTION_COUNTS_ARGS ?=
 measure-interaction-counts: build-app # Count work on worktree-switch and activation call paths in a Debug app via LLDB (INTERACTION_COUNTS_ARGS="--language en --count-bodies")
 	@set -euo pipefail; \
