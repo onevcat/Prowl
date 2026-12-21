@@ -140,9 +140,40 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertEqual(work0.destination, display(foreign))
 
     let removed = try uninstalled(SkillsChangeRequest())
-    XCTAssertEqual(try XCTUnwrap(removed.profiles).map(\.status), [.conflict, .conflict])
+    XCTAssertEqual(try XCTUnwrap(removed.profiles).map(\.status), [.done, .done])
     XCTAssertEqual(try destination(slot(work, "prowl-cli")), display(foreign), "Uninstall never removes it")
     XCTAssertTrue(isDirectory(slot(other, "prowl-workflow")))
+  }
+
+  func testUninstallRemovesProwlLinksBesideAnItemThatItKeeps() throws {
+    let work = try profile("Work", runtime: "claude", home: true)
+    let other = try profile("Other", runtime: "codex", home: true)
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-workflow"], profiles: ["Work", "Other"]))
+    try files.createDirectory(atPath: slot(work, "prowl-cli"), withIntermediateDirectories: true)
+    let foreign = fixture.base.appending(path: "mine/prowl-cli")
+    try files.createDirectory(at: foreign, withIntermediateDirectories: true)
+    try files.createSymbolicLink(atPath: slot(other, "prowl-cli"), withDestinationPath: display(foreign))
+
+    let removed = try uninstalled(SkillsChangeRequest(profiles: ["Work", "Other"]))
+    let profiles = try XCTUnwrap(removed.profiles)
+    XCTAssertEqual(profiles.map(\.status), [.done, .done])
+    for profile in profiles {
+      XCTAssertEqual(profile.results.map(\.before), [.installedDifferentSource, .installed])
+      XCTAssertEqual(profile.results.map(\.after), [.installedDifferentSource, .notInstalled])
+      XCTAssertEqual(profile.results.map(\.reason), [.occupied, nil])
+    }
+    XCTAssertNil(try XCTUnwrap(profiles.first { $0.name == "Work" }).results[0].destination)
+    XCTAssertEqual(try XCTUnwrap(profiles.first { $0.name == "Other" }).results[0].destination, display(foreign))
+    XCTAssertTrue(isDirectory(slot(work, "prowl-cli")))
+    XCTAssertEqual(try destination(slot(other, "prowl-cli")), display(foreign))
+    for id in [work, other] {
+      XCTAssertNil(try? files.attributesOfItem(atPath: slot(id, "prowl-workflow")))
+    }
+
+    let text = OutputRenderer.skillsChangeText(removed, removing: true)
+    XCTAssertTrue(text.contains("unchanged (real file or dir)"), text)
+    XCTAssertTrue(text.contains("unchanged (linked elsewhere)"), text)
+    XCTAssertFalse(text.contains("!"), text)
   }
 
   func testNamedProfileConflictFailsAndChangesNothing() throws {
@@ -162,7 +193,11 @@ final class SkillsProfileHomesTests: XCTestCase {
       _ = try executor().install(SkillsChangeRequest(profiles: [later.uuidString]))
     }
     let removed = try uninstalled(SkillsChangeRequest(profiles: ["Later"]))
-    XCTAssertEqual(removed.profiles?.map(\.status), [.skipped], "Nothing to remove in a missing home")
+    XCTAssertEqual(removed.profiles?.map(\.status), [.done], "Nothing to remove in a missing home")
+    XCTAssertEqual(removed.profiles?.first?.results.map(\.before), [.notInstalled, .notInstalled])
+    XCTAssertEqual(removed.profiles?.first?.results.map(\.after), [.notInstalled, .notInstalled])
+    XCTAssertFalse(files.fileExists(atPath: fixture.paths.dedicatedHome(for: later).path))
+    XCTAssertEqual(try list().skills[0].profiles.first { $0.name == "Later" }?.status, .skipped)
   }
 
   func testUserHomeConflictFailsTheWholeCommandBeforeAnyProfileChange() throws {
@@ -271,6 +306,13 @@ final class SkillsProfileHomesTests: XCTestCase {
     let change = try installed(SkillsChangeRequest())
     let reasons = Dictionary(uniqueKeysWithValues: try XCTUnwrap(change.profiles).map { ($0.name, $0.reason) })
     XCTAssertEqual(reasons, ["LinkedHome": .homeUnsafe, "LinkedSkills": .skillsUnsafe])
+    let removed = try XCTUnwrap(try uninstalled(SkillsChangeRequest()).profiles)
+    XCTAssertEqual(removed.map(\.status), [.conflict, .conflict])
+    for name in ["LinkedHome", "LinkedSkills"] {
+      assertExitError(code: CLIErrorCode.installConflict) {
+        _ = try executor().uninstall(SkillsChangeRequest(profiles: [name]))
+      }
+    }
     XCTAssertEqual(try files.contentsOfDirectory(atPath: outside.path), [])
   }
 
@@ -326,6 +368,39 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertFalse(try fixture.exclude().contains("/skills/prowl-cli"))
   }
 
+  func testUninstallInASyncedFolderKeepsATrackedCopyAndRemovesTheOtherLinkAndItsLine() throws {
+    let work = try connectWithSyncedSkills()
+    let excludeBefore = try fixture.exclude()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-workflow"], profiles: ["Work"]))
+    let copy = portableSkills(work).appending(path: "prowl-cli")
+    try files.createDirectory(at: copy, withIntermediateDirectories: true)
+    try Data("copy".utf8).write(to: copy.appending(path: "SKILL.md"))
+    _ = try sync { try await $0.transfer(.sync, dryRun: false) }
+
+    let removed = try uninstalled(SkillsChangeRequest(profiles: ["Work"]))
+    let profile = try XCTUnwrap(removed.profiles?.first)
+    XCTAssertEqual(profile.status, .done)
+    XCTAssertEqual(profile.results.map(\.reason), [.tracked, nil])
+    XCTAssertEqual(profile.results.map(\.after), [.installedDifferentSource, .notInstalled])
+    XCTAssertEqual(try Data(contentsOf: copy.appending(path: "SKILL.md")), Data("copy".utf8))
+    XCTAssertNil(try? files.attributesOfItem(atPath: slot(work, "prowl-workflow")))
+    XCTAssertEqual(try fixture.exclude(), excludeBefore)
+    let text = OutputRenderer.skillsChangeText(removed, removing: true)
+    XCTAssertTrue(text.contains("unchanged (tracked in sync)"), text)
+  }
+
+  func testUninstallKeepsTheExcludeLineOfAnItemThatItKeeps() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    let excluded = try fixture.exclude()
+    try files.removeItem(atPath: slot(work, "prowl-cli"))
+    try files.createDirectory(atPath: slot(work, "prowl-cli"), withIntermediateDirectories: true)
+
+    let removed = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    XCTAssertEqual(removed.profiles?.first?.results.map(\.reason), [.occupied])
+    XCTAssertEqual(try fixture.exclude(), excluded, "Without the line, the next sync would push the folder")
+  }
+
   func testSyncedFolderRefusesASourceOutsideAnAppBundleButALocalFolderAcceptsIt() throws {
     let work = try connectWithSyncedSkills()
     let local = try profile("Local", runtime: "codex", home: true)
@@ -374,7 +449,7 @@ final class SkillsProfileHomesTests: XCTestCase {
     let change = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: [])).profiles?.first
     XCTAssertEqual(change?.status, .conflict)
     let removed = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first
-    XCTAssertEqual(removed?.status, .conflict, "Uninstall does not remove a foreign link")
+    XCTAssertEqual(removed?.results.map(\.reason), [.occupied], "Uninstall does not remove a foreign link")
     XCTAssertEqual(try destination(slot(work, "prowl-cli")), display(plain))
 
     try writeInfoPlist(app: fixture.base.appending(path: "Foo.app"), identifier: "com.example.foo")

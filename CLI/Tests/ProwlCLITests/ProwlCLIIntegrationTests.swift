@@ -2526,6 +2526,17 @@ final class ProwlCLIIntegrationTests: XCTestCase {
           atPath: fixture.home.appending(path: ".claude/skills/prowl-cli").path(percentEncoded: false)),
         "--profile does not touch the user home")
 
+      try FileManager.default.createDirectory(atPath: slot, withIntermediateDirectories: true)
+      let kept = try runProwl(
+        args: ["skills", "uninstall", "--profile", "Work", "--json"], environment: fixture.environment)
+      XCTAssertEqual(kept.exitCode, 0, kept.stderr)
+      try assertResponseMatchesSchema(Data(kept.stdout.utf8))
+      let keptData = try XCTUnwrap(try jsonObject(from: kept.stdout)["data"] as? [String: Any])
+      let keptProfile = try XCTUnwrap((keptData["profiles"] as? [[String: Any]])?.first)
+      XCTAssertEqual(keptProfile["status"] as? String, "ok")
+      XCTAssertEqual((keptProfile["results"] as? [[String: Any]])?.first?["reason"] as? String, "occupied")
+      XCTAssertTrue(FileManager.default.fileExists(atPath: slot))
+
       let project = try runProwl(
         args: ["skills", "install", "--scope", "project", "--profile", "Work", "--json"],
         environment: fixture.environment)

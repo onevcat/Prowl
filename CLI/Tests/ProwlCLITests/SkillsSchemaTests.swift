@@ -79,6 +79,9 @@ final class SkillsSchemaTests: XCTestCase {
     let head = #""id":"\#(id)","name":"Work","runtime":"claude","path":"\#(slot)""#
     let result =
       #"{"skill":"prowl-cli","target":"claude","path":"\#(slot)","before":"not_installed","after":"installed"}"#
+    func kept(_ extra: String) -> String {
+      #"{"skill":"prowl-cli","target":"claude","path":"\#(slot)","before":"installed_different_source","after":"installed_different_source"\#(extra)}"#
+    }
     let valid = [
       list(#"{\#(head),"status":"installed","synced":true}"#),
       list(#"{\#(head),"status":"installed_different_source","synced":false,"destination":"/Other/Prowl.app/Contents/Resources/skills/prowl-cli"}"#),
@@ -89,6 +92,8 @@ final class SkillsSchemaTests: XCTestCase {
       list(#"{\#(head),"status":"conflict","synced":true,"reason":"not_ignored"}"#),
       install(#"{\#(head),"synced":false,"status":"ok","results":[\#(result)]}"#),
       install(#"{\#(head),"synced":true,"status":"conflict","reason":"tracked","message":"In the sync repository.","results":[]}"#),
+      install(#"{\#(head),"synced":true,"status":"ok","results":[\#(kept(#","reason":"tracked""#))]}"#),
+      install(#"{\#(head),"synced":false,"status":"ok","results":[\#(kept(#","reason":"occupied","destination":"/mine""#))]}"#),
     ]
     for instance in valid {
       try assertValidity(instance, expected: true)
@@ -102,6 +107,8 @@ final class SkillsSchemaTests: XCTestCase {
       install(#"{\#(head),"synced":false,"status":"skipped","reason":"home_missing","results":[]}"#),
       install(#"{\#(head),"synced":false,"status":"skipped","reason":"home_missing","message":"m","results":[\#(result)]}"#),
       install(#"{\#(head),"synced":false,"status":"ok","reason":"occupied","results":[]}"#),
+      install(#"{\#(head),"synced":false,"status":"ok","results":[\#(kept(#","reason":"home_missing""#))]}"#),
+      install(#"{\#(head),"synced":false,"status":"ok","results":[\#(kept(#","destination":"/mine""#))]}"#),
     ]
     for instance in invalid {
       try assertValidity(instance, expected: false)

@@ -178,11 +178,12 @@ public struct SkillsCommandProfileStatus: Codable, Equatable, Sendable {
 
 /// The outcome of `install` or `uninstall` in one Dedicated Home.
 public enum SkillsProfileChangeStatus: String, Codable, Equatable, Sendable {
-  /// Every slot of the home was handled; `results` has them.
+  /// Every slot of the home was handled; `results` has them. `uninstall` keeps an item that is
+  /// not a link of Prowl, and its result has a `reason`.
   case done = "ok"
   /// Nothing was changed: the home does not exist yet.
   case skipped
-  /// Nothing was changed in this home: one slot or the home itself is unsafe.
+  /// Nothing was changed in this home: the home is unsafe, or `install` cannot use a slot.
   case conflict
 }
 
@@ -301,13 +302,27 @@ public struct SkillsCommandResult: Codable, Equatable, Sendable {
   public let path: String
   public let before: SkillsCommandStatus
   public let after: SkillsCommandStatus
+  /// Why `uninstall` kept the item in a slot of a Dedicated Home (`occupied` or `tracked`).
+  public let reason: SkillsProfileReason?
+  /// Where a kept link points, when it does not point into a Prowl app.
+  public let destination: String?
 
-  public init(skill: String, target: String, path: String, before: SkillsCommandStatus, after: SkillsCommandStatus) {
+  public init(
+    skill: String,
+    target: String,
+    path: String,
+    before: SkillsCommandStatus,
+    after: SkillsCommandStatus,
+    reason: SkillsProfileReason? = nil,
+    destination: String? = nil
+  ) {
     self.skill = skill
     self.target = target
     self.path = path
     self.before = before
     self.after = after
+    self.reason = reason
+    self.destination = destination
   }
 }
 

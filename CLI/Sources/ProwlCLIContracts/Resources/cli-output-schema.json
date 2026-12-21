@@ -4559,6 +4559,57 @@
         }
       }
     },
+    "skillsProfileChangeResult": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/skillsChangeResult"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "skill",
+            "target",
+            "path",
+            "before",
+            "after",
+            "reason"
+          ],
+          "properties": {
+            "skill": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "before": {
+              "const": "installed_different_source"
+            },
+            "after": {
+              "const": "installed_different_source"
+            },
+            "reason": {
+              "enum": [
+                "occupied",
+                "tracked"
+              ]
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
     "skillsProfileChange": {
       "oneOf": [
         {
@@ -4601,7 +4652,7 @@
             "results": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/skillsChangeResult"
+                "$ref": "#/$defs/skillsProfileChangeResult"
               }
             }
           }

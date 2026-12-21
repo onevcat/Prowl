@@ -90,7 +90,8 @@ in a name. The name is only description text.
 
 Each profile is checked in this order before any change:
 
-1. `agent-profiles` or the home is missing → `skipped` with reason `home_missing`. Prowl never
+1. `agent-profiles` or the home is missing → `skipped` with reason `home_missing`; for
+   `uninstall`, every slot is `not_installed`, because there is nothing to remove. Prowl never
    creates a home; the first launch of the profile does. `agent-profiles` or the home is a link or
    not a folder → `conflict`, reason `home_unsafe`.
 2. `<home>/skills` absent → the command creates the folder. A real folder → local skills. A link
@@ -114,7 +115,9 @@ Each profile is checked in this order before any change:
    a link to the same skill in another copy of the app that passes the Prowl app rule (for example
    Debug and Release) → replace, and `uninstall` removes it; any other link (also a plain
    `Foo.app/Contents/Resources/skills/<skill id>` folder without a Prowl `Info.plist`) or a real
-   file or folder → `conflict`, reason `occupied`, for `install` and `uninstall`.
+   file or folder → `conflict`, reason `occupied`.
+   For `uninstall`, a `tracked` or `occupied` slot is not a conflict of the profile: the item stays
+   as it is, its result has the `reason`, and the other slots are handled.
 5. In a synced folder, `install` writes the missing exclude lines of the profile, asks Git about
    every slot in one `git check-ignore --stdin -z --verbose --non-matching` call, and removes the
    lines that it wrote. Each record is read; the exit code is not used. A slot that Git does not
@@ -134,10 +137,11 @@ another app copy, and a link that a sync keeps. All of these must hold:
   `com.onevcat.prowl.` (Debug `com.onevcat.prowl.debug`, acceptance copies
   `com.onevcat.prowl.acceptance.*`).
 
-All slots of one profile are all or nothing. For a synced folder, `install` makes sure that
+For `install`, all slots of one profile are all or nothing. For a synced folder, `install` makes sure that
 `<root>/config/.git/info/exclude` holds the exact line `/profiles/<UUID>/skills/<skill id>`
 before it creates the link (the line is added only when absent; the write is atomic), so Git never
-sees the link. `uninstall` removes the link and exactly that line; other lines stay. `list` never
+sees the link. `uninstall` removes the link and exactly that line; other lines stay, also the
+line of an item that it keeps (without the line, the next sync could push that item). `list` never
 writes. A pull and `prowl sync status` of config sync keep such a link, and the sync warnings do not
 report it as linked content, only when all of these hold: it is a direct child
 `profiles/<UUID>/skills/<skill id>`, its destination (as written, not resolved) is absolute and
@@ -166,10 +170,12 @@ targets in the user home.
   `message` that says what to do, and the exit code is 0.
 - With `--profile`: a conflict in a named profile fails the command with `INSTALL_CONFLICT`, all
   or nothing over all named profiles. For `install`, a named profile with no home is
-  `PATH_NOT_FOUND`. For `uninstall`, a named profile with no home is reported `skipped`.
-- `uninstall` removes only links to this app, links to another copy of the app, and dangling
-  links. It never removes a real file or folder, and a foreign link is a `conflict` with the same
-  split as above.
+  `PATH_NOT_FOUND`.
+- In a profile home, `uninstall` removes only links to this app, links to another copy of the app,
+  and dangling links. A real file or folder, a foreign link, and a tracked copy stay and are
+  reported as unchanged; they do not stop the removal of the other links, and the exit code is 0.
+  Only an unsafe home (`home_unsafe`, `skills_unsafe`) or an unreadable sync repository
+  (`sync_unavailable`) is a `conflict`, with the same split as above.
 
 ### Selection and defaults
 
@@ -301,7 +307,7 @@ but they are never selected for installation. `profiles` has one entry for each 
 
 `root` is the scope root (`$HOME` for `user`, the project root for `project`). `before` and
 `after` are the slot status before and after the change; an `uninstall` result ends in
-`not_installed`. `note` is present only for project scope, exactly once per response.
+`not_installed`, except for an item that it keeps in a profile home. `note` is present only for project scope, exactly once per response.
 
 For user scope, `profiles` has one entry for each profile in scope (empty when none):
 
@@ -319,7 +325,10 @@ For user scope, `profiles` has one entry for each profile in scope (empty when n
 }
 ```
 
-`status` is `ok` (every slot was handled; `results` has them), `skipped`, or `conflict`. For
+`status` is `ok` (every slot was handled; `results` has them), `skipped` (`install` only), or
+`conflict`. When `uninstall` keeps an item, its result has `before` and `after`
+`installed_different_source`, the `reason` `occupied` or `tracked`, and, for a foreign link, its
+`destination`. For
 `skipped` and `conflict`, `reason` and `message` are required and `results` is empty. `path` is
 `<home>/skills`. A link to another copy of the app is `before: installed_different_source`.
 Project scope has no `profiles` field.
@@ -351,6 +360,8 @@ Project scope has no `profiles` field.
   `(target not detected)` when applicable.
 - `install` / `uninstall` print one line per result: `installed`, `repaired`, `replaced`,
   `unchanged`, `removed`, or `not installed`, followed by `skill → target` and the slot path.
+  An item that `uninstall` keeps in a profile home is `unchanged (real file or dir)`,
+  `unchanged (linked elsewhere)`, or `unchanged (tracked in sync)`.
   A profile result shows `skill → profile <name> (<runtime>)`. Each profile that is `skipped` or in
   `conflict` gets one `! profile <name> (<runtime>) skipped|conflict: <message>` line, and a last
   line `! N profile(s) skipped.` counts them.

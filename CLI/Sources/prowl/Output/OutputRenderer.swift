@@ -871,6 +871,10 @@ enum OutputRenderer {
     func line(_ result: SkillsCommandResult, destination: String) -> String {
       let verb: String
       switch (removing, result.before) {
+      case (true, _) where result.reason == .tracked: verb = skillsColumn("unchanged (tracked in sync)").yellow
+      case (true, _) where result.reason != nil && result.destination != nil:
+        verb = skillsColumn("unchanged (linked elsewhere)").yellow
+      case (true, _) where result.reason != nil: verb = skillsColumn("unchanged (real file or dir)").yellow
       case (true, .notInstalled): verb = skillsColumn("not installed").dim
       case (true, _): verb = skillsColumn("removed").green
       case (false, .installed): verb = skillsColumn("unchanged").dim

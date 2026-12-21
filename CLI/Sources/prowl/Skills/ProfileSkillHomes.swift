@@ -19,6 +19,10 @@ struct ProfileSkillHomes {
     return try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository, input: input) }
   }
 
+  enum Operation {
+    case list, install, uninstall
+  }
+
   struct Problem: Equatable {
     let status: SkillsProfileChangeStatus
     let reason: SkillsProfileReason
@@ -56,12 +60,7 @@ struct ProfileSkillHomes {
     case realItem
     case tracked
 
-    var replaceable: Bool {
-      switch self {
-      case .absent, .installed, .otherSpelling, .otherApp, .broken: true
-      case .foreignLink, .realItem, .tracked: false
-      }
-    }
+    var replaceable: Bool { kept == nil }
 
     var commandStatus: SkillsCommandStatus {
       switch self {
@@ -69,8 +68,18 @@ struct ProfileSkillHomes {
       case .installed: .installed
       case .otherSpelling, .otherApp: .installedDifferentSource
       case .broken: .broken
-      // Never in a result: a home with such a slot is a conflict.
+      // In a result only when `uninstall` keeps the item: `install` stops before any change.
       case .foreignLink, .realItem, .tracked: .installedDifferentSource
+      }
+    }
+
+    /// Why Prowl leaves the item alone, and where it points when it is a link.
+    var kept: (reason: SkillsProfileReason, destination: String?)? {
+      switch self {
+      case .absent, .installed, .otherSpelling, .otherApp, .broken: nil
+      case .foreignLink(let destination): (.occupied, destination)
+      case .realItem: (.occupied, nil)
+      case .tracked: (.tracked, nil)
       }
     }
   }
@@ -95,9 +104,10 @@ struct ProfileSkillHomes {
 
   // MARK: - Inspection
 
-  /// Reads the home and its skills folder; it never writes. Slot problems are part of `problem`.
-  /// `installing` adds the check that a synced folder gets only links into an app bundle.
-  func inspect(_ eligible: Profile, skills: [BundledSkill], installing: Bool) -> Home {
+  /// Reads the home and its skills folder. Only `install` needs an existing home and slots that it
+  /// can use: `uninstall` has nothing to remove in a missing home, and keeps what is not a link of
+  /// Prowl.
+  func inspect(_ eligible: Profile, skills: [BundledSkill], for operation: Operation) -> Home {
     let profile = eligible.summary
     let target = eligible.target
     let home = paths.dedicatedHome(for: profile.id)
@@ -110,6 +120,8 @@ struct ProfileSkillHomes {
 
     for folder in [home.deletingLastPathComponent(), home] {
       switch Self.kind(folder) {
+      case nil where operation == .uninstall:
+        return result(nil)
       case nil:
         return result(
           Problem(
@@ -145,19 +157,20 @@ struct ProfileSkillHomes {
         return result(synced: true, syncUnavailableProblem(skillsDirectory))
       }
       tracked = found
-      if installing, let skill = skills.first(where: { !hasAppSource($0) }) {
+      if operation == .install, let skill = skills.first(where: { !hasAppSource($0) }) {
         return result(synced: true, tracked: tracked, Self.sourceNotAppProblem(skill))
       }
     }
 
     let partial = result(synced: synced, tracked: tracked, nil)
+    guard operation == .install else { return partial }
     for skill in skills {
       let (path, slot) = self.slot(partial, skill: skill)
       if let problem = Self.problem(for: slot, path: path) {
         return result(synced: synced, tracked: tracked, problem)
       }
     }
-    if installing, synced, let problem = ignorePreflight(partial, skills: skills) {
+    if synced, let problem = ignorePreflight(partial, skills: skills) {
       return result(synced: synced, tracked: tracked, problem)
     }
     return partial
@@ -279,11 +292,16 @@ struct ProfileSkillHomes {
     }
   }
 
-  /// Removes the links of Prowl apps and broken links; never a real file or folder.
+  /// Removes the links of Prowl apps and broken links. Any other item stays, with its exclude line:
+  /// without the line, the next sync could push a folder that this Mac kept to itself.
   func uninstall(_ home: Home, skills: [BundledSkill]) throws -> [SkillsCommandResult] {
     try skills.map { skill in
       let (path, before) = slot(home, skill: skill)
-      guard before.replaceable else { throw Self.changed(path) }
+      if let kept = before.kept {
+        return SkillsCommandResult(
+          skill: skill.id, target: home.target.id, path: path, before: before.commandStatus,
+          after: before.commandStatus, reason: kept.reason, destination: kept.destination)
+      }
       if before != .absent {
         try SymlinkInstaller.uninstall(linkPath: path)
       }

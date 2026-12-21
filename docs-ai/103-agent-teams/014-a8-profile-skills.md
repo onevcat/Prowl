@@ -30,8 +30,12 @@ with the app version.
   `ProwlSkills.bundledForCLI` reads). Any other link or a real item is a conflict.
 - **Conflict split.** Without `--profile`, a user home conflict still fails the whole command
   before any change. A profile problem does not: the profile is reported with a reason and a hint,
-  and the exit code is 0. All slots of one profile are all or nothing. With `--profile`, any
-  conflict fails the command and changes nothing.
+  and the exit code is 0. With `--profile`, any conflict fails the command and changes nothing.
+  For `install`, all slots of one profile are all or nothing.
+- **`uninstall` keeps what is not a link of Prowl.** A real file or folder, a foreign link, or a
+  tracked copy in one slot does not stop the removal of the other links: it stays and its result
+  says why. Its exclude line stays too, because the next sync could push the item without it. A
+  missing home has nothing to remove. An unsafe home or skills folder is still a conflict.
 - **Synced skills folder.** When `<home>/skills` is the managed link into
   `config/profiles/<UUID>/skills`, the bundled link goes into the sync repository. `install` adds
   the exact line `/profiles/<UUID>/skills/<id>` to `config/.git/info/exclude` first and then

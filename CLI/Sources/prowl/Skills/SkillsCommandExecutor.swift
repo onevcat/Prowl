@@ -48,7 +48,7 @@ struct SkillsCommandExecutor {
   // MARK: - Commands
 
   func list() throws -> SkillsCommandPayload {
-    let homes = profileHomes.map { homes in homes.eligibleProfiles().map { homes.inspect($0, skills: [], installing: false) } } ?? []
+    let homes = profileHomes.map { homes in homes.eligibleProfiles().map { homes.inspect($0, skills: [], for: .list) } } ?? []
     let listed = skills.map { skill in
       SkillsCommandSkill(
         id: skill.id,
@@ -82,7 +82,7 @@ struct SkillsCommandExecutor {
     let targets = try resolveTargets(
       request.targetIDs, scope: request.scope, root: root, requireDetected: profiles.isEmpty)
     let pairs = try prepare(skills: selectedSkills, targets: targets, scope: request.scope, root: root)
-    let homes = inspect(profiles, skills: selectedSkills, installing: true)
+    let homes = inspect(profiles, skills: selectedSkills, for: .install)
 
     let results = try pairs.map { pair in
       // Re-read the slot right before acting: targets whose skills directories alias the same
@@ -124,7 +124,7 @@ struct SkillsCommandExecutor {
     let profiles = request.scope == .user ? profilesInScope(request.targetIDs) : []
     let targets = try resolveTargets(request.targetIDs, scope: request.scope, root: root, requireDetected: false)
     let pairs = try prepare(skills: selectedSkills, targets: targets, scope: request.scope, root: root)
-    let homes = inspect(profiles, skills: selectedSkills, installing: false)
+    let homes = inspect(profiles, skills: selectedSkills, for: .uninstall)
 
     let results = try pairs.map { pair in
       // Re-read the slot right before acting; an aliased target may already be empty.
@@ -342,10 +342,10 @@ extension SkillsCommandExecutor {
   private func inspect(
     _ profiles: [ProfileSkillHomes.Profile],
     skills: [BundledSkill],
-    installing: Bool
+    for operation: ProfileSkillHomes.Operation
   ) -> [ProfileSkillHomes.Home] {
     guard let homes = profileHomes else { return [] }
-    return profiles.map { homes.inspect($0, skills: skills, installing: installing) }
+    return profiles.map { homes.inspect($0, skills: skills, for: operation) }
   }
 
   /// Each home stands alone: a home with a problem is reported and left as it is.
@@ -396,9 +396,8 @@ extension SkillsCommandExecutor {
           + "\(excluded.target.id). Add --target \(excluded.target.id) or leave out --target."
       )
     }
-    let homes = inspect(profiles, skills: skills, installing: !removing)
+    let homes = inspect(profiles, skills: skills, for: removing ? .uninstall : .install)
     let problems = homes.compactMap { home in home.problem.map { (home, $0) } }
-      .filter { !(removing && $0.1.reason == .homeMissing) }
     if !problems.isEmpty {
       let onlyMissing = problems.allSatisfy { $0.1.reason == .homeMissing }
       throw ExitError(
@@ -482,9 +481,8 @@ extension SkillsCommandExecutor {
     case .otherApp(let destination), .otherSpelling(let destination):
       return entry(path: path, .installedDifferentSource, destination: destination)
     case .broken(let destination): return entry(path: path, .broken, destination: destination)
-    case .foreignLink(let destination): return entry(path: path, .conflict, reason: .occupied, destination: destination)
-    case .realItem: return entry(path: path, .conflict, reason: .occupied)
-    case .tracked: return entry(path: path, .conflict, reason: .tracked)
+    case .foreignLink, .realItem, .tracked:
+      return entry(path: path, .conflict, reason: slot.kept?.reason, destination: slot.kept?.destination)
     }
   }
 

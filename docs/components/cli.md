@@ -944,6 +944,9 @@ directory exists:
   line in text), and the exit code is 0. A conflict in your home folder still fails the whole
   command before anything changes. With `--profile`, a conflict fails with
   `INSTALL_CONFLICT` and nothing changes.
+- In a profile home, `uninstall` removes only links to Prowl apps and dangling links. A real
+  file or folder, a link to somewhere else, or a copy that sync tracks stays: it is reported as
+  `unchanged (…)` and does not stop the removal of the other links.
 - When the profile's skills folder is synced (Settings › Sync › Dedicated Home Files), the
   link goes into the sync folder, and Prowl adds the line `/profiles/<id>/skills/<skill>` to
   `~/.prowl/config/.git/info/exclude`, so the link stays on this Mac. Sync keeps only a link
@@ -973,7 +976,8 @@ JSON is `prowl.cli.skills.v1` with `data.action` = `list` | `install` | `uninsta
 `status` adds `skipped` and `conflict`); `install`/`uninstall` →
 `.data.scope`, `.data.root`, `.data.results[]` (`skill`, `target`, `path`, `before`,
 `after`), for user scope `.data.profiles[]` (`id`, `name`, `runtime`, `path`, `synced`,
-`status` = `ok` | `skipped` | `conflict`, `reason` and `message` when not `ok`, `results[]`),
+`status` = `ok` | `skipped` | `conflict`, `reason` and `message` when not `ok`, `results[]`; an
+item that `uninstall` keeps has `reason` = `occupied` | `tracked` and optional `destination`),
 and, for project scope, `.data.note`; `path` → `.data.skill.{id,name,audience,path}`.
 Reasons: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
 `source_not_app` (a synced folder and a CLI that does not run from the app bundle, for
