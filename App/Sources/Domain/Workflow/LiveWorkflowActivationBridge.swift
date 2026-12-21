@@ -31,26 +31,11 @@ final class LiveWorkflowActivationBridge: WorkflowActivationBridge {
   }
 
   func abandonActivation(dispatchID: String, reason: String) {
-    do {
-      _ = try terminalManager.abandonAgentDispatch(dispatchID: dispatchID, reason: reason)
-    } catch {
-      appLogger.warning("[Workflow] Could not abandon activation \(dispatchID)", error: error)
-    }
+    terminalManager.settleWorkflowActivation(dispatchID: dispatchID, result: .abandoned(reason))
   }
 
   func completeActivation(dispatchID: String, summary: String) {
-    guard let snapshot = terminalManager.agentDispatchSnapshot(dispatchID: dispatchID),
-      let surfaceID = snapshot.binding?.surfaceID
-    else {
-      appLogger.warning("[Workflow] Could not complete unbound activation \(dispatchID).")
-      return
-    }
-    do {
-      _ = try terminalManager.completeAgentDispatch(
-        dispatchID: dispatchID, outcome: .succeeded, summary: summary, callerSurfaceID: surfaceID)
-    } catch {
-      appLogger.warning("[Workflow] Could not complete activation \(dispatchID)", error: error)
-    }
+    terminalManager.settleWorkflowActivation(dispatchID: dispatchID, result: .delivered(summary))
   }
 
   func observeActivation(dispatchID: String) -> AgentDispatchObservationStream? {

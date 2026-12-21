@@ -44,6 +44,20 @@ adds held messages. An unknown version fails to open without a downgrade.
   `DISPATCH_INTERRUPTED` with the saved target and interruption time. The record can still
   be abandoned. No process is relaunched.
 
+## Automatic settlement when storage fails
+
+A close event and an accepted workflow step each happen once. If the first write fails, the
+store keeps the intended outcome, timestamp and actor in memory and retries twice at 300 ms
+intervals. A completion or abandonment that commits during a close retry wins. After both
+retries fail, subscribers receive a storage failure. A later wait by ID retries the write.
+Only a committed transition can publish a receipt.
+
+A delivered or cancelled workflow step relinquishes its pane even when its receipt is still
+waiting for storage. The next step can bind without repeating work. Retrying the old write
+cannot replace the new pane's receipt. Binding on that pane also retries exhausted workflow
+writes. Quitting before a retry succeeds leaves the durable row pending, so recovery marks it
+interrupted. A prompted launch whose binding fails closes immediately with undo disabled.
+
 ## Scope and checks
 
 A2 connects the held-message API to delivery. Workflow step receipts, session resume, event

@@ -471,6 +471,10 @@ returns its original receipt. A pending dispatch becomes `interrupted`. Waiting 
 If the store is unavailable, including when a second instance shares that folder, Prowl warns
 that receipts are temporary. That instance keeps up to 256 records in memory until it quits.
 
+If Prowl cannot save a pane closure or a workflow receipt after retrying, the wait returns
+`DISPATCH_FAILED` with a storage error. Restore access to the data folder and retry the wait
+with the same ID before deciding whether to repeat the work.
+
 A coordinator can abandon a pending or interrupted dispatch without stopping a worker:
 
 ```bash

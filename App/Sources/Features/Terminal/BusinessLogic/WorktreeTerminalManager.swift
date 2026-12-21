@@ -943,6 +943,10 @@ final class WorktreeTerminalManager {
     try agentDispatchStore.abandon(dispatchID: dispatchID, reason: reason)
   }
 
+  func settleWorkflowActivation(dispatchID: String, result: AgentDispatchStore.WorkflowSettlement) {
+    agentDispatchStore.settleWorkflow(dispatchID: dispatchID, result: result)
+  }
+
   func observeAgentDispatch(dispatchID: String) throws -> AgentDispatchObservationStream {
     try agentDispatchStore.observe(dispatchID: dispatchID)
   }

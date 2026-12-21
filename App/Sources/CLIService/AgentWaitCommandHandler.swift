@@ -97,7 +97,9 @@ final class AgentWaitCommandHandler: CommandHandler {
     let stream: AgentDispatchObservationStream
     switch observeDispatch(dispatchID) {
     case .failure(.storageFailed):
-      return failure(code: CLIErrorCode.dispatchFailed, message: "Could not read the stored dispatch.")
+      return failure(
+        code: CLIErrorCode.dispatchFailed,
+        message: "Dispatch storage is unavailable. Restore storage and retry the wait.")
     case .failure:
       return failure(code: CLIErrorCode.dispatchNotFound, message: "The dispatch receipt was not found.")
     case .success(let value):
@@ -172,7 +174,7 @@ final class AgentWaitCommandHandler: CommandHandler {
     switch current {
     case .snapshot(let snapshot), .changed(let snapshot):
       guard snapshot.record.endsWait else { return nil }
-    case .needsInput, .incomplete:
+    case .needsInput, .incomplete, .storageFailed:
       break
     }
     return (current, signals)
@@ -189,6 +191,11 @@ final class AgentWaitCommandHandler: CommandHandler {
     case .snapshot(let snapshot), .changed(let snapshot):
       return await response(
         for: snapshot, waitedMilliseconds: waited, includeScreenLines: includeScreenLines, signals: signals)
+    case .storageFailed(let snapshot, _):
+      return await dispatchFailure(
+        code: CLIErrorCode.dispatchFailed,
+        message: "Could not save the dispatch result. Restore storage and retry the wait.",
+        snapshot: snapshot, waitedMilliseconds: waited, includeScreenLines: nil, signals: .empty)
     case .needsInput(let snapshot):
       return await dispatchFailure(
         code: CLIErrorCode.dispatchNeedsInput,

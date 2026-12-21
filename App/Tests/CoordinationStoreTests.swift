@@ -1,3 +1,4 @@
+import Clocks
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -198,6 +199,139 @@ struct CoordinationStoreTests {
     try FileManager.default.createSymbolicLink(at: root.appending(path: "state"), withDestinationURL: config)
     #expect(throws: WorkflowHistoryError.self) { try CoordinationStore(baseDirectory: root) }
     #expect(try FileManager.default.contentsOfDirectory(atPath: config.path).isEmpty)
+  }
+
+  private func rejectUntilRecovery(_ kind: String, in root: URL) throws {
+    let database = try CoordinationDatabase(directory: root.appending(path: "state"))
+    try database.migrate()
+    try database.run(
+      """
+      CREATE TRIGGER fault BEFORE INSERT ON events
+      WHEN NEW.kind = '\(kind)' AND NOT EXISTS (SELECT 1 FROM held_messages WHERE id = 'ready')
+      BEGIN SELECT RAISE(ABORT, 'temporary failure'); END
+      """)
+  }
+
+  private func recover(_ owner: CoordinationStore) throws {
+    try owner.hold(.init(id: "ready", sender: "s", target: "t", text: "restored"))
+  }
+
+  @Test func failedCloseWakesWaitersAndCanBeRecoveredByID() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery("dispatch.gone", in: root)
+    let clock = TestClock()
+    let owner = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+    let id = try store.issue().record.id
+    try store.bind(dispatchID: id, binding: binding)
+    let stream = try store.observe(dispatchID: id)
+    var iterator = stream.makeAsyncIterator()
+    _ = await iterator.next()
+    store.surfaceClosed(surfaceID: binding.surfaceID)
+    await clock.run()
+    let handler = AgentWaitCommandHandler(
+      observeDispatch: { _ in .success(stream) },
+      revalidateDispatch: { store.revalidate($0) })
+    let response = await handler.handle(
+      envelope: CommandEnvelope(
+        output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+    #expect(response.error?.code == CLIErrorCode.dispatchFailed)
+    #expect(throws: AgentDispatchStoreError.storageFailed) { try store.observe(dispatchID: id) }
+    #expect(try owner.dispatch(id: id)?.record.state == .pending)
+    try recover(owner)
+    _ = try store.observe(dispatchID: id)
+    #expect(try owner.dispatch(id: id)?.record.state == .gone)
+  }
+
+  @Test(arguments: ["gone", "completed", "abandoned"])
+  func failedCloseRetriesWithoutOverwritingTheWinner(_ winner: String) async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery("dispatch.gone", in: root)
+    do {
+      let clock = TestClock()
+      let owner = try CoordinationStore(baseDirectory: root)
+      let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+      let id = try store.issue().record.id
+      try store.bind(dispatchID: id, binding: binding)
+      store.surfaceClosed(surfaceID: binding.surfaceID)
+      await clock.advance(by: .milliseconds(300))
+      #expect(try owner.dispatch(id: id)?.record.state == .pending)
+      try recover(owner)
+      if winner == "completed" {
+        _ = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "finished")
+      } else if winner == "abandoned" {
+        _ = try store.abandon(dispatchID: id, reason: "stop")
+      }
+      await clock.run()
+      #expect(try owner.dispatch(id: id)?.record.state.rawValue == winner)
+    }
+    let database = try CoordinationDatabase(directory: root.appending(path: "state"))
+    #expect(
+      try database.run("SELECT kind FROM events WHERE kind LIKE 'dispatch.%' ORDER BY sequence") == [
+        ["dispatch.bound"], ["dispatch." + winner],
+      ])
+  }
+
+  @Test(arguments: [true, false])
+  func failedWorkflowSettlementReleasesThePaneAndPreservesTheNextReceipt(_ delivered: Bool) async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery(delivered ? "dispatch.completed" : "dispatch.abandoned", in: root)
+    let clock = TestClock()
+    let owner = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: store, skipsSurfaceCreationForTesting: true)
+    let bridge = LiveWorkflowActivationBridge(terminalManager: manager, resolveTarget: { _ in nil })
+    let id = try store.issue().record.id
+    try store.bind(dispatchID: id, binding: binding)
+    if delivered {
+      bridge.completeActivation(dispatchID: id, summary: "first")
+    } else {
+      bridge.abandonActivation(dispatchID: id, reason: "cancel")
+    }
+    #expect(store.pendingSnapshot(surfaceID: binding.surfaceID) == nil)
+    #expect(try owner.dispatch(id: id)?.record.state == .pending)
+    let next = try store.issue().record.id
+    try store.bind(dispatchID: next, binding: binding)
+    try recover(owner)
+    _ = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "second")
+    await clock.run()
+    let result = try #require(try owner.dispatch(id: id))
+    #expect(result.record.state == (delivered ? .completed : .abandoned))
+    let replay = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "second")
+    #expect(replay.replayed)
+    #expect(replay.snapshot.record.id == next)
+  }
+
+  @Test(arguments: [LifecycleResource.tab, .pane])
+  func rejectedBindingCannotBeRestoredWithUndo(_ resource: LifecycleResource) throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery("dispatch.bound", in: root)
+    let owner = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: owner)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: store, skipsSurfaceCreationForTesting: true)
+    let worktree = Worktree(id: "wt", name: "wt", detail: "wt", workingDirectory: root, repositoryRootURL: root)
+    let state = manager.state(for: worktree)
+    let tab = try #require(state.createTab())
+    let anchor = try #require(state.focusedSurfaceId(in: tab))
+    let pane = resource == .tab ? anchor : try state.createSplit(of: anchor, direction: .right, initialInput: nil).get()
+    let view = try #require(state.surfaceView(for: pane))
+    let id = try store.issue().record.id
+    #expect(throws: AgentDispatchStoreError.storageFailed) {
+      try store.bind(dispatchID: id, binding: .init(surfaceID: pane, target: binding.target, evidenceEpoch: UUID()))
+    }
+    state.rollbackProfileLaunch(resource, tabID: tab.rawValue.uuidString, paneID: pane.uuidString)
+    store.cancelIssuance(dispatchID: id)
+    #expect(!view.isPendingClose)
+    #expect(state.surfaceView(for: pane) == nil)
+    #expect(!manager.undoClose())
+    #expect(store.snapshot(dispatchID: id) == nil)
+    #expect(try owner.dispatch(id: id) == nil)
   }
 
   private func temporaryRoot() -> URL {
