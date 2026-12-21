@@ -27,6 +27,8 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let agentDispatchStore: AgentDispatchStore
   /// `prowl message` lines that wait for their pane (docs-ai 103 A2).
   @ObservationIgnored let heldMessages: HeldMessageQueue
+  /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
+  @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
   @ObservationIgnored private let codexShellEnvironmentResolver:
     @Sendable (URL, String?) async -> CodexShellLaunchEnvironment?
@@ -91,6 +93,7 @@ final class WorktreeTerminalManager {
       bufferCapacity: agentObservationBufferCapacity)
     self.agentDispatchStore = agentDispatchStore
     self.heldMessages = HeldMessageQueue(store: agentDispatchStore.coordination)
+    self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
@@ -334,10 +337,13 @@ final class WorktreeTerminalManager {
     in worktree: Worktree
   ) -> Result<LaunchedSurface, AgentProfileLaunchError> {
     let result = state(for: worktree).launchAgentProfile(preparation.context.request)
-    if case .failure = result,
-      let record = preparation.context.request.plan.hookRegistration?.forwardingRecord
-    {
-      codexForwardingRecordStore?.discardUnexposed(record)
+    switch result {
+    case .success(let surface):
+      agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
+    case .failure:
+      if let record = preparation.context.request.plan.hookRegistration?.forwardingRecord {
+        codexForwardingRecordStore?.discardUnexposed(record)
+      }
     }
     return result
   }
@@ -633,6 +639,7 @@ final class WorktreeTerminalManager {
       )
       return true
     case .accepted(let signal, let evidenceEpoch):
+      agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: caller.surfaceID)
       noteDispatchEvidence(signal, surfaceID: caller.surfaceID, evidenceEpoch: evidenceEpoch)
       return true
     }
@@ -665,6 +672,7 @@ final class WorktreeTerminalManager {
     surfaceID: UUID
   ) {
     for signal in update.activatedSignals {
+      agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: surfaceID)
       guard let epoch = agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID) else {
         continue
       }
@@ -1113,6 +1121,7 @@ final class WorktreeTerminalManager {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
       heldMessages.targetChanged(entry.surfaceID.uuidString)
+      agentRecords.detected(entry)
       emit(.agentEntryChanged(entry))
     }
     state.onAgentEntryRemoved = { [weak self, weak state] surfaceID in
@@ -1130,6 +1139,10 @@ final class WorktreeTerminalManager {
       agentObservationStore.publishSurfaceClosed(surfaceID: surfaceID)
       agentDispatchStore.surfaceClosed(surfaceID: surfaceID)
       heldMessages.targetClosed(surfaceID.uuidString)
+      agentRecords.surfaceClosed(surfaceID)
+    }
+    state.onLaunchedAgentEnded = { [weak self] surfaceID in
+      self?.agentRecords.agentEnded(surfaceID)
     }
     state.onAgentProfileSurfacePrepared = { [weak self] surfaceID, plan in
       guard let self, containsSurface(surfaceID) else { return false }
@@ -1822,6 +1835,7 @@ final class WorktreeTerminalManager {
       self.agentObservationStore = AgentObservationStore(bufferCapacity: 64)
       self.agentDispatchStore = AgentDispatchStore()
       self.heldMessages = HeldMessageQueue(store: nil)
+      self.agentRecords = AgentRecordBook(store: nil)
       self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()
       self.codexShellEnvironmentResolver = { _, _ in nil }

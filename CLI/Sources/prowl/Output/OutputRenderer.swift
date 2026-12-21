@@ -68,6 +68,14 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "agents",
+         let data = response.data,
+         let payload = try? data.decode(as: AgentsGonePayload.self)
+      {
+        print(goneAgentsText(payload))
+        return
+      }
+
       if response.command == "agents.read",
          let data = response.data,
          let payload = try? data.decode(as: AgentReadCommandPayload.self)
@@ -424,8 +432,22 @@ enum OutputRenderer {
       let projectLabel = "\(agent.project.name):\(agent.project.branch)"
       let paneHandle = agent.pane.handle.map { "p\($0)" } ?? agent.pane.id
       let sessionLabel = agent.session.map { "  session=\($0.id) [\($0.confidence)]" } ?? ""
+      let recordLabel = agent.agentID.map { "  agent=\($0)" } ?? ""
       return "\(statusLabel)  \(agent.name)  \(projectLabel)  \(agent.tab.title)  \(paneHandle)\(sessionLabel)"
-        + (agent.remote.map(remoteLabel) ?? "")
+        + recordLabel + (agent.remote.map(remoteLabel) ?? "")
+    }.joined(separator: "\n")
+  }
+
+  /// `prowl agents --gone`: one line for each record, newest first as the app sends them.
+  static func goneAgentsText(_ payload: AgentsGonePayload) -> String {
+    guard !payload.gone.isEmpty else {
+      return "No gone agents."
+    }
+    return payload.gone.map { record in
+      let profile = record.profile.name ?? "\(record.profile.id) (deleted)"
+      let session = record.sessionID.map { "session=\($0)" } ?? "no session"
+      return "\(record.changed)  \(record.goneReason)  \(profile)  \(record.runtime)  "
+        + "\(record.worktree.branch)  \(session)  agent=\(record.agentID)"
     }.joined(separator: "\n")
   }
 

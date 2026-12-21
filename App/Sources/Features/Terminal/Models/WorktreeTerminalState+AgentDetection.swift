@@ -250,8 +250,21 @@ extension WorktreeTerminalState {
           probe: probe, retainedAgent: agent, raw: raw, reason: detection.reason, stabilized: stabilized)
       )
     }
+    retireReplacedLocalLaunch(previous: previous, next: next, surfaceID: surfaceID)
     commitAgentState(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
     return true
+  }
+
+  /// A shell without `COMMAND_FINISHED` gives no signal when the launched agent exits, and a
+  /// probe can find the next agent before six misses release the entry. A new local launch
+  /// root (an engine replaced under a live launcher keeps the old one) is then a successor:
+  /// the launch identity ends here, as `applyCommandFinished` ends it for a successor.
+  func retireReplacedLocalLaunch(previous: PaneAgentState, next: PaneAgentState, surfaceID: UUID) {
+    guard let old = previous.launchProcess, let new = next.launchProcess, old != new,
+      old.origin == .local, new.origin == .local,
+      launchProfilesBySurface.removeValue(forKey: surfaceID) != nil
+    else { return }
+    onLaunchedAgentEnded?(surfaceID)
   }
 
   /// The screen half of one poll. A verified OSC 7501 root record decides the state,
@@ -330,8 +343,10 @@ extension WorktreeTerminalState {
   /// survives an engine replacement. A Profile launch runs on this Mac, so an agent whose
   /// launch is on another origin is a different launch and must not wear it.
   private func retireLocalLaunchContextForRemoteLaunch(identified: IdentifiedAgentProcess?, surfaceID: UUID) {
-    guard let identified, identified.launchProcess.origin != .local else { return }
-    launchProfilesBySurface.removeValue(forKey: surfaceID)
+    guard let identified, identified.launchProcess.origin != .local,
+      launchProfilesBySurface.removeValue(forKey: surfaceID) != nil
+    else { return }
+    onLaunchedAgentEnded?(surfaceID)
   }
 
   /// The pane's presence after one probe. A remote agent is identified on every tick while
@@ -792,11 +807,14 @@ extension WorktreeTerminalState {
     // (docs-ai 053/006): once the pane is a bare shell again, a manually
     // started agent is the user's own — default home, default account — and
     // must not wear the profile's name or config root.
-    launchProfilesBySurface.removeValue(forKey: surfaceID)
+    let endedLaunch = launchProfilesBySurface.removeValue(forKey: surfaceID) != nil
     lastAgentEntryEmitAtBySurface.removeValue(forKey: surfaceID)
     pendingAgentEntryBySurface.removeValue(forKey: surfaceID)
     if hadPublishedEntry {
       onAgentEntryRemoved?(surfaceID)
+    }
+    if endedLaunch {
+      onLaunchedAgentEnded?(surfaceID)
     }
     if let tabId = tabId(containing: surfaceID) {
       updateTabAgentBusyState(for: tabId)

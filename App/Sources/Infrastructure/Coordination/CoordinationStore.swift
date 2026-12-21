@@ -1,6 +1,70 @@
 import Foundation
 import ProwlCLIShared
 
+/// An agent that Prowl started from a Profile (docs-ai 103 A6a). The record outlives its pane
+/// and the app; a `gone` record is final.
+nonisolated struct AgentRecord: Equatable {
+  enum State: String {
+    case live
+    case gone
+  }
+
+  /// Why a record is gone: the row's `detail`.
+  enum GoneReason: String {
+    case paneClosed = "pane-closed"
+    case agentExit = "agent-exit"
+    case restart
+
+    /// The actor of the `agent.gone` event, as for the drops of held messages (A2).
+    var actor: String {
+      switch self {
+      case .paneClosed: "app.pane-closed"
+      case .agentExit: "app.agent-gone"
+      case .restart: "app.restart"
+      }
+    }
+  }
+
+  struct Worktree: Codable, Equatable {
+    let id: String
+    let path: String
+    /// The root of the worktree's repository.
+    let root: String
+    let branch: String
+  }
+
+  let id: String
+  let created: Date
+  var changed: Date
+  var state: State
+  /// Nil while the record is live.
+  var goneReason: GoneReason?
+  let profileID: String
+  let runtime: String
+  /// The native session ID, saved only when Prowl knows it with `exact` confidence.
+  var sessionID: String?
+  let worktree: Worktree
+  /// The UUID of the pane where the agent ran last.
+  let lastPane: String
+}
+
+/// The JSON `body` of an `agents` row.
+nonisolated private struct AgentRecordBody: Codable {
+  let profileID: String
+  let runtime: String
+  let sessionID: String?
+  let worktree: AgentRecord.Worktree
+  let lastPane: String
+
+  enum CodingKeys: String, CodingKey {
+    case profileID = "profile_id"
+    case runtime
+    case sessionID = "session_id"
+    case worktree
+    case lastPane = "last_pane"
+  }
+}
+
 /// The data folder, not the socket, identifies the owner. Only the owner performs recovery.
 @MainActor
 final class CoordinationStore {
@@ -42,6 +106,7 @@ final class CoordinationStore {
     try database.migrate()
     try interruptPending()
     try dropHeldMessages()
+    try retireLiveAgents()
   }
 
   private func interruptPending() throws {
@@ -73,6 +138,21 @@ final class CoordinationStore {
       let url = bodies.appending(path: name)
       guard (try? storage.validate(url, allowMissing: true)) != nil else { continue }
       try? FileManager.default.removeItem(at: url)
+    }
+  }
+
+  /// No agent survives a quit, and a restored pane is a new surface (A6a).
+  private func retireLiveAgents() throws {
+    let rows = try database.run("SELECT id FROM agents WHERE state = 'live' ORDER BY rowid")
+    guard !rows.isEmpty else { return }
+    let time = Date()
+    try database.transaction {
+      try database.run(
+        "UPDATE agents SET state = 'gone', detail = ?, changed = ? WHERE state = 'live'",
+        [AgentRecord.GoneReason.restart.rawValue, String(time.timeIntervalSinceReferenceDate)])
+      for row in rows {
+        try event("agent.gone", id: row[0], actor: AgentRecord.GoneReason.restart.actor, at: time)
+      }
     }
   }
 
@@ -231,5 +311,63 @@ final class CoordinationStore {
       }
     }
     try? FileManager.default.removeItem(at: bodies.appending(path: name))
+  }
+
+  func startAgent(_ record: AgentRecord) throws {
+    let body = AgentRecordBody(
+      profileID: record.profileID, runtime: record.runtime, sessionID: record.sessionID,
+      worktree: record.worktree, lastPane: record.lastPane)
+    guard let text = String(data: try JSONEncoder().encode(body), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    let time = String(record.created.timeIntervalSinceReferenceDate)
+    try database.transaction {
+      try database.run(
+        "INSERT INTO agents(id, created, changed, state, detail, body) VALUES (?, ?, ?, 'live', '', ?)",
+        [record.id, time, time, text])
+      try event("agent.started", id: record.id, actor: Self.actor, at: record.created)
+    }
+  }
+
+  /// The detector or a managed hook reports the session, so Prowl is the actor.
+  func updateAgentSession(id: String, sessionID: String, at time: Date = Date()) throws {
+    try database.transaction {
+      try database.run(
+        "UPDATE agents SET body = json_set(body, '$.session_id', ?), changed = ? WHERE id = ? AND state = 'live'",
+        [sessionID, String(time.timeIntervalSinceReferenceDate), id])
+      try requireChange()
+      try event("agent.session", id: id, actor: "app", at: time)
+    }
+  }
+
+  func retireAgent(id: String, reason: AgentRecord.GoneReason, at time: Date = Date()) throws {
+    try database.transaction {
+      try database.run(
+        "UPDATE agents SET state = 'gone', detail = ?, changed = ? WHERE id = ? AND state = 'live'",
+        [reason.rawValue, String(time.timeIntervalSinceReferenceDate), id])
+      try requireChange()
+      try event("agent.gone", id: id, actor: reason.actor, at: time)
+    }
+  }
+
+  /// Newest change first.
+  func agents(state: AgentRecord.State) throws -> [AgentRecord] {
+    try database.run(
+      """
+      SELECT id, created, changed, detail, body FROM agents WHERE state = ?
+      ORDER BY CAST(changed AS REAL) DESC, rowid DESC
+      """,
+      [state.rawValue]
+    ).map { row in
+      guard let created = Double(row[1]), let changed = Double(row[2]) else { throw Failure.invalidRecord }
+      let reason = AgentRecord.GoneReason(rawValue: row[3])
+      guard (state == .gone) == (reason != nil) else { throw Failure.invalidRecord }
+      let body = try JSONDecoder().decode(AgentRecordBody.self, from: Data(row[4].utf8))
+      return AgentRecord(
+        id: row[0], created: Date(timeIntervalSinceReferenceDate: created),
+        changed: Date(timeIntervalSinceReferenceDate: changed), state: state, goneReason: reason,
+        profileID: body.profileID, runtime: body.runtime, sessionID: body.sessionID, worktree: body.worktree,
+        lastPane: body.lastPane)
+    }
   }
 }

@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, prowl worktree list, create worktree, archive worktree, list worktrees, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents --gone, agent records, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, prowl worktree list, create worktree, archive worktree, list worktrees, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -277,6 +277,29 @@ prowl agents read p7 --json
 pane="$(prowl agents --json | jq -r '.data.agents[] | select(.status=="blocked") | .pane.id' | head -n1)"
 prowl agents read "$pane" --json
 ```
+
+#### Agent records and `--gone`
+Prowl keeps a record for each agent that it starts from a Profile: from the Agents menu,
+the command palette, `prowl create tab|pane --profile`, or a workflow step. An agent that
+you start by hand in a shell gets no record. Each roster entry has `agent_id`: the ID of
+the record, or `null` when the pane has no record. A record keeps the Profile, the runtime,
+the native session ID (only when Prowl knows it with `exact` confidence; a new conversation
+in the same agent replaces it), the worktree, and the last pane.
+
+A record is gone when its pane closes, when its agent ends and the pane stays, or when
+Prowl starts again (no agent survives a quit). A later agent in the same pane is not the
+agent of the record.
+
+```bash
+prowl agents --gone
+prowl agents --gone --json
+```
+`--gone` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
+(`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or
+`null`), `worktree` (`id`, `path`, `branch`), `last_pane`, `gone_reason` (`pane-closed`,
+`agent-exit`, or `restart`), and `changed` (when it went gone). Only the Prowl instance
+that owns the data folder keeps records; a second instance returns `AGENTS_FAILED`.
+Prowl does not delete gone records yet.
 
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,

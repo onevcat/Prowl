@@ -3,7 +3,7 @@
 Current version: `prowl.cli.agents.v1`.
 
 ```bash
-prowl agents [--json]
+prowl agents [--gone] [--json]
 ```
 
 The command is global discovery and accepts no target selector. It returns
@@ -15,6 +15,23 @@ process/session-epoch evidence by normalized source, confidence, observed event 
 last-seen time. Optional `last` and `last_binding` preserve the latest eligible diagnostic;
 stale or unbound evidence never becomes current coverage. Evidence-only shell panes do not
 create roster rows. Text output additionally shows a current-process `pN` handle.
+
+Each row also has `agent_id` (docs-ai 103 A6a): the durable record of an agent that Prowl
+started from a Profile, or `null` when the pane has no record. The field is additive; an
+older app omits it. Text output appends `agent=<id>` when there is a record.
+
+## Gone records
+
+`prowl agents --gone` lists the records that are gone, newest `changed` first, with the same
+command and schema version. The data is `count` and a `gone` array (not `agents`), so a
+consumer cannot take a gone record for a live row. Each entry has `agent_id`, `profile`
+(`id`, `name` or `null` when the Profile no longer exists), `runtime`, `session_id` (`null`
+when Prowl never knew the session with `exact` confidence), `worktree` (`id`, `path`,
+`branch`), `last_pane` (pane UUID), `gone_reason` (`pane-closed`, `agent-exit`, `restart`),
+and `changed` (ISO-8601). A record exists only for a Profile launch, and only in the instance
+that owns the data folder; a second instance answers `--gone` with `AGENTS_FAILED`. The
+request sends `gone` only when it is set. An app from before `--gone` ignores the flag and
+returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks to update Prowl.
 
 `detection_reason` can report `native.working`, `native.blocked`, or `native.idle`
 for process-scoped native evidence, and `osc.working`, `osc.idle`, `osc.done`,
@@ -34,5 +51,6 @@ commands have separate [read](agents-read.md) and [signal](agents-signal.md) con
 Condition and exact-receipt waiting, and re-dispatching a new task into an existing agent
 pane with `prowl agents dispatch`, are specified by [agents-wait](agents-wait.md).
 The complete roster response schema is
-`#/$defs/agentsResponse` in
+`#/$defs/agentsResponse` (data `#/$defs/agentsData`, or `#/$defs/agentsGoneData` for
+`--gone`) in
 [`schema-bundle.json`](../../../CLI/Sources/ProwlCLIContracts/Resources/cli-output-schema.json).
