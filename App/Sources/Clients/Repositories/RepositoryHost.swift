@@ -131,6 +131,36 @@ nonisolated struct RepositoryHost: Sendable {
     return try await local.deleteLocalBranch(branchName, localURL(repository), force)
   }
 
+  /// `main`, `master`, and the default branch, lowercased. A remote host fails when it
+  /// cannot read the default branch; the local host leaves it out.
+  func protectedBranchNames(in repository: RepositoryLocation) async throws -> Set<String> {
+    if let host = try await remoteHost(repository) { return try await host.protectedBranchNames(at: repository.path) }
+    return try await local.protectedBranchNames(localURL(repository))
+  }
+
+  /// The full refs (`refs/heads/<name>`) that the worktrees of `repository` have checked out.
+  func checkedOutBranchRefs(in repository: RepositoryLocation) async throws -> Set<String> {
+    if let host = try await remoteHost(repository) { return try await host.checkedOutBranchRefs(at: repository.path) }
+    return try await local.checkedOutBranchRefs(localURL(repository))
+  }
+
+  /// Deletes a branch only while it is at `commit`: git compares and deletes in one locked
+  /// update, and fails for a branch that moved. The `branch.<name>` config stays.
+  func deleteBranch(named branchName: String, ifAt commit: String, in repository: RepositoryLocation) async throws {
+    if let host = try await remoteHost(repository) {
+      return try await host.deleteBranch(named: branchName, ifAt: commit, at: repository.path)
+    }
+    try await local.deleteBranchIfAt(branchName, commit, localURL(repository))
+  }
+
+  /// Removes the `branch.<name>` config section; no section is not an error.
+  func removeBranchConfig(named branchName: String, in repository: RepositoryLocation) async throws {
+    if let host = try await remoteHost(repository) {
+      return try await host.removeBranchConfig(named: branchName, at: repository.path)
+    }
+    try await local.removeBranchConfig(branchName, localURL(repository))
+  }
+
   func repositoryWebURL(for repository: RepositoryLocation) async -> URL? {
     guard let url = repository.localURL else {
       return await availableRemoteHost(repository)?.repositoryWebURL(at: repository.path)

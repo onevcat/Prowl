@@ -18,6 +18,7 @@ enum GitOperation: String {
   case branchRename = "branch_rename"
   case branchCreate = "branch_create"
   case branchDelete = "branch_delete"
+  case branchConfigRemove = "branch_config_remove"
   case lineChanges = "line_changes"
   case diffNameStatus = "diff_name_status"
   case outgoingChangesComparison = "outgoing_changes_comparison"

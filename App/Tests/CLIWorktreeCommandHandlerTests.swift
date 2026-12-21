@@ -498,6 +498,32 @@ struct CLIWorktreeCommandHandlerTests {
         == WorktreeOutputTailDetails(outputTail: [], keptBranch: "topic"))
   }
 
+  /// `git branch` failed, and then a branch with the name existed: the code stays
+  /// `BRANCH_ALREADY_EXISTS`, and the error has the output of git and the branch that can
+  /// remain, without a claim that the attempt made it.
+  @Test func aBranchThatExistsAfterAFailedGitBranchIsNamed() async throws {
+    let stub = AppStub()
+    stub.onStart = { stub, id in
+      stub.outcomes[id] = .failed(
+        .branchAlreadyExists, outputTail: ["error: could not lock config file .git/config: File exists"],
+        keptBranch: "feature/x")
+    }
+
+    let response = await send(makeHandler(stub), WorktreeCreateInput(repository: "app", branch: "feature/x"))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.branchAlreadyExists)
+    #expect(
+      error.message == """
+        git branch failed, and the branch 'feature/x' exists now. It can be from this attempt or from another tool, \
+        so Prowl did not delete it. Check it before you use or delete it.
+        """)
+    #expect(
+      try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
+        == WorktreeOutputTailDetails(
+          outputTail: ["error: could not lock config file .git/config: File exists"], keptBranch: "feature/x"))
+  }
+
   @Test func aPlainFolderIsNotAGitRepository() async {
     let stub = AppStub()
     stub.repositories = [

@@ -54,7 +54,12 @@ struct WorktreeCreateIntegrationTests {
   /// The folder for new worktrees is behind a link (`worktrees` to `real-worktrees`): `wt`
   /// prints the path through the link, and git lists the physical path.
   /// `anotherTool` runs once, as another tool, at the first `git branch` or `wt` of a creation.
-  private func makeFixture(anotherTool: (@Sendable () throws -> Void)? = nil) async throws -> Fixture {
+  /// `beforeBranchDeletion` runs as another tool just before the cleanup deletes a branch,
+  /// after its checks.
+  private func makeFixture(
+    anotherTool: (@Sendable () throws -> Void)? = nil,
+    beforeBranchDeletion: (@Sendable () throws -> Void)? = nil
+  ) async throws -> Fixture {
     let app = "\(home)/code/app"
     let notes = "\(home)/code/notes"
     let empty = "\(home)/code/empty"
@@ -112,6 +117,10 @@ struct WorktreeCreateIntegrationTests {
           try tool?()
         }
         try await GitClient.local.createBranch(named: name, for: repoRoot, startPoint: startPoint)
+      }
+      $0.gitClient.deleteBranchIfAt = { name, commit, repoRoot in
+        try beforeBranchDeletion?()
+        try await GitClient.local.deleteBranch(named: name, ifAt: commit, for: repoRoot)
       }
     }
     store.send(.loadPersistedRepositories)
@@ -336,6 +345,71 @@ struct WorktreeCreateIntegrationTests {
     #expect(details.keptBranch == nil)
     #expect(fileManager.fileExists(atPath: parent.path(percentEncoded: false)))
     #expect(try git(["branch", "--list", "taken/topic"], in: app) == "")
+    // `git update-ref -d` leaves the upstream that `git branch` set; the cleanup removes it.
+    #expect(!(try git(["config", "--list"], in: app).contains("branch.taken/topic.")))
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  /// Another tool puts a commit on the branch after the checks of the cleanup and just before
+  /// its deletion (the review of PR 1252). `git update-ref -d` with the old value refuses, so
+  /// the branch, the commit, and the upstream config stay, and the error names the branch.
+  @Test(.dependencies) func aBranchThatMovesBeforeItsDeletionKeepsTheNewCommit() async throws {
+    let app = "\(home)/code/app"
+    let moved = LockIsolated<String?>(nil)
+    let fixture = try await makeFixture(beforeBranchDeletion: {
+      let appURL = URL(filePath: app, directoryHint: .isDirectory)
+      let commit = try runFixtureGit(
+        [
+          "-c", "user.name=Prowl", "-c", "user.email=prowl@example.com", "commit-tree", "HEAD^{tree}", "-p",
+          "refs/heads/taken/topic", "-m", "theirs",
+        ], in: appURL
+      ).trimmingCharacters(in: .whitespacesAndNewlines)
+      _ = try runFixtureGit(["update-ref", "refs/heads/taken/topic", commit], in: appURL)
+      moved.setValue(commit)
+    })
+    // The parent of the destination is a file, so `wt` fails after `git branch` made the branch.
+    try fileManager.createDirectory(at: fixture.baseDirectory, withIntermediateDirectories: true)
+    try Data("kept\n".utf8).write(to: fixture.baseDirectory.appending(path: "taken"))
+
+    let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "taken/topic"))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.worktreeCreateFailed)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
+    #expect(details.keptBranch == "taken/topic")
+    let commit = try #require(moved.value)
+    #expect(try git(["rev-parse", "refs/heads/taken/topic"], in: app) == "\(commit)\n")
+    #expect(try git(["cat-file", "-t", commit], in: app) == "commit\n")
+    #expect(try git(["config", "branch.taken/topic.merge"], in: app) == "refs/heads/main\n")
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  /// `git branch` can fail after it wrote the ref (the review of PR 1252): with
+  /// `.git/config.lock` held, it cannot write the upstream of a remote-tracking base and
+  /// exits 1. The error stays `BRANCH_ALREADY_EXISTS`, with the error of git and the branch
+  /// that can remain, and the branch stays.
+  @Test(.dependencies) func aGitBranchThatFailsAfterItWroteTheRefNamesTheBranch() async throws {
+    let app = "\(home)/code/app"
+    let lock = "\(app)/.git/config.lock"
+    defer { try? FileManager.default.removeItem(atPath: lock) }
+    let fixture = try await makeFixture(anotherTool: {
+      guard FileManager.default.createFile(atPath: lock, contents: nil) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    })
+
+    let response = await send(
+      fixture, WorktreeCreateInput(repository: "app", branch: "locked", base: "origin/main"))
+    try FileManager.default.removeItem(atPath: lock)
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.branchAlreadyExists, "\(error)")
+    #expect(error.message.contains("'locked' exists now"), "\(error.message)")
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
+    #expect(details.keptBranch == "locked")
+    #expect(details.outputTail.contains { $0.contains("could not lock config file") }, "\(details.outputTail)")
+    #expect(try git(["branch", "--list", "locked"], in: app).contains("locked"))
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     expectTheMacIsAsItWas(fixture)
   }
@@ -352,6 +426,8 @@ struct WorktreeCreateIntegrationTests {
     let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "theirs"))
 
     #expect(response.error?.code == CLIErrorCode.branchAlreadyExists, "\(String(describing: response.error))")
+    // The attempt cannot tell whose branch it is, so the error names it.
+    #expect(try response.error?.details?.decode(as: WorktreeOutputTailDetails.self).keptBranch == "theirs")
     #expect(try git(["branch", "--list", "theirs"], in: app).contains("theirs"))
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     #expect(

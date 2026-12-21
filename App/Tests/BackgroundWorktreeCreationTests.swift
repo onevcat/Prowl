@@ -743,12 +743,15 @@ struct BackgroundWorktreeCreationTests {
   }
 
   /// `git branch` made the branch in this attempt, then `wt` failed (for example in the copy
-  /// of files). The cleanup deletes the branch, with force: `git branch -d` keeps a branch
-  /// that `HEAD` does not contain. `wt` gets the destination also for the default
-  /// placement, because it checks out a branch that exists only at a given path.
+  /// of files). The cleanup deletes the branch with `git update-ref -d` at the commit that the
+  /// attempt made it at, and then removes the upstream config that `git branch` set. `wt`
+  /// gets the destination also for the default placement, because it checks out a branch
+  /// that exists only at a given path.
   @Test func theCleanupDeletesTheBranchThatTheCreationMade() async {
     let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
     fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "copy failed"))
+    // Only the exact ref of the branch keeps it.
+    fixture.checkedOutRefs.setValue(["refs/heads/main", "refs/heads/topic-old", "topic"])
     let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
     let requestID = UUID()
 
@@ -760,8 +763,10 @@ struct BackgroundWorktreeCreationTests {
     let request = fixture.stream.requests.value.first
     #expect(request?.directoryOverride == request?.baseDirectory.appending(path: "topic", directoryHint: .isDirectory))
     #expect(fixture.branchStartPoints.value == ["origin/main"])
-    #expect(fixture.deletedBranches.value == ["topic (force)"])
+    #expect(fixture.deletionRequests.value == ["topic at 1111111111111111111111111111111111111111"])
+    #expect(fixture.deletedBranches.value == ["topic"])
     #expect(fixture.branchTips.value.isEmpty)
+    #expect(fixture.branchConfigs.value.isEmpty)
     guard case .failed(_, _, let keptBranch) = store.state.backgroundWorktreeCreationOutcomes[requestID] else {
       Issue.record("Expected a failed outcome")
       return
@@ -777,13 +782,15 @@ struct BackgroundWorktreeCreationTests {
           fetchRemote: false)))
     await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
     await store.finish()
-    #expect(fixture.deletedBranches.value == ["topic (force)", "other (force)"])
+    #expect(fixture.deletedBranches.value == ["topic", "other"])
   }
 
   /// Another tool makes the branch after the checks of the creation (the review of PR 1252):
   /// that no branch had the name when the creation read the branches is no proof that the
   /// creation made it. `git branch` refuses the name, so the creation fails with
   /// `BRANCH_ALREADY_EXISTS` before `wt` runs, and the cleanup does not delete the branch.
+  /// The validation found no such branch, so the attempt cannot tell whose branch it is: the
+  /// failure names it, with the error of git.
   @Test func aBranchThatAnotherToolMadeAfterTheChecksIsNotDeleted() async {
     let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
     fixture.anotherToolMakesTheBranch.setValue(true)
@@ -797,10 +804,74 @@ struct BackgroundWorktreeCreationTests {
     await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
     await store.finish()
 
-    #expect(store.state.backgroundWorktreeCreationOutcomes[requestID] == .failed(.branchAlreadyExists, outputTail: []))
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .branchAlreadyExists,
+          outputTail: [
+            "Git command failed: git branch topic origin/main", "stderr:",
+            "fatal: a branch named 'topic' already exists",
+          ],
+          keptBranch: "topic"))
     #expect(fixture.stream.requests.value.isEmpty)
     #expect(fixture.deletedBranches.value.isEmpty)
     #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  /// `git branch` can fail after it wrote the ref: with `.git/config.lock` held, it cannot
+  /// write the upstream config and exits 1 (the review of PR 1252). A branch with the name
+  /// then exists: the failure is `BRANCH_ALREADY_EXISTS`, with the error of git and the
+  /// branch that can remain, and nothing is deleted.
+  @Test func aGitBranchThatFailsAfterItWroteTheRefNamesTheBranch() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.branchCreationFailure.setValue(
+      GitClientError.commandFailed(
+        command: "git branch topic origin/main",
+        message: "stderr:\nerror: could not lock config file .git/config: File exists"))
+    fixture.localBranchNamesAfterFirstRead.setValue(["topic"])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .branchAlreadyExists,
+          outputTail: [
+            "Git command failed: git branch topic origin/main", "stderr:",
+            "error: could not lock config file .git/config: File exists",
+          ],
+          keptBranch: "topic"))
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletionRequests.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  /// `git branch` failed, and the branches cannot be read after it: the attempt cannot tell
+  /// whether git wrote the branch, so the failure names it, with the error of git.
+  @Test func aGitBranchFailureWithoutTheBranchesAfterItNamesTheBranch() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.branchCreationFailure.setValue(
+      GitClientError.commandFailed(command: "git branch topic origin/main", message: "stderr:\nerror: boom"))
+    fixture.failsLaterBranchReads.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: git branch topic origin/main\nstderr:\nerror: boom"), outputTail: [],
+          keptBranch: "topic"))
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletionRequests.value.isEmpty)
   }
 
   /// Git refused `git branch` for another reason than a name that exists: the creation
@@ -870,6 +941,98 @@ struct BackgroundWorktreeCreationTests {
           outputTail: ["Preparing worktree (new branch 'swift-otter')", "fatal: boom"], keptBranch: "topic"))
   }
 
+  /// Another tool puts a commit on the branch after the checks of the cleanup and just
+  /// before its deletion (the review of PR 1252). `git update-ref -d` with the old value
+  /// refuses a branch that is not at the commit any more, so the branch and the commit stay,
+  /// and the failure names the branch. `git branch -D` would delete it.
+  @Test func aBranchThatMovesJustBeforeItsDeletionIsKeptAndNamed() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.tipAtDeletion.setValue("9999999999999999999999999999999999999999")
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(fixture.branchTips.value == ["topic": "9999999999999999999999999999999999999999"])
+    #expect(fixture.branchConfigs.value == ["topic"])
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: wt sw\nboom"),
+          outputTail: ["Preparing worktree (new branch 'swift-otter')", "fatal: boom"], keptBranch: "topic"))
+  }
+
+  /// The cleanup keeps a branch that a worktree has checked out, a protected name, and a
+  /// branch when it cannot read the worktrees: it does not ask git to delete it.
+  @Test(arguments: [KeptBranchCase.checkedOut, .protectedName, .failedWorktreeRead])
+  func theCleanupKeepsABranchThatItCannotProveIsFree(_ keptCase: KeptBranchCase) async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    var name = "topic"
+    switch keptCase {
+    case .checkedOut: fixture.checkedOutRefs.setValue(["refs/heads/main", "refs/heads/topic"])
+    case .protectedName: name = "master"
+    case .failedWorktreeRead: fixture.failsCheckedOutRead.setValue(true)
+    }
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit(name)))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+
+    #expect(fixture.deletionRequests.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(fixture.branchTips.value[name] == "1111111111111111111111111111111111111111")
+    #expect(fixture.branchConfigs.value == [name])
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: wt sw\nboom"),
+          outputTail: ["Preparing worktree (new branch 'swift-otter')", "fatal: boom"], keptBranch: name))
+  }
+
+  nonisolated enum KeptBranchCase: Sendable, CustomTestStringConvertible {
+    case checkedOut, protectedName, failedWorktreeRead
+    var testDescription: String {
+      switch self {
+      case .checkedOut: "checked out"
+      case .protectedName: "protected name"
+      case .failedWorktreeRead: "failed worktree read"
+      }
+    }
+  }
+
+  /// Another tool makes a branch with the name just after the cleanup deleted the branch of
+  /// the attempt. The `branch.<name>` config can be of that branch now, so it stays.
+  @Test func theConfigStaysForABranchWithTheNameThatExistsAgain() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.anotherToolRemakesTheBranch.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+
+    #expect(fixture.deletedBranches.value == ["topic"])
+    #expect(fixture.branchTips.value == ["topic": "8888888888888888888888888888888888888888"])
+    #expect(fixture.branchConfigs.value == ["topic"])
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: wt sw\nboom"),
+          outputTail: ["Preparing worktree (new branch 'swift-otter')", "fatal: boom"]))
+  }
+
   /// The caller must not get the failure while the cleanup still removes the worktree: a
   /// retry at once would find the folder or the branch of the failed attempt.
   @Test func aFailedBackgroundCreationAnswersAfterItsCleanup() async {
@@ -887,7 +1050,7 @@ struct BackgroundWorktreeCreationTests {
 
     fixture.listHeld.release()
     await store.receive(\.worktreeCreation.creationCleanupFinished)
-    #expect(fixture.deletedBranches.value == ["topic (force)"])
+    #expect(fixture.deletedBranches.value == ["topic"])
     #expect(
       store.state.backgroundWorktreeCreationOutcomes[requestID]
         == .failed(
@@ -1143,6 +1306,8 @@ private final class Fixture: Sendable {
   let localBranchNames = LockIsolated<Set<String>>([])
   /// The branches from the second read on; nil keeps `localBranchNames`.
   let localBranchNamesAfterFirstRead = LockIsolated<Set<String>?>(nil)
+  /// Each read of the branches after the first fails.
+  let failsLaterBranchReads = LockIsolated(false)
   let branchReads = LockIsolated(0)
   /// The commit of each ref that names one.
   let commitIDs = LockIsolated(["origin/main": "1111111111111111111111111111111111111111"])
@@ -1160,6 +1325,19 @@ private final class Fixture: Sendable {
   let branchTips = LockIsolated<[String: String]>([:])
   /// The commit that each branch has when the cleanup reads it; nil reads `branchTips`.
   let movedBranchTip = LockIsolated<String?>(nil)
+  /// The commit that another tool puts on the branch after the checks of the cleanup and
+  /// just before its deletion; nil leaves the branch as it is.
+  let tipAtDeletion = LockIsolated<String?>(nil)
+  /// The branches that `git branch` gave a `branch.<name>` config (an upstream), by name.
+  let branchConfigs = LockIsolated<Set<String>>([])
+  /// The refs that the worktrees have checked out, as `git worktree list --porcelain` gives
+  /// them.
+  let checkedOutRefs = LockIsolated<Set<String>>([])
+  let failsCheckedOutRead = LockIsolated(false)
+  /// Each `git update-ref -d` of the cleanup, as `<name> at <commit>`, also a refused one.
+  let deletionRequests = LockIsolated<[String]>([])
+  /// Another tool makes a branch with the name, with its own config, just after the deletion.
+  let anotherToolRemakesTheBranch = LockIsolated(false)
   /// The error of the next `git branch`; nil makes the branch.
   let branchCreationFailure = LockIsolated<(any Error & Sendable)?>(nil)
   /// Another tool makes the branch once, after the checks of the reducer: at its next
@@ -1197,6 +1375,26 @@ private final class Fixture: Sendable {
     branchStartPoints.withValue { $0.append(startPoint) }
     let commit = commitIDs.value[startPoint] ?? startPoint
     branchTips.withValue { $0[name] = commit }
+    // A remote-tracking start point becomes the upstream.
+    if startPoint.hasPrefix("origin/") { branchConfigs.withValue { _ = $0.insert(name) } }
+  }
+
+  /// `git update-ref --no-deref -d refs/heads/<name> <commit>`: it deletes the branch only
+  /// while it is at `commit`, and it leaves the config of the branch.
+  nonisolated func deleteBranch(_ name: String, ifAt commit: String) throws {
+    if let tip = tipAtDeletion.value { branchTips.withValue { $0[name] = tip } }
+    deletionRequests.withValue { $0.append("\(name) at \(commit)") }
+    guard let tip = branchTips.value[name], (movedBranchTip.value ?? tip) == commit else {
+      throw GitClientError.commandFailed(
+        command: "git update-ref --no-deref -d refs/heads/\(name) \(commit)",
+        message: "stderr:\nerror: cannot lock ref 'refs/heads/\(name)': is at another commit")
+    }
+    branchTips.withValue { $0[name] = nil }
+    deletedBranches.withValue { $0.append(name) }
+    if anotherToolRemakesTheBranch.value {
+      branchTips.withValue { $0[name] = "8888888888888888888888888888888888888888" }
+      branchConfigs.withValue { _ = $0.insert(name) }
+    }
   }
 
   /// The commit of a branch that `git branch` made, or of a base ref.
@@ -1206,6 +1404,23 @@ private final class Fixture: Sendable {
     }
     calls.withValue { $0.append("commit \(ref)") }
     return commitIDs.value[ref]
+  }
+
+  /// The git commands of the cleanup of a branch that a creation made.
+  @MainActor
+  func installBranchCleanup(in gitClient: inout GitClientDependency) {
+    let fixture = self
+    gitClient.protectedBranchNames = { _ in ["main", "master"] }
+    gitClient.checkedOutBranchRefs = { _ in
+      if fixture.failsCheckedOutRead.value {
+        throw GitClientError.commandFailed(command: "git worktree list --porcelain", message: "no list")
+      }
+      return fixture.checkedOutRefs.value
+    }
+    gitClient.deleteBranchIfAt = { name, commit, _ in try fixture.deleteBranch(name, ifAt: commit) }
+    gitClient.removeBranchConfig = { name, _ in
+      fixture.branchConfigs.withValue { _ = $0.remove(name) }
+    }
   }
 
   @MainActor
@@ -1234,6 +1449,9 @@ private final class Fixture: Sendable {
           count += 1
           return count
         }
+        if read > 1, fixture.failsLaterBranchReads.value {
+          throw GitClientError.commandFailed(command: "git for-each-ref", message: "no branches")
+        }
         if read > 1, let later = fixture.localBranchNamesAfterFirstRead.value { return later }
         return fixture.localBranchNames.value
       }
@@ -1256,11 +1474,14 @@ private final class Fixture: Sendable {
         fixture.removedWorktrees.withValue { $0.append(worktree.id) }
         return worktree.localURL ?? URL(fileURLWithPath: "/")
       }
+      // `git branch -D` deletes the branch at any commit.
       $0.gitClient.deleteLocalBranch = { name, _, force in
+        if let tip = fixture.tipAtDeletion.value { fixture.branchTips.withValue { $0[name] = tip } }
         fixture.deletedBranches.withValue { $0.append(force ? "\(name) (force)" : name) }
         fixture.branchTips.withValue { $0[name] = nil }
         return .deleted
       }
+      fixture.installBranchCleanup(in: &$0.gitClient)
       $0.gitClient.worktrees = { _ in
         let holds = fixture.holdsNextList.withValue { holds in
           defer { holds = false }

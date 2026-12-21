@@ -360,6 +360,18 @@ final class WorktreeCommandHandler: CommandHandler {
         code: CLIErrorCode.branchNameInvalid,
         message: "'\(branch)' is not a valid branch name. A branch name has no spaces and follows the rules of Git.")
     case .branchAlreadyExists:
+      // `git branch` failed, and then a branch with the name existed: git can have written it
+      // before it failed, or another tool made it. The attempt does not claim it.
+      if let keptBranch {
+        return CommandError(
+          code: CLIErrorCode.branchAlreadyExists,
+          message: """
+            git branch failed, and the branch '\(keptBranch)' exists now. It can be from this attempt or from \
+            another tool, so Prowl did not delete it. Check it before you use or delete it.
+            """,
+          details: try? RawJSON(encoding: WorktreeOutputTailDetails(outputTail: outputTail, keptBranch: keptBranch))
+        )
+      }
       return CommandError(
         code: CLIErrorCode.branchAlreadyExists,
         message: "The repository already has a branch or a worktree with the name '\(branch)'.")
