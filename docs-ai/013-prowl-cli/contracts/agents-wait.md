@@ -50,7 +50,7 @@ followed by Enter) where other control bytes are stripped or reinterpreted.
 
 Checks run in this order, before any text is typed:
 
-1. `DISPATCH_PENDING` when the pane already holds a pending record; `error.details.record`
+1. `DISPATCH_PENDING` when the pane already holds a pending ordinary dispatch; `error.details.record`
    carries it. The existing record is never overwritten — complete, abandon, or lose it first.
 2. `AGENT_NOT_FOUND` when the pane hosts no detected agent (no appearance grace: the command
    targets an agent that already exists); `AGENT_GONE` when the surface is closed.
@@ -95,9 +95,12 @@ prowl agents dispatch-abandon --dispatch <id> --reason <text> [--json]
 ```
 
 Abandonment terminalizes only the coordinator's retained record. It does not stop, close,
-succeed, or fail the worker. A retry against an already terminal record (completed, abandoned,
-or gone) fails with `DISPATCH_ALREADY_TERMINAL`; later completion is rejected.
-Abandonment accepts both pending and interrupted records. The app that owns the data folder
+succeed, or fail the worker. It accepts pending ordinary dispatches and interrupted records
+of either kind. A pending workflow step returns `DISPATCH_SOURCE_MISMATCH`. Use
+`workflow cancel <run-id>` to end the run. An identical abandonment replays the receipt.
+Other terminal records return `DISPATCH_ALREADY_TERMINAL`. Later completion is rejected.
+
+The app that owns the data folder
 retains bound dispatches across restarts without a count limit. When storage is unavailable
 (for example, another instance owns the folder), Prowl warns and uses a separate in-memory
 store. Only that fallback evicts the oldest terminal record at 256 entries and refuses a new

@@ -769,6 +769,32 @@ struct WorkflowRuntimeCoordinatorTests {
 }
 
 extension WorkflowRuntimeCoordinatorTests {
+  @Test func abandoningAnAssignmentCannotBreakTokenDeliveryOnTheSamePane() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let session = try fixture.waitingSession()
+    fixture.sessions = [session]
+    fixture.answer = try delivered(session)
+    let pane = WorkflowRunMachineTests.authorPane.surfaceID
+    var ids = ["ordinary", "dispatch-1"]
+    let store = AgentDispatchStore(makeID: { ids.removeFirst() })
+    let task = try store.issue().record.id
+    try store.bind(dispatchID: task, binding: WorkflowRunHarness.FakeActivationBridge.binding(pane, purpose: .dispatch))
+    let step = try store.issue().record.id
+    try store.bind(
+      dispatchID: step, binding: WorkflowRunHarness.FakeActivationBridge.binding(pane, purpose: .workflowStep))
+
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.abandon(dispatchID: step, reason: "stop")
+    }
+    #expect(try store.abandon(dispatchID: task, reason: "stop").snapshot.record.state == .abandoned)
+    fixture.pendingByPane[pane] = store.pendingSnapshot(surfaceID: pane, purpose: .workflowStep)?.record.id
+    let response = await fixture.coordinator.deliver(
+      WorkflowInput(action: .deliver, body: "## Scope\nx\n## Claims\ny", token: "TOKEN-1"),
+      callerPane: Self.authorCaller)
+    #expect(response.ok)
+  }
+
   @Test func workflowAdmissionAndCompletionReadDifferentReceipts() throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }

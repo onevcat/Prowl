@@ -20,8 +20,9 @@ kinds. Settlement, close handling, observation and storage retries operate by ID
   Ordinary dispatches retain their own duplicate check and idle requirement.
 - `workflow deliver` resolves the pending step and verifies the token as before.
   The step ID remains available as `dispatch_id` for `agents wait --dispatch`.
-  The workflow owns its completion and cancellation. Explicit ID lookups never
-  infer ownership from the pane's most recent activity.
+  The workflow owns its completion and cancellation. A pending step rejects
+  `agents dispatch-abandon` with `DISPATCH_SOURCE_MISMATCH`. The caller can cancel
+  the run or retire an interrupted ID after restart.
 - `agents dispatch-complete` addresses the ordinary dispatch. With only a workflow
   step outstanding, the workflow intercept returns `WORKFLOW_DELIVERY_REQUIRED`.
   With neither outstanding, only an ordinary receipt can answer a retry.

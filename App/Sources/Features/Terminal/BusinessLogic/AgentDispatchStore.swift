@@ -362,6 +362,9 @@ final class AgentDispatchStore {
   func abandon(dispatchID: String, reason: String) throws -> AgentDispatchMutationResult {
     guard deferred[dispatchID]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     guard let current = try lookup(dispatchID) else { throw AgentDispatchStoreError.notFound }
+    if current.record.state == .pending, current.binding?.purpose == .workflowStep {
+      throw AgentDispatchStoreError.sourceMismatch
+    }
     return try settle(current, event: .abandon(reason), actor: CoordinationStore.actor)
   }
 

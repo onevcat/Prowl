@@ -228,6 +228,14 @@ struct AgentDispatchCommandHandlerTests {
     }
   }
 
+  @Test func abandoningAPendingWorkflowStepPointsToWorkflowCancel() async {
+    let handler = AgentDispatchAbandonCommandHandler(abandon: { _, _ in .failure(.sourceMismatch) })
+    let response = await handler.handle(
+      envelope: envelope(.agentsDispatchAbandon(.init(dispatchID: "d1", reason: "Stop"))))
+    #expect(response.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(response.error?.message.contains("workflow cancel") == true)
+  }
+
   @Test func abandonmentNeedsNoCallerAndIsIdempotent() async throws {
     let target = makeTarget(paneID: UUID().uuidString)
     let snapshot = AgentDispatchSnapshot(

@@ -392,6 +392,8 @@ extension CoordinationStoreTests {
     #expect(old.record.state == .interrupted && step.record.state == .interrupted)
     #expect(store.pendingSnapshot(surfaceID: binding.surfaceID) == nil)
     #expect(store.pendingSnapshot(surfaceID: binding.surfaceID, purpose: .workflowStep) == nil)
+    #expect(try store.abandon(dispatchID: "step", reason: "retire").snapshot.record.state == .abandoned)
+    #expect(try store.abandon(dispatchID: "step", reason: "retire").replayed)
   }
 
   @Test func aStepCannotAnswerOrEvictAnOrdinaryReceipt() throws {
