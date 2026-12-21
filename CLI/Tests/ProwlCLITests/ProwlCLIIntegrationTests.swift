@@ -3143,13 +3143,14 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let (requestData, result) = try runWithMockServer(
       socketPath: socketPath,
       response: try sendResponse(source: "stdin", characters: 7),
-      args: ["send", "--no-wait", "--json"],
+      args: ["send", "--target", "p3", "--no-wait", "--json"],
       stdin: .delayed(Data("echo hi".utf8), 0.5)
     )
 
     XCTAssertEqual(result.exitCode, 0, result.stderr + result.stdout)
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .send(let input) = envelope.command else { return XCTFail("Expected send command envelope") }
+    XCTAssertEqual(input.selector, .auto("p3"))
     XCTAssertEqual(input.text, "echo hi")
     XCTAssertEqual(input.source, .stdin)
   }
