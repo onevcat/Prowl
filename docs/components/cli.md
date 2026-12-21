@@ -458,6 +458,9 @@ prowl agents wait --dispatch "$dispatch_id" --timeout 600 --json
 prowl agents wait --dispatch "$dispatch_id" --include-screen 40 --json
 ```
 
+The time in `Dispatch d1 succeeded (waited 0 ms)` measures how long this call waited for
+the receipt. An earlier dispatch may already have finished when the wait starts.
+
 Only a successful receipt makes this command succeed. Failed, abandoned, gone,
 needs-input, incomplete-turn, and timeout states return structured nonzero errors with the
 immutable launch target and current receipt evidence. When `--include-screen` is requested,
@@ -484,10 +487,13 @@ A coordinator can abandon a pending or interrupted dispatch without stopping a w
 prowl agents dispatch-abandon --dispatch "$dispatch_id" --reason "Superseded assignment"
 ```
 
-Abandoning a record that already completed, was abandoned, or is gone fails with
-`DISPATCH_ALREADY_TERMINAL`. A closed worker pane turns its pending record into `gone` a
-moment after the close, so a wait issued in that same instant may still report
-`DISPATCH_INCOMPLETE`; re-run it.
+Repeating the command with the same ID and reason returns the original receipt.
+Changing the reason or targeting a completed or gone dispatch returns
+`DISPATCH_ALREADY_TERMINAL`. A pending workflow step returns `DISPATCH_SOURCE_MISMATCH`.
+Use `workflow cancel <run-id>` to stop the run.
+
+A closed worker pane turns its pending record into `gone` a moment after the close.
+If a wait at that instant reports `DISPATCH_INCOMPLETE`, repeat the wait.
 
 Managed Codex turn-end hooks must match the independently detected pane session before
 resolving a dispatch wait. Hooks awaiting that confirmation remain pending in a bounded

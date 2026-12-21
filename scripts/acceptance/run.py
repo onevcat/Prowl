@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import argparse
 import json
 import os
@@ -196,10 +196,16 @@ class Instance(ProwlInstance):
         wait_for(f"Processes survived quit among {children}", lambda: not any(map(alive, children)))
 
     def run(self, *args, text=None, error=None):
-        result = subprocess.run(
-            [self.cli, *args, "--json"], input=text, capture_output=True, text=True,
-            env=self.env, cwd=self.root, timeout=35,
-        )
+        # send polls stdin without waiting. A child can run before communicate() writes
+        # a pipe, so finish writing and rewind before starting the CLI.
+        with tempfile.TemporaryFile(dir=self.root) if text is not None else nullcontext() as source:
+            if source is not None:
+                source.write(text.encode())
+                source.seek(0)
+            result = subprocess.run(
+                [self.cli, *args, "--json"], stdin=source if source is not None else subprocess.DEVNULL,
+                capture_output=True, text=True, env=self.env, cwd=self.root, timeout=35,
+            )
         with (self.logs / "cli.jsonl").open("a") as log:
             log.write(json.dumps(dict(args=args, output=result.stdout, stderr=result.stderr)) + "\n")
         payload = json.loads(result.stdout)
@@ -252,7 +258,6 @@ class Instance(ProwlInstance):
 
     def send(self, pane, text):
         self.signal_before_input[pane] = self.signal_time(pane)
-        # Supply a private pipe. A CI runner can leave readable data on inherited stdin.
         sent = self.run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
@@ -294,32 +299,58 @@ def variants(scenario):
     yield from range(1, len(scenario["events"]) + 1)
 
 
+def message_line(text):
+    return "[Prowl] outside Prowl: " + text.replace("\n", " ⏎ ")
+
+
 def validate(case):
     roles = case["roles"]
-    require(case["version"] == 1 and len(set(roles)) == len(roles) and "driver" not in roles, roles)
+    require(case["version"] == 2 and len(set(roles)) == len(roles) and "driver" not in roles, roles)
     scripts = case["scripts"]
     require(set(scripts) - {"driver"} == set(roles), scripts.keys())
-    events, bound, receipts, read = [], set(), {}, set()
+    events, owners, receipts, read = [], {}, {}, set()
+    messages = {}
     used = set()
     for role, trigger in case["steps"]:
+        before = len(events)
         used.add((role, trigger))
         actions = scripts[role][trigger]
         require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
-        require(role != "driver" or all(a[0] in ("reject", "dispatch", "wait") for a in actions), actions)
+        require(role != "driver" or all(a[0] in ("reject", "dispatch", "wait", "message", "oversize") for a in actions), actions)
         for action in actions:
             op, *args = action
             if op == "dispatch":
-                target, text = args
-                require(target in roles and target not in bound and text, action)
+                alias, target, text = args
+                require(alias and alias not in owners and target in roles and text, action)
                 key = "[Prowl] " + text
                 require(scripts[target][key] == [["state", "working"]], key)
                 used.add((target, key))
-                bound.add(target)
-                events.append(["bound", target])
+                owners[alias] = target
+                events.append(["bound", alias])
             elif op == "complete":
-                require(role in bound and role not in receipts and len(args) == 1 and args[0], action)
-                receipts[role] = args[0]
-                events.append(["completed", role])
+                alias, summary = args
+                require(owners.get(alias) == role and alias not in receipts and summary, action)
+                receipts[alias] = summary
+                events.append(["completed", alias])
+            elif op == "message":
+                alias, target, text, status = args
+                require(role == "driver" and alias and alias not in messages and target in roles and text, action)
+                require(status in ("queued", "delivered"), action)
+                key = message_line(text)
+                messages[alias] = (target, key, status)
+                if status == "queued":
+                    events.append(["message.held", alias])
+                else:
+                    used.add((target, key))
+            elif op == "arrives":
+                alias, = args
+                target, key, status = messages[alias]
+                require(target == role and status == "queued", action)
+                messages[alias] = (target, key, "delivered")
+                used.add((target, key))
+                events.append(["message.delivered", alias])
+            elif op == "oversize":
+                require(role == "driver" and len(args) == 1 and args[0] in roles, action)
             elif op == "wait":
                 require(len(args) == 1 and args[0] in receipts, action)
                 read.add(args[0])
@@ -332,9 +363,9 @@ def validate(case):
             else:
                 require(action in (["list"], ["exit"]), action)
         # A step may create at most one write, so every prefix is interruptible.
-        require(sum(a[0] in ("dispatch", "complete") for a in actions) <= 1, actions)
+        require(len(events) - before <= 1, actions)
     require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
-    require(events == case["events"] and receipts == case["receipts"] and read == bound, case)
+    require(events == case["events"] and receipts == case["receipts"] and read == set(owners), case)
 
 
 class Replay:
@@ -348,6 +379,10 @@ class Replay:
         self.jobs = {}
         self.drafts = {}
         self.senders = {}
+        self.owners = {}
+        self.messages = {}
+        self.held = {}
+        self.states = {}
 
     def setup(self):
         app = self.app
@@ -379,33 +414,93 @@ class Replay:
         try:
             log = db.execute("SELECT kind, record_id, actor FROM events ORDER BY sequence").fetchall()
             rows = dict(db.execute("SELECT id, state FROM dispatches"))
+            held = {row[0] for row in db.execute("SELECT id FROM held_messages")}
         finally:
             db.close()
-        expected = [("dispatch." + kind, self.ids[role]) for kind, role in self.expected]
-        require([(kind, key) for kind, key, _ in log] == expected, (log, expected))
-        for (_, _, actor), (kind, role) in zip(log, self.expected):
-            if kind == "interrupted":
+        require(held == set(self.held.values()), (held, self.held))
+        require(len(log) == len(self.expected), (log, self.expected))
+        for (kind, key, actor), (event, alias) in zip(log, self.expected):
+            if event.startswith("message."):
+                require(kind == event and key == self.messages[alias][0], log)
+                if event == "message.held":
+                    require(actor.startswith("cli:"), log)
+                elif event == "message.delivered":
+                    require(actor == "app", log)
+                else:
+                    require(actor in ("app.pane-closed", "app.restart"), log)
+                continue
+            require(kind == "dispatch." + event and key == self.ids[alias], log)
+            if event == "interrupted":
                 require(actor == "app.restart", log)
-            elif kind == "bound" and self.senders[role] == "driver":
+            elif event == "bound" and self.senders[alias] == "driver":
                 require(actor.startswith("cli:"), log)
             else:
-                source = self.senders[role] if kind == "bound" else role
+                source = self.senders[alias] if event == "bound" else self.owners[alias]
                 require(actor == "pane:" + self.panes[source], log)
         require(len(set(self.ids.values())) == len(self.ids), self.ids)
-        states = {self.ids[role]: "pending" if kind == "bound" else kind for kind, role in self.expected}
+        states = {self.ids[alias]: "pending" if kind == "bound" else kind
+                  for kind, alias in self.expected if not kind.startswith("message.")}
         require(rows == states, (rows, states))
 
-    def check_receipt(self, role, result):
+    def check_receipt(self, alias, result):
         receipt = result["receipt"]
-        require(receipt["id"] == self.ids[role] and receipt["state"] == "completed"
-                and receipt["outcome"] == "succeeded" and receipt["summary"] == self.case["receipts"][role], result)
-        require(self.receipts.setdefault(role, receipt) == receipt, result)
+        require(receipt["id"] == self.ids[alias] and receipt["state"] == "completed"
+                and receipt["outcome"] == "succeeded" and receipt["summary"] == self.case["receipts"][alias], result)
+        require(self.receipts.setdefault(alias, receipt) == receipt, result)
 
-    def check_wait(self, role, result):
-        self.check_receipt(role, result)
-        require(result["target"]["pane"]["id"] == self.panes[role], result)
+    def check_wait(self, alias, result):
+        self.check_receipt(alias, result)
+        require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
+
+    def message(self, alias, role, text, status):
+        app, pane = self.app, self.panes[role]
+        path = app.logs / pane / "input"
+        before = path.read_bytes()
+        if status == "delivered":
+            time.sleep(2.5)  # Wait out the local edit guard after the last send.
+        result = app.run("message", pane, "--text", "-", text=text)
+        require(result["status"] == status and result["sender"] == "outside Prowl"
+                and result["target"]["pane"]["id"] == pane, result)
+        key = result["message_id"]
+        require(key and all(key != entry[0] for entry in self.messages.values()), result)
+        self.messages[alias] = (key, message_line(text), len(before))
+        if status == "delivered":
+            self.arrives(role, alias)
+            return
+        self.held[alias] = key
+        self.expected.append(["message.held", alias])
+        time.sleep(3)  # Longer than the edit guard and several retries of the queue.
+        require(path.read_bytes() == before, "A message was typed into a protected pane")
+        if role in self.drafts:
+            require(app.screen(pane).rstrip().endswith("Stub> " + self.drafts[role]), "The draft changed")
+        else:
+            require(self.states[role] == "permission" and "Allow access?" in app.screen(pane), "Prompt changed")
+
+    def arrives(self, role, alias):
+        _, line, offset = self.messages[alias]
+        path = self.app.logs / self.panes[role] / "input"
+        # Checking the paste alone can race the Enter that submits it.
+        submitted = (line + "\x1b[201~\r").encode()
+        wait_for(f"{line} was not submitted", lambda: submitted in path.read_bytes()[offset:])
+        if alias in self.held:
+            # Enter can reach the stub before the app commits the delivery event.
+            def committed():
+                path = self.app.data / "state/coordination.sqlite"
+                db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+                try:
+                    return db.execute("SELECT 1 FROM events WHERE kind='message.delivered' AND record_id=?",
+                                      (self.held[alias],)).fetchone()
+                finally:
+                    db.close()
+            wait_for(f"{alias} delivery was not committed", committed)
+            self.expected.append(["message.delivered", alias])
+            del self.held[alias]
+        actions = self.case["scripts"][role][line]
+        require(actions == [["state", self.states[role]]], actions)
+        self.state(role, self.states[role])
 
     def state(self, role, value):
+        self.states[role] = value
         app, pane = self.app, self.panes[role]
         if value == "permission":
             app.state(pane, "blocked", "blocked.permission", "needs-input")
@@ -430,12 +525,14 @@ class Replay:
             commands = []
             for op, *args in actions:
                 if op == "dispatch":
-                    target, prompt = args
+                    _, target, prompt = args
                     commands.append(["dispatch", self.panes[target], prompt])
                 elif op == "wait":
                     commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
                 elif op == "complete":
-                    commands.append(["prowl", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", args[0]])
+                    commands.append(["prowl", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", args[1]])
+                elif op == "arrives":
+                    continue  # A runner assertion, not an input for the stub.
                 elif op == "list":
                     commands.append(["prowl", "list"])
                 else:
@@ -451,7 +548,7 @@ class Replay:
                 result = responses[0]
                 index += 1
             if op == "dispatch":
-                target, prompt = args
+                alias, target, prompt = args
                 worker = self.panes[target]
                 if not pane:
                     panes = {item["pane"]["id"]: item["pane"] for item in app.run("list")["items"]}
@@ -460,21 +557,28 @@ class Replay:
                     result = app.run("agents", "dispatch", worker, "--prompt", "-", text=prompt)
                 dispatch = result["dispatch"]
                 require(dispatch["state"] == "pending" and result["target"]["pane"]["id"] == worker, result)
-                self.senders[target] = role
-                self.ids[target] = dispatch["id"]
-                self.expected.append(["bound", target])
+                self.senders[alias] = role
+                self.owners[alias] = target
+                self.ids[alias] = dispatch["id"]
+                self.expected.append(["bound", alias])
                 self.state(target, "working")
             elif op == "list":
                 require(result["caller"]["pane"]["id"] == pane, result)
             elif op == "complete":
-                self.check_receipt(role, result)
+                self.check_receipt(args[0], result)
                 require(not result["replayed"], result)
-                self.expected.append(["completed", role])
+                self.expected.append(["completed", args[0]])
+            elif op == "message":
+                self.message(*args)
+            elif op == "arrives":
+                self.arrives(role, args[0])
+            elif op == "oversize":
+                app.run("message", self.panes[args[0]], "--text", "-", text="x" * 4001, error="INVALID_ARGUMENT")
             elif op == "wait":
-                target = args[0]
+                alias = args[0]
                 if not pane:
-                    result = app.run("agents", "wait", "--dispatch", self.ids[target], "--timeout", "15")
-                self.check_wait(target, result)
+                    result = app.run("agents", "wait", "--dispatch", self.ids[alias], "--timeout", "15")
+                self.check_wait(alias, result)
             elif op == "state":
                 self.state(role, args[0])
             elif op == "draft":
@@ -517,90 +621,19 @@ class Replay:
         current = app.run("list")["items"]
         require(current and old.isdisjoint(entry["pane"]["id"] for entry in current), current)
         require(not app.run("agents")["agents"], "A stub survived restart")
-        for role, key in self.ids.items():
+        for alias, key in self.ids.items():
             args = ("agents", "wait", "--dispatch", key, "--timeout", "5")
-            if role in self.receipts:
-                self.check_wait(role, app.run(*args))
+            if alias in self.receipts:
+                self.check_wait(alias, app.run(*args))
             else:
                 details = app.run(*args, error="DISPATCH_INTERRUPTED")["details"]
                 require(details["record"]["id"] == key and details["record"]["state"] == "interrupted"
-                        and details["target"]["pane"]["id"] == self.panes[role], details)
-                self.expected.append(["interrupted", role])
+                        and details["target"]["pane"]["id"] == self.panes[self.owners[alias]], details)
+                self.expected.append(["interrupted", alias])
+        for alias in self.held:
+            self.expected.append(["message.dropped", alias])
+        self.held.clear()
         self.check_store()
-
-
-def message_states(app):
-    # Runs after the full delivery-states replay, in the same instance: the repository and the
-    # profile exist. The format stays the plain stub script until A4b unifies the two.
-    tabs = {item["tab"]["id"] for item in app.run("list")["items"]}
-    require(tabs, "delivery-states left no tab to restore")
-    app.stop()
-    app.start()
-    worktree = app.run("open", str(app.root / "repo"))["target"]["worktree"]["id"]
-    # The socket opens before the layout restore, and the restore closes the surfaces it finds,
-    # including the tab that open may create. Wait for every restored tab before a new one.
-    wait_for("The layout restore", lambda: tabs <= {item["tab"]["id"] for item in app.run("list")["items"]}, 30)
-    pane = app.launch_stub(worktree, "Acceptance")
-    shutil.copyfile(HERE / "message-states.json", app.root / f"{pane}.json")
-    received = app.logs / pane / "input"
-
-    def message(text, status):
-        data = app.run("message", pane, "--text", "-", text=text)
-        require(data["status"] == status and data["sender"] == "outside Prowl"
-                and data["target"]["pane"]["id"] == pane, data)
-        return data["message_id"]
-
-    def arrives(line):
-        # The paste shows up before Prowl confirms its echo; wait for the Enter after it, so the
-        # next send does not land in the composer that still holds the line.
-        submitted = f"[Prowl] outside Prowl: {line}\x1b[201~\r".encode()
-        wait_for(f"{line} was not submitted", lambda: submitted in received.read_bytes())
-
-    def stays_out(before, seconds=3):
-        # Longer than the edit guard and several retries of the queue.
-        time.sleep(seconds)
-        require(received.read_bytes() == before, "A message was typed into a protected pane")
-
-    app.send(pane, "work")
-    app.state(pane, "working", "working")
-    time.sleep(2.5)  # The edit guard of the last send.
-    message("ping while working", "delivered")
-    arrives("ping while working")
-    print("PASS message to a working agent", flush=True)
-
-    app.send(pane, "ask")
-    app.state(pane, "blocked", "blocked.permission", "needs-input")
-    before = received.read_bytes()
-    held = message("after the prompt\nsecond line", "queued")
-    stays_out(before)
-    require("Allow access?" in app.screen(pane), "The permission prompt changed")
-    app.send(pane, "answer")
-    arrives("after the prompt ⏎ second line")
-    app.state(pane, "idle", "idle")
-    print("PASS queued behind a permission prompt, delivered after the answer", flush=True)
-
-    app.send(pane, "edit")
-    wait_for("The draft did not appear", lambda: "Stub> keep this" in app.screen(pane))
-    before = received.read_bytes()
-    dropped = message("behind the draft", "queued")
-    stays_out(before)
-    require(app.screen(pane).rstrip().endswith("Stub> keep this"), "The draft changed")
-    app.run("message", pane, "--text", "-", text="x" * 4001, error="INVALID_ARGUMENT")
-    print("PASS draft protection and body limit", flush=True)
-
-    app.stop()
-    app.start()
-    app.stop()
-    with sqlite3.connect(app.data / "state/coordination.sqlite") as database:
-        require(not database.execute("SELECT id FROM held_messages").fetchall(), "A held message survived restart")
-        events = database.execute(
-            "SELECT kind, actor FROM events WHERE record_id IN (?, ?) ORDER BY sequence", (held, dropped)).fetchall()
-    kinds = [kind for kind, _ in events]
-    require(kinds == ["message.held", "message.delivered", "message.held", "message.dropped"], events)
-    # The runner is outside all panes, so the store names it by process.
-    require(events[0][1].startswith("cli:") and events[2][1].startswith("cli:"), events)
-    require(events[1][1] == "app" and events[3][1] in ("app.pane-closed", "app.restart"), events)
-    print("PASS message-states, quit drops what still waits", flush=True)
 
 
 def run_pack(bundle, names, export_window=None):
@@ -629,8 +662,6 @@ def run_scenario(bundle, output, stub, name, export):
                 instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
             try:
                 Replay(instance, case).play(prefix)
-                if name == "delivery-states" and prefix is None:
-                    message_states(instance)
             finally:
                 instance.stop()
         print(f"PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
@@ -652,7 +683,7 @@ def install_signal_handlers():
 if __name__ == "__main__":
     install_signal_handlers()
     names = sorted(path.stem for path in FIXTURES.glob("*.json"))
-    require({"delivery-states", "two-workers"}.issubset(names), "Missing required scenarios")
+    require({"delivery-states", "two-workers", "message-states"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--scenario", choices=names)

@@ -10,7 +10,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("delivery-states", 2), ("two-workers", 4)]:
+        for name, writes in [("delivery-states", 2), ("two-workers", 4), ("message-states", 3)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])
@@ -26,12 +26,48 @@ class ScenarioTests(unittest.TestCase):
             elif change == "duplicate":
                 case["events"].append(case["events"][0])
             else:
-                case["receipts"]["one"] = case["receipts"]["two"]
+                case["receipts"]["tests"] = case["receipts"]["docs"]
             with self.subTest(change=change), self.assertRaises(AssertionError):
                 run.validate(case)
 
+    def test_task_aliases_are_unique_and_owned_by_the_right_role(self):
+        for role, trigger, index, alias in [
+            ("lead", "next", 0, "tests"),
+            ("two", "submit", 1, "tests"),
+            ("lead", "read one", 0, "one"),
+        ]:
+            case = run.load_scenario("two-workers")
+            case["scripts"][role][trigger][index][1] = alias
+            with self.subTest(role=role, trigger=trigger), self.assertRaises(AssertionError):
+                run.validate(case)
+
+    def test_queued_message_must_arrive_on_the_right_step(self):
+        case = run.load_scenario("message-states")
+        case["scripts"]["worker"]["answer"][1][1] = "ping"
+        with self.assertRaises(AssertionError):
+            run.validate(case)
+
 
 class LauncherTests(unittest.TestCase):
+    def test_input_is_readable_before_the_cli_starts(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        def launch(args, *, stdin, **kwargs):
+            self.assertEqual(stdin.read(), "start".encode())
+            return subprocess.CompletedProcess(args, 0, '{"ok":true,"data":{}}', "")
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+            root = Path(temp)
+            (root / "logs").mkdir()
+            with patch.object(run, "compile_stub"):
+                app = run.Instance(root / "Prowl Debug.app", root)
+            with patch.object(run.subprocess, "run", side_effect=launch):
+                app.run("send", "--no-wait", "--pane", "p1", text="start")
+
+
     def test_environment_and_pid_belong_to_the_private_copy(self):
         import tempfile
         from pathlib import Path

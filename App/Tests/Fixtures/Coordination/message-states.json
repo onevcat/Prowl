@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "roles": ["worker"],
+  "scripts": {
+    "driver": {
+      "ping": [["message", "ping", "worker", "ping while working", "delivered"]],
+      "queue": [["message", "later", "worker", "after the prompt\nsecond line", "queued"]],
+      "protect": [["message", "unsent", "worker", "behind the draft", "queued"]],
+      "limit": [["oversize", "worker"]]
+    },
+    "worker": {
+      "work": [["state", "working"]],
+      "ask": [["state", "permission"]],
+      "answer": [["state", "idle"], ["arrives", "later"]],
+      "edit": [["draft", "keep this"]],
+      "[Prowl] outside Prowl: ping while working": [["state", "working"]],
+      "[Prowl] outside Prowl: after the prompt ⏎ second line": [["state", "idle"]]
+    }
+  },
+  "steps": [
+    ["worker", "work"], ["driver", "ping"],
+    ["worker", "ask"], ["driver", "queue"], ["worker", "answer"],
+    ["worker", "edit"], ["driver", "protect"], ["driver", "limit"]
+  ],
+  "events": [["message.held", "later"], ["message.delivered", "later"], ["message.held", "unsent"]],
+  "receipts": {}
+}

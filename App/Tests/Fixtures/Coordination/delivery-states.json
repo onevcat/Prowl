@@ -1,16 +1,16 @@
 {
-  "version": 1,
+  "version": 2,
   "roles": ["worker", "other"],
   "scripts": {
     "driver": {
       "blocked": [["reject", "other", "permission"]],
-      "start": [["dispatch", "worker", "check the fixture"]],
-      "read": [["wait", "worker"]],
+      "start": [["dispatch", "check", "worker", "check the fixture"]],
+      "read": [["wait", "check"]],
       "protected": [["reject", "other", "draft"]]
     },
     "worker": {
       "[Prowl] check the fixture": [["state", "working"]],
-      "submit": [["list"], ["complete", "Fixture checked"], ["state", "done"]],
+      "submit": [["list"], ["complete", "check", "Fixture checked"], ["state", "done"]],
       "work": [["state", "working"]],
       "job": [["state", "background"]],
       "fail": [["state", "error"]],
@@ -30,6 +30,6 @@
     ["worker", "work"], ["worker", "job"], ["worker", "work"],
     ["worker", "fail"], ["worker", "exit"]
   ],
-  "events": [["bound", "worker"], ["completed", "worker"]],
-  "receipts": {"worker": "Fixture checked"}
+  "events": [["bound", "check"], ["completed", "check"]],
+  "receipts": {"check": "Fixture checked"}
 }
