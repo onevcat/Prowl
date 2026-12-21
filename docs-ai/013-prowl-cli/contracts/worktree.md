@@ -114,7 +114,10 @@ it was, and the success payload has a `fetch_failed` warning.
   `git worktree add -b`. Git refuses a name that exists, and the ref update is atomic: only
   a success proves that this request made the branch. A branch that another tool makes
   after the checks of Prowl and before this step fails the request with
-  `BRANCH_ALREADY_EXISTS`, and stays. Then `wt` checks out the branch at the destination
+  `BRANCH_ALREADY_EXISTS`, and stays. Git can also fail after it wrote the ref (for example
+  when it cannot write the upstream config). When `git branch` fails and a branch with the
+  name exists after it, the error is `BRANCH_ALREADY_EXISTS` with `details` (see **Errors**).
+  Then `wt` checks out the branch at the destination
   (`wt sw --path <destination>`, also for the default placement `<base>/<branch>`). For a
   remote folder, the branch step is one more command on the host.
 - **First tab.** The first tab of a new worktree runs the setup script; `create tab` does
@@ -189,9 +192,17 @@ The app takes each code from the case of a structured failure, never from locali
 | `TARGET_NOT_UNIQUE` | The reference matches more than one repository. `details.candidates[]` has `id`, `name` and `path` |
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `BRANCH_NAME_INVALID` | The branch name has a space or is not a valid Git branch name |
-| `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name, or another creation in Prowl holds the name |
+| `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name, or another creation in Prowl holds the name. With `details`, `git branch` failed and the branch exists after it (see below) |
 | `BASE_REF_NOT_FOUND` | The base ref names no commit or starts with `-`; without a base ref, `HEAD` names none. Nothing was created |
 | `WORKTREE_CREATE_FAILED` | The creation failed for another reason; see the details below |
+
+`BRANCH_ALREADY_EXISTS` has `details` only when `git branch` of this request failed and then
+a branch with the name existed. The checks of Prowl found no such branch, so git wrote it
+before it failed, or another tool made it: Prowl cannot tell, does not claim it, and deletes
+nothing. `details.output_tail` has the lines of the git error, and `details.kept_branch`
+names the branch that can remain. Check the branch before you use or delete it. When Prowl
+cannot read the branches after the failed `git branch`, the error is `WORKTREE_CREATE_FAILED`
+with the git error in the message and the same `details.kept_branch`.
 
 `WORKTREE_CREATE_FAILED` has four forms:
 
@@ -199,17 +210,29 @@ The app takes each code from the case of a structured failure, never from locali
   with the last lines that the creation printed (at most 20, oldest first; empty when
   nothing was printed). `details` is absent when nothing was printed and no branch remains.
   The cleanup is that of the app: it removes the worktree and the folder that this attempt
-  made. It deletes the branch only when this request made it (its `git branch` succeeded)
-  and the branch is still at the commit that it started at; then it deletes with
-  `git branch -D`, because `git branch -d` keeps a branch that `HEAD` does not contain (a
-  branch from `origin/feature`). The command answers after the cleanup ends. A destination
+  made. It deletes the branch only when this request made it (its `git branch` succeeded),
+  in these steps (on the host for a remote folder):
+
+  1. A protected name (`main`, `master`, the default branch) stays.
+  2. `git worktree list --porcelain`: a branch that a worktree has checked out
+     (`branch refs/heads/<name>`) stays. A failed read keeps the branch.
+  3. `git update-ref --no-deref -d refs/heads/<name> <start commit>`: git deletes the
+     branch only while it is at the commit that it started at, in one locked update. A
+     branch that got a commit stays, also when the commit comes during the cleanup. A
+     failure keeps the branch.
+  4. When the branch is gone and no branch with the name exists again,
+     `git config --remove-section branch.<name>` removes the upstream that `git branch` set
+     (`update-ref` leaves it). A failure here does not keep the branch: it is gone.
+
+  The command answers after the cleanup ends. A destination
   of a local worktree that is a file or a folder that is not empty fails before git runs,
   so the request makes no branch for it.
 
   `details.kept_branch` names the branch of the request when the cleanup did not delete it:
   the branch got a commit after Prowl made it, a worktree still has it checked out, its name
-  is protected (`main`, `master`, the default branch), or the connection to a remote host
-  dropped while `git branch` ran, so Prowl does not know whether git made it. Prowl never
+  is protected (`main`, `master`, the default branch), a step of the cleanup failed, or the
+  connection to a remote host dropped while `git branch` ran, so Prowl does not know whether
+  git made it. Prowl never
   deletes a branch that it cannot prove that it made; that no branch had the name when Prowl
   read the branches is no proof. The caller (or the person) checks the branch and deletes it
   when nothing needs it, in the repository (on its host for a remote folder):

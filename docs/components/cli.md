@@ -694,14 +694,21 @@ Prowl first makes the branch with `git branch <name> <base>`, which fails when a
 with the name exists (also one that another tool made after the checks of Prowl: then the
 command fails with `BRANCH_ALREADY_EXISTS`). Then `wt` checks out that branch in the new
 folder. When the creation fails after that, Prowl removes the worktree and the folder that
-it made, and deletes the branch that it made when the branch is still at its start commit;
-the command answers after this cleanup. A local destination that is a file or a folder that
-is not empty fails before git runs.
+it made, and deletes the branch that it made when no worktree has it checked out and the
+branch is still at its start commit (`git update-ref -d` with the start commit, so a branch
+that gets a commit during the cleanup stays). Then it removes the upstream config of the
+deleted branch. The command answers after this cleanup. A local destination that is a file
+or a folder that is not empty fails before git runs.
 
 When Prowl cannot prove that a branch is gone, it keeps the branch, and
 `.error.details.kept_branch` names it: the branch got a commit after Prowl made it, a
-worktree still has it checked out, or the connection to a remote host dropped while
-`git branch` ran. Prowl never deletes a branch that it did not make. To remove a kept
+worktree still has it checked out, a step of the cleanup failed, or the connection to a
+remote host dropped while `git branch` ran. `git branch` can also fail after it wrote the
+branch (for example when it cannot write the upstream config). When a branch with the name
+exists after such a failure, the command fails with `BRANCH_ALREADY_EXISTS`, and
+`.error.details` has `output_tail` (the git error) and `kept_branch`: the branch can be from
+this attempt or from another tool, so Prowl does not delete it. Prowl never deletes a
+branch that it did not make. To remove a kept
 branch yourself, check that it has no work that you need, then delete it (for a remote
 folder, run the commands on its host):
 
@@ -1350,7 +1357,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
 | `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`) | No loaded repository or worktree matches the reference, or it matches more than one repository. For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
 | `NOT_GIT_REPOSITORY` | `worktree create`: the target is a plain folder or a workspace, which has no worktrees. |
-| `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. |
+| `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. With `.error.details.kept_branch`, `git branch` failed (the git error is in `.error.details.output_tail`) and the branch exists now: it can be from this attempt, so check it before you use or delete it (see `worktree create`). |
 | `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch) or starts with `-`; without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |

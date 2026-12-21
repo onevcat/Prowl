@@ -139,8 +139,8 @@ the end of Git's output, where Git and hooks report the cause. Prowl removes the
 folder only if this attempt created it on the new branch, and deletes the branch only when
 this attempt made it and the branch is still at its start commit. A branch that got a
 commit, a branch that a worktree still has checked out, and a branch that Prowl cannot be
-sure it made (the connection to a remote host dropped) stay; delete such a branch yourself
-after you check it. For a project on this Mac, a destination that is a file or a folder
+sure it made (the connection to a remote host dropped, or `git branch` failed and the branch
+exists after it) stay; delete such a branch yourself after you check it. For a project on this Mac, a destination that is a file or a folder
 that is not empty fails before Git runs. A Git hook that exits with an error fails the
 creation, even when the checkout itself succeeded.
 
