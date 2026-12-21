@@ -29,6 +29,14 @@ at launch. The macOS preferences service can still use the user's preferences fo
 bundle ID. A private app copy with a new ID keeps the last focused worktree of the
 developer out of the test and the test selection out of the developer's app.
 
+The runner has its own launch recipe and does not use `ProwlInstance` from
+`scripts/measure-interaction-counts.py`: it also isolates the bundle ID, the preferences,
+the Metal cache and the Ghostty override files.
+
+Settings does not offer the stub runtime. The everyday Debug app can share `~/.prowl` with
+Release, and Release cannot read a settings file with a stub profile. The runner adds the
+profile with `prowl profiles add --runtime prowl-stub`.
+
 ## Refs
 
 - [Acceptance manual](acceptance.md)

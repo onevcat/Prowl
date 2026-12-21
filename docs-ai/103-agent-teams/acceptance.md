@@ -6,18 +6,22 @@ The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
-**Run acceptance (delivery-states)** in **build (0)** and the **acceptance-logs** artifact.
+**Run acceptance (delivery-states)** in **build (0)** and the **acceptance-logs-…** artifact.
 The step has a five-minute timeout.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
 so the socket path fits in 103 bytes. The runner signs a private copy of the Debug app
-with an ad hoc signature and a unique bundle ID. It starts the executable directly and
-requests a normal quit by process ID. The two launches use one preferences domain.
+with an ad hoc signature and a unique bundle ID. The signature keeps the entitlements and
+the code signing flags of the build. It starts the executable directly and
+requests a normal quit by process ID. If the quit fails, the runner kills the process group
+of the app and the processes that the app started. The two launches use one preferences domain.
 The runner removes the copy, temporary preferences and the Metal cache for this bundle ID
-on success or failure. LaunchServices can keep a temporary registration of the app copy.
+on success, failure, `SIGTERM` or `SIGHUP`. It tries each removal before it reports one error
+for all of them. LaunchServices can keep a temporary registration of the app copy.
 It checks the exit of the app, its descendants, the
-stubs and their background jobs. A restart uses the same data directory. The runner checks
+stubs and their background jobs. A restart uses the same data directory. The runner removes
+the terminal program override before each launch, so each launch must write it again. It checks
 pane IDs again after it opens the repository.
 
 ## Read a failure
@@ -25,9 +29,10 @@ pane IDs again after it opens the repository.
 The first line of the runner gives the log directory. Read `cli.jsonl` for the controller
 commands and responses and `app.log` for the app output. Each pane has its own directory.
 `input` contains the exact bytes from the terminal, including paste delimiters and Enter.
-`commands.jsonl` contains the output from the CLI children. The private hook bridge has
-no standard output. A new turn must have a new `signals.last.at` value. OSC status alone
-can change before the hook arrives. A refused dispatch must keep the same signal.
+`commands.jsonl` contains the output from the CLI children. The runner reads only the JSON
+responses in it. `hooks.log` contains the output of the hook bridge. A new turn must have
+a new `signals.last.at` value. OSC status alone can change before the hook arrives. A refused
+dispatch must keep the same signal.
 Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Write a stub script
