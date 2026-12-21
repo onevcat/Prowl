@@ -367,6 +367,9 @@ def message_states(app):
     # Runs after delivery-states, on the same data folder: the repository and the profile exist.
     app.start()
     worktree = app.run("open", str(app.root / "repo"))["target"]["worktree"]["id"]
+    # delivery-states quit with tabs open. Their restore closes the surfaces it finds, so a tab
+    # created before it would disappear: wait for the restored tabs first.
+    wait_for("The layout restore", lambda: app.run("list")["items"], 30)
     pane = app.launch(worktree, "Acceptance", HERE / "message-states.json")
     received = app.logs / pane / "input"
 
