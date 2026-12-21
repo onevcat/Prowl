@@ -382,8 +382,11 @@ final class AgentDispatchStore {
   }
 
   func taskBody(id: String, caller: UUID) throws -> String {
-    let item = try ownedTask(id: id, caller: caller, allowGiver: true)
-    if let prompt = entries[id]?.prompt { return prompt }
+    try prompt(for: ownedTask(id: id, caller: caller, allowGiver: true))
+  }
+
+  private func prompt(for item: AgentDispatchSnapshot) throws -> String {
+    if let prompt = entries[item.record.id]?.prompt { return prompt }
     guard let name = item.binding?.task?.body, let coordination else { throw AgentDispatchStoreError.storageFailed }
     return try coordination.readBody(name)
   }
@@ -394,23 +397,40 @@ final class AgentDispatchStore {
     return fallbackReasons[snapshot.record.id]
   }
 
+  struct TaskReviewResult: Sendable {
+    let snapshot: AgentDispatchSnapshot
+    let replayed: Bool
+    let prompt: String
+    let reason: String?
+  }
+
   func reviewTask(
     _ input: TaskInput, caller: UUID,
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
-  ) throws -> AgentDispatchMutationResult {
+  ) throws -> TaskReviewResult {
     guard deferred[input.id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     let current = try ownedTask(id: input.id, caller: caller, allowGiver: true)
-    guard
-      let change = try CoordinationMachine(snapshot: current).review(
-        input, caller: caller, previousReason: try returnReason(current), at: now())
-    else { return .init(snapshot: current, replayed: true) }
+    let previousReason = try returnReason(current)
+    let decision = try CoordinationMachine(snapshot: current).review(
+      input, caller: caller, previousReason: previousReason, at: now())
+    // An evicted receipt may still have a readable summary but no readable prompt.
+    // Resolve the response text before making any decision visible or queueing work.
+    let prompt = try prompt(for: current)
+    guard let change = decision else {
+      return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
+    }
     if input.action == .return, let binding = current.binding {
       try checkReturn(binding)
     }
-    return try applyTaskChange(change, from: current, actor: "pane:" + caller.uuidString)
+    let result = try applyTaskChange(change, from: current, actor: "pane:" + caller.uuidString, prompt: prompt)
+    return .init(
+      snapshot: result.snapshot, replayed: false, prompt: prompt,
+      reason: input.action == .return ? input.reason : previousReason)
   }
 
-  private func applyTaskChange(_ change: TaskChange, from current: AgentDispatchSnapshot, actor: String) throws
+  private func applyTaskChange(
+    _ change: TaskChange, from current: AgentDispatchSnapshot, actor: String, prompt: String? = nil
+  ) throws
     -> AgentDispatchMutationResult
   {
     let id = current.record.id
@@ -418,7 +438,7 @@ final class AgentDispatchStore {
     // A newer completion can evict an older receipt on the same pane. Only a checked
     // return to the original live holder makes such a receipt active again.
     if change.snapshot.record.state == .pending, entries[id] == nil {
-      entries[id] = Entry(snapshot: change.snapshot)
+      entries[id] = Entry(snapshot: change.snapshot, prompt: prompt)
       issuanceOrder.append(id)
     }
     if coordination == nil, change.kind == "returned" { fallbackReasons[id] = change.body?.text }

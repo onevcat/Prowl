@@ -92,24 +92,27 @@ final class TaskCommandHandler: CommandHandler {
   private func execute(_ input: TaskInput, caller: UUID) async throws -> RawJSON {
     switch input.action {
     case .read:
-      return try read(store.ownedTask(id: input.id, caller: caller, allowGiver: true), caller: caller)
+      let item = try store.ownedTask(id: input.id, caller: caller, allowGiver: true)
+      return try read(item, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
     case .done, .fail:
       return try await answer(input, caller: caller)
     case .accept, .return, .cancel:
       let result = try await queue.afterSubmission(input.id) { [self] in
         try decide(input, caller: caller)
       }
-      return try read(result.snapshot, caller: caller, replayed: result.replayed)
+      return try read(result.snapshot, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
     }
   }
 
-  private func read(_ item: AgentDispatchSnapshot, caller: UUID, replayed: Bool? = nil) throws -> RawJSON {
+  private func read(_ item: AgentDispatchSnapshot, prompt: String, reason: String?, replayed: Bool? = nil) throws
+    -> RawJSON
+  {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
     var payload = TaskReadPayload(
       id: item.record.id, assignment: task.assignment, giver: task.giver,
-      target: binding.target, prompt: try store.taskBody(id: item.record.id, caller: caller), state: item.record.state)
+      target: binding.target, prompt: prompt, state: item.record.state)
     payload.decision = task.decision
-    payload.reason = try store.returnReason(item)
+    payload.reason = reason
     payload.replayed = replayed
     if case .completed(_, let outcome, let summary, _, _) = item.record {
       payload.submission = task.number
@@ -140,7 +143,7 @@ final class TaskCommandHandler: CommandHandler {
     return try RawJSON(encoding: payload)
   }
 
-  private func decide(_ input: TaskInput, caller: UUID) throws -> AgentDispatchMutationResult {
+  private func decide(_ input: TaskInput, caller: UUID) throws -> AgentDispatchStore.TaskReviewResult {
     let result = try store.reviewTask(input, caller: caller) { binding in
       guard available(binding) else { throw TaskReviewFailure.holderGone }
       guard queue.messages(for: binding.surfaceID.uuidString).count < HeldMessageQueue.capacityPerTarget else {

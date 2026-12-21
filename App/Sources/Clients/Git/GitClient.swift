@@ -175,7 +175,7 @@ struct GitClient {
       operation: .diffNameStatus,
       arguments: [
         "-C", url.path(percentEncoded: false), "--no-optional-locks", "status",
-        "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none",
+        "--porcelain=v1", "--renames", "--untracked-files=all", "--ignore-submodules=none",
       ])
     return status.split(separator: "\n").count
   }

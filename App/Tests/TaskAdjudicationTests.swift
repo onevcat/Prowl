@@ -48,6 +48,40 @@ struct TaskAdjudicationTests {
       facts: .init(head: "abc", changedFiles: version))
   }
 
+  @Test(arguments: [TaskInput.Action.accept, .return, .cancel])
+  func missingPromptRefusesDecisionBeforeCommit(_ action: TaskInput.Action) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appending(path: "state")
+    let firstID: String
+    do {
+      let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+      firstID = try bind(store)
+      let first = try answer(store, firstID, 1).snapshot
+      let second = try answer(store, bind(store), 1).snapshot
+      let name = try #require(first.binding?.task?.body)
+      try FileManager.default.moveItem(
+        at: directory.appending(path: "coordination-bodies").appending(path: name),
+        to: root.appending(path: "missing"))
+      let queue = HeldMessageQueue(store: nil)
+      let handler = TaskCommandHandler(
+        store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) },
+        queue: queue, available: { _ in true })
+      let request = TaskInput(
+        action: action, id: firstID, assignment: 1, submission: 1, reason: action == .return ? "revise" : nil)
+      let response = await handler.handle(
+        envelope: .init(output: .json, command: .task(request)), context: .init(callerProcessID: 1))
+      #expect(response.error?.code == CLIErrorCode.dispatchFailed)
+      #expect(store.snapshot(dispatchID: firstID) == first)
+      #expect(try store.coordination?.dispatch(id: firstID) == first)
+      #expect(store.snapshot(dispatchID: second.record.id) == second)
+      #expect(queue.messages(for: worker.surfaceID.uuidString).isEmpty)
+    }
+    let database = try CoordinationDatabase(directory: directory)
+    let events = try database.run("SELECT kind FROM events WHERE record_id = ? ORDER BY sequence", [firstID])
+    #expect(events == [["dispatch.bound"], ["dispatch.completed"]])
+  }
+
   @Test func returnReopensAnEvictedReceiptWithoutLosingHistory() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -68,6 +102,12 @@ struct TaskAdjudicationTests {
     }
     #expect(!result.replayed)
     #expect(try store.reviewTask(request, caller: giver).replayed)
+    let name = try #require(first.binding?.task?.body)
+    let file = root.appending(path: "state/coordination-bodies").appending(path: name)
+    let hidden = root.appending(path: "hidden")
+    try FileManager.default.moveItem(at: file, to: hidden)
+    #expect(try store.taskBody(id: firstID, caller: worker.surfaceID) == "Review")
+    try FileManager.default.moveItem(at: hidden, to: file)
     #expect(store.pendingDispatches(surfaceID: worker.surfaceID) == [result.snapshot])
     #expect(try store.returnReason(result.snapshot) == "more")
     #expect(throws: AgentDispatchStoreError.sourceMismatch) { try answer(store, firstID, 1) }
@@ -185,5 +225,21 @@ struct TaskAdjudicationTests {
     }
     let facts = await reader.read(FileManager.default.temporaryDirectory)
     #expect(facts == TaskFacts())
+  }
+}
+
+struct TaskFactTests {
+  @Test func changedFilesCountsARenameOnceEvenWhenStatusRenamesIsDisabled() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try runFixtureGit(["init", "-q", "-b", "main", root.path(percentEncoded: false)])
+    try "text".write(to: root.appending(path: "before"), atomically: true, encoding: .utf8)
+    try runFixtureGit(["add", "before"], in: root)
+    try runFixtureGit(
+      ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "seed"], in: root)
+    try runFixtureGit(["config", "status.renames", "false"], in: root)
+    try runFixtureGit(["mv", "before", "after"], in: root)
+    let client = GitClient(shell: .live, resolveGit: { _ in GitExecutable.xcodeGit ?? .testExecutable })
+    #expect(try await client.changedFileCount(at: root) == 1)
   }
 }

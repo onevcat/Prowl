@@ -41,7 +41,9 @@ together. A new body file precedes the transaction and is removed on a write err
 A return preserves the old summary file and records a separate reason file. A waiter
 that already received a submission keeps that receipt even if a return intervenes.
 A later wait observes the current assignment. Recovery interrupts pending work.
-Only a validated return can put an evicted receipt back into the live index.
+Decisions read the prompt and any previous reason before committing. Only a
+validated return can put an evicted receipt back into the live index. It restores
+the prompt to the cache for the holder and reuses the same text in the response.
 
 The pointer uses the same queue and draft protection as a new dispatch. Queue
 entries carry the assignment, so an old line cannot become valid on return.
@@ -50,7 +52,8 @@ Cancellation during a paste waits for the existing submission boundary.
 ## Measured facts
 
 Prowl samples HEAD and Git porcelain status in the holder's local checkout on
-answer. An untracked file counts and a rename counts once. This includes unrelated
+answer. An untracked file counts. Prowl enables rename detection even when
+`status.renames` is disabled. Each rename Git recognizes counts once. This includes unrelated
 edits in the same checkout. HEAD and status are separate reads. A missing value is
 unknown. Remote worktrees do not trigger SSH. The reader allows four outstanding
 probes, including stalled probes, and stops waiting after 220 ms. When a close or
