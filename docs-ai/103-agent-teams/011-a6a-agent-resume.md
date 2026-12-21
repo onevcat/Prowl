@@ -35,11 +35,12 @@ like the first one. For each runtime it:
    `claude --model claude-haiku-5-5 --resume <id>`. Codex takes a subcommand, and its options
    follow the subcommand: `codex resume -m gpt-6-luna <id>`. The resume intent of the adapter
    must therefore place the Profile options per runtime, not append one flag.
-3. **The session ID is known after the first turn, and it does not change.** `prowl agents`
-   reported it with `exact` confidence: for Claude Code from the process log, for Codex from
-   the open rollout file. The `turn-ended` hook of Codex carried the same ID as its `thread-id`.
-   The resumed process kept the ID of the old session. Before the first turn ends, a Codex
-   record has no session ID, so a resume at that point has nothing to resume.
+3. **The session ID is known early, and it does not change.** `prowl agents` reported it with
+   `exact` confidence: for Claude Code from the process log, for Codex from the open rollout
+   file. In this run, Prowl identified the Codex session while the first turn was in progress.
+   The `turn-ended` hook of Codex later reported the same ID as its `thread-id`. The resumed
+   process kept the ID of the old session. The spike did not test a resume before the end of
+   the first turn.
 4. **A resume in the same folder asks no trust question.** The first start in the new folder
    asked once per runtime, and the answer was saved in the record of the runtime
    (`~/.claude.json`, `~/.codex/config.toml`). The resume in the same path did not ask again.
@@ -49,9 +50,9 @@ like the first one. For each runtime it:
    first idle screen as proof that the agent runs.
 6. **A dispatch does not need the environment to complete.** The CLI sends `PROWL_DISPATCH_ID`
    only as diagnostics (`CLI/Sources/prowl/Commands/AgentsDispatchCommand.swift`); the app
-   finds the record by the binding of the calling pane. A resumed agent can therefore complete
-   an interrupted dispatch when its record is bound to the new pane. The spike checked this in
-   the code; the `resume` scenario tests it.
+   finds the live record by the binding of the calling pane. A6a must therefore make the
+   interrupted dispatch pending again and bind it to the new pane. The `resume` scenario will
+   verify that the resumed agent can then complete it.
 
 ### Consequences for the slice
 
