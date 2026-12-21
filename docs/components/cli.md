@@ -471,9 +471,11 @@ returns its original receipt. A pending dispatch becomes `interrupted`. Waiting 
 If the store is unavailable, including when a second instance shares that folder, Prowl warns
 that receipts are temporary. That instance keeps up to 256 records in memory until it quits.
 
-If Prowl cannot save a pane closure or a workflow receipt after retrying, the wait returns
-`DISPATCH_FAILED` with a storage error. Restore access to the data folder and retry the wait
-with the same ID before deciding whether to repeat the work.
+For `DISPATCH_FAILED`, treat the work as failed only when `.error.details.record` has both
+`state=completed` and `outcome=failed`. If Prowl cannot save a pane closure or workflow receipt
+after retrying, an active wait returns the pending record. A new wait while storage is still
+unavailable can omit `.error.details`. In either case, do not dispatch again. Restore access to
+the data folder and repeat the wait with the same ID.
 
 A coordinator can abandon a pending or interrupted dispatch without stopping a worker:
 
@@ -1283,7 +1285,8 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `DISPATCH_PENDING` | `agents dispatch` refused: the pane already holds a pending dispatch (`.error.details.record`). Wait for it, or `dispatch-abandon` it, before dispatching again. |
 | `DISPATCH_TARGET_BUSY` | `agents dispatch` refused: the pane's agent is working or blocked (`.error.details.observation`, `.signals`), or its input is not clear (`.error.details.input`: a draft or attachment with its text, input-method composition, a local edit in the last two seconds). Wait for `--until idle`, clear the input on Host, or pass `--on-draft replace` for a `replaceable` draft, then retry. |
 | `DISPATCH_ALREADY_TERMINAL` | `dispatch-abandon` targeted a record that already completed, was abandoned, or is gone. |
-| `DISPATCH_FAILED` / `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
+| `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
+| `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
 | `SOURCE_REQUIRED` | A caller-owned command such as `agents signal`, `workflow run` of a workflow with a `current` role, `workflow status` without a run id, or `workflow deliver` without `--run --step` could not map the socket peer ancestry to a Prowl pane. Run it inside the source pane without tmux/detached wrappers, or use an explicit selector where that command permits one. |
 | `AGENT_GONE` | The meaning is mode-specific: a signal caller disappeared, a dispatch worker became terminal, or a generic condition target closed. Inspect `.error.details.mode`; dispatch details retain a record, while condition details retain the requested condition and exact surface observation. |
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |

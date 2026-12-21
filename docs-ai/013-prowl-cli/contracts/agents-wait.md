@@ -110,9 +110,16 @@ prowl agents wait --dispatch <id> [--timeout 1...600] [--include-screen 1...200]
 Dispatch mode is id-only and rejects pane, condition, and confidence options. A succeeded
 receipt returns success with `mode=dispatch`, `waited_ms`, immutable `target`, `receipt`,
 current `signals`, and optional stable `screen`. Failed, abandoned, gone, needs-input,
-incomplete-turn, and timeout outcomes are nonzero structured errors. Known-dispatch error
-details retain `mode`, `waited_ms`, `target`, the current tagged-union `record`, available
-observation/signal evidence, and stable `screen` evidence when requested.
+incomplete-turn, and timeout outcomes are nonzero structured errors. For those outcomes,
+`error.details` retains `mode`, `waited_ms`, `target`, the current tagged-union `record`,
+available observation/signal evidence, and stable `screen` evidence when requested.
+
+For `DISPATCH_FAILED`, only `error.details.record.state=completed` together with
+`error.details.record.outcome=failed` confirms that the worker reported failure. If automatic
+settlement exhausts its storage retries, active waiters get `DISPATCH_FAILED` with a pending
+record and no screen. A new wait that cannot read or persist the result returns the same code
+without `error.details`. A pending or absent record does not justify another dispatch. Restore
+storage access and retry the wait with the original ID.
 
 `turn-ended`, matching `session-end`, and surface close open a 300 ms completion-priority
 window. A completion arriving inside the window wins; otherwise waits report

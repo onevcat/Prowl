@@ -233,14 +233,37 @@ struct CoordinationStoreTests {
     let handler = AgentWaitCommandHandler(
       observeDispatch: { _ in .success(stream) },
       revalidateDispatch: { store.revalidate($0) })
-    let response = await handler.handle(
-      envelope: CommandEnvelope(
-        output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+    let envelope = CommandEnvelope(
+      output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1)))
+    let response = await handler.handle(envelope: envelope)
     #expect(response.error?.code == CLIErrorCode.dispatchFailed)
-    #expect(throws: AgentDispatchStoreError.storageFailed) { try store.observe(dispatchID: id) }
+    let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
+    guard case .dispatch(let dispatch) = details else {
+      Issue.record("Expected a pending dispatch while the result cannot be saved")
+      return
+    }
+    #expect(dispatch.record.id == id)
+    #expect(dispatch.record.state == .pending)
+    #expect(dispatch.screen == nil)
+
+    let retry = AgentWaitCommandHandler(
+      observeDispatch: { id in
+        do {
+          return .success(try store.observe(dispatchID: id))
+        } catch let error as AgentDispatchStoreError {
+          return .failure(error)
+        } catch {
+          return .failure(.notFound)
+        }
+      },
+      revalidateDispatch: { store.revalidate($0) })
+    let unavailable = await retry.handle(envelope: envelope)
+    #expect(unavailable.error?.code == CLIErrorCode.dispatchFailed)
+    #expect(unavailable.error?.details == nil)
     #expect(try owner.dispatch(id: id)?.record.state == .pending)
     try recover(owner)
-    _ = try store.observe(dispatchID: id)
+    let recovered = await retry.handle(envelope: envelope)
+    #expect(recovered.error?.code == CLIErrorCode.agentGone)
     #expect(try owner.dispatch(id: id)?.record.state == .gone)
   }
 
