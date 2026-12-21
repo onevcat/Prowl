@@ -178,8 +178,12 @@ The app takes each code from the case of a structured failure, never from locali
 - **Git, the placement, or the copy of files failed.** `details.output_tail` is an array
   with the last lines that the creation printed (at most 20, oldest first). It is absent
   when nothing was printed. The cleanup is that of the app: it removes the worktree and the
-  folder that this attempt made. `git worktree add -b` can make the branch before it fails
-  (for example when the destination folder exists); the cleanup does not delete a branch.
+  folder that this attempt made, and the branch that `git worktree add -b` made (the
+  attempt found no branch with the name before git ran). It deletes the branch with
+  `git branch -d`, so a branch with commits of its own stays. The command answers after
+  the cleanup ends. A destination of a local worktree that is a file or a folder that is
+  not empty fails before git runs, because `git worktree add -b` makes the branch before it
+  refuses such a destination.
 - **Git made the worktree, but no load listed it in 30 seconds.** `details` is
   `{"created": true, "path", "name"}`, with `host` (`profile_id`, `label`) for a remote
   folder: the worktree is on the disk of its host at `path`, on the branch `name`. The app

@@ -217,12 +217,18 @@ struct RepositoriesFeature {
       failure: WorktreeCreationFailure = .creationFailed(""),
       origin: WorktreeCreationOrigin = .interactive,
       /// The last lines that the creation printed.
-      outputTail: [String] = []
+      outputTail: [String] = [],
+      /// The branch that `git worktree add -b` can have made in this attempt; nil when git did
+      /// not run. The attempt found no branch with this name before it ran git, so the cleanup
+      /// deletes it.
+      createdBranch: String? = nil
     )
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundCreationOutcomeConsumed(UUID)
-    /// The cleanup of the failed attempt with this pending row ID ended.
-    case creationCleanupFinished(Worktree.ID)
+    /// The cleanup of the failed attempt with this pending row ID ended. A background attempt
+    /// keeps its `outcome` only now, so that its caller does not answer while the worktree is
+    /// on the disk.
+    case creationCleanupFinished(Worktree.ID, origin: WorktreeCreationOrigin, outcome: WorktreeCreationOutcome)
     case consumeSetupScript(Worktree.ID)
     case consumeTerminalFocus(Worktree.ID)
   }

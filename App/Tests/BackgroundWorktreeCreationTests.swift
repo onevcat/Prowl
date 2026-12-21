@@ -98,6 +98,8 @@ struct BackgroundWorktreeCreationTests {
 
     await store.send(create(requestID: requestID))
     await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    // The outcome comes after the cleanup.
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
     await store.finish()
 
     #expect(store.state.pendingWorktrees.isEmpty)
@@ -122,6 +124,7 @@ struct BackgroundWorktreeCreationTests {
 
     await store.send(create(requestID: requestID))
     await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
     await store.finish()
 
     guard case .failed(_, let outputTail) = store.state.backgroundWorktreeCreationOutcomes[requestID] else {
@@ -154,6 +157,8 @@ struct BackgroundWorktreeCreationTests {
     #expect(store.state.alert == nil)
     #expect(store.state.pendingWorktrees.isEmpty)
     #expect(fixture.stream.requests.value.isEmpty)
+    // Git did not run, so a branch with the name is not one that this attempt made.
+    #expect(fixture.deletedBranches.value.isEmpty)
   }
 
   @Test func aCreationThatCannotStartReportsWhy() async {
@@ -202,6 +207,7 @@ struct BackgroundWorktreeCreationTests {
     #expect(fixture.stream.requests.value.isEmpty)
     // Nothing was created, so there is nothing to clean up.
     #expect(fixture.removedWorktrees.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
     #expect(store.state.alert == nil)
   }
 
@@ -616,6 +622,123 @@ struct BackgroundWorktreeCreationTests {
     #expect(store.state.worktreeCreationReservations.isEmpty)
   }
 
+  // MARK: - What a failed creation leaves
+
+  /// `git worktree add -b` makes the branch before it refuses a destination that is a file or
+  /// a folder that is not empty. A local creation refuses such a destination before git runs.
+  @Test func aDestinationThatIsNotAnEmptyFolderFailsBeforeGitRuns() async throws {
+    let parent = FileManager.default.temporaryDirectory.appending(
+      path: "prowl-background-destination-\(UUID().uuidString)", directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let destination = parent.appending(path: "topic", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    try Data("kept\n".utf8).write(to: destination.appending(path: "file.txt"))
+    let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let placement = WorktreePlacementOverride(path: parent.path(percentEncoded: false))
+    let refused = UUID()
+
+    await store.send(create(requestID: refused, name: .explicit("topic"), placement: placement))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    guard
+      case .failed(.creationFailed(let description), let outputTail) =
+        store.state.backgroundWorktreeCreationOutcomes[refused]
+    else {
+      Issue.record(
+        "Expected a failed creation, got \(String(describing: store.state.backgroundWorktreeCreationOutcomes[refused]))"
+      )
+      return
+    }
+    #expect(description.contains("is not an empty folder"))
+    #expect(outputTail.isEmpty)
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: destination.appending(path: "file.txt").path(percentEncoded: false)))
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+
+    // Git can check out a branch in an empty folder.
+    try FileManager.default.removeItem(at: destination.appending(path: "file.txt"))
+    await store.send(create(requestID: UUID(), name: .explicit("topic"), placement: placement))
+    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.finish()
+    #expect(fixture.stream.requests.value.map(\.name) == ["topic"])
+  }
+
+  /// The attempt found no branch with the name before git ran, so a branch with the name
+  /// after the failure is the one that `git worktree add -b` made. The cleanup deletes it, and
+  /// `git branch -d` keeps it when it has commits of its own.
+  @Test func theCleanupDeletesTheBranchThatTheCreationMade() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "copy failed"))
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+
+    await store.send(create(requestID: UUID(), name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+
+    #expect(fixture.deletedBranches.value == ["topic"])
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+
+    // A creation from the Mac has the same cleanup.
+    await store.send(
+      .worktreeCreation(
+        .createWorktreeInRepository(
+          repositoryID: repository.id, nameSource: .explicit("other"), baseRefSource: .repositorySetting,
+          fetchRemote: false)))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+    #expect(fixture.deletedBranches.value == ["topic", "other"])
+  }
+
+  /// The caller must not get the failure while the cleanup still removes the worktree: a
+  /// retry at once would find the folder or the branch of the failed attempt.
+  @Test func aFailedBackgroundCreationAnswersAfterItsCleanup() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.holdsNextList.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await fixture.listHeld.waitUntilEntered()
+    #expect(store.state.backgroundWorktreeCreationOutcomes[requestID] == nil)
+    #expect(fixture.deletedBranches.value.isEmpty)
+
+    fixture.listHeld.release()
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    #expect(fixture.deletedBranches.value == ["topic"])
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: wt sw\nboom"),
+          outputTail: ["Preparing worktree (new branch 'swift-otter')", "fatal: boom"]))
+    await store.finish()
+  }
+
+  /// A caller that gave up during the cleanup gets no outcome.
+  @Test func aFailureAfterTheCallerGaveUpIsNotKept() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.stream.failure.setValue(GitClientError.commandFailed(command: "wt sw", message: "boom"))
+    fixture.holdsNextList.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await fixture.listHeld.waitUntilEntered()
+    await store.send(.worktreeCreation(.backgroundCreationOutcomeConsumed(requestID)))
+    fixture.listHeld.release()
+    await store.receive(\.worktreeCreation.creationCleanupFinished)
+    await store.finish()
+
+    #expect(store.state.backgroundWorktreeCreationOutcomes.isEmpty)
+    #expect(store.state.awaitedBackgroundWorktreeCreationIDs.isEmpty)
+  }
+
   // MARK: - Selection after a failure
 
   /// The person moved to another worktree while the creation ran. The failure changes no
@@ -779,12 +902,13 @@ struct BackgroundWorktreeCreationTests {
     repositoryID: Repository.ID? = nil,
     name: RepositoriesFeature.WorktreeCreationNameSource = .random,
     base: RepositoriesFeature.WorktreeCreationBaseRefSource = .repositorySetting,
-    fetch: Bool = false
+    fetch: Bool = false,
+    placement: WorktreePlacementOverride = WorktreePlacementOverride()
   ) -> RepositoriesFeature.Action {
     .worktreeCreation(
       .createWorktreeInRepository(
         repositoryID: repositoryID ?? repository.id, nameSource: name, baseRefSource: base, fetchRemote: fetch,
-        origin: .background(requestID)))
+        placement: placement, origin: .background(requestID)))
   }
 
   private func created(
@@ -850,6 +974,8 @@ private final class Fixture: Sendable {
   /// The fetches and the commit lookups, in order.
   let calls = LockIsolated<[String]>([])
   let removedWorktrees = LockIsolated<[Worktree.ID]>([])
+  /// The branches that the reducer deleted, with `force`.
+  let deletedBranches = LockIsolated<[String]>([])
   let delegates = LockIsolated<[Delegate]>([])
   private let created: Worktree
 
@@ -900,6 +1026,10 @@ private final class Fixture: Sendable {
       $0.gitClient.removeWorktree = { worktree, _ in
         fixture.removedWorktrees.withValue { $0.append(worktree.id) }
         return worktree.localURL ?? URL(fileURLWithPath: "/")
+      }
+      $0.gitClient.deleteLocalBranch = { name, _, force in
+        fixture.deletedBranches.withValue { $0.append(force ? "\(name) (force)" : name) }
+        return .deleted
       }
       $0.gitClient.worktrees = { _ in
         let holds = fixture.holdsNextList.withValue { holds in

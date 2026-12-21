@@ -19,12 +19,13 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 | Execution | In the background, as `projects add` (docs-ai 099): no alert, no creation panel, no change of the selection, the focus or the front window. The sidebar shows the pending row and its progress as for a creation on the Mac |
 | Selection after a failure | A background creation never changed the selection, so its failure compares the selection across the failure handling: a selection that the person made meanwhile is no change, and a selected pending row that the failure removes is one. A creation from the Mac keeps its comparison with the selection from before the creation |
 | One creation path | The command starts `createWorktreeInRepository` with `origin: .background(requestID)`. Copy rules, placement, the setup script and the cleanup after a failure are the code that the Mac uses. `createRandomWorktreeInRepository` is not used, because it can open the creation panel |
-| Outcome | The reducer keeps a `WorktreeCreationOutcome` in `backgroundWorktreeCreationOutcomes[requestID]` only while the request is in `awaitedBackgroundWorktreeCreationIDs`. The handler sends `backgroundCreationOutcomeConsumed` on each way out, before it answers, so an abandoned request leaves nothing in the state |
+| Outcome | The reducer keeps a `WorktreeCreationOutcome` in `backgroundWorktreeCreationOutcomes[requestID]` only while the request is in `awaitedBackgroundWorktreeCreationIDs`. The handler sends `backgroundCreationOutcomeConsumed` on each way out, before it answers, so an abandoned request leaves nothing in the state. A failure with a cleanup keeps its outcome only in `creationCleanupFinished`, so the command does not answer while the worktree, its folder or its branch is still on the disk |
 | Error codes | The creation effect reports a `WorktreeCreationFailure` case. The handler maps the case to a code. It reads no localized text |
 | `<repository>` | A repository id, path or name, or the id, path or name of one of its worktrees. An id or path match wins over a name match. The matches are merged by repository; more than one repository is `TARGET_NOT_UNIQUE`. A remote folder needs `alias:/path`; a bare path matches local folders only. The CLI resolves `.`, `..`, `./x` and `../x`, as `create tab` does |
 | Local preference | Not applied. `create tab` lets a local worktree win over a remote one with the same name, because a remote folder could not open a tab then. A remote repository can create a worktree, so the same name in two repositories is ambiguous. The error lists an id for each repository (message and `details.candidates`), so the caller can try again |
 | `--branch` | Absent: the `.random` name source. Present: the `.explicit` source with its validation |
 | One creation per branch | `worktreeCreationReservations` holds the branch name of each attempt, by pending row, from its start until its cleanup ends (`creationCleanupFinished`). The names that other attempts hold count as branches that exist, so a second request fails with `BRANCH_ALREADY_EXISTS` before git runs, also after the first caller disconnected. Without it, two attempts for one branch both reach `git worktree add`, and the cleanup of the one that fails removes the worktree of the other. A generated name is held from the moment it is chosen; two creations that generate the same name in the same instant are not covered |
+| Branch after a failure | The attempt passed the validation, so no branch had the name before git ran. `createRandomWorktreeFailed` carries `createdBranch` once `wt` starts, and the cleanup deletes it with `git branch -d` (`force: false`) after it removed the worktree. A branch with commits of its own, a protected name (`main`, `master`, the default branch), and a branch that a worktree still has checked out stay. A failure before git ran deletes nothing. For a local repository, a destination that is a file or a folder that is not empty fails before git runs (`WorktreePlacementError.destinationNotEmpty`): `git worktree add -b` makes the branch before it refuses it. A creation from the Mac has the same cleanup |
 | `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, a background creation asks git for the commit of the final base ref (`rev-parse --verify --quiet <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac does not make this check |
 | Ref that starts with `-` | `BASE_REF_NOT_FOUND` before the fetch, and no git command gets it: no branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add` read it as an option. `GitClient.commitID` also gives nil for it without git. The first version used `rev-parse --end-of-options`, which Git before 2.30 does not know: `--verify` then exits 1 for each ref, so each background creation on a remote host with such a Git (Ubuntu 20.04 has 2.25) failed with `BASE_REF_NOT_FOUND` |
 | Branch from `HEAD` | Without a base ref, `wt` starts the branch at `HEAD`. The check then asks for the commit of `HEAD`, so a repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
@@ -106,9 +107,14 @@ on the live app; the reducer and handler tests cover it.
 
 Known limits:
 
-- `git worktree add -b` makes the branch before it fails when the destination folder
-  exists. The cleanup of the app keeps a branch, so a second try with the same name gets
-  `BRANCH_ALREADY_EXISTS`. A creation from the Mac has the same behavior.
+- The cleanup deletes the branch of a failed attempt with `git branch -d`. A branch that
+  git cannot delete in this way (a worktree that the cleanup could not remove still has it
+  checked out) stays, and a second try with the same name gets `BRANCH_ALREADY_EXISTS`. A
+  branch that another tool made between the validation and `wt` is deleted when it has no
+  commits of its own; no commit is lost.
+- A remote destination is not checked before git runs: the folder is on the host. There,
+  `git worktree add -b` can still make the branch before it refuses the destination, and
+  the cleanup deletes it.
 - A path reference matches as text, after the CLI resolved `.` and `..`. An absolute path
   through a link that the app does not store (`/private/tmp/…` for `/tmp/…`) does not
   match. `create tab` has the same limit; use the id, the name, or `.`.

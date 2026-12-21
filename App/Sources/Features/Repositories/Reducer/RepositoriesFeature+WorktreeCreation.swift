@@ -358,6 +358,7 @@ extension RepositoriesFeature {
         var newWorktreeName: String?
         var fetchFailure: String?
         var createdWorktreeLocation: RepositoryLocation?
+        var createdBranch: String?
         var progress = WorktreeCreationProgress(stage: .loadingLocalBranches)
         var progressUpdateThrottle = WorktreeCreationProgressUpdateThrottle(
           stride: worktreeCreationProgressUpdateStride
@@ -471,10 +472,14 @@ extension RepositoriesFeature {
           // A remote attempt owns only the worktree that its own `git worktree add`
           // registered, which the host reports with the failure; a free destination now
           // does not prove that another creation does not take it first.
-          if case .local = repositoryLocation,
-            !FileManager.default.fileExists(atPath: worktreeDirectory.path(percentEncoded: false))
-          {
-            createdWorktreeLocation = Self.location(of: worktreeDirectory, in: repositoryLocation)
+          if case .local = repositoryLocation {
+            let destinationPath = worktreeDirectory.path(percentEncoded: false)
+            if !FileManager.default.fileExists(atPath: destinationPath) {
+              createdWorktreeLocation = Self.location(of: worktreeDirectory, in: repositoryLocation)
+            } else if (try? FileManager.default.contentsOfDirectory(atPath: destinationPath))?.isEmpty != true {
+              // `git worktree add -b` makes the branch before it refuses this destination.
+              throw WorktreePlacementError.destinationNotEmpty(destinationPath)
+            }
           }
           progress.stage = .checkingRepositoryMode
           await send(
@@ -587,6 +592,9 @@ extension RepositoriesFeature {
               )
             )
           )
+          // Each name in `existing` failed the validation, so a branch with this name now is one
+          // that `git worktree add -b` made.
+          createdBranch = name
           let stream = repositoryHost.createWorktreeStream(
             in: repositoryLocation,
             GitWorktreeCreateRequest(
@@ -669,7 +677,8 @@ extension RepositoriesFeature {
               message: error.localizedDescription,
               name: newWorktreeName,
               worktreeLocation: createdWorktreeLocation,
-              outputTail: Array(progress.outputLines.suffix(WorktreeCreationOutcome.outputTailLimit))
+              outputTail: Array(progress.outputLines.suffix(WorktreeCreationOutcome.outputTailLimit)),
+              createdBranch: createdBranch
             )
           )
         }
@@ -751,7 +760,8 @@ extension RepositoriesFeature {
       let worktreeLocation,
       let failure,
       let origin,
-      let outputTail
+      let outputTail,
+      let createdBranch
     ):
       // A creation from the Mac selected its pending row without a delegate, so its failure
       // compares with the selection from before the creation. A background creation never
@@ -768,12 +778,18 @@ extension RepositoriesFeature {
         worktreeLocation: worktreeLocation,
         state: &state
       )
+      let outcome = WorktreeCreationOutcome.failed(failure, outputTail: outputTail)
+      // A cleanup runs when the attempt left a worktree, a folder or a branch.
+      let cleanupWorktree = cleanup.worktree
+      let cleansUp = cleanupWorktree != nil || createdBranch != nil
       switch origin {
       case .interactive:
         state.alert = messageAlert(title: title, message: message)
       case .background(let requestID):
-        recordBackgroundWorktreeCreationOutcome(
-          .failed(failure, outputTail: outputTail), requestID: requestID, state: &state)
+        // With a cleanup, the outcome waits for its end (`creationCleanupFinished`).
+        if !cleansUp {
+          recordBackgroundWorktreeCreationOutcome(outcome, requestID: requestID, state: &state)
+        }
       }
       let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
       let selectionChanged = selectionDidChange(
@@ -783,9 +799,9 @@ extension RepositoriesFeature {
         selectedWorktree: selectedWorktree
       )
       // The attempt holds its name until its cleanup ends: the cleanup removes the worktree
-      // at its destination on its branch.
+      // at its destination on its branch, and the branch.
       let holdsName = state.worktreeCreationReservations[pendingID] != nil
-      if cleanup.worktree == nil {
+      if !cleansUp {
         state.worktreeCreationReservations.removeValue(forKey: pendingID)
       }
       var effects: [Effect<Action>] = []
@@ -811,28 +827,37 @@ extension RepositoriesFeature {
           }
         )
       }
-      if let cleanupWorktree = cleanup.worktree {
-        let repositoryLocation = cleanupWorktree.repositoryLocation
-        let branch = cleanupWorktree.name
+      if cleansUp {
+        let repositoryLocation = cleanupWorktree?.repositoryLocation ?? repositoryLocation
         let repositoryHost = repositoryHost
+        let reportsEnd = holdsName || origin != .interactive
         effects.append(
           .run { send in
-            // Git lists a remote worktree by its physical path; the destination was placed
-            // by text, so resolve it on the host before comparing.
-            let destination = await repositoryHost.physicalLocation(cleanupWorktree.location)
-            // Another creation can register this destination first; its worktree is not ours.
-            let registered = (try? await repositoryHost.worktrees(in: repositoryLocation)) ?? []
-            let ownedWorktree = await MainActor.run {
-              registered.first { worktree in
-                Self.isSameDestination(worktree.location, destination) && worktree.name == branch
+            if let cleanupWorktree {
+              let branch = cleanupWorktree.name
+              // Git lists a remote worktree by its physical path; the destination was placed
+              // by text, so resolve it on the host before comparing.
+              let destination = await repositoryHost.physicalLocation(cleanupWorktree.location)
+              // Another creation can register this destination first; its worktree is not ours.
+              let registered = (try? await repositoryHost.worktrees(in: repositoryLocation)) ?? []
+              let ownedWorktree = await MainActor.run {
+                registered.first { worktree in
+                  Self.isSameDestination(worktree.location, destination) && worktree.name == branch
+                }
+              }
+              if let ownedWorktree {
+                try? await repositoryHost.removeWorktree(ownedWorktree, deleteBranch: false)
               }
             }
-            if let ownedWorktree {
-              try? await repositoryHost.removeWorktree(ownedWorktree, deleteBranch: false)
-            }
             _ = try? await repositoryHost.pruneWorktrees(in: repositoryLocation)
-            if holdsName {
-              await send(.worktreeCreation(.creationCleanupFinished(pendingID)))
+            if let createdBranch {
+              // `git branch -d` keeps a branch that has commits of its own, and a branch that a
+              // worktree that the cleanup could not remove still has checked out.
+              _ = try? await repositoryHost.deleteLocalBranch(
+                named: createdBranch, in: repositoryLocation, force: false)
+            }
+            if reportsEnd {
+              await send(.worktreeCreation(.creationCleanupFinished(pendingID, origin: origin, outcome: outcome)))
             }
             await send(.reloadRepositories(animated: true))
           }
@@ -845,8 +870,11 @@ extension RepositoriesFeature {
       state.backgroundWorktreeCreationOutcomes.removeValue(forKey: requestID)
       return .none
 
-    case .creationCleanupFinished(let pendingID):
+    case .creationCleanupFinished(let pendingID, let origin, let outcome):
       state.worktreeCreationReservations.removeValue(forKey: pendingID)
+      if case .background(let requestID) = origin {
+        recordBackgroundWorktreeCreationOutcome(outcome, requestID: requestID, state: &state)
+      }
       return .none
 
     case .consumeSetupScript(let id):
@@ -879,14 +907,16 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
 
   /// The action for a failed attempt. `title` and `message` are the alert of a creation from
   /// the Mac. `name` and `worktreeLocation` are the branch and the folder that the attempt
-  /// made, for the cleanup; nil when it made none.
+  /// made, for the cleanup; nil when it made none. `createdBranch` is the branch that git can
+  /// have made; nil when git did not run.
   func failed(
     _ failure: WorktreeCreationFailure,
     title: String,
     message: String,
     name: String? = nil,
     worktreeLocation: RepositoryLocation? = nil,
-    outputTail: [String] = []
+    outputTail: [String] = [],
+    createdBranch: String? = nil
   ) -> RepositoriesFeature.Action {
     .worktreeCreation(
       .createRandomWorktreeFailed(
@@ -900,7 +930,8 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
         worktreeLocation: worktreeLocation,
         failure: failure,
         origin: origin,
-        outputTail: outputTail
+        outputTail: outputTail,
+        createdBranch: createdBranch
       )
     )
   }
