@@ -15,11 +15,15 @@ struct ContentView: View {
   @Bindable var store: StoreOf<AppFeature>
   @Bindable var repositoriesStore: StoreOf<RepositoriesFeature>
   let terminalManager: WorktreeTerminalManager
+  @Binding private var showsCoordinationWarning: Bool
   // Keep this binding local. Binding it to the store lets SwiftUI's transition
   // write-backs feed back into the store and loop.
   @State private var columnVisibility: NavigationSplitViewVisibility
 
-  init(store: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager) {
+  init(
+    store: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager, showsCoordinationWarning: Binding<Bool>
+  ) {
+    _showsCoordinationWarning = showsCoordinationWarning
     self.store = store
     repositoriesStore = store.scope(state: \.repositories, action: \.repositories)
     self.terminalManager = terminalManager
@@ -297,15 +301,37 @@ struct ContentView: View {
     }
   }
 
+  // A toolbar toast can disappear into overflow as soon as a saved project opens.
+  @ViewBuilder private var coordinationWarning: some View {
+    if showsCoordinationWarning {
+      HStack(spacing: 8) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(.orange)
+          .accessibilityHidden(true)
+        Text("Coordination storage is unavailable. Dispatch receipts in this instance will be lost when it quits.")
+        Spacer(minLength: 0)
+        Button("Dismiss", systemImage: "xmark") { showsCoordinationWarning = false }
+          .labelStyle(.iconOnly)
+          .buttonStyle(.borderless)
+      }
+      .padding(.horizontal)
+      .padding(.vertical, 8)
+      .background(.regularMaterial)
+    }
+  }
+
   private var mainSplitView: some View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       SidebarView(store: repositoriesStore, terminalManager: terminalManager)
         .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
     } detail: {
-      if let client = mirrors.selected {
-        RemoteMirrorPaneView(client: client)
-      } else {
-        WorktreeDetailView(store: store, terminalManager: terminalManager)
+      VStack(spacing: 0) {
+        coordinationWarning
+        if let client = mirrors.selected {
+          RemoteMirrorPaneView(client: client)
+        } else {
+          WorktreeDetailView(store: store, terminalManager: terminalManager)
+        }
       }
     }
     .navigationSplitViewStyle(.automatic)

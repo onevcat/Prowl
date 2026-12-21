@@ -13,8 +13,10 @@ uses the socket. The state directory stays outside config sync. The app takes th
 nonblocking `WorkflowHistoryLock` in that directory before opening SQLite. It holds the lock
 until the connection closes. Only that owner migrates the schema and runs recovery.
 
-A second instance warns the user and keeps a private, in-memory dispatch store with the old
-256-entry limit. The same fallback applies if the store cannot open. Disabling dispatch would
+A second instance keeps a private, in-memory dispatch store with the old 256-entry limit. Its
+main window shows a nonmodal warning until dismissed. The warning stays outside the toolbar
+because restoring a project can push toolbar items into overflow during startup.
+The same fallback applies if the store cannot open. Disabling dispatch would
 also break existing workflows, which use dispatch receipts until A4a. The fallback cannot read
 or interrupt the owner's work. New operations requiring durable storage need the owner.
 

@@ -469,7 +469,8 @@ Keep the dispatch ID across restarts. The app that owns the data folder stores r
 returns its original receipt. A pending dispatch becomes `interrupted`. Waiting on it returns
 `DISPATCH_INTERRUPTED` immediately, without a live screen. Inspect the work before retrying it.
 If the store is unavailable, including when a second instance shares that folder, Prowl warns
-that receipts are temporary. That instance keeps up to 256 records in memory until it quits.
+that receipts are temporary. The warning stays in the main window until dismissed. Dismissing
+it does not enable storage. That instance keeps up to 256 records in memory until it quits.
 
 For `DISPATCH_FAILED`, treat the work as failed only when `.error.details.record` has both
 `state=completed` and `outcome=failed`. If Prowl cannot save a pane closure or workflow receipt
