@@ -738,6 +738,11 @@ final class WorktreeTerminalManager {
     agentObservationStore.snapshot(surfaceID: surfaceID)
   }
 
+  func canReturnTask(to binding: AgentDispatchBinding) -> Bool {
+    refreshEvidenceEpoch(surfaceID: binding.surfaceID)
+    return agentObservationStore.currentEvidenceEpoch(surfaceID: binding.surfaceID) == binding.evidenceEpoch
+  }
+
   func agentEvidenceEpochForTesting(surfaceID: UUID) -> UUID? {
     agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID)
   }

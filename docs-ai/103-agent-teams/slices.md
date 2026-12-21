@@ -200,7 +200,7 @@ command is useful alone.
 | T2 | Coordination harness and scenario files | M | A3, T1 | [Merged, #1262](009-coordination-harness.md) |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [Merged, #1264](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | L | A4a, T2 | [In review, #1272](012-addressed-tasks.md) |
-| A4c | Adjudication, facts, and versions | M | A4b | Planned |
+| A4c | Adjudication, facts, and versions | M | A4b | [Part 1 in review, #1275](015-task-adjudication.md) |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |

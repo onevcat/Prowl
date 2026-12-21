@@ -9,6 +9,7 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
+- `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`
 - `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
 ## Addressed tasks
@@ -16,6 +17,9 @@ Current versions:
 ```bash
 prowl agents dispatch <pane> --prompt - [--on-draft refuse|replace|discard] [--json]
 prowl task read <id> [--json]
+prowl task accept <id> --assignment <n> --submission <s> [--json]
+prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
+prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]
 ```
@@ -45,16 +49,30 @@ still queued behind the unconfirmed input at response time. Other pending tasks
 in the same pane do not inherit it. New input allows normal draft checks to
 resume. A permission prompt or an ordinary draft alone has no queue reason.
 
-The app resolves the caller from the socket peer. Only the holder can read the
-task or answer it. Read returns `id`, `assignment`, `giver`, `target`, `prompt` and
+The app resolves the caller from the socket peer. The holder and giver can read. Only the
+holder can answer. Only the dispatching pane can adjudicate. Read returns `id`, `assignment`, `giver`, `target`, `prompt` and
 `state`. Use the returned version. A stale version returns `TASK_STALE_ASSIGNMENT`
 with the current `assignment` and `record` in details, without a write.
 The summary is a nonempty single line of at most 32 KiB with no control characters.
-Done and fail return `target`, `receipt` and `replayed` with the existing completion
-shape. Identical retries replay the first receipt. A different answer fails with
+Done and fail add `submission` to `target`, `receipt` and `replayed`. Identical retries replay the first receipt. A different answer fails with
 `DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`,
 a caller without a pane gets `DISPATCH_CONTEXT_REQUIRED`, and an unknown task
 or workflow step gets `DISPATCH_NOT_FOUND`.
+
+A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
+`head` or `changed_files` in facts means unknown. The changed file count includes
+untracked files. Decisions return the read shape plus `replayed`. A settled task
+has `decision` equal to `accepted` or `cancelled`. Cancel requires the submission
+exactly when one exists. It preserves a submitted receipt and ends a pending wait
+as abandoned. A return reads a nonblank UTF-8 reason of at most 32 KiB from
+stdin. The pending read includes `reason` and the new assignment. The next
+submission takes the next number. Retrying the same return while pending replays it.
+
+`TASK_STALE_ASSIGNMENT` and `TASK_STALE_SUBMISSION` carry the current assignment,
+submission and decision when present, and the current record. A failure cannot be
+accepted (`TASK_INVALID_DECISION`). A third return (`TASK_RETURN_LIMIT`), an
+unavailable holder (`TASK_HOLDER_GONE`) or a full queue (`MESSAGE_QUEUE_FULL`)
+leaves the submitted task unchanged.
 
 `agents dispatch-complete --outcome succeeded|failed --summary <text>` can
 only answer a single pending ordinary binding without task metadata. With

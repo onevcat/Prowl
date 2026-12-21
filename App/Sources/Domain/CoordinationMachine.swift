@@ -74,3 +74,77 @@ nonisolated struct CoordinationMachine {
     }
   }
 }
+
+nonisolated enum TaskReviewFailure: Error, Equatable {
+  case stale, invalid, limit, holderGone, full
+  case alreadyDecided(TaskDecision)
+  case failedAnswer
+}
+
+/// A nil change replays the original operation. Text lives in immutable files, including
+/// earlier summaries after a return replaces the current dispatch receipt.
+nonisolated struct TaskChange {
+  var snapshot: AgentDispatchSnapshot
+  var kind: String
+  var body: (name: String, text: String)?
+}
+
+extension CoordinationMachine {
+  func review(
+    _ input: TaskInput, caller: UUID, previousReason: String?, at now: Date
+  ) throws -> TaskChange? {
+    guard var binding = snapshot.binding, var task = binding.task,
+      task.giver == "pane:" + caller.uuidString
+    else { throw AgentDispatchStoreError.sourceMismatch }
+    let record = snapshot.record
+    let sameVersion = input.assignment == task.assignment && input.submission == task.number
+    // A retry of a return can arrive before the new answer. Never apply it to that answer.
+    if input.action == .return, record.state == .pending, let previous = task.submissions?.last,
+      previous.returnBody != nil, previous.assignment == input.assignment,
+      input.submission == task.submissions?.count, previousReason == input.reason
+    {
+      return nil
+    }
+    guard sameVersion else { throw TaskReviewFailure.stale }
+    if let decision = task.decision {
+      if (decision == .accepted && input.action == .accept) || (decision == .cancelled && input.action == .cancel) {
+        return nil
+      }
+      throw TaskReviewFailure.alreadyDecided(decision)
+    }
+    var next = record
+    let kind: String
+    var body: (name: String, text: String)?
+    switch input.action {
+    case .accept:
+      guard case .completed(_, let outcome, _, _, _) = record else { throw TaskReviewFailure.invalid }
+      guard outcome == .succeeded else { throw TaskReviewFailure.failedAnswer }
+      task.decision = .accepted
+      kind = "accepted"
+    case .return:
+      guard case .completed = record, let number = task.number, let reason = input.reason else {
+        throw TaskReviewFailure.invalid
+      }
+      guard number <= 2 else { throw TaskReviewFailure.limit }
+      let name = UUID().uuidString
+      body = (name, reason)
+      task.submissions?[number - 1].returnBody = name
+      task.assignment += 1
+      task.assignedAt = now
+      next = .pending(id: record.id, createdAt: record.createdAt)
+      kind = "returned"
+    case .cancel:
+      guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
+      task.decision = .cancelled
+      if record.state != .completed {
+        let reason = "Task cancelled by its giver."
+        next = .abandoned(id: record.id, createdAt: record.createdAt, abandonedAt: now, reason: reason)
+        body = (UUID().uuidString, reason)
+      }
+      kind = "cancelled"
+    default: throw TaskReviewFailure.invalid
+    }
+    binding.task = task
+    return TaskChange(snapshot: .init(record: next, binding: binding), kind: kind, body: body)
+  }
+}
