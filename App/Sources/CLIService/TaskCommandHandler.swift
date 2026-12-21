@@ -41,41 +41,20 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.invalidArgument, "Expected a task command.")
     }
     if let message = input.validationErrorMessage { return failure(CLIErrorCode.invalidArgument, message) }
-    let isDecision = [.accept, .return, .cancel].contains(input.action)
     let callerHint =
-      isDecision ? "Run this command in the pane that dispatched this task." : "Run this command in the task pane."
+      switch input.action {
+      case .read: "Run this command in the pane that holds this task or the pane that dispatched it."
+      case .done, .fail: "Run this command in the task pane."
+      case .accept, .return, .cancel: "Run this command in the pane that dispatched this task."
+      }
     guard context.callerProcessID != nil, let caller = resolveCaller(context)?.surfaceID else {
       return failure(CLIErrorCode.dispatchContextRequired, callerHint)
     }
     do {
       let data = try await execute(input, caller: caller)
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
-    } catch TaskReviewFailure.stale {
-      guard let current = store.snapshot(dispatchID: input.id), let task = current.binding?.task else {
-        return failure(CLIErrorCode.dispatchFailed, "Cannot read the current assignment.")
-      }
-      struct Current: Encodable {
-        let assignment: Int
-        let submission: Int?
-        let decision: TaskDecision?
-        let record: DispatchRecordPayload
-      }
-      let details = Current(
-        assignment: task.assignment, submission: task.number, decision: task.decision,
-        record: current.payload(using: formatter))
-      return failure(
-        input.assignment == task.assignment ? CLIErrorCode.taskStaleSubmission : CLIErrorCode.taskStaleAssignment,
-        "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
-        details: try? RawJSON(encoding: details))
-    } catch TaskReviewFailure.invalid {
-      return failure(
-        CLIErrorCode.taskInvalidDecision, "The task does not allow this decision. A failed answer cannot be accepted.")
-    } catch TaskReviewFailure.limit {
-      return failure(CLIErrorCode.taskReturnLimit, "The task has already been returned twice.")
-    } catch TaskReviewFailure.holderGone {
-      return failure(CLIErrorCode.taskHolderGone, "The holder is gone. Use task move or task cancel.")
-    } catch TaskReviewFailure.full {
-      return failure(CLIErrorCode.messageQueueFull, "The pane's delivery queue is full.")
+    } catch let error as TaskReviewFailure {
+      return CommandResponse(ok: false, command: name, schemaVersion: schema, error: reviewError(error, input: input))
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
@@ -86,6 +65,42 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.dispatchAlreadyTerminal, "The task is no longer open.")
     } catch {
       return failure(CLIErrorCode.dispatchFailed, "The task could not be read or saved.")
+    }
+  }
+
+  private func reviewError(_ error: TaskReviewFailure, input: TaskInput) -> CommandError {
+    switch error {
+    case .stale:
+      guard let current = store.snapshot(dispatchID: input.id), let task = current.binding?.task else {
+        return CommandError(code: CLIErrorCode.dispatchFailed, message: "Cannot read the current assignment.")
+      }
+      struct Current: Encodable {
+        let assignment: Int
+        let submission: Int?
+        let decision: TaskDecision?
+        let record: DispatchRecordPayload
+      }
+      let details = Current(
+        assignment: task.assignment, submission: task.number, decision: task.decision,
+        record: current.payload(using: formatter))
+      return CommandError(
+        code: input.assignment == task.assignment ? CLIErrorCode.taskStaleSubmission : CLIErrorCode.taskStaleAssignment,
+        message: "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
+        details: try? RawJSON(encoding: details))
+    case .alreadyDecided(let decision):
+      return CommandError(
+        code: CLIErrorCode.taskInvalidDecision, message: "This task has already been \(decision.rawValue).")
+    case .failedAnswer:
+      return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
+    case .invalid:
+      return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "The task does not allow this decision.")
+    case .limit:
+      return CommandError(code: CLIErrorCode.taskReturnLimit, message: "The task has already been returned twice.")
+    case .holderGone:
+      return CommandError(
+        code: CLIErrorCode.taskHolderGone, message: "The holder is gone. Use task move or task cancel.")
+    case .full:
+      return CommandError(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
     }
   }
 

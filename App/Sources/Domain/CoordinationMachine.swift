@@ -77,6 +77,8 @@ nonisolated struct CoordinationMachine {
 
 nonisolated enum TaskReviewFailure: Error, Equatable {
   case stale, invalid, limit, holderGone, full
+  case alreadyDecided(TaskDecision)
+  case failedAnswer
 }
 
 /// A nil change replays the original operation. Text lives in immutable files, including
@@ -108,14 +110,15 @@ extension CoordinationMachine {
       if (decision == .accepted && input.action == .accept) || (decision == .cancelled && input.action == .cancel) {
         return nil
       }
-      throw TaskReviewFailure.invalid
+      throw TaskReviewFailure.alreadyDecided(decision)
     }
     var next = record
     let kind: String
     var body: (name: String, text: String)?
     switch input.action {
     case .accept:
-      guard case .completed(_, .succeeded, _, _, _) = record else { throw TaskReviewFailure.invalid }
+      guard case .completed(_, let outcome, _, _, _) = record else { throw TaskReviewFailure.invalid }
+      guard outcome == .succeeded else { throw TaskReviewFailure.failedAnswer }
       task.decision = .accepted
       kind = "accepted"
     case .return:

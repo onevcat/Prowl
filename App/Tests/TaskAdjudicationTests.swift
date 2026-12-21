@@ -21,6 +21,48 @@ struct TaskAdjudicationTests {
     }
   }
 
+  @Test func readHintNamesBothAuthorizedPanes() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let outsider = UUID()
+    let handler = TaskCommandHandler(store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: outsider) })
+    let request = CommandEnvelope(output: .json, command: .task(.init(action: .read, id: id)))
+    let denied = await handler.handle(envelope: request, context: .init(callerProcessID: 1))
+    let external = await handler.handle(envelope: request)
+    #expect(denied.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(external.error?.code == CLIErrorCode.dispatchContextRequired)
+    #expect(
+      denied.error?.message == "Run this command in the pane that holds this task or the pane that dispatched it.")
+    #expect(external.error?.message == denied.error?.message)
+  }
+
+  @Test func invalidDecisionNamesTheActualConflict() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let handler = TaskCommandHandler(store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) })
+    func decide(_ action: TaskInput.Action, on key: String) async -> CommandResponse {
+      let input = TaskInput(action: action, id: key, assignment: 1, submission: 1)
+      return await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+    }
+
+    try answer(store, id, 1)
+    #expect(await decide(.accept, on: id).ok)
+    let accepted = await decide(.cancel, on: id)
+    #expect(accepted.error?.code == CLIErrorCode.taskInvalidDecision)
+    #expect(accepted.error?.message == "This task has already been accepted.")
+
+    let failedID = try bind(store)
+    try answer(store, failedID, 1, failed: true)
+    let failed = await decide(.accept, on: failedID)
+    #expect(failed.error?.code == CLIErrorCode.taskInvalidDecision)
+    #expect(failed.error?.message == "A failed answer cannot be accepted.")
+    #expect(await decide(.cancel, on: failedID).ok)
+    let cancelled = await decide(.accept, on: failedID)
+    #expect(cancelled.error?.code == CLIErrorCode.taskInvalidDecision)
+    #expect(cancelled.error?.message == "This task has already been cancelled.")
+  }
+
   private let giver = UUID()
   private let worker = AgentDispatchBinding(
     surfaceID: UUID(),
@@ -130,7 +172,7 @@ struct TaskAdjudicationTests {
     for number in 1...3 {
       try answer(store, id, number, failed: true)
       let accept = TaskInput(action: .accept, id: id, assignment: number, submission: number)
-      #expect(throws: TaskReviewFailure.invalid) { try store.reviewTask(accept, caller: giver) }
+      #expect(throws: TaskReviewFailure.failedAnswer) { try store.reviewTask(accept, caller: giver) }
       let request = TaskInput(action: .return, id: id, assignment: number, submission: number, reason: "redo")
       if number < 3 {
         _ = try store.reviewTask(request, caller: giver) { _ in }
