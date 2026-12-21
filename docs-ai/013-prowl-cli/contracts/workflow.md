@@ -101,13 +101,14 @@ be valid (`WORKFLOW_INVALID`, `details` = the validate payload) and enabled
   `current` role is `SOURCE_REQUIRED`.
 - **Bindings** are frozen before any side effect, in role declaration order. `current`: the
   source pane, which must not belong to another active run (`PANE_BUSY`), must not hold a
-  pending dispatch record (`DISPATCH_PENDING`; an activation is a dispatch record and a pane
-  holds one at a time — #733 D4), and must host a detected agent when a `message` step to it
+  pending workflow step from a previous run (`DISPATCH_PENDING`), and must host a detected
+  agent when a `message` step to it
   survives the skips (`AGENT_NOT_FOUND`); a bare shell is a valid source otherwise. `pick`:
   `--role <role>=<pN|pane UUID>` is required (`INVALID_ARGUMENT`), inside the source worktree
   (`TARGET_NOT_FOUND`), hosting a detected agent (`AGENT_NOT_FOUND`), not the source pane or
   another bound pane (`INVALID_ARGUMENT`), not in another run (`PANE_BUSY`), not holding a
-  pending dispatch (`DISPATCH_PENDING`). `launch`: `--role <role>=<profile name|UUID|auto>`
+  pending workflow step (`DISPATCH_PENDING`). Both roles allow an open ordinary dispatch.
+  `launch`: `--role <role>=<profile name|UUID|auto>`
   (`PROFILE_NOT_FOUND`, `PROFILE_NOT_UNIQUE`), else the remembered binding for the role's
   requirements digest, else a profile matching `suggest`, else the repository's Recommended
   profile; every candidate is re-validated (exists, enabled, satisfies `agents`, its runtime
@@ -128,7 +129,7 @@ be valid (`WORKFLOW_INVALID`, `details` = the validate payload) and enabled
 
 ### `deliver` attribution (decision W3)
 
-1. The caller pane (socket peer ancestry) and its pending dispatch record identify the
+1. The caller pane (socket peer ancestry) and its pending workflow step record identify the
    activation; the machine then checks the token (`TOKEN_REQUIRED`, `TOKEN_INVALID`) and the
    body (`OUTPUT_INVALID`, `OUTPUT_TOO_LARGE`, `VERDICT_REQUIRED`). A pane whose record is not
    a waiting workflow activation is `STEP_NOT_EXPECTING`.
@@ -145,7 +146,8 @@ be valid (`WORKFLOW_INVALID`, `details` = the validate payload) and enabled
 The response is sent only after the output reached the run directory (decision W1): a cancel
 or skip that lands while it is being written answers `STEP_NOT_EXPECTING`, a write failure
 `WORKFLOW_FAILED`; a client that disconnects first sees `REQUEST_CANCELLED` while the run
-continues. `agents dispatch-complete` from a pane that owes a workflow delivery is refused with
+continues. `agents dispatch-complete` settles only an ordinary dispatch. When the pane
+owes only a workflow delivery, the command is refused with
 `WORKFLOW_DELIVERY_REQUIRED` whose message carries the replacement `deliver` command.
 
 ### `status` (decision W5)
@@ -355,7 +357,7 @@ schema is printed alone, pretty-printed.
 | `RUN_NOT_FOUND` | `cancel` / manual `deliver` of a run that is not live; `status <id>` of a run neither live nor recorded; `status` from a pane outside any active run. |
 | `STEP_NOT_EXPECTING` / `TOKEN_REQUIRED` / `TOKEN_INVALID` / `ROLE_MISMATCH` | `deliver` attribution, see above. |
 | `OUTPUT_INVALID` / `OUTPUT_TOO_LARGE` / `VERDICT_REQUIRED` | `deliver` body validation (dsl-spec §5): empty body, above the cap, or a `strict` step's requirements. |
-| `WORKFLOW_DELIVERY_REQUIRED` | `agents dispatch-complete` from a pane whose pending record is a workflow activation. |
+| `WORKFLOW_DELIVERY_REQUIRED` | `agents dispatch-complete` from a pane whose only pending record is a workflow activation. |
 | `REQUEST_CANCELLED` / `REQUEST_CONFLICT` | The socket peer disconnected while `deliver` waited for persistence; an in-app request id collision (never expected). |
 | `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` | Selector resolution (`list`, `run`). |
 | `PATH_NOT_FOUND` / `INVALID_ARGUMENT` | `validate` path is missing or is not a workflow bundle; malformed `--role` / `--input` / `--skip`, conflicting selectors, a non-UUID run id, half a manual target. |

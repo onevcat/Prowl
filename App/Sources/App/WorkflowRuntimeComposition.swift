@@ -283,7 +283,7 @@ extension ProwlApp {
   /// the wait started: a fresh exact `turn-ended` ends it at once, a detector-only idle view must
   /// stay stable for two seconds, `working` keeps waiting, an exact `needs-input` or a heuristic
   /// `blocked` that persists for the blocked grace ends the wait as blocked, and a pane that holds
-  /// someone else's pending dispatch record ends it as `dispatchPending`.
+  /// another pending workflow step ends it as `dispatchPending`.
   @MainActor
   private static func waitForWorkflowRole(
     surfaceID: UUID,
@@ -298,7 +298,7 @@ extension ProwlApp {
     while !Task.isCancelled {
       let snapshot = makeWorkflowConditionSnapshot(
         surfaceID: surfaceID, terminalManager: terminalManager, storeBox: storeBox)
-      let pending = terminalManager.pendingAgentDispatchSnapshot(surfaceID: surfaceID)?.record.id
+      let pending = terminalManager.pendingWorkflowStepID(surfaceID: surfaceID)
       if let outcome = policy.observe(snapshot, pendingDispatchID: pending, elapsedMilliseconds: elapsed) {
         return outcome
       }
@@ -373,7 +373,7 @@ extension ProwlApp {
     if let dispatchID {
       do {
         try terminalManager.bindAgentDispatch(
-          dispatchID: dispatchID, target: TabResolvedTarget(from: target))
+          dispatchID: dispatchID, target: TabResolvedTarget(from: target), purpose: .workflowStep)
       } catch {
         rollback(closing: launched.surfaceID)
         return .failure(.failed("the launch activation could not be bound: \(error)"))
@@ -514,7 +514,7 @@ extension ProwlApp {
         }
       },
       pendingDispatchID: { surfaceID in
-        terminalManager.pendingAgentDispatchSnapshot(surfaceID: surfaceID)?.record.id
+        terminalManager.pendingWorkflowStepID(surfaceID: surfaceID)
       },
       busySurfaceIDs: reservations.pending(
         for: appStore.state.workflowRuns, isLive: { terminalManager.isSurfaceLive($0) }),
@@ -552,7 +552,7 @@ extension ProwlApp {
         sessions: { Array(appStore.state.workflowRuns.sessions.values) },
         send: { appStore.send(.workflowRuns($0)) },
         pendingDispatchID: {
-          terminalManager.pendingAgentDispatchSnapshot(surfaceID: $0)?.record.id
+          terminalManager.pendingWorkflowStepID(surfaceID: $0)
         },
         worktreeRoots: {
           workflowRunRoots(of: Array(appStore.state.repositories.repositories)).map {
@@ -572,7 +572,9 @@ extension ProwlApp {
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager
   ) -> CommandError? {
-    guard let dispatchID = terminalManager.pendingAgentDispatchSnapshot(surfaceID: surfaceID)?.record.id else {
+    guard terminalManager.pendingAgentDispatchSnapshot(surfaceID: surfaceID) == nil,
+      let dispatchID = terminalManager.pendingWorkflowStepID(surfaceID: surfaceID)
+    else {
       return nil
     }
     return WorkflowRuntimeCoordinator.deliveryRefusal(

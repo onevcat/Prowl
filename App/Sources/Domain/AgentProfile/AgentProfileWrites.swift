@@ -42,9 +42,9 @@ nonisolated extension UserGlobalSettings {
 }
 
 nonisolated extension AgentProfile {
-  /// Changes the runtime. Model, effort, literal CLI arguments, environment overrides and
-  /// the unrestricted approval belong to the runtime that was selected, so they are reset:
-  /// the new CLI needs its own explicit confirmation before it can bypass safeguards.
+  /// Changes the runtime. Model, effort, literal CLI arguments, environment overrides, the
+  /// unrestricted approval and folder trust belong to the runtime that was selected, so they
+  /// are reset: the new CLI needs its own explicit confirmation before it can bypass safeguards.
   mutating func changeRuntime(to newRuntime: AgentProfileRuntime) {
     guard runtime != newRuntime else { return }
     runtime = newRuntime
@@ -53,6 +53,7 @@ nonisolated extension AgentProfile {
     extraArguments = ""
     environmentOverrides = []
     executionMode = .standard
+    trustsProjectFolders = false
     if AgentRuntimeAdapterRegistry.profileAdapter(for: newRuntime)?.supportsAccountIsolation != true {
       bindsDedicatedHome = false
     }

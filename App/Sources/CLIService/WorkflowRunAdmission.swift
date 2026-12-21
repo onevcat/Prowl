@@ -38,7 +38,7 @@ struct WorkflowAdmissionEnvironment {
   let recommendation: @MainActor (URL) -> (designated: UUID?, lastLaunched: UUID?)
   let rememberedBinding: @MainActor (WorkflowBindingMemoryKey) -> UUID?
   let detectedAgent: @MainActor (UUID) -> WorkflowDetectedAgent?
-  /// The pending dispatch record a pane holds, if any (#733 D4: one per surface).
+  /// Only a pending workflow step can block admission, after the active-run check.
   let pendingDispatchID: @MainActor (UUID) -> String?
   /// Panes bound in active runs (dsl-spec §10: one run per pane).
   let busySurfaceIDs: Set<UUID>
@@ -531,13 +531,12 @@ enum WorkflowRunAdmission {
       return nil
     }
 
-    /// A pane with a pending record cannot open an activation (#733 D4) — the record's owner
-    /// must finish first; refusing here keeps the run from looping on `roleBusy`.
+    /// A finished run may still have a queued effect retiring its last step.
     private func pendingDispatch(_ dispatchID: String, pane: String) -> WorkflowAdmissionFailure {
       .init(
         code: CLIErrorCode.dispatchPending,
-        message: "\(pane) still holds pending dispatch \(dispatchID); complete it "
-          + "(`prowl agents dispatch-complete`) or abandon it (`prowl agents dispatch-abandon`) before starting a run."
+        message: "\(pane) still holds workflow step receipt \(dispatchID). "
+          + "Wait for the previous workflow step to settle before starting a run."
       )
     }
 

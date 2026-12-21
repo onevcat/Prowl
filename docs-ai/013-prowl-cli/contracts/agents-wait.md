@@ -20,8 +20,10 @@ prowl agents dispatch-complete --outcome succeeded|failed --summary <text> [--js
 ```
 
 `--summary` is required, control-free, and limited to 32768 UTF-8 bytes. The app resolves the
-socket peer ancestry to the caller's pane and completes that pane's current pending record;
-with no pending record it addresses the pane's most recently issued record so an identical
+socket peer ancestry to the caller's pane and completes its current ordinary dispatch.
+A pending workflow step has a separate ID and takes only `workflow deliver`. If the step is
+the only outstanding record, completion returns `WORKFLOW_DELIVERY_REQUIRED`. Otherwise,
+with no pending record it addresses the pane's most recent ordinary dispatch so an identical
 retry replays its receipt and a conflicting one fails. A caller outside any pane fails with
 `DISPATCH_CONTEXT_REQUIRED`; a pane that never held a dispatch fails with
 `DISPATCH_NOT_FOUND`. The launch child still receives `PROWL_DISPATCH_ID`, and the CLI
@@ -48,7 +50,7 @@ followed by Enter) where other control bytes are stripped or reinterpreted.
 
 Checks run in this order, before any text is typed:
 
-1. `DISPATCH_PENDING` when the pane already holds a pending record; `error.details.record`
+1. `DISPATCH_PENDING` when the pane already holds a pending ordinary dispatch; `error.details.record`
    carries it. The existing record is never overwritten — complete, abandon, or lose it first.
 2. `AGENT_NOT_FOUND` when the pane hosts no detected agent (no appearance grace: the command
    targets an agent that already exists); `AGENT_GONE` when the surface is closed.
@@ -83,7 +85,7 @@ typed text.
 
 Every later rule is unchanged: `agents wait --dispatch`, `dispatch-abandon`,
 `DISPATCH_NEEDS_INPUT`, `DISPATCH_INCOMPLETE`, `AGENT_GONE`, and persistence apply to the
-new record exactly as to a launch record. One pending record per surface is enforced by the
+new record exactly as to a launch record. One pending ordinary dispatch per surface is enforced by the
 store on binding (`surfacePending`), so a launch and a re-dispatch can never race for one pane.
 
 ## Explicit abandonment
@@ -93,9 +95,12 @@ prowl agents dispatch-abandon --dispatch <id> --reason <text> [--json]
 ```
 
 Abandonment terminalizes only the coordinator's retained record. It does not stop, close,
-succeed, or fail the worker. A retry against an already terminal record (completed, abandoned,
-or gone) fails with `DISPATCH_ALREADY_TERMINAL`; later completion is rejected.
-Abandonment accepts both pending and interrupted records. The app that owns the data folder
+succeed, or fail the worker. It accepts pending ordinary dispatches and interrupted records
+of either kind. A pending workflow step returns `DISPATCH_SOURCE_MISMATCH`. Use
+`workflow cancel <run-id>` to end the run. An identical abandonment replays the receipt.
+Other terminal records return `DISPATCH_ALREADY_TERMINAL`. Later completion is rejected.
+
+The app that owns the data folder
 retains bound dispatches across restarts without a count limit. When storage is unavailable
 (for example, another instance owns the folder), Prowl warns and uses a separate in-memory
 store. Only that fallback evicts the oldest terminal record at 256 entries and refuses a new

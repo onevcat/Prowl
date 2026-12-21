@@ -266,7 +266,8 @@ func updateWorktreeName(
       detail: worktree.detail,
       location: worktree.location,
       repositoryLocation: worktree.repositoryLocation,
-      createdAt: worktree.createdAt
+      createdAt: worktree.createdAt,
+      isGitCheckout: worktree.isGitCheckout
     )
     repository = Repository(
       id: repository.id,

@@ -198,7 +198,7 @@ command is useful alone.
 | A2 | Messages to a working agent | S–M | T1 | [In review, #1260](008-a2-agent-messages.md) |
 | A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
 | T2 | Coordination harness and scenario files | M | A3, T1 | [In review, #1262](009-coordination-harness.md) |
-| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | Planned |
+| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [In review, #1264](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
@@ -207,7 +207,7 @@ command is useful alone.
 | A6a | Durable agent identity and resume | M | A3 | Planned |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
-| A9 | Folder trust option for profiles | S–M | — | Planned |
+| A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |
 
 [A1a-review]: 004-worktree-create.md
 [A1b-review]: 005-worktree-archive.md

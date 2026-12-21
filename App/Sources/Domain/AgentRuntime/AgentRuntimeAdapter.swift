@@ -25,6 +25,10 @@ nonisolated protocol AgentRuntimeAdapter: Sendable {
   /// Adapters exposing the picker must render every listed mode, including
   /// inverse guarded flags for CLIs whose default is auto-approved.
   var executionModeOptions: [AgentExecutionMode] { get }
+  /// The verified way to make the runtime trust its launch folder for one process (docs-ai
+  /// 103/007). Nil when the runtime has none: a Profile of it cannot turn on Trust Project
+  /// Folders.
+  var projectTrust: AgentProjectTrustMapping? { get }
   var accountIsolation: AgentProfileHomeRelocation? { get }
   var signalHooks: AgentSignalHookCapability? { get }
   var reasoningEffortSuggestions: [String] { get }
@@ -40,6 +44,7 @@ nonisolated extension AgentRuntimeAdapter {
   var supportsModelSelection: Bool { false }
   var supportsReasoningEffort: Bool { false }
   var executionModeOptions: [AgentExecutionMode] { [] }
+  var projectTrust: AgentProjectTrustMapping? { nil }
   var accountIsolation: AgentProfileHomeRelocation? { nil }
   var signalHooks: AgentSignalHookCapability? { nil }
   var reasoningEffortSuggestions: [String] { [] }
@@ -101,6 +106,16 @@ nonisolated struct AgentProfileHomeRelocation: Equatable, Sendable {
     guard !sessionRootRelativePath.isEmpty else { return home }
     return home.appending(path: sessionRootRelativePath, directoryHint: .isDirectory)
   }
+}
+
+/// The arguments that make a runtime trust its launch folder for one process (docs-ai 103/007).
+/// The arguments must be accepted before any other argument: the launch boundary inserts them
+/// first, after it knows the launch folder.
+nonisolated struct AgentProjectTrustMapping: Equatable, Sendable {
+  let arguments: [String]
+  /// The first version of the runtime that accepts `arguments`. Prowl does not test the
+  /// installed version; the editor names this one.
+  let minimumVersion: String
 }
 
 nonisolated enum AgentExecutionMode: String, Codable, CaseIterable, Equatable, Identifiable, Sendable {
@@ -1027,6 +1042,13 @@ nonisolated private struct PiRuntimeAdapter: AgentRuntimeAdapter {
   let displayName = "Pi"
   let supportsModelSelection = true
   let supportsReasoningEffort = true
+  /// `--approve` trusts the project-local resources of the launch folder for this process only
+  /// and saves nothing to `~/.pi/agent/trust.json`. An older Pi refuses the unknown option and
+  /// does not start.
+  let projectTrust: AgentProjectTrustMapping? = AgentProjectTrustMapping(
+    arguments: ["--approve"],
+    minimumVersion: "0.79.0"
+  )
   let accountIsolation: AgentProfileHomeRelocation? = AgentProfileHomeRelocation(
     environmentVariable: "PI_CODING_AGENT_DIR"
   )

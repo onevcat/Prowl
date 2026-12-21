@@ -52,6 +52,24 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
   let surfaceID: UUID
   let target: TabTarget
   let evidenceEpoch: UUID
+
+  nonisolated enum Purpose: String, Codable, Sendable {
+    case dispatch
+    case workflowStep
+  }
+
+  var purpose: Purpose = .dispatch
+}
+
+extension AgentDispatchBinding {
+  nonisolated init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    surfaceID = try values.decode(UUID.self, forKey: .surfaceID)
+    target = try values.decode(TabTarget.self, forKey: .target)
+    evidenceEpoch = try values.decode(UUID.self, forKey: .evidenceEpoch)
+    // A3 recorded the caller, which can be the same for either purpose.
+    purpose = try values.decodeIfPresent(Purpose.self, forKey: .purpose) ?? .dispatch
+  }
 }
 
 nonisolated struct AgentDispatchSnapshot: Equatable, Sendable {
@@ -134,7 +152,7 @@ nonisolated enum AgentDispatchStoreError: Error, Equatable, Sendable {
   case sourceMismatch
   case alreadyCompleted
   case alreadyTerminal
-  /// The surface already holds a pending record; a second one would let two assignments
+  /// The surface already holds a pending record for this purpose; a second one would let two assignments
   /// race for the same receipt.
   case surfacePending
 }
@@ -265,7 +283,7 @@ final class AgentDispatchStore {
   func bind(dispatchID: String, binding: AgentDispatchBinding) throws {
     guard var entry = entries[dispatchID] else { throw AgentDispatchStoreError.notFound }
     let machine = CoordinationMachine(snapshot: entry.snapshot)
-    let occupied = pendingDispatchID(surfaceID: binding.surfaceID) != nil
+    let occupied = pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
     guard case .bind(let binding) = try machine.apply(.bind(binding, occupied: occupied), at: now()) else { return }
     // A later step can be the first use of this pane after the disk recovers.
     for (id, settlement) in deferred
@@ -294,9 +312,17 @@ final class AgentDispatchStore {
     }
   }
 
-  /// The one pending record bound to the surface, if any.
-  func pendingSnapshot(surfaceID: UUID) -> AgentDispatchSnapshot? {
-    pendingDispatchID(surfaceID: surfaceID).flatMap { entries[$0]?.snapshot }
+  /// A step and an ordinary dispatch can share a pane, never a receipt.
+  func pendingSnapshot(
+    surfaceID: UUID, purpose: AgentDispatchBinding.Purpose = .dispatch
+  ) -> AgentDispatchSnapshot? {
+    guard
+      let id = issuanceOrder.first(where: { id in
+        guard let snapshot = entries[id]?.snapshot, let binding = snapshot.binding else { return false }
+        return snapshot.record.state == .pending && binding.surfaceID == surfaceID && binding.purpose == purpose
+      })
+    else { return nil }
+    return entries[id]?.snapshot
   }
 
   /// Completes the caller pane's current pending record. Without one, the pane's most
@@ -307,20 +333,16 @@ final class AgentDispatchStore {
     outcome: DispatchCompletionOutcome,
     summary: String
   ) throws -> AgentDispatchMutationResult {
-    guard let dispatchID = pendingDispatchID(surfaceID: surfaceID) ?? latestDispatchID(surfaceID: surfaceID)
+    guard let dispatchID = pendingSnapshot(surfaceID: surfaceID)?.record.id ?? latestDispatchID(surfaceID: surfaceID)
     else { throw AgentDispatchStoreError.notFound }
     return try complete(dispatchID: dispatchID, outcome: outcome, summary: summary, callerSurfaceID: surfaceID)
   }
 
-  private func pendingDispatchID(surfaceID: UUID) -> String? {
-    issuanceOrder.first { dispatchID in
-      guard let entry = entries[dispatchID] else { return false }
-      return entry.snapshot.record.state == .pending && entry.snapshot.binding?.surfaceID == surfaceID
-    }
-  }
-
   private func latestDispatchID(surfaceID: UUID) -> String? {
-    issuanceOrder.last { entries[$0]?.snapshot.binding?.surfaceID == surfaceID }
+    issuanceOrder.last {
+      guard let binding = entries[$0]?.snapshot.binding else { return false }
+      return binding.surfaceID == surfaceID && binding.purpose == .dispatch
+    }
   }
 
   func complete(
@@ -331,6 +353,7 @@ final class AgentDispatchStore {
   ) throws -> AgentDispatchMutationResult {
     guard deferred[dispatchID]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     guard let current = entries[dispatchID]?.snapshot else { throw AgentDispatchStoreError.notFound }
+    guard current.binding?.purpose != .workflowStep else { throw AgentDispatchStoreError.sourceMismatch }
     return try settle(
       current, event: .complete(callerSurfaceID, outcome, summary),
       actor: "pane:" + callerSurfaceID.uuidString)
@@ -339,6 +362,9 @@ final class AgentDispatchStore {
   func abandon(dispatchID: String, reason: String) throws -> AgentDispatchMutationResult {
     guard deferred[dispatchID]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     guard let current = try lookup(dispatchID) else { throw AgentDispatchStoreError.notFound }
+    if current.record.state == .pending, current.binding?.purpose == .workflowStep {
+      throw AgentDispatchStoreError.sourceMismatch
+    }
     return try settle(current, event: .abandon(reason), actor: CoordinationStore.actor)
   }
 
@@ -616,11 +642,12 @@ final class AgentDispatchStore {
 
   private func publishTerminal(_ snapshot: AgentDispatchSnapshot, dispatchID: String) {
     guard var entry = entries[dispatchID] else { return }
-    // Only the latest receipt on a live pane is needed for id-less retries.
+    // Only the latest receipt per purpose on a live pane is needed for id-less retries.
     let detached = !issuanceOrder.contains(dispatchID)
     if coordination != nil, !detached, let surfaceID = snapshot.binding?.surfaceID {
       let older = issuanceOrder.filter {
         $0 != dispatchID && entries[$0]?.snapshot.binding?.surfaceID == surfaceID
+          && entries[$0]?.snapshot.binding?.purpose == snapshot.binding?.purpose
           && entries[$0]?.snapshot.record.isTerminal == true
       }
       for id in older { remove(dispatchID: id) }

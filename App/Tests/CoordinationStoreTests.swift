@@ -289,11 +289,24 @@ struct CoordinationStoreTests {
     do {
       let clock = TestClock()
       let owner = try CoordinationStore(baseDirectory: root)
-      let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+      var stampedClose = false
+      let store = AgentDispatchStore(
+        coordination: owner,
+        now: {
+          stampedClose = true
+          return Date()
+        },
+        coalescingClock: clock)
       let id = try store.issue().record.id
       try store.bind(dispatchID: id, binding: binding)
+      // The next timestamp and the first write attempt happen in one main-actor turn.
+      // A pending row alone cannot tell us whether the fault has fired yet.
+      stampedClose = false
       store.surfaceClosed(surfaceID: binding.surfaceID)
-      await clock.advance(by: .milliseconds(300))
+      await waitUntil(minimumPolls: 1) {
+        await clock.advance(by: .milliseconds(300))
+        return stampedClose
+      }
       #expect(try owner.dispatch(id: id)?.record.state == .pending)
       try recover(owner)
       if winner == "completed" {
@@ -301,7 +314,11 @@ struct CoordinationStoreTests {
       } else if winner == "abandoned" {
         _ = try store.abandon(dispatchID: id, reason: "stop")
       }
-      await clock.run()
+      // Give the retry its turn even when another write already won.
+      await waitUntil(minimumPolls: 1) {
+        await clock.advance(by: .milliseconds(300))
+        return store.snapshot(dispatchID: id)?.record.isTerminal == true
+      }
       #expect(try owner.dispatch(id: id)?.record.state.rawValue == winner)
     }
     let database = try CoordinationDatabase(directory: root.appending(path: "state"))
@@ -373,5 +390,56 @@ struct CoordinationStoreTests {
 
   private func temporaryRoot() -> URL {
     FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  }
+}
+
+extension CoordinationStoreTests {
+  @Test func a3AndStepBindingsSurviveOneRestartWithoutReclaimingThePane() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+      let database = try CoordinationDatabase(directory: root.appending(path: "state"))
+      try database.migrate()
+      let legacy = try #require(String(data: JSONEncoder().encode(binding), encoding: .utf8))
+      try database.run(
+        "INSERT INTO dispatches VALUES ('old', '1', json_remove(?, '$.purpose'), 'pending', '1', '', '')",
+        [legacy])
+      var step = binding
+      step.purpose = .workflowStep
+      let encoded = try #require(String(data: JSONEncoder().encode(step), encoding: .utf8))
+      try database.run("INSERT INTO dispatches VALUES ('step', '2', ?, 'pending', '2', '', '')", [encoded])
+    }
+    let store = AgentDispatchStore.live(baseDirectory: root)
+    let old = try #require(store.snapshot(dispatchID: "old"))
+    let step = try #require(store.snapshot(dispatchID: "step"))
+    #expect(old.binding?.purpose == .dispatch)
+    #expect(step.binding?.purpose == .workflowStep)
+    #expect(old.record.state == .interrupted && step.record.state == .interrupted)
+    #expect(store.pendingSnapshot(surfaceID: binding.surfaceID) == nil)
+    #expect(store.pendingSnapshot(surfaceID: binding.surfaceID, purpose: .workflowStep) == nil)
+    #expect(try store.abandon(dispatchID: "step", reason: "retire").snapshot.record.state == .abandoned)
+    #expect(try store.abandon(dispatchID: "step", reason: "retire").replayed)
+  }
+
+  @Test func aStepCannotAnswerOrEvictAnOrdinaryReceipt() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = AgentDispatchStore.live(baseDirectory: root)
+    let task = try store.issue().record.id
+    try store.bind(dispatchID: task, binding: binding)
+    var step = binding
+    step.purpose = .workflowStep
+    let id = try store.issue().record.id
+    try store.bind(dispatchID: id, binding: step)
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.complete(dispatchID: id, outcome: .succeeded, summary: "task", callerSurfaceID: step.surfaceID)
+    }
+    _ = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "task")
+    store.settleWorkflow(dispatchID: id, result: .delivered("step"))
+    let replay = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "task")
+    #expect(replay.replayed && replay.snapshot.record.id == task)
+    let database = try #require(store.coordination)
+    #expect(try database.dispatch(id: id)?.binding?.purpose == .workflowStep)
+    #expect(try database.dispatch(id: task)?.binding?.purpose == .dispatch)
   }
 }

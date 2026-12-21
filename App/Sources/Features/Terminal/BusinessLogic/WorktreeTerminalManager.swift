@@ -161,7 +161,7 @@ final class WorktreeTerminalManager {
     var latestContext: FrozenAgentProfileLaunchContext?
     for attempt in 0..<2 {
       let context: FrozenAgentProfileLaunchContext
-      switch terminalState.freezeAgentProfileLaunchContext(request) {
+      switch terminalState.freezeAgentProfileLaunchContext(request, targetIsGitCheckout: worktree.isGitCheckout) {
       case .success(let value): context = value
       case .failure(let error): return .failure(error)
       }
@@ -801,7 +801,9 @@ final class WorktreeTerminalManager {
     try agentDispatchStore.issue()
   }
 
-  func bindAgentDispatch(dispatchID: String, target: TabResolvedTarget) throws {
+  func bindAgentDispatch(
+    dispatchID: String, target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
+  ) throws {
     guard let surfaceID = UUID(uuidString: target.paneID) else {
       throw AgentDispatchStoreError.bindingMissing
     }
@@ -810,7 +812,7 @@ final class WorktreeTerminalManager {
     }
     let target = TabTarget(from: target)
     if let existing = snapshot.binding {
-      guard existing.surfaceID == surfaceID, existing.target == target else {
+      guard existing.surfaceID == surfaceID, existing.target == target, existing.purpose == purpose else {
         throw AgentDispatchStoreError.alreadyBound
       }
       try agentDispatchStore.bind(dispatchID: dispatchID, binding: existing)
@@ -820,7 +822,7 @@ final class WorktreeTerminalManager {
       throw AgentDispatchStoreError.alreadyTerminal
     }
     // Starting an epoch retires the pane's evidence, so reject a second assignment first.
-    guard agentDispatchStore.pendingSnapshot(surfaceID: surfaceID) == nil else {
+    guard agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: purpose) == nil else {
       throw AgentDispatchStoreError.surfacePending
     }
     let evidenceEpoch: UUID
@@ -837,7 +839,7 @@ final class WorktreeTerminalManager {
       binding: AgentDispatchBinding(
         surfaceID: surfaceID,
         target: target,
-        evidenceEpoch: evidenceEpoch
+        evidenceEpoch: evidenceEpoch, purpose: purpose
       )
     )
   }
@@ -846,7 +848,9 @@ final class WorktreeTerminalManager {
   /// current evidence epoch in one main-actor step (docs-ai 064.014). Unlike a prompted
   /// launch this never begins a new epoch: the generation that will report the receipt is
   /// the one the pane holds now, so its hook and cooperative signals keep counting.
-  func issueAgentDispatch(boundTo target: TabResolvedTarget) throws -> AgentDispatchSnapshot {
+  func issueAgentDispatch(
+    boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
+  ) throws -> AgentDispatchSnapshot {
     guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID) else {
       throw AgentDispatchStoreError.bindingMissing
     }
@@ -855,7 +859,7 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
-    guard agentDispatchStore.pendingSnapshot(surfaceID: surfaceID) == nil else {
+    guard agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: purpose) == nil else {
       throw AgentDispatchStoreError.surfacePending
     }
     let issued = try agentDispatchStore.issue()
@@ -865,7 +869,7 @@ final class WorktreeTerminalManager {
         binding: AgentDispatchBinding(
           surfaceID: surfaceID,
           target: TabTarget(from: target),
-          evidenceEpoch: evidenceEpoch
+          evidenceEpoch: evidenceEpoch, purpose: purpose
         )
       )
     } catch {
@@ -911,6 +915,10 @@ final class WorktreeTerminalManager {
 
   func agentDispatchSnapshot(dispatchID: String) -> AgentDispatchSnapshot? {
     agentDispatchStore.snapshot(dispatchID: dispatchID)
+  }
+
+  func pendingWorkflowStepID(surfaceID: UUID) -> String? {
+    agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: .workflowStep)?.record.id
   }
 
   func pendingAgentDispatchSnapshot(surfaceID: UUID) -> AgentDispatchSnapshot? {

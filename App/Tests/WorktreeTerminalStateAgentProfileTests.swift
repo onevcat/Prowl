@@ -140,7 +140,7 @@ struct WorktreeTerminalStateAgentProfileTests {
       plan: makePlan(dedicatedHome: nil),
       placement: .tab(background: false)
     )
-    let frozen = try state.freezeAgentProfileLaunchContext(request).get()
+    let frozen = try state.freezeAgentProfileLaunchContext(request, targetIsGitCheckout: true).get()
     #expect(state.isAgentProfileLaunchContextValid(frozen))
 
     #expect(state.focusSurface(id: first.surfaceID))

@@ -11,6 +11,10 @@ nonisolated struct Worktree: Identifiable, Hashable, Sendable {
   let repositoryLocation: RepositoryLocation
   let createdAt: Date?
   let isMain: Bool
+  /// False for the folder that stands in for a repository without worktrees of its own (a plain
+  /// folder or a workspace, `Repository.terminalWorktree`), also when that folder has a `.git`
+  /// entry. Folder trust only applies to a Git checkout (docs-ai 103/007).
+  let isGitCheckout: Bool
 
   nonisolated init(
     id: String,
@@ -18,9 +22,11 @@ nonisolated struct Worktree: Identifiable, Hashable, Sendable {
     detail: String,
     location: RepositoryLocation,
     repositoryLocation: RepositoryLocation,
-    createdAt: Date? = nil
+    createdAt: Date? = nil,
+    isGitCheckout: Bool = true
   ) {
     self.id = id
+    self.isGitCheckout = isGitCheckout
     self.name = name
     self.detail = detail
     self.location = location
@@ -67,7 +73,8 @@ nonisolated struct Worktree: Identifiable, Hashable, Sendable {
     detail: String,
     workingDirectory: URL,
     repositoryRootURL: URL,
-    createdAt: Date? = nil
+    createdAt: Date? = nil,
+    isGitCheckout: Bool = true
   ) {
     self.init(
       id: id,
@@ -75,7 +82,8 @@ nonisolated struct Worktree: Identifiable, Hashable, Sendable {
       detail: detail,
       location: .local(workingDirectory),
       repositoryLocation: .local(repositoryRootURL),
-      createdAt: createdAt
+      createdAt: createdAt,
+      isGitCheckout: isGitCheckout
     )
   }
 

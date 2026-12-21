@@ -61,7 +61,7 @@ nonisolated struct WorkflowPendingDelivery: Equatable, Sendable {
 nonisolated struct WorkflowDeliveryRequest: Equatable, Sendable {
   let requestID: UUID
   let runID: UUID
-  /// The activation the caller pane's pending dispatch resolved to; nil for a manual delivery.
+  /// The activation the caller pane's pending workflow record resolved to; nil for a manual delivery.
   let ordinal: Int?
   let selector: WorkflowDeliverySelector
   let body: String
@@ -648,7 +648,7 @@ struct WorkflowRunsFeature {
             .roleUnavailable(
               ordinal: ordinal,
               .activationUnavailable(
-                "the pane already holds pending dispatch \(dispatchID); complete or abandon it first"))))
+                "the pane is still settling workflow step receipt \(dispatchID)"))))
       case .cancelled:
         break
       }
