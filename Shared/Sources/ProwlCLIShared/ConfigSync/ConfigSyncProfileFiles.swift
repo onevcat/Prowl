@@ -27,22 +27,41 @@ nonisolated public struct SyncProfileFile: Equatable, Sendable, Identifiable {
   fileprivate var isCodex: Bool { runtime == "codex" }
 }
 
+/// A saved profile as `config/profiles/<UUID>/profile.json` describes it. Only the fields that
+/// decide its Dedicated Home files are read.
+nonisolated public struct SavedProfileSummary: Equatable, Sendable, Identifiable {
+  public let id: UUID
+  public let name: String
+  public let runtime: String
+  public let bindsDedicatedHome: Bool
+  /// The folder name under `config/profiles/`, as it is on disk.
+  public let directory: String
+
+  /// A bound Codex or Claude Code profile with a name: the two verified home layouts (docs-ai
+  /// 102.007). Sync of home files and bundled skill links use the same rule.
+  public var hasDedicatedHomeFiles: Bool {
+    bindsDedicatedHome && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && (runtime == "codex" || runtime == "claude")
+  }
+}
+
 nonisolated extension ConfigSyncPaths {
   private struct Profile: Decodable {
     let id: UUID
     let name: String
     let runtime: String
-    let bindsDedicatedHome: Bool
+    let bindsDedicatedHome: Bool?
   }
 
-  /// Read the same UUID folders as the app store. The CLI also applies links with the app closed.
-  public func profileFiles() -> [SyncProfileFile] {
+  /// Read the same UUID folders as the app store, in folder name order. A folder whose
+  /// `profile.json` is missing, unreadable or has another ID is left out.
+  public func savedProfiles() -> [SavedProfileSummary] {
     let profiles = config.appending(path: "profiles")
     guard kind(config) == .typeDirectory, kind(profiles) == .typeDirectory,
       let names = try? FileManager.default.contentsOfDirectory(atPath: profiles.path)
     else { return [] }
     var seen: Set<UUID> = []
-    var files: [SyncProfileFile] = []
+    var result: [SavedProfileSummary] = []
     for name in names.sorted() {
       guard let id = UUID(uuidString: name), seen.insert(id).inserted else { continue }
       let folder = profiles.appending(path: name)
@@ -50,10 +69,31 @@ nonisolated extension ConfigSyncPaths {
       guard kind(folder) == .typeDirectory, kind(json) == .typeRegular,
         let data = try? Data(contentsOf: json),
         let profile = try? JSONDecoder().decode(Profile.self, from: data),
-        profile.id == id, profile.bindsDedicatedHome,
-        !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        profile.runtime == "codex" || profile.runtime == "claude"
+        profile.id == id
       else { continue }
+      result.append(
+        SavedProfileSummary(
+          id: id, name: profile.name, runtime: profile.runtime,
+          bindsDedicatedHome: profile.bindsDedicatedHome ?? false, directory: name))
+    }
+    return result
+  }
+
+  /// `<root>/agent-profiles/<UUID>`: the launch planner derives the same path from the ID.
+  public func dedicatedHome(for id: UUID) -> URL {
+    root.appending(path: "agent-profiles").appending(path: id.uuidString)
+  }
+
+  /// `config/profiles/<directory>/<filename>`: the portable item that a managed home link names.
+  public func portableProfileItem(directory: String, filename: String) -> URL {
+    config.appending(path: "profiles/\(directory)/\(filename)")
+  }
+
+  /// The CLI also applies links with the app closed.
+  public func profileFiles() -> [SyncProfileFile] {
+    var files: [SyncProfileFile] = []
+    for profile in savedProfiles() where profile.hasDedicatedHomeFiles {
+      let folder = config.appending(path: "profiles").appending(path: profile.directory)
       let instructions = profile.runtime == "codex" ? "AGENTS.md" : "CLAUDE.md"
       let other = profile.runtime == "codex" ? "CLAUDE.md" : "AGENTS.md"
       for filename in [instructions, "skills", other] {
@@ -61,13 +101,38 @@ nonisolated extension ConfigSyncPaths {
         let active = filename != other
         guard active || portable else { continue }
         var file = SyncProfileFile(
-          profileID: id, profileName: profile.name, filename: filename,
-          isPortable: portable, isActive: active, runtime: profile.runtime, directory: name)
+          profileID: profile.id, profileName: profile.name, filename: filename,
+          isPortable: portable, isActive: active, runtime: profile.runtime, directory: profile.directory)
         file.linkState = ProfileItem(paths: self, file: file).linkState
         files.append(file)
       }
     }
     return files
+  }
+
+  /// The exclude line of a bundled skill link in a synced skills folder (`prowl skills install`).
+  public static func skillLinkExcludeLine(directory: String, skillID: String) -> String {
+    "/profiles/\(directory)/skills/\(skillID)"
+  }
+
+  /// `true` for a link that `prowl skills install` put in a synced skills folder: a direct child
+  /// `profiles/<UUID>/skills/<id>` that is a link to the skill `<id>` of a Prowl app bundle, with
+  /// its exact line in `.git/info/exclude`. Git does not store it, so it is not linked content.
+  public func isExcludedSkillLink(_ relativePath: String) -> Bool {
+    let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    guard parts.count == 4, parts[0] == "profiles", UUID(uuidString: parts[1]) != nil, parts[2] == "skills",
+      !parts[3].isEmpty, !parts[3].hasPrefix(".")
+    else { return false }
+    let link = config.appending(path: relativePath)
+    guard kind(link) == .typeSymbolicLink,
+      let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+    else { return false }
+    let resolved =
+      destination.hasPrefix("/")
+      ? destination : link.deletingLastPathComponent().appending(path: destination).path
+    return ProwlSkills.isAppBundleSkillPath(resolved, skillID: parts[3])
+      && ConfigSyncLocalExclude.contains(
+        Self.skillLinkExcludeLine(directory: parts[1], skillID: parts[3]), in: config)
   }
 
   /// Never move user content in response to a pull. A collision affects only that item.
@@ -127,9 +192,9 @@ private nonisolated struct ProfileItem {
   private let manager = FileManager.default
 
   private var base: URL { paths.root.appending(path: "agent-profiles") }
-  private var home: URL { base.appending(path: file.profileID.uuidString) }
+  private var home: URL { paths.dedicatedHome(for: file.profileID) }
   var local: URL { home.appending(path: file.filename) }
-  private var target: URL { paths.config.appending(path: file.id) }
+  private var target: URL { paths.portableProfileItem(directory: file.directory, filename: file.filename) }
   private var expected: FileAttributeType { file.isSkills ? .typeDirectory : .typeRegular }
 
   var linkState: SyncProfileFile.LinkState {
@@ -165,13 +230,24 @@ private nonisolated struct ProfileItem {
     }
   }
 
-  private func validate(_ url: URL) throws {
-    guard kind(url) == expected else { throw unsafePath }
-    guard file.isSkills else { return }
-    try validateDirectory(url)
+  /// A link in a local skills folder blocks the move. The usual one is a bundled skill link.
+  private var skillLinkInFolder: ConfigSyncError {
+    ConfigSyncError(
+      ConfigSyncErrorCode.failed,
+      "Cannot move \(local.path): links are in the folder, for example a skill link from `prowl skills install`. "
+        + "Run `prowl skills uninstall --profile \"\(file.profileName)\"` first, move the folder, "
+        + "then run `prowl skills install --profile \"\(file.profileName)\"` again.")
   }
 
-  private func validateDirectory(_ folder: URL) throws {
+  /// `allowsSkillLinks`: a synced folder can hold the excluded links of `prowl skills install`.
+  /// A move never allows them, because Git would then store a link.
+  private func validate(_ url: URL, allowsSkillLinks: Bool = false) throws {
+    guard kind(url) == expected else { throw unsafePath }
+    guard file.isSkills else { return }
+    try validateDirectory(url, allowsSkillLinks: allowsSkillLinks)
+  }
+
+  private func validateDirectory(_ folder: URL, allowsSkillLinks: Bool) throws {
     var pending = [folder]
     while let directory = pending.popLast() {
       for entry in try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
@@ -179,6 +255,13 @@ private nonisolated struct ProfileItem {
         switch kind(entry) {
         case .typeRegular: continue
         case .typeDirectory: pending.append(entry)
+        case .typeSymbolicLink:
+          if allowsSkillLinks, directory == folder,
+            paths.isExcludedSkillLink("\(file.id)/\(entry.lastPathComponent)")
+          {
+            continue
+          }
+          throw allowsSkillLinks ? unsafePath : skillLinkInFolder
         default: throw unsafePath
         }
       }
@@ -264,7 +347,7 @@ private nonisolated struct ProfileItem {
     }
     try checkHome(create: false)
     do {
-      try validate(target)
+      try validate(target, allowsSkillLinks: true)
     } catch {
       // A checkout can replace an already linked item with a link to an arbitrary path.
       if apply, hasManagedLink { unlink(local.path) }

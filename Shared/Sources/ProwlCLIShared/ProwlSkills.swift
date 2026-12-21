@@ -61,10 +61,23 @@ nonisolated public enum ProwlSkillsError: Error, Equatable, Sendable, LocalizedE
 }
 
 nonisolated public enum ProwlSkills {
+  /// The folder in `Contents/Resources` of the app that holds the bundled skills.
+  public static let resourcesDirectoryName = "skills"
+
   public static func bundled(resourcesURL: URL) throws -> [BundledSkill] {
     try bundled(
-      skillsURL: resourcesURL.appending(path: "skills", directoryHint: .isDirectory)
+      skillsURL: resourcesURL.appending(path: resourcesDirectoryName, directoryHint: .isDirectory)
     )
+  }
+
+  /// `true` when `path` has the layout of a bundled skill in any copy of the app:
+  /// `<name>.app/Contents/Resources/skills/<skillID>`. The path does not have to exist.
+  public static func isAppBundleSkillPath(_ path: String, skillID: String) -> Bool {
+    let components = URL(filePath: path).standardizedFileURL.pathComponents.filter { $0 != "/" }
+    guard components.count >= 5 else { return false }
+    let tail = Array(components.suffix(5))
+    return tail[0].count > ".app".count && tail[0].hasSuffix(".app")
+      && tail[1] == "Contents" && tail[2] == "Resources" && tail[3] == resourcesDirectoryName && tail[4] == skillID
   }
 
   public static func skill(id: String, resourcesURL: URL) throws -> BundledSkill? {

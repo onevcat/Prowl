@@ -158,7 +158,12 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
         enumerator.skipDescendants()
         continue
       }
-      if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink { links.append(path) }
+      // An excluded bundled skill link (`prowl skills install`) is not in Git, so it is not a warning.
+      if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink,
+        !paths.isExcludedSkillLink(path)
+      {
+        links.append(path)
+      }
     }
     return (links.sorted(), embedded.sorted())
   }
