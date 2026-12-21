@@ -10,11 +10,23 @@ import Foundation
 import ProwlCLIShared
 
 struct SendCommand: ParsableCommand {
-  /// Whether stdin has data to read now: poll(2) with a zero timeout.
+  /// Whether stdin has bytes to read now. poll(2) with a zero timeout also reports a pipe
+  /// that is closed and empty as readable (its end of file), so the count of bytes that
+  /// are ready decides.
   private static func stdinHasData() -> Bool {
     var pfd = pollfd(fd: fileno(stdin), events: Int16(POLLIN), revents: 0)
-    return poll(&pfd, 1, 0) > 0 && (pfd.revents & Int16(POLLIN)) != 0
+    guard poll(&pfd, 1, 0) > 0, (pfd.revents & Int16(POLLIN)) != 0 else { return false }
+    var available: Int32 = 0
+    guard ioctl(fileno(stdin), fionread, &available) == 0 else { return false }
+    return available > 0
   }
+
+  // Swift does not import the FIONREAD macro.
+  #if canImport(Darwin)
+  private static let fionread: UInt = 0x4004_667F  // _IOR('f', 127, int)
+  #else
+  private static let fionread: UInt = 0x541B
+  #endif
 
   /// The text to send and where it came from: the argument, or else stdin.
   ///

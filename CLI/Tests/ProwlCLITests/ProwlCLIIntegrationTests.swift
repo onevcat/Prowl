@@ -3173,6 +3173,30 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(input.source, .argv)
   }
 
+  func testSendWithTextAndAClosedEmptyPipeUsesTheText() throws {
+    // A closed pipe is readable at its end, but it has no text.
+    let socketPath = temporarySocketPath(suffix: "send-eof")
+    let (requestData, result) = try runWithMockServer(
+      socketPath: socketPath,
+      response: try sendResponse(source: "argv", characters: 2),
+      args: ["send", "--target", "p3", "hi", "--no-wait", "--json"],
+      stdin: .data(Data())
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr + result.stdout)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .send(let input) = envelope.command else { return XCTFail("Expected send command envelope") }
+    XCTAssertEqual(input.text, "hi")
+    XCTAssertEqual(input.source, .argv)
+  }
+
+  func testSendWithTextAndStdinThatHasTextIsRefused() throws {
+    let result = try runProwl(args: ["send", "--target", "p3", "hi", "--json"], stdin: .data(Data("pwd".utf8)))
+    XCTAssertNotEqual(result.exitCode, 0)
+    XCTAssertEqual(try jsonObject(from: result.stdout)["error"].flatMap { ($0 as? [String: Any])?["code"] as? String },
+                   CLIErrorCode.invalidArgument)
+  }
+
   func testSendWithoutTextFromAnEmptyPipeIsEmptyInput() throws {
     let result = try runProwl(args: ["send", "--json"], stdin: .data(Data()))
     XCTAssertNotEqual(result.exitCode, 0)
