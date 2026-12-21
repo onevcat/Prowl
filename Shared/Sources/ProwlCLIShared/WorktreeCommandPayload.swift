@@ -49,19 +49,26 @@ nonisolated public struct WorktreeCommandWarning: Codable, Sendable, Equatable {
 /// The `details` of a `WORKTREE_CREATE_FAILED` error when git, or the copy of files, failed,
 /// and of an `ARCHIVE_SCRIPT_FAILED` error.
 public struct WorktreeOutputTailDetails: Codable, Sendable, Equatable {
-  /// The last lines that the creation or the archive script printed, oldest first.
+  /// The last lines that the creation or the archive script printed, oldest first; empty
+  /// when it printed nothing.
   public let outputTail: [String]
+  /// `WORKTREE_CREATE_FAILED` only: the branch of the request that can remain after the
+  /// cleanup: Prowl made it and did not delete it, or Prowl does not know whether git made
+  /// it. Absent when no such branch remains.
+  public let keptBranch: String?
   /// `ARCHIVE_SCRIPT_FAILED` only: the exit code of the archive script. Absent when the
   /// script gave none.
   public let exitCode: Int32?
 
-  public init(outputTail: [String], exitCode: Int32? = nil) {
+  public init(outputTail: [String], keptBranch: String? = nil, exitCode: Int32? = nil) {
     self.outputTail = outputTail
+    self.keptBranch = keptBranch
     self.exitCode = exitCode
   }
 
   private enum CodingKeys: String, CodingKey {
     case outputTail = "output_tail"
+    case keptBranch = "kept_branch"
     case exitCode = "exit_code"
   }
 }

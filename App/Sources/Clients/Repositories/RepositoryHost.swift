@@ -111,6 +111,15 @@ nonisolated struct RepositoryHost: Sendable {
     return try await local.isBareRepository(localURL(repository))
   }
 
+  /// Creates a branch at `startPoint`; git refuses a name that exists. A failure other than
+  /// a `GitClientError` (a remote connection that drops) does not tell whether git made it.
+  func createBranch(named branchName: String, in repository: RepositoryLocation, startPoint: String) async throws {
+    if let host = try await remoteHost(repository) {
+      return try await host.createBranch(named: branchName, at: repository.path, startPoint: startPoint)
+    }
+    try await local.createBranch(branchName, localURL(repository), startPoint)
+  }
+
   func deleteLocalBranch(
     named branchName: String,
     in repository: RepositoryLocation,

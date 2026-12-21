@@ -53,7 +53,8 @@ struct WorktreeCreateIntegrationTests {
   ///
   /// The folder for new worktrees is behind a link (`worktrees` to `real-worktrees`): `wt`
   /// prints the path through the link, and git lists the physical path.
-  private func makeFixture() async throws -> Fixture {
+  /// `anotherTool` runs once, as another tool, at the first `git branch` or `wt` of a creation.
+  private func makeFixture(anotherTool: (@Sendable () throws -> Void)? = nil) async throws -> Fixture {
     let app = "\(home)/code/app"
     let notes = "\(home)/code/notes"
     let empty = "\(home)/code/empty"
@@ -89,6 +90,7 @@ struct WorktreeCreateIntegrationTests {
       ShellClient.live.runStream(executable, arguments, directory)
     }
     let creationGit = GitClient(shell: shell)
+    let pendingTool = LockIsolated(anotherTool)
     let store = Store(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
@@ -97,7 +99,20 @@ struct WorktreeCreateIntegrationTests {
       $0.repositoryPersistence.saveRepositoryEntries = { _ in }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.repositoryIconDetector.detect = { _ in nil }
-      $0.gitClient.createWorktreeStream = { creationGit.createWorktreeStream($0) }
+      $0.gitClient.createWorktreeStream = { request in
+        try? pendingTool.withValue { tool in
+          defer { tool = nil }
+          try tool?()
+        }
+        return creationGit.createWorktreeStream(request)
+      }
+      $0.gitClient.createBranch = { name, repoRoot, startPoint in
+        try pendingTool.withValue { tool in
+          defer { tool = nil }
+          try tool?()
+        }
+        try await GitClient.local.createBranch(named: name, for: repoRoot, startPoint: startPoint)
+      }
     }
     store.send(.loadPersistedRepositories)
     await waitUntil { store.state.snapshotPersistencePhase.hasLoadedLiveRepositories }
@@ -280,8 +295,8 @@ struct WorktreeCreateIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
-  /// `git worktree add -b` makes the branch before it refuses a destination that is a folder
-  /// with a file in it. Prowl refuses such a destination before git runs.
+  /// Git refuses a destination that is a folder with a file in it. Prowl refuses such a
+  /// destination before git makes the branch.
   @Test(.dependencies) func aDestinationThatIsNotEmptyMakesNoBranch() async throws {
     let fixture = try await makeFixture()
     let app = "\(home)/code/app"
@@ -300,10 +315,13 @@ struct WorktreeCreateIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
+  /// The creation made the branch, then `wt` failed: the cleanup deletes the branch, and
+  /// the error has the end of the output.
   @Test(.dependencies) func aFailureOfGitCarriesTheEndOfItsOutput() async throws {
     let fixture = try await makeFixture()
     let app = "\(home)/code/app"
-    // The parent of the destination is a file, so `wt` cannot make the folder.
+    // The parent of the destination is a file, so `wt` cannot make the folder. Prowl does
+    // not check this before git runs, so `git branch` made the branch first.
     try fileManager.createDirectory(at: fixture.baseDirectory, withIntermediateDirectories: true)
     let parent = fixture.baseDirectory.appending(path: "taken")
     try Data("kept\n".utf8).write(to: parent)
@@ -315,9 +333,29 @@ struct WorktreeCreateIntegrationTests {
     let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(!details.outputTail.isEmpty)
     #expect(details.outputTail.contains { $0.contains("taken") }, "\(details.outputTail)")
+    #expect(details.keptBranch == nil)
     #expect(fileManager.fileExists(atPath: parent.path(percentEncoded: false)))
     #expect(try git(["branch", "--list", "taken/topic"], in: app) == "")
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  /// Another tool makes the branch after the checks of Prowl and before its `git branch` (the
+  /// review of PR 1252). Git refuses the name: the creation fails with
+  /// `BRANCH_ALREADY_EXISTS`, and the branch of that tool stays.
+  @Test(.dependencies) func aBranchThatAnotherToolMakesDuringTheCreationStays() async throws {
+    let app = "\(home)/code/app"
+    let fixture = try await makeFixture(anotherTool: {
+      _ = try runFixtureGit(["branch", "theirs"], in: URL(filePath: app, directoryHint: .isDirectory))
+    })
+
+    let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "theirs"))
+
+    #expect(response.error?.code == CLIErrorCode.branchAlreadyExists, "\(String(describing: response.error))")
+    #expect(try git(["branch", "--list", "theirs"], in: app).contains("theirs"))
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    #expect(
+      !fileManager.fileExists(atPath: fixture.baseDirectory.appending(path: "theirs").path(percentEncoded: false)))
     expectTheMacIsAsItWas(fixture)
   }
 }

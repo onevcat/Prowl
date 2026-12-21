@@ -1606,7 +1606,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
         code: CLIErrorCode.worktreeCreateFailed,
         message: "git could not create the worktree.",
         details: try RawJSON(
-          encoding: WorktreeOutputTailDetails(outputTail: ["Preparing worktree", "fatal: could not create leading directories"]))
+          encoding: WorktreeOutputTailDetails(
+            outputTail: ["Preparing worktree", "fatal: could not create leading directories"], keptBranch: "topic"))
       )
     )
     let (_, failedResult) = try runWithMockServer(
@@ -1619,6 +1620,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       failedResult.stderr.contains("error [WORKTREE_CREATE_FAILED]: git could not create the worktree."),
       failedResult.stderr)
     XCTAssertTrue(failedResult.stderr.contains("  fatal: could not create leading directories"), failedResult.stderr)
+    XCTAssertTrue(failedResult.stderr.contains("  kept branch: topic"), failedResult.stderr)
 
     let ambiguous = CommandResponse(
       ok: false,

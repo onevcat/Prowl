@@ -16,6 +16,7 @@ enum GitOperation: String {
   case ignoredFileCount = "ignored_file_count"
   case untrackedFileCount = "untracked_file_count"
   case branchRename = "branch_rename"
+  case branchCreate = "branch_create"
   case branchDelete = "branch_delete"
   case lineChanges = "line_changes"
   case diffNameStatus = "diff_name_status"

@@ -203,6 +203,11 @@ nonisolated struct RemoteRepositoryHost: Sendable {
     try await git.isBareRepository(for: Self.url(path))
   }
 
+  /// One command on the host, as on this Mac.
+  func createBranch(named name: String, at path: String, startPoint: String) async throws {
+    try await git.createBranch(named: name, for: Self.url(path), startPoint: startPoint)
+  }
+
   /// The same rules as the local host: a branch that does not exist is not found, and
   /// `main`, `master` and the default branch of `origin` are protected. The local host
   /// ignores a failed default-branch read; here it fails the deletion, because a dropped

@@ -47,10 +47,28 @@ nonisolated enum WorktreeCreationOutcome: Equatable, Sendable {
 
   case created(Created)
   /// `outputTail` holds the last lines that the creation printed, oldest first.
-  case failed(WorktreeCreationFailure, outputTail: [String])
+  /// `keptBranch` is a branch that can remain after the cleanup: one that this attempt
+  /// made and the cleanup did not delete, or one that git can have made when the attempt
+  /// does not know the result of `git branch`. Nil when no branch of the attempt remains.
+  case failed(WorktreeCreationFailure, outputTail: [String], keptBranch: String? = nil)
 
   /// The lines of output that a failure keeps.
   static let outputTailLimit = 20
+}
+
+/// What a creation attempt knows about the branch that it asked git to make.
+nonisolated enum WorktreeCreationBranch: Equatable, Sendable {
+  /// `git branch` made it in this attempt, at `commit`. The cleanup deletes it.
+  case created(name: String, commit: String)
+  /// The attempt does not know whether git made it (the connection dropped). The cleanup
+  /// keeps it, and the failure names it.
+  case unconfirmed(String)
+
+  var name: String {
+    switch self {
+    case .created(let name, _), .unconfirmed(let name): name
+    }
+  }
 }
 
 /// The branch name that one worktree creation holds in its repository.

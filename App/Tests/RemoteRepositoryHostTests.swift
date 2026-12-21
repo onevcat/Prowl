@@ -289,6 +289,46 @@ struct RemoteRepositoryHostTests {
     #expect(try await host.deleteLocalBranch(named: "topic", in: location, force: true) == .deleted)
   }
 
+  /// A creation makes its branch first, as one command on the host. Git refuses a name that
+  /// exists, which proves that a success made the branch. A dropped connection keeps its
+  /// type, so the creation can tell a refusal from a result that it does not know.
+  @Test func aBranchIsMadeOnTheHostWithOneCommand() async throws {
+    let fixture = try await GitFixture()
+    defer { fixture.remove() }
+    try await fixture.git(["branch", "side"])
+    let commands = LockIsolated<[RemoteShellCommand]>([])
+    let lane = GitFixture.localLane
+    let recording = RemoteCommandLane(
+      run: { command, limits in
+        commands.withValue { $0.append(command) }
+        return try await lane.run(command, limits)
+      },
+      runScript: { try await lane.runScript($0, $1) })
+    let host = RepositoryHost(local: .testValue, remote: fixture.remoteClient(lane: recording))
+    let location = fixture.remoteLocation
+    let sideCommit = try #require(try await host.commitID(of: "side", in: location))
+    commands.setValue([])
+
+    try await host.createBranch(named: "topic", in: location, startPoint: "side")
+
+    #expect(commands.value.count == 1)
+    #expect(commands.value.first.map { Array($0.arguments.suffix(3)) } == ["branch", "topic", "side"])
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == sideCommit)
+
+    // Git refuses a name that exists, and keeps the branch as it was.
+    try await fixture.git(["commit", "-q", "--allow-empty", "-m", "next"])
+    await #expect(throws: GitClientError.self) {
+      try await host.createBranch(named: "topic", in: location, startPoint: "HEAD")
+    }
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == sideCommit)
+
+    let dropping = fixture.remoteClient(lane: lane.failing { $0.arguments.contains("branch") })
+    await #expect(throws: RemoteRepositoryHostError.connection(.unreachable)) {
+      try await RepositoryHost(local: .testValue, remote: dropping)
+        .createBranch(named: "other", in: location, startPoint: "side")
+    }
+  }
+
   @Test func aDroppedConnectionKeepsItsTypeAndDoesNotReadAsAnInvalidName() async throws {
     let fixture = try await GitFixture()
     defer { fixture.remove() }
@@ -453,18 +493,19 @@ struct RemoteRepositoryHostTests {
     #expect(try await host.worktrees(in: fixture.remoteLocation).map(\.name) == ["trunk"])
   }
 
-  /// Another creator on the host registers the same branch at the same destination just
-  /// before this attempt's `git worktree add`. This attempt fails, and its cleanup must
-  /// leave the winner's worktree and its uncommitted files alone.
+  /// Another creator on the host checks out the branch at the same destination just before
+  /// this attempt's `git worktree add`. This attempt fails, and its cleanup must leave the
+  /// winner's worktree and its uncommitted files alone. The branch is the one that this
+  /// attempt made, but git does not delete a branch that a worktree has checked out.
   @Test(.dependencies) func aFailedCreationNeverRemovesAWorktreeThatAnotherCreatorAdded() async throws {
     let fixture = try await GitFixture()
     defer { fixture.remove() }
     let wrapper = try fixture.gitWrapper(
       """
-      if [ "$3" = worktree ] && [ "$4" = add ] && [ "$5" = -b ] && [ ! -e "$PROWL_TEST_ROOT/raced" ]; then
+      if [ "$3" = worktree ] && [ "$4" = add ] && [ ! -e "$PROWL_TEST_ROOT/raced" ]; then
         touch "$PROWL_TEST_ROOT/raced"
-        "$PROWL_REAL_GIT" -C "$2" worktree add -q -b "$6" "$7" "$8"
-        echo dirty > "$7/keep-me.txt"
+        "$PROWL_REAL_GIT" -C "$2" worktree add -q "$5" "$6"
+        echo dirty > "$5/keep-me.txt"
       fi
       """)
     let result = try await fixture.createThroughTheReducer(branch: "feature", wrapper: wrapper)
@@ -473,6 +514,7 @@ struct RemoteRepositoryHostTests {
     let winner = fixture.root.path(percentEncoded: false).trimmingSuffix("/") + "/worktrees/feature"
     #expect(FileManager.default.fileExists(atPath: winner + "/keep-me.txt"))
     #expect(try await result.host.worktrees(in: fixture.remoteLocation).contains { $0.location.path == winner })
+    #expect(try await result.host.localBranchNames(in: fixture.remoteLocation).contains("feature"))
   }
 
   /// The connection drops after this attempt's own `git worktree add`: the host
@@ -487,6 +529,8 @@ struct RemoteRepositoryHostTests {
     let path = fixture.root.path(percentEncoded: false).trimmingSuffix("/") + "/worktrees/feature"
     #expect(!FileManager.default.fileExists(atPath: path))
     #expect(try await result.host.worktrees(in: fixture.remoteLocation).map(\.name) == ["trunk"])
+    // `git branch` made the branch in this attempt, so the cleanup deletes it.
+    #expect(try await result.host.localBranchNames(in: fixture.remoteLocation) == ["trunk"])
   }
 
   /// A remote worktree gets no automatic local shell, so its setup script never runs here.

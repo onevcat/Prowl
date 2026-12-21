@@ -481,6 +481,23 @@ struct CLIWorktreeCommandHandlerTests {
         ]))
   }
 
+  /// A branch that can remain after the cleanup is in the details, also without output.
+  @Test func aFailedCreationNamesTheBranchThatCanRemain() async throws {
+    let stub = AppStub()
+    stub.onStart = { stub, id in
+      stub.outcomes[id] = .failed(
+        .creationFailed("The remote host could not be reached."), outputTail: [], keptBranch: "topic")
+    }
+
+    let response = await send(makeHandler(stub))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.worktreeCreateFailed)
+    #expect(
+      try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
+        == WorktreeOutputTailDetails(outputTail: [], keptBranch: "topic"))
+  }
+
   @Test func aPlainFolderIsNotAGitRepository() async {
     let stub = AppStub()
     stub.repositories = [

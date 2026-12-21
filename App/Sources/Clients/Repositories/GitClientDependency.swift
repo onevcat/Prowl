@@ -28,6 +28,8 @@ struct GitClientDependency: Sendable {
       -> Worktree
   var createWorktreeStream: @Sendable (GitWorktreeCreateRequest) -> AsyncThrowingStream<GitWorktreeCreateEvent, Error>
   var removeWorktree: @Sendable (_ worktree: Worktree, _ deleteBranch: Bool) async throws -> URL
+  /// Fails when the branch exists; a success proves that the call made it.
+  var createBranch: @Sendable (_ branchName: String, _ repoRoot: URL, _ startPoint: String) async throws -> Void
   var deleteLocalBranch:
     @Sendable (_ branchName: String, _ repoRoot: URL, _ force: Bool) async throws
       -> LocalBranchDeletionOutcome
@@ -81,6 +83,9 @@ extension GitClientDependency: DependencyKey {
       try await localRemovalLimiter.run {
         try await GitClient.local.removeWorktree(worktree, deleteBranch: deleteBranch)
       }
+    },
+    createBranch: { branchName, repoRoot, startPoint in
+      try await GitClient.local.createBranch(named: branchName, for: repoRoot, startPoint: startPoint)
     },
     deleteLocalBranch: { branchName, repoRoot, force in
       try await localRemovalLimiter.run {

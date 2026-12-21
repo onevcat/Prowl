@@ -26,11 +26,11 @@ prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [-
 | `--branch` | Absent: the `.random` name source. Present: the `.explicit` source with its validation |
 | One creation per branch | `worktreeCreationReservations` holds the branch name of each attempt, by pending row, from its start until its cleanup ends (`creationCleanupFinished`). The names that other attempts hold count as branches that exist, so a second request fails with `BRANCH_ALREADY_EXISTS` before git runs, also after the first caller disconnected. Without it, two attempts for one branch both reach `git worktree add`, and the cleanup of the one that fails removes the worktree of the other. A generated name is held from the moment it is chosen; two creations that generate the same name in the same instant are not covered |
 | Retry after a stopped CLI | Documentation only: pass `--branch`, and after a stopped run look for the branch in `prowl list` before a new request. A request that joins a creation in flight for the same branch was not added. It covers only the time before the first creation ends (after that the branch exists and the request fails anyway), it needs a second waiter per outcome, and a request with another `--base` or `--fetch` would get a worktree that it did not ask for |
-| Branch after a failure | The attempt passed the validation, so no branch had the name before git ran. `createRandomWorktreeFailed` carries `createdBranch` once `wt` starts, and the cleanup deletes it with `git branch -d` (`force: false`) after it removed the worktree. A branch with commits of its own, a protected name (`main`, `master`, the default branch), and a branch that a worktree still has checked out stay. A failure before git ran deletes nothing. For a local repository, a destination that is a file or a folder that is not empty fails before git runs (`WorktreePlacementError.destinationNotEmpty`): `git worktree add -b` makes the branch before it refuses it. A creation from the Mac has the same cleanup |
+| Branch after a failure | The cleanup deletes only a branch that the attempt proved that it made. That no branch had the name when the attempt read the branches is no proof: another tool can make one after the read (and on a remote host an SSH round trip lies between the read and git). So the attempt makes the branch first, as its own step: `RepositoryHost.createBranch` runs `git branch <name> <start>`, which refuses a name that exists, with an atomic ref update. Only a success sets `WorktreeCreationBranch.created(name:commit:)`. Then `wt sw --path <destination>` checks out the branch that exists (`wt` stops with "branch exists without worktree" without `--path`, so the path goes also for the default placement). A `GitClientError` from `git branch` means that git refused: with the name now in the branch list it is `BRANCH_ALREADY_EXISTS`, else a creation failure; nothing is cleaned up. Any other error (a dropped connection) is `.unconfirmed`: the branch is kept and named. The cleanup reads the tip of a `.created` branch and deletes it with `git branch -D` only when the tip is still the start commit; `-d` would keep a branch from `origin/feature`, which `HEAD` does not contain. A moved tip, a protected name, and a branch that a worktree still has checked out stay. A branch that stays is in `WorktreeCreationOutcome.failed(keptBranch:)` and in `details.kept_branch`. No ownership comes from the text of git output. For a local repository, a destination that is a file or a folder that is not empty still fails before git runs (`WorktreePlacementError.destinationNotEmpty`), so it makes no branch. A creation from the Mac has the same flow and cleanup |
 | Lists from before a creation | `worktreeCreationGeneration` counts the creations that ended with a worktree, and `lastWorktreeCreationGenerations` keeps the value of the last one in each repository. A load (`repositoriesLoaded` with `readRepositoryIDs` nil, `openRepositoriesFinished`) and a remote poll (`remoteRepositoryRefreshed`) carry the value from their start. When a repository that the result read (not a remote repository that the load kept as it was) had a creation after that value, the result is not applied and changes no state: a full load reads again as a reload (`loadRepositories`), the load of an add reads again as the load of an add, and a poll starts a new poll at once. This replaces the flag `openLoadInvalidatedByCreation`, which a full load during an add cleared (a project removal starts one) |
-| `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, a background creation asks git for the commit of the final base ref (`rev-parse --verify --quiet <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac does not make this check |
+| `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, each creation asks git for the commit of the final base ref (`rev-parse --verify --quiet <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac makes the same check since the branch step needs the start commit; its failure is an alert. `git branch` gets the base ref by its name, so a remote-tracking branch becomes the upstream, as with `git worktree add -b` before; the cleanup compares with the commit of the check. A ref that moves between the check and `git branch` makes a branch that the cleanup keeps (the safe side) |
 | Ref that starts with `-` | `BASE_REF_NOT_FOUND` before the fetch, and no git command gets it: no branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add` read it as an option. `GitClient.commitID` also gives nil for it without git. The first version used `rev-parse --end-of-options`, which Git before 2.30 does not know: `--verify` then exits 1 for each ref, so each background creation on a remote host with such a Git (Ubuntu 20.04 has 2.25) failed with `BASE_REF_NOT_FOUND` |
-| Branch from `HEAD` | Without a base ref, `wt` starts the branch at `HEAD`. The check then asks for the commit of `HEAD`, so a repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
+| Branch from `HEAD` | Without a base ref, the branch starts at `HEAD`, as `wt` started it (`rev-parse HEAD`). The check asks for the commit of `HEAD`, and `git branch` gets that commit. A repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
 | `--fetch` | Forces the fetch. Absent: the global setting `fetchOriginBeforeWorktreeCreation`. The fetch is of the remote that the base ref names (`origin` for `origin/main`); a local base ref has no remote and nothing is fetched. A failed fetch does not stop the creation: the success payload has a `fetch_failed` warning |
 | Setup script | The first tab runs it, and `create tab` does not. A success says that the first tab exists, so a `create tab` that follows cannot take its place. The wait has a limit of 10 seconds; after that the command fails with `WORKTREE_CREATE_FAILED` and `details.created`. A success with a warning was the first design; the review replaced it, because a caller that reads only `ok` would then skip the setup script |
 | Returned id | One id from the start: `GitClient.listedWorktreeURL(forCreatedPath:)` gives a new local worktree the physical folder that git lists, also when the folder for worktrees is behind a link (`wt` prints the path through the link). The setup-script flag, the terminal state and the answer then use the same id. The reducer also marks the outcome as loaded only when the state has the worktree after a load that answered for its repository (`readRepositoryIDs`; a refresh of another remote repository is no evidence), and the handler waits for that mark for 30 seconds; after that the error says that the worktree exists (`details.created`, with `path` and `name`) |
@@ -109,8 +109,9 @@ Facts from the implementation:
 
 - The seven failure sends of the creation effect now go through
   `WorktreeCreationAttempt.failed`, which carries the origin and the structured failure. A
-  creation from the Mac behaves as before; `aCreationFromTheMacIsAsItWas` and the existing
-  `RepositoriesFeatureTests` hold that.
+  creation from the Mac behaves as before (since the third review round it also makes the
+  check of the base ref); `aCreationFromTheMacSelectsTheRowAndShowsAnAlert` and the
+  existing `RepositoriesFeatureTests` hold that.
 - A background creation sends `delegate(.selectedWorktreeChanged)` only when the selection
   did change (the person selected the pending row). That delegate resets the run-script
   prompt and the custom commands of the selected worktree in `AppFeature`.
@@ -133,6 +134,19 @@ Facts from the implementation:
   answered before its cleanup ended, and the two creation actions made different checks.
   `worktreeCreationTarget` now makes the checks for both. Each fix has a test that failed
   first, where the test could run against the old code.
+- The third review round of PR 1252 showed that the evidence of the branch cleanup was
+  not proof. The cleanup deleted the branch of the name when no branch had the name at the
+  validation (and, from the second round, at a read just before git). Another tool can
+  make the branch after that read: `wt sw` then stops with "branch exists without worktree",
+  or with `--path` checks out the branch of that tool, and the cleanup deleted the branch of
+  that tool. The rule now: delete only a branch that the request proved that it made;
+  when the result is unknown, keep the branch and name it in `details.kept_branch`, and
+  the manual says how to check and delete it. The proof is a separate `git branch` before
+  `wt` (see "Branch after a failure"); no `wt` change was needed. The read just before git
+  is gone. A remote creation costs one more command on the host. Regression tests:
+  `aBranchThatAnotherToolMadeAfterTheChecksIsNotDeleted` (reducer) and
+  `aBranchThatAnotherToolMakesDuringTheCreationStays` (real Git). They failed against a
+  reducer with the old ownership rule.
 - The Review Loop of the task found four gaps, which a second commit closes: two requests
   for one branch (the reservations above), the id of a worktree in a folder behind a link
   together with the success without a first tab, a redundant selection delegate after a
@@ -239,14 +253,18 @@ Known limits:
   (see the `long_running_command` fact above): an archive without `--force` closes a plain
   build, test run or development server. The contract, the manual and the skill tell the
   caller to look at the worktree first.
-- The cleanup deletes the branch of a failed attempt with `git branch -d`. A branch that
-  git cannot delete in this way (a worktree that the cleanup could not remove still has it
-  checked out) stays, and a second try with the same name gets `BRANCH_ALREADY_EXISTS`. A
-  branch that another tool made between the validation and `wt` is deleted when it has no
-  commits of its own; no commit is lost.
+- A branch that the cleanup keeps (a moved tip, a worktree that still has it checked out,
+  a protected name, or a remote `git branch` whose result is unknown) stays until a person
+  or the caller deletes it, and a second try with the same name gets
+  `BRANCH_ALREADY_EXISTS`. Manual cleanup is accepted: the failure names the branch.
+- The cleanup reads the tip and then runs `git branch -D`. A commit that lands on the
+  branch between these two commands is lost with the branch. The window is two git
+  commands on a branch that only this attempt has made; `git update-ref -d <ref> <old>`
+  would close it, but it does not refuse a branch that a worktree has checked out and
+  leaves the branch configuration.
 - A remote destination is not checked before git runs: the folder is on the host. There,
-  `git worktree add -b` can still make the branch before it refuses the destination, and
-  the cleanup deletes it.
+  `git branch` makes the branch and `wt` then refuses the destination; the cleanup deletes
+  the branch.
 - A path reference matches as text, after the CLI resolved `.` and `..`. An absolute path
   through a link that the app does not store (`/private/tmp/…` for `/tmp/…`) does not
   match. `create tab` has the same limit; use the id, the name, or `.`.

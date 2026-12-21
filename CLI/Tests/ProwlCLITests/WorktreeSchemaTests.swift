@@ -53,6 +53,13 @@ final class WorktreeSchemaTests: XCTestCase {
         encoding: WorktreeOutputTailDetails(outputTail: ["fatal: 'x' is already checked out at '/tmp/x'"]))
     )
     try assertValidity(try encoded(errorResponse(failed)), expected: true)
+    // A branch that the cleanup kept, also when the creation printed nothing.
+    let kept = CommandError(
+      code: CLIErrorCode.worktreeCreateFailed,
+      message: "The worktree could not be created: The remote host could not be reached.",
+      details: try RawJSON(encoding: WorktreeOutputTailDetails(outputTail: [], keptBranch: "topic"))
+    )
+    try assertValidity(try encoded(errorResponse(kept)), expected: true)
     let notLoaded = CommandError(
       code: CLIErrorCode.worktreeCreateFailed,
       message: "The worktree exists, but Prowl did not load it in time.",
@@ -76,6 +83,11 @@ final class WorktreeSchemaTests: XCTestCase {
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeOutputTailDetails(outputTail: ["a", "b"])), encoding: .utf8),
       #"{"output_tail":["a","b"]}"#)
+    XCTAssertEqual(
+      String(
+        data: try encoder.encode(WorktreeOutputTailDetails(outputTail: [], keptBranch: "feature/x")),
+        encoding: .utf8),
+      #"{"kept_branch":"feature/x","output_tail":[]}"#)
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeCreatedDetails(path: "/x", name: "n")), encoding: .utf8),
       #"{"created":true,"name":"n","path":"/x"}"#)
