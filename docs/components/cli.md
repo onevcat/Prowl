@@ -964,7 +964,9 @@ directory exists:
   `INSTALL_CONFLICT` and nothing changes.
 - When the profile's skills folder is synced (Settings › Sync › Dedicated Home Files), the
   link goes into the sync folder, and Prowl adds the line `/profiles/<id>/skills/<skill>` to
-  `~/.prowl/config/.git/info/exclude`, so the link stays on this Mac. `uninstall` removes the
+  `~/.prowl/config/.git/info/exclude`, so the link stays on this Mac. Sync keeps only a link
+  into a real Prowl app (an absolute path outside `~/.prowl` into a `.app` whose bundle id
+  is `com.onevcat.prowl` or `com.onevcat.prowl.*`) that Git really ignores. `uninstall` removes the
   link and that line. A skill folder that the sync repository already tracks is a conflict:
   it is a copy in the repository, and deleting it syncs the deletion to your other Macs. To
   move a local skills folder with links into sync, run `prowl skills uninstall --profile
@@ -993,7 +995,9 @@ JSON is `prowl.cli.skills.v1` with `data.action` = `list` | `install` | `uninsta
 and, for project scope, `.data.note`; `path` → `.data.skill.{id,name,audience,path}`.
 Reasons: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
 `source_not_app` (a synced folder and a CLI that does not run from the app bundle, for
-example with `PROWL_SKILLS_DIR`), `occupied`.
+example with `PROWL_SKILLS_DIR`), `not_ignored` (a synced folder where Git would store the
+link even with its exclude line, for example because of a `!` rule in a `.gitignore`),
+`occupied`.
 `PROWL_SKILLS_DIR` points the command at a different skills root for development.
 Settings › Agents › CLI & Skills › **Agent Skills** offers the same user-scope actions
 from the GUI (Install / Remove / Repair / Replace per skill × detected target) and shows
@@ -1602,6 +1606,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `RESOLUTION_NOT_STAGED` (`sync`) | A merge is in progress, and a resolved file is not staged. Stage it with `git add` (or `git rm`), then run the continue command again. |
 | `BEHIND_REMOTE` / `PUSH_REJECTED` (`sync`) | `push`: the remote has commits that this Mac does not have, or it changed during the push. Run `prowl sync` to pull them first. |
 | `REMOTE_BRANCH_MISSING` (`sync`) | The remote branch was deleted. Prowl does not create it again; run `sync setup git` again to start a new backup there. |
+| `SKILL_LINK_NOT_IGNORED` (`sync`) | A bundled skill link of `prowl skills install` in a synced skills folder has its `.git/info/exclude` line, but Git would still store it (a `!` rule in a `.gitignore`, or the link is tracked). Nothing is committed or pushed. Fix the ignore rule, or run `prowl skills uninstall --profile <name>`, then sync again. |
 | `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
 | `FINDINGS_BLOCK_COMMIT` / `FINDINGS_BLOCK_PUSH` (`sync`) | A value that looks like a token or a private key is in the changes or in an outgoing commit. `.error.details.findings[]` names the file and line, and `.error.details.advice` says how to remove it. Ask the user; repeat with `--allow-findings` only when the user confirms that it is not a secret. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |

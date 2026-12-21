@@ -91,29 +91,55 @@ Each profile is checked in this order before any change:
    not a folder → `conflict`, reason `home_unsafe`.
 2. `<home>/skills` absent → the command creates the folder. A real folder → local skills. A link
    whose destination is exactly `<root>/config/profiles/<UUID>/skills` (the managed link of
-   [102.007](../../102-config-sync-command/007-dedicated-home-files.md)) and that resolves to a
-   folder → **synced** skills. Any other link or a file → `conflict`, reason `skills_unsafe`.
-   Prowl never follows it.
-3. In a synced folder, a slot that the sync repository tracks (`git ls-files` is not empty) →
+   [102.007](../../102-config-sync-command/007-dedicated-home-files.md)), where
+   `config/profiles/<UUID>/skills` is a real folder (not a link; Git can deliver a link there) →
+   **synced** skills. Any other link or a file → `conflict`, reason `skills_unsafe`. Prowl never
+   follows it.
+3. In a synced folder, a slot that the sync repository tracks (`git ls-files` is not empty, also
+   when it lists the `skills` entry itself) →
    `conflict`, reason `tracked`; the message says that the copy is in the sync repository and that
    its deletion syncs to other Macs. A sync repository that Prowl cannot read →
-   `conflict`, reason `sync_unavailable`. For `install` and `list`, a bundled skill that is not in
-   an app bundle (`<name>.app/Contents/Resources/skills/<skill id>`, for example a
-   `PROWL_SKILLS_DIR` root) → `conflict`, reason `source_not_app`, because a pull rejects such a
-   link; use the CLI of the Prowl app. A local skills folder accepts any source, and `uninstall`
-   does not check the source.
+   `conflict`, reason `sync_unavailable`. For `install` and `list`, a bundled skill that does not
+   pass the **Prowl app rule** below (for example a `PROWL_SKILLS_DIR` root) → `conflict`, reason
+   `source_not_app`, because a pull rejects such a link; use the CLI of the Prowl app. A local
+   skills folder accepts any source, and `uninstall` does not check the source.
 4. The slot: absent → install; a link to this app → already installed; a dangling link → replace;
-   a link to the same skill in another copy of the app
-   (`<name>.app/Contents/Resources/skills/<skill id>`, for example Debug and Release) → replace;
-   any other link or a real file or folder → `conflict`, reason `occupied`.
+   a link to the same skill in another copy of the app that passes the Prowl app rule (for example
+   Debug and Release) → replace, and `uninstall` removes it; any other link (also a plain
+   `Foo.app/Contents/Resources/skills/<skill id>` folder without a Prowl `Info.plist`) or a real
+   file or folder → `conflict`, reason `occupied`, for `install` and `uninstall`.
+5. In a synced folder, `install` writes the missing exclude lines of the profile, asks Git about
+   every slot in one `git check-ignore --stdin -z --verbose --non-matching` call, and removes the
+   lines that it wrote. Each record is read; the exit code is not used. A slot that Git does not
+   ignore (a `!` negation in a `.gitignore` wins over `.git/info/exclude`) → `conflict`, reason
+   `not_ignored`; the message names the rule. This runs for all profiles before any link is
+   written, so `--profile` with several profiles stays all or nothing, and lines that existed
+   before stay.
+
+The **Prowl app rule** (`ProwlSkills.isProwlAppSkill`) decides the install source, a link to
+another app copy, and a link that a sync keeps. All of these must hold:
+
+- the path is absolute;
+- its real path (every link resolved) exists and is outside the data root (`~/.prowl`, which holds
+  `config/`), so no content of the sync repository can pass;
+- the real path is `<name>.app/Contents/Resources/skills/<skill id>`, and that `.app` has a
+  `Contents/Info.plist` whose `CFBundleIdentifier` is `com.onevcat.prowl` or starts with
+  `com.onevcat.prowl.` (Debug `com.onevcat.prowl.debug`, acceptance copies
+  `com.onevcat.prowl.acceptance.*`).
 
 All slots of one profile are all or nothing. For a synced folder, `install` makes sure that
 `<root>/config/.git/info/exclude` holds the exact line `/profiles/<UUID>/skills/<skill id>`
 before it creates the link (the line is added only when absent; the write is atomic), so Git never
 sees the link. `uninstall` removes the link and exactly that line; other lines stay. `list` never
-writes. A pull of config sync keeps such an excluded link and does not report it as linked
-content; it accepts only a direct child of the skills folder that points into a Prowl app bundle
-and has its exact exclude line. Moving a local skills folder that holds a link into sync still
+writes. A pull and `prowl sync status` of config sync keep such a link, and the sync warnings do not
+report it as linked content, only when all of these hold: it is a direct child
+`profiles/<UUID>/skills/<skill id>`, its destination (as written, not resolved) is absolute and
+passes the Prowl app rule, `.git/info/exclude` has its exact line, and Git really ignores it (one
+`git check-ignore` call for all such links; a tracked link or a negation fails, and an unknown
+answer fails). Any other link makes the folder unsafe, as before: the pull removes the managed
+home link and reports `PROFILE_FILE_CONFLICT`. Before each commit, a sync checks every link with an
+exact exclude line in the same way; if Git would store one, the commit stops with
+`SKILL_LINK_NOT_IGNORED` and nothing is committed or pushed. Moving a local skills folder that holds a link into sync still
 fails; the message says to run `prowl skills uninstall --profile <name>` first, move, then install
 again.
 
@@ -186,7 +212,7 @@ link to another copy of the app, and two more:
 | `status` | Meaning |
 | --- | --- |
 | `skipped` | The home does not exist yet (`reason: home_missing`). |
-| `conflict` | `install` refuses this slot. `reason` is `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`, `source_not_app`, or `occupied`. |
+| `conflict` | `install` refuses this slot. `reason` is `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`, `source_not_app`, `not_ignored`, or `occupied`. |
 
 `reason` is required for `skipped` and `conflict` and forbidden otherwise. `destination` is
 required for `installed_different_source` and `broken`, optional for `conflict` (a foreign link),

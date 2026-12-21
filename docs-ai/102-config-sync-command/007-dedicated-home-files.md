@@ -83,5 +83,7 @@ skills folders now exclude `.system/` for either starting runtime.
 [103.014](../103-agent-teams/014-a8-profile-skills.md) lets `prowl skills install` put a
 bundled skill link into a synced skills folder, with the exact line
 `/profiles/<UUID>/skills/<id>` in `.git/info/exclude`. A pull and the link warnings accept such a
-link only as a direct child of the skills folder that points into a Prowl app bundle and has its
-exact line. A move into sync still rejects every link.
+link only as a direct child of the skills folder with an absolute destination in a real Prowl app
+outside the data root (bundle id `com.onevcat.prowl` or `com.onevcat.prowl.*`), with its exact
+line, and that Git really ignores. A commit stops with `SKILL_LINK_NOT_IGNORED` when Git would
+store such a link. A move into sync still rejects every link.
