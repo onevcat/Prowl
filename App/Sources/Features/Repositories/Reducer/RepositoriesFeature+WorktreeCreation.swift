@@ -41,29 +41,12 @@ extension RepositoriesFeature {
       return .send(.worktreeCreation(.createRandomWorktreeInRepository(repository.id)))
 
     case .createRandomWorktreeInRepository(let repositoryID):
-      guard let repository = state.repositories[id: repositoryID] else {
-        state.alert = messageAlert(
-          title: String(localized: "Unable to create worktree"),
-          message: String(localized: "Unable to resolve a repository for the new worktree.")
-        )
-        return .none
-      }
-      guard repository.capabilities.supportsWorktrees else {
-        state.alert = messageAlert(
-          title: String(localized: "Unable to create worktree"),
-          message: String(localized: "This folder doesn't support worktrees.")
-        )
-        return .none
-      }
-      if let reason = repository.availability(of: .worktreeCreation).unavailableReason {
-        state.alert = messageAlert(title: String(localized: "Unable to create worktree"), message: reason.message)
-        return .none
-      }
-      if state.removingRepositoryIDs.contains(repository.id) {
-        state.alert = messageAlert(
-          title: String(localized: "Unable to create worktree"),
-          message: String(localized: "This repository is being removed.")
-        )
+      let repository: Repository
+      switch worktreeCreationTarget(repositoryID, state: state) {
+      case .success(let target):
+        repository = target
+      case .failure(let refusal):
+        state.alert = messageAlert(title: String(localized: "Unable to create worktree"), message: refusal.message)
         return .none
       }
       @Shared(.settingsFile) var settingsFile
@@ -288,24 +271,12 @@ extension RepositoriesFeature {
       if case .background(let requestID) = origin {
         state.awaitedBackgroundWorktreeCreationIDs.insert(requestID)
       }
-      guard let repository = state.repositories[id: repositoryID] else {
-        rejectWorktreeCreation(
-          .repositoryNotFound,
-          message: String(localized: "Unable to resolve a repository for the new worktree."),
-          origin: origin, state: &state)
-        return .none
-      }
-      // A creation from the Mac checks this before it reaches this action.
-      if origin != .interactive, !repository.capabilities.supportsWorktrees {
-        rejectWorktreeCreation(
-          .notGitRepository, message: String(localized: "This folder doesn't support worktrees."),
-          origin: origin, state: &state)
-        return .none
-      }
-      if state.removingRepositoryIDs.contains(repository.id) {
-        rejectWorktreeCreation(
-          .repositoryBeingRemoved, message: String(localized: "This repository is being removed."),
-          origin: origin, state: &state)
+      let repository: Repository
+      switch worktreeCreationTarget(repositoryID, state: state) {
+      case .success(let target):
+        repository = target
+      case .failure(let refusal):
+        rejectWorktreeCreation(refusal.failure, message: refusal.message, origin: origin, state: &state)
         return .none
       }
       let previousSelection = state.selectedWorktreeID
@@ -937,7 +908,41 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
   }
 }
 
+/// Why a worktree creation cannot start in a repository.
+nonisolated struct WorktreeCreationRefusal: Error, Equatable {
+  let failure: WorktreeCreationFailure
+  /// The text of the alert for the person on the Mac.
+  let message: String
+}
+
 extension RepositoriesFeature {
+  /// The repository for a new worktree, or why a creation cannot start in it. The menu, the
+  /// creation panel and a caller that waits make the same checks.
+  func worktreeCreationTarget(
+    _ repositoryID: Repository.ID, state: State
+  ) -> Result<Repository, WorktreeCreationRefusal> {
+    guard let repository = state.repositories[id: repositoryID] else {
+      return .failure(
+        WorktreeCreationRefusal(
+          failure: .repositoryNotFound,
+          message: String(localized: "Unable to resolve a repository for the new worktree.")))
+    }
+    guard repository.capabilities.supportsWorktrees else {
+      return .failure(
+        WorktreeCreationRefusal(
+          failure: .notGitRepository, message: String(localized: "This folder doesn't support worktrees.")))
+    }
+    if let reason = repository.availability(of: .worktreeCreation).unavailableReason {
+      return .failure(WorktreeCreationRefusal(failure: .creationFailed(reason.message), message: reason.message))
+    }
+    if state.removingRepositoryIDs.contains(repository.id) {
+      return .failure(
+        WorktreeCreationRefusal(
+          failure: .repositoryBeingRemoved, message: String(localized: "This repository is being removed.")))
+    }
+    return .success(repository)
+  }
+
   /// A creation that cannot start: an alert for the person on the Mac, the outcome for a
   /// caller that waits.
   func rejectWorktreeCreation(

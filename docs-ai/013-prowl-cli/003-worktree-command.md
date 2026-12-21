@@ -85,6 +85,14 @@ Facts from the implementation:
   (`GitRemoteMatcher.remoteToFetch`); before, it fetched nothing for them. The
   already-created details carry `id` (when the app has the worktree) and `host` (for a
   remote folder), because a bare path of a remote worktree names a folder of this Mac.
+- The review of PR 1252 found six more gaps, which the review-fix commits close: the
+  check of the base ref used `rev-parse --end-of-options` (Git 2.30 and later only), a
+  failed creation kept the branch that `git worktree add -b` made, a remote poll that
+  started before a creation could drop the new worktree, a full load during an add (from a
+  project removal) cleared the flag that protected the new worktree, a background failure
+  answered before its cleanup ended, and the two creation actions made different checks.
+  `worktreeCreationTarget` now makes the checks for both. Each fix has a test that failed
+  first, where the test could run against the old code.
 - The Review Loop of the task found four gaps, which a second commit closes: two requests
   for one branch (the reservations above), the id of a worktree in a folder behind a link
   together with the success without a first tab, a redundant selection delegate after a
