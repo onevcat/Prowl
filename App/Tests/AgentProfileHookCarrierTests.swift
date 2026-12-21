@@ -151,7 +151,7 @@ struct AgentProfileHookCarrierTests {
     #expect(paired.surfaceEnvironment[AgentProfileLaunchPlanner.dispatchCarrierName] == "dispatch-123")
     #expect(
       paired.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName]?
-        .contains("Prowl dispatch completion protocol v1") == true
+        .contains("prowl task read dispatch-123") == true
     )
     #expect(paired.invocation.arguments.last == paired.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName])
   }

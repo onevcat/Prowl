@@ -310,7 +310,7 @@ struct CLILifecycleCommandHandlerTests {
         launchRequest = request
         return .success(created)
       },
-      issueDispatch: {
+      issueDispatch: { _ in
         lifecycle.append("issue")
         return .success(
           DispatchPendingRecord(id: "d1", createdAt: "2026-08-23T02:00:00.000Z")
@@ -386,7 +386,7 @@ struct CLILifecycleCommandHandlerTests {
         return .success(base)
       },
       cancelProfilePreparation: { _ in cancelledPreparation = true },
-      issueDispatch: {
+      issueDispatch: { _ in
         issued = true
         return .failure(.capacityExceeded)
       },
@@ -431,7 +431,7 @@ struct CLILifecycleCommandHandlerTests {
         #expect(request.dispatchID == "d1")
         return .failure(.createFailed("Launch failed."))
       },
-      issueDispatch: {
+      issueDispatch: { _ in
         .success(DispatchPendingRecord(id: "d1", createdAt: "2026-08-23T02:00:00.000Z"))
       },
       cancelDispatch: { cancelled.append($0) },
@@ -472,7 +472,7 @@ struct CLILifecycleCommandHandlerTests {
         return .success(base)
       },
       cancelProfilePreparation: { _ in cancelledPreparation = true },
-      issueDispatch: { .failure(.capacityExceeded) },
+      issueDispatch: { _ in .failure(.capacityExceeded) },
       closeTab: { _, _ in true },
       closePane: { _, _ in true }
     )
@@ -511,7 +511,7 @@ struct CLILifecycleCommandHandlerTests {
         #expect(request.dispatchID == nil)
         return .success(target)
       },
-      issueDispatch: {
+      issueDispatch: { _ in
         issued = true
         return .failure(.capacityExceeded)
       },
@@ -556,7 +556,7 @@ struct CLILifecycleCommandHandlerTests {
         launchedPrompt = request.prompt
         return .success(target)
       },
-      issueDispatch: {
+      issueDispatch: { _ in
         issued = true
         return .failure(.capacityExceeded)
       },
@@ -607,7 +607,7 @@ struct CLILifecycleCommandHandlerTests {
       createPane: { _, _ in nil },
       profiles: { [profile] },
       launchAgentProfile: { _ in .success(created) },
-      issueDispatch: {
+      issueDispatch: { _ in
         .success(.init(id: "d1", createdAt: "2026-08-23T02:00:00.000Z"))
       },
       bindDispatch: { _, _ in .failure(.notFound) },
@@ -820,7 +820,7 @@ struct CLILifecycleCommandHandlerTests {
       launchAgentProfile: { _ in
         .failure(.invalidArgument("Agent Profile “Reviewer” does not support kickoff prompts."))
       },
-      issueDispatch: {
+      issueDispatch: { _ in
         .success(DispatchPendingRecord(id: "d1", createdAt: "2026-08-23T02:00:00.000Z"))
       },
       closeTab: { _, _ in true },

@@ -60,8 +60,6 @@ final class MessageCommandHandler: CommandHandler {
   private let readiness: Readiness
   private let deliver: Deliver
   private let makeID: @MainActor () -> String
-  /// A pane with a delivery in flight: a newer message waits behind it, so the order holds.
-  private var delivering: Set<String> = []
 
   init(
     queue: HeldMessageQueue,
@@ -125,12 +123,12 @@ final class MessageCommandHandler: CommandHandler {
       break
     }
     // A newer message never passes an older one for the same pane.
-    guard readiness == .ready, !queue.holds(target: target.paneID), !delivering.contains(target.paneID) else {
+    guard readiness == .ready, !queue.holds(target: target.paneID), !queue.delivering.contains(target.paneID) else {
       return hold(message, target: target)
     }
-    delivering.insert(target.paneID)
+    queue.delivering.insert(target.paneID)
     let outcome = await deliver(target, line)
-    delivering.remove(target.paneID)
+    queue.delivering.remove(target.paneID)
     switch outcome {
     case .submitted:
       return success(.delivered, message: message, target: target)
@@ -165,15 +163,15 @@ final class MessageCommandHandler: CommandHandler {
     guard case .success(let target) = resolveTarget(message.target) else {
       return .drop(cause: HeldMessageQueue.paneClosedCause)
     }
-    let line = AgentMessageLine.render(sender: message.sender, body: message.text)
+    let line = message.isTask ? message.text : AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
     case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
-    guard delivering.insert(target.paneID).inserted else { return .hold }
-    defer { delivering.remove(target.paneID) }
+    guard queue.delivering.insert(target.paneID).inserted else { return .hold }
+    defer { queue.delivering.remove(target.paneID) }
     switch await deliver(target, line) {
     case .submitted: return .delivered
     case .refused, .notInserted: return .hold

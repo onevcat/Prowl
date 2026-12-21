@@ -363,7 +363,7 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
     else {
       throw AgentProfileLaunchPlanError.dispatchRequiresPrompt
     }
-    let renderedPrompt = AgentDispatchPrompt.render(userPrompt: userPrompt)
+    let renderedPrompt = AgentDispatchPrompt.render(userPrompt: userPrompt, id: id)
     var arguments = invocation.arguments
     arguments[arguments.index(before: arguments.endIndex)] = renderedPrompt
     var environment = surfaceEnvironment
@@ -694,7 +694,7 @@ nonisolated enum AgentProfileLaunchPlanner {
       guard !dispatchID.isEmpty, !dispatchID.contains("\0") else {
         throw AgentProfileLaunchPlanError.dispatchRequiresPrompt
       }
-      effectiveIntent = .prompt(AgentDispatchPrompt.render(userPrompt: prompt))
+      effectiveIntent = .prompt(AgentDispatchPrompt.render(userPrompt: prompt, id: dispatchID))
     } else {
       effectiveIntent = intent
     }
@@ -805,30 +805,19 @@ nonisolated enum AgentProfileLaunchPlanner {
 }
 
 nonisolated enum AgentDispatchPrompt {
-  static let protocolVersion = 1
-  /// Origin marker on text Prowl types into a live agent.
   static let injectedPrefix = "[Prowl] "
 
-  /// The text `agents dispatch` types into an existing agent pane: the same prompt and
-  /// protocol block a prompted launch passes through argv, behind the origin marker so the
-  /// agent (and a person reading the transcript) can tell Prowl authored the line.
-  static func renderInjected(userPrompt: String) -> String {
-    injectedPrefix + render(userPrompt: userPrompt)
+  static func pointer(id: String) -> String {
+    "\(injectedPrefix)Task \(id). Read with prowl task read \(id). " + answer(id: id)
   }
 
-  static func render(userPrompt: String) -> String {
-    """
-    \(userPrompt)
+  static func render(userPrompt: String, id: String) -> String {
+    "\(userPrompt)\n\n---\nProwl task \(id). Check with prowl task read \(id).\n" + answer(id: id)
+  }
 
-    ---
-    Prowl dispatch completion protocol v\(protocolVersion):
-    Before ending this task, choose exactly one terminal outcome and make this command your final tool action:
-    prowl agents dispatch-complete --outcome succeeded|failed --summary "<concise result>"
-    Use succeeded only when the assigned work is complete and verified. Use failed when it cannot be completed.
-    Keep the required summary to a single line with no control characters, and explain the result clearly.
-    Do not omit the command; Prowl supplies its dispatch context
-    automatically.
-    """
+  private static func answer(id: String) -> String {
+    "Finish with prowl task done \(id) --assignment 1 --summary \"<result>\" "
+      + "or prowl task fail \(id) --assignment 1 --summary \"<reason>\"."
   }
 }
 

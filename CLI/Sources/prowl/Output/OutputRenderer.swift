@@ -95,7 +95,15 @@ enum OutputRenderer {
         return
       }
 
-      if response.command == "agents.dispatch-complete",
+      if response.command == "task.read", let data = response.data,
+        let task = try? data.decode(as: TaskReadPayload.self)
+      {
+        print("Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)")
+        print(task.prompt)
+        return
+      }
+
+      if ["agents.dispatch-complete", "task.done", "task.fail"].contains(response.command),
          let data = response.data,
          let payload = try? data.decode(as: DispatchCompleteCommandPayload.self)
       {
@@ -446,6 +454,9 @@ enum OutputRenderer {
       "  pane: \(payload.target.pane.id)",
       "  created: \(payload.dispatch.createdAt)",
     ]
+    if let status = payload.status, let assignment = payload.assignment {
+      lines.append("  delivery: \(status.rawValue), assignment: \(assignment)")
+    }
     if let replaced = payload.replacedDraft {
       lines.append(
         replaced.cleared

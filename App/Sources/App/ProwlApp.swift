@@ -780,7 +780,7 @@ struct ProwlApp: App {
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(line, surfaceID: surfaceID, policy: .refuse)
+        return await state.deliverAgentInput(line, surfaceID: surfaceID, policy: .refuse, origin: .automated)
       }
     )
   }
@@ -877,6 +877,7 @@ struct ProwlApp: App {
       intercept: { surfaceID in
         Self.workflowDeliveryRefusal(
           surfaceID: surfaceID, appStore: appStore, terminalManager: terminalManager)
+          ?? TaskCommandHandler.legacyRefusal(store: terminalManager.agentDispatchStore, caller: surfaceID)
       }
     )
     let dispatchAbandonHandler = AgentDispatchAbandonCommandHandler(
@@ -1069,28 +1070,24 @@ struct ProwlApp: App {
         }
         return state.dispatchInputProtection(surfaceID: surfaceID, delivering: text, policy: policy)
       },
-      pendingDispatch: { target in
-        UUID(uuidString: target.paneID).flatMap {
-          terminalManager.pendingAgentDispatchSnapshot(surfaceID: $0)
-        }
-      },
+      queue: terminalManager.heldMessages,
       conditionSnapshot: agentConditionSnapshot,
-      issueDispatch: { target in
+      issueDispatch: { target, prompt in
         do {
-          return .success(try terminalManager.issueAgentDispatch(boundTo: target))
+          return .success(try terminalManager.issueAgentDispatch(boundTo: target, taskBody: prompt))
         } catch let error as AgentDispatchStoreError {
           return .failure(error)
         } catch {
           return .failure(.bindingMissing)
         }
       },
-      deliverPrompt: { target, text, policy in
+      deliverPrompt: { target, text, policy, origin in
         guard let surfaceID = UUID(uuidString: target.paneID),
           let state = terminalManager.stateIfExists(for: target.worktreeID)
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(text, surfaceID: surfaceID, policy: policy)
+        return await state.deliverAgentInput(text, surfaceID: surfaceID, policy: policy, origin: origin)
       },
       cancelDispatch: { dispatchID in
         terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID)
@@ -1196,9 +1193,9 @@ struct ProwlApp: App {
         guard let preparation = request.preparedLaunch else { return }
         terminalManager.discardPreparedAgentProfileLaunch(preparation)
       },
-      issueDispatch: {
+      issueDispatch: { prompt in
         do {
-          let snapshot = try terminalManager.issueAgentDispatch()
+          let snapshot = try terminalManager.agentDispatchStore.issue(taskBody: prompt)
           guard case .pending(let record) = snapshot.payload(using: Self.dispatchDateFormatter())
           else {
             return .failure(.capacityExceeded)
@@ -1265,6 +1262,8 @@ struct ProwlApp: App {
       agentsDispatchCompleteHandler: dispatchCompleteHandler,
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
+      taskHandler: TaskCommandHandler(
+        store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller),
       messageHandler: makeMessageHandler(
         appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),

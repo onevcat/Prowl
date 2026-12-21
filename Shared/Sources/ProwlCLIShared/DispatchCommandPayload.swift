@@ -361,17 +361,24 @@ public struct AgentSignalsPayload: Codable, Equatable, Sendable {
 public struct AgentDispatchCommandPayload: Codable, Equatable, Sendable {
   public let target: TabTarget
   public let dispatch: DispatchPendingRecord
+  public let status: MessageDeliveryStatus?
+  public let assignment: Int?
   /// The draft the delivery cleared first, under `on_draft: replace` or `discard`.
   public let replacedDraft: AgentReplacedDraftPayload?
 
   enum CodingKeys: String, CodingKey {
-    case target, dispatch
+    case target, dispatch, status, assignment
     case replacedDraft = "replaced_draft"
   }
 
-  public init(target: TabTarget, dispatch: DispatchPendingRecord, replacedDraft: AgentReplacedDraftPayload? = nil) {
+  public init(
+    target: TabTarget, dispatch: DispatchPendingRecord, status: MessageDeliveryStatus? = nil, assignment: Int? = nil,
+    replacedDraft: AgentReplacedDraftPayload? = nil
+  ) {
     self.target = target
     self.dispatch = dispatch
+    self.status = status
+    self.assignment = assignment
     self.replacedDraft = replacedDraft
   }
 }

@@ -293,32 +293,6 @@ struct AgentDispatchCommandHandlerTests {
         == CLIErrorCode.targetNotUnique)
   }
 
-  @Test func dispatchRefusesWhileThePaneHoldsAPendingRecordAndNeverIssuesAnother() async throws {
-    let target = resolvedTarget()
-    let pending = AgentDispatchSnapshot(
-      record: .pending(id: "d1", createdAt: Self.start),
-      binding: AgentDispatchBinding(
-        surfaceID: surfaceID(of: target), target: TabTarget(from: target), evidenceEpoch: UUID())
-    )
-    var issued = 0
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      pendingDispatch: { _ in pending },
-      conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      issueDispatch: { _ in
-        issued += 1
-        return .failure(.surfacePending)
-      }
-    )
-    let response = await handler.handle(envelope: dispatch(pane: target.paneID))
-    #expect(response.error?.code == CLIErrorCode.dispatchPending)
-    #expect(issued == 0)
-    let details = try #require(response.error?.details).decode(as: AgentDispatchErrorDetails.self)
-    #expect(details.record?.id == "d1")
-    #expect(details.record?.state == .pending)
-    #expect(details.target == TabTarget(from: target))
-  }
-
   @Test func dispatchNeedsADetectedAgentAndALiveSurface() async throws {
     let target = resolvedTarget()
     let absent = AgentDispatchCommandHandler(
@@ -361,7 +335,7 @@ struct AgentDispatchCommandHandlerTests {
       // An unverifiable composer must not mask the reason.
       inputProtection: { _, _, _ in AgentInputRefusal("The input area could not be verified.") },
       conditionSnapshot: { _ in remote },
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         issued += 1
         return .failure(.surfacePending)
       }
@@ -375,11 +349,12 @@ struct AgentDispatchCommandHandlerTests {
     let input = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in remote },
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         issued += 1
         return .failure(.surfacePending)
       },
-      deliverPrompt: { _, text, _ in
+      deliverPrompt: { _, text, _, origin in
+        #expect(origin == .interactive)
         delivered.append(text)
         return .submitted(replacedDraft: nil)
       }
@@ -391,41 +366,51 @@ struct AgentDispatchCommandHandlerTests {
     #expect(issued == 0)
   }
 
-  @Test func dispatchRefusesWorkingBlockedAndRuntimeNeedsInputAgents() async throws {
-    struct BusyCase {
-      let status: AgentDisplayState
-      let signal: AgentSignal?
-      let label: String
-    }
+  @Test func tasksShareAPaneWithoutRequiringIdle() async throws {
     let target = resolvedTarget()
-    let cases = [
-      BusyCase(status: .working, signal: nil, label: "working"),
-      BusyCase(status: .blocked, signal: nil, label: "blocked"),
-      BusyCase(status: .blocked, signal: turnEnded, label: "blocked despite an old turn-ended"),
-      BusyCase(
-        status: .idle, signal: needsInput, label: "runtime needs-input while the screen looks idle"),
-    ]
-    for busy in cases {
-      var issued = 0
-      let handler = AgentDispatchCommandHandler(
-        resolveTarget: { _ in .success(target) },
-        conditionSnapshot: { _ in
-          self.snapshot(
-            target, status: busy.status, signal: busy.signal, channels: [self.liveClaudeChannel])
-        },
-        issueDispatch: { _ in
-          issued += 1
-          return .failure(.bindingMissing)
-        }
-      )
+    let pane = surfaceID(of: target)
+    let store = AgentDispatchStore()
+    let queue = HeldMessageQueue(store: nil)
+    queue.tasks = store
+    var lines: [String] = []
+    var status = AgentDisplayState.working
+    let handler = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(target) }, queue: queue,
+      conditionSnapshot: { _ in self.snapshot(target, status: status, signal: self.turnEnded) },
+      issueDispatch: { _, prompt in
+        do {
+          let id = try store.issue(taskBody: prompt).record.id
+          try store.bind(
+            dispatchID: id, binding: .init(surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID()))
+          guard let bound = store.snapshot(dispatchID: id) else { return .failure(.bindingMissing) }
+          return .success(bound)
+        } catch { return .failure(.storageFailed) }
+      },
+      deliverPrompt: { _, text, _, origin in
+        #expect(origin == .automated)
+        lines.append(text)
+        return .submitted(replacedDraft: nil)
+      })
+    for _ in 0..<2 {
       let response = await handler.handle(envelope: dispatch(pane: target.paneID))
-      let comment = Comment(rawValue: busy.label)
-      #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy, comment)
-      #expect(issued == 0, comment)
-      let details = try #require(response.error?.details).decode(as: AgentDispatchErrorDetails.self)
-      #expect(details.observation?.status.rawValue == busy.status.rawValue, comment)
-      #expect(details.signals?.channels.count == 1, comment)
+      let payload = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+      #expect(payload.status == .delivered)
+      #expect(payload.assignment == 1)
+      #expect(lines.last == AgentDispatchPrompt.pointer(id: payload.dispatch.id))
     }
+    #expect(store.pendingDispatches(surfaceID: pane).count == 2)
+    status = .blocked
+    for _ in 0..<HeldMessageQueue.capacityPerTarget {
+      let response = await handler.handle(envelope: dispatch(pane: target.paneID))
+      let payload = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+      #expect(payload.status == .queued)
+    }
+    let full = await handler.handle(envelope: dispatch(pane: target.paneID))
+    #expect(full.error?.code == CLIErrorCode.messageQueueFull)
+    #expect(lines.count == 2)
+    #expect(store.pendingDispatches(surfaceID: pane).count == 52)
+    queue.targetAgentGone(target.paneID)
+    #expect(store.pendingDispatches(surfaceID: pane).count == 2)
   }
 
   @Test func dispatchWithCorroboratedTurnEndedIssuesBindsThenDeliversTheProtocol() async throws {
@@ -443,11 +428,11 @@ struct AgentDispatchCommandHandlerTests {
         self.snapshot(
           target, status: .done, signal: self.turnEnded, channels: [self.liveClaudeChannel])
       },
-      issueDispatch: { resolved in
+      issueDispatch: { resolved, _ in
         lifecycle.append("issue:\(resolved.paneID)")
         return .success(issued)
       },
-      deliverPrompt: { _, text, _ in
+      deliverPrompt: { _, text, _, _ in
         lifecycle.append("deliver")
         delivered = text
         return .submitted(replacedDraft: nil)
@@ -469,44 +454,13 @@ struct AgentDispatchCommandHandlerTests {
     #expect(payload.target == TabTarget(from: target))
 
     let text = try #require(delivered)
-    #expect(
-      text == AgentDispatchPrompt.renderInjected(userPrompt: "Round two: re-review the diff."))
-    #expect(text.hasPrefix("[Prowl] Round two: re-review the diff.\n"))
-    #expect(
-      text.contains("Prowl dispatch completion protocol v\(AgentDispatchPrompt.protocolVersion)"))
-    #expect(text.contains("prowl agents dispatch-complete --outcome succeeded|failed"))
-    #expect(!text.contains("d7"))
-  }
-
-  /// Right after a turn the detector still shows `working` for its hold period although the
-  /// runtime already reported `turn-ended`; the precondition waits for the corroboration
-  /// instead of refusing, like `--until idle` would keep polling.
-  @Test func inputProtectionIsRecheckedAfterIdleEvidence() async {
-    let target = resolvedTarget()
-    var checks = 0
-    var issued = false
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      inputProtection: { _, _, _ in
-        checks += 1
-        return checks == 2 ? AgentInputRefusal("Host started editing") : nil
-      },
-      conditionSnapshot: { _ in
-        self.snapshot(
-          target, status: .done, signal: self.turnEnded, channels: [self.liveClaudeChannel])
-      },
-      issueDispatch: { _ in
-        issued = true
-        return .failure(.bindingMissing)
-      })
-    let response = await handler.handle(envelope: dispatch(pane: target.paneID))
-    #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
-    #expect(checks == 2)
-    #expect(!issued)
+    #expect(text == AgentDispatchPrompt.pointer(id: "d7"))
+    #expect(text.contains("prowl task read d7"))
+    #expect(text.contains("prowl task done d7 --assignment 1"))
+    #expect(!text.contains("re-review") && !text.contains("\n"))
   }
 
   @Test func cancelledDispatchNeverIssuesOrDelivers() async {
-    let clock = TestClock()
     let target = resolvedTarget()
     var issued = false
     var delivered = false
@@ -516,155 +470,19 @@ struct AgentDispatchCommandHandlerTests {
         self.snapshot(
           target, status: .working, signal: self.turnEnded, channels: [self.liveClaudeChannel])
       },
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         issued = true
         return .failure(.bindingMissing)
       },
-      deliverPrompt: { _, _, _ in
+      deliverPrompt: { _, _, _, _ in
         delivered = true
         return .submitted(replacedDraft: nil)
-      },
-      clock: clock)
+      })
     let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    await clock.advance(by: .milliseconds(200))
     task.cancel()
     let response = await task.value
     #expect(!response.ok)
     #expect(!issued && !delivered)
-  }
-
-  @Test func dispatchWaitsForTheDetectorToCorroborateAFreshTurnEnded() async throws {
-    let clock = TestClock()
-    let target = resolvedTarget()
-    let issued = AgentDispatchSnapshot(
-      record: .pending(id: "d11", createdAt: Self.start),
-      binding: AgentDispatchBinding(
-        surfaceID: surfaceID(of: target), target: TabTarget(from: target), evidenceEpoch: UUID())
-    )
-    var reads = 0
-    var delivered = 0
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in
-        reads += 1
-        return self.snapshot(
-          target, status: reads > 3 ? .done : .working, signal: self.turnEnded,
-          channels: [self.liveClaudeChannel])
-      },
-      issueDispatch: { _ in .success(issued) },
-      deliverPrompt: { _, _, _ in
-        delivered += 1
-        return .submitted(replacedDraft: nil)
-      },
-      clock: clock,
-      now: { Self.start }
-    )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
-    #expect(response.ok)
-    #expect(reads == 4)
-    #expect(delivered == 1)
-  }
-
-  @Test(.timeLimit(.minutes(1))) func dispatchRefusesWhenTheDetectorNeverCorroboratesWithinTheGrace() async throws {
-    let target = resolvedTarget()
-    var issued = 0
-    var reads = 0
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in
-        reads += 1
-        return self.snapshot(
-          target, status: .working, signal: self.turnEnded, channels: [self.liveClaudeChannel])
-      },
-      issueDispatch: { _ in
-        issued += 1
-        return .failure(.bindingMissing)
-      },
-      clock: YieldingClock(),
-      now: { Self.start }
-    )
-    let response = await handler.handle(envelope: dispatch(pane: target.paneID))
-    #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
-    #expect(issued == 0)
-    // One remote check, then the initial observation and every 200 ms poll through the grace period.
-    #expect(reads == 2 + AgentDispatchCommandHandler.idleGraceMilliseconds / 200)
-    let details = try #require(response.error?.details).decode(as: AgentDispatchErrorDetails.self)
-    #expect(details.observation?.status == .working)
-  }
-
-  @Test func dispatchWithoutRuntimeEvidenceWaitsForTwoSecondsOfStableIdleDetection() async throws {
-    let clock = TestClock()
-    let target = resolvedTarget()
-    let issued = AgentDispatchSnapshot(
-      record: .pending(id: "d8", createdAt: Self.start),
-      binding: AgentDispatchBinding(
-        surfaceID: surfaceID(of: target), target: TabTarget(from: target), evidenceEpoch: UUID())
-    )
-    var reads = 0
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in
-        reads += 1
-        return self.snapshot(target, status: .idle, signal: nil)
-      },
-      issueDispatch: { _ in .success(issued) },
-      deliverPrompt: { _, _, _ in .submitted(replacedDraft: nil) },
-      clock: clock,
-      now: { Self.start }
-    )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
-    #expect(response.ok)
-    // One read for the remote-agent refusal, then the idle wait's.
-    #expect(reads == 12)
-  }
-
-  @Test func dispatchStabilizationAbortsWhenTheAgentStartsWorking() async throws {
-    let clock = TestClock()
-    let target = resolvedTarget()
-    var reads = 0
-    var issued = 0
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in
-        reads += 1
-        return self.snapshot(target, status: reads > 3 ? .working : .idle, signal: nil)
-      },
-      issueDispatch: { _ in
-        issued += 1
-        return .failure(.bindingMissing)
-      },
-      clock: clock,
-      now: { Self.start }
-    )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
-    #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
-    #expect(issued == 0)
-  }
-
-  @Test func dispatchWithALiveChannelHoldingNoLevelStillUsesTheStabilizedDetector() async throws {
-    let clock = TestClock()
-    let target = resolvedTarget()
-    let issued = AgentDispatchSnapshot(
-      record: .pending(id: "d9", createdAt: Self.start),
-      binding: AgentDispatchBinding(
-        surfaceID: surfaceID(of: target), target: TabTarget(from: target), evidenceEpoch: UUID())
-    )
-    let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in
-        self.snapshot(target, status: .idle, signal: nil, channels: [self.liveClaudeChannel])
-      },
-      issueDispatch: { _ in .success(issued) },
-      deliverPrompt: { _, _, _ in .submitted(replacedDraft: nil) },
-      clock: clock,
-      now: { Self.start }
-    )
-    let task = Task { await handler.handle(envelope: self.dispatch(pane: target.paneID)) }
-    let response = await drive(task, clock)
-    #expect(response.ok)
   }
 
   @Test func dispatchMapsIssuanceFailuresAndRollsBackAFailedDelivery() async throws {
@@ -675,7 +493,7 @@ struct AgentDispatchCommandHandlerTests {
     let capacity = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: idle,
-      issueDispatch: { _ in .failure(.capacityExceeded) }
+      issueDispatch: { _, _ in .failure(.capacityExceeded) }
     )
     #expect(
       await capacity.handle(envelope: dispatch(pane: target.paneID)).error?.code
@@ -685,7 +503,7 @@ struct AgentDispatchCommandHandlerTests {
     let raced = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: idle,
-      issueDispatch: { _ in .failure(.surfacePending) }
+      issueDispatch: { _, _ in .failure(.surfacePending) }
     )
     #expect(
       await raced.handle(envelope: dispatch(pane: target.paneID)).error?.code
@@ -694,7 +512,7 @@ struct AgentDispatchCommandHandlerTests {
     let unbound = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: idle,
-      issueDispatch: { _ in .failure(.bindingMissing) }
+      issueDispatch: { _, _ in .failure(.bindingMissing) }
     )
     #expect(
       await unbound.handle(envelope: dispatch(pane: target.paneID)).error?.code
@@ -704,7 +522,7 @@ struct AgentDispatchCommandHandlerTests {
     let undeliverable = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: idle,
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         .success(
           AgentDispatchSnapshot(
             record: .pending(id: "d10", createdAt: Self.start),
@@ -713,7 +531,7 @@ struct AgentDispatchCommandHandlerTests {
               evidenceEpoch: UUID())
           ))
       },
-      deliverPrompt: { _, _, _ in .notSubmitted },
+      deliverPrompt: { _, _, _, _ in .notSubmitted },
       cancelDispatch: { cancelled.append($0) }
     )
     let response = await undeliverable.handle(envelope: dispatch(pane: target.paneID))
@@ -723,19 +541,17 @@ struct AgentDispatchCommandHandlerTests {
 
   @Test func interactiveInputIgnoresPendingWithoutMutatingItOrInjectingProtocol() async throws {
     let target = resolvedTarget()
-    let pending = AgentDispatchSnapshot(
-      record: .pending(id: "old-task", createdAt: Self.start), binding: nil)
     var delivered: [String] = []
     var issued = 0
     var cancelled = 0
     let handler = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) }, pendingDispatch: { _ in pending },
+      resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         issued += 1
         return .failure(.surfacePending)
       },
-      deliverPrompt: { _, text, _ in
+      deliverPrompt: { _, text, _, _ in
         delivered.append(text)
         return .submitted(replacedDraft: nil)
       },
@@ -769,7 +585,7 @@ struct AgentDispatchCommandHandlerTests {
       let handler = AgentDispatchCommandHandler(
         resolveTarget: { _ in .success(target) },
         conditionSnapshot: { _ in self.snapshot(target, status: status, signal: signal) },
-        deliverPrompt: { _, text, _ in
+        deliverPrompt: { _, text, _, _ in
           delivered.append(text)
           return .submitted(replacedDraft: nil)
         })
@@ -789,7 +605,7 @@ struct AgentDispatchCommandHandlerTests {
           AgentInputRefusal("The Claude input area could not be verified.")
         },
         conditionSnapshot: { _ in self.snapshot(target, status: status, signal: signal) },
-        deliverPrompt: { _, _, _ in
+        deliverPrompt: { _, _, _, _ in
           calls += 1
           return .submitted(replacedDraft: nil)
         })
@@ -799,13 +615,6 @@ struct AgentDispatchCommandHandlerTests {
       #expect(response.error?.message.contains("waits for an answer") == true)
       #expect(calls == 0)
     }
-    // Automation keeps its order: a dispatch still waits for the turn to end.
-    let automated = AgentDispatchCommandHandler(
-      resolveTarget: { _ in .success(target) },
-      conditionSnapshot: { _ in self.snapshot(target, status: .working, signal: nil) },
-      issueDispatch: { _ in .failure(.bindingMissing) })
-    let refused = await automated.handle(envelope: dispatch(pane: target.paneID))
-    #expect(refused.error?.code == CLIErrorCode.dispatchTargetBusy)
   }
 
   /// Protection checks the text that goes in: automation's injected prompt with its protocol,
@@ -819,12 +628,13 @@ struct AgentDispatchCommandHandlerTests {
         checked.append(text)
         return AgentInputRefusal("stop")
       },
-      conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) })
+      conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
+      issueDispatch: { _, _ in .success(.init(record: .pending(id: "j9", createdAt: Self.start), binding: nil)) })
     _ = await handler.handle(envelope: dispatch(pane: target.paneID))
     _ = await handler.handle(
       envelope: envelope(.agentsInput(.init(pane: target.paneID, prompt: "hello"))))
     #expect(checked.count == 2)
-    #expect(checked.first == AgentDispatchPrompt.renderInjected(userPrompt: "Round two."))
+    #expect(checked.first == AgentDispatchPrompt.pointer(id: "j9"))
     #expect(checked.last == "hello")
   }
 
@@ -839,7 +649,7 @@ struct AgentDispatchCommandHandlerTests {
         resolveTarget: { _ in .success(target) },
         inputProtection: { _, _, _ in protection.map { AgentInputRefusal($0) } },
         conditionSnapshot: { _ in self.snapshot(target, status: status, signal: self.turnEnded) },
-        deliverPrompt: { _, _, _ in
+        deliverPrompt: { _, _, _, _ in
           calls += 1
           return delivered ? .submitted(replacedDraft: nil) : .notSubmitted
         })
@@ -873,7 +683,7 @@ struct AgentDispatchCommandHandlerTests {
           details: .init(reason: .draft, draft: draft, replaceable: true, recovery: .stash))
       },
       conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      deliverPrompt: { _, _, policy in
+      deliverPrompt: { _, _, policy, _ in
         policies.append(policy)
         let replaced: AgentReplacedDraftPayload? =
           policy == .replace ? .init(text: "git push", isComplete: true, recovery: .stash) : nil
@@ -908,8 +718,8 @@ struct AgentDispatchCommandHandlerTests {
     let late = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      issueDispatch: { _ in .success(issued) },
-      deliverPrompt: { _, _, _ in
+      issueDispatch: { _, _ in .success(issued) },
+      deliverPrompt: { _, _, _, _ in
         .refused(
           AgentInputRefusal(
             "Someone pressed a key in this pane on the Mac. The draft may be partly cleared on the Mac.",
@@ -917,11 +727,9 @@ struct AgentDispatchCommandHandlerTests {
       },
       cancelDispatch: { cancelled.append($0) })
     let lateRefusal = await late.handle(envelope: dispatch(pane: target.paneID))
-    #expect(lateRefusal.error?.code == CLIErrorCode.dispatchTargetBusy)
-    let lateDetails = try #require(lateRefusal.error?.details).decode(
-      as: AgentDispatchErrorDetails.self)
-    #expect(lateDetails.input?.reason == .clearing)
-    #expect(cancelled == ["d9"])
+    let queued = try #require(lateRefusal.data).decode(as: AgentDispatchCommandPayload.self)
+    #expect(queued.status == .queued)
+    #expect(cancelled.isEmpty)
   }
 
   @Test func concurrentInteractiveAndAutomatedInputsCannotInterleave() async {
@@ -935,7 +743,7 @@ struct AgentDispatchCommandHandlerTests {
     let handler = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      deliverPrompt: { _, _, _ in
+      deliverPrompt: { _, _, _, _ in
         started.continuation.yield(())
         for await _ in release.stream { break }
         return .submitted(replacedDraft: nil)
@@ -957,7 +765,7 @@ struct AgentDispatchCommandHandlerTests {
     let handler = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
-      deliverPrompt: { _, _, _ in
+      deliverPrompt: { _, _, _, _ in
         calls += 1
         return .submitted(replacedDraft: nil)
       })
@@ -1090,13 +898,6 @@ struct AgentDispatchCommandHandlerTests {
     )
   }
 
-  /// The idle wait counts the ticks it waited, so ticks until it returns keep its result.
-  private func drive(_ task: Task<CommandResponse, Never>, _ clock: TestClock<Duration>) async
-    -> CommandResponse
-  {
-    await advance(clock, by: .milliseconds(200), until: task)
-      ?? CommandResponse(ok: false, command: "agents.dispatch", schemaVersion: "")
-  }
 }
 
 /// `data.input` of an `agents.input` receipt, as far as the replaced draft goes.

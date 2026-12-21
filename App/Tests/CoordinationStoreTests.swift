@@ -443,3 +443,146 @@ extension CoordinationStoreTests {
     #expect(try database.dispatch(id: task)?.binding?.purpose == .dispatch)
   }
 }
+
+extension CoordinationStoreTests {
+  @Test func taskReceiptsStayAddressableAfterAnotherTaskFinishes() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+    let pane = binding.surfaceID
+    let firstID = try store.issue(taskBody: "first").record.id
+    let secondID = try store.issue(taskBody: "second").record.id
+    #expect(firstID != secondID)
+    #expect(firstID.range(of: "^j[0-9a-f]{12}$", options: .regularExpression) != nil)
+    try store.bind(dispatchID: firstID, binding: binding)
+    try store.bind(dispatchID: secondID, binding: binding)
+    #expect(store.pendingDispatches(surfaceID: pane).map { $0.record.id } == [firstID, secondID])
+    #expect(try store.taskBody(id: firstID, caller: pane) == "first")
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.taskBody(id: secondID, caller: UUID())
+    }
+    func answer(_ id: String, version: Int = 1) throws -> AgentDispatchMutationResult {
+      try store.answerTask(id: id, caller: pane, assignment: version, outcome: .succeeded, summary: id)
+    }
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) { try answer(firstID, version: 2) }
+    let first = try answer(firstID)
+    #expect(try answer(firstID).replayed)
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.complete(surfaceID: pane, outcome: .succeeded, summary: firstID)
+    }
+    #expect(store.pendingDispatches(surfaceID: pane).map { $0.record.id } == [secondID])
+    _ = try answer(secondID)
+    #expect(try answer(firstID).snapshot == first.snapshot)
+  }
+}
+
+extension CoordinationStoreTests {
+  @Test(arguments: ["pane", "agent", "restart"])
+  func waitReportsTheLossOfAQueuedPointer(_ loss: String) async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let pane = binding.surfaceID.uuidString
+    let id: String
+    var store: AgentDispatchStore?
+    do {
+      let live = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+      let queue = HeldMessageQueue(store: live.coordination, clock: TestClock())
+      queue.tasks = live
+      id = try live.issue(taskBody: "blocked").record.id
+      try live.bind(dispatchID: id, binding: binding)
+      try queue.enqueue(
+        .init(
+          id: id, sender: "driver", target: pane,
+          text: AgentDispatchPrompt.pointer(id: id), isTask: true))
+      if loss == "pane" {
+        live.surfaceClosed(surfaceID: binding.surfaceID)
+        queue.targetClosed(pane)
+      } else if loss == "agent" {
+        queue.targetAgentGone(pane)
+      }
+      if loss != "restart" { store = live }
+    }
+    let current = try store ?? AgentDispatchStore(coordination: CoordinationStore(baseDirectory: root))
+    let handler = AgentWaitCommandHandler(
+      observeDispatch: { key in
+        do { return .success(try current.observe(dispatchID: key)) } catch { return .failure(.notFound) }
+      },
+      revalidateDispatch: { current.revalidate($0) })
+    let response = await handler.handle(
+      envelope: .init(output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+    #expect(response.error?.code == (loss == "restart" ? CLIErrorCode.dispatchInterrupted : CLIErrorCode.agentGone))
+    let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
+    guard case .dispatch(let value) = details else {
+      Issue.record("Expected a dispatch failure")
+      return
+    }
+    #expect(value.record.id == id)
+    #expect(value.record.state == (loss == "restart" ? .interrupted : .gone))
+  }
+
+  @Test func queuedPointersSkipSettledTasksAndNeverRetryAnUnconfirmedPaste() async throws {
+    let store = AgentDispatchStore()
+    let queue = HeldMessageQueue(store: nil, clock: TestClock())
+    queue.tasks = store
+    let pane = binding.surfaceID.uuidString
+    func enqueue() throws -> String {
+      let id = try store.issue(taskBody: "check").record.id
+      try store.bind(dispatchID: id, binding: binding)
+      try queue.enqueue(
+        .init(id: id, sender: "driver", target: pane, text: AgentDispatchPrompt.pointer(id: id), isTask: true))
+      return id
+    }
+    let first = try enqueue()
+    let second = try enqueue()
+    _ = try store.abandon(dispatchID: first, reason: "cancelled")
+    var attempts: [String] = []
+    queue.attempt = { message in
+      attempts.append(message.id)
+      return .discard(cause: HeldMessageQueue.unconfirmedCause)
+    }
+    await queue.flush(pane)
+    await queue.flush(pane)
+    #expect(attempts == [second])
+    #expect(!queue.holds(target: pane))
+    #expect(store.snapshot(dispatchID: second)?.record.state == .abandoned)
+  }
+
+  @Test func failedTaskBindingRollsBackThePromptAndReceipt() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try rejectUntilRecovery("dispatch.bound", in: root)
+    let database = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: database)
+    let id = try store.issue(taskBody: "not committed").record.id
+    #expect(throws: AgentDispatchStoreError.storageFailed) { try store.bind(dispatchID: id, binding: binding) }
+    #expect(try database.dispatch(id: id) == nil)
+    #expect(store.pendingDispatches(surfaceID: binding.surfaceID).isEmpty)
+    let bodies = root.appending(path: "state/coordination-bodies")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: bodies.path).isEmpty)
+  }
+
+  @Test func taskAnswersRequireTheCurrentHolderAndAssignment() async throws {
+    let store = AgentDispatchStore()
+    let id = try store.issue(taskBody: "first").record.id
+    try store.bind(dispatchID: id, binding: binding)
+    let correct = binding.surfaceID
+    func answer(from pane: UUID, version: Int) async -> CommandResponse {
+      let handler = TaskCommandHandler(store: store, resolveCaller: { _ in .init(worktreeID: "w", surfaceID: pane) })
+      return await handler.handle(
+        envelope: .init(
+          output: .json, command: .task(.init(action: .fail, id: id, assignment: version, summary: "blocked"))),
+        context: .init(callerProcessID: 100))
+    }
+    #expect(await answer(from: UUID(), version: 1).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    let stale = await answer(from: correct, version: 2)
+    #expect(stale.error?.code == "TASK_STALE_ASSIGNMENT")
+    #expect(stale.error?.details != nil)
+    #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
+    let result = await answer(from: correct, version: 1)
+    let payload = try #require(result.data).decode(as: DispatchCompleteCommandPayload.self)
+    #expect(payload.receipt.id == id && payload.receipt.outcome == .failed)
+    #expect(throws: AgentDispatchStoreError.alreadyCompleted) {
+      try store.answerTask(id: id, caller: correct, assignment: 1, outcome: .succeeded, summary: "changed")
+    }
+  }
+}

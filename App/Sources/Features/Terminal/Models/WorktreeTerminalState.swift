@@ -572,9 +572,11 @@ final class WorktreeTerminalState {
   }
 
   @discardableResult
-  func insertCommittedText(_ text: String, in surfaceID: UUID) -> Bool {
+  func insertCommittedText(
+    _ text: String, in surfaceID: UUID, origin: TerminalInputOrigin = .interactive
+  ) -> Bool {
     guard let surface = surfaceView(for: surfaceID) else { return false }
-    surface.insertCommittedTextForBroadcast(text)
+    surface.insertCommittedTextForBroadcast(text, origin: origin)
     wakeAgentDetection(forSurfaceID: surface.id)
     return true
   }
