@@ -80,6 +80,11 @@ profiles, in Settings list order. It does not trigger or wait for an availabilit
     unrestricted mode from them).
   - `has_advanced` is true when the Profile has environment rows, Extra Arguments or a
     Dedicated Home. No command returns their values.
+- `trust_project_folders` (added 2026-12-21, docs-ai 103/007, experimental until release 1 of
+  103 is accepted) is true when the Profile trusts project folders and its runtime can: a
+  launch in a Git repository or worktree of Prowl gets the trust arguments of the runtime, and
+  the runtime does not ask to trust the folder. Other folders still ask. Absent in older
+  versions.
 
 Availability is advisory and never controls launch admission.
 
@@ -107,6 +112,7 @@ it, then returns every runtime that Prowl knows, in a fixed order:
         "supports_model": true,
         "supports_reasoning_effort": true,
         "execution_modes": ["standard", "unrestricted"],
+        "supports_project_trust": false,
         "models": [
           { "id": "gpt-5.6-sol", "reasoning_efforts": ["low", "medium", "high"] },
           { "id": "my-gateway-model" }
@@ -121,6 +127,8 @@ it, then returns every runtime that Prowl knows, in a fixed order:
 - `supports_model`, `supports_reasoning_effort` and `execution_modes` say which fields a
   Profile of the runtime can set. A write that sets another field fails with
   `INVALID_ARGUMENT`. An empty `execution_modes` means the runtime has no mode choice.
+- `supports_project_trust` (added 2026-12-21, docs-ai 103/007) is true when a Profile of the
+  runtime can set `trust_project_folders`. Today only Pi can (`--approve`, Pi 0.79.0 or later).
 - `models` and `reasoning_efforts` are suggestions, not a closed list: the catalog of the
   installed agent when it has one, else the built-in list, then the values that stored
   Profiles of the runtime use. A model's own `reasoning_efforts`, when present, replaces the
@@ -130,15 +138,16 @@ it, then returns every runtime that Prowl knows, in a fixed order:
 
 ```bash
 prowl profiles add --runtime <runtime> --name <name> [--model <id>] [--reasoning-effort <effort>]
-    [--execution-mode <standard|unrestricted>] [--id <uuid>] [--confirm-unrestricted] [--json]
-prowl profiles add --duplicate-of <profile-uuid> --source-revision <revision> [--name <name>] [--model <id>]
-    [--reasoning-effort <effort>] [--execution-mode <standard|unrestricted>] [--id <uuid>]
+    [--execution-mode <standard|unrestricted>] [--trust-project-folders <true|false>] [--id <uuid>]
     [--confirm-unrestricted] [--json]
+prowl profiles add --duplicate-of <profile-uuid> --source-revision <revision> [--name <name>] [--model <id>]
+    [--reasoning-effort <effort>] [--execution-mode <standard|unrestricted>]
+    [--trust-project-folders <true|false>] [--id <uuid>] [--confirm-unrestricted] [--json]
 ```
 
 Wire input (`profilesAdd`): `id` (required UUID; the CLI makes one without `--id`), `name`,
-`runtime`, `model`, `reasoning_effort`, `execution_mode`, `duplicate_of`, `source_revision`,
-`confirm_unrestricted` (default `false`).
+`runtime`, `model`, `reasoning_effort`, `execution_mode`, `trust_project_folders`, `duplicate_of`,
+`source_revision`, `confirm_unrestricted` (default `false`).
 
 - The new Profile is stored at the end of the list, enabled. The command does not change the
   selection, the focus or the front window.
@@ -159,11 +168,13 @@ Success data: `profile` (the item shape of `profiles list`) and `created`.
 
 ```bash
 prowl profiles update <profile-uuid> --base-revision <revision> [--name <name>] [--model <id>]
-    [--reasoning-effort <effort>] [--execution-mode <standard|unrestricted>] [--confirm-unrestricted] [--json]
+    [--reasoning-effort <effort>] [--execution-mode <standard|unrestricted>]
+    [--trust-project-folders <true|false>] [--confirm-unrestricted] [--json]
 ```
 
 Wire input (`profilesUpdate`): `id`, `base_revision` (both required), `name`, `model`,
-`reasoning_effort`, `execution_mode`, `confirm_unrestricted` (default `false`).
+`reasoning_effort`, `execution_mode`, `trust_project_folders`, `confirm_unrestricted` (default
+`false`).
 
 - Only the fields that are present change. At least one is required. An empty `model` or
   `reasoning_effort` clears the field, which means the default of the runtime.
@@ -178,6 +189,8 @@ Success data: `profile`, with its new `revision`.
 
 - **Text fields.** `name`, `model` and `reasoning_effort` are at most 256 UTF-8 bytes and
   carry no control characters; spaces at the ends are removed. `name` must not be blank.
+- **Folder trust.** `trust_project_folders: true` fails with `INVALID_ARGUMENT` for a runtime
+  whose `supports_project_trust` is false. `false` is accepted for every runtime.
 - **Unrestricted.** The command computes the effective mode of the Profile that it would
   store. When it is `unrestricted` and `confirm_unrestricted` is not `true`, nothing is stored
   and the command fails with `UNRESTRICTED_NEEDS_CONFIRMATION`. `error.details` has

@@ -225,6 +225,10 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
   var extraArguments: String
   var environmentOverrides: [AgentProfileEnvironmentOverride]
   var bindsDedicatedHome: Bool
+  /// Trust project folders (docs-ai 103/007): a launch in a repository or worktree that the
+  /// person added to Prowl gets the trust arguments of the runtime. Other folders still ask.
+  /// It has an effect only for a runtime with a `projectTrust` mapping.
+  var trustsProjectFolders: Bool
 
   init(
     id: UUID = UUID(),
@@ -240,7 +244,8 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     splitDirection: UserCustomSplitDirection = .right,
     extraArguments: String = "",
     environmentOverrides: [AgentProfileEnvironmentOverride] = [],
-    bindsDedicatedHome: Bool = false
+    bindsDedicatedHome: Bool = false,
+    trustsProjectFolders: Bool = false
   ) {
     self.id = id
     self.name = name
@@ -256,11 +261,13 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
     self.extraArguments = extraArguments
     self.environmentOverrides = environmentOverrides
     self.bindsDedicatedHome = bindsDedicatedHome
+    self.trustsProjectFolders = trustsProjectFolders
   }
 
   private enum CodingKeys: String, CodingKey {
     case id, name, isEnabled, runtime, icon, color, model, reasoningEffort, executionMode
     case placement, splitDirection, extraArguments, environmentOverrides, bindsDedicatedHome
+    case trustsProjectFolders
   }
 
   init(from decoder: Decoder) throws {
@@ -285,6 +292,12 @@ nonisolated struct AgentProfile: Codable, Equatable, Sendable, Identifiable {
         [AgentProfileEnvironmentOverride].self, forKey: .environmentOverrides
       ) ?? []
     bindsDedicatedHome = try container.decodeIfPresent(Bool.self, forKey: .bindsDedicatedHome) ?? false
+    trustsProjectFolders = try container.decodeIfPresent(Bool.self, forKey: .trustsProjectFolders) ?? false
+  }
+
+  /// The option takes effect: it is on, and the runtime has a verified trust mapping.
+  var appliesProjectTrust: Bool {
+    trustsProjectFolders && AgentRuntimeAdapterRegistry.profileAdapter(for: runtime)?.projectTrust != nil
   }
 
   /// Drops profiles whose trimmed name is empty and keeps only the first

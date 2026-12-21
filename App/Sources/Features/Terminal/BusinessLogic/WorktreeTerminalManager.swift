@@ -158,7 +158,7 @@ final class WorktreeTerminalManager {
     var latestContext: FrozenAgentProfileLaunchContext?
     for attempt in 0..<2 {
       let context: FrozenAgentProfileLaunchContext
-      switch terminalState.freezeAgentProfileLaunchContext(request) {
+      switch terminalState.freezeAgentProfileLaunchContext(request, targetIsGitCheckout: worktree.isGitCheckout) {
       case .success(let value): context = value
       case .failure(let error): return .failure(error)
       }

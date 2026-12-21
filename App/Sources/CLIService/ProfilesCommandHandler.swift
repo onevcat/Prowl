@@ -90,6 +90,7 @@ final class ProfilesCommandHandler: CommandHandler {
             supportsModel: adapter.supportsModelSelection,
             supportsReasoningEffort: adapter.supportsReasoningEffort,
             executionModes: adapter.executionModeOptions.map(\.rawValue),
+            supportsProjectTrust: adapter.projectTrust != nil,
             models: adapter.supportsModelSelection ? catalogModels + storedModels : [],
             reasoningEfforts: adapter.supportsReasoningEffort
               ? Self.unique(
@@ -125,7 +126,7 @@ final class ProfilesCommandHandler: CommandHandler {
       try apply(
         Fields(
           name: input.name, model: input.model, reasoningEffort: input.reasoningEffort,
-          executionMode: input.executionMode),
+          executionMode: input.executionMode, trustProjectFolders: input.trustProjectFolders),
         to: &candidate
       )
       try requireConfirmation(for: candidate, confirmed: input.confirmUnrestricted)
@@ -204,7 +205,7 @@ final class ProfilesCommandHandler: CommandHandler {
     }
     let fields = Fields(
       name: input.name, model: input.model, reasoningEffort: input.reasoningEffort,
-      executionMode: input.executionMode)
+      executionMode: input.executionMode, trustProjectFolders: input.trustProjectFolders)
     guard !fields.isEmpty else {
       throw Failure.invalidArgument("Give at least one field to change.")
     }
@@ -250,8 +251,11 @@ final class ProfilesCommandHandler: CommandHandler {
     var model: String?
     var reasoningEffort: String?
     var executionMode: String?
+    var trustProjectFolders: Bool?
 
-    var isEmpty: Bool { name == nil && model == nil && reasoningEffort == nil && executionMode == nil }
+    var isEmpty: Bool {
+      name == nil && model == nil && reasoningEffort == nil && executionMode == nil && trustProjectFolders == nil
+    }
   }
 
   private func apply(_ fields: Fields, to profile: inout AgentProfile) throws {
@@ -281,6 +285,13 @@ final class ProfilesCommandHandler: CommandHandler {
         throw Failure.invalidArgument("\(runtimeName) has no \(rawMode) mode.")
       }
       profile.executionMode = mode
+    }
+    if let trusts = fields.trustProjectFolders {
+      // Turning it off is always allowed, also for a runtime with no mapping.
+      guard !trusts || adapter?.projectTrust != nil else {
+        throw Failure.invalidArgument("\(runtimeName) has no folder trust setting.")
+      }
+      profile.trustsProjectFolders = trusts
     }
   }
 
@@ -343,7 +354,8 @@ final class ProfilesCommandHandler: CommandHandler {
       effectiveExecutionMode: effectiveMode,
       hasAdvanced: !profile.environmentOverrides.isEmpty
         || Self.nonEmpty(profile.extraArguments) != nil
-        || profile.bindsDedicatedHome
+        || profile.bindsDedicatedHome,
+      trustProjectFolders: profile.appliesProjectTrust
     )
   }
 

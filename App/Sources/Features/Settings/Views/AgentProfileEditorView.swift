@@ -117,6 +117,20 @@ struct AgentProfileEditorView: View {
           .font(.caption)
           .foregroundStyle(.secondary)
       }
+      if let projectTrust = runtimeAdapter?.projectTrust {
+        Toggle(isOn: $store.profile.trustsProjectFolders) {
+          Text("Trust Project Folders")
+          Text(
+            """
+            In a Git repository or worktree that you added to Prowl, the agent starts without asking \
+            to trust the folder, also in a new worktree. Other folders still ask. Needs \
+            \(AgentRuntimeAdapterRegistry.displayName(for: store.profile.runtime)) \
+            \(projectTrust.minimumVersion) or later.
+            """
+          )
+        }
+        .help("Skip the folder trust prompt of the runtime in your Prowl projects")
+      }
       Picker("Open In", selection: $store.profile.placement) {
         Text("New Tab").tag(AgentProfilePlacement.tab)
         Text("New Split").tag(AgentProfilePlacement.split)

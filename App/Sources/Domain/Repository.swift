@@ -134,7 +134,8 @@ nonisolated struct Repository: Identifiable, Hashable, Sendable {
       name: name,
       detail: location.path,
       location: location,
-      repositoryLocation: location
+      repositoryLocation: location,
+      isGitCheckout: false
     )
   }
 

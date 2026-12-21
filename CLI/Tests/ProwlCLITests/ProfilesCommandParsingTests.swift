@@ -76,6 +76,30 @@ final class ProfilesCommandParsingTests: XCTestCase {
     XCTAssertThrowsError(try ProfilesUpdateCommand.parse([id, "--model", "opus"]))
   }
 
+  func testFolderTrustIsAFieldOfBothWrites() throws {
+    let id = UUID().uuidString
+    let update = try ProfilesUpdateCommand.parse([id, "--base-revision", "rev", "--trust-project-folders", "true"])
+    XCTAssertEqual(
+      try update.makeInput(), ProfilesUpdateInput(id: id, baseRevision: "rev", trustProjectFolders: true))
+
+    let newID = UUID()
+    let add = try ProfilesAddCommand.parse([
+      "--runtime", "pi", "--name", "Pi", "--trust-project-folders", "false",
+    ])
+    XCTAssertEqual(
+      try add.makeInput(newID: { newID }),
+      ProfilesAddInput(id: newID.uuidString, name: "Pi", runtime: "pi", trustProjectFolders: false))
+    XCTAssertThrowsError(
+      try ProfilesUpdateCommand.parse([id, "--base-revision", "rev", "--trust-project-folders", "yes"]))
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    XCTAssertEqual(
+      String(data: try encoder.encode(try update.makeInput()), encoding: .utf8),
+      #"{"base_revision":"rev","confirm_unrestricted":false,"id":"\#(id)","trust_project_folders":true}"#
+    )
+  }
+
   func testWireFormUsesSnakeCaseAndOmitsAbsentFields() throws {
     let id = UUID().uuidString
     let encoder = JSONEncoder()

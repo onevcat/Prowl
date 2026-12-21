@@ -452,6 +452,8 @@ public struct ProfilesAddInput: Codable, Sendable, Equatable {
   public let model: String?
   public let reasoningEffort: String?
   public let executionMode: String?
+  /// Trust Project Folders (docs-ai 103/007). Nil means "not given".
+  public let trustProjectFolders: Bool?
   /// The UUID of the Profile to copy. The copy keeps the fields this input does not carry,
   /// except Dedicated Home.
   public let duplicateOf: String?
@@ -466,6 +468,7 @@ public struct ProfilesAddInput: Codable, Sendable, Equatable {
     model: String? = nil,
     reasoningEffort: String? = nil,
     executionMode: String? = nil,
+    trustProjectFolders: Bool? = nil,
     duplicateOf: String? = nil,
     sourceRevision: String? = nil,
     confirmUnrestricted: Bool = false
@@ -476,6 +479,7 @@ public struct ProfilesAddInput: Codable, Sendable, Equatable {
     self.model = model
     self.reasoningEffort = reasoningEffort
     self.executionMode = executionMode
+    self.trustProjectFolders = trustProjectFolders
     self.duplicateOf = duplicateOf
     self.sourceRevision = sourceRevision
     self.confirmUnrestricted = confirmUnrestricted
@@ -485,6 +489,7 @@ public struct ProfilesAddInput: Codable, Sendable, Equatable {
     case id, name, runtime, model
     case reasoningEffort = "reasoning_effort"
     case executionMode = "execution_mode"
+    case trustProjectFolders = "trust_project_folders"
     case duplicateOf = "duplicate_of"
     case sourceRevision = "source_revision"
     case confirmUnrestricted = "confirm_unrestricted"
@@ -498,6 +503,7 @@ public struct ProfilesAddInput: Codable, Sendable, Equatable {
     model = try container.decodeIfPresent(String.self, forKey: .model)
     reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
     executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+    trustProjectFolders = try container.decodeIfPresent(Bool.self, forKey: .trustProjectFolders)
     duplicateOf = try container.decodeIfPresent(String.self, forKey: .duplicateOf)
     sourceRevision = try container.decodeIfPresent(String.self, forKey: .sourceRevision)
     confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted) ?? false
@@ -514,6 +520,8 @@ public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
   public let model: String?
   public let reasoningEffort: String?
   public let executionMode: String?
+  /// Trust Project Folders (docs-ai 103/007). Nil means "not given".
+  public let trustProjectFolders: Bool?
   public let confirmUnrestricted: Bool
 
   public init(
@@ -523,6 +531,7 @@ public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
     model: String? = nil,
     reasoningEffort: String? = nil,
     executionMode: String? = nil,
+    trustProjectFolders: Bool? = nil,
     confirmUnrestricted: Bool = false
   ) {
     self.id = id
@@ -531,6 +540,7 @@ public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
     self.model = model
     self.reasoningEffort = reasoningEffort
     self.executionMode = executionMode
+    self.trustProjectFolders = trustProjectFolders
     self.confirmUnrestricted = confirmUnrestricted
   }
 
@@ -539,6 +549,7 @@ public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
     case baseRevision = "base_revision"
     case reasoningEffort = "reasoning_effort"
     case executionMode = "execution_mode"
+    case trustProjectFolders = "trust_project_folders"
     case confirmUnrestricted = "confirm_unrestricted"
   }
 
@@ -550,6 +561,7 @@ public struct ProfilesUpdateInput: Codable, Sendable, Equatable {
     model = try container.decodeIfPresent(String.self, forKey: .model)
     reasoningEffort = try container.decodeIfPresent(String.self, forKey: .reasoningEffort)
     executionMode = try container.decodeIfPresent(String.self, forKey: .executionMode)
+    trustProjectFolders = try container.decodeIfPresent(Bool.self, forKey: .trustProjectFolders)
     confirmUnrestricted = try container.decodeIfPresent(Bool.self, forKey: .confirmUnrestricted) ?? false
   }
 }
