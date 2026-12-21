@@ -658,7 +658,7 @@ enum OutputRenderer {
       return ["  worktree: \(created.name)  \(created.displayPath)"] + (created.id.map { ["  id: \($0)"] } ?? [])
     }
     if let failed = try? details.decode(as: WorktreeCreateFailedDetails.self) {
-      return failed.outputTail.map { "  \($0)" }
+      return failed.outputTail.map { "  \($0)" } + (failed.keptBranch.map { ["  kept branch: \($0)"] } ?? [])
     }
     if let ambiguous = try? details.decode(as: WorktreeRepositoryCandidatesDetails.self) {
       return ambiguous.candidates.map { "  \($0.name)  \($0.id)" }

@@ -38,15 +38,21 @@ nonisolated public struct WorktreeCommandWarning: Codable, Sendable, Equatable {
 
 /// The `details` of a `WORKTREE_CREATE_FAILED` error when git, or the copy of files, failed.
 public struct WorktreeCreateFailedDetails: Codable, Sendable, Equatable {
-  /// The last lines that the creation printed, oldest first.
+  /// The last lines that the creation printed, oldest first; empty when it printed nothing.
   public let outputTail: [String]
+  /// The branch of the request that can remain after the cleanup: Prowl made it and did not
+  /// delete it, or Prowl does not know whether git made it. Absent when no such branch
+  /// remains.
+  public let keptBranch: String?
 
-  public init(outputTail: [String]) {
+  public init(outputTail: [String], keptBranch: String? = nil) {
     self.outputTail = outputTail
+    self.keptBranch = keptBranch
   }
 
   private enum CodingKeys: String, CodingKey {
     case outputTail = "output_tail"
+    case keptBranch = "kept_branch"
   }
 }
 
