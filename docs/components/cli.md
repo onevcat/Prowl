@@ -664,7 +664,8 @@ prowl create tab "$id" --profile Reviewer --background --json
 - `--base` is the ref that the branch starts at. Without it, the base ref of the repository
   settings applies. Prowl checks the ref after the fetch and before git creates anything: a
   ref that names no commit fails with `BASE_REF_NOT_FOUND`, and no folder or branch exists.
-  A ref that starts with `-` needs the form `--base=<ref>`; git never reads it as an option.
+  No branch or tag name starts with `-`, so a ref that starts with `-` (given as
+  `--base=<ref>`) also fails with `BASE_REF_NOT_FOUND`; no git command gets it.
 - `--fetch` fetches the remote of the base ref first (`origin` for `origin/main`, also
   spelled `remotes/origin/main` or `refs/remotes/origin/main`; a local ref has no remote).
   Without it, the setting **Fetch origin before worktree creation** decides. A failed fetch
@@ -1323,7 +1324,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`) | No loaded repository or worktree matches the reference, or it matches more than one repository. For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
 | `NOT_GIT_REPOSITORY` | `worktree create`: the target is a plain folder or a workspace, which has no worktrees. |
 | `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. |
-| `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch); without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
+| `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch) or starts with `-`; without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output. With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |

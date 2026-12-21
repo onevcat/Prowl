@@ -513,6 +513,18 @@ extension RepositoriesFeature {
             }
           }
           progress.baseRef = resolvedBaseRef
+          // No branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add`
+          // read such a ref as an option. So it names no commit, and no git command gets it.
+          if origin != .interactive, resolvedBaseRef.hasPrefix("-") {
+            await send(
+              attempt.failed(
+                .baseRefNotFound(resolvedBaseRef),
+                title: String(localized: "Unable to create worktree"),
+                message: String(localized: "The base ref \(resolvedBaseRef) does not name a commit.")
+              )
+            )
+            return
+          }
           if fetchRemote, !resolvedBaseRef.isEmpty {
             do {
               let remotes = try await repositoryHost.remoteNames(in: repositoryLocation)
@@ -538,12 +550,10 @@ extension RepositoriesFeature {
           // A caller that waits needs a failure that names its cause, and `wt` reports a base
           // ref without a commit only as text. The check is after the fetch, so a ref that
           // the fetch brings counts. Nothing exists yet: there is nothing to clean up.
-          var creationBaseRef = resolvedBaseRef
           if origin != .interactive {
             // Without a base ref, `wt` starts the branch at `HEAD`.
             let checkedRef = resolvedBaseRef.isEmpty ? "HEAD" : resolvedBaseRef
-            guard let commit = try await repositoryHost.commitID(of: checkedRef, in: repositoryLocation)
-            else {
+            guard try await repositoryHost.commitID(of: checkedRef, in: repositoryLocation) != nil else {
               await send(
                 attempt.failed(
                   .baseRefNotFound(checkedRef),
@@ -552,10 +562,6 @@ extension RepositoriesFeature {
                 )
               )
               return
-            }
-            // `wt` and `git worktree add` read a ref that starts with `-` as an option.
-            if resolvedBaseRef.hasPrefix("-") {
-              creationBaseRef = commit
             }
           }
           progress.copyIgnored = copyIgnored
@@ -570,7 +576,7 @@ extension RepositoriesFeature {
             name: name,
             copyIgnored: copyIgnored,
             copyUntracked: copyUntracked,
-            baseRef: creationBaseRef,
+            baseRef: resolvedBaseRef,
             directoryOverride: directoryOverride
           )
           await send(
@@ -588,7 +594,7 @@ extension RepositoriesFeature {
               repoRoot: worktreePlacement.repositoryRootURL,
               baseDirectory: worktreeBaseDirectory,
               copyFiles: GitWorktreeCreateRequest.CopyFiles(ignored: copyIgnored, untracked: copyUntracked),
-              baseRef: creationBaseRef,
+              baseRef: resolvedBaseRef,
               directoryOverride: directoryOverride
             )
           )

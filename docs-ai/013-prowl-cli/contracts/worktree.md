@@ -69,13 +69,14 @@ applies; when that is not set, the automatic base ref (the default branch of `or
 the local `HEAD` branch).
 
 After the fetch and before the creation, Prowl asks git for the commit of the final base
-ref (`git rev-parse --verify --quiet --end-of-options <ref>^{commit}`). A ref without a
-commit fails with `BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch.
-When no base ref applies, the branch starts at `HEAD`, and the check is for `HEAD`: a
-repository without a commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
-A ref that starts with `-` is a ref in this check and never an option of git; when it names
-a commit, the creation gets the commit id in its place. A creation in the app does not make
-this check.
+ref (`git rev-parse --verify --quiet <ref>^{commit}`). A ref without a commit fails with
+`BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch. When no base ref
+applies, the branch starts at `HEAD`, and the check is for `HEAD`: a repository without a
+commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
+No branch or tag name starts with `-`, and git reads such a value as an option. So a base
+ref that starts with `-` fails with `BASE_REF_NOT_FOUND` before the fetch, and no git command
+gets it. The check does not use `--end-of-options`, which `rev-parse` knows only from Git 2.30:
+a remote host can have an older Git. A creation in the app does not make this check.
 
 ### `--fetch`
 
@@ -169,7 +170,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `BRANCH_NAME_INVALID` | The branch name has a space or is not a valid Git branch name |
 | `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name, or another creation in Prowl holds the name |
-| `BASE_REF_NOT_FOUND` | The base ref names no commit; without a base ref, `HEAD` names none. Nothing was created |
+| `BASE_REF_NOT_FOUND` | The base ref names no commit or starts with `-`; without a base ref, `HEAD` names none. Nothing was created |
 | `WORKTREE_CREATE_FAILED` | The creation failed for another reason; see the details below |
 
 `WORKTREE_CREATE_FAILED` has four forms:

@@ -205,22 +205,24 @@ struct BackgroundWorktreeCreationTests {
     #expect(store.state.alert == nil)
   }
 
-  @Test func aBaseRefThatStartsWithADashGoesToGitAsItsCommit() async {
+  /// No branch or tag name starts with `-`, and git reads such a ref as an option. The
+  /// creation refuses it before the fetch and before any git command gets it.
+  @Test func aBaseRefThatStartsWithADashFailsBeforeGitGetsIt() async {
     let fixture = Fixture(created: createdWorktree, listed: [createdWorktree, mainWorktree])
     fixture.commitIDs.setValue(["--detach": "0123456789abcdef0123456789abcdef01234567"])
     let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
     let requestID = UUID()
 
-    await store.send(create(requestID: requestID, base: .explicit("--detach")))
-    await store.receive(\.worktreeCreation.createRandomWorktreeSucceeded)
+    await store.send(create(requestID: requestID, base: .explicit("--detach"), fetch: true))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
     await store.finish()
 
-    #expect(fixture.stream.requests.value.map(\.baseRef) == ["0123456789abcdef0123456789abcdef01234567"])
-    guard case .created(let created) = store.state.backgroundWorktreeCreationOutcomes[requestID] else {
-      Issue.record("Expected a created outcome")
-      return
-    }
-    #expect(created.baseRef == "--detach")
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(.baseRefNotFound("--detach"), outputTail: []))
+    #expect(fixture.calls.value.isEmpty)
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
   }
 
   @Test func aBaseRefWithACommitGoesToGitAsItIs() async {

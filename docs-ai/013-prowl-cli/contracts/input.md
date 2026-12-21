@@ -70,7 +70,7 @@ one repository reference (a repository or one of its worktrees, by id, path or n
 never falls back to focus or to the caller's pane. The CLI resolves only `.`, `..`, `./…`
 and `../…` against the current directory, and sends any other spelling as typed. `--base`
 takes one value; a value that starts with `-` needs the `--base=<ref>` form, and the app
-never passes such a ref to git as an option. Empty values are `INVALID_ARGUMENT`; see
+refuses such a ref with `BASE_REF_NOT_FOUND` before git gets it. Empty values are `INVALID_ARGUMENT`; see
 [worktree.md](worktree.md). `close` requires a
 pane-or-tab-only target and rejects `--target`, `--worktree`, bare-number positions, and
 focus fallback. See
