@@ -840,9 +840,7 @@ struct WorkflowRunsFeature {
         Self.logger.warning("[Workflow] Could not persist run \(runID)", error: error)
       }
       // Also after a failed file: the state must stay correct when the content is incomplete.
-      do { try runIndex.save(WorkflowHistoryIndex(run: session.run)) } catch {
-        Self.logger.warning("[Workflow] Could not save the state of run \(runID)", error: error)
-      }
+      await saveState(of: session)
 
     case .log(let line):
       appendLog(line, store: store, runID: runID)
@@ -853,6 +851,30 @@ struct WorkflowRunsFeature {
       await Self.maintainHistory(historyOperations)
     }
     return .continue
+  }
+
+  /// Nothing saves a finished run again, so its last state gets two more tries. The run still holds
+  /// its folder here, and later effects wait, so a late save cannot replace a newer row.
+  private func saveState(of session: WorkflowRunSession) async {
+    let row = WorkflowHistoryIndex(run: session.run)
+    for attempt in 0... {
+      do { return try runIndex.save(row) } catch {
+        Self.logger.warning("[Workflow] Could not save the state of run \(row.id)", error: error)
+      }
+      guard session.run.status.isTerminal else { return }
+      guard attempt < 2 else { break }
+      try? await clock.sleep(for: .milliseconds(300))
+    }
+    runtime.notify(
+      session.worktree,
+      WorkflowRuntimeNotification(
+        title: String(localized: "Workflow · \(session.run.definition.name)"),
+        body: String(
+          localized: "Prowl could not save the result of this run. After you reopen Prowl, it appears as interrupted."),
+        targetSurfaceID: WorkflowRunNotice.targetSurfaceID(for: session.run),
+        workflowRunID: session.run.id
+      )
+    )
   }
 
   nonisolated private static func maintainHistory(_ operations: WorkflowHistoryOperations) async {

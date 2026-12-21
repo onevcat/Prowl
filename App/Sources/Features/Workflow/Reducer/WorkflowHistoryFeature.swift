@@ -45,17 +45,22 @@ struct WorkflowHistoryOperations: DependencyKey, Sendable {
         guard let id = UUID(uuidString: directory.lastPathComponent), let row = try index.find(id) else {
           throw WorkflowHistoryError.protectedRun
         }
-        let status = try WorkflowRunRecord.makeEncoder().encode(row)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "workflow-\(directory.lastPathComponent).zip"
         guard await panel.begin() == .OK, let destination = panel.url else { return nil }
-        let history = WorkflowHistory(storage: .configured, runs: [row.historyRun])
-        try await Task.detached(priority: .utility) {
-          try history.export(directory, to: destination, status: status)
-        }.value
+        try await archive(row, at: directory, to: destination)
         return destination
       })
+  }
+
+  @MainActor
+  static func archive(_ row: WorkflowHistoryIndex, at directory: URL, to destination: URL) async throws {
+    let history = WorkflowHistory(storage: .configured, runs: [row.historyRun])
+    let status = try WorkflowRunRecord.makeEncoder().encode(row)
+    try await Task.detached(priority: .utility) {
+      try history.export(directory, to: destination, status: status)
+    }.value
   }
 
   /// Folder work runs off the main actor, with a snapshot of the rows. The callers delete rows only

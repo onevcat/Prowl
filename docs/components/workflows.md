@@ -315,7 +315,8 @@ or deleted. A moved folder does not inherit the old history.
 holds and their size on disk, with **Clear History…**: after confirmation it
 deletes every finished run that is not in use, ignoring the retention window.
 Active runs are kept. Export (from a run's More menu in Workflow History) creates
-a complete ZIP of a finished run, with its final state and times in `status.json`;
+a complete ZIP of a finished run, with its final state and times in `status.json`
+(for an interrupted run, also the step and the reason why it waited);
 choose a location outside workflow history for durable results. Outputs and action
 artifacts inside history expire with their run.
 

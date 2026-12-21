@@ -283,7 +283,6 @@ nonisolated public struct WorkflowHistory: Sendable {
     var protection: String?
     var removable = false
     do {
-      // Before the occupancy check: that check can create the lock file and change the folder.
       if run == nil { finished = try lastActivity(directory) }
       for file in try storage.files(in: directory) {
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)

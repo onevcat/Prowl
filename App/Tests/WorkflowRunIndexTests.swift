@@ -147,6 +147,38 @@ struct WorkflowRunIndexTests {
     }
   }
 
+  @Test func theArchiveOfAnInterruptedRunSaysWhereAndWhyItStopped() async throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = WorkflowHistoryStorage(baseURL: root.appending(path: "history"))
+    let attention = WorkflowRunRecord.Attention(
+      reason: "blocked", message: "Reviewer waits for a permission.", actions: [.cancel], step: "ask",
+      role: "reviewer", ordinal: 1, issues: nil)
+    let waiting = row("needs_attention", attention: attention, storage: storage)
+    let folder = try write(waiting, storage: storage)
+    try CoordinationStore(baseDirectory: root).saveWorkflowRun(waiting)
+
+    let interrupted = try #require(try CoordinationStore(baseDirectory: root).workflowRun(id: waiting.id))
+    #expect(interrupted.status == .init(state: "interrupted", step: nil, dependent: nil, attention: nil))
+    let zip = root.appending(path: "run.zip")
+    try await withDependencies {
+      $0[WorkflowHistoryStorageKey.self] = storage
+    } operation: {
+      try await WorkflowHistoryOperations.archive(interrupted, at: folder, to: zip)
+    }
+    let unzip = Process()
+    let output = Pipe()
+    unzip.executableURL = URL(filePath: "/usr/bin/unzip")
+    unzip.arguments = ["-p", zip.path, "\(waiting.id.uuidString)/status.json"]
+    unzip.standardOutput = output
+    try unzip.run()
+    let data = try #require(try output.fileHandleForReading.readToEnd())
+    unzip.waitUntilExit()
+    let status = try WorkflowRunRecord.makeDecoder().decode(WorkflowHistoryIndex.self, from: data)
+    #expect(status.state == "interrupted" && status.finishedAt != nil)
+    #expect(status.beforeInterruption == waiting.status)
+  }
+
   @Test func anAppWithoutTheStoreDoesNotTouchTheHistory() async throws {
     let root = temporaryRoot()
     defer { try? FileManager.default.removeItem(at: root) }

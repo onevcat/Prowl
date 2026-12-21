@@ -111,7 +111,14 @@ nonisolated public struct WorkflowHistoryStorage: Equatable, Sendable {
 
   public func occupy(_ directory: URL) throws -> WorkflowHistoryLock {
     try validate(directory)
-    return try WorkflowHistoryLock(directory.appending(path: ".occupancy.lock"))
+    let url = directory.appending(path: ".occupancy.lock")
+    // The cleanup can use the date of the folder as its age. A new lock file must not change it.
+    let date =
+      FileManager.default.fileExists(atPath: url.path)
+      ? nil : try FileManager.default.attributesOfItem(atPath: directory.path)[.modificationDate]
+    let lock = try WorkflowHistoryLock(url)
+    if let date { try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: directory.path) }
+    return lock
   }
 
   public func validate(_ url: URL, allowMissing: Bool = false) throws {

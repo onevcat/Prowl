@@ -133,6 +133,8 @@ struct WorkflowHistoryRetentionTests {
   }
 
   @Test func aFolderWithoutALogExpiresByItsOwnDate() throws {
+    // The real time: the file system sets the date of a changed folder.
+    let now = Date()
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let fixture = Fixture(storage: .init(baseURL: base), now: now)
@@ -140,7 +142,10 @@ struct WorkflowHistoryRetentionTests {
     try FileManager.default.removeItem(at: directory.appending(path: "log.md"))
     try FileManager.default.setAttributes(
       [.modificationDate: now.addingTimeInterval(-4 * 86400)], ofItemAtPath: directory.path)
+    // The scans create the lock file in the folder. That must not make the folder look new.
     #expect(try fixture.history.preview(now: now).candidates.map(\.id) == [Self.id(directory)])
+    #expect(try fixture.history.maintenance(now: now)?.removed == [Self.id(directory)])
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
   }
 
   @Test func rowsWithoutFoldersAreReportedOnlyWhenTheRunEnded() throws {

@@ -1338,6 +1338,41 @@ struct WorkflowRunsFeatureTests {
     #expect(try index.find(session.run.id)?.state == "cancelled")
   }
 
+  @Test(arguments: [2, 3])
+  func theLastStateIsSavedAgainAfterAStoreFailure(failures: Int) async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let (session, _) = try fixture.session()
+    let id = session.run.id
+    let coordination = try CoordinationStore(baseDirectory: fixture.root.appending(path: "store"))
+    let remaining = LockIsolated(failures)
+    await withDependencies {
+      var index = WorkflowRunIndexClient.store(coordination)
+      index.save = { row in
+        if row.state == "cancelled", remaining.value > 0 {
+          remaining.withValue { $0 -= 1 }
+          throw CoordinationStore.Failure.database
+        }
+        try coordination.saveWorkflowRun(row)
+      }
+      $0[WorkflowRunIndexClient.self] = index
+    } operation: {
+      let store = makeStore(fixture, queue: WorkflowEffectQueue().client)
+      await store.send(.started(session, effects: [.persist]))
+      await store.send(.userAction(runID: id, .cancel))
+      await store.finish()
+    }
+    let saved = failures < 3
+    #expect(remaining.value == 0)
+    #expect(
+      try coordination.database.run("SELECT kind FROM events ORDER BY sequence")
+        == [["run.running"]] + (saved ? [["run.cancelled"]] : []))
+    #expect(fixture.notifications.filter { $0.body.contains("could not save the result") }.count == (saved ? 0 : 1))
+    // The next launch starts with this step.
+    #expect(try coordination.interruptWorkflowRuns() == (saved ? [] : [id]))
+    #expect(try coordination.workflowRun(id: id)?.state == (saved ? "cancelled" : "interrupted"))
+  }
+
   // MARK: - Helpers
 
   /// The session after its first message was typed: activation 1 waits on `dispatch-0`.

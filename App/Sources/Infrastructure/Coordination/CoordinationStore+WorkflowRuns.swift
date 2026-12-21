@@ -103,12 +103,17 @@ extension CoordinationStore {
         throw Failure.invalidRecord
       }
       let body = try JSONDecoder().decode(WorkflowRunBody.self, from: Data(row[6].utf8))
-      // A run that was interrupted keeps the reason in its row, but it no longer waits for a person.
+      // The restart changes only the state column, so the body still has the status before it.
+      let last = WorkflowRunRecord.Status(
+        state: body.attention == nil ? "running" : "needs_attention", step: body.step,
+        dependent: body.dependent, attention: body.attention)
+      let interrupted = row[3] == "interrupted"
       let status = WorkflowRunRecord.Status(
-        state: row[3], step: row[3] == "interrupted" ? nil : body.step,
-        dependent: body.dependent, attention: row[3] == "needs_attention" ? body.attention : nil)
+        state: row[3], step: interrupted ? nil : body.step, dependent: interrupted ? nil : body.dependent,
+        attention: interrupted ? nil : body.attention)
       return WorkflowHistoryIndex(
         id: id, name: body.name, worktreeID: body.worktreeID, root: body.root, status: status,
+        beforeInterruption: interrupted ? last : nil,
         startedAt: Date(timeIntervalSinceReferenceDate: created),
         updatedAt: Date(timeIntervalSinceReferenceDate: changed),
         finishedAt: Double(row[4]).map(Date.init(timeIntervalSinceReferenceDate:)),

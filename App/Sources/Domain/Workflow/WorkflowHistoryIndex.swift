@@ -9,6 +9,9 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   let worktreeID: String
   let root: String
   let status: WorkflowRunRecord.Status
+  /// Where an interrupted run was, and why it waited. The run no longer needs attention, so the
+  /// views do not use this; an exported archive does.
+  var beforeInterruption: WorkflowRunRecord.Status?
   let startedAt: Date
   let updatedAt: Date
   let finishedAt: Date?
@@ -24,6 +27,7 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     case worktreeID = "worktree_id"
     case root
     case status
+    case beforeInterruption = "before_interruption"
     case startedAt = "started_at"
     case updatedAt = "updated_at"
     case finishedAt = "finished_at"
@@ -84,15 +88,16 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   }
 
   init(
-    id: UUID, name: String, worktreeID: String, root: String, status: WorkflowRunRecord.Status, startedAt: Date,
-    updatedAt: Date, finishedAt: Date?, directory: String, sourcePaneID: UUID?, participants: [String: [UUID]],
-    sessions: [String: [String]]
+    id: UUID, name: String, worktreeID: String, root: String, status: WorkflowRunRecord.Status,
+    beforeInterruption: WorkflowRunRecord.Status? = nil, startedAt: Date, updatedAt: Date, finishedAt: Date?,
+    directory: String, sourcePaneID: UUID?, participants: [String: [UUID]], sessions: [String: [String]]
   ) {
     self.id = id
     self.name = name
     self.worktreeID = worktreeID
     self.root = root
     self.status = status
+    self.beforeInterruption = beforeInterruption
     self.startedAt = startedAt
     self.updatedAt = updatedAt
     self.finishedAt = finishedAt

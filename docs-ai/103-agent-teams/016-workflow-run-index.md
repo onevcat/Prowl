@@ -17,7 +17,8 @@ list shows. The store owns the index and the state. Files own the content: `run.
 `run.json` is version 2. It has no status, change time or finish time, because a second copy
 could disagree with the row. A reader joins the record with the row. The last line of `log.md`
 still tells a person how the run ended. An exported ZIP contains the row as `status.json`, so
-the archive explains itself: state, start and finish time, and the reason of the last stop.
+the archive explains itself: state, start and finish time. For an interrupted run,
+`before_interruption` has the step and the reason why the run waited.
 
 An event row is written only when the state of a run changes or its row is deleted.
 
@@ -26,7 +27,7 @@ An event row is written only when the state of a run changes or its row is delet
 | Operation | Order | After a failure between the steps |
 | --- | --- | --- |
 | Start | Folder and `run.json`, then row | The start returns `WORKFLOW_FAILED` and removes the new folder. After a crash, the folder has no row and expires. |
-| Change | `run.json`, then row | The row is saved also when the file fails, so the state stays correct. |
+| Change | `run.json`, then row | The row is saved also when the file fails, so the state stays correct. The last state of a run gets two more tries, 300 ms apart, before the run releases its folder. If all fail, Prowl sends a notification: the run appears as `interrupted` after a restart. |
 | Delete, clear, cleanup | Folder, then row | The next cleanup deletes a finished row that has no folder. |
 
 The store marks active rows `interrupted` when it opens, in one transaction with the events.
@@ -67,10 +68,11 @@ returns `RUN_NOT_FOUND`.
 ## Downgrade
 
 An earlier app cannot read a version 2 `run.json`. Workflow History shows the folder as
-"Unavailable Run", only in the scope **All**, and `status` returns `RUN_NOT_FOUND`. The app does
-not delete the folder and continues the cleanup of its own runs. These folders stay on the disk until a version with A7
-runs again; then their rows are still there and the normal rules apply. An earlier app also
-refuses the version 4 database, as A3 specifies, so its dispatch receipts are in memory only.
+"Unavailable Run", only under **All Runs**, and `status` returns `RUN_NOT_FOUND`. The app does
+not delete the folder and continues the cleanup of its own runs. These folders stay on the
+disk until a version with A7 runs again. Then their rows are still there and the normal rules
+apply. An earlier app also refuses the version 4 database, as A3 specifies, so its dispatch
+receipts are in memory only.
 
 ## Checks
 
