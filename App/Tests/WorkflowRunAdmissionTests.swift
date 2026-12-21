@@ -626,3 +626,25 @@ struct WorkflowRunAdmissionTests {
           skips: ["ping"])) == CLIErrorCode.invalidArgument, "ping awaits nothing")
   }
 }
+
+extension WorkflowRunAdmissionTests {
+  @Test func activeRunWinsOverItsOutstandingStepAtAdmission() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    try fixture.write(Self.review, to: "review")
+    for pane in [fixture.authorPane, fixture.partnerPane] {
+      fixture.busy = [pane]
+      fixture.pendingDispatches = [pane: "previous-step"]
+      #expect(
+        code(admit(fixture, workflow: "review", pane: fixture.authorPane, roles: ["partner=p2"]))
+          == CLIErrorCode.paneBusy)
+      fixture.busy = []
+      let result = admit(fixture, workflow: "review", pane: fixture.authorPane, roles: ["partner=p2"])
+      #expect(code(result) == CLIErrorCode.dispatchPending)
+      if case .failure(let error) = result {
+        #expect(error.message.contains("previous-step"))
+        #expect(!error.message.contains("dispatch-complete"))
+      }
+    }
+  }
+}

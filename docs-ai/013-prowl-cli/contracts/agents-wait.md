@@ -20,8 +20,10 @@ prowl agents dispatch-complete --outcome succeeded|failed --summary <text> [--js
 ```
 
 `--summary` is required, control-free, and limited to 32768 UTF-8 bytes. The app resolves the
-socket peer ancestry to the caller's pane and completes that pane's current pending record;
-with no pending record it addresses the pane's most recently issued record so an identical
+socket peer ancestry to the caller's pane and completes its current ordinary dispatch.
+A pending workflow step has a separate ID and takes only `workflow deliver`. If the step is
+the only outstanding record, completion returns `WORKFLOW_DELIVERY_REQUIRED`. Otherwise,
+with no pending record it addresses the pane's most recent ordinary dispatch so an identical
 retry replays its receipt and a conflicting one fails. A caller outside any pane fails with
 `DISPATCH_CONTEXT_REQUIRED`; a pane that never held a dispatch fails with
 `DISPATCH_NOT_FOUND`. The launch child still receives `PROWL_DISPATCH_ID`, and the CLI
@@ -83,7 +85,7 @@ typed text.
 
 Every later rule is unchanged: `agents wait --dispatch`, `dispatch-abandon`,
 `DISPATCH_NEEDS_INPUT`, `DISPATCH_INCOMPLETE`, `AGENT_GONE`, and persistence apply to the
-new record exactly as to a launch record. One pending record per surface is enforced by the
+new record exactly as to a launch record. One pending ordinary dispatch per surface is enforced by the
 store on binding (`surfacePending`), so a launch and a re-dispatch can never race for one pane.
 
 ## Explicit abandonment

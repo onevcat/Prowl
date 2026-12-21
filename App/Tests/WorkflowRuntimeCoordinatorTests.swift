@@ -1,7 +1,9 @@
 // App/Tests/WorkflowRuntimeCoordinatorTests.swift
 // `prowl workflow status / deliver / cancel` attribution and responses (docs-ai 063 B3, W1/W3/W5).
 
+import ComposableArchitecture
 import Foundation
+import GhosttyKit
 import ProwlCLIShared
 import Testing
 
@@ -763,5 +765,35 @@ struct WorkflowRuntimeCoordinatorTests {
     #expect(again.error?.message.contains("already ended") == true)
     let unknown = fixture.coordinator.cancel(WorkflowInput(action: .cancel, runID: UUID().uuidString), callerPane: nil)
     #expect(unknown.error?.code == CLIErrorCode.runNotFound)
+  }
+}
+
+extension WorkflowRuntimeCoordinatorTests {
+  @Test func workflowAdmissionAndCompletionReadDifferentReceipts() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let session = try fixture.waitingSession()
+    var state = AppFeature.State()
+    state.workflowRuns.sessions[session.run.id] = session
+    let app = Store(initialState: state) { AppFeature() }
+    let pane = WorkflowRunMachineTests.authorPane.surfaceID
+    var ids = ["ordinary", "dispatch-1"]
+    let store = AgentDispatchStore(makeID: { ids.removeFirst() })
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(), agentDispatchStore: store, skipsSurfaceCreationForTesting: true)
+    let environment = ProwlApp.makeWorkflowAdmissionEnvironment(
+      appStore: app, terminalManager: manager, reservations: WorkflowPaneReservations())
+    let task = try store.issue().record.id
+    try store.bind(dispatchID: task, binding: WorkflowRunHarness.FakeActivationBridge.binding(pane, purpose: .dispatch))
+    #expect(environment.pendingDispatchID(pane) == nil)
+    let step = try store.issue().record.id
+    try store.bind(
+      dispatchID: step, binding: WorkflowRunHarness.FakeActivationBridge.binding(pane, purpose: .workflowStep))
+    #expect(environment.pendingDispatchID(pane) == step)
+    #expect(ProwlApp.workflowDeliveryRefusal(surfaceID: pane, appStore: app, terminalManager: manager) == nil)
+    _ = try manager.completeAgentDispatch(surfaceID: pane, outcome: .succeeded, summary: "task")
+    let refusal = ProwlApp.workflowDeliveryRefusal(surfaceID: pane, appStore: app, terminalManager: manager)
+    #expect(refusal?.code == CLIErrorCode.workflowDeliveryRequired)
+    #expect(environment.pendingDispatchID(pane) == step)
   }
 }

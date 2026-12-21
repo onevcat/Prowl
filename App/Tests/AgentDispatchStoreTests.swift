@@ -496,3 +496,23 @@ private final class IDSource {
     values.removeFirst()
   }
 }
+
+extension AgentDispatchStoreTests {
+  @Test func paneClosureEndsBothPendingReceipts() async throws {
+    let clock = TestClock()
+    let store = makeStore(ids: ["task", "step"], clock: clock)
+    let pane = UUID()
+    var target = binding(surfaceID: pane)
+    let task = try store.issue().record.id
+    try store.bind(dispatchID: task, binding: target)
+    let step = try store.issue().record.id
+    target.purpose = .workflowStep
+    try store.bind(dispatchID: step, binding: target)
+    store.surfaceClosed(surfaceID: pane)
+    await registerCoalescingTask()
+    await clock.advance(by: .milliseconds(300))
+    await registerCoalescingTask()
+    #expect(store.snapshot(dispatchID: task)?.record.state == .gone)
+    #expect(store.snapshot(dispatchID: step)?.record.state == .gone)
+  }
+}

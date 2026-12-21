@@ -931,8 +931,8 @@ prowl workflow schema [--action] [--json]                          # workflow or
   and falls through), `--role <pick role>=<pN|pane UUID>` (required; an agent pane of the same
   worktree that is not the source pane), `--input name=value` for declared inputs, `--skip
   <step>` for steps whose output nothing else needs. A pane belongs to at most one active run
-  (`PANE_BUSY`) and must not still hold a pending dispatch (`DISPATCH_PENDING`: an activation is
-  a dispatch record and a pane holds one at a time — complete or abandon it first). The
+  (`PANE_BUSY`). If the previous run ended but its step is still settling, wait and retry
+  (`DISPATCH_PENDING`). An ordinary dispatch can stay open throughout the run. The
   response is the run (`.data.id`, `.data.status`, `.data.step`, frozen
   `.data.bindings`, `.data.run_directory`); when the run was started from the pane that is
   its `current` role and the first step messages that role, `.data.self_initiated` carries the
@@ -969,8 +969,8 @@ prowl workflow schema [--action] [--json]                          # workflow or
   undeclared verdict, …), listed in `.data.delivery.warnings[]`; it is on disk but the run waits
   for a decision in Prowl (accept, ask again, skip). Empty bodies are `OUTPUT_INVALID`, bodies
   above the step's cap `OUTPUT_TOO_LARGE`, and `strict: true` steps reject issues outright.
-  `agents dispatch-complete` from a pane that owes a workflow delivery is refused with
-  `WORKFLOW_DELIVERY_REQUIRED` and the exact `deliver` command to run instead.
+  `agents dispatch-complete` completes only the pane's ordinary dispatch. If only the
+  workflow step is pending, it returns `WORKFLOW_DELIVERY_REQUIRED` with the delivery command.
 - `status` without an argument answers "who am I": the calling pane's active run, its role,
   the step in progress, and — for the role that owes it — the awaited output with its
   requirements and completion commands (`.data.activation`). With a run UUID it reports that
@@ -1410,13 +1410,13 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKFLOW_INVALID` | `workflow validate` found errors, or `workflow run` named a definition with errors; the full diagnostics are in `.error.details` (JSON) or on stdout (text). Fix the file and re-run. |
 | `WORKFLOW_NOT_FOUND` / `WORKFLOW_DISABLED` | No workflow definition with that id or unique name is visible to the worktree, or it is switched off — re-run `workflow list`. |
 | `RUN_NOT_FOUND` | No live run with that UUID (`cancel`, manual `deliver`), no record of it in any known worktree (`status`), or the calling pane is not part of an active run (`status` without arguments). |
-| `PANE_BUSY` / `DISPATCH_PENDING` (`workflow run`) | The source pane or a `--role` pane already belongs to another active run, or still holds a pending dispatch record that must be completed or abandoned first. |
+| `PANE_BUSY` / `DISPATCH_PENDING` (`workflow run`) | The source pane or a `--role` pane already belongs to another active run, or is still settling a previous workflow step. An ordinary dispatch does not block a run. |
 | `REMOTE_AGENT_UNSUPPORTED` (`agents dispatch`, `workflow run`) | The pane's agent runs on a remote host (a manual `ssh` session). It can be observed, but it cannot report a dispatch receipt or deliver workflow steps, because those run `prowl` inside the pane. |
 | `PROFILE_NOT_FOUND` / `PROFILE_NOT_UNIQUE` (`workflow run`) | No enabled Profile satisfies a `launch` role (pass `--role <role>=<profile>`), or the given name matches several. |
 | `STEP_NOT_EXPECTING` / `TOKEN_REQUIRED` / `TOKEN_INVALID` | `workflow deliver`: the calling pane holds no waiting activation (the step moved on, was skipped, or the run ended before the output was saved), the completion command was run without its token, or the token belongs to an earlier step. Re-run the latest completion command Prowl typed. |
 | `ROLE_MISMATCH` | `workflow deliver --run --step` named a step other than the one the calling pane is waiting for; pass `--force` to deliver there anyway. |
 | `OUTPUT_INVALID` / `OUTPUT_TOO_LARGE` / `VERDICT_REQUIRED` | `workflow deliver`: empty body (or, for a `strict` step, missing sections / bad format / bad verdict), body above the step's size cap, or a strict step that declares verdicts got none. Non-strict issues are accepted as `delivery.state = provisional` instead. |
-| `WORKFLOW_DELIVERY_REQUIRED` | `agents dispatch-complete` ran in a pane whose pending dispatch is a workflow activation; the message carries the exact `prowl workflow deliver` command to run instead. |
+| `WORKFLOW_DELIVERY_REQUIRED` | `agents dispatch-complete` ran in a pane that owes only a workflow delivery; the message carries the exact `prowl workflow deliver` command to run instead. |
 | `REQUEST_CANCELLED` | The CLI disconnected before an in-app workflow request completed; the run itself was not affected. |
 | `CANVAS_NOT_SHOWING` | `canvas layout` or `canvas fit` while Canvas is hidden; add `--show`. |
 | `CANVAS_UNAVAILABLE` | Canvas cannot open because no worktree or folder is open; open one first. |

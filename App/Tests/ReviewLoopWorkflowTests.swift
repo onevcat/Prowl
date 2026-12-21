@@ -20,7 +20,9 @@ struct ReviewLoopWorkflowTests {
     }
   }
 
-  private func harness(root: URL, inputs: [String: String] = [:]) async throws -> WorkflowRunHarness {
+  private func harness(root: URL, inputs: [String: String] = [:], receipts: AgentDispatchStore? = nil) async throws
+    -> WorkflowRunHarness
+  {
     let repository = URL(filePath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent()
     let source = WorkflowDiscovery.load(
@@ -44,7 +46,7 @@ struct ReviewLoopWorkflowTests {
     return try await WorkflowRunHarness(
       machine: started.machine, effects: started.effects, store: WorkflowRunStore(rootURL: root),
       actions: BundleActions(bundle: bundle), skillsDirectory: root,
-      now: Date(timeIntervalSince1970: 1))
+      now: Date(timeIntervalSince1970: 1), receipts: receipts)
   }
 
   private func deliver(_ harness: WorkflowRunHarness, verdict: String? = nil) async throws {
@@ -215,5 +217,44 @@ struct ReviewLoopWorkflowTests {
         inputs: ["condition": .string("true"), "message": .string("Stop")],
         context: context)
     }
+  }
+}
+
+extension ReviewLoopWorkflowTests {
+  @Test(arguments: [true, false])
+  func ordinaryDispatchCanSpanTheRunOrArriveBetweenSteps(beforeRun: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let receipts = AgentDispatchStore.live(baseDirectory: root)
+    let pane = WorkflowRunMachineTests.authorPane.surfaceID
+    func dispatch() throws -> String {
+      let id = try receipts.issue().record.id
+      try receipts.bind(
+        dispatchID: id, binding: WorkflowRunHarness.FakeActivationBridge.binding(pane, purpose: .dispatch))
+      return id
+    }
+    let initial = beforeRun ? try dispatch() : nil
+    let run = try await harness(root: root, receipts: receipts)
+    let brief = try #require(run.run.currentActivation?.dispatchID)
+    #expect(receipts.pendingSnapshot(surfaceID: pane, purpose: .workflowStep)?.record.id == brief)
+    try await deliver(run)
+    #expect(receipts.snapshot(dispatchID: brief)?.record.state == .completed)
+    #expect(run.run.currentInvocation?.role == "reviewer")
+    let task = try initial ?? dispatch()
+    for _ in 1...2 {
+      try await deliver(run, verdict: "clean")
+      let step = try #require(run.run.currentActivation?.dispatchID)
+      #expect(receipts.pendingSnapshot(surfaceID: pane, purpose: .workflowStep)?.record.id == step)
+      #expect(receipts.pendingSnapshot(surfaceID: pane)?.record.id == task)
+      try await deliver(run, verdict: "unchanged")
+      #expect(receipts.snapshot(dispatchID: step)?.record.state == .completed)
+    }
+    #expect(run.run.currentStep?.id == "summary")
+    try await deliver(run)
+    #expect(run.finished == .completed)
+    #expect(receipts.pendingSnapshot(surfaceID: pane, purpose: .workflowStep) == nil)
+    #expect(receipts.pendingSnapshot(surfaceID: pane)?.record.id == task)
+    let done = try receipts.complete(surfaceID: pane, outcome: .succeeded, summary: "Reviewed")
+    #expect(done.snapshot.record.id == task)
   }
 }

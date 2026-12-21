@@ -410,8 +410,10 @@ is not listening on its socket. The same status appears under Settings → Agent
   `suggest`, …): editing those in the file forgets the binding; editing prompts
   keeps it.
 - Participants must deliver with the exact `prowl workflow deliver …` command Prowl
-  typed (token included); `prowl agents dispatch-complete` is refused inside a
-  workflow activation with `WORKFLOW_DELIVERY_REQUIRED`.
+  typed (token included). You can run Review Loop while working on a dispatch.
+  Delivering each step leaves that dispatch open. Use `prowl agents dispatch-complete`
+  when the original assignment is done. If only a workflow step is pending, that
+  command returns `WORKFLOW_DELIVERY_REQUIRED`.
 - Nothing is closed automatically; a launched reviewer pane stays open after the
   run unless the workflow has a `close:` step.
 

@@ -198,7 +198,7 @@ command is useful alone.
 | A2 | Messages to a working agent | S–M | T1 | Planned |
 | A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
 | T2 | Coordination harness and scenario files | M | A3, T1 | Planned |
-| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | Planned |
+| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [In review](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |

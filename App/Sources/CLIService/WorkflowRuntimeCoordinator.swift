@@ -18,7 +18,7 @@ final class WorkflowRuntimeCoordinator {
     /// Every session the reducer holds, terminal ones included.
     let sessions: @MainActor () -> [WorkflowRunSession]
     let send: @MainActor (WorkflowRunsFeature.Action) -> Void
-    /// The pending dispatch record of a pane, if any (the activation address of decision W3).
+    /// The pending workflow step record of a pane, if any (the activation address of decision W3).
     let pendingDispatchID: @MainActor (UUID) -> String?
     /// Working directories of every known worktree, for `status` of a run that is not live (W5).
     let worktreeRoots: @MainActor () -> [URL]
@@ -323,7 +323,7 @@ final class WorkflowRuntimeCoordinator {
     let callerRole: String?
   }
 
-  /// Decision W3: the caller pane's pending dispatch identifies the activation first; explicit
+  /// Decision W3: the caller pane's pending workflow record identifies the activation first; explicit
   /// `--run --step` is the manual path; both present and disagreeing needs `--force`.
   private func attribute(
     explicit: (runID: UUID, stepID: String)?, callerPane: CallerPane?, token: String?, force: Bool
@@ -443,7 +443,7 @@ final class WorkflowRuntimeCoordinator {
       if session.run.status.isTerminal {
         return CommandError(
           code: CLIErrorCode.workflowDeliveryRequired,
-          message: "This pane's pending dispatch belongs to workflow run \(session.run.id.uuidString), "
+          message: "This pane still has a step from workflow run \(session.run.id.uuidString), "
             + "which already ended (\(WorkflowRunMachine.describe(session.run.status))); the record is being abandoned."
         )
       }

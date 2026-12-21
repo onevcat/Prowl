@@ -120,7 +120,7 @@ nonisolated struct WorkflowCompletionCommand: Equatable, Sendable {
 
   /// The `WORKFLOW_DELIVERY_REQUIRED` message for a `dispatch-complete` issued against this activation.
   func deliveryRequiredMessage(runID: String, stepID: String) -> String {
-    "This pane's pending dispatch is a workflow activation (run \(runID), step \(stepID)); "
+    "This pane owes a workflow delivery (run \(runID), step \(stepID)); "
       + "deliver the step's output instead with: " + messageCommands.joined(separator: Self.commandSeparator)
   }
 

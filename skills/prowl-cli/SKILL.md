@@ -195,8 +195,9 @@ prowl workflow status --json | jq '.data.activation'       # what this pane stil
 `deliver` answers after the output is saved: `.data.delivery.state` is `delivered`, or
 `provisional` when the body had issues a non-strict step tolerates (`.data.delivery.warnings[]`)
 — then the run waits for the user, not for another `deliver`. A pane whose step moved on gets
-`STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`; `agents dispatch-complete` in a workflow
-pane is refused with `WORKFLOW_DELIVERY_REQUIRED` and the command to run instead. `prowl
+`STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`. A dispatch may stay open throughout a run.
+`agents dispatch-complete` settles that dispatch only. If only the step is pending, it returns
+`WORKFLOW_DELIVERY_REQUIRED` with the delivery command. `prowl
 workflow cancel <run-id>` ends a run and keeps every pane and output; `status <run-id>` reads a
 run even after an app restart (`.data.source: record`).
 
