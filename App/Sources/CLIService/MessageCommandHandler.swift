@@ -50,8 +50,10 @@ final class MessageCommandHandler: CommandHandler {
   typealias SenderLabel = @MainActor (CallerPane) -> String
   /// The readiness of the pane for the line about to go in.
   typealias Readiness = @MainActor (TabResolvedTarget, String) -> AgentInputReadiness
-  /// Types the line and presses Enter, refusing any draft.
-  typealias Deliver = @MainActor (TabResolvedTarget, String) async -> AgentLineOutcome
+  /// Check liveness again before Enter, since the task can settle while the paste echoes.
+  typealias Deliver =
+    @MainActor (TabResolvedTarget, String, AgentPromptDelivery.Paste, @escaping @MainActor () -> Bool) async ->
+    AgentLineOutcome
 
   private let queue: HeldMessageQueue
   private let resolveTarget: ResolveTarget
@@ -60,8 +62,6 @@ final class MessageCommandHandler: CommandHandler {
   private let readiness: Readiness
   private let deliver: Deliver
   private let makeID: @MainActor () -> String
-  /// A pane with a delivery in flight: a newer message waits behind it, so the order holds.
-  private var delivering: Set<String> = []
 
   init(
     queue: HeldMessageQueue,
@@ -125,12 +125,14 @@ final class MessageCommandHandler: CommandHandler {
       break
     }
     // A newer message never passes an older one for the same pane.
-    guard readiness == .ready, !queue.holds(target: target.paneID), !delivering.contains(target.paneID) else {
+    guard readiness == .ready, !queue.holds(target: target.paneID), !queue.delivering.contains(target.paneID),
+      queue.reason(for: TabTarget(from: target)) == nil
+    else {
       return hold(message, target: target)
     }
-    delivering.insert(target.paneID)
-    let outcome = await deliver(target, line)
-    delivering.remove(target.paneID)
+    queue.delivering.insert(target.paneID)
+    let outcome = await deliver(target, line, .init(), { true })
+    queue.delivering.remove(target.paneID)
     switch outcome {
     case .submitted:
       return success(.delivered, message: message, target: target)
@@ -165,16 +167,18 @@ final class MessageCommandHandler: CommandHandler {
     guard case .success(let target) = resolveTarget(message.target) else {
       return .drop(cause: HeldMessageQueue.paneClosedCause)
     }
-    let line = AgentMessageLine.render(sender: message.sender, body: message.text)
+    let line = message.isTask ? message.text : AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
     case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
-    guard delivering.insert(target.paneID).inserted else { return .hold }
-    defer { delivering.remove(target.paneID) }
-    switch await deliver(target, line) {
+    guard queue.reason(for: TabTarget(from: target)) == nil,
+      queue.delivering.insert(target.paneID).inserted
+    else { return .hold }
+    defer { queue.delivering.remove(target.paneID) }
+    switch await deliver(target, line, queue.paste(for: message), { [queue] in queue.isCurrent(message) }) {
     case .submitted: return .delivered
     case .refused, .notInserted: return .hold
     case .notSubmitted: return .discard(cause: HeldMessageQueue.unconfirmedCause)
@@ -189,7 +193,8 @@ final class MessageCommandHandler: CommandHandler {
         ok: true, command: "message", schemaVersion: "prowl.cli.message.v1",
         data: RawJSON(
           encoding: MessageCommandPayload(
-            status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender)))
+            status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender,
+            queueReason: status == .queued ? queue.reason(for: TabTarget(from: target)) : nil)))
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Failed to encode the message receipt.")
     }

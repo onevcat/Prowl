@@ -146,8 +146,8 @@ be valid (`WORKFLOW_INVALID`, `details` = the validate payload) and enabled
 The response is sent only after the output reached the run directory (decision W1): a cancel
 or skip that lands while it is being written answers `STEP_NOT_EXPECTING`, a write failure
 `WORKFLOW_FAILED`; a client that disconnects first sees `REQUEST_CANCELLED` while the run
-continues. `agents dispatch-complete` settles only an ordinary dispatch. When the pane
-owes only a workflow delivery, the command is refused with
+continues. `task done` and `task fail` settle only the specified task. When the pane
+owes only a workflow delivery, `agents dispatch-complete` is refused with
 `WORKFLOW_DELIVERY_REQUIRED` whose message carries the replacement `deliver` command.
 
 ### `status` (decision W5)

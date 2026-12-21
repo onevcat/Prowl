@@ -9,11 +9,11 @@
       "read two": [["wait", "docs"]]
     },
     "one": {
-      "[Prowl] inspect tests": [["state", "working"]],
+      "[Prowl] Task": [["state", "working"]],
       "submit": [["list"], ["complete", "tests", "Tests checked"], ["state", "done"]]
     },
     "two": {
-      "[Prowl] inspect docs": [["state", "working"]],
+      "[Prowl] Task": [["state", "working"]],
       "submit": [["list"], ["complete", "docs", "Docs checked"], ["state", "done"]]
     }
   },

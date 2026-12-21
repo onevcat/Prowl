@@ -24,7 +24,7 @@ final class WorktreeTerminalManager {
   /// (2 s) would otherwise delete it inside the undo window.
   @ObservationIgnored private var deferredForwardingRecords: [UUID: CodexForwardingRecord] = [:]
   @ObservationIgnored private let agentObservationStore: AgentObservationStore
-  @ObservationIgnored private let agentDispatchStore: AgentDispatchStore
+  @ObservationIgnored let agentDispatchStore: AgentDispatchStore
   /// `prowl message` lines that wait for their pane (docs-ai 103 A2).
   @ObservationIgnored let heldMessages: HeldMessageQueue
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
@@ -94,6 +94,7 @@ final class WorktreeTerminalManager {
     self.agentDispatchStore = agentDispatchStore
     self.heldMessages = HeldMessageQueue(store: agentDispatchStore.coordination)
     self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
+    self.heldMessages.tasks = agentDispatchStore
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery
@@ -857,7 +858,7 @@ final class WorktreeTerminalManager {
   /// launch this never begins a new epoch: the generation that will report the receipt is
   /// the one the pane holds now, so its hook and cooperative signals keep counting.
   func issueAgentDispatch(
-    boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
+    boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch, taskBody: String? = nil
   ) throws -> AgentDispatchSnapshot {
     guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID) else {
       throw AgentDispatchStoreError.bindingMissing
@@ -867,10 +868,10 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
-    guard agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: purpose) == nil else {
+    guard taskBody != nil || agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: purpose) == nil else {
       throw AgentDispatchStoreError.surfacePending
     }
-    let issued = try agentDispatchStore.issue()
+    let issued = try agentDispatchStore.issue(taskBody: taskBody)
     do {
       try agentDispatchStore.bind(
         dispatchID: issued.record.id,
@@ -956,10 +957,10 @@ final class WorktreeTerminalManager {
     try agentDispatchStore.complete(surfaceID: surfaceID, outcome: outcome, summary: summary)
   }
 
-  func abandonAgentDispatch(dispatchID: String, reason: String) throws
+  func abandonAgentDispatch(dispatchID: String, reason: String) async throws
     -> AgentDispatchMutationResult
   {
-    try agentDispatchStore.abandon(dispatchID: dispatchID, reason: reason)
+    try await heldMessages.abandon(dispatchID: dispatchID, reason: reason)
   }
 
   func settleWorkflowActivation(dispatchID: String, result: AgentDispatchStore.WorkflowSettlement) {
@@ -1835,6 +1836,7 @@ final class WorktreeTerminalManager {
       self.agentDispatchStore = AgentDispatchStore()
       self.heldMessages = HeldMessageQueue(store: nil)
       self.agentRecords = AgentRecordBook(store: nil)
+      self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()
       self.codexShellEnvironmentResolver = { _, _ in nil }
       self.codexVersionQuery = { _ in nil }

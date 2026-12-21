@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "roles": ["worker", "lead"],
+  "scripts": {
+    "lead": {
+      "first": [["dispatch", "x", "worker", "Check documentation"]],
+      "second": [["dispatch", "y", "worker", "Check examples"]],
+      "check": [["wait", "step"], ["wait", "x"], ["wait", "y"]]
+    },
+    "worker": {
+      "[Prowl] Task": [["state", "working"]],
+      "start": [["workflow", "step"], ["state", "idle"]],
+      "brief": [["deliver", "step"]],
+      "examples": [["complete", "y", "Examples checked"]],
+      "docs": [["legacy", "x"], ["complete", "x", "Docs checked"], ["state", "done"]]
+    }
+  },
+  "steps": [
+    ["lead", "first"], ["worker", "start"], ["lead", "second"],
+    ["worker", "examples"], ["worker", "brief"], ["worker", "docs"], ["lead", "check"]
+  ],
+  "events": [
+    ["bound", "x"], ["bound", "step"], ["bound", "y"],
+    ["completed", "y"], ["completed", "step"], ["completed", "x"]
+  ],
+  "receipts": {"x": "Docs checked", "y": "Examples checked", "step": "Received delivery 'brief' for workflow step 'brief'."}
+}

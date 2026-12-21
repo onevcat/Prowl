@@ -103,7 +103,14 @@ enum OutputRenderer {
         return
       }
 
-      if response.command == "agents.dispatch-complete",
+      if response.command == "task.read", let data = response.data,
+        let task = try? data.decode(as: TaskReadPayload.self)
+      {
+        print(taskReadText(task))
+        return
+      }
+
+      if ["agents.dispatch-complete", "task.done", "task.fail"].contains(response.command),
          let data = response.data,
          let payload = try? data.decode(as: DispatchCompleteCommandPayload.self)
       {
@@ -470,12 +477,22 @@ enum OutputRenderer {
     return "Signaled \(event) for pane \(payload.pane.id)."
   }
 
+  static func taskReadText(_ task: TaskReadPayload) -> String {
+    let warning = task.state == .pending ? "" : " Do not start this task."
+    return "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)\n"
+      + task.prompt
+  }
+
   static func dispatchText(_ payload: AgentDispatchCommandPayload) -> String {
     var lines = [
       "Dispatched \(payload.dispatch.id) (\(payload.dispatch.state.rawValue))",
       "  pane: \(payload.target.pane.id)",
       "  created: \(payload.dispatch.createdAt)",
     ]
+    if let status = payload.status, let assignment = payload.assignment {
+      lines.append("  delivery: \(status.rawValue), assignment: \(assignment)")
+    }
+    if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
     if let replaced = payload.replacedDraft {
       lines.append(
         replaced.cleared
@@ -520,11 +537,17 @@ enum OutputRenderer {
 
   static func messageText(_ payload: MessageCommandPayload) -> String {
     let verb = payload.status == .delivered ? "Delivered" : "Queued"
-    return [
+    var lines = [
       "\(verb) message \(payload.messageID)",
       "  pane: \(payload.target.pane.id)",
       "  sender: \(payload.sender)",
-    ].joined(separator: "\n")
+    ]
+    if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
+    return lines.joined(separator: "\n")
+  }
+
+  private static func queueReasonText(_ reason: DeliveryQueueReason) -> String {
+    "  queue reason: \(reason.rawValue) (inspect the pane with prowl read before clearing input)"
   }
 
   static func agentWaitText(_ payload: AgentWaitCommandPayload) -> String {
@@ -584,6 +607,7 @@ enum OutputRenderer {
     switch details {
     case .dispatch(let wait):
       lines.append("  dispatch: \(wait.record.id) (\(wait.record.state.rawValue))")
+      if let reason = wait.queueReason { lines.append(queueReasonText(reason)) }
       lines.append("  pane: \(wait.target.pane.id)")
       lines.append("  waited: \(wait.waitedMilliseconds) ms")
     case .condition(let wait):

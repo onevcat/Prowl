@@ -419,7 +419,7 @@ struct MirrorHostTests {
         return .success(target)
       },
       cancelProfilePreparation: { _ in cleanups += 1 },
-      issueDispatch: {
+      issueDispatch: { _ in
         issues += 1
         return .success(
           DispatchPendingRecord(id: "test-dispatch", createdAt: "2026-09-13T00:00:00Z"))
@@ -470,7 +470,7 @@ struct MirrorHostTests {
   }
 
   @Test(.timeLimit(.minutes(1)), arguments: ["takeover", "disconnect", "host-disconnect", "revoke", "stop"])
-  func authorityLossCancelsDispatchWaitingForReadiness(mode: String) async throws {
+  func authorityLossCancelsDispatchBeforeInput(mode: String) async throws {
     let source = Source()
     let suite = "MirrorDispatchCancellation-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -490,7 +490,6 @@ struct MirrorHostTests {
       kind: .turnEnded, source: .hook(runtime: .claude, event: "Stop"), confidence: .exact,
       timestamp: Date(), sessionID: nil, detail: nil, claimedOrigin: nil)
     let observed = AsyncStream.makeStream(of: Void.self)
-    let clock = TestClock()
     var observations = 0
     var issues = 0
     var deliveries = 0
@@ -498,19 +497,19 @@ struct MirrorHostTests {
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in
         observations += 1
-        observed.continuation.yield(())
-        // An old completion without current idle corroboration must wait.
         return AgentConditionSnapshot(
           agent: agent, signal: ended, revision: 1, isLive: true, signals: .empty)
       },
-      issueDispatch: { _ in
+      issueDispatch: { _, _ in
         issues += 1
-        return .failure(.bindingMissing)
+        return .success(.init(record: .pending(id: "j1", createdAt: Date()), binding: nil))
       },
-      deliverPrompt: { _, _, _ in
+      deliverPrompt: { _, _, _, _ in
+        observed.continuation.yield(())
+        do { try await Task.sleep(for: .seconds(30)) } catch { return .notInserted }
         deliveries += 1
         return .submitted(replacedDraft: nil)
-      }, clock: clock)
+      })
     let service = MirrorCommandService(router: CLICommandRouter(agentsDispatchHandler: handler))
     host.commandService = service
     host.address = "127.0.0.1"
@@ -550,12 +549,12 @@ struct MirrorHostTests {
     }
     let response = await service.execute(request, device: device)
     #expect(try response.response.decode(CommandResponse.self).ok == false)
-    #expect(issues == 0)
+    #expect(issues == 1)
     #expect(deliveries == 0)
     let previousObservations = observations
     _ = await service.execute(request, device: device)
     #expect(observations == previousObservations)
-    #expect(issues == 0 && deliveries == 0)
+    #expect(issues == 1 && deliveries == 0)
   }
 
   @Test(.timeLimit(.minutes(1)), arguments: [MirrorMessage.Representation.terminal, .text])

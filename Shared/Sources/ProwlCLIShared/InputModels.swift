@@ -60,10 +60,7 @@ public struct DispatchCompleteInput: Codable, Sendable {
   nonisolated public static let environmentKey = "PROWL_DISPATCH_ID"
   public static let maximumSummaryBytes = 32 * 1_024
 
-  /// The launch-scoped `PROWL_DISPATCH_ID` when the caller still carries one. The app
-  /// resolves the receipt from the caller pane's current pending dispatch, so this value
-  /// is compatibility diagnostics only: a process launched with an older id still
-  /// completes the pane's current record.
+  /// Launch diagnostics only. The caller cannot select a task with this value.
   public let dispatchID: String?
   public let outcome: DispatchCompletionOutcome
   public let summary: String
@@ -92,13 +89,9 @@ public struct DispatchCompleteInput: Codable, Sendable {
   }
 }
 
-/// `prowl agents dispatch <pane> --prompt -`: a new pending dispatch for an agent that
-/// already runs in an existing pane. The prompt reaches the runtime through the pane's
-/// input path as one bracketed paste followed by Enter, so newlines and tabs survive but
-/// every other control character would be stripped or reinterpreted before delivery.
 /// What a delivery does when the agent's input box already holds a draft (docs-ai 090).
 public enum AgentDraftPolicy: String, Codable, Sendable, CaseIterable {
-  /// Refuse with `DISPATCH_TARGET_BUSY` and the draft in `error.details.input`.
+  /// Preserve the draft. Task pointers queue and interactive input returns the draft.
   case refuse
   /// Clear the draft the agent's own way (Claude stashes it with ⌃S, Codex kills the lines with
   /// ⌃U), verify the box is empty, then deliver. Refused when the agent has no verified way.

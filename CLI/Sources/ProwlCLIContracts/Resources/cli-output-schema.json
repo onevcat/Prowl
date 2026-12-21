@@ -105,6 +105,15 @@
     },
     {
       "$ref": "#/$defs/canvasResponse"
+    },
+    {
+      "$ref": "#/$defs/taskReadResponse"
+    },
+    {
+      "$ref": "#/$defs/taskDoneResponse"
+    },
+    {
+      "$ref": "#/$defs/taskFailResponse"
     }
   ],
   "$defs": {
@@ -1716,7 +1725,17 @@
         "target",
         "dispatch"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "required": ["status"],
+        "properties": {
+          "status": { "const": "queued" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "target": {
           "$ref": "#/$defs/target"
         },
@@ -1725,6 +1744,16 @@
         },
         "replaced_draft": {
           "$ref": "#/$defs/agentReplacedDraft"
+        },
+        "status": {
+          "enum": [
+            "delivered",
+            "queued"
+          ]
+        },
+        "assignment": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -1905,7 +1934,16 @@
         "target",
         "record"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "properties": {
+          "record": { "$ref": "#/$defs/dispatchPendingRecord" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "mode": {
           "const": "dispatch"
         },
@@ -2008,7 +2046,16 @@
         "target",
         "sender"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "properties": {
+          "status": { "const": "queued" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "status": {
           "enum": [
             "delivered",
@@ -6934,6 +6981,201 @@
           "minLength": 1
         }
       }
+    },
+    "taskReadData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "assignment",
+        "giver",
+        "target",
+        "prompt",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "assignment": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "giver": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "completed",
+            "interrupted",
+            "gone",
+            "abandoned"
+          ]
+        }
+      }
+    },
+    "taskReadResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.read"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.read.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.read"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.read.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskDoneResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.done"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.done.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/agentsDispatchCompleteData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.done"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.done.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskFailResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.fail"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.fail.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/agentsDispatchCompleteData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.fail"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.fail.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
     }
   }
 }

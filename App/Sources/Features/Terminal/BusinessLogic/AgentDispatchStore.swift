@@ -58,6 +58,13 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     case workflowStep
   }
 
+  struct Assignment: Codable, Equatable, Sendable {
+    let giver: String
+    let body: String
+    let assignment: Int
+  }
+
+  var task: Assignment?
   var purpose: Purpose = .dispatch
 }
 
@@ -68,6 +75,7 @@ extension AgentDispatchBinding {
     target = try values.decode(TabTarget.self, forKey: .target)
     evidenceEpoch = try values.decode(UUID.self, forKey: .evidenceEpoch)
     // A3 recorded the caller, which can be the same for either purpose.
+    task = try values.decodeIfPresent(Assignment.self, forKey: .task)
     purpose = try values.decodeIfPresent(Purpose.self, forKey: .purpose) ?? .dispatch
   }
 }
@@ -163,6 +171,7 @@ typealias AgentDispatchObservationStream = AsyncStream<AgentDispatchObservation>
 final class AgentDispatchStore {
   private struct Entry {
     var snapshot: AgentDispatchSnapshot
+    var prompt: String?
     var activeEvidence: AgentDispatchTerminalEvidence?
     var subscribers: [UUID: AgentDispatchObservationStream.Continuation] = [:]
   }
@@ -248,7 +257,19 @@ final class AgentDispatchStore {
     }
   }
 
-  func issue() throws -> AgentDispatchSnapshot {
+  private var reserved: Set<String> = []
+
+  private func taskID() throws -> String {
+    while true {
+      let id = "j" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+      guard reserved.insert(id).inserted else { continue }
+      var used = false
+      try persist { used = try $0.hasIssued(id) }
+      if !used { return id }
+    }
+  }
+
+  func issue(taskBody: String? = nil) throws -> AgentDispatchSnapshot {
     if coordination == nil && entries.count >= capacity {
       guard let terminalID = issuanceOrder.first(where: { entries[$0]?.snapshot.record.isTerminal == true }) else {
         throw AgentDispatchStoreError.capacityExceeded
@@ -256,13 +277,13 @@ final class AgentDispatchStore {
       remove(dispatchID: terminalID)
     }
 
-    let dispatchID = makeID()
+    let dispatchID = try taskBody == nil ? makeID() : taskID()
     precondition(entries[dispatchID] == nil, "Dispatch id generator returned a duplicate id")
     let snapshot = AgentDispatchSnapshot(
       record: .pending(id: dispatchID, createdAt: now()),
       binding: nil
     )
-    entries[dispatchID] = Entry(snapshot: snapshot, activeEvidence: nil)
+    entries[dispatchID] = Entry(snapshot: snapshot, prompt: taskBody, activeEvidence: nil)
     issuanceOrder.append(dispatchID)
     return snapshot
   }
@@ -283,7 +304,14 @@ final class AgentDispatchStore {
   func bind(dispatchID: String, binding: AgentDispatchBinding) throws {
     guard var entry = entries[dispatchID] else { throw AgentDispatchStoreError.notFound }
     let machine = CoordinationMachine(snapshot: entry.snapshot)
-    let occupied = pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
+    var binding = binding
+    if let task = entry.snapshot.binding?.task {
+      binding.task = task
+    } else if entry.prompt != nil {
+      guard binding.purpose == .dispatch else { throw AgentDispatchStoreError.sourceMismatch }
+      binding.task = .init(giver: CoordinationStore.actor, body: UUID().uuidString, assignment: 1)
+    }
+    let occupied = binding.task == nil && pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
     guard case .bind(let binding) = try machine.apply(.bind(binding, occupied: occupied), at: now()) else { return }
     // A later step can be the first use of this pane after the disk recovers.
     for (id, settlement) in deferred
@@ -292,7 +320,10 @@ final class AgentDispatchStore {
     {
       retrySettlement(id, remaining: 0)
     }
-    try persist { try $0.bind(id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding) }
+    try persist {
+      try $0.bind(id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding, prompt: entry.prompt)
+    }
+    if coordination != nil { entry.prompt = nil }
     entry.snapshot = AgentDispatchSnapshot(record: entry.snapshot.record, binding: binding)
     entries[dispatchID] = entry
   }
@@ -310,6 +341,38 @@ final class AgentDispatchStore {
       appLogger.warning("Could not read a stored dispatch.", error: error)
       throw AgentDispatchStoreError.storageFailed
     }
+  }
+
+  func pendingDispatches(surfaceID: UUID) -> [AgentDispatchSnapshot] {
+    issuanceOrder.compactMap { id in
+      guard let item = entries[id]?.snapshot, item.record.state == .pending,
+        item.binding?.surfaceID == surfaceID, item.binding?.purpose == .dispatch
+      else { return nil }
+      return item
+    }
+  }
+
+  func ownedTask(id: String, caller: UUID) throws -> AgentDispatchSnapshot {
+    guard let item = try lookup(id), let binding = item.binding,
+      binding.purpose == .dispatch, binding.task != nil
+    else { throw AgentDispatchStoreError.notFound }
+    guard binding.surfaceID == caller else { throw AgentDispatchStoreError.sourceMismatch }
+    return item
+  }
+
+  func taskBody(id: String, caller: UUID) throws -> String {
+    let item = try ownedTask(id: id, caller: caller)
+    if let prompt = entries[id]?.prompt { return prompt }
+    guard let name = item.binding?.task?.body, let coordination else { throw AgentDispatchStoreError.storageFailed }
+    return try coordination.readBody(name)
+  }
+
+  func answerTask(id: String, caller: UUID, assignment: Int, outcome: DispatchCompletionOutcome, summary: String)
+    throws -> AgentDispatchMutationResult
+  {
+    guard deferred[id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
+    let item = try ownedTask(id: id, caller: caller)
+    return try settle(item, event: .answer(caller, assignment, outcome, summary), actor: "pane:" + caller.uuidString)
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.
@@ -333,7 +396,9 @@ final class AgentDispatchStore {
     outcome: DispatchCompletionOutcome,
     summary: String
   ) throws -> AgentDispatchMutationResult {
-    guard let dispatchID = pendingSnapshot(surfaceID: surfaceID)?.record.id ?? latestDispatchID(surfaceID: surfaceID)
+    let pending = pendingDispatches(surfaceID: surfaceID)
+    guard pending.count <= 1 else { throw AgentDispatchStoreError.sourceMismatch }
+    guard let dispatchID = pending.first?.record.id ?? latestDispatchID(surfaceID: surfaceID)
     else { throw AgentDispatchStoreError.notFound }
     return try complete(dispatchID: dispatchID, outcome: outcome, summary: summary, callerSurfaceID: surfaceID)
   }
@@ -518,6 +583,24 @@ final class AgentDispatchStore {
     for dispatchID in dispatchIDs {
       noteTerminalEvidence(dispatchID: dispatchID, evidence: evidence)
     }
+  }
+
+  // Only live bindings can own a queued pointer. Never load a historical receipt here.
+  func isPendingTask(_ id: String) -> Bool {
+    guard let snapshot = entries[id]?.snapshot, snapshot.binding?.task != nil else { return false }
+    return snapshot.record.state == .pending && deferred[id] == nil
+  }
+
+  func dropPointer(id: String, cause: String) {
+    guard isPendingTask(id), let snapshot = entries[id]?.snapshot else { return }
+    if cause == HeldMessageQueue.unconfirmedCause {
+      settleAutomatically(
+        snapshot, event: .abandon("Task pointer submission was not confirmed. Check the pane before retrying."),
+        actor: cause)
+      return
+    }
+    let reason: DispatchGoneReason = cause == HeldMessageQueue.paneClosedCause ? .surfaceClosed : .sessionEnd
+    settleAutomatically(snapshot, event: .gone(reason), actor: cause)
   }
 
   func surfaceClosed(surfaceID: UUID) {

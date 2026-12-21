@@ -9,7 +9,7 @@ extension AgentWaitMinimumConfidence: @retroactive ExpressibleByArgument {}
 struct AgentsDispatchCompleteCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "dispatch-complete",
-    abstract: "Record the terminal outcome for this pane's current dispatch."
+    abstract: "Complete the only pending legacy dispatch. Use task done or fail for addressed tasks."
   )
 
   @Option(name: .long, help: "Terminal outcome: succeeded or failed.")

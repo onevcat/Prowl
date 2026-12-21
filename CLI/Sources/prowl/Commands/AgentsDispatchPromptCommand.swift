@@ -7,7 +7,7 @@ import ProwlCLIShared
 struct AgentsDispatchCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "dispatch",
-    abstract: "Dispatch a new prompt into an existing idle agent pane and return its pending receipt."
+    abstract: "Assign a task to a running agent and report whether the pointer was delivered or queued."
   )
 
   @Argument(help: "Target agent pane handle (pN) or pane UUID from prowl agents.")
@@ -21,7 +21,7 @@ struct AgentsDispatchCommand: ParsableCommand {
     help: ArgumentHelp(
       "What to do when the agent's input box already holds a draft.",
       discussion:
-        "refuse (default) fails with DISPATCH_TARGET_BUSY and the draft in error.details.input; "
+        "refuse (default) queues the pointer and leaves the draft untouched. "
         + "replace clears it the agent's own way (Claude Code stashes it with Control-S and brings it "
         + "back after the message, Codex kills the lines with Control-U), verifies the box is empty, "
         + "and then delivers; discard removes it so that it does not come back (Claude Code: "

@@ -142,7 +142,7 @@ final class LifecycleCommandHandler: CommandHandler {
     @MainActor (CLIProfileLaunchRequest) -> Result<TabResolvedTarget, CLIProfileLaunchFailure>
   typealias CancelProfilePreparationProvider = @MainActor (CLIProfileLaunchRequest) -> Void
   typealias IssueDispatchProvider =
-    @MainActor () -> Result<DispatchPendingRecord, AgentDispatchStoreError>
+    @MainActor (String) -> Result<DispatchPendingRecord, AgentDispatchStoreError>
   typealias BindDispatchProvider =
     @MainActor (String, TabResolvedTarget) -> Result<Void, AgentDispatchStoreError>
   typealias CancelDispatchProvider = @MainActor (String) -> Void
@@ -182,7 +182,7 @@ final class LifecycleCommandHandler: CommandHandler {
       _ in .failure(.createFailed("Failed to launch the Agent Profile."))
     },
     cancelProfilePreparation: @escaping CancelProfilePreparationProvider = { _ in },
-    issueDispatch: @escaping IssueDispatchProvider = { .failure(.capacityExceeded) },
+    issueDispatch: @escaping IssueDispatchProvider = { _ in .failure(.capacityExceeded) },
     bindDispatch: @escaping BindDispatchProvider = { _, _ in .failure(.notFound) },
     cancelDispatch: @escaping CancelDispatchProvider = { _ in },
     rollbackProfileLaunch: @escaping RollbackProfileLaunchProvider = { _, _ in },
@@ -504,8 +504,8 @@ final class LifecycleCommandHandler: CommandHandler {
   private func issuedDispatch(
     prompt: String?
   ) -> (record: DispatchPendingRecord?, response: CommandResponse?) {
-    guard prompt != nil else { return (nil, nil) }
-    switch issueDispatch() {
+    guard let prompt else { return (nil, nil) }
+    switch issueDispatch(prompt) {
     case .success(let record):
       return (record, nil)
     case .failure:

@@ -21,6 +21,7 @@ final class AgentWaitCommandHandler: CommandHandler {
   nonisolated static let agentAppearanceGraceMilliseconds = 10_000
 
   private let observeDispatch: ObserveDispatch
+  private let queueReason: @MainActor (String, TabTarget) -> DeliveryQueueReason?
   private let revalidateDispatch: @MainActor (AgentDispatchObservation) -> AgentDispatchObservation
   private let observeCondition: ObserveCondition
   private let resolveConditionTarget: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
@@ -34,6 +35,7 @@ final class AgentWaitCommandHandler: CommandHandler {
   init(
     observeDispatch: @escaping ObserveDispatch,
     revalidateDispatch: @escaping @MainActor (AgentDispatchObservation) -> AgentDispatchObservation = { $0 },
+    queueReason: @escaping @MainActor (String, TabTarget) -> DeliveryQueueReason? = { _, _ in nil },
     observeCondition: @escaping ObserveCondition = { _ in
       AgentObservationStream { _ in }
     },
@@ -49,6 +51,7 @@ final class AgentWaitCommandHandler: CommandHandler {
     now: @escaping @MainActor () -> Date = Date.init
   ) {
     self.observeDispatch = observeDispatch
+    self.queueReason = queueReason
     self.revalidateDispatch = revalidateDispatch
     self.observeCondition = observeCondition
     self.resolveConditionTarget = resolveConditionTarget
@@ -317,7 +320,8 @@ final class AgentWaitCommandHandler: CommandHandler {
                 screen: await stableScreen(
                   requestedLines: includeScreenLines,
                   target: binding.target
-                )
+                ),
+                queueReason: snapshot.record.state == .pending ? queueReason(snapshot.record.id, binding.target) : nil
               )))
         )
       )
