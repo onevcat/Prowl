@@ -1,6 +1,8 @@
 import ComposableArchitecture
 import Foundation
 
+nonisolated private let worktreeCreationLogger = ProwlLogger("WorktreeCreation")
+
 extension RepositoriesFeature {
   // swiftlint:disable:next cyclomatic_complexity function_body_length
   func reduceWorktreeCreation(
@@ -1005,26 +1007,37 @@ extension RepositoriesFeature {
     return error.localizedDescription
   }
 
-  /// Deletes the branch that a failed attempt made at `commit`; true when no such branch
-  /// remains. A branch that is not at `commit` any more got commits after the attempt made
-  /// it, so it stays. The deletion is forced: `git branch -d` keeps a branch that `HEAD`
-  /// does not contain, as a branch from `origin/feature`. Git still refuses to delete a
-  /// branch that a worktree has checked out, and a protected name stays.
+  /// Deletes the branch that a failed attempt made at `commit`; true when git deleted it.
+  /// Each step keeps the branch when it fails or finds a reason to keep it:
+  ///
+  /// - A protected name (`main`, `master`, the default branch) stays.
+  /// - A branch that a worktree has checked out stays (`git worktree list --porcelain`).
+  /// - `git update-ref -d` with the old value deletes the branch only while it is at
+  ///   `commit`, in one locked update: a branch that got a commit after the attempt made it
+  ///   stays, also when the commit comes during the cleanup. `git branch -D` would delete it.
+  ///
+  /// A checkout that starts after the list is not seen (013.003, known limits). The update
+  /// leaves the upstream that `git branch` set, so the `branch.<name>` section goes after
+  /// it, unless a branch with the name exists again: that config can be of the new branch.
   nonisolated static func deleteCreatedBranch(
     _ name: String, at commit: String, in repository: RepositoryLocation, host: RepositoryHost
   ) async -> Bool {
-    let tip: String?
+    let ref = "refs/heads/\(name)"
     do {
-      tip = try await host.commitID(of: "refs/heads/\(name)", in: repository)
+      guard try await !host.protectedBranchNames(in: repository).contains(name.lowercased()) else { return false }
+      guard try await !host.checkedOutBranchRefs(in: repository).contains(ref) else { return false }
+      try await host.deleteBranch(named: name, ifAt: commit, in: repository)
     } catch {
       return false
     }
-    guard let tip else { return true }
-    guard tip == commit else { return false }
-    switch try? await host.deleteLocalBranch(named: name, in: repository, force: true) {
-    case .deleted, .notFound: return true
-    case .protected, .notRequested, nil: return false
+    // The branch is gone, so a failure here does not keep it.
+    do {
+      guard try await host.commitID(of: ref, in: repository) == nil else { return true }
+      try await host.removeBranchConfig(named: name, in: repository)
+    } catch {
+      worktreeCreationLogger.warning("The config of a deleted branch stays", error: error)
     }
+    return true
   }
 
   /// Keeps the outcome for its caller. A caller that gave up does not take it, so it is not
