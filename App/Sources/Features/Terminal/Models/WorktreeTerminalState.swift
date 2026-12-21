@@ -715,8 +715,12 @@ final class WorktreeTerminalState {
     return tabId
   }
 
+  /// `targetIsGitCheckout` comes from the launch target, not from `worktree`: a cached terminal
+  /// state keeps the `Worktree` it was made with, and a refresh can change the project kind of
+  /// the same path (docs-ai 103/007).
   func freezeAgentProfileLaunchContext(
-    _ request: AgentProfileLaunchRequest
+    _ request: AgentProfileLaunchRequest,
+    targetIsGitCheckout: Bool
   ) -> Result<FrozenAgentProfileLaunchContext, AgentProfileLaunchError> {
     // Profiles launch in local worktrees only (docs-ai 084 A4a; remote launches come with 082 L1f).
     guard let worktreeDirectory = worktree.localURL else {
@@ -754,7 +758,7 @@ final class WorktreeTerminalState {
       request.plan.pendingProjectTrustArguments.isEmpty
       ? request.plan
       : request.plan.resolvingProjectTrust(
-        trustedFolder: worktree.isGitCheckout
+        trustedFolder: targetIsGitCheckout
           ? AgentProfileLaunchPlanner.trustedProjectFolder(inheritedCWD, within: worktreeDirectory) : nil
       )
     return .success(

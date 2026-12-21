@@ -38,7 +38,11 @@ changes the argv:
   that worktree is a Git checkout in the project model (`Worktree.isGitCheckout`), and its
   folder has a `.git` entry (a folder for a repository, a file for a linked worktree). A plain
   folder project or a workspace is not trusted, also after `git init` in it (decision of the
-  brief, 2026-12-21: trust starts narrow; widening it is a separate slice after G1).
+  brief, 2026-12-21: trust starts narrow; widening it is a separate slice after G1). The
+  project kind is the one of this launch's target, which `prepareAgentProfileLaunch` passes to
+  the freeze (both attempts). The cached terminal state of the path gives only the inherited
+  folder: a refresh can turn a Git root into a plain workspace, or a plain folder into a Git
+  project after `git init`, under the same ID (review of #1258, 2026-12-21).
 - Both paths resolve their symbolic links first. A link inside the worktree that points out of
   it is not trusted. A folder that does not exist is not trusted.
 - Only the target worktree counts. A pane that moved to another Prowl project with `cd`, or a

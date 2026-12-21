@@ -265,7 +265,7 @@ struct AgentProfileFolderTrustTests {
     func frozenArguments(_ folder: URL?) throws -> [String] {
       let request = AgentProfileLaunchRequest(
         plan: plan, placement: .tab(background: false), workingDirectoryOverride: folder)
-      let frozen = try state.freezeAgentProfileLaunchContext(request).get()
+      let frozen = try state.freezeAgentProfileLaunchContext(request, targetIsGitCheckout: true).get()
       #expect(frozen.request.plan.pendingProjectTrustArguments.isEmpty)
       return frozen.request.plan.invocation.arguments
     }
@@ -278,7 +278,7 @@ struct AgentProfileFolderTrustTests {
 
     let request = AgentProfileLaunchRequest(
       plan: plan, placement: .tab(background: false), workingDirectoryOverride: worktree)
-    let frozen = try state.freezeAgentProfileLaunchContext(request).get()
+    let frozen = try state.freezeAgentProfileLaunchContext(request, targetIsGitCheckout: true).get()
     let checked = AgentProfileLaunchPlanner.pathString(worktree.resolvingSymlinksInPath())
     #expect(frozen.request.plan.terminalInput.hasPrefix("cd \(AgentInvocation.shellQuote(checked)) && "))
   }
@@ -307,12 +307,63 @@ struct AgentProfileFolderTrustTests {
     let plan = try AgentProfileLaunchPlanner.plan(for: profile, homeBaseDirectory: homeBase)
 
     let frozen = try state.freezeAgentProfileLaunchContext(
-      AgentProfileLaunchRequest(plan: plan, placement: .tab(background: false), workingDirectoryOverride: folder)
+      AgentProfileLaunchRequest(plan: plan, placement: .tab(background: false), workingDirectoryOverride: folder),
+      targetIsGitCheckout: terminalWorktree.isGitCheckout
     ).get()
 
     #expect(frozen.request.plan.invocation.arguments.isEmpty)
     #expect(frozen.request.plan.trustedLaunchFolder == nil)
     #expect(frozen.request.plan.pendingProjectTrustArguments.isEmpty)
+  }
+
+  /// The terminal state of a path is cached with the `Worktree` it was made with. A refresh can
+  /// change the project kind of the same path; the decision follows the target of this launch.
+  @Test func theDecisionFollowsTheProjectKindOfThisLaunchNotOfTheCachedTerminal() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = try makeFolder(root, "project", gitEntry: .folder)
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(),
+      hookResourcesProvider: { nil },
+      skipsSurfaceCreationForTesting: true
+    )
+    func target(isGitCheckout: Bool) -> Worktree {
+      Worktree(
+        id: folder.path(percentEncoded: false),
+        name: "project",
+        detail: "",
+        workingDirectory: folder,
+        repositoryRootURL: folder,
+        isGitCheckout: isGitCheckout
+      )
+    }
+    let profile = AgentProfile(name: "Pi", runtime: .pi, trustsProjectFolders: true)
+    let plan = try AgentProfileLaunchPlanner.plan(for: profile, homeBaseDirectory: homeBase)
+    let request = AgentProfileLaunchRequest(
+      plan: plan, placement: .tab(background: false), workingDirectoryOverride: folder)
+    func preparedPlan(_ worktree: Worktree) async throws -> AgentProfileLaunchPlan {
+      try await manager.prepareAgentProfileLaunch(request, in: worktree).get().context.request.plan
+    }
+
+    // A Git root that a refresh turned into a plain workspace: no longer trusted.
+    let asGit = try await preparedPlan(target(isGitCheckout: true))
+    #expect(asGit.invocation.arguments == ["--approve"])
+    #expect(asGit.terminalInput.hasPrefix("cd "))
+    let asPlain = try await preparedPlan(target(isGitCheckout: false))
+    #expect(manager.state(for: target(isGitCheckout: false)).worktree.isGitCheckout)
+    #expect(asPlain.invocation.arguments.isEmpty)
+    #expect(!asPlain.terminalInput.hasPrefix("cd "))
+
+    // A plain folder that `git init` and a refresh turned into a Git project: trusted.
+    let reversed = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(),
+      hookResourcesProvider: { nil },
+      skipsSurfaceCreationForTesting: true
+    )
+    _ = reversed.state(for: target(isGitCheckout: false))
+    let nowGit = try await reversed.prepareAgentProfileLaunch(request, in: target(isGitCheckout: true)).get()
+    #expect(!reversed.state(for: target(isGitCheckout: true)).worktree.isGitCheckout)
+    #expect(nowGit.context.request.plan.invocation.arguments == ["--approve"])
   }
 
   // MARK: - Helpers
