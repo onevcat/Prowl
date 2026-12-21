@@ -91,14 +91,15 @@ stderr warning; new automation must use the lifecycle grammar above.
 
 ```bash
 prowl skills list
-prowl skills install [<skill>...] [--target <claude|codex|agents>]... [--scope user|project] [--path <dir>]
-prowl skills uninstall [<skill>...] [--target <claude|codex|agents>]... [--scope user|project] [--path <dir>]
+prowl skills install [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>] [--profile <id|name>]...
+prowl skills uninstall [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>] [--profile <id|name>]...
 prowl skills path <skill>
 ```
 
 `skills` is local-only: it resolves the bundle beside the executable (or `PROWL_SKILLS_DIR`)
-and never opens the socket. `--target` is repeatable; `--path` requires `--scope project`
-(`INVALID_ARGUMENT`); `path` requires exactly one skill id. See [skills.md](skills.md).
+and never opens the socket. `--target` and `--profile` are repeatable; `--path` requires `--scope project`
+(`INVALID_ARGUMENT`); `--profile` requires user scope (`INVALID_ARGUMENT`); `path` requires
+exactly one skill id. See [skills.md](skills.md).
 
 ## Agent signal grammar
 
