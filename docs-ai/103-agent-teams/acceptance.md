@@ -1,7 +1,7 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states`, `two-workers`, `two-tasks` and `task-and-workflow`, including a restart after every write.
+`delivery-states`, `message-states`, `two-workers`, `two-tasks`, `task-and-workflow` and `adjudicate`, including a restart after every write.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
@@ -59,6 +59,11 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `message-states` has its own private app. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.
+
+`adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
+a decision by the worker, returns it with a reason, and checks the new pointer.
+A stale acceptance fails. Two identical acceptances produce one event. Each quit
+variant checks the receipt for its prefix, including the first answer before return.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 

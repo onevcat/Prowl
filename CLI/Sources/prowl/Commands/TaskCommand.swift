@@ -1,10 +1,11 @@
 import ArgumentParser
+import Foundation
 import ProwlCLIShared
 
 struct TaskCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
-    commandName: "task", abstract: "Read or answer work assigned to this pane.",
-    subcommands: [Read.self, Done.self, Fail.self])
+    commandName: "task", abstract: "Read, answer or adjudicate a task.",
+    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self])
 
   struct Read: ParsableCommand {
     @Argument var id: String
@@ -35,6 +36,58 @@ struct TaskCommand: ParsableCommand {
   struct Fail: ParsableCommand {
     @OptionGroup var answer: Answer
     func run() throws { try answer.send(.fail) }
+  }
+
+  struct Version: ParsableArguments {
+    @Argument var id: String
+    @Option var assignment: Int
+    @OptionGroup var options: GlobalOptions
+
+    func send(_ action: TaskInput.Action, submission: Int?) throws {
+      try TaskCommand.execute(
+        TaskInput(action: action, id: id, assignment: assignment, submission: submission), options: options)
+    }
+  }
+
+  struct Accept: ParsableCommand {
+    @OptionGroup var version: Version
+    @Option var submission: Int
+    func run() throws { try version.send(.accept, submission: submission) }
+  }
+
+  struct Cancel: ParsableCommand {
+    @OptionGroup var version: Version
+    @Option(help: "Required when a submission exists.") var submission: Int?
+    func run() throws { try version.send(.cancel, submission: submission) }
+  }
+
+  struct Return: ParsableCommand {
+    @OptionGroup var version: Version
+    @Option var submission: Int
+    @Option(help: "Use '-' for a UTF-8 reason on stdin.") var reason: String
+
+    func run() throws {
+      let options = version.options
+      try CLIExecution.run(command: "task.return", output: options.outputMode, colorEnabled: options.colorEnabled) {
+        let input = try makeInput()
+        try CLIRunner.execute(CommandEnvelope(output: options.outputMode, command: .task(input)))
+      }
+    }
+
+    func makeInput(
+      terminal: Bool = isatty(fileno(stdin)) != 0,
+      read: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
+    ) throws -> TaskInput {
+      guard reason == "-", !terminal, let data = try? read(), var text = String(data: data, encoding: .utf8) else {
+        throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
+      }
+      while text.last?.isNewline == true { text.removeLast() }
+      let input = TaskInput(action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text)
+      if let message = input.validationErrorMessage {
+        throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
+      }
+      return input
+    }
   }
 
   private static func execute(_ input: TaskInput, options: GlobalOptions) throws {

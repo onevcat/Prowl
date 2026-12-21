@@ -7,7 +7,20 @@ final class TaskCommandHandler: CommandHandler {
   private let resolveCaller: AgentDispatchCompleteCommandHandler.ResolveCaller
   private let formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
 
-  init(store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller) {
+  private let queue: HeldMessageQueue
+  private let available: @MainActor (AgentDispatchBinding) -> Bool
+  private let facts: @MainActor (TabTarget) async -> TaskFacts
+
+  init(
+    store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
+    queue: HeldMessageQueue = HeldMessageQueue(store: nil),
+    available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
+    facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() }
+  ) {
+    self.queue = queue
+    queue.tasks = store
+    self.available = available
+    self.facts = facts
     self.store = store
     self.resolveCaller = resolveCaller
   }
@@ -16,7 +29,6 @@ final class TaskCommandHandler: CommandHandler {
     await handle(envelope: envelope, context: CLICommandContext())
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     let name = envelope.command.name
     let schema = "prowl.cli.\(name).v1"
@@ -29,49 +41,24 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.invalidArgument, "Expected a task command.")
     }
     if let message = input.validationErrorMessage { return failure(CLIErrorCode.invalidArgument, message) }
+    let callerHint =
+      switch input.action {
+      case .read: "Run this command in the pane that holds this task or the pane that dispatched it."
+      case .done, .fail: "Run this command in the task pane."
+      case .accept, .return, .cancel: "Run this command in the pane that dispatched this task."
+      }
     guard context.callerProcessID != nil, let caller = resolveCaller(context)?.surfaceID else {
-      return failure(CLIErrorCode.dispatchContextRequired, "Run this command in the pane holding the task.")
+      return failure(CLIErrorCode.dispatchContextRequired, callerHint)
     }
     do {
-      let item = try store.ownedTask(id: input.id, caller: caller)
-      guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
-      let data: RawJSON
-      switch input.action {
-      case .read:
-        data = try RawJSON(
-          encoding: TaskReadPayload(
-            id: input.id, assignment: task.assignment, giver: task.giver, target: binding.target,
-            prompt: store.taskBody(id: input.id, caller: caller), state: item.record.state))
-      case .done, .fail:
-        guard let version = input.assignment, let summary = input.summary else {
-          return failure(CLIErrorCode.invalidArgument, "Missing assignment or summary.")
-        }
-        guard version == task.assignment else {
-          struct Current: Encodable {
-            let assignment: Int
-            let record: DispatchRecordPayload
-          }
-          return failure(
-            CLIErrorCode.taskStaleAssignment,
-            "Task \(input.id) is \(item.record.state.rawValue) at assignment \(task.assignment). Read it again.",
-            details: try RawJSON(encoding: Current(assignment: task.assignment, record: item.payload(using: formatter)))
-          )
-        }
-        let result = try store.answerTask(
-          id: input.id, caller: caller, assignment: version,
-          outcome: input.action == .done ? .succeeded : .failed, summary: summary)
-        guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
-          throw AgentDispatchStoreError.storageFailed
-        }
-        data = try RawJSON(
-          encoding: DispatchCompleteCommandPayload(
-            target: binding.target, receipt: receipt, replayed: result.replayed))
-      }
+      let data = try await execute(input, caller: caller)
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
+    } catch let error as TaskReviewFailure {
+      return CommandResponse(ok: false, command: name, schemaVersion: schema, error: reviewError(error, input: input))
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
-      return failure(CLIErrorCode.dispatchSourceMismatch, "This pane does not hold that assignment.")
+      return failure(CLIErrorCode.dispatchSourceMismatch, callerHint)
     } catch AgentDispatchStoreError.alreadyCompleted {
       return failure(CLIErrorCode.dispatchAlreadyCompleted, "The task was already answered differently.")
     } catch AgentDispatchStoreError.alreadyTerminal {
@@ -79,6 +66,117 @@ final class TaskCommandHandler: CommandHandler {
     } catch {
       return failure(CLIErrorCode.dispatchFailed, "The task could not be read or saved.")
     }
+  }
+
+  private func reviewError(_ error: TaskReviewFailure, input: TaskInput) -> CommandError {
+    switch error {
+    case .stale:
+      guard let current = store.snapshot(dispatchID: input.id), let task = current.binding?.task else {
+        return CommandError(code: CLIErrorCode.dispatchFailed, message: "Cannot read the current assignment.")
+      }
+      struct Current: Encodable {
+        let assignment: Int
+        let submission: Int?
+        let decision: TaskDecision?
+        let record: DispatchRecordPayload
+      }
+      let details = Current(
+        assignment: task.assignment, submission: task.number, decision: task.decision,
+        record: current.payload(using: formatter))
+      return CommandError(
+        code: input.assignment == task.assignment ? CLIErrorCode.taskStaleSubmission : CLIErrorCode.taskStaleAssignment,
+        message: "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
+        details: try? RawJSON(encoding: details))
+    case .alreadyDecided(let decision):
+      return CommandError(
+        code: CLIErrorCode.taskInvalidDecision, message: "This task has already been \(decision.rawValue).")
+    case .failedAnswer:
+      return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
+    case .invalid:
+      return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "The task does not allow this decision.")
+    case .limit:
+      return CommandError(code: CLIErrorCode.taskReturnLimit, message: "The task has already been returned twice.")
+    case .holderGone:
+      return CommandError(
+        code: CLIErrorCode.taskHolderGone, message: "The holder is gone. Use task move or task cancel.")
+    case .full:
+      return CommandError(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
+    }
+  }
+
+  private func execute(_ input: TaskInput, caller: UUID) async throws -> RawJSON {
+    switch input.action {
+    case .read:
+      let item = try store.ownedTask(id: input.id, caller: caller, allowGiver: true)
+      return try read(item, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
+    case .done, .fail:
+      return try await answer(input, caller: caller)
+    case .accept, .return, .cancel:
+      let result = try await queue.afterSubmission(input.id) { [self] in
+        try decide(input, caller: caller)
+      }
+      return try read(result.snapshot, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
+    }
+  }
+
+  private func read(_ item: AgentDispatchSnapshot, prompt: String, reason: String?, replayed: Bool? = nil) throws
+    -> RawJSON
+  {
+    guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
+    var payload = TaskReadPayload(
+      id: item.record.id, assignment: task.assignment, giver: task.giver,
+      target: binding.target, prompt: prompt, state: item.record.state)
+    payload.decision = task.decision
+    payload.reason = reason
+    payload.replayed = replayed
+    if case .completed(_, let outcome, let summary, _, _) = item.record {
+      payload.submission = task.number
+      payload.facts = task.current?.facts
+      payload.outcome = outcome
+      payload.summary = summary
+    }
+    return try RawJSON(encoding: payload)
+  }
+
+  private func answer(_ input: TaskInput, caller: UUID) async throws -> RawJSON {
+    let item = try store.ownedTask(id: input.id, caller: caller)
+    guard let binding = item.binding, let version = input.assignment, let summary = input.summary,
+      version == binding.task?.assignment
+    else { throw TaskReviewFailure.stale }
+    let measured =
+      item.record.state == .pending && store.canMeasureFacts(for: input.id) ? await facts(binding.target) : TaskFacts()
+    let latest = try store.ownedTask(id: input.id, caller: caller)
+    guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
+    let result = try store.answerTask(
+      id: input.id, caller: caller, assignment: version,
+      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured)
+    guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
+      throw AgentDispatchStoreError.storageFailed
+    }
+    var payload = DispatchCompleteCommandPayload(target: binding.target, receipt: receipt, replayed: result.replayed)
+    payload.submission = result.snapshot.binding?.task?.number
+    return try RawJSON(encoding: payload)
+  }
+
+  private func decide(_ input: TaskInput, caller: UUID) throws -> AgentDispatchStore.TaskReviewResult {
+    let result = try store.reviewTask(input, caller: caller) { binding in
+      guard available(binding) else { throw TaskReviewFailure.holderGone }
+      guard queue.messages(for: binding.surfaceID.uuidString).count < HeldMessageQueue.capacityPerTarget else {
+        throw TaskReviewFailure.full
+      }
+    }
+    // No suspension between the capacity check, durable return and enqueue. Task pointers
+    // carry no second database row, so enqueue cannot fail on a storage write.
+    if input.action == .return, !result.replayed, let binding = result.snapshot.binding, let task = binding.task {
+      let pane = binding.surfaceID.uuidString
+      try queue.enqueue(
+        .init(
+          id: input.id, sender: task.giver, target: pane,
+          text: AgentDispatchPrompt.pointer(id: input.id, assignment: task.assignment),
+          isTask: true, assignment: task.assignment))
+      queue.targetChanged(pane)
+    }
+    return result
   }
 
   static func legacyRefusal(store: AgentDispatchStore, caller: UUID) -> CommandError? {
