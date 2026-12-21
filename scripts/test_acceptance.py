@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import signal
 import subprocess
@@ -119,6 +120,17 @@ class TestInstance(unittest.TestCase):
         self.assertCountEqual(kill.call_args_list, [call(2000, signal.SIGKILL), call(2001, signal.SIGKILL)])
         process.wait.assert_called_once_with()
         self.assertIsNone(self.app.process)
+
+    def test_command_results_skip_other_output(self):
+        log = self.app.root / "commands.jsonl"
+        caller = {"caller": {"pane": {"id": "worker"}}}
+        completion = {"receipt": {"id": "d1"}, "replayed": False}
+        error = json.dumps({"ok": False, "error": {"code": "X"}}, indent=2)
+        log.write_text("\n".join([
+            "hook bridge text", json.dumps({"ok": True, "data": caller}), "", error, "[1, 2]",
+            json.dumps({"ok": True, "data": completion}),
+        ]) + "\n")
+        self.assertEqual(run.command_results(log), [caller, completion])
 
 
 class TestSignals(unittest.TestCase):

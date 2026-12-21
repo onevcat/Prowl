@@ -55,6 +55,19 @@ def descendants(root):
     return result
 
 
+def command_results(path):
+    # The CLI children write one compact JSON response per line. Skip all other output.
+    results = []
+    for line in path.read_text().splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict) and record.get("ok") and isinstance(record.get("data"), dict):
+            results.append(record["data"])
+    return results
+
+
 def remove_private_bundle(domain, preferences, app, cache):
     # Try every removal before any check, so that one failure does not keep the other files.
     def remove_tree(path):
@@ -295,8 +308,11 @@ def delivery_states(app):
     require(receipt["id"] == dispatch["id"] and receipt["state"] == "completed"
             and receipt["outcome"] == "succeeded" and receipt["summary"] == "Fixture checked", result)
     app.state(worker, "done", "done", "turn-ended")
-    commands = (app.logs / worker / "commands.jsonl").read_text().splitlines()
-    caller, completion = [json.loads(line)["data"] for line in commands]
+    results = command_results(app.logs / worker / "commands.jsonl")
+    callers = [result for result in results if "caller" in result]
+    completions = [result for result in results if "receipt" in result]
+    require(len(callers) == 1 and len(completions) == 1, results)
+    caller, completion = callers[0], completions[0]
     require(caller["caller"]["pane"]["id"] == worker, caller)
     require(completion["receipt"] == receipt and not completion["replayed"], completion)
     require(result["target"]["pane"]["id"] == worker, result)

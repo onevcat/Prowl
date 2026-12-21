@@ -50,7 +50,7 @@ final class Stub {
     try String(getpid()).write(to: log.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
   }
 
-  func command(_ args: [String], input: Data? = nil) throws {
+  func command(_ args: [String], input: Data? = nil, output name: String = "commands.jsonl") throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: cli)
     process.arguments = args
@@ -60,7 +60,7 @@ final class Stub {
     process.environment = environment
     let pipe = Pipe()
     process.standardInput = pipe
-    let output = log.appendingPathComponent("commands.jsonl")
+    let output = log.appendingPathComponent(name)
     if !FileManager.default.fileExists(atPath: output.path) {
       FileManager.default.createFile(atPath: output.path, contents: nil)
     }
@@ -80,7 +80,8 @@ final class Stub {
     let data = try JSONEncoder().encode([
       "hook_event_name": event, "session_id": session, "cwd": FileManager.default.currentDirectoryPath,
     ])
-    try command(["agents", "_hook", "prowl-stub", event], input: data)
+    // Keep the bridge output out of the command responses that the runner reads.
+    try command(["agents", "_hook", "prowl-stub", event], input: data, output: "hooks.log")
   }
 
   func render(_ state: String) {
