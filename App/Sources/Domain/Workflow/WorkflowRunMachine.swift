@@ -118,7 +118,7 @@ nonisolated enum WorkflowRunEffect: Equatable, Sendable {
 // MARK: - Deliveries and skips
 
 nonisolated enum WorkflowDeliverySelector: Equatable, Sendable {
-  /// From the caller pane's pending dispatch; the token must match the activation.
+  /// From the caller pane's pending workflow record; the token must match the activation.
   case token(String?)
   /// `--run --step` without a caller pane: the step's current activation, no token needed.
   case manual(stepID: String)
@@ -441,7 +441,7 @@ nonisolated struct WorkflowRunMachine {
 
   // MARK: Deliveries
 
-  /// Accepts one delivery for the activation `ordinal` (the caller pane's pending dispatch
+  /// Accepts one delivery for the activation `ordinal` (the caller pane's pending workflow record
   /// resolved by the wiring layer; nil = the current activation). Errors map to the CLI codes.
   mutating func deliver(
     ordinal: Int?,

@@ -150,13 +150,13 @@ Every awaited step mints a fresh token for its activation; Skip/Cancel/Relaunch 
 | `SOURCE_REQUIRED` | Prowl could not resolve the caller: for `run`, pass an independently selected source pane; for `read`/`deliver`, use the assigned task's token; for `status`, pass the run ID. Do not infer a pane from focus or inherited environment variables. |
 | `INVALID_ARGUMENT` | bad `--input` value, unknown/duplicate `--role`, or a `--skip` on a step another step depends on (the message names it) |
 | `PANE_BUSY` | the pane chosen for a `pick` role already belongs to a run |
-| `DISPATCH_PENDING` | a `pick` pane still holds a pending `prowl agents dispatch`; complete or abandon it first |
+| `DISPATCH_PENDING` | the previous workflow step is still settling on the source or picked pane. Wait and retry. Ordinary dispatches can stay open |
 | `TARGET_NOT_FOUND` / `AGENT_NOT_FOUND` | the source or `--role` pane/worktree does not exist, or a `pick` pane hosts no detected agent |
 | `RUN_NOT_FOUND` | no such run id, or `status` without an id from a pane that is not in an active run |
 | `PROFILE_NOT_FOUND` / `PROFILE_NOT_UNIQUE` | a `--role` override doesn't match exactly one enabled profile |
 | `TOKEN_REQUIRED` / `TOKEN_INVALID` / `STEP_NOT_EXPECTING` | delivering without/with a stale token, or the step has moved on — check `prowl workflow status` |
 | `OUTPUT_INVALID` / `VERDICT_REQUIRED` / `OUTPUT_TOO_LARGE` | empty body / missing mandatory verdict under `strict` / body over the cap |
-| `WORKFLOW_DELIVERY_REQUIRED` | `dispatch-complete` was used inside a workflow activation — run the `prowl workflow deliver` command the error echoes |
+| `WORKFLOW_DELIVERY_REQUIRED` | `dispatch-complete` was used when only a workflow step was pending — run the `prowl workflow deliver` command the error echoes |
 | `PROMPT_TOO_LARGE` / `RENDERED_TEXT_INVALID` | a rendered launch prompt over 128 KiB / a rendered line that isn't one clean terminal line — shorten the kickoff prompt or inspect the generated protocol line; multiline message prompts automatically use scoped read |
 
 The `workflow deliver --json` receipt exposes its delivery record at

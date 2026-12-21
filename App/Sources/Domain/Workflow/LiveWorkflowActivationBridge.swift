@@ -18,7 +18,7 @@ final class LiveWorkflowActivationBridge: WorkflowActivationBridge {
   func openMessageActivation(surfaceID: UUID) -> Result<String, WorkflowActivationOpenFailure> {
     guard let target = resolveTarget(surfaceID) else { return .failure(.surfaceMissing) }
     do {
-      return .success(try terminalManager.issueAgentDispatch(boundTo: target).record.id)
+      return .success(try terminalManager.issueAgentDispatch(boundTo: target, purpose: .workflowStep).record.id)
     } catch let error as AgentDispatchStoreError {
       return .failure(Self.openFailure(for: error))
     } catch {

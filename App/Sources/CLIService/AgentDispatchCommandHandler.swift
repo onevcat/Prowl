@@ -558,6 +558,10 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
     switch abandon(input.dispatchID, input.reason) {
     case .failure(.notFound):
       return failure(code: CLIErrorCode.dispatchNotFound, message: "The dispatch receipt was not found.")
+    case .failure(.sourceMismatch):
+      return failure(
+        code: CLIErrorCode.dispatchSourceMismatch,
+        message: "This step belongs to a workflow. Use 'prowl workflow cancel <run-id>' to stop the run.")
     case .failure(.alreadyTerminal), .failure(.alreadyCompleted):
       return failure(code: CLIErrorCode.dispatchAlreadyTerminal, message: "The dispatch is already terminal.")
     case .failure:

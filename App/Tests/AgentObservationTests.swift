@@ -831,3 +831,39 @@ struct AgentObservationTests {
     return process
   }
 }
+
+extension AgentObservationTests {
+  @Test(arguments: [true, false])
+  func messageActivationAndDispatchCanFinishIndependently(dispatchFirst: Bool) throws {
+    let fixture = makeFixture()
+    _ = try runningCodexPane(fixture, sessionID: "worker")
+    let target = dispatchTarget(fixture)
+    let manager = fixture.manager
+    let pane = fixture.surfaceID
+    let bridge = LiveWorkflowActivationBridge(terminalManager: manager, resolveTarget: { _ in target })
+    let task = try manager.issueAgentDispatch(boundTo: target).record.id
+    let step = try bridge.openMessageActivation(surfaceID: pane).get()
+    #expect(task != step)
+    #expect(manager.pendingAgentDispatchSnapshot(surfaceID: pane)?.record.id == task)
+    #expect(throws: AgentDispatchStoreError.surfacePending) {
+      try manager.issueAgentDispatch(boundTo: target)
+    }
+    guard case .failure(.roleBusy) = bridge.openMessageActivation(surfaceID: pane) else {
+      Issue.record("A second step acquired the same pane")
+      return
+    }
+    if !dispatchFirst {
+      bridge.completeActivation(dispatchID: step, summary: "step")
+      #expect(manager.agentDispatchSnapshot(dispatchID: task)?.record.state == .pending)
+    }
+    let result = try manager.completeAgentDispatch(surfaceID: pane, outcome: .succeeded, summary: "task")
+    #expect(result.snapshot.record.id == task)
+    if dispatchFirst {
+      #expect(manager.agentDispatchSnapshot(dispatchID: step)?.record.state == .pending)
+      bridge.completeActivation(dispatchID: step, summary: "step")
+    }
+    #expect(manager.agentDispatchSnapshot(dispatchID: step)?.record.state == .completed)
+    let retry = try manager.completeAgentDispatch(surfaceID: pane, outcome: .succeeded, summary: "task")
+    #expect(retry.replayed && retry.snapshot.record.id == task)
+  }
+}

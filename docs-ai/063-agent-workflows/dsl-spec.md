@@ -217,13 +217,13 @@ expect:
   forgiving about heading level and letter case (`### findings` satisfies `## Findings`), but
   a heading inside a code fence never counts.
 
-- **Activation = dispatch (decision 2026-08-29).** Every activation is a record in the shared
+- **Activation receipts (updated in 103 A4a).** Every activation is a record in the shared
   dispatch store (`AgentDispatchStore`, 064-S2): a `launch` step creates it through the
   prompted-launch path, a `message` step through #733's re-dispatch into an existing surface.
-  One pending record per surface; it is created only while the role is idle (§4), so exactly
-  one runtime turn belongs to it and a `turn-ended` without a delivery is the `incomplete`
-  evidence the watchdog consumes (§10). `prowl workflow deliver` resolves the caller pane to that
-  pane's current pending record (kernel peer PID + process ancestry, as `dispatch-complete`
+  Each surface can hold one pending activation alongside one ordinary dispatch. Both may
+  observe the same terminal signals. A `turn-ended` without delivery is `incomplete` evidence
+  for the watchdog (§10). `prowl workflow deliver` resolves the caller pane to that
+  pane's pending step record (kernel peer PID + process ancestry, as `dispatch-complete`
   does) and additionally requires the activation token to match — correlation, not trust —
   then validates the body, persists the output, and completes the record. Skip / Cancel /
   Relaunch abandon the record (the reason names run and step). The `run` response and
@@ -320,7 +320,7 @@ Error codes: `WORKFLOW_NOT_FOUND`, `WORKFLOW_INVALID`, `RUN_NOT_FOUND`, `PANE_BU
 `PROFILE_NOT_FOUND`, `PROFILE_NOT_UNIQUE`, `SKILL_NOT_FOUND`, `RENDERED_TEXT_INVALID`
 (a generated protocol line or `--input` value would not survive as one terminal line),
 `UNSAFE_PATH`, `PROMPT_TOO_LARGE` (a rendered `launch` prompt above 128 KiB),
-`WORKFLOW_DELIVERY_REQUIRED` (`agents dispatch-complete` from a pane whose pending record is a
+`WORKFLOW_DELIVERY_REQUIRED` (`agents dispatch-complete` from a pane whose only pending record is a
 workflow activation; the message carries the exact `prowl workflow deliver` replacement).
 (`AGENT_GONE` and `WAIT_TIMEOUT` belong to the `agents wait` contract, not to
 `prowl workflow`.)

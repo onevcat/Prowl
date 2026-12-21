@@ -195,8 +195,9 @@ prowl workflow status --json | jq '.data.activation'       # what this pane stil
 `deliver` answers after the output is saved: `.data.delivery.state` is `delivered`, or
 `provisional` when the body had issues a non-strict step tolerates (`.data.delivery.warnings[]`)
 — then the run waits for the user, not for another `deliver`. A pane whose step moved on gets
-`STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`; `agents dispatch-complete` in a workflow
-pane is refused with `WORKFLOW_DELIVERY_REQUIRED` and the command to run instead. `prowl
+`STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`. A dispatch may stay open throughout a run.
+`agents dispatch-complete` settles that dispatch only. If only the step is pending, it returns
+`WORKFLOW_DELIVERY_REQUIRED` with the delivery command. `prowl
 workflow cancel <run-id>` ends a run and keeps every pane and output; `status <run-id>` reads a
 run even after an app restart (`.data.source: record`).
 
@@ -371,7 +372,8 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `WAIT_TIMEOUT`: inspect `.error.details`, then re-arm the wait if the task remains active.
 - `DISPATCH_INTERRUPTED` (`agents wait --dispatch`) means Prowl restarted while the work was pending. Inspect the work before repeating it. Use `agents dispatch-abandon` to retire the old ID. Completed receipts survive restarts unless Prowl warned that this instance keeps receipts in memory.
 - `AGENT_NOT_FOUND` (`agents wait`, `agents dispatch`): no detected agent in the pane (a wait tolerates ten seconds; a dispatch does not) — confirm the pane with `prowl agents --json`. `DISPATCH_NOT_FOUND`: no such dispatch record, or `dispatch-complete` ran in a pane that never held one. `DISPATCH_CONTEXT_REQUIRED`: `dispatch-complete` ran from a process outside any Prowl pane. `DISPATCH_ALREADY_TERMINAL`: `dispatch-abandon` hit a record that already completed, was abandoned, or is gone.
-- `DISPATCH_PENDING` / `DISPATCH_TARGET_BUSY` (`agents dispatch`): the pane still holds a pending record (wait for it or abandon it), or its agent is working/blocked (wait `--until idle`, then retry). Nothing was typed into the pane.
+- `DISPATCH_SOURCE_MISMATCH` (`agents dispatch-abandon`): the ID belongs to a pending workflow step. Use `workflow cancel <run-id>` to stop the run.
+- `DISPATCH_PENDING` / `DISPATCH_TARGET_BUSY` (`agents dispatch`): the pane still holds a pending ordinary dispatch (wait for it or abandon it), or its agent is working/blocked (wait `--until idle`, then retry). Nothing was typed into the pane.
 - `DISPATCH_FAILED` (`agents wait --dispatch`): treat the work as failed only when `.error.details.record` has both `state=completed` and `outcome=failed`. If the record is pending or missing, do not dispatch again. Restore storage access and repeat the wait with the same ID.
 - `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and immutable target in `.error.details`.
 - `AGENT_GONE`: inspect `.error.details.mode`. `dispatch` means the exact worker is terminal and retains a record; `condition` means the target pane closed. Without details on `agents signal`, the caller pane disappeared before recording.

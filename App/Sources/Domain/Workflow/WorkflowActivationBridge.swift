@@ -9,7 +9,7 @@ import Foundation
 /// The outcome of opening a `message` activation on the role's surface (#733's re-dispatch:
 /// issue a record and bind it to the pane's current evidence epoch).
 nonisolated enum WorkflowActivationOpenFailure: Error, Equatable, Sendable {
-  /// The pane already holds a pending record or its agent is working / blocked.
+  /// The pane already holds a pending step or its agent is working / blocked.
   case roleBusy
   case surfaceMissing
   case capacityExceeded
@@ -27,7 +27,7 @@ nonisolated enum WorkflowActivationOpenFailure: Error, Equatable, Sendable {
 
 @MainActor
 protocol WorkflowActivationBridge: AnyObject {
-  /// Issues and binds a pending dispatch record for an agent already running in the pane.
+  /// Issues and binds a workflow step record for an agent already running in the pane.
   func openMessageActivation(surfaceID: UUID) -> Result<String, WorkflowActivationOpenFailure>
   /// Rolls back an issuance whose line could not be typed.
   func cancelActivation(dispatchID: String)

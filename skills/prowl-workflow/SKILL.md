@@ -154,8 +154,9 @@ looks like this:
    caller identity, use `status <run-id>` to inspect progress; it does not reveal task tokens.
    Keep the token-prefixed commands from the assigned task. An observer can poll progress;
    a source waiting for its first task must end its turn as described above.
-5. Never use `prowl agents dispatch-complete` for a workflow activation — it is rejected
-   with `WORKFLOW_DELIVERY_REQUIRED` naming the correct command.
+5. Never use `prowl agents dispatch-complete` for a workflow step. It can close an independent
+   dispatch in this pane. Deliver the step with `prowl workflow deliver`. Report the original
+   assignment separately when it is complete.
 6. A launched participant finds the same contract in its kickoff prompt ("Prowl workflow
    completion protocol"), with the token already in its environment as
    `PROWL_WORKFLOW_TOKEN`.

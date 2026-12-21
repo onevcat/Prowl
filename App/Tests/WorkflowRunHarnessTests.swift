@@ -16,29 +16,59 @@ final class WorkflowRunHarness {
     private(set) var completed: [(dispatchID: String, summary: String)] = []
     var busyOnce = false
     private var counter = 0
+    var receipts: AgentDispatchStore?
 
     func openMessageActivation(surfaceID: UUID) -> Result<String, WorkflowActivationOpenFailure> {
       if busyOnce {
         busyOnce = false
         return .failure(.roleBusy)
       }
-      return .success(issue(surfaceID: surfaceID))
+      do {
+        return .success(try issue(surfaceID: surfaceID))
+      } catch {
+        return .failure(.failed(String(describing: error)))
+      }
     }
 
-    func openLaunchActivation(surfaceID: UUID) -> String {
-      issue(surfaceID: surfaceID)
+    func openLaunchActivation(surfaceID: UUID) throws -> String {
+      try issue(surfaceID: surfaceID)
     }
 
-    private func issue(surfaceID: UUID) -> String {
+    private func issue(surfaceID: UUID) throws -> String {
       counter += 1
-      let id = "dispatch-\(counter)"
+      let id: String
+      if let receipts {
+        id = try receipts.issue().record.id
+        try receipts.bind(dispatchID: id, binding: Self.binding(surfaceID, purpose: .workflowStep))
+      } else {
+        id = "dispatch-\(counter)"
+      }
       opened.append((surfaceID, id))
       return id
     }
 
-    func cancelActivation(dispatchID: String) { cancelled.append(dispatchID) }
-    func abandonActivation(dispatchID: String, reason: String) { abandoned.append((dispatchID, reason)) }
-    func completeActivation(dispatchID: String, summary: String) { completed.append((dispatchID, summary)) }
+    static func binding(_ pane: UUID, purpose: AgentDispatchBinding.Purpose) -> AgentDispatchBinding {
+      AgentDispatchBinding(
+        surfaceID: pane,
+        target: TabTarget(
+          worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
+          tab: TabTargetTab(id: "tab", title: "Tab", selected: true),
+          pane: TabTargetPane(id: pane.uuidString, title: "Pane", cwd: "/repo", focused: true)),
+        evidenceEpoch: UUID(), purpose: purpose)
+    }
+
+    func cancelActivation(dispatchID: String) {
+      receipts?.cancelIssuance(dispatchID: dispatchID)
+      cancelled.append(dispatchID)
+    }
+    func abandonActivation(dispatchID: String, reason: String) {
+      receipts?.settleWorkflow(dispatchID: dispatchID, result: .abandoned(reason))
+      abandoned.append((dispatchID, reason))
+    }
+    func completeActivation(dispatchID: String, summary: String) {
+      receipts?.settleWorkflow(dispatchID: dispatchID, result: .delivered(summary))
+      completed.append((dispatchID, summary))
+    }
     func observeActivation(dispatchID: String) -> AgentDispatchObservationStream? { nil }
   }
 
@@ -63,8 +93,9 @@ final class WorkflowRunHarness {
     store: WorkflowRunStore,
     actions: any WorkflowActionExecuting,
     skillsDirectory: URL,
-    now: Date
+    now: Date, receipts: AgentDispatchStore? = nil
   ) async throws {
+    bridge.receipts = receipts
     self.machine = machine
     self.store = store
     self.actions = actions
@@ -107,7 +138,7 @@ final class WorkflowRunHarness {
       case .cancelRoleWait:
         break
       case .openActivation(_, let surfaceID, let ordinal):
-        let dispatchID = bridge.openLaunchActivation(surfaceID: surfaceID)
+        let dispatchID = try bridge.openLaunchActivation(surfaceID: surfaceID)
         try await apply(.injectionSucceeded(ordinal: ordinal, dispatchID: dispatchID))
       case .materializePrompt(let ordinal, let stepID, let text):
         try store.writePrompt(runID: runID, stepID: stepID, ordinal: ordinal, text: text)
@@ -137,7 +168,7 @@ final class WorkflowRunHarness {
         let pane = WorkflowPaneIdentity(
           surfaceID: UUID(), tabID: UUID(), handle: "p\(paneCounter)", displayName: request.profile.name,
           agent: request.profile.agent)
-        let dispatchID = request.expectsDelivery ? bridge.openLaunchActivation(surfaceID: pane.surfaceID) : nil
+        let dispatchID = request.expectsDelivery ? try bridge.openLaunchActivation(surfaceID: pane.surfaceID) : nil
         try await apply(.launched(ordinal: request.ordinal, pane: pane, dispatchID: dispatchID))
       case .runAction(let stepID, let actionID, let inputs):
         let context = WorkflowActionContext(
