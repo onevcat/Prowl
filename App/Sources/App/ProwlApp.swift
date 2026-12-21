@@ -1437,40 +1437,77 @@ struct ProwlApp: App {
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager
   ) -> WorktreeCommandHandler {
-    WorktreeCommandHandler(
-      environment: WorktreeCommandHandler.Environment(
-        isReady: {
-          appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
-        },
-        repositories: {
-          WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
-        },
-        fetchesBeforeCreation: {
-          @Shared(.settingsFile) var settingsFile
-          return settingsFile.global.fetchOriginBeforeWorktreeCreation
-        },
-        startCreation: { requestID, request in
-          appStore.send(
-            .repositories(
-              .worktreeCreation(
-                .createWorktreeInRepository(
-                  repositoryID: request.repositoryID,
-                  nameSource: request.nameSource,
-                  baseRefSource: request.baseRefSource,
-                  fetchRemote: request.fetchRemote,
-                  origin: .background(requestID)
-                ))))
-        },
-        outcome: { requestID in
-          appStore.state.repositories.backgroundWorktreeCreationOutcomes[requestID]
-        },
-        consumeOutcome: { requestID in
-          appStore.send(.repositories(.worktreeCreation(.backgroundCreationOutcomeConsumed(requestID))))
-        },
-        hasTab: { worktreeID in
-          terminalManager.stateIfExists(for: worktreeID)?.tabManager.tabs.isEmpty == false
-        }
-      )
+    var environment = WorktreeCommandHandler.Environment(
+      isReady: {
+        appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
+      },
+      repositories: {
+        WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
+      },
+      fetchesBeforeCreation: {
+        @Shared(.settingsFile) var settingsFile
+        return settingsFile.global.fetchOriginBeforeWorktreeCreation
+      },
+      startCreation: { requestID, request in
+        appStore.send(
+          .repositories(
+            .worktreeCreation(
+              .createWorktreeInRepository(
+                repositoryID: request.repositoryID,
+                nameSource: request.nameSource,
+                baseRefSource: request.baseRefSource,
+                fetchRemote: request.fetchRemote,
+                origin: .background(requestID)
+              ))))
+      },
+      outcome: { requestID in
+        appStore.state.repositories.backgroundWorktreeCreationOutcomes[requestID]
+      },
+      consumeOutcome: { requestID in
+        appStore.send(.repositories(.worktreeCreation(.backgroundCreationOutcomeConsumed(requestID))))
+      },
+      hasTab: { worktreeID in
+        terminalManager.stateIfExists(for: worktreeID)?.tabManager.tabs.isEmpty == false
+      }
+    )
+    environment.archiveReadiness = { worktreeID, repositoryID in
+      appStore.state.repositories.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
+    }
+    environment.archiveTerminalWork = { worktreeID in
+      let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()
+      return WorktreeCommandHandler.ArchiveTerminalWork(
+        protectedPanes: check.protectedPanes.map(Self.cliProtectedPane),
+        unseenResultPaneIDs: check.unseenResultPanes.map(\.surfaceID.uuidString))
+    }
+    environment.startArchive = { requestID, worktreeID, repositoryID in
+      appStore.send(
+        .repositories(
+          .worktreeLifecycle(.archiveWorktreeInBackground(requestID: requestID, worktreeID, repositoryID))))
+    }
+    environment.archiveOutcome = { requestID in
+      appStore.state.repositories.backgroundWorktreeArchiveOutcomes[requestID]
+    }
+    environment.consumeArchiveOutcome = { requestID in
+      appStore.send(.repositories(.worktreeLifecycle(.backgroundArchiveOutcomeConsumed(requestID))))
+    }
+    environment.hasTerminalState = { worktreeID in
+      terminalManager.stateIfExists(for: worktreeID) != nil
+    }
+    environment.isArchiveSaved = { worktreeID in
+      RepositoryPersistenceClient.savedArchivedListContains(worktreeID)
+    }
+    return WorktreeCommandHandler(environment: environment)
+  }
+
+  /// A protected pane for the CLI, with the reasons in a fixed order.
+  static func cliProtectedPane(_ pane: TerminalCloseProtectedPane) -> WorktreeProtectedPane {
+    let order: [(TerminalCloseProtectionReason, WorktreeProtectedPane.Reason)] = [
+      (.recentInput, .recentInput), (.agentActive, .agentActive), (.longRunningCommand, .longRunningCommand),
+    ]
+    return WorktreeProtectedPane(
+      id: pane.surfaceID.uuidString,
+      tabID: pane.tabID.rawValue.uuidString,
+      reasons: order.filter { pane.reasons.contains($0.0) }.map(\.1)
     )
   }
 
@@ -1909,6 +1946,11 @@ struct ProwlApp: App {
       .onAppear {
         WindowLifecycleDiagnostics.logWithWindows("mainWindow content onAppear")
         WindowLifecycleDiagnostics.noteMainWindowAppeared()
+        #if DEBUG
+          CoordinationWindowExport.captureOnLaunch { [store] in
+            store.state.repositories.isInitialLoadComplete && !store.state.isRestoringLaunchLayout
+          }
+        #endif
         syncGhosttyManagedShortcuts(with: store.resolvedKeybindings)
         ghostty.setConfigSource(GhosttyConfigSource(dedicatedPath: store.settings.ghosttyConfigPath))
       }

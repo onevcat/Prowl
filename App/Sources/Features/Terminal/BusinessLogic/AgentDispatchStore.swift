@@ -282,14 +282,9 @@ final class AgentDispatchStore {
 
   func bind(dispatchID: String, binding: AgentDispatchBinding) throws {
     guard var entry = entries[dispatchID] else { throw AgentDispatchStoreError.notFound }
-    guard entry.snapshot.record.state == .pending else { throw AgentDispatchStoreError.alreadyTerminal }
-    if let existing = entry.snapshot.binding {
-      guard existing == binding else { throw AgentDispatchStoreError.alreadyBound }
-      return
-    }
-    guard pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) == nil else {
-      throw AgentDispatchStoreError.surfacePending
-    }
+    let machine = CoordinationMachine(snapshot: entry.snapshot)
+    let occupied = pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
+    guard case .bind(let binding) = try machine.apply(.bind(binding, occupied: occupied), at: now()) else { return }
     // A later step can be the first use of this pane after the disk recovers.
     for (id, settlement) in deferred
     where settlement.releasesPane && settlement.retry == nil
@@ -357,67 +352,39 @@ final class AgentDispatchStore {
     callerSurfaceID: UUID
   ) throws -> AgentDispatchMutationResult {
     guard deferred[dispatchID]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
-    guard var entry = entries[dispatchID] else { throw AgentDispatchStoreError.notFound }
-    guard let binding = entry.snapshot.binding else { throw AgentDispatchStoreError.bindingMissing }
-    guard binding.surfaceID == callerSurfaceID, binding.purpose == .dispatch else {
-      throw AgentDispatchStoreError.sourceMismatch
-    }
-
-    switch entry.snapshot.record {
-    case .pending(let id, let createdAt):
-      entry.snapshot = AgentDispatchSnapshot(
-        record: .completed(
-          id: id,
-          outcome: outcome,
-          summary: summary,
-          createdAt: createdAt,
-          completedAt: now()
-        ),
-        binding: binding
-      )
-      try persist { try $0.settle(entry.snapshot.record, actor: "pane:" + callerSurfaceID.uuidString) }
-      cancelCandidate(dispatchID: dispatchID)
-      entry.activeEvidence = nil
-      entries[dispatchID] = entry
-      publishTerminal(entry.snapshot, dispatchID: dispatchID)
-      return AgentDispatchMutationResult(snapshot: entry.snapshot, replayed: false)
-    case .completed(_, let existingOutcome, let existingSummary, _, _):
-      guard existingOutcome == outcome, existingSummary == summary else {
-        throw AgentDispatchStoreError.alreadyCompleted
-      }
-      return AgentDispatchMutationResult(snapshot: entry.snapshot, replayed: true)
-    case .interrupted, .gone, .abandoned:
-      throw AgentDispatchStoreError.alreadyTerminal
-    }
+    guard let current = entries[dispatchID]?.snapshot else { throw AgentDispatchStoreError.notFound }
+    guard current.binding?.purpose != .workflowStep else { throw AgentDispatchStoreError.sourceMismatch }
+    return try settle(
+      current, event: .complete(callerSurfaceID, outcome, summary),
+      actor: "pane:" + callerSurfaceID.uuidString)
   }
 
   func abandon(dispatchID: String, reason: String) throws -> AgentDispatchMutationResult {
     guard deferred[dispatchID]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     guard let current = try lookup(dispatchID) else { throw AgentDispatchStoreError.notFound }
-    var entry = entries[dispatchID] ?? Entry(snapshot: current)
-    switch current.record {
-    case .pending(let id, let createdAt), .interrupted(let id, let createdAt, _):
-      entry.snapshot = AgentDispatchSnapshot(
-        record: .abandoned(
-          id: id,
-          createdAt: createdAt,
-          abandonedAt: now(),
-          reason: reason
-        ),
-        binding: entry.snapshot.binding
-      )
-      try persist { try $0.settle(entry.snapshot.record, actor: CoordinationStore.actor) }
-      if entries[dispatchID] != nil {
-        cancelCandidate(dispatchID: dispatchID)
+    return try settle(current, event: .abandon(reason), actor: CoordinationStore.actor)
+  }
+
+  private func settle(
+    _ current: AgentDispatchSnapshot, event: CoordinationMachine.Event, actor: String
+  ) throws -> AgentDispatchMutationResult {
+    let effect = try CoordinationMachine(snapshot: current).apply(event, at: now())
+    switch effect {
+    case .bind:
+      preconditionFailure("Binding is handled before delivery")
+    case .replay:
+      return AgentDispatchMutationResult(snapshot: current, replayed: true)
+    case .settle(let record):
+      try persist { try $0.settle(record, actor: actor) }
+      let snapshot = AgentDispatchSnapshot(record: record, binding: current.binding)
+      if var entry = entries[record.id] {
+        cancelCandidate(dispatchID: record.id)
         entry.activeEvidence = nil
-        entries[dispatchID] = entry
-        publishTerminal(entry.snapshot, dispatchID: dispatchID)
+        entry.snapshot = snapshot
+        entries[record.id] = entry
+        publishTerminal(snapshot, dispatchID: record.id)
       }
-      return AgentDispatchMutationResult(snapshot: entry.snapshot, replayed: false)
-    case .abandoned(_, _, _, let existingReason) where existingReason == reason:
-      return AgentDispatchMutationResult(snapshot: entry.snapshot, replayed: true)
-    case .completed, .gone, .abandoned:
-      throw AgentDispatchStoreError.alreadyTerminal
+      return AgentDispatchMutationResult(snapshot: snapshot, replayed: false)
     }
   }
 
@@ -592,7 +559,7 @@ final class AgentDispatchStore {
     guard let candidate = candidates[dispatchID], candidate.token == token else { return }
     candidates.removeValue(forKey: dispatchID)
     guard var entry = entries[dispatchID] else { return }
-    guard case .pending(let id, let createdAt) = entry.snapshot.record else { return }
+    guard entry.snapshot.record.state == .pending else { return }
 
     switch candidate.kind {
     case .incomplete:
@@ -600,30 +567,31 @@ final class AgentDispatchStore {
       entries[dispatchID] = entry
       publish(.incomplete(entry.snapshot), dispatchID: dispatchID)
     case .gone(let reason):
-      settleAutomatically(
-        .gone(id: id, createdAt: createdAt, goneAt: now(), reason: reason), actor: "app." + reason.rawValue)
+      settleAutomatically(entry.snapshot, event: .gone(reason), actor: "app." + reason.rawValue)
     }
   }
 
   /// The run machine already accepted delivery or cancellation. It will not repeat this effect.
   func settleWorkflow(dispatchID: String, result: WorkflowSettlement) {
-    guard let entry = entries[dispatchID], let binding = entry.snapshot.binding,
-      case .pending(let id, let createdAt) = entry.snapshot.record,
-      deferred[id]?.releasesPane != true
+    guard let snapshot = entries[dispatchID]?.snapshot, let binding = snapshot.binding,
+      snapshot.record.state == .pending, deferred[dispatchID]?.releasesPane != true
     else { return }
     switch result {
     case .delivered(let summary):
       settleAutomatically(
-        .completed(id: id, outcome: .succeeded, summary: summary, createdAt: createdAt, completedAt: now()),
+        snapshot, event: .complete(binding.surfaceID, .succeeded, summary),
         actor: "pane:" + binding.surfaceID.uuidString)
     case .abandoned(let reason):
-      settleAutomatically(
-        .abandoned(id: id, createdAt: createdAt, abandonedAt: now(), reason: reason),
-        actor: CoordinationStore.actor)
+      settleAutomatically(snapshot, event: .abandon(reason), actor: CoordinationStore.actor)
     }
   }
 
-  private func settleAutomatically(_ record: AgentDispatchRecord, actor: String) {
+  private func settleAutomatically(
+    _ snapshot: AgentDispatchSnapshot, event: CoordinationMachine.Event, actor: String
+  ) {
+    guard case .settle(let record) = try? CoordinationMachine(snapshot: snapshot).apply(event, at: now()) else {
+      return
+    }
     cancelCandidate(dispatchID: record.id)
     deferred[record.id] = DeferredSettlement(record: record, actor: actor)
     retrySettlement(record.id, remaining: 2)

@@ -13,16 +13,28 @@ private let shelfLogger = ProwlLogger("Shelf")
 /// copied verbatim from `WorktreeTerminalTabsView` so that typing into the
 /// open book's surface works the same way it does in normal view.
 struct ShelfOpenBookView: View {
-  let worktree: Worktree
   let manager: WorktreeTerminalManager
-  let shouldRunSetupScript: Bool
   let forceAutoFocus: Bool
+  /// Resolved when the parent builds this view, never in `body`. If `body` read the terminal
+  /// states, a prune would make SwiftUI evaluate `body` of the view of a removed worktree
+  /// once more, and create an empty state again for that worktree.
+  private let state: WorktreeTerminalState
 
   @State private var windowActivity = WindowActivityState.inactive
   @State private var configReloadCounter = 0
 
+  init(
+    worktree: Worktree,
+    manager: WorktreeTerminalManager,
+    shouldRunSetupScript: Bool,
+    forceAutoFocus: Bool
+  ) {
+    self.manager = manager
+    self.forceAutoFocus = forceAutoFocus
+    state = manager.state(for: worktree) { shouldRunSetupScript }
+  }
+
   var body: some View {
-    let state = manager.state(for: worktree) { shouldRunSetupScript }
     let _ = configReloadCounter
     contentGroup(state: state)
       .sheet(

@@ -176,6 +176,31 @@ struct RepositoryPersistenceClientTests {
     #expect(reloaded.isEmpty)
   }
 
+  /// `worktree archive` reads the saved list for the proof that an archive is saved.
+  @Test(.dependencies) func theSavedArchivedListAnswersForAWorktreeOnlyAfterTheSave() async {
+    let client = RepositoryPersistenceClient.liveValue
+    @Shared(.appStorage("archivedWorktreeIDs")) var legacyArchived: [Worktree.ID] = []
+    $legacyArchived.withLock { $0 = ["/tmp/repo/wt-legacy"] }
+
+    #expect(!RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-1"))
+    // The read does not migrate the list of an earlier build.
+    #expect(!RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-legacy"))
+    #expect(legacyArchived == ["/tmp/repo/wt-legacy"])
+
+    await client.saveArchivedWorktrees([
+      ArchivedWorktree(id: "/tmp/repo/wt-1/", archivedAt: Date(timeIntervalSince1970: 1))
+    ])
+
+    // The save keeps normalized ids; the read normalizes the id that it gets in the same way.
+    #expect(RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-1/"))
+    #expect(RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-1"))
+    #expect(!RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-2"))
+    #expect(!RepositoryPersistenceClient.savedArchivedListContains(""))
+
+    await client.saveArchivedWorktrees([])
+    #expect(!RepositoryPersistenceClient.savedArchivedListContains("/tmp/repo/wt-1"))
+  }
+
   @Test func repositorySnapshotPayloadRoundTripsRepositories() {
     let repoRoot = "/tmp/repo"
     let worktree = Worktree(

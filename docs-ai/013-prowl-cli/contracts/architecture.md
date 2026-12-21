@@ -84,7 +84,7 @@ Phase-1 commands are **remote-control actions on running app state**.
   - `KeyCommandHandler`
   - `ReadCommandHandler`
   - `LifecycleCommandHandler` (`create`, `close`)
-  - `WorktreeCommandHandler` (`worktree create`)
+  - `WorktreeCommandHandler` (`worktree create`, `worktree archive`)
   - legacy `TabCommandHandler` / `PaneCommandHandler` during deprecation
   - `AgentsCommandHandler`, `AgentReadCommandHandler`, `AgentSignalCommandHandler`, and `HandoffCommandHandler`
 - Shared services

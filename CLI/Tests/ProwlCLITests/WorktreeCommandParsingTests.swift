@@ -67,6 +67,65 @@ final class WorktreeCommandParsingTests: XCTestCase {
       "--detach")
   }
 
+  // MARK: - archive
+
+  func testRootRoutesTheArchiveLeaf() throws {
+    XCTAssertTrue(try ProwlCommand.parseAsRoot(["worktree", "archive", "feature/x"]) is WorktreeArchiveCommand)
+    XCTAssertTrue(
+      try ProwlCommand.parseAsRoot(["worktree", "archive", "/tmp/wt", "--force", "--json"]) is WorktreeArchiveCommand)
+  }
+
+  func testArchiveNeedsAWorktree() throws {
+    XCTAssertThrowsError(try WorktreeArchiveCommand.parse([]))
+    XCTAssertThrowsError(try WorktreeArchiveCommand.parse(["--force"]))
+    XCTAssertThrowsError(try WorktreeArchiveCommand.parse(["  "]).makeInput(currentDirectory: "/tmp")) { error in
+      XCTAssertEqual((error as? ExitError)?.code, CLIErrorCode.invalidArgument)
+    }
+  }
+
+  func testArchiveCarriesTheWorktreeAndTheForce() throws {
+    XCTAssertEqual(
+      try WorktreeArchiveCommand.parse(["feature/x"]).makeInput(currentDirectory: "/elsewhere"),
+      WorktreeArchiveInput(worktree: "feature/x"))
+    XCTAssertEqual(
+      try WorktreeArchiveCommand.parse(["feature/x", "--force"]).makeInput(currentDirectory: "/elsewhere"),
+      WorktreeArchiveInput(worktree: "feature/x", force: true))
+  }
+
+  /// The rule of `worktree create`: only `.` and `..` start at the current directory.
+  func testArchiveResolvesOnlyDotPaths() throws {
+    let cwd = "/Users/me/Projects/app-worktrees/topic"
+    func worktree(_ value: String) throws -> String {
+      try WorktreeArchiveCommand.parse([value]).makeInput(currentDirectory: cwd).worktree
+    }
+
+    XCTAssertEqual(try worktree("."), "/Users/me/Projects/app-worktrees/topic")
+    XCTAssertEqual(try worktree("../other/"), "/Users/me/Projects/app-worktrees/other")
+    XCTAssertEqual(try worktree("feature/x"), "feature/x")
+    XCTAssertEqual(try worktree("mini:/srv/wt"), "mini:/srv/wt")
+  }
+
+  func testArchiveWireFormOmitsTheForceWhenFalse() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+
+    let plain = CommandEnvelope(output: .json, command: .worktreeArchive(WorktreeArchiveInput(worktree: "topic")))
+    XCTAssertEqual(
+      String(data: try encoder.encode(plain), encoding: .utf8),
+      #"{"command":{"worktreeArchive":{"_0":{"worktree":"topic"}}},"output":"json"}"#
+    )
+    let forced = CommandEnvelope(
+      output: .text, command: .worktreeArchive(WorktreeArchiveInput(worktree: "/Users/me/wt", force: true)))
+    XCTAssertEqual(
+      String(data: try encoder.encode(forced), encoding: .utf8),
+      #"{"command":{"worktreeArchive":{"_0":{"force":true,"worktree":"/Users/me/wt"}}},"output":"text"}"#
+    )
+    XCTAssertEqual(plain.command.name, "worktree.archive")
+    XCTAssertEqual(
+      try JSONDecoder().decode(WorktreeArchiveInput.self, from: Data(#"{"worktree":"topic"}"#.utf8)),
+      WorktreeArchiveInput(worktree: "topic"))
+  }
+
   func testWireFormOmitsAbsentFields() throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

@@ -457,6 +457,18 @@ extension RepositorySnapshotCachePayload {
   }
 }
 
+extension RepositoryPersistenceClient {
+  /// Whether the saved archived list has the worktree. It only reads: it does not migrate
+  /// the list of an earlier build. `saveArchivedWorktrees` writes that list, so this is the
+  /// proof of a save for each archive, of the app and of the CLI.
+  nonisolated static func savedArchivedListContains(_ worktreeID: Worktree.ID) -> Bool {
+    @Shared(.appStorage("archivedWorktrees")) var archived: [ArchivedWorktree] = []
+    // The save keeps normalized ids.
+    guard let id = RepositoryIDNormalizer.normalize(worktreeID, resolvingSymlinks: true) else { return false }
+    return archived.contains { $0.id == id }
+  }
+}
+
 private nonisolated func normalizeArchivedWorktrees(_ worktrees: [ArchivedWorktree]) -> [ArchivedWorktree] {
   var seen = Set<Worktree.ID>()
   var result: [ArchivedWorktree] = []

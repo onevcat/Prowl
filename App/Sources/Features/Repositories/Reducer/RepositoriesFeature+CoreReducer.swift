@@ -321,9 +321,7 @@ extension RepositoriesFeature {
       if applyResult.didPruneArchivedWorktrees {
         let archivedWorktrees = state.archivedWorktrees
         allEffects.append(
-          .run { _ in
-            await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-          }
+          saveArchivedWorktreesEffect(archivedWorktrees)
         )
       }
       if failures.isEmpty, !wasRestoringSnapshot {

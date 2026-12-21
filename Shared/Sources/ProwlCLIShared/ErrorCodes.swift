@@ -73,6 +73,17 @@ nonisolated public enum CLIErrorCode {
   /// `worktree create`: the target is a plain folder or a workspace, which has no worktrees.
   public static let notGitRepository = "NOT_GIT_REPOSITORY"
   public static let worktreeCreateFailed = "WORKTREE_CREATE_FAILED"
+  /// `worktree archive`: the target is the main worktree of its repository.
+  public static let worktreeIsMain = "WORKTREE_IS_MAIN"
+  /// `worktree archive`: another operation holds the worktree; `details.reason` names it.
+  public static let worktreeBusy = "WORKTREE_BUSY"
+  /// `worktree archive` without `--force`: the archive would close terminal work that Prowl
+  /// protects. `details.panes` names the panes and the reasons. Nothing changed.
+  public static let worktreeProtected = "WORKTREE_PROTECTED"
+  /// `worktree archive`: the archive script of the repository failed. The worktree is not
+  /// archived, and its terminals stay.
+  public static let archiveScriptFailed = "ARCHIVE_SCRIPT_FAILED"
+  public static let worktreeArchiveFailed = "WORKTREE_ARCHIVE_FAILED"
 
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"
