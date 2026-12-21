@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -764,7 +764,7 @@ Mission runs normally; a drill-down does not leave the view.
   writes one for each brief that ends, into the store of the team), and saved teams as the main
   form of a team. Team memory moved from the last slice to the saved team. The delivery plan has
   five releases: "Teams that learn" is release 3, and the team definitions in depth are release
-  5, with a scope that is decided again after real use — see [slices.md](slices.md).
+  5, with a scope that is decided again after real use (#1256) — see [slices.md](slices.md).
 - Updated 2026-12-20: three independent reviews of the plan. They added: version numbers on
   each action, the digest after a resume, the second check at the accept of a result, a durable
   coordinator, person-only actions, the empty brief, the early worktree guard, gates for ad hoc
