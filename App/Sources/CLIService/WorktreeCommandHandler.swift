@@ -3,7 +3,7 @@ import IdentifiedCollections
 import ProwlCLIShared
 import Sharing
 
-/// `worktree create` (docs-ai 013.003).
+/// `worktree create`, `worktree archive` and `worktree list` (docs-ai 013.003).
 ///
 /// The command starts the creation that the Mac uses, in the background: the selection, the
 /// focus and the front window stay as they are. It answers when the worktree is in the
@@ -15,6 +15,9 @@ final class WorktreeCommandHandler: CommandHandler {
     let id: Worktree.ID
     let name: String
     let path: String
+    var isMain = false
+    /// When the worktree was archived; nil for a worktree that is not archived.
+    var archivedAt: Date?
   }
 
   /// One loaded repository, as far as the resolution of a reference needs it.
@@ -26,6 +29,8 @@ final class WorktreeCommandHandler: CommandHandler {
     /// The host of a remote folder; nil for a local repository.
     var host: ListCommandHost?
     let supportsWorktrees: Bool
+    /// In the order of the sidebar: the main worktree, the pinned ones, and the rest; then
+    /// the archived ones, the oldest archive first.
     let worktrees: [WorktreeReference]
   }
 
@@ -97,6 +102,8 @@ final class WorktreeCommandHandler: CommandHandler {
         return try success(command: command, await create(input))
       case .worktreeArchive(let input):
         return try success(command: command, await archive(input))
+      case .worktreeList(let input):
+        return try success(command: command, await list(input))
       default:
         throw Failure.failed("This is not a worktree command.")
       }
@@ -120,12 +127,7 @@ final class WorktreeCommandHandler: CommandHandler {
         throw Failure.invalidArgument("\(name) must not be empty.")
       }
     }
-    // Before the saved list has loaded, a repository of the Mac would count as unknown.
-    _ = try await poll(
-      until: environment.now().advanced(by: environment.readyTimeout), what: "the project list to load"
-    ) {
-      environment.isReady() ? true : nil
-    }
+    try await waitForProjectList()
     let (repositories, fetchesBeforeCreation) = await MainActor.run {
       (environment.repositories(), environment.fetchesBeforeCreation())
     }
@@ -135,9 +137,7 @@ final class WorktreeCommandHandler: CommandHandler {
     case .failure(.notFound): throw Failure.targetNotFound(input.repository)
     case .failure(.notUnique(let matches)): throw Failure.targetNotUnique(input.repository, matches)
     }
-    guard repository.supportsWorktrees else {
-      throw Failure.creation(.notGitRepository, repository, input, outputTail: [], keptBranch: nil)
-    }
+    guard repository.supportsWorktrees else { throw Failure.notGitRepository(repository) }
     // The caller can have given up while the project list loaded: then nothing starts.
     try Task.checkCancellation()
 
@@ -230,6 +230,16 @@ final class WorktreeCommandHandler: CommandHandler {
 
   // MARK: - Helpers
 
+  /// Before the saved project list has loaded after launch, a repository of the Mac would
+  /// count as unknown.
+  func waitForProjectList() async throws {
+    _ = try await poll(
+      until: environment.now().advanced(by: environment.readyTimeout), what: "the project list to load"
+    ) {
+      environment.isReady() ? true : nil
+    }
+  }
+
   /// Reads `read` on the main actor until it gives a value. `deadline` nil waits without a
   /// limit; a cancelled task ends the wait.
   func poll<Value: Sendable>(
@@ -251,6 +261,8 @@ final class WorktreeCommandHandler: CommandHandler {
     case invalidArgument(String)
     case targetNotFound(String)
     case targetNotUnique(String, [RepositoryReference])
+    /// The repository is a plain folder or a workspace.
+    case notGitRepository(RepositoryReference)
     /// The creation did not make a worktree: the cause, the repository, the request, the
     /// last lines that the creation printed, and the branch that can remain.
     case creation(
@@ -304,6 +316,8 @@ final class WorktreeCommandHandler: CommandHandler {
                 .init(id: $0.id, name: $0.name, path: ListCommandHost.displayPath($0.path, host: $0.host))
               }))
         )
+      case .notGitRepository(let repository):
+        Self.notGitRepositoryError(repository)
       case .creation(let failure, let repository, let input, let outputTail, let keptBranch):
         Self.error(for: failure, repository: repository, input: input, outputTail: outputTail, keptBranch: keptBranch)
       case .createdButNotLoaded(let details):
@@ -324,12 +338,24 @@ final class WorktreeCommandHandler: CommandHandler {
       case .worktreeNotUnique, .archive, .protected, .archivedButNotSettled:
         archiveError(for: failure)
       case .failed(let message):
-        CommandError(
-          code: command == "worktree.archive"
-            ? CLIErrorCode.worktreeArchiveFailed : CLIErrorCode.worktreeCreateFailed,
-          message: message)
+        CommandError(code: Self.failureCode(command: command), message: message)
       }
     return CommandResponse(ok: false, command: command, schemaVersion: "prowl.cli.\(command).v1", error: error)
+  }
+
+  /// The code of a failure that has no code of its own.
+  private static func failureCode(command: String) -> String {
+    switch command {
+    case "worktree.archive": CLIErrorCode.worktreeArchiveFailed
+    case "worktree.list": CLIErrorCode.worktreeListFailed
+    default: CLIErrorCode.worktreeCreateFailed
+    }
+  }
+
+  private static func notGitRepositoryError(_ repository: RepositoryReference) -> CommandError {
+    CommandError(
+      code: CLIErrorCode.notGitRepository,
+      message: "\(repository.name) is not a Git repository. A plain folder or a workspace has no worktrees.")
   }
 
   /// The error of a creation that made no worktree. The code comes from the case of the
@@ -346,9 +372,7 @@ final class WorktreeCommandHandler: CommandHandler {
     case .repositoryNotFound:
       return CommandError(code: CLIErrorCode.targetNotFound, message: "The repository is not in Prowl any more.")
     case .notGitRepository:
-      return CommandError(
-        code: CLIErrorCode.notGitRepository,
-        message: "\(repository.name) is not a Git repository. A plain folder or a workspace has no worktrees.")
+      return notGitRepositoryError(repository)
     case .repositoryBeingRemoved:
       return CommandError(code: CLIErrorCode.worktreeCreateFailed, message: "The repository is being removed.")
     case .noAvailableName:
@@ -425,11 +449,14 @@ extension WorktreeCommandHandler {
     return .success(repository)
   }
 
-  /// The loaded repositories of the app state, in the order of the sidebar.
+  /// The loaded repositories of the app state, in the order of the sidebar. Each has each
+  /// of its loaded worktrees, also the archived ones; a pending creation has no worktree yet.
   @MainActor
   static func repositoryReferences(in state: RepositoriesFeature.State) -> [RepositoryReference] {
     @Shared(.hostProfiles) var hostProfiles: [HostProfile]
     let aliases = Dictionary(hostProfiles.map { ($0.id, $0.alias) }, uniquingKeysWith: { first, _ in first })
+    let archivedAt = Dictionary(
+      state.archivedWorktrees.map { ($0.id, $0.archivedAt) }, uniquingKeysWith: { first, _ in first })
     return state.orderedRepositoryIDs().compactMap { repositoryID in
       guard let repository = state.repositories[id: repositoryID] else { return nil }
       // A remote folder carries its host, so a bare path matches local folders only.
@@ -444,10 +471,32 @@ extension WorktreeCommandHandler {
         path: repository.location.path,
         host: host,
         supportsWorktrees: repository.capabilities.supportsWorktrees,
-        worktrees: repository.worktrees.map {
-          WorktreeReference(id: $0.id, name: $0.name, path: $0.location.path)
+        worktrees: orderedWorktrees(of: repository, in: state, archivedAt: archivedAt).map {
+          WorktreeReference(
+            id: $0.id, name: $0.name, path: $0.location.path, isMain: $0.isMain, archivedAt: archivedAt[$0.id])
         }
       )
     }
+  }
+
+  /// The worktrees of `repository` in the order of the sidebar, then the archived ones, the
+  /// oldest archive first.
+  private static func orderedWorktrees(
+    of repository: Repository, in state: RepositoriesFeature.State, archivedAt: [Worktree.ID: Date]
+  ) -> [Worktree] {
+    var ordered = state.orderedWorktrees(in: repository)
+    var seen = Set(ordered.map(\.id))
+    let archived = repository.worktrees
+      .filter { archivedAt[$0.id] != nil && !seen.contains($0.id) }
+      .sorted { lhs, rhs in
+        let (left, right) = (archivedAt[lhs.id] ?? .distantPast, archivedAt[rhs.id] ?? .distantPast)
+        return left == right ? lhs.id < rhs.id : left < right
+      }
+    ordered += archived
+    seen.formUnion(archived.map(\.id))
+    // The sidebar order has each worktree that is not archived. The rest keeps each loaded
+    // worktree in the references, as the resolution needs.
+    ordered += repository.worktrees.filter { !seen.contains($0.id) }
+    return ordered
   }
 }

@@ -192,13 +192,13 @@ command is useful alone.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
-| A1a | `prowl worktree create` | L | — | [In review][A1a-review] |
-| A1b | `prowl worktree archive` | L | A1a | [In review][A1b-review] |
-| A2 | Messages to a working agent | S–M | T1 | [In review, #1260](008-a2-agent-messages.md) |
-| A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
-| T2 | Coordination harness and scenario files | M | A3, T1 | [In review, #1262](009-coordination-harness.md) |
-| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [In review, #1264](010-workflow-step-receipts.md) |
+| T1 | Stub agent and the acceptance runner | M–L | — | [Merged, #1255](003-stub-acceptance.md) |
+| A1a | `prowl worktree create` | L | — | [Merged, #1252][A1a-review] |
+| A1b | `prowl worktree archive` | L | A1a | [Merged, #1253][A1b-review] |
+| A2 | Messages to a working agent | S–M | T1 | [Merged, #1260](008-a2-agent-messages.md) |
+| A3 | Coordination store and event log | M–L | — | [Merged, #1257](006-coordination-store.md) |
+| T2 | Coordination harness and scenario files | M | A3, T1 | [Merged, #1262](009-coordination-harness.md) |
+| A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [Merged, #1264](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
@@ -207,7 +207,7 @@ command is useful alone.
 | A6a | Durable agent identity and resume | M | A3 | [In review, #TBD](011-a6a-agent-resume.md#pr-1-durable-agent-records) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
-| A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |
+| A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 
 [A1a-review]: 004-worktree-create.md
 [A1b-review]: 005-worktree-archive.md
@@ -1414,7 +1414,7 @@ Slices that no other slice needs. They can go into each release.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| A1c | `prowl worktree list` | S | — | Planned |
+| A1c | `prowl worktree list` | S | — | [Merged, #1267](013-worktree-list.md) |
 | A7 | Workflow run index in the store | M | A3 | Planned |
 | A8 | Bundled skills in Dedicated Homes | S | — | Planned |
 

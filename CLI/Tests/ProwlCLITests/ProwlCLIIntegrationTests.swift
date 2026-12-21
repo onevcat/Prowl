@@ -1727,6 +1727,150 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(remoteResult.stderr.contains("  id: \(remoteID)"), remoteResult.stderr)
   }
 
+  func testWorktreeListRoundTripsOverSocket() throws {
+    let host = ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini")
+    let response = try CommandResponse(
+      ok: true,
+      command: "worktree.list",
+      schemaVersion: "prowl.cli.worktree.list.v1",
+      data: RawJSON(
+        encoding: WorktreeListCommandPayload(items: [
+          WorktreeListItem(
+            worktree: ListCommandWorktree(
+              id: "/Users/me/Projects/app/", name: "main", path: "/Users/me/Projects/app/",
+              rootPath: "/Users/me/Projects/app/", kind: .git),
+            isMain: true),
+          WorktreeListItem(
+            worktree: ListCommandWorktree(
+              id: "/Users/me/Projects/app-worktrees/feature/x/", name: "feature/x",
+              path: "/Users/me/Projects/app-worktrees/feature/x/", rootPath: "/Users/me/Projects/app/", kind: .git),
+            isMain: false),
+          WorktreeListItem(
+            worktree: ListCommandWorktree(
+              id: "/Users/me/Projects/app-worktrees/old/", name: "old", path: "/Users/me/Projects/app-worktrees/old/",
+              rootPath: "/Users/me/Projects/app/", kind: .git),
+            isMain: false, archivedAt: "2026-12-05T08:00:00Z"),
+          WorktreeListItem(
+            worktree: ListCommandWorktree(
+              id: "ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/lib", name: "main", path: "/srv/lib",
+              rootPath: "/srv/lib", kind: .git, host: host),
+            isMain: true),
+        ]))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-list"),
+      response: response,
+      args: ["worktree", "list", "app", "--include-archived", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .worktreeList(let input) = envelope.command else {
+      return XCTFail("Expected worktree.list command envelope")
+    }
+    XCTAssertEqual(input, WorktreeListInput(repository: "app", includeArchived: true))
+    XCTAssertEqual(
+      result.stdout,
+      """
+      app:main  /Users/me/Projects/app/  main
+      app:feature/x  /Users/me/Projects/app-worktrees/feature/x/
+      app:old  /Users/me/Projects/app-worktrees/old/  archived 2026-12-05T08:00:00Z
+      lib:main  mini:/srv/lib  main
+
+      """)
+    XCTAssertEqual(result.stderr, "")
+  }
+
+  func testWorktreeListJSONKeepsTheResponseOfTheApp() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "worktree.list",
+      schemaVersion: "prowl.cli.worktree.list.v1",
+      data: RawJSON(
+        encoding: WorktreeListCommandPayload(items: [
+          WorktreeListItem(
+            worktree: ListCommandWorktree(
+              id: "/Users/me/Projects/app/", name: "main", path: "/Users/me/Projects/app/",
+              rootPath: "/Users/me/Projects/app/", kind: .git),
+            isMain: true)
+        ]))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-list-json"),
+      response: response,
+      args: ["worktree", "list", "--json"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .worktreeList(let input) = envelope.command else {
+      return XCTFail("Expected worktree.list command envelope")
+    }
+    XCTAssertEqual(input, WorktreeListInput())
+    let object = try jsonObject(from: result.stdout)
+    XCTAssertEqual(object["schema_version"] as? String, "prowl.cli.worktree.list.v1")
+    let data = try XCTUnwrap(object["data"] as? [String: Any])
+    XCTAssertEqual(data["count"] as? Int, 1)
+    let items = try XCTUnwrap(data["items"] as? [[String: Any]])
+    XCTAssertEqual(items.first?["is_main"] as? Bool, true)
+    XCTAssertEqual(items.first?["archived"] as? Bool, false)
+    XCTAssertNil(items.first?["archived_at"])
+    XCTAssertEqual(result.stderr, "")
+  }
+
+  /// An empty list prints a sentence, never an empty line.
+  func testAnEmptyWorktreeListPrintsASentence() throws {
+    let response = try CommandResponse(
+      ok: true, command: "worktree.list", schemaVersion: "prowl.cli.worktree.list.v1",
+      data: RawJSON(encoding: WorktreeListCommandPayload(items: [])))
+
+    let (_, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-list-empty"),
+      response: response,
+      args: ["worktree", "list", "--no-color"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    XCTAssertEqual(result.stdout, "No worktrees found.\n")
+  }
+
+  func testWorktreeListErrorsShowTheirCandidates() throws {
+    let response = CommandResponse(
+      ok: false, command: "worktree.list", schemaVersion: "prowl.cli.worktree.list.v1",
+      error: CommandError(
+        code: CLIErrorCode.targetNotUnique,
+        message: "'main' matches 2 repositories. Use one of these ids: /a/, /b/",
+        details: try RawJSON(
+          encoding: WorktreeCandidatesDetails(candidates: [
+            .init(id: "/a/", name: "a", path: "/a/"), .init(id: "/b/", name: "b", path: "/b/"),
+          ]))))
+
+    let (_, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-list-not-unique"),
+      response: response,
+      args: ["worktree", "list", "main", "--no-color"]
+    )
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    XCTAssertTrue(result.stderr.contains("error [TARGET_NOT_UNIQUE]:"), result.stderr)
+    XCTAssertTrue(result.stderr.contains("  a  /a/"), result.stderr)
+    XCTAssertTrue(result.stderr.contains("  b  /b/"), result.stderr)
+  }
+
+  func testWorktreeListRejectsABlankRepositoryBeforeTransport() throws {
+    let result = try runProwl(args: ["worktree", "list", " ", "--json"])
+
+    XCTAssertNotEqual(result.exitCode, 0)
+    let payload = try jsonObject(from: result.stdout)
+    XCTAssertEqual(payload["ok"] as? Bool, false)
+    XCTAssertEqual(payload["command"] as? String, "worktree.list")
+    XCTAssertEqual(payload["schema_version"] as? String, "prowl.cli.worktree.list.v1")
+    let error = try XCTUnwrap(payload["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, CLIErrorCode.invalidArgument)
+  }
+
   func testWorktreeArchiveRoundTripsOverSocket() throws {
     let response = try CommandResponse(
       ok: true,

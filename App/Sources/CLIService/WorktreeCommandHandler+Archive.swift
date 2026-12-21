@@ -62,12 +62,7 @@ extension WorktreeCommandHandler {
     guard !input.worktree.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw Failure.invalidArgument("The worktree must not be empty.")
     }
-    // Before the saved list has loaded, a worktree of the Mac would count as unknown.
-    _ = try await poll(
-      until: environment.now().advanced(by: environment.readyTimeout), what: "the project list to load"
-    ) {
-      environment.isReady() ? true : nil
-    }
+    try await waitForProjectList()
     // The caller can have given up while the project list loaded: then nothing starts.
     try Task.checkCancellation()
     let requestID = UUID()
