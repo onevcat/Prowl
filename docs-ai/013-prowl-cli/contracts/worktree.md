@@ -62,6 +62,9 @@ creation holds it until its cleanup ends. A second creation of a held name fails
 requests for one branch give one worktree and one refusal, and no cleanup removes the
 worktree of another request. A name that Prowl made is held in the same way.
 
+A caller that can stop before the answer (for example at the time limit of an agent tool)
+passes `--branch`. The branch is then the key of the request: see **Disconnect** below.
+
 ### `--base`
 
 The ref that the branch starts at. Without it, the base ref of the repository settings
@@ -121,7 +124,13 @@ it was, and the success payload has a `fetch_failed` warning.
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
   in the app. `prowl list` does not show a worktree without a tab; the sidebar shows the
-  result.
+  result. To try again safely after a stopped run, the caller passes the same `--branch`
+  as before and first looks in `prowl list --json` for a worktree with that branch as its
+  `name` in the repository. When it is there, the first run made it: use its `id`. When
+  it is not there, a new `worktree create` either makes it, or fails with
+  `BRANCH_ALREADY_EXISTS` while the first run still holds the name; then wait and look in
+  `prowl list` again. A request does not join a creation that runs: each request is one
+  attempt.
 
 ## Success
 

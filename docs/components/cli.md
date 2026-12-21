@@ -660,7 +660,8 @@ prowl create tab "$id" --profile Reviewer --background --json
   repeat the command with one. A remote folder is `alias:/path`. Unlike `create tab`, a
   local repository does not win over a remote one with the same name.
 - `--branch` is the branch of the new worktree. Without it, Prowl makes a name
-  (`.data.worktree.name`).
+  (`.data.worktree.name`). An agent always passes `--branch`: the branch finds the worktree
+  again when the command stops before it answers (see below).
 - `--base` is the ref that the branch starts at. Without it, the base ref of the repository
   settings applies. Prowl checks the ref after the fetch and before git creates anything: a
   ref that names no commit fails with `BASE_REF_NOT_FOUND`, and no folder or branch exists.
@@ -695,8 +696,13 @@ cleanup. A local destination that is a file or a folder that is not empty fails 
 runs.
 
 The creation has no time limit, because a copy of many files can take minutes. When you
-stop the command, the creation continues in the app. This command only creates: archive and
-delete a worktree in the app.
+stop the command (for example at the time limit of an agent tool), the creation continues
+in the app. Before you try again, look for the branch in `prowl list --json`: a worktree
+with that branch as its `name` and the `root_path` of the repository is the result of the
+first run, so use its `id`. When there is none, run the same command again;
+`BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, so wait and
+look again. A request does not join a creation that runs. This command only creates:
+archive and delete a worktree in the app.
 
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)

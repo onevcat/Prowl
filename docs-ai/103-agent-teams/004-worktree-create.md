@@ -12,7 +12,8 @@ path of the app. Success requires a loaded worktree and its first tab. This keep
 script on that tab. A failed fetch gives a warning. A failure after Git made the worktree
 reports its path so the caller can avoid a second creation. A failure answers after its
 cleanup, which also deletes the branch that the attempt made. A load or a remote poll that
-read the worktrees before the creation ended is not applied.
+read the worktrees before the creation ended is not applied. A caller that can stop early
+passes `--branch` and looks for that branch in `prowl list` before it tries again.
 
 The `worktree-create` scenario in `App/Tests/WorktreeCreateIntegrationTests.swift` uses Git
 and the repositories reducer. It resolves the returned ID for tab creation through a
