@@ -619,7 +619,7 @@ capture-spike: # Sample the running Prowl Debug app the moment CPU crosses a thr
 	@bash scripts/capture-cpu-spike.sh $(or $(THRESHOLD),150) $(or $(DURATION),10)
 
 .PHONY: acceptance
-acceptance: build-app # Run delivery-states in an isolated Debug app with real panes
+acceptance: build-app # Replay coordination scenarios in isolated Debug apps with real panes
 	@products="$$(xcodebuild -workspace "$(XCODE_WORKSPACE)" -scheme $(APP_SCHEME) -configuration Debug -showBuildSettings -clonedSourcePackagesDirPath $(SPM_CACHE_DIR) 2>/dev/null | awk -F' = ' '/ BUILT_PRODUCTS_DIR / && !seen++ {print $$2}')"; \
 	python3 scripts/acceptance/run.py "$$products/Prowl Debug.app"
 

@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import plistlib
 from pathlib import Path
 import sys
 import tempfile
@@ -22,6 +23,38 @@ def sample(step, parse, resource, seconds=1.0):
 
 
 class MeasurementTests(unittest.TestCase):
+  def test_real_product_is_copied_before_measurement_even_if_launch_fails(self):
+    from contextlib import contextmanager
+
+    with tempfile.TemporaryDirectory() as folder:
+      app = Path(folder).resolve() / "Prowl Debug.app"
+      cli = app / "Contents/Resources/prowl-cli/prowl"
+      cli.parent.mkdir(parents=True)
+      cli.touch()
+      (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.onevcat.prowl.debug"}))
+      instance = Mock()
+      instance.launch.side_effect = RuntimeError("launch failed")
+      factory = Mock(return_value=instance)
+
+      @contextmanager
+      def private_bundle(source, root):
+        self.assertEqual(source, app)
+        self.assertTrue((root / "logs").is_dir())
+        try:
+          yield root / "copy.app"
+        finally:
+          instance.terminate.assert_called_once()
+
+      with patch.object(sys, "argv", ["measure", "--app", str(app), "--mode", "timing"]), patch.multiple(
+        module, private_bundle=private_bundle, ProwlInstance=factory, seed_repositories=Mock(), subprocess=Mock(),
+      ):
+        with self.assertRaisesRegex(RuntimeError, "launch failed"):
+          module.main()
+        module.subprocess.run.assert_not_called()
+      copy, root, *_ = factory.call_args.args
+      self.assertEqual(copy, root / "copy.app")
+      self.assertFalse(root.exists())
+
   def test_visits_the_panes_before_attaching_and_records_the_built_revision(self):
     events = []
 
@@ -39,6 +72,7 @@ class MeasurementTests(unittest.TestCase):
       executable = app / "Contents/Resources/prowl-cli/prowl"
       executable.parent.mkdir(parents=True)
       executable.touch()
+      (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.onevcat.prowl.acceptance.test"}))
       output = Path(folder) / "counts.json"
       revision = "a" * 40
       argv = [
