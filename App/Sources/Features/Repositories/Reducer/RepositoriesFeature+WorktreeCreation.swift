@@ -563,7 +563,19 @@ extension RepositoriesFeature {
               )
             )
           )
-          // Each name in `existing` failed the validation, so a branch with this name now is one
+          // The fetch and the file counts can take long, and another tool can make a branch with
+          // this name in that time. Read the branches again just before git runs: the cleanup
+          // must delete only a branch that `git worktree add -b` made.
+          let currentBranchNames = try await repositoryHost.localBranchNames(in: repositoryLocation)
+          guard !currentBranchNames.contains(name.lowercased()) else {
+            await send(
+              attempt.failed(
+                .branchAlreadyExists, title: String(localized: "Branch name already exists"),
+                message: String(localized: "Choose a different branch name and try again."))
+            )
+            return
+          }
+          // No branch had this name just before git ran, so a branch with this name now is one
           // that `git worktree add -b` made.
           createdBranch = name
           let stream = repositoryHost.createWorktreeStream(

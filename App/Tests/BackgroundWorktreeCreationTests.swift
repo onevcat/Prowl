@@ -751,6 +751,24 @@ struct BackgroundWorktreeCreationTests {
     #expect(fixture.deletedBranches.value == ["topic", "other"])
   }
 
+  /// Another tool can make the branch while the creation fetches. Then the creation fails
+  /// before git runs, and the cleanup does not delete the branch of that tool.
+  @Test func aBranchThatAppearsBeforeGitRunsIsNotDeleted() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.localBranchNamesAfterFirstRead.setValue(["topic"])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(store.state.backgroundWorktreeCreationOutcomes[requestID] == .failed(.branchAlreadyExists, outputTail: []))
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
   /// The caller must not get the failure while the cleanup still removes the worktree: a
   /// retry at once would find the folder or the branch of the failed attempt.
   @Test func aFailedBackgroundCreationAnswersAfterItsCleanup() async {
@@ -1021,6 +1039,9 @@ private final class Fixture: Sendable {
   let failsWorktreeList = LockIsolated(false)
   let isValidBranchName = LockIsolated(true)
   let localBranchNames = LockIsolated<Set<String>>([])
+  /// The branches from the second read on; nil keeps `localBranchNames`.
+  let localBranchNamesAfterFirstRead = LockIsolated<Set<String>?>(nil)
+  let branchReads = LockIsolated(0)
   /// The commit of each ref that names one.
   let commitIDs = LockIsolated(["origin/main": "1111111111111111111111111111111111111111"])
   /// The base ref that the repository gives a creation without one; nil when it has none.
@@ -1063,7 +1084,14 @@ private final class Fixture: Sendable {
       $0.repositoryPersistence.loadRepositoryEntries = { roots }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.repositoryIconDetector.detect = { _ in nil }
-      $0.gitClient.localBranchNames = { _ in fixture.localBranchNames.value }
+      $0.gitClient.localBranchNames = { _ in
+        let read = fixture.branchReads.withValue { count in
+          count += 1
+          return count
+        }
+        if read > 1, let later = fixture.localBranchNamesAfterFirstRead.value { return later }
+        return fixture.localBranchNames.value
+      }
       $0.gitClient.isValidBranchName = { _, _ in fixture.isValidBranchName.value }
       $0.gitClient.isBareRepository = { _ in false }
       $0.gitClient.automaticWorktreeBaseRef = { _ in fixture.automaticBaseRef.value }
