@@ -94,7 +94,7 @@ gives them a home of their own.
 
 | Need | Today | New |
 | --- | --- | --- |
-| An app instance that does not touch user data | `PROWL_DEBUG_DATA_DIRECTORY` and `PROWL_CLI_SOCKET`; the launch recipe `ProwlInstance` in `scripts/measure-interaction-counts.py` | The acceptance runner uses that recipe (T1) |
+| An app instance that does not touch user data | `PROWL_DEBUG_DATA_DIRECTORY` and `PROWL_CLI_SOCKET`; the launch recipe `ProwlInstance` in `scripts/measure-interaction-counts.py` | The acceptance runner uses the same variables in its own launch recipe, which also isolates the bundle ID and the preferences (T1) |
 | An agent that needs no model | None | The stub agent (T1) |
 | The stub is an agent for the app | A process is an agent by the name of its program; a runtime with program status reports gets its state from OSC 7501; a draft is read from the screen for three runtimes | A stub runtime in Debug builds with these three inputs, started from a profile so that its hooks are verified (T1) |
 | A harness with a pure machine | For workflows only | The same for the coordination store (T2) |
