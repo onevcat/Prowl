@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, create worktree, archive worktree, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, prowl worktree list, create worktree, archive worktree, list worktrees, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -772,11 +772,20 @@ git -C <repository> branch -D <kept_branch>
 
 The creation has no time limit, because a copy of many files can take minutes. When you
 stop the command (for example at the time limit of an agent tool), the creation continues
-in the app. Before you try again, look for the branch in `prowl list --json`: a worktree
-with that branch as its `name` and the `root_path` of the repository is the result of the
-first run, so use its `id`. When there is none, run the same command again;
-`BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, so wait and
-look again. A request does not join a creation that runs.
+in the app. A worktree with the branch as its `name` is not proof that the first run made
+it: it can be older, archived, or from another tool. So save the ids of
+`prowl worktree list <repository> --include-archived --json` before the creation. After a
+stop, list again and look at each worktree with the branch:
+
+- None: run the same command again. `BRANCH_ALREADY_EXISTS` then means that the first run
+  still holds the name, or that the branch exists without a worktree: wait and look again,
+  and when there is still none, check the branch (`git branch --list <name>`).
+- One that is new and not archived: a candidate from the first run. Confirm it (its `HEAD`
+  is the base commit, and nothing else uses it) before you use its `id`. The first list can
+  miss a worktree that Prowl did not load yet, so a new id alone is no proof.
+- Anything else (an old one, an archived one, more than one): stop and check by hand.
+
+A request does not join a creation that runs.
 
 ### `prowl worktree archive`
 
@@ -830,6 +839,47 @@ The result is `.data.worktree` (the values from before the archive) and `.data.w
 the archived list is saved, and the terminals of the worktree are closed: `create tab` with
 its id then fails with `TARGET_NOT_FOUND`. When you stop the command, the archive continues
 in the app. Unarchive and delete a worktree in the app.
+
+### `prowl worktree list`
+
+This command is experimental. Its contract can change.
+
+List the worktrees of the loaded Git repositories, also the worktrees that have no pane.
+`prowl list` shows only worktrees with a pane. The command only reads: it changes nothing in
+the app.
+
+```bash
+prowl worktree list [<repository>] [--include-archived] [--json]
+
+prowl worktree list Prowl --json | jq -r '.data.items[] | select(.is_main | not) | .worktree.id'
+```
+
+- Without `<repository>`, the command lists each loaded Git repository, in the order of the
+  sidebar. Plain folders and workspaces are not in the list.
+- `<repository>` has the rules of `worktree create`: a repository id, path or name, or the
+  id, path or name of one of its worktrees; `.` and `..` start at the current directory; a
+  remote folder is `alias:/path`. A name in more than one repository fails with
+  `TARGET_NOT_UNIQUE` (`.error.details.candidates[]` gives the ids); a plain folder or a
+  workspace fails with `NOT_GIT_REPOSITORY`.
+- In a repository, the order is that of the sidebar: the main worktree, the pinned
+  worktrees, then the others. Archived worktrees are not in the list. With
+  `--include-archived`, they come after the other worktrees of their repository, the oldest
+  archive first.
+- A worktree that a `worktree create` still makes (its pending row in the sidebar) is not in
+  the list until the creation has made it and Prowl has loaded it.
+
+Each item of `.data.items[]` has `worktree` (`id`, `name`, `path`, `root_path`, `kind`, and
+`host` for a remote folder; the object of `prowl list`), `is_main`, and `archived`. An
+archived item also has `archived_at` (ISO 8601). `.data.count` is the number of items. Give
+`worktree.id` to `create tab` or `worktree archive`. The text output shows one line for each
+worktree, `<project>:<name>  <path>`, with `main` or `archived <date>` at the end.
+
+The list is what Prowl has loaded. After `git worktree add` (or another Git change) outside
+Prowl, a local repository shows the change about 2 seconds later: wait about 3 seconds
+before you list. A remote repository shows it after the next poll of its host, which can
+take tens of seconds (10 seconds for the selected repository, 45 seconds for the others),
+and no poll runs while the app is inactive. The command cannot start a refresh or wait for
+one.
 
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)
@@ -1459,8 +1509,8 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
 | `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects, and Prowl could not read it. `details.path` is the protected path; `details.reason` is `denied` (allow Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac: answer there, then try again) or `not_tried` (a repository root or Git folder that the command did not name: add the folder in Prowl on the Mac). |
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
-| `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`, `worktree archive`) | No loaded repository or worktree matches the reference, or it matches more than one repository (`create`) or more than one worktree (`archive`). For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
-| `NOT_GIT_REPOSITORY` | `worktree create`, `worktree archive`: the target is a plain folder or a workspace, which has no worktrees. |
+| `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`, `worktree archive`, `worktree list`) | No loaded repository or worktree matches the reference, or it matches more than one repository (`create`, `list`) or more than one worktree (`archive`). For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
+| `NOT_GIT_REPOSITORY` | `worktree create`, `worktree archive`, `worktree list`: the target is a plain folder or a workspace, which has no worktrees. |
 | `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. With `.error.details.kept_branch`, `git branch` failed (the git error is in `.error.details.output_tail`) and the branch exists now: it can be from this attempt, so check it before you use or delete it (see `worktree create`). |
 | `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch) or starts with `-`; without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
 | `WORKTREE_IS_MAIN` | `worktree archive`: the target is the main worktree. It cannot be archived, also with `--force`. |
@@ -1468,6 +1518,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKTREE_PROTECTED` | `worktree archive` without `--force`: the archive would close terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`). Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
 | `ARCHIVE_SCRIPT_FAILED` | `worktree archive`: the archive script of the repository failed. The worktree is not archived and its terminals stay. `.error.details.output_tail` has the last lines of the script, `.error.details.exit_code` its exit code. |
 | `WORKTREE_ARCHIVE_FAILED` | `worktree archive` failed for another reason. With `.error.details.archived`, Prowl archived the worktree, but did not save the list or close the terminals in 10 seconds: do not archive it again. Without details: the project list did not load, or the worktree was removed while its archive ran. |
+| `WORKTREE_LIST_FAILED` | `worktree list`: the project list did not load in 30 seconds after the launch of Prowl, or the command was cancelled. Try again. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one. |
@@ -1526,7 +1577,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED` | Fix the `open`/`create tab`/`projects`/`folders list` path, or the `skills --scope project` start point (`--path` and the current directory must lie inside a Git repository). |
 | `LAUNCH_FAILED` | App launch or socket wait failed; the message includes the last socket diagnostic when available. |
 | `TRANSPORT_FAILED` | Socket transport failed for a reason other than app availability or permission, such as `ENOTSOCK` or an invalid `PROWL_CLI_SOCKET` path. |
-| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `PROJECTS_FAILED`, `WORKTREE_CREATE_FAILED`, `WORKTREE_ARCHIVE_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
+| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `PROJECTS_FAILED`, `WORKTREE_CREATE_FAILED`, `WORKTREE_ARCHIVE_FAILED`, `WORKTREE_LIST_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
 
 ## Safety & self-targeting
 
@@ -1579,6 +1630,9 @@ fi
 - `open` is navigation, not a guaranteed new pane — use `create tab` or `create pane`.
 - For a new worktree, use `worktree create` and give `.data.worktree.id` to `create tab`. Do
   not run `git worktree add` yourself: Prowl then applies no copy rules and no setup script.
+- To find each worktree of a repository, also one without a pane, use `worktree list`, not
+  `list`. A change that Git made outside Prowl shows only after the next load (about 3
+  seconds for a local repository; the next poll for a remote one).
 - `worktree archive` closes each terminal of the worktree. Do not add `--force` by yourself:
   `WORKTREE_PROTECTED` means that an agent or a command still works there. Read
   `.error.details.panes`, wait or ask the user, and never archive the worktree that you run in.

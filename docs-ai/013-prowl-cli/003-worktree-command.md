@@ -5,8 +5,8 @@
 An orchestrating agent can open tabs and panes with `prowl create`, but only in a worktree
 that exists. Until now a new worktree needed a person at the Mac: the menu command, the
 creation panel, and a selection change. This entry adds the command group `prowl worktree`.
-The first command is `create`. `archive` follows in a separate change; `remove` and
-`delete` are not planned here.
+The first command is `create`. `archive` follows in a separate change, and `list` in a third
+one; `remove` and `delete` are not planned here.
 
 ```bash
 prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
@@ -60,6 +60,27 @@ An orchestrating agent archives a worktree that it has finished with. `unarchive
 | Outcome | `backgroundWorktreeArchiveOutcomes` and `awaitedBackgroundWorktreeArchiveIDs`, as for `create`. The handler consumes the outcome before it answers |
 | Cancellation | `CancelID.archiveScript` is cancelled only by `cancelInFlight`, which needs a second script start for the worktree; `archivingWorktreeIDs` blocks that. The paths that drop the worktree from `archivingWorktreeIDs` while a script runs (`worktreeDeleted`, `cleanupWorktreeState`) and a script result for a worktree that is not in the set end the owner with an `interrupted` failure, so a waiter never waits without an end |
 
+## `worktree list` (third command)
+
+```bash
+prowl worktree list [<repository>] [--include-archived] [--json]
+```
+
+An orchestrating agent needs each worktree of a repository, also one without a pane:
+`prowl list` shows only worktrees with a pane. Slice A1c of
+[Agent Teams](../103-agent-teams/slices.md).
+
+| Topic | Decision |
+| --- | --- |
+| Read only | The handler reads `isReady` and `repositories` of the environment and nothing else. It sends no action and changes no state. The environment did not change: the list comes from the same `repositoryReferences(in:)` as the resolution of `create` and `archive` |
+| `[<repository>]` | Absent: each loaded repository with `supportsWorktrees`, so plain folders and workspaces are left out. Present: `resolveRepository`, the rules of `create`, with the same `TARGET_NOT_FOUND` text and the same `TARGET_NOT_UNIQUE` candidates; a plain folder or a workspace is `NOT_GIT_REPOSITORY` with the text of `create`. A blank value is `INVALID_ARGUMENT` in the CLI and in the app |
+| Archived worktrees | They stay in `repository.worktrees`; the archived set is `State.archivedWorktrees` (`id`, `archivedAt`). `WorktreeReference` has `archivedAt`, and the handler leaves out each reference with a date unless `--include-archived`. Each item has `archived`; only an archived item has `archived_at` (ISO 8601 in UTC, `ISO8601DateFormatter` with its default options, as `agents` and `projects`) |
+| Order | `repositoryReferences(in:)` orders the worktrees of each repository: `State.orderedWorktrees(in:)` (main, pinned, then the order of the person), then the archived ones by `archivedAt`, the oldest first (ties by id), then each other loaded worktree. The repositories keep `orderedRepositoryIDs()`. The archive resolution reads the same list, so its candidates are now in the order of the sidebar; their set did not change |
+| Pending creations | Not listed. A pending row is in `pendingWorktrees`, not in `repository.worktrees` |
+| Startup | `waitForProjectList()`, which `create` and `archive` now share: the poll of `isReady` with the limit of 30 seconds, and the same timeout text |
+| Error code | `WORKTREE_LIST_FAILED` is new, for a timeout of the project list or a cancel. The fallback of `.failed` picks the code by command name, so `list` never gets `WORKTREE_CREATE_FAILED` |
+| Refresh | No `--refresh`. A refresh that a caller can wait for needs a load generation in the reducer (see Follow-ups). The contract gives the timing of the loads that exist |
+
 ## Change
 
 `worktree create`:
@@ -91,6 +112,16 @@ An orchestrating agent archives a worktree that it has finished with. `unarchive
   `worktreeArchiveReadiness` and `endBackgroundArchive` in
   `RepositoriesFeature+WorktreeLifecycle.swift`; `closeProtectedPanes` on
   `WorktreeTerminalState`; `App/Sources/CLIService/WorktreeCommandHandler+Archive.swift`.
+
+`worktree list`:
+
+- Shared: `Command.worktreeList` (`worktree.list`, `prowl.cli.worktree.list.v1`),
+  `WorktreeListInput`, `WorktreeListCommandPayload` and `WorktreeListItem`, and the error
+  code `WORKTREE_LIST_FAILED`.
+- CLI: `WorktreeListCommand`, `OutputRenderer.renderWorktreeList`, and
+  `worktreeListItem`, `worktreeListData` and `worktreeListResponse` in the schema.
+- App: `App/Sources/CLIService/WorktreeCommandHandler+List.swift`; `isMain`, `archivedAt`
+  and the order of `WorktreeReference` in `repositoryReferences(in:)`.
 
 ## Result
 
@@ -297,6 +328,28 @@ Known limits:
   English with the output of git. Any other error text (the placement, a remote host) is
   the localized description of the error. No code depends on a text.
 
+### `worktree list` (2026-12-22)
+
+Facts from the implementation:
+
+- `ProwlApp.makeWorktreeHandler` did not change: the `repositories` closure already gave
+  each loaded worktree, also the archived ones.
+- The schema item is a `oneOf` of two closed objects: `archived` `false` without
+  `archived_at`, and `archived` `true` with it. The JSON Schema library of the tests does not
+  check `format: date-time`, so the tests do not check the date text.
+- Local refresh: `GitWorktreeRegistryMonitor` watches `<git common dir>/worktrees`, and
+  `WorktreeInfoWatcherManager` sends `.repositoryWorktreesChanged` after a debounce of 2
+  seconds; the reducer answers with `.reloadRepositories`. Remote refresh: the poll of
+  `RepositoriesFeature+RemoteRefresh.swift` (10 seconds for the selected repository, 45
+  seconds for the others, a backoff up to 300 seconds, paused while the app is inactive).
+  A reload does not read a remote repository again. An activation of the app reloads.
+- Tests: `App/Tests/CLIWorktreeListHandlerTests.swift` (handler, injected clock, and the
+  order from a `RepositoriesFeature.State` with pins, a custom order, archived worktrees
+  and a pending row), `App/Tests/WorktreeListIntegrationTests.swift` (real Git: a
+  `git worktree add` outside Prowl, then `.repositoryWorktreesChanged`; an archive, then
+  the list with and without `--include-archived`), `App/Tests/CLICommandRouterTests.swift`,
+  and in the CLI the parsing, schema and socket tests.
+
 ## Follow-ups
 
 We found these issues when we tested `worktree create` and `worktree archive` before we
@@ -317,3 +370,9 @@ or look again without need.
   `WORKTREE_PROTECTED`), but the text output of `prowl list` shows the short `pN` handle.
   A caller cannot match the two without `--json`. The text output should show the same
   handle as `list`, or both.
+- `worktree list` has no `--refresh`. A caller that ran `git worktree add` outside Prowl
+  must wait about 3 seconds for a local repository, and for the next poll for a remote
+  one. A refresh that the command can wait for needs a load generation in the reducer: a
+  number that each load gets at its start and records at its end, so the handler can
+  start a load and wait until a load that started after the request has ended. A remote
+  repository needs the same for its poll.

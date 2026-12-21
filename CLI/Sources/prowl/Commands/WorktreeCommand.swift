@@ -11,6 +11,7 @@ struct WorktreeCommand: ParsableCommand {
     subcommands: [
       WorktreeCreateCommand.self,
       WorktreeArchiveCommand.self,
+      WorktreeListCommand.self,
     ]
   )
 }
@@ -134,6 +135,55 @@ struct WorktreeArchiveCommand: ParsableCommand {
     }
     return WorktreeArchiveInput(
       worktree: WorktreeCommand.reference(worktree, currentDirectory: currentDirectory), force: force)
+  }
+}
+
+struct WorktreeListCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "list",
+    abstract: "List the worktrees of a repository, also those without a pane.",
+    discussion: """
+      Without a repository, the command lists the worktrees of each loaded Git repository, \
+      in the order of the sidebar. Plain folders and workspaces are not in the list. The \
+      command reads the list that Prowl has loaded, and changes nothing. Prowl loads a \
+      worktree that 'git worktree add' made outside Prowl about 2 seconds later for a \
+      repository on this Mac. A remote repository updates when Prowl polls it, and not \
+      while the app is inactive.
+      """
+  )
+
+  @Argument(
+    help: """
+      The repository: its id, path or name, or the id, path or name of one of its worktrees. \
+      A remote folder is 'alias:/path'. Omit to list each loaded Git repository.
+      """
+  )
+  var repository: String?
+
+  @Flag(name: .long, help: "List also the archived worktrees, after the other worktrees of each repository.")
+  var includeArchived = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    try CLIExecution.run(
+      command: "worktree.list", output: options.outputMode, colorEnabled: options.colorEnabled
+    ) {
+      let input = try makeInput()
+      try CLIRunner.execute(CommandEnvelope(output: options.outputMode, command: .worktreeList(input)))
+    }
+  }
+
+  func makeInput(
+    currentDirectory: String = FileManager.default.currentDirectoryPath
+  ) throws -> WorktreeListInput {
+    guard let repository else { return WorktreeListInput(includeArchived: includeArchived) }
+    guard !repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "The repository must not be empty.")
+    }
+    return WorktreeListInput(
+      repository: WorktreeCommand.reference(repository, currentDirectory: currentDirectory),
+      includeArchived: includeArchived)
   }
 }
 

@@ -107,7 +107,7 @@ final class CLICommandRouter {
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
-    case .worktreeCreate, .worktreeArchive: handler = worktreeHandler
+    case .worktreeCreate, .worktreeArchive, .worktreeList: handler = worktreeHandler
     case .focus: handler = focusHandler
     case .send: handler = sendHandler
     case .key: handler = keyHandler

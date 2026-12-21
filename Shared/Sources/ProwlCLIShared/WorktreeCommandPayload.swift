@@ -102,8 +102,8 @@ public struct WorktreeCreatedDetails: Codable, Sendable, Equatable {
   public var displayPath: String { ListCommandHost.displayPath(path, host: host) }
 }
 
-/// The `details` of a `TARGET_NOT_UNIQUE` error: the repositories (`worktree create`) or the
-/// worktrees (`worktree archive`) that the reference names. Each `id` is a reference that
+/// The `details` of a `TARGET_NOT_UNIQUE` error: the repositories (`worktree create`,
+/// `worktree list`) or the worktrees (`worktree archive`) that the reference names. Each `id` is a reference that
 /// names one of them.
 public struct WorktreeCandidatesDetails: Codable, Sendable, Equatable {
   public struct Candidate: Codable, Sendable, Equatable {
@@ -220,4 +220,42 @@ public struct WorktreeArchivedDetails: Codable, Sendable, Equatable {
 
   /// `label:path` for a remote folder, the path for a local one.
   public var displayPath: String { ListCommandHost.displayPath(path, host: host) }
+}
+
+/// `worktree list` (docs-ai 013.003): the worktrees of the loaded Git repositories, in the
+/// order of the sidebar.
+public struct WorktreeListCommandPayload: Codable, Sendable, Equatable {
+  /// The number of items.
+  public let count: Int
+  public let items: [WorktreeListItem]
+
+  public init(items: [WorktreeListItem]) {
+    self.count = items.count
+    self.items = items
+  }
+}
+
+/// One worktree of `worktree list`.
+public struct WorktreeListItem: Codable, Sendable, Equatable {
+  /// The worktree, as `list` describes a worktree.
+  public let worktree: ListCommandWorktree
+  /// True for the main worktree of the repository: the folder of the repository itself.
+  public let isMain: Bool
+  public let archived: Bool
+  /// When the worktree was archived, as ISO 8601. Present only when `archived` is true.
+  public let archivedAt: String?
+
+  /// A non-nil `archivedAt` makes an archived item.
+  public init(worktree: ListCommandWorktree, isMain: Bool, archivedAt: String? = nil) {
+    self.worktree = worktree
+    self.isMain = isMain
+    self.archived = archivedAt != nil
+    self.archivedAt = archivedAt
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case worktree, archived
+    case isMain = "is_main"
+    case archivedAt = "archived_at"
+  }
 }
