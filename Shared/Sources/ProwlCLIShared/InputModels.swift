@@ -431,6 +431,37 @@ public struct WorktreeArchiveInput: Codable, Sendable, Equatable {
   }
 }
 
+/// `worktree list` (docs-ai 013.003): lists the worktrees of the loaded Git repositories.
+public struct WorktreeListInput: Codable, Sendable, Equatable {
+  /// A repository id, path or name, or the id, path or name of one of its worktrees. Nil
+  /// lists each loaded Git repository.
+  public let repository: String?
+  /// True lists also the archived worktrees.
+  public let includeArchived: Bool
+
+  public init(repository: String? = nil, includeArchived: Bool = false) {
+    self.repository = repository
+    self.includeArchived = includeArchived
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case repository
+    case includeArchived = "include_archived"
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    repository = try container.decodeIfPresent(String.self, forKey: .repository)
+    includeArchived = try container.decodeIfPresent(Bool.self, forKey: .includeArchived) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(repository, forKey: .repository)
+    if includeArchived { try container.encode(true, forKey: .includeArchived) }
+  }
+}
+
 public struct ProfilesRuntimesInput: Codable, Sendable {
   public init() {}
 }

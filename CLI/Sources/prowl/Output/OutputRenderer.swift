@@ -205,6 +205,14 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "worktree.list",
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeListCommandPayload.self)
+      {
+        print(renderWorktreeList(payload))
+        return
+      }
+
       if response.command == "canvas",
          let data = response.data,
          let payload = try? data.decode(as: CanvasCommandPayload.self)
@@ -533,7 +541,7 @@ enum OutputRenderer {
     if command == "sync", let details = try? error.details?.decode(as: SyncFindingsDetails.self) {
       return (lines + details.findings.map { "  \(syncFindingText($0))" }).joined(separator: "\n")
     }
-    if command == "worktree.create" || command == "worktree.archive" {
+    if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
     }
     if command == "agents.dispatch",
@@ -692,6 +700,25 @@ enum OutputRenderer {
   static func renderWorktreeArchive(_ payload: WorktreeArchiveCommandPayload) -> String {
     let worktree = payload.worktree
     return "archived: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)"
+  }
+
+  /// One line per worktree, e.g. `Prowl:main  /Users/me/Projects/Prowl/  main`. An archived
+  /// worktree ends with `archived` and its archive date.
+  static func renderWorktreeList(_ payload: WorktreeListCommandPayload) -> String {
+    guard !payload.items.isEmpty else {
+      return "No worktrees found."
+    }
+    return payload.items.map { item in
+      let worktree = item.worktree
+      var line = "\(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)"
+      if item.isMain {
+        line += "  \("main".dim)"
+      }
+      if item.archived {
+        line += "  \((["archived"] + (item.archivedAt.map { [$0] } ?? [])).joined(separator: " ").yellow)"
+      }
+      return line
+    }.joined(separator: "\n")
   }
 
   static func worktreeWarningLines(_ warnings: [WorktreeCommandWarning]?) -> [String] {

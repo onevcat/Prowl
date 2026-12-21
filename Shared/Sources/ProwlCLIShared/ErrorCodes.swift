@@ -86,6 +86,7 @@ nonisolated public enum CLIErrorCode {
   /// archived, and its terminals stay.
   public static let archiveScriptFailed = "ARCHIVE_SCRIPT_FAILED"
   public static let worktreeArchiveFailed = "WORKTREE_ARCHIVE_FAILED"
+  public static let worktreeListFailed = "WORKTREE_LIST_FAILED"
 
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"

@@ -164,6 +164,30 @@ struct CLICommandRouterTests {
   }
 
   @MainActor
+  @Test func routerDispatchesWorktreeListToTheWorktreeHandler() async throws {
+    let envelope = CommandEnvelope(output: .json, command: .worktreeList(WorktreeListInput()))
+    let stub = await CLICommandRouter().route(envelope)
+    #expect(stub.command == "worktree")
+    #expect(stub.error?.code == "NOT_IMPLEMENTED")
+
+    let handled = await CLICommandRouter(
+      worktreeHandler: WorktreeCommandHandler(
+        environment: .init(
+          isReady: { true },
+          repositories: { [] },
+          fetchesBeforeCreation: { false },
+          startCreation: { _, _ in },
+          outcome: { _ in nil },
+          consumeOutcome: { _ in },
+          hasTab: { _ in false }
+        ))
+    ).route(envelope)
+    #expect(handled.command == "worktree.list")
+    #expect(handled.schemaVersion == "prowl.cli.worktree.list.v1")
+    #expect(try #require(handled.data).decode(as: WorktreeListCommandPayload.self).count == 0)
+  }
+
+  @MainActor
   @Test func routerDispatchesCanvasToCanvasHandler() async {
     let router = CLICommandRouter()
     let response = await router.route(CommandEnvelope(output: .json, command: .canvas(CanvasInput(action: .status))))

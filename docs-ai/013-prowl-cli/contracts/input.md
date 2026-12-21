@@ -50,6 +50,7 @@ prowl projects add <path> [--expected-root <root>]
 prowl folders list [path]
 prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch]
 prowl worktree archive <worktree> [--force]
+prowl worktree list [<repository>] [--include-archived]
 prowl close <pN|tN|uuid> [--force]
 prowl close --pane <uuid|pN|N> [--force]
 prowl close --tab <uuid|tN|N> [--force]
@@ -75,7 +76,9 @@ refuses such a ref with `BASE_REF_NOT_FOUND` before git gets it. Empty values ar
 `worktree archive` requires one worktree reference (id, path or name) with the same rule for
 `.` and `..`, and never falls back to focus or to the caller's pane. `--force` lets the
 archive close terminal work that Prowl protects, as for `close`; without it such a worktree
-is refused. See [worktree.md](worktree.md). `close` requires a
+is refused. `worktree list` takes an optional repository reference with the rules of
+`worktree create`; without it, the command lists each loaded Git repository. A blank
+reference is `INVALID_ARGUMENT`. See [worktree.md](worktree.md). `close` requires a
 pane-or-tab-only target and rejects `--target`, `--worktree`, bare-number positions, and
 focus fallback. See
 [create.md](create.md) and [close.md](close.md).
@@ -162,6 +165,8 @@ prowl canvas fit [--show]
 - `list`, `agents`, and `profiles list` are global discovery commands with no target selector.
 - `worktree create` takes a repository reference in place of a target selector, and
   `worktree archive` takes a worktree reference. Neither has a focus fallback.
+  `worktree list` takes an optional repository reference; without it, it lists each
+  loaded Git repository, not the repository of the caller's pane.
 - `canvas` accepts no target selector: Canvas shows every open tab.
 - `skills` accepts no target selector and never contacts the app; it acts on the local
   filesystem only.
