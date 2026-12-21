@@ -165,7 +165,11 @@ class Instance:
         if self.process is None:
             return
         process = self.process
-        children = descendants(process.pid)
+        try:
+            children = descendants(process.pid)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            # Without the process list, the quit and the kill of the app must still run.
+            children = set()
         try:
             require(process.poll() is None, "The app exited before quit")
             subprocess.run([self.stub, "--quit", str(process.pid)], check=True, timeout=10, env=self.env)

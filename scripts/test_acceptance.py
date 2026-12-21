@@ -121,6 +121,20 @@ class TestInstance(unittest.TestCase):
         process.wait.assert_called_once_with()
         self.assertIsNone(self.app.process)
 
+    def test_a_failed_process_list_still_quits_the_app(self):
+        process = Mock(pid=1234)
+        process.poll.side_effect = [None, 0, 0]
+        process.wait.return_value = 0
+        self.app.process = process
+        failure = subprocess.CalledProcessError(1, "ps")
+        with patch.object(run, "descendants", side_effect=failure), \
+             patch.object(run.subprocess, "run") as quit, \
+             patch.object(run.os, "killpg") as killpg:
+            self.app.stop()
+        quit.assert_called_once()
+        killpg.assert_not_called()
+        self.assertIsNone(self.app.process)
+
     def test_restart_cannot_reuse_the_first_override_file(self):
         overrides = self.app.root / "data/prowl-ghostty-term-program.conf"
         overrides.write_text("first launch")
