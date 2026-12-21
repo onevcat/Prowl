@@ -49,7 +49,10 @@ class Manifest:
         self.write()
 
     def write(self):
-        self.path.write_text(json.dumps(self.record, indent=2) + "\n")
+        # A timeout can kill the runner during a write. Keep the last complete record.
+        draft = self.path.with_suffix(".tmp")
+        draft.write_text(json.dumps(self.record, indent=2) + "\n")
+        draft.replace(self.path)
 
 
 def problems(plan, manifests):
