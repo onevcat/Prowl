@@ -342,8 +342,23 @@ extension GitConfigSyncBackend {
       throw ConfigSyncError(
         ConfigSyncErrorCode.ignoredFileInTheWay,
         "The remote has files at the place of files that Git ignores on this Mac: "
-          + "\(collisions.joined(separator: ", ")). Move them away, or stop ignoring them, then pull again.")
+          + "\(collisions.joined(separator: ", ")). Move them away, or stop ignoring them, then pull again."
+          + skillLinkHint(collisions))
     }
+  }
+
+  /// A collision with a bundled skill link of `prowl skills install` (a link with its exact exclude
+  /// line) names the command that removes it.
+  private func skillLinkHint(_ collisions: [String]) -> String {
+    let links = Set(paths.excludedSkillLinkCandidates())
+    let profiles = paths.savedProfiles()
+    let hints = collisions.filter(links.contains).map { path in
+      let directory = path.split(separator: "/").map(String.init)[1]
+      let name = profiles.first { $0.directory == directory }?.name ?? directory
+      return " \(path) is a bundled skill link from `prowl skills install`; "
+        + "`prowl skills uninstall --profile \"\(name)\"` removes it."
+    }
+    return hints.joined()
   }
 
   // MARK: - Continuation

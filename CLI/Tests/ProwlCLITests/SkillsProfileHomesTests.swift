@@ -455,6 +455,35 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertEqual(try list().skills.first?.profiles.first?.status, .installed)
   }
 
+  func testPullStopNamesTheUninstallOfABundledSkillLinkInTheWay() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    _ = try sync { try await $0.transfer(.sync, dryRun: false) }
+    let remote = try fixture.run(["remote", "get-url", "origin"], in: fixture.paths.config)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    // Mac 1 commits a real folder at the place of the excluded link of this Mac (Mac 2).
+    let mac1 = fixture.sync(paths: fixture.otherMac())
+    try CLIExecution.blockingAwait { _ = try await mac1.setupGit(GitSyncSetupRequest(remote: .url(remote))) }
+    let copy = mac1.paths.config.appending(path: "profiles/\(work.uuidString)/skills/prowl-cli")
+    try files.createDirectory(at: copy, withIntermediateDirectories: true)
+    try Data("copy".utf8).write(to: copy.appending(path: "SKILL.md"))
+    _ = try CLIExecution.blockingAwait { try await mac1.transfer(.sync, dryRun: false) }
+
+    XCTAssertThrowsError(try sync { try await $0.transfer(.pull, dryRun: false) }) { error in
+      let failure = error as? ConfigSyncError
+      XCTAssertEqual(failure?.code, ConfigSyncErrorCode.ignoredFileInTheWay, "\(error)")
+      XCTAssertTrue(failure?.message.contains("bundled skill link from `prowl skills install`") == true)
+      XCTAssertTrue(
+        failure?.message.contains("`prowl skills uninstall --profile \"Work\"`") == true, failure?.message ?? "")
+    }
+    XCTAssertEqual(try destination(slot(work, "prowl-cli")), skillPath("prowl-cli"), "The stop changes nothing")
+
+    _ = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    _ = try sync { try await $0.transfer(.pull, dryRun: false) }
+    XCTAssertEqual(try Data(contentsOf: URL(filePath: slot(work, "prowl-cli")).appending(path: "SKILL.md")), Data("copy".utf8))
+  }
+
   func testStatusRejectsATrackedSkillLink() throws {
     let work = try connectWithSyncedSkills()
     _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
