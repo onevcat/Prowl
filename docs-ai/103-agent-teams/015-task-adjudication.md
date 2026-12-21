@@ -1,6 +1,6 @@
 # A4c — Adjudicating a submission
 
-## Part 1. A receipt and a decision
+## Part 1. A receipt and a decision (#1275)
 
 A worker answers a task. The giver can wait for that answer immediately. Outside a
 Mission the giver may leave it there, accept a success, return either outcome with a

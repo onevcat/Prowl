@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), A4c part 1 pending; slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1275 (A4c part 1); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -860,7 +860,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-22 — [A4c, part 1](015-task-adjudication.md). Versioned answers carry measured Git
+- 2026-12-22 — [A4c, part 1](015-task-adjudication.md) (#1275). Versioned answers carry measured Git
   facts. The giver can accept, return and cancel. Move and `--serves` follow in part 2 before K2.
 
 - 2026-12-22 — [A4b, addressed tasks](012-addressed-tasks.md) (#1272). Multiple assignments can share a
