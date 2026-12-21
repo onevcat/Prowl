@@ -13,8 +13,9 @@
 
 A profile is a named preset for one runtime: display name, optional custom
 icon and color, runtime-supported launch options, and a launch placement (New Tab
-or New Split with a direction). Model, reasoning effort, execution mode, and
-Dedicated Home appear only when that CLI has a verified mapping for the field;
+or New Split with a direction). Model, reasoning effort, execution mode,
+Trust Project Folders, and Dedicated Home appear only when that CLI has a verified
+mapping for the field;
 Extra Arguments and launch-scoped environment variables remain available for
 expert configuration. By default a profile is **argv-only**: launching it is
 exactly like typing that CLI with those flags yourself — same login, skills,
@@ -100,8 +101,9 @@ standard `.agents/skills` directory.
   same action, and carry the same availability warning in their subtitle.
 - **CLI** — `prowl profiles list` returns enabled and disabled Profiles with their
   runtime and shell-probe availability. `prowl profiles add` makes a Profile from fields or
-  as a duplicate, and `prowl profiles update` changes its name, model, reasoning effort or
-  execution mode; `prowl profiles runtimes` lists what each runtime can set. A Profile that
+  as a duplicate, and `prowl profiles update` changes its name, model, reasoning effort,
+  execution mode or folder trust (`--trust-project-folders true|false`); `prowl profiles
+  runtimes` lists what each runtime can set. A Profile that
   would run unrestricted is stored only with `--confirm-unrestricted`. Launch into a deterministic new tab or anchored
   split with `prowl create tab|pane … --profile <name|uuid>`; add `--prompt -` to read a
   kickoff prompt from stdin and `--background` to preserve the current selection/focus.
@@ -180,7 +182,7 @@ profile. The copy of a bitmap is at most 256 pixels wide or high. An SVG file ca
 most 512 KB.
 
 Changing a profile's **Agent** resets its Model, Reasoning Effort, Extra
-Arguments, and execution mode to the new runtime defaults. Unsupported fields
+Arguments, execution mode, and Trust Project Folders to the new runtime defaults. Unsupported fields
 disappear instead of carrying stale state across runtimes; add new values only
 after choosing the destination agent.
 
@@ -329,6 +331,34 @@ Amp has one additional limitation: it supports bare interactive Profile launch
 and `--execute` headless launch, but has no argv form that seeds a prompt and
 then remains interactive. Toolbar/Command Palette and CLI launches without `--prompt`
 still work; `create … --profile <amp-profile> --prompt -` fails without creating a pane.
+
+## Folder trust
+
+Some runtimes ask whether to trust a folder before they load its project files
+(settings, extensions, skills). A new worktree is a new folder for them, so an
+agent that starts there can stop on that prompt until someone answers it.
+
+**Trust Project Folders** (off by default) answers it for one launch. When it is
+on, a launch whose folder is a Git repository or worktree that you added to
+Prowl, or a folder inside one, gets the runtime's trust argument. The decision
+is made at launch, after Prowl knows the launch folder:
+
+- The folder of a pane that you moved somewhere else with `cd`, a folder given
+  with `prowl create tab --path` outside the worktree, a plain folder project, and a symbolic link
+  inside the worktree that points out of it are not trusted: the runtime asks as
+  it does without the option.
+- Nothing is saved to the runtime's own trust list. A later manual launch in the
+  same folder asks again.
+- The Launch Preview shows the command without the trust argument, because it
+  does not know the launch folder.
+
+| Runtime | Argument | Since |
+| --- | --- | --- |
+| Pi | `--approve` | Pi 0.79.0 (an older Pi does not start with it) |
+
+Other runtimes have no verified one-launch trust argument yet, so their Profiles
+do not show the option. How each runtime with managed hooks stores and asks for
+folder trust is recorded in `docs-ai/103-agent-teams/007-a9-folder-trust.md`.
 
 ## Where things live on disk
 

@@ -207,7 +207,7 @@ command is useful alone.
 | A6a | Durable agent identity and resume | M | A3 | Planned |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
-| A9 | Folder trust option for profiles | S–M | — | Planned |
+| A9 | Folder trust option for profiles | S–M | — | [In review, #A9PR](007-a9-folder-trust.md) |
 
 **Order.** T1 first: each later slice uses it. Then two lanes: A3 → A4a → A4b → A4c → A5a → A5b
 → A5c → A6b is the long chain; T2, A6a, and T3 run next to it. A1a, A1b, A2, and A9 are free.

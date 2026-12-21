@@ -748,10 +748,17 @@ final class WorktreeTerminalState {
       case .split(_, let direction, let background):
         .split(anchor: anchor, direction: direction, background: background)
       }
+    // The trust arguments wait for the launch folder (docs-ai 103/007).
+    let plan =
+      request.plan.pendingProjectTrustArguments.isEmpty
+      ? request.plan
+      : request.plan.resolvingProjectTrust(
+        trusted: AgentProfileLaunchPlanner.isTrustedProjectFolder(inheritedCWD, within: worktreeDirectory)
+      )
     return .success(
       FrozenAgentProfileLaunchContext(
         request: AgentProfileLaunchRequest(
-          plan: request.plan,
+          plan: plan,
           placement: frozenPlacement,
           workingDirectoryOverride: inheritedCWD,
           inheritanceAnchor: anchor,

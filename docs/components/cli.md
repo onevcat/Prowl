@@ -546,7 +546,9 @@ exact enabled name also works when unique.
 Each item also has `execution_mode` (`standard` or `unrestricted`),
 `effective_execution_mode` (`standard`, `unrestricted` or `follows_extra_arguments`: Extra
 Arguments can make a `standard` Profile unrestricted), `has_advanced` (the Profile has
-environment variables, Extra Arguments or a Dedicated Home; no command returns their values)
+environment variables, Extra Arguments or a Dedicated Home; no command returns their values),
+`trust_project_folders` (a launch in a Git repository or worktree of Prowl skips the folder
+trust prompt of the runtime; see [Folder trust](agent-profiles.md#folder-trust))
 and `revision`, an opaque token that `profiles add` and `profiles update` take back.
 
 ### `prowl profiles runtimes`
@@ -558,7 +560,8 @@ prowl profiles runtimes --json
 ```
 
 Each `.data.runtimes[]` item has `runtime` (the ID for `--runtime`), `name`, `availability`,
-`supports_model`, `supports_reasoning_effort`, `execution_modes`, and the suggestions `models`
+`supports_model`, `supports_reasoning_effort`, `execution_modes`, `supports_project_trust` (a
+Profile can set `--trust-project-folders`; only Pi today), and the suggestions `models`
 (each with `id` and, when the agent's catalog lists them, `reasoning_efforts`) and
 `reasoning_efforts`. The suggestions are not a closed list. Unlike `profiles list`, this
 command runs the login-shell availability check and waits for it.
@@ -589,11 +592,13 @@ Changes only the given fields of one Profile:
 ```bash
 prowl profiles update <profile-uuid> --base-revision "$revision" --model claude-opus-5-5 --json
 prowl profiles update <profile-uuid> --base-revision "$revision" --model "" --json   # back to the runtime default
+prowl profiles update <profile-uuid> --base-revision "$revision" --trust-project-folders true --json
 ```
 
 `--base-revision` is the `revision` you read. When the Profile changed since (on the Mac, by
 another caller, or Prowl restarted), the command fails with `PROFILE_CONFLICT` and stores
-nothing: read the Profile again. The runtime cannot change; add a Profile for another
+nothing: read the Profile again. `--trust-project-folders true` fails with `INVALID_ARGUMENT`
+for a runtime whose `supports_project_trust` is false. The runtime cannot change; add a Profile for another
 runtime. Icon, placement, Dedicated Home, Extra Arguments and environment variables are
 edited in Settings on the Mac only.
 

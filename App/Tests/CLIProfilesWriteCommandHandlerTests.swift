@@ -133,6 +133,7 @@ struct CLIProfilesWriteCommandHandlerTests {
       let id = try #require(AgentProfileRuntime(rawValue: runtime.runtime))
       let adapter = try #require(AgentRuntimeAdapterRegistry.profileAdapter(for: id))
       #expect(runtime.supportsModel == adapter.supportsModelSelection)
+      #expect(runtime.supportsProjectTrust == (adapter.projectTrust != nil))
       #expect(runtime.supportsModel || runtime.models.isEmpty)
       #expect(runtime.supportsReasoningEffort || runtime.reasoningEfforts.isEmpty)
     }
@@ -431,6 +432,50 @@ struct CLIProfilesWriteCommandHandlerTests {
 
     #expect(try written(confirmed).profile.executionMode == "unrestricted")
     #expect(settings.agentProfiles.first?.executionMode == .unrestricted)
+  }
+
+  @Test(.dependencies) func folderTrustIsStoredOnlyForARuntimeThatCanTrust() async throws {
+    let piProfile = AgentProfile(name: "Pi", runtime: .pi)
+    let codex = AgentProfile(name: "Codex", runtime: .codex)
+    @Shared(.userGlobalSettings) var settings
+    $settings.withLock { $0.agentProfiles = [piProfile, codex] }
+    let handler = makeHandler()
+
+    let trusted = await send(
+      .profilesUpdate(
+        ProfilesUpdateInput(
+          id: piProfile.id.uuidString, baseRevision: try signer.revision(of: piProfile), trustProjectFolders: true)
+      ),
+      to: handler
+    )
+    #expect(try written(trusted).profile.trustProjectFolders == true)
+    #expect(settings.agentProfiles.first?.trustsProjectFolders == true)
+
+    let refused = await send(
+      .profilesUpdate(
+        ProfilesUpdateInput(
+          id: codex.id.uuidString, baseRevision: try signer.revision(of: codex), trustProjectFolders: true)),
+      to: handler
+    )
+    #expect(refused.error?.code == "INVALID_ARGUMENT")
+    #expect(settings.agentProfiles.last == codex)
+
+    // Turning it off is a no-op for a runtime that cannot trust, not an error.
+    let off = await send(
+      .profilesUpdate(
+        ProfilesUpdateInput(
+          id: codex.id.uuidString, baseRevision: try signer.revision(of: codex), trustProjectFolders: false)),
+      to: handler
+    )
+    #expect(try written(off).profile.trustProjectFolders == false)
+
+    let added = await send(
+      .profilesAdd(
+        ProfilesAddInput(id: UUID().uuidString, name: "Pi · Trusted", runtime: "pi", trustProjectFolders: true)),
+      to: handler
+    )
+    #expect(try written(added).profile.trustProjectFolders == true)
+    #expect(settings.agentProfiles.last?.trustsProjectFolders == true)
   }
 
   @Test(.dependencies) func updateRefusesBadInputAndStoresNothing() async throws {

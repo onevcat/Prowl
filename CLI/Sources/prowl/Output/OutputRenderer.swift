@@ -565,6 +565,7 @@ enum OutputRenderer {
       if !runtime.executionModes.isEmpty {
         settings.append("modes: \(runtime.executionModes.joined(separator: " "))")
       }
+      if runtime.supportsProjectTrust == true { settings.append("folder trust") }
       let detail = settings.isEmpty ? "" : "  \(settings.joined(separator: ", ").dim)"
       return "\(runtime.name.bold)  \(runtime.runtime)  \(availability)\(detail)"
     }.joined(separator: "\n")
@@ -582,6 +583,9 @@ enum OutputRenderer {
     var lines = ["\(verb): \(profile.name.bold)  \(profile.runtime)  \(profile.id.dim)"]
     if profile.effectiveExecutionMode == .unrestricted {
       lines.append("  mode: \("unrestricted".yellow)")
+    }
+    if profile.trustProjectFolders == true {
+      lines.append("  trusts project folders")
     }
     if let revision = profile.revision {
       lines.append("  revision: \(revision)")
