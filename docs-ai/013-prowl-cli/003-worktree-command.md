@@ -299,16 +299,16 @@ Known limits:
 
 ## Follow-ups
 
-Found in the hands-on check of `worktree create` and `worktree archive` before the merge of
-PR #1253 (2026-12-21). They do not block the commands. Each one makes a caller try or look
-again without need.
+We found these issues when we tested `worktree create` and `worktree archive` before we
+merged PR #1253 (2026-12-21). They do not block the commands. Each one makes a caller try
+or look again without need.
 
 - `recent_input` does not tell the caller how long to wait. An agent that runs `prowl send`
   and then `worktree archive` gets `WORKTREE_PROTECTED` with this reason. The rule
   (`TerminalCloseConfirmationPolicy.recentEditingThreshold`) protects a pane for 10 seconds
   after its last edit, and for all the time that it has marked text. The error message, the
-  manual and the skill should give the 10 seconds and say to try again after them. Marked
-  text has no end time, so the message must not promise a wait for it.
+  manual and the skill should tell the caller to try again more than 10 seconds after the
+  last edit. If the pane has marked text, do not give a fixed wait time.
 - An archived worktree keeps its branch and its folder. A later `worktree create` with the
   same branch name fails with `BRANCH_ALREADY_EXISTS`, and the caller cannot see that an
   archived worktree holds the branch. The manual should say this next to the error. A
