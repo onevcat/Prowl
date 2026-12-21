@@ -59,6 +59,8 @@ class TestScope(unittest.TestCase):
             "App/Sources/CLIService/CLICommandContext.swift",
             "App/Sources/Domain/Coordination/Store.swift",
             "App/Sources/Domain/AgentDetection/DetectedAgent.swift",
+            "App/Sources/Features/Settings/BusinessLogic/SettingsFilePersistence.swift",
+            "App/Sources/Clients/Git/GitClient.swift", "App/Sources/App/WindowSurfacing.swift",
             "Shared/Sources/ProwlCLIShared/InputModels.swift", "CLI/Sources/prowl/Commands/AgentsHookCommand.swift",
             "scripts/acceptance/stub.swift", "Makefile", ".github/workflows/test.yml",
         ]:
@@ -69,3 +71,4 @@ class TestScope(unittest.TestCase):
                 self.assertTrue(scope.jobs(paths)[0])
         self.assertTrue(scope.acceptance([]))
         self.assertFalse(scope.acceptance(["docs/test.md", "App/Sources/Features/Settings/Views/X.swift"]))
+        self.assertFalse(scope.acceptance(["App/Sources/Clients/Github/X.swift", "App/Sources/App/X.swift"]))

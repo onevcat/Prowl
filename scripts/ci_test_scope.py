@@ -48,7 +48,8 @@ def acceptance(paths):
         if path.startswith(("App/Sources/", "App/Tests/")):
             if re.search(
                 r"Agent|Coordination|Mission|Workflow|Terminal|Ghostty|CLIService|ProwlApp|ProwlPaths"
-                r"|AppFeature|LaunchRestore|UserGlobalSettings|RepositoriesFeature", path
+                r"|AppFeature|LaunchRestore|UserGlobalSettings|RepositoriesFeature|SettingsFilePersistence"
+                r"|/Clients/Git/|/App/WindowSurfacing\.swift", path
             ):
                 return True
         elif not path.startswith(("CLI/Tests/", "Mirror/Relay/Tests/")):
