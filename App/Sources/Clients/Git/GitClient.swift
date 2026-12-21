@@ -141,12 +141,15 @@ struct GitClient {
     }
   }
 
-  /// The commit that `ref` names, or nil when it names none. `--end-of-options` keeps a ref
-  /// that starts with `-` a ref: git does not read it as an option.
+  /// The commit that `ref` names, or nil when it names none. A ref that starts with `-`
+  /// names none and runs no git: no branch or tag name starts with `-`, and git would read
+  /// it as an option. `rev-parse` before Git 2.30 (a remote host can have one) does not know
+  /// `--end-of-options`, so the check of the ref is here.
   nonisolated func commitID(of ref: String, for repoRoot: URL) async throws -> String? {
+    guard !ref.hasPrefix("-") else { return nil }
     let arguments = [
       "-C", repoRoot.path(percentEncoded: false),
-      "rev-parse", "--verify", "--quiet", "--end-of-options", "\(ref)^{commit}",
+      "rev-parse", "--verify", "--quiet", "\(ref)^{commit}",
     ]
     let git = try await resolveGit(false)
     do {

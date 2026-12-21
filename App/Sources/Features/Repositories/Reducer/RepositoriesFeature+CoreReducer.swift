@@ -187,6 +187,7 @@ extension RepositoriesFeature {
       state.alert = nil
       state.isRefreshingWorktrees = false
       let knownRemoteRepositories = state.retainedRemoteRepositories
+      let creationGeneration = state.worktreeCreationGeneration
       return .run { send in
         let entries = await shownEntries(await loadPersistedRepositoryEntries())
         let roots = entries.map(\.location)
@@ -198,7 +199,8 @@ extension RepositoriesFeature {
             failures: failures,
             roots: roots,
             animated: false,
-            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories)
+            reusedRemoteRepositoryIDs: Self.reusedIDs(knownRemoteRepositories, in: repositories),
+            creationGeneration: creationGeneration
           )
         )
       }
@@ -221,15 +223,26 @@ extension RepositoriesFeature {
         return .none
       }
       return loadRepositories(
-        fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories)
+        fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories,
+        creationGeneration: state.worktreeCreationGeneration)
 
     case .repositoriesLoaded(
-      let loadedRepositories, let failures, let roots, let animated, let reusedIDs, let readIDs):
+      let loadedRepositories, let failures, let roots, let animated, let reusedIDs, let readIDs,
+      let creationGeneration):
+      // A full load that read a repository before a creation in it ended would drop the new
+      // worktree and close its first tab. Read again; the add and its deferred reload stay
+      // as they are until that read. A poll checks its own result (`remoteRepositoryRefreshed`).
+      if readIDs == nil,
+        state.readsBeforeWorktreeCreation(loadedRepositories, reusedIDs: reusedIDs, since: creationGeneration)
+      {
+        return loadRepositories(
+          fallbackRoots: roots, animated: animated, knownRemoteRepositories: state.retainedRemoteRepositories,
+          creationGeneration: state.worktreeCreationGeneration)
+      }
       // A full load can replace the load of an add. A single remote poll only
       // carries the local state and must leave the add and its deferred reload intact.
       if readIDs == nil {
         state.isOpeningRepositories = false
-        state.openLoadInvalidatedByCreation = false
         state.needsReloadAfterOpen = false
       }
       let wasAlreadyLoaded = state.isInitialLoadComplete
@@ -348,8 +361,8 @@ extension RepositoriesFeature {
     case .remoteRepositoryRefreshDue(let repositoryID):
       return reduceRemoteRefreshDue(repositoryID, state: &state)
 
-    case .remoteRepositoryRefreshed(let repositoryID, let result):
-      return reduceRemoteRefreshed(repositoryID, result, state: &state)
+    case .remoteRepositoryRefreshed(let repositoryID, let result, let creationGeneration):
+      return reduceRemoteRefreshed(repositoryID, result, creationGeneration: creationGeneration, state: &state)
 
     case .setRemoteRefreshActive(let isActive):
       return setRemoteRefreshActive(isActive, state: &state)

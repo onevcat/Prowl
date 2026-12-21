@@ -280,10 +280,11 @@ struct WorktreeCreateIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
-  @Test(.dependencies) func aFailureOfGitCarriesTheEndOfItsOutput() async throws {
+  /// `git worktree add -b` makes the branch before it refuses a destination that is a folder
+  /// with a file in it. Prowl refuses such a destination before git runs.
+  @Test(.dependencies) func aDestinationThatIsNotEmptyMakesNoBranch() async throws {
     let fixture = try await makeFixture()
     let app = "\(home)/code/app"
-    // Git refuses a destination that is a folder with a file in it.
     let destination = fixture.baseDirectory.appending(path: "taken", directoryHint: .isDirectory)
     try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
     try Data("kept\n".utf8).write(to: destination.appending(path: "file.txt"))
@@ -292,11 +293,30 @@ struct WorktreeCreateIntegrationTests {
 
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
-    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
-    #expect(details.outputTail.contains { $0.contains("already exists") }, "\(details.outputTail)")
-    // The folder was there before, so the cleanup keeps it, and git has no worktree for it.
-    // (`git worktree add -b` makes the branch before it fails here, as for a creation from the Mac.)
+    #expect(error.message.contains("is not an empty folder"), "\(error.message)")
     #expect(fileManager.fileExists(atPath: destination.appending(path: "file.txt").path(percentEncoded: false)))
+    #expect(try git(["branch", "--list", "taken"], in: app) == "")
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    expectTheMacIsAsItWas(fixture)
+  }
+
+  @Test(.dependencies) func aFailureOfGitCarriesTheEndOfItsOutput() async throws {
+    let fixture = try await makeFixture()
+    let app = "\(home)/code/app"
+    // The parent of the destination is a file, so `wt` cannot make the folder.
+    try fileManager.createDirectory(at: fixture.baseDirectory, withIntermediateDirectories: true)
+    let parent = fixture.baseDirectory.appending(path: "taken")
+    try Data("kept\n".utf8).write(to: parent)
+
+    let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "taken/topic"))
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.worktreeCreateFailed)
+    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    #expect(!details.outputTail.isEmpty)
+    #expect(details.outputTail.contains { $0.contains("taken") }, "\(details.outputTail)")
+    #expect(fileManager.fileExists(atPath: parent.path(percentEncoded: false)))
+    #expect(try git(["branch", "--list", "taken/topic"], in: app) == "")
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     expectTheMacIsAsItWas(fixture)
   }

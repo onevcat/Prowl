@@ -218,12 +218,18 @@ struct RepositoriesFeature {
       failure: WorktreeCreationFailure = .creationFailed(""),
       origin: WorktreeCreationOrigin = .interactive,
       /// The last lines that the creation printed.
-      outputTail: [String] = []
+      outputTail: [String] = [],
+      /// The branch that `git worktree add -b` can have made in this attempt; nil when git did
+      /// not run. The attempt found no branch with this name before it ran git, so the cleanup
+      /// deletes it.
+      createdBranch: String? = nil
     )
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundCreationOutcomeConsumed(UUID)
-    /// The cleanup of the failed attempt with this pending row ID ended.
-    case creationCleanupFinished(Worktree.ID)
+    /// The cleanup of the failed attempt with this pending row ID ended. A background attempt
+    /// keeps its `outcome` only now, so that its caller does not answer while the worktree is
+    /// on the disk.
+    case creationCleanupFinished(Worktree.ID, origin: WorktreeCreationOrigin, outcome: WorktreeCreationOutcome)
     case consumeSetupScript(Worktree.ID)
     case consumeTerminalFocus(Worktree.ID)
   }
@@ -341,7 +347,9 @@ struct RepositoriesFeature {
       failures: [LoadFailure],
       roots: [RepositoryLocation],
       /// Remote repositories that the load kept as they were (docs-ai 084 B3f).
-      reusedRemoteRepositoryIDs: Set<Repository.ID> = []
+      reusedRemoteRepositoryIDs: Set<Repository.ID> = [],
+      /// `State.worktreeCreationGeneration` when the load started.
+      creationGeneration: Int = 0
     )
     case requestRemoveRepository(Repository.ID)
     case requestRemoveFailedRepository(Repository.ID)
@@ -489,8 +497,11 @@ struct RepositoriesFeature {
     var isOpeningRepositories = false
     /// A refresh that arrived during an add/open runs after it instead of cancelling it.
     var needsReloadAfterOpen = false
-    /// A creation finished after the add started reading worktrees. Its result can be stale.
-    var openLoadInvalidatedByCreation = false
+    /// The number of worktree creations that ended with a worktree. A load or a poll carries
+    /// the value from its start: a list that it read before a creation lacks the new worktree.
+    var worktreeCreationGeneration = 0
+    /// The `worktreeCreationGeneration` of the last creation in each repository.
+    var lastWorktreeCreationGenerations: [Repository.ID: Int] = [:]
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
     /// Projects that an add from the Mac saved. The load after the add selects the first one.
@@ -659,10 +670,14 @@ struct RepositoriesFeature {
     /// `readRepositoryIDs` are the repositories that the sender read from git. Nil means each
     /// repository of the list; a refresh of one remote repository names only that one, because
     /// it carries the others as the state has them.
+    ///
+    /// `creationGeneration` is `State.worktreeCreationGeneration` when the load started. A
+    /// load of each repository that read one before a creation in it ended is not applied.
     case repositoriesLoaded(
       [Repository], failures: [LoadFailure], roots: [RepositoryLocation], animated: Bool,
       reusedRemoteRepositoryIDs: Set<Repository.ID> = [],
-      readRepositoryIDs: Set<Repository.ID>? = nil)
+      readRepositoryIDs: Set<Repository.ID>? = nil,
+      creationGeneration: Int = 0)
     case refreshAllCustomTitles
     case refreshCustomTitle(RepositoryLocation)
     case customTitlesLoaded([Repository.ID: String])
@@ -711,7 +726,8 @@ struct RepositoriesFeature {
     case worktreeLineChangesLoaded(worktreeID: Worktree.ID, changes: GitLineChanges)
     /// A remote repository's next poll is due, or its worktree was selected (B3f).
     case remoteRepositoryRefreshDue(Repository.ID)
-    case remoteRepositoryRefreshed(Repository.ID, RemoteRefreshResult)
+    /// `creationGeneration` is `State.worktreeCreationGeneration` when the poll started.
+    case remoteRepositoryRefreshed(Repository.ID, RemoteRefreshResult, creationGeneration: Int = 0)
     /// The user asked to rebind a host profile whose SSH configuration changed (C1).
     case remoteHostRebindRequested(HostProfile.ID)
     case remoteHostRebindResolved(RemoteHostTarget)

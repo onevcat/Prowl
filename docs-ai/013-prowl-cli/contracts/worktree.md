@@ -67,6 +67,9 @@ creation holds it until its cleanup ends. A second creation of a held name fails
 requests for one branch give one worktree and one refusal, and no cleanup removes the
 worktree of another request. A name that Prowl made is held in the same way.
 
+A caller that can stop before the answer (for example at the time limit of an agent tool)
+passes `--branch`. The branch is then the key of the request: see **Disconnect** below.
+
 ### `--base`
 
 The ref that the branch starts at. Without it, the base ref of the repository settings
@@ -74,13 +77,14 @@ applies; when that is not set, the automatic base ref (the default branch of `or
 the local `HEAD` branch).
 
 After the fetch and before the creation, Prowl asks git for the commit of the final base
-ref (`git rev-parse --verify --quiet --end-of-options <ref>^{commit}`). A ref without a
-commit fails with `BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch.
-When no base ref applies, the branch starts at `HEAD`, and the check is for `HEAD`: a
-repository without a commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
-A ref that starts with `-` is a ref in this check and never an option of git; when it names
-a commit, the creation gets the commit id in its place. A creation in the app does not make
-this check.
+ref (`git rev-parse --verify --quiet <ref>^{commit}`). A ref without a commit fails with
+`BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch. When no base ref
+applies, the branch starts at `HEAD`, and the check is for `HEAD`: a repository without a
+commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
+No branch or tag name starts with `-`, and git reads such a value as an option. So a base
+ref that starts with `-` fails with `BASE_REF_NOT_FOUND` before the fetch, and no git command
+gets it. The check does not use `--end-of-options`, which `rev-parse` knows only from Git 2.30:
+a remote host can have an older Git. A creation in the app does not make this check.
 
 ### `--fetch`
 
@@ -100,8 +104,10 @@ it was, and the success payload has a `fetch_failed` warning.
   its progress, as for a creation in the app. When the person selects the pending row, the
   selection follows it to the new worktree. A reload keeps that row until the attempt
   ends, even when Git already lists the checkout. During the copy, `create tab` cannot
-  target the new worktree. If a project add read the worktree list before creation
-  finished, the app reads it again before it can close any tab from that list.
+  target the new worktree. A load of the project list (for a reload, a project add or a
+  project removal) or a poll of a remote host that read the worktrees of the repository
+  before the creation ended is not applied: the app reads them again. So no list from
+  before the creation closes the first tab.
 - **One creation path.** The copy rules (ignored and untracked files), the location of the
   folder, and the setup script are those of a creation in the app: the command starts the
   same reducer action with a background origin.
@@ -114,18 +120,22 @@ it was, and the success payload has a `fetch_failed` warning.
   the repository lists the new worktree, and `data.worktree.id` is the id of the worktree in
   the app at that time. So it stays valid for `create tab` and for each later command. The
   wait is at most 30 seconds after git made the worktree; see `WORKTREE_CREATE_FAILED` below.
-- **Remote folders.** The guarantees for the id and the first tab are complete for a
-  repository on this Mac. A reload does not read a remote folder again; a poll of its host
+- **Remote folders.** A reload does not read a remote folder again; a poll of its host
   does. So for a remote folder the command answers when the app has the worktree from the
-  creation itself. A poll that started before the creation can end after the answer: the
-  app then drops the new worktree and its first tab until a later poll lists it, and a
-  `create tab` in that time fails with `TARGET_NOT_FOUND`. A creation in the app has the
-  same window. This is a known limit; see [013.003](../003-worktree-command.md).
+  creation itself. A poll that started before the creation and ends after it is not
+  applied, and a new poll starts at once (see **Background**). A creation in the app has
+  the same rule.
 - **No time limit for the creation.** A copy of many files can take minutes. The client has
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
   in the app. `prowl list` does not show a worktree without a tab; the sidebar shows the
-  result.
+  result. To try again safely after a stopped run, the caller passes the same `--branch`
+  as before and first looks in `prowl list --json` for a worktree with that branch as its
+  `name` in the repository. When it is there, the first run made it: use its `id`. When
+  it is not there, a new `worktree create` either makes it, or fails with
+  `BRANCH_ALREADY_EXISTS` while the first run still holds the name; then wait and look in
+  `prowl list` again. A request does not join a creation that runs: each request is one
+  attempt.
 
 ## Success
 
@@ -174,7 +184,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `BRANCH_NAME_INVALID` | The branch name has a space or is not a valid Git branch name |
 | `BRANCH_ALREADY_EXISTS` | The repository has a branch or a worktree with the name, or another creation in Prowl holds the name |
-| `BASE_REF_NOT_FOUND` | The base ref names no commit; without a base ref, `HEAD` names none. Nothing was created |
+| `BASE_REF_NOT_FOUND` | The base ref names no commit or starts with `-`; without a base ref, `HEAD` names none. Nothing was created |
 | `WORKTREE_CREATE_FAILED` | The creation failed for another reason; see the details below |
 
 `WORKTREE_CREATE_FAILED` has four forms:
@@ -182,8 +192,12 @@ The app takes each code from the case of a structured failure, never from locali
 - **Git, the placement, or the copy of files failed.** `details.output_tail` is an array
   with the last lines that the creation printed (at most 20, oldest first). It is absent
   when nothing was printed. The cleanup is that of the app: it removes the worktree and the
-  folder that this attempt made. `git worktree add -b` can make the branch before it fails
-  (for example when the destination folder exists); the cleanup does not delete a branch.
+  folder that this attempt made, and the branch that `git worktree add -b` made (the
+  attempt found no branch with the name before git ran). It deletes the branch with
+  `git branch -d`, so a branch with commits of its own stays. The command answers after
+  the cleanup ends. A destination of a local worktree that is a file or a folder that is
+  not empty fails before git runs, because `git worktree add -b` makes the branch before it
+  refuses such a destination.
 - **Git made the worktree, but no load listed it in 30 seconds.** `details` is
   `{"created": true, "path", "name"}`, with `host` (`profile_id`, `label`) for a remote
   folder: the worktree is on the disk of its host at `path`, on the branch `name`. The app

@@ -71,7 +71,7 @@ one repository reference (a repository or one of its worktrees, by id, path or n
 never falls back to focus or to the caller's pane. The CLI resolves only `.`, `..`, `./…`
 and `../…` against the current directory, and sends any other spelling as typed. `--base`
 takes one value; a value that starts with `-` needs the `--base=<ref>` form, and the app
-never passes such a ref to git as an option. Empty values are `INVALID_ARGUMENT`.
+refuses such a ref with `BASE_REF_NOT_FOUND` before git gets it. Empty values are `INVALID_ARGUMENT`.
 `worktree archive` requires one worktree reference (id, path or name) with the same rule for
 `.` and `..`, and never falls back to focus or to the caller's pane. `--force` lets the
 archive close terminal work that Prowl protects, as for `close`; without it such a worktree
