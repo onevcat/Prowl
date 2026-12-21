@@ -218,10 +218,9 @@ struct RepositoriesFeature {
       origin: WorktreeCreationOrigin = .interactive,
       /// The last lines that the creation printed.
       outputTail: [String] = [],
-      /// The branch that `git worktree add -b` can have made in this attempt; nil when git did
-      /// not run. The attempt found no branch with this name before it ran git, so the cleanup
-      /// deletes it.
-      createdBranch: String? = nil
+      /// The branch that this attempt asked git to make; nil when it did not ask. The cleanup
+      /// deletes only a branch that git made in this attempt (`.created`).
+      branch: WorktreeCreationBranch? = nil
     )
     /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
     case backgroundCreationOutcomeConsumed(UUID)

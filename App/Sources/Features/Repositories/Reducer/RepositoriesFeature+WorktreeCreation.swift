@@ -329,7 +329,7 @@ extension RepositoriesFeature {
         var newWorktreeName: String?
         var fetchFailure: String?
         var createdWorktreeLocation: RepositoryLocation?
-        var createdBranch: String?
+        var branch: WorktreeCreationBranch?
         var progress = WorktreeCreationProgress(stage: .loadingLocalBranches)
         var progressUpdateThrottle = WorktreeCreationProgressUpdateThrottle(
           stride: worktreeCreationProgressUpdateStride
@@ -430,7 +430,7 @@ extension RepositoriesFeature {
             repositoryOverridePath: repositoryWorktreeBaseDirectoryPath
           )
           // Resolve an explicit destination from the dialog's name / parent-folder
-          // overrides; nil keeps `wt`'s default `base/<branch>` placement.
+          // overrides; nil is the default `base/<branch>` placement.
           let directoryOverride = worktreePlacement.resolvedDirectory(
             defaultBaseDirectory: worktreeBaseDirectory,
             nameOverride: placement.name,
@@ -443,12 +443,13 @@ extension RepositoriesFeature {
           // A remote attempt owns only the worktree that its own `git worktree add`
           // registered, which the host reports with the failure; a free destination now
           // does not prove that another creation does not take it first.
+          var destinationWasFree = false
           if case .local = repositoryLocation {
             let destinationPath = worktreeDirectory.path(percentEncoded: false)
             if !FileManager.default.fileExists(atPath: destinationPath) {
-              createdWorktreeLocation = Self.location(of: worktreeDirectory, in: repositoryLocation)
+              destinationWasFree = true
             } else if (try? FileManager.default.contentsOfDirectory(atPath: destinationPath))?.isEmpty != true {
-              // `git worktree add -b` makes the branch before it refuses this destination.
+              // `git worktree add` refuses this destination; refuse it before git makes the branch.
               throw WorktreePlacementError.destinationNotEmpty(destinationPath)
             }
           }
@@ -489,9 +490,9 @@ extension RepositoriesFeature {
             }
           }
           progress.baseRef = resolvedBaseRef
-          // No branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add`
-          // read such a ref as an option. So it names no commit, and no git command gets it.
-          if origin != .interactive, resolvedBaseRef.hasPrefix("-") {
+          // No branch or tag name starts with `-`, and `git fetch` and `git branch` read such
+          // a ref as an option. So it names no commit, and no git command gets it.
+          if resolvedBaseRef.hasPrefix("-") {
             await send(
               attempt.failed(
                 .baseRefNotFound(resolvedBaseRef),
@@ -523,22 +524,21 @@ extension RepositoriesFeature {
               fetchFailure = "git fetch failed: \(Self.worktreeCreationErrorDescription(error))"
             }
           }
-          // A caller that waits needs a failure that names its cause, and `wt` reports a base
+          // The commit that the branch starts at, which the cleanup compares the branch with.
+          // A caller that waits needs a failure that names its cause, and git reports a base
           // ref without a commit only as text. The check is after the fetch, so a ref that
           // the fetch brings counts. Nothing exists yet: there is nothing to clean up.
-          if origin != .interactive {
-            // Without a base ref, `wt` starts the branch at `HEAD`.
-            let checkedRef = resolvedBaseRef.isEmpty ? "HEAD" : resolvedBaseRef
-            guard try await repositoryHost.commitID(of: checkedRef, in: repositoryLocation) != nil else {
-              await send(
-                attempt.failed(
-                  .baseRefNotFound(checkedRef),
-                  title: String(localized: "Unable to create worktree"),
-                  message: String(localized: "The base ref \(checkedRef) does not name a commit.")
-                )
+          // Without a base ref, the branch starts at `HEAD`.
+          let checkedRef = resolvedBaseRef.isEmpty ? "HEAD" : resolvedBaseRef
+          guard let startCommit = try await repositoryHost.commitID(of: checkedRef, in: repositoryLocation) else {
+            await send(
+              attempt.failed(
+                .baseRefNotFound(checkedRef),
+                title: String(localized: "Unable to create worktree"),
+                message: String(localized: "The base ref \(checkedRef) does not name a commit.")
               )
-              return
-            }
+            )
+            return
           }
           progress.copyIgnored = copyIgnored
           progress.copyUntracked = copyUntracked
@@ -552,8 +552,8 @@ extension RepositoriesFeature {
             name: name,
             copyIgnored: copyIgnored,
             copyUntracked: copyUntracked,
-            baseRef: resolvedBaseRef,
-            directoryOverride: directoryOverride
+            baseRef: "",
+            directoryOverride: worktreeDirectory
           )
           await send(
             .worktreeCreation(
@@ -563,21 +563,40 @@ extension RepositoriesFeature {
               )
             )
           )
-          // The fetch and the file counts can take long, and another tool can make a branch with
-          // this name in that time. Read the branches again just before git runs: the cleanup
-          // must delete only a branch that `git worktree add -b` made.
-          let currentBranchNames = try await repositoryHost.localBranchNames(in: repositoryLocation)
-          guard !currentBranchNames.contains(name.lowercased()) else {
-            await send(
-              attempt.failed(
-                .branchAlreadyExists, title: String(localized: "Branch name already exists"),
-                message: String(localized: "Choose a different branch name and try again."))
-            )
-            return
+          // The cleanup deletes only a branch that this attempt proved that it made. That no
+          // branch had the name at the validation is no proof: another tool can make one
+          // after it. So git makes the branch first, as its own step: `git branch` refuses a
+          // name that exists, and its ref update is atomic. A base ref goes to git by its
+          // name, so a remote-tracking branch becomes the upstream, as with
+          // `git worktree add -b`; a branch from `HEAD` starts at its commit, as in `wt`.
+          do {
+            try await repositoryHost.createBranch(
+              named: name, in: repositoryLocation, startPoint: resolvedBaseRef.isEmpty ? startCommit : resolvedBaseRef)
+          } catch let error as GitClientError where !Task.isCancelled {
+            // Git ran and refused, so it made no branch.
+            let branchNames = try? await repositoryHost.localBranchNames(in: repositoryLocation)
+            if branchNames?.contains(name.lowercased()) == true {
+              await send(
+                attempt.failed(
+                  .branchAlreadyExists, title: String(localized: "Branch name already exists"),
+                  message: String(localized: "Choose a different branch name and try again."))
+              )
+              return
+            }
+            throw error
+          } catch {
+            // Git can have made the branch (the connection dropped after the command was
+            // sent): the cleanup keeps it, and the failure names it.
+            branch = .unconfirmed(name)
+            throw error
           }
-          // No branch had this name just before git ran, so a branch with this name now is one
-          // that `git worktree add -b` made.
-          createdBranch = name
+          branch = .created(name: name, commit: startCommit)
+          if destinationWasFree {
+            createdWorktreeLocation = Self.location(of: worktreeDirectory, in: repositoryLocation)
+          }
+          // `wt` checks out a branch that exists only at a given path; without one it stops
+          // with "branch exists without worktree". So the destination always goes to `wt`,
+          // also for the default placement. `wt` ignores `--from` for a branch that exists.
           let stream = repositoryHost.createWorktreeStream(
             in: repositoryLocation,
             GitWorktreeCreateRequest(
@@ -585,8 +604,8 @@ extension RepositoriesFeature {
               repoRoot: worktreePlacement.repositoryRootURL,
               baseDirectory: worktreeBaseDirectory,
               copyFiles: GitWorktreeCreateRequest.CopyFiles(ignored: copyIgnored, untracked: copyUntracked),
-              baseRef: resolvedBaseRef,
-              directoryOverride: directoryOverride
+              baseRef: "",
+              directoryOverride: worktreeDirectory
             )
           )
           for try await event in stream {
@@ -661,7 +680,7 @@ extension RepositoriesFeature {
               name: newWorktreeName,
               worktreeLocation: createdWorktreeLocation,
               outputTail: Array(progress.outputLines.suffix(WorktreeCreationOutcome.outputTailLimit)),
-              createdBranch: createdBranch
+              branch: branch
             )
           )
         }
@@ -744,7 +763,7 @@ extension RepositoriesFeature {
       let failure,
       let origin,
       let outputTail,
-      let createdBranch
+      let branch
     ):
       // A creation from the Mac selected its pending row without a delegate, so its failure
       // compares with the selection from before the creation. A background creation never
@@ -761,8 +780,11 @@ extension RepositoriesFeature {
         worktreeLocation: worktreeLocation,
         state: &state
       )
-      let outcome = WorktreeCreationOutcome.failed(failure, outputTail: outputTail)
-      // A cleanup runs when the attempt left a worktree, a folder or a branch.
+      let createdBranch: (name: String, commit: String)? =
+        if case .created(let name, let commit)? = branch { (name, commit) } else { nil }
+      let unconfirmedBranch: String? = if case .unconfirmed(let name)? = branch { name } else { nil }
+      let outcome = WorktreeCreationOutcome.failed(failure, outputTail: outputTail, keptBranch: unconfirmedBranch)
+      // A cleanup runs when the attempt left a worktree, a folder or a branch that it made.
       let cleanupWorktree = cleanup.worktree
       let cleansUp = cleanupWorktree != nil || createdBranch != nil
       switch origin {
@@ -833,11 +855,12 @@ extension RepositoriesFeature {
               }
             }
             _ = try? await repositoryHost.pruneWorktrees(in: repositoryLocation)
-            if let createdBranch {
-              // `git branch -d` keeps a branch that has commits of its own, and a branch that a
-              // worktree that the cleanup could not remove still has checked out.
-              _ = try? await repositoryHost.deleteLocalBranch(
-                named: createdBranch, in: repositoryLocation, force: false)
+            var outcome = outcome
+            if let createdBranch,
+              await !Self.deleteCreatedBranch(
+                createdBranch.name, at: createdBranch.commit, in: repositoryLocation, host: repositoryHost)
+            {
+              outcome = .failed(failure, outputTail: outputTail, keptBranch: createdBranch.name)
             }
             if reportsEnd {
               await send(.worktreeCreation(.creationCleanupFinished(pendingID, origin: origin, outcome: outcome)))
@@ -890,8 +913,8 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
 
   /// The action for a failed attempt. `title` and `message` are the alert of a creation from
   /// the Mac. `name` and `worktreeLocation` are the branch and the folder that the attempt
-  /// made, for the cleanup; nil when it made none. `createdBranch` is the branch that git can
-  /// have made; nil when git did not run.
+  /// made, for the cleanup; nil when it made none. `branch` is the branch that the attempt
+  /// asked git to make; nil when it did not ask.
   func failed(
     _ failure: WorktreeCreationFailure,
     title: String,
@@ -899,7 +922,7 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
     name: String? = nil,
     worktreeLocation: RepositoryLocation? = nil,
     outputTail: [String] = [],
-    createdBranch: String? = nil
+    branch: WorktreeCreationBranch? = nil
   ) -> RepositoriesFeature.Action {
     .worktreeCreation(
       .createRandomWorktreeFailed(
@@ -914,7 +937,7 @@ nonisolated struct WorktreeCreationAttempt: Sendable {
         failure: failure,
         origin: origin,
         outputTail: outputTail,
-        createdBranch: createdBranch
+        branch: branch
       )
     )
   }
@@ -980,6 +1003,28 @@ extension RepositoriesFeature {
       return message.isEmpty ? "Git command failed: \(command)" : "Git command failed: \(command)\n\(message)"
     }
     return error.localizedDescription
+  }
+
+  /// Deletes the branch that a failed attempt made at `commit`; true when no such branch
+  /// remains. A branch that is not at `commit` any more got commits after the attempt made
+  /// it, so it stays. The deletion is forced: `git branch -d` keeps a branch that `HEAD`
+  /// does not contain, as a branch from `origin/feature`. Git still refuses to delete a
+  /// branch that a worktree has checked out, and a protected name stays.
+  nonisolated static func deleteCreatedBranch(
+    _ name: String, at commit: String, in repository: RepositoryLocation, host: RepositoryHost
+  ) async -> Bool {
+    let tip: String?
+    do {
+      tip = try await host.commitID(of: "refs/heads/\(name)", in: repository)
+    } catch {
+      return false
+    }
+    guard let tip else { return true }
+    guard tip == commit else { return false }
+    switch try? await host.deleteLocalBranch(named: name, in: repository, force: true) {
+    case .deleted, .notFound: return true
+    case .protected, .notRequested, nil: return false
+    }
   }
 
   /// Keeps the outcome for its caller. A caller that gave up does not take it, so it is not

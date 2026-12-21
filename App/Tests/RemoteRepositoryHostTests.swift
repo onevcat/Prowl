@@ -493,18 +493,19 @@ struct RemoteRepositoryHostTests {
     #expect(try await host.worktrees(in: fixture.remoteLocation).map(\.name) == ["trunk"])
   }
 
-  /// Another creator on the host registers the same branch at the same destination just
-  /// before this attempt's `git worktree add`. This attempt fails, and its cleanup must
-  /// leave the winner's worktree and its uncommitted files alone.
+  /// Another creator on the host checks out the branch at the same destination just before
+  /// this attempt's `git worktree add`. This attempt fails, and its cleanup must leave the
+  /// winner's worktree and its uncommitted files alone. The branch is the one that this
+  /// attempt made, but git does not delete a branch that a worktree has checked out.
   @Test(.dependencies) func aFailedCreationNeverRemovesAWorktreeThatAnotherCreatorAdded() async throws {
     let fixture = try await GitFixture()
     defer { fixture.remove() }
     let wrapper = try fixture.gitWrapper(
       """
-      if [ "$3" = worktree ] && [ "$4" = add ] && [ "$5" = -b ] && [ ! -e "$PROWL_TEST_ROOT/raced" ]; then
+      if [ "$3" = worktree ] && [ "$4" = add ] && [ ! -e "$PROWL_TEST_ROOT/raced" ]; then
         touch "$PROWL_TEST_ROOT/raced"
-        "$PROWL_REAL_GIT" -C "$2" worktree add -q -b "$6" "$7" "$8"
-        echo dirty > "$7/keep-me.txt"
+        "$PROWL_REAL_GIT" -C "$2" worktree add -q "$5" "$6"
+        echo dirty > "$5/keep-me.txt"
       fi
       """)
     let result = try await fixture.createThroughTheReducer(branch: "feature", wrapper: wrapper)
@@ -513,6 +514,7 @@ struct RemoteRepositoryHostTests {
     let winner = fixture.root.path(percentEncoded: false).trimmingSuffix("/") + "/worktrees/feature"
     #expect(FileManager.default.fileExists(atPath: winner + "/keep-me.txt"))
     #expect(try await result.host.worktrees(in: fixture.remoteLocation).contains { $0.location.path == winner })
+    #expect(try await result.host.localBranchNames(in: fixture.remoteLocation).contains("feature"))
   }
 
   /// The connection drops after this attempt's own `git worktree add`: the host
@@ -527,6 +529,8 @@ struct RemoteRepositoryHostTests {
     let path = fixture.root.path(percentEncoded: false).trimmingSuffix("/") + "/worktrees/feature"
     #expect(!FileManager.default.fileExists(atPath: path))
     #expect(try await result.host.worktrees(in: fixture.remoteLocation).map(\.name) == ["trunk"])
+    // `git branch` made the branch in this attempt, so the cleanup deletes it.
+    #expect(try await result.host.localBranchNames(in: fixture.remoteLocation) == ["trunk"])
   }
 
   /// A remote worktree gets no automatic local shell, so its setup script never runs here.

@@ -113,7 +113,9 @@ final class WorktreeCommandHandler: CommandHandler {
     case .failure(.notFound): throw Failure.targetNotFound(input.repository)
     case .failure(.notUnique(let matches)): throw Failure.targetNotUnique(input.repository, matches)
     }
-    guard repository.supportsWorktrees else { throw Failure.creation(.notGitRepository, repository, input, []) }
+    guard repository.supportsWorktrees else {
+      throw Failure.creation(.notGitRepository, repository, input, outputTail: [], keptBranch: nil)
+    }
     // The caller can have given up while the project list loaded: then nothing starts.
     try Task.checkCancellation()
 
@@ -149,8 +151,8 @@ final class WorktreeCommandHandler: CommandHandler {
     let outcome = try await poll(until: nil, what: "the creation") { environment.outcome(requestID) }
     let created: WorktreeCreationOutcome.Created
     switch outcome {
-    case .failed(let failure, let outputTail):
-      throw Failure.creation(failure, repository, input, outputTail)
+    case .failed(let failure, let outputTail, let keptBranch):
+      throw Failure.creation(failure, repository, input, outputTail: outputTail, keptBranch: keptBranch)
     case .created(let value):
       created = value
     }
@@ -227,9 +229,10 @@ final class WorktreeCommandHandler: CommandHandler {
     case invalidArgument(String)
     case targetNotFound(String)
     case targetNotUnique(String, [RepositoryReference])
-    /// The creation did not make a worktree: the cause, the repository, the request, and
-    /// the last lines that the creation printed.
-    case creation(WorktreeCreationFailure, RepositoryReference, WorktreeCreateInput, [String])
+    /// The creation did not make a worktree: the cause, the repository, the request, the
+    /// last lines that the creation printed, and the branch that can remain.
+    case creation(
+      WorktreeCreationFailure, RepositoryReference, WorktreeCreateInput, outputTail: [String], keptBranch: String?)
     /// Git made the worktree, but no load listed it in time.
     case createdButNotLoaded(WorktreeCreatedDetails)
     /// The app has the worktree, but its first tab did not open in time.
@@ -267,8 +270,8 @@ final class WorktreeCommandHandler: CommandHandler {
                 .init(id: $0.id, name: $0.name, path: ListCommandHost.displayPath($0.path, host: $0.host))
               }))
         )
-      case .creation(let failure, let repository, let input, let outputTail):
-        Self.error(for: failure, repository: repository, input: input, outputTail: outputTail)
+      case .creation(let failure, let repository, let input, let outputTail, let keptBranch):
+        Self.error(for: failure, repository: repository, input: input, outputTail: outputTail, keptBranch: keptBranch)
       case .createdButNotLoaded(let details):
         CommandError(
           code: CLIErrorCode.worktreeCreateFailed,
@@ -296,7 +299,8 @@ final class WorktreeCommandHandler: CommandHandler {
     for failure: WorktreeCreationFailure,
     repository: RepositoryReference,
     input: WorktreeCreateInput,
-    outputTail: [String]
+    outputTail: [String],
+    keptBranch: String?
   ) -> CommandError {
     let branch = input.branch ?? ""
     switch failure {
@@ -328,7 +332,9 @@ final class WorktreeCommandHandler: CommandHandler {
       return CommandError(
         code: CLIErrorCode.worktreeCreateFailed,
         message: "The worktree could not be created: \(description)",
-        details: outputTail.isEmpty ? nil : try? RawJSON(encoding: WorktreeCreateFailedDetails(outputTail: outputTail))
+        details: outputTail.isEmpty && keptBranch == nil
+          ? nil
+          : try? RawJSON(encoding: WorktreeCreateFailedDetails(outputTail: outputTail, keptBranch: keptBranch))
       )
     }
   }
