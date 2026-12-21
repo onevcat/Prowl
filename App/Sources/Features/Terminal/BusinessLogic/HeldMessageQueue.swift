@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 private let heldMessageLogger = ProwlLogger("HeldMessageQueue")
 
@@ -40,6 +41,11 @@ final class HeldMessageQueue {
   /// Delivers one message if its target can take it now; set by `MessageCommandHandler`.
   var attempt: @MainActor (Message) async -> Attempt = { _ in .hold }
 
+  // Task pointers share FIFO and capacity with messages. The bound task is already
+  // durable; restart interrupts it, so no second held-message row is needed.
+  weak var tasks: AgentDispatchStore?
+  var delivering: Set<String> = []
+
   private let store: CoordinationStore?
   private let clock: any Clock<Duration>
   private var queues: [String: [Message]] = [:]
@@ -65,7 +71,7 @@ final class HeldMessageQueue {
   func enqueue(_ message: Message) throws {
     guard messages(for: message.target).count < Self.capacityPerTarget else { throw EnqueueFailure.full }
     do {
-      try store?.hold(message)
+      if !message.isTask { try store?.hold(message) }
     } catch {
       heldMessageLogger.warning("Could not store a held message.", error: error)
       throw EnqueueFailure.storage
@@ -96,6 +102,10 @@ final class HeldMessageQueue {
       stopRetryingIfEmpty()
     }
     while let message = queues[target]?.first {
+      if message.isTask, tasks?.snapshot(dispatchID: message.id)?.record.state != .pending {
+        removeFirst(of: target)
+        continue
+      }
       let result = await attempt(message)
       // The pane closed during the attempt and took the queue with it.
       guard queues[target]?.first == message else { continue }
@@ -138,6 +148,12 @@ final class HeldMessageQueue {
 
   private func remove(_ message: Message, exit: CoordinationStore.HeldMessageExit) {
     do {
+      if message.isTask {
+        if case .dropped(let cause) = exit {
+          tasks?.dropPointer(id: message.id, cause: cause)
+        }
+        return
+      }
       try store?.removeHeldMessage(id: message.id, exit: exit)
     } catch {
       // The row cannot be delivered again: the next owner drops every held row when it opens.
