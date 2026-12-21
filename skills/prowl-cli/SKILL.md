@@ -163,6 +163,20 @@ or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact
 if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
 Never guess from `PROWL_DISPATCH_ID`.
 
+In the dispatching pane, inspect `prowl task read <id> --json` before deciding.
+Check `.data.facts.head` and `.data.facts.changed_files` when present, then
+verify the result. The numbers apply to the entire checkout. Missing facts are
+unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
+
+- Accept a success with `prowl task accept <id> --assignment <n> --submission <s>`.
+- Pipe a reason to `prowl task return <id> --assignment <n> --submission <s> --reason -`.
+  The same task returns to its holder with a new assignment. Read the reason before
+  revising the work. At most two returns are allowed.
+- Use `prowl task cancel <id> --assignment <n>` to end open work. Add
+  `--submission <s>` when submitted. Neither a failure nor a cancellation is a success.
+- On `TASK_STALE_ASSIGNMENT` or `TASK_STALE_SUBMISSION` review the new version.
+  Never blindly retry with the new numbers.
+
 For both messages and tasks, `.data.queue_reason == "unconfirmed_input"` means
 an earlier paste may still be in the pane. A failed dispatch wait can report
 the same value in `.error.details.queue_reason` for that queued task. Inspect
@@ -466,4 +480,4 @@ the required briefing through the workflow protocol. See `components/handoff.md`
 
 ## Command Set
 
-`list`, `agents [--gone]`, `agents read`, `agents signal`, `agents dispatch`, `task read|done|fail`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `worktree create|archive|list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.
+`list`, `agents [--gone]`, `agents read`, `agents signal`, `agents dispatch`, `task read|done|fail|accept|return|cancel`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `worktree create|archive|list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.

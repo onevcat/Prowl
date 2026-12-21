@@ -10,7 +10,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3)]:
+        for name, writes in [("adjudicate", 5), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])
@@ -39,6 +39,14 @@ class ScenarioTests(unittest.TestCase):
             case = run.load_scenario("two-workers")
             case["scripts"][role][trigger][index][1] = alias
             with self.subTest(role=role, trigger=trigger), self.assertRaises(AssertionError):
+                run.validate(case)
+
+    def test_review_needs_the_giver_and_the_current_answer(self):
+        for trigger, action in [("revise", ["return", "x", ""]), ("approve", ["unauthorized", "x"]),
+                                ("again", ["accept", "x"])]:
+            case = run.load_scenario("adjudicate")
+            case["scripts"]["lead"][trigger][0] = action
+            with self.subTest(trigger=trigger), self.assertRaises(AssertionError):
                 run.validate(case)
 
     def test_queued_message_must_arrive_on_the_right_step(self):
