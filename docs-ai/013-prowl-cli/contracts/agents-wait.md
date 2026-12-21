@@ -82,7 +82,7 @@ protocol) is inserted and submitted. A delivery failure cancels the issuance. Su
 typed text.
 
 Every later rule is unchanged: `agents wait --dispatch`, `dispatch-abandon`,
-`DISPATCH_NEEDS_INPUT`, `DISPATCH_INCOMPLETE`, `AGENT_GONE`, capacity, and eviction apply to the
+`DISPATCH_NEEDS_INPUT`, `DISPATCH_INCOMPLETE`, `AGENT_GONE`, and persistence apply to the
 new record exactly as to a launch record. One pending record per surface is enforced by the
 store on binding (`surfacePending`), so a launch and a re-dispatch can never race for one pane.
 
@@ -95,9 +95,11 @@ prowl agents dispatch-abandon --dispatch <id> --reason <text> [--json]
 Abandonment terminalizes only the coordinator's retained record. It does not stop, close,
 succeed, or fail the worker. A retry against an already terminal record (completed, abandoned,
 or gone) fails with `DISPATCH_ALREADY_TERMINAL`; later completion is rejected.
-Pending records never expire or evict automatically. The in-memory app-lifetime store holds
-at most 256 records and evicts the oldest terminal record first; if all 256 are pending, a new
-prompted launch fails before creating a surface.
+Abandonment accepts both pending and interrupted records. The app that owns the data folder
+retains bound dispatches across restarts without a count limit. When storage is unavailable
+(for example, another instance owns the folder), Prowl warns and uses a separate in-memory
+store. Only that fallback evicts the oldest terminal record at 256 entries and refuses a new
+dispatch when all 256 are pending.
 
 ## Exact dispatch wait
 
@@ -108,14 +110,24 @@ prowl agents wait --dispatch <id> [--timeout 1...600] [--include-screen 1...200]
 Dispatch mode is id-only and rejects pane, condition, and confidence options. A succeeded
 receipt returns success with `mode=dispatch`, `waited_ms`, immutable `target`, `receipt`,
 current `signals`, and optional stable `screen`. Failed, abandoned, gone, needs-input,
-incomplete-turn, and timeout outcomes are nonzero structured errors. Known-dispatch error
-details retain `mode`, `waited_ms`, `target`, the current tagged-union `record`, available
-observation/signal evidence, and stable `screen` evidence when requested.
+incomplete-turn, and timeout outcomes are nonzero structured errors. For those outcomes,
+`error.details` retains `mode`, `waited_ms`, `target`, the current tagged-union `record`,
+available observation/signal evidence, and stable `screen` evidence when requested.
+
+For `DISPATCH_FAILED`, only `error.details.record.state=completed` together with
+`error.details.record.outcome=failed` confirms that the worker reported failure. If automatic
+settlement exhausts its storage retries, active waiters get `DISPATCH_FAILED` with a pending
+record and no screen. A new wait that cannot read or persist the result returns the same code
+without `error.details`. A pending or absent record does not justify another dispatch. Restore
+storage access and retry the wait with the original ID.
 
 `turn-ended`, matching `session-end`, and surface close open a 300 ms completion-priority
 window. A completion arriving inside the window wins; otherwise waits report
 `DISPATCH_INCOMPLETE` or retained `AGENT_GONE`. Detector removal alone is diagnostic. Multiple
-waiters are non-destructive. App restart resets all receipts.
+waiters are non-destructive. After the owner restarts, completed receipts retain their original
+target and outcome. Pending records become `interrupted`. Waiting on one returns immediately
+with `DISPATCH_INTERRUPTED` and a record containing only `id`, `state`, `created_at`, and
+`interrupted_at`. The old pane cannot provide a live screen or accept completion.
 
 Observed outstanding work from either the selected log root or the process-scoped
 native provider prevents Idle admission to condition waits, dispatch, and workflow

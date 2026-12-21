@@ -3,6 +3,17 @@ import ProwlCLIShared
 import XCTest
 
 final class DispatchWireModelTests: XCTestCase {
+  func testInterruptedDispatchRoundTripsWithoutATerminalOutcome() throws {
+    let input = Data(
+      #"{"id":"d1","state":"interrupted","created_at":"now","interrupted_at":"later"}"#.utf8)
+    let record = try JSONDecoder().decode(DispatchRecordPayload.self, from: input)
+    XCTAssertEqual(record.state.rawValue, "interrupted")
+    XCTAssertEqual(record.id, "d1")
+    XCTAssertEqual(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: String],
+      try JSONSerialization.jsonObject(with: input) as? [String: String])
+  }
+
   func testInteractiveInputRoundTripsWithoutDispatchMetadata() throws {
     let input = DispatchInput(pane: UUID().uuidString, prompt: "你好\nfollow-up")
     let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .agentsInput(input)))

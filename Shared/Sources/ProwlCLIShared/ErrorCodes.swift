@@ -35,6 +35,7 @@ nonisolated public enum CLIErrorCode {
   public static let dispatchFailed = "DISPATCH_FAILED"
   public static let dispatchAbandoned = "DISPATCH_ABANDONED"
   public static let dispatchNeedsInput = "DISPATCH_NEEDS_INPUT"
+  public static let dispatchInterrupted = "DISPATCH_INTERRUPTED"
   public static let dispatchIncomplete = "DISPATCH_INCOMPLETE"
   /// `agents dispatch` refused because the pane already holds a pending dispatch.
   public static let dispatchPending = "DISPATCH_PENDING"

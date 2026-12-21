@@ -506,7 +506,7 @@ final class AgentDispatchCompleteCommandHandler: CommandHandler {
       failure(code: CLIErrorCode.dispatchAlreadyTerminal, message: "The dispatch is already terminal.")
     case .bindingMissing:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch has no bound pane.")
-    case .capacityExceeded, .alreadyBound, .surfacePending:
+    case .storageFailed, .capacityExceeded, .alreadyBound, .surfacePending:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch receipt could not be updated.")
     }
   }

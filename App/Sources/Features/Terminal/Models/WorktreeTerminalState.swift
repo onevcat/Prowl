@@ -930,6 +930,18 @@ final class WorktreeTerminalState {
     return .success(LaunchedSurface(tabID: tabID, surfaceID: surfaceID))
   }
 
+  /// Binding failed after launch. Never keep a running duplicate in the undo stack.
+  func rollbackProfileLaunch(_ resource: LifecycleResource, tabID: String, paneID: String) {
+    switch resource {
+    case .tab:
+      guard let tabUUID = UUID(uuidString: tabID) else { return }
+      _ = closeTab(TerminalTabID(rawValue: tabUUID), confirmation: .skip, retainForUndo: false)
+    case .pane:
+      guard let paneID = UUID(uuidString: paneID) else { return }
+      _ = closeSurface(id: paneID, confirmation: .skip, retainForUndo: false)
+    }
+  }
+
   private func rollbackAgentProfileSurface(
     _ surface: LaunchedSurface,
     placement: AgentProfileLaunchRequest.Placement

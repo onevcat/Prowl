@@ -462,9 +462,23 @@ Only a successful receipt makes this command succeed. Failed, abandoned, gone,
 needs-input, incomplete-turn, and timeout states return structured nonzero errors with the
 immutable launch target and current receipt evidence. When `--include-screen` is requested,
 that stable screen evidence remains available under `.error.details.screen` on these nonzero
-outcomes. Pending receipts are memory-only,
-survive pane closure as retained `gone` records, never expire automatically, and are bounded
-to 256 records. A coordinator can explicitly stop tracking one without stopping its worker:
+outcomes.
+
+Keep the dispatch ID across restarts. The app that owns the data folder stores receipts under
+`~/.prowl/state/` without a count limit. After a restart, waiting on a completed dispatch
+returns its original receipt. A pending dispatch becomes `interrupted`. Waiting on it returns
+`DISPATCH_INTERRUPTED` immediately, without a live screen. Inspect the work before retrying it.
+If the store is unavailable, including when a second instance shares that folder, Prowl warns
+that receipts are temporary. The warning stays in the main window until dismissed. Dismissing
+it does not enable storage. That instance keeps up to 256 records in memory until it quits.
+
+For `DISPATCH_FAILED`, treat the work as failed only when `.error.details.record` has both
+`state=completed` and `outcome=failed`. If Prowl cannot save a pane closure or workflow receipt
+after retrying, an active wait returns the pending record. A new wait while storage is still
+unavailable can omit `.error.details`. In either case, do not dispatch again. Restore access to
+the data folder and repeat the wait with the same ID.
+
+A coordinator can abandon a pending or interrupted dispatch without stopping a worker:
 
 ```bash
 prowl agents dispatch-abandon --dispatch "$dispatch_id" --reason "Superseded assignment"
@@ -1266,12 +1280,14 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects, and Prowl could not read it. `details.path` is the protected path; `details.reason` is `denied` (allow Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac: answer there, then try again) or `not_tried` (a repository root or Git folder that the command did not name: add the folder in Prowl on the Mac). |
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
-| `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
+| `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one. |
+| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
 | `DISPATCH_PENDING` | `agents dispatch` refused: the pane already holds a pending dispatch (`.error.details.record`). Wait for it, or `dispatch-abandon` it, before dispatching again. |
 | `DISPATCH_TARGET_BUSY` | `agents dispatch` refused: the pane's agent is working or blocked (`.error.details.observation`, `.signals`), or its input is not clear (`.error.details.input`: a draft or attachment with its text, input-method composition, a local edit in the last two seconds). Wait for `--until idle`, clear the input on Host, or pass `--on-draft replace` for a `replaceable` draft, then retry. |
 | `DISPATCH_ALREADY_TERMINAL` | `dispatch-abandon` targeted a record that already completed, was abandoned, or is gone. |
-| `DISPATCH_FAILED` / `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
+| `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
+| `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
 | `SOURCE_REQUIRED` | A caller-owned command such as `agents signal`, `workflow run` of a workflow with a `current` role, `workflow status` without a run id, or `workflow deliver` without `--run --step` could not map the socket peer ancestry to a Prowl pane. Run it inside the source pane without tmux/detached wrappers, or use an explicit selector where that command permits one. |
 | `AGENT_GONE` | The meaning is mode-specific: a signal caller disappeared, a dispatch worker became terminal, or a generic condition target closed. Inspect `.error.details.mode`; dispatch details retain a record, while condition details retain the requested condition and exact surface observation. |
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |
