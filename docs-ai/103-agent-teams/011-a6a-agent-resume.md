@@ -116,6 +116,77 @@ pane has a record and that a restart ends them all; its event order leaves out `
 
 - Gone records grow without a limit. Retention is not decided.
 - An undone close brings back a pane whose record is already `gone` (`pane-closed`), like its
-  dispatch. PR 2 must not resume a record whose `last_pane` is live again.
+  dispatch. PR 2 refuses a resume while that pane hosts an agent (`pane-live`).
 - An agent that ends before the detector first sees it keeps its record `live` until its
-  pane closes or Prowl starts again.
+  pane closes or Prowl starts again. PR 2 ends such a record when it is resumed.
+
+## PR 2: resume
+
+PR 2 adds `prowl agents resume <agent-id>` and makes an interrupted dispatch pending again
+when its agent comes back. The store keeps version 3: a resume changes the `state` and `body`
+of existing rows and writes two new events.
+
+- **Command.** `prowl agents resume <agent-id>` opens a background tab in the worktree of the
+  record and starts the Profile with its **current** settings and the resume form of its
+  runtime: `--resume <id>` for Claude Code, the `codex resume` subcommand (options after it)
+  for Codex, `--resume <id>` for the stub. It returns when the new pane hosts the agent of the
+  record, not when the pane is first idle (finding 5). The record keeps its agent ID, becomes
+  `live` with the new `last_pane`, and writes `agent.resumed` with the caller as the actor. The
+  result says that the current Profile settings were used.
+- **Refusals.** An unknown ID is `AGENT_NOT_FOUND`. A runtime without a resume form (Pi and
+  others) is `AGENT_RESUME_UNSUPPORTED`. Every other refusal is `AGENT_RESUME_REFUSED` with
+  `details.reason`:
+  - `session-unknown`: Prowl never had the session with `exact` confidence;
+  - `live`: the agent of the record still runs;
+  - `pane-live`: `last_pane` exists again (an undone close) **and hosts an agent**. A
+    `last_pane` with only a shell does not refuse: the agent crashed or exited, which is the
+    usual case for a resume, and the resume opens a new tab as always;
+  - `resuming`: another call resumes the same agent ID now. The second call opens no pane;
+  - `profile-deleted`, and `runtime-changed` when the Profile now runs another runtime (the
+    session does not exist there). A changed model or argument does not refuse;
+  - `worktree-missing`: the worktree is gone, archiving, or deleting;
+  - `worktree-changed`: the path now holds a worktree with another ID, root, or branch.
+- **A live record without an agent.** A record that is `live` while its pane has no agent (the
+  agent ended before the detector first saw it) ends as `gone` (`agent-exit`) first, and the
+  resume goes on.
+- **Failure.** When the new pane does not host the agent of the record in time, or the agent
+  starts and exits (a missing session file, a runtime that updated itself and quit), the
+  command fails with `AGENT_RESUME_FAILED`. Its details have the new pane ID and the cause.
+  The record stays `gone`, its dispatches stay `interrupted`, and the pane stays open so that
+  the caller can `prowl read` it. Prowl does not try again.
+- **Close and exit.** When a pane whose agent has a record closes, or that agent exits, its
+  dispatches become `interrupted` (actors `app.pane-closed`, `app.agent-gone`) if the runtime
+  can resume and the session is known. Otherwise they become `gone`, as in A3. The restart
+  rule of A3 does not change.
+- **Dispatch ownership.** When a dispatch binds to a pane with a live record, the binding JSON
+  saves `agent_id` next to the optional task field of A4b. A resume makes pending again only the
+  plain dispatches whose `agent_id` is the agent of the record: state machine event `resume`,
+  `interrupted` to `pending`, the binding moves to the new pane, event `dispatch.resumed`. A
+  dispatch that a later agent in the same pane got is not taken over. A workflow step stays
+  `interrupted`. A binding from before PR 2 has no `agent_id` and is never resumed. No
+  environment variable carries the dispatch ID: the resumed agent completes it from the new
+  pane through the binding.
+- **Finding the ID.** The details of `DISPATCH_INTERRUPTED` give the cause (`app.restart`,
+  `app.pane-closed`, `app.agent-gone`) and the `agent_id` of the binding.
+- **Hook session retry.** A hook session whose write failed stays pending and is written at
+  the next report or when the record ends, so a failed write does not leave the older session
+  as the latest one.
+- **Guidance.** The contracts, the manual, and the skill add `agents resume` to the recipe for
+  `DISPATCH_INTERRUPTED`, and `prowl message` to continue after it. A dispatch interrupted by a
+  closed pane needs the person's confirmation before a resume; Prowl never resumes by itself.
+
+Not in PR 2: an automatic resume after a restart (the Resume of a Mission), the resume of a
+workflow step, starting agents again when a layout is restored, refusing a resume for a
+Mission member (B1a), and A6b. The retention of gone records stays open; a resume adds no
+rows. The config root of the old Profile in the poll that sees a successor (PR 1 review) is
+existing behavior and stays: the record has already ended when that poll publishes.
+
+### Verification (planned)
+
+A `resume` scenario with `close` and `resume` operations and a `resumed` event, in the Swift
+harness and with real panes and the stub, with its quit variants. Unit tests for the arguments
+of the adapters, the state machine, each refusal, a Profile whose model changed, the owner of
+a dispatch (Profile A with X exits, B started by hand in the same pane gets Y, Prowl restarts:
+resuming A resumes X only), two concurrent resumes, and the hook retry with an injected write
+failure. On the final commit, one real resume each of Claude Code and Codex on the cheapest
+models.
