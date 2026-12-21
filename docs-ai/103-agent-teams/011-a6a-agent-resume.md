@@ -179,9 +179,12 @@ of existing rows and writes two new events.
 - **Rebinding.** The resume applies when the new pane hosts the agent, not when the call
   starts: it reads the interrupted dispatches of the record then, and the machine checks each
   one again, so a dispatch that was abandoned, settled, or moved meanwhile stays. The new
-  binding has the surface, target, and current evidence epoch of the new pane. A task keeps its
-  giver, body, and events and gets the next assignment, so an answer to the old one gets
-  `TASK_STALE_ASSIGNMENT`. One store call does the move (`AgentDispatchStore.rebind`), so that
+  binding has the surface, target, and current evidence epoch of the new pane. A task is copied
+  whole (giver, body, events, and the submissions, return reasons, and giver agent of A4c) and
+  only gets the next assignment, assigned at the time of the move, so an answer to the old one
+  gets `TASK_STALE_ASSIGNMENT`, evidence from before the move does not count, and the giver can
+  still accept or return the next answer. Submission numbers count answers, so a resume adds an
+  assignment and no submission. One store call does the move (`AgentDispatchStore.rebind`), so that
   `task move` of A4c can use it with its own machine event. The resumed agent gets no new
   pointer: the caller continues it with `prowl message`.
 - **Finding the ID.** The details of `DISPATCH_INTERRUPTED` give the cause (`app.restart`,

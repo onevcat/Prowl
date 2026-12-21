@@ -307,7 +307,7 @@ def validate(case):
     scripts = case["scripts"]
     require(set(scripts) - {"driver"} == set(roles), scripts.keys())
     events, owners, receipts, read = [], {}, {}, set()
-    messages = {}
+    messages, givers, versions, accepted = {}, {}, {}, set()
     used = set()
     # A6a: the state of each task, and the workflow steps, which a resume never moves.
     states, steps = {}, set()
@@ -347,6 +347,8 @@ def validate(case):
                 used.add((target, key))
                 owners[alias] = target
                 states[alias] = "pending"
+                givers[alias] = role
+                versions[alias] = 1
                 events.append(["bound", alias])
             elif op == "complete":
                 alias, summary = args
@@ -355,6 +357,23 @@ def validate(case):
                 states[alias] = "completed"
                 receipts[alias] = summary
                 events.append(["completed", alias])
+            elif op in ("inspect", "return", "unauthorized", "stale", "accept", "repeat-accept"):
+                alias = args[0]
+                require(alias in receipts and len(args) == (2 if op == "return" else 1), action)
+                require(role == (owners[alias] if op == "unauthorized" else givers[alias]), action)
+                require((alias in accepted) == (op == "repeat-accept"), action)
+                if op == "return":
+                    require(args[1] and versions[alias] <= 2, action)
+                    versions[alias] += 1
+                    states[alias] = "pending"
+                    del receipts[alias]
+                    read.discard(alias)
+                    events.append(["returned", alias])
+                elif op == "accept":
+                    accepted.add(alias)
+                    events.append(["accepted", alias])
+                elif op == "stale":
+                    require(versions[alias] > 1, action)
             elif op == "message":
                 alias, target, text, status = args
                 require(role == "driver" and alias and alias not in messages and target in roles and text, action)
@@ -415,6 +434,11 @@ class Replay:
         self.panes = {}
         self.ids = {}
         self.receipts = {}
+        self.summaries = dict(case["receipts"])
+        # A4c: the current assignment and the number of answers of each task, and its last return reason.
+        self.versions = {}
+        self.submissions = {}
+        self.reasons = {}
         self.expected = []
         self.jobs = {}
         self.drafts = {}
@@ -427,11 +451,10 @@ class Replay:
         self.held = {}
         self.states = {}
         self.restarted = False
-        # A6a: the agent record of each role, the current pane and assignment of each task, the
-        # cause of each interruption, and the actor of each dispatch event in order.
+        # A6a: the agent record of each role, the current pane of each task, the cause of each
+        # interruption, and the actor of each dispatch event in order.
         self.agent_ids = {}
         self.targets = {}
-        self.assignments = {}
         self.interrupted = {}
         self.actors = {}
         self.losing = {}
@@ -443,6 +466,10 @@ class Replay:
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+        if any(event == "returned" for event, _ in self.case["events"]):
+            (self.repo / "review.txt").write_text("untracked change")
+            self.head = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"],
+                                                text=True, env=app.env).strip()
         if any(a[0] == "workflow" for role in self.case["scripts"].values() for steps in role.values() for a in steps):
             workflow = self.repo / ".prowl/workflows/independent.pwlworkflow"
             workflow.mkdir(parents=True)
@@ -513,14 +540,15 @@ steps:
             expected = self.actors[index]
             require(actor.startswith("cli:") if expected == "cli:" else actor == expected, (index, log))
         require(len(set(self.ids.values())) == len(self.ids), self.ids)
-        states = {self.ids[alias]: "pending" if kind in ("bound", "resumed") else kind
+        state = {"bound": "pending", "resumed": "pending", "returned": "pending", "accepted": "completed"}
+        states = {self.ids[alias]: state.get(kind, kind)
                   for kind, alias in self.expected if not kind.startswith("message.")}
         require(rows == states, (rows, states))
 
     def check_receipt(self, alias, result):
         receipt = result["receipt"]
         require(receipt["id"] == self.ids[alias] and receipt["state"] == "completed"
-                and receipt["outcome"] == "succeeded" and receipt["summary"] == self.case["receipts"][alias], result)
+                and receipt["outcome"] == "succeeded" and receipt["summary"] == self.summaries[alias], result)
         require(self.receipts.setdefault(alias, receipt) == receipt, result)
 
     def check_wait(self, alias, result):
@@ -569,7 +597,7 @@ steps:
             if owner == role and alias in self.interrupted:
                 del self.interrupted[alias]
                 self.targets[alias] = pane
-                self.assignments[alias] += 1
+                self.versions[alias] += 1
                 self.expect("resumed", alias, "cli:")
 
     def after_local_edit(self, role):
@@ -648,10 +676,15 @@ steps:
         path = self.app.logs / self.panes[role] / "tasks.jsonl"
         key = self.ids[alias]
         def read():
-            return path.exists() and [r for r in command_results(path) if r.get("id") == key]
+            return path.exists() and [r for r in command_results(path) if r.get("id") == key and r.get("assignment") == self.versions[alias]]
 
         task, = wait_for(f"task read {key}", read)
-        require(task["assignment"] == self.assignments[alias] and task["prompt"] == self.prompts[alias]
+        raw = (path.parent / "input").read_bytes()
+        for verb in ("done", "fail"):
+            expected = f"prowl task {verb} {key} --assignment {self.versions[alias]} ".encode()
+            require(raw.count(expected) == 1, f"Missing or repeated {verb} pointer for {key}")
+        require(task.get("reason") == self.reasons.get(alias) and "submission" not in task, task)
+        require(task["assignment"] == self.versions[alias] and task["prompt"] == self.prompts[alias]
                 and task["state"] == "pending" and task["target"]["pane"]["id"] == self.panes[role], task)
         source = self.senders[alias]
         if source != "driver":
@@ -672,9 +705,24 @@ steps:
                 elif op == "wait":
                     commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
                 elif op in ("complete", "replay"):
-                    commands.append(["prowl", "task", "done", self.ids[args[0]],
-                                     "--assignment", str(self.assignments[args[0]]),
-                                     "--summary", self.case["receipts"][args[0]]])
+                    alias = args[0]
+                    commands.append(["prowl", "task", "done", self.ids[alias], "--assignment", str(self.versions[alias]),
+                                     "--summary", args[1] if op == "complete" else self.summaries[alias]])
+                elif op == "inspect":
+                    commands.append(["prowl", "task", "read", self.ids[args[0]]])
+                elif op in ("return", "stale", "unauthorized", "accept", "repeat-accept"):
+                    alias = args[0]
+                    # Submissions count answers and assignments count holders (A4c); a resume adds an
+                    # assignment and no submission (A6a).
+                    current = [str(self.versions[alias]), str(self.submissions[alias])]
+                    assignment, submission = ["1", "1"] if op == "stale" else current
+                    version = [self.ids[alias], "--assignment", assignment, "--submission", submission]
+                    if op == "return":
+                        self.after_local_edit(self.owners[alias])
+                        commands.append(["return", args[1], *version])
+                    else:
+                        mode = "refusal" if op in ("stale", "unauthorized") else "prowl"
+                        commands.append([mode, "task", "accept", *version])
                 elif op == "legacy":
                     commands.append(["refusal", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", "retry"])
                 elif op == "workflow":
@@ -705,7 +753,8 @@ steps:
             if not pane and op == "resume":
                 self.resume(args[0])
                 continue
-            if pane and op in ("dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
+            if pane and op in ("inspect", "return", "stale", "unauthorized", "accept", "repeat-accept",
+                               "dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
                 index += 1
@@ -727,7 +776,8 @@ steps:
                 self.ids[alias] = dispatch["id"]
                 self.prompts[alias] = prompt
                 self.targets[alias] = worker
-                self.assignments[alias] = 1
+                self.versions[alias] = 1
+                self.submissions[alias] = 0
                 self.expect("bound", alias, "pane:" + pane if pane else "cli:")
                 if op == "dispatch":
                     self.task_arrives(alias)
@@ -760,7 +810,36 @@ steps:
                 require(result["replayed"], result)
             elif op == "list":
                 require(result["caller"]["pane"]["id"] == pane, result)
+            elif op == "unauthorized":
+                require(result["error"]["code"] == "DISPATCH_SOURCE_MISMATCH", result)
+            elif op == "stale":
+                error = result["error"]
+                require(error["code"] == "TASK_STALE_ASSIGNMENT"
+                        and error["details"]["assignment"] == self.versions[args[0]]
+                        and error["details"]["submission"] == self.submissions[args[0]], result)
+            elif op == "return":
+                alias, reason = args
+                self.versions[alias] += 1
+                self.reasons[alias] = reason
+                del self.receipts[alias]
+                require(result["id"] == self.ids[alias] and result["state"] == "pending"
+                        and result["assignment"] == self.versions[alias] and not result["replayed"], result)
+                self.expect("returned", alias, "pane:" + pane)
+                self.task_arrives(alias)
+            elif op in ("inspect", "accept", "repeat-accept"):
+                alias, = args
+                require(result["id"] == self.ids[alias] and result["summary"] == self.summaries[alias]
+                        and result["submission"] == self.submissions[alias]
+                        and result["assignment"] == self.versions[alias]
+                        and result["facts"] == {"head": self.head, "changed_files": 1}, result)
+                if op != "inspect":
+                    require(result["decision"] == "accepted" and result["replayed"] == (op == "repeat-accept"), result)
+                    if op == "accept":
+                        self.expect("accepted", alias, "pane:" + pane)
             elif op == "complete":
+                self.summaries[args[0]] = args[1]
+                self.submissions[args[0]] += 1
+                require(result["submission"] == self.submissions[args[0]], result)
                 self.check_receipt(args[0], result)
                 require(not result["replayed"], result)
                 require(result["target"]["pane"]["id"] == pane == self.targets[args[0]], result)
@@ -873,8 +952,8 @@ def install_signal_handlers():
 if __name__ == "__main__":
     install_signal_handlers()
     names = sorted(path.stem for path in FIXTURES.glob("*.json"))
-    require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "resume"}.issubset(names),
-            "Missing required scenarios")
+    require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
+             "resume"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--scenario", choices=names)

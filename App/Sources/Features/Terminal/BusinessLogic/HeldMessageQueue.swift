@@ -65,15 +65,19 @@ final class HeldMessageQueue {
 
   func abandon(dispatchID: String, reason: String) async throws -> AgentDispatchMutationResult {
     guard let tasks else { throw AgentDispatchStoreError.notFound }
-    guard afterPaste[dispatchID] != nil else {
-      return try tasks.abandon(dispatchID: dispatchID, reason: reason)
+    let actor = CoordinationStore.actor
+    return try await afterSubmission(dispatchID) {
+      try CoordinationStore.$actor.withValue(actor) {
+        try tasks.abandon(dispatchID: dispatchID, reason: reason)
+      }
     }
+  }
+
+  func afterSubmission<T: Sendable>(_ id: String, _ operation: @escaping @MainActor () throws -> T) async throws -> T {
+    guard afterPaste[id] != nil else { return try operation() }
     return try await withCheckedThrowingContinuation { continuation in
-      // The paste runs in a different task. Preserve the abandoning caller's event source.
-      afterPaste[dispatchID]?.append { [actor = CoordinationStore.actor] in
-        CoordinationStore.$actor.withValue(actor) {
-          continuation.resume(with: Result { try tasks.abandon(dispatchID: dispatchID, reason: reason) })
-        }
+      afterPaste[id]?.append {
+        continuation.resume(with: Result { try operation() })
       }
     }
   }
@@ -94,7 +98,7 @@ final class HeldMessageQueue {
   func messages(for target: String) -> [Message] {
     // A draft can hold the first line indefinitely. Reclaim settled pointers behind
     // it before checking order or capacity, without touching durable messages.
-    queues[target]?.removeAll { [tasks] in $0.isTask && tasks?.isPendingTask($0.id) != true }
+    queues[target]?.removeAll { [tasks] in $0.isTask && tasks?.isPendingTask($0.id, assignment: $0.assignment) != true }
     if queues[target]?.isEmpty == true {
       queues[target] = nil
       stopRetryingIfEmpty()
@@ -116,7 +120,8 @@ final class HeldMessageQueue {
   }
 
   func isCurrent(_ message: Message) -> Bool {
-    queues[message.target]?.first == message && (!message.isTask || tasks?.isPendingTask(message.id) == true)
+    queues[message.target]?.first == message
+      && (!message.isTask || tasks?.isPendingTask(message.id, assignment: message.assignment) == true)
   }
 
   func enqueue(_ message: Message) throws {
@@ -202,7 +207,7 @@ final class HeldMessageQueue {
   private func remove(_ message: Message, exit: CoordinationStore.HeldMessageExit) {
     do {
       if message.isTask {
-        if case .dropped(let cause) = exit {
+        if case .dropped(let cause) = exit, tasks?.isPendingTask(message.id, assignment: message.assignment) == true {
           tasks?.dropPointer(id: message.id, cause: cause)
         }
         return

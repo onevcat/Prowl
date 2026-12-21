@@ -82,6 +82,7 @@ final class CoordinationStore {
     let target: String
     let text: String
     var isTask = false
+    var assignment: Int = 1
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
@@ -282,6 +283,46 @@ final class CoordinationStore {
     ).map { $0[0] }
   }
 
+  func applyTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String) throws {
+    let record = change.snapshot.record
+    guard let binding = change.snapshot.binding, let task = binding.task else { throw Failure.invalidRecord }
+    guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    func commit() throws {
+      let detail: String
+      let body: String
+      let time: Date
+      switch record {
+      case .pending:
+        (detail, body, time) = ("", "", task.assignedAt ?? Date())
+      case .completed(_, let outcome, _, _, let completed):
+        guard let current = task.current else { throw Failure.invalidRecord }
+        (detail, body, time) = (outcome.rawValue, current.body, completed)
+      case .abandoned(_, _, let cancelled, _):
+        guard let name = change.body?.name else { throw Failure.invalidRecord }
+        (detail, body, time) = ("", name, cancelled)
+      default: throw Failure.invalidRecord
+      }
+      try database.run(
+        """
+        UPDATE dispatches SET binding = ?, state = ?, changed = ?, detail = ?, body = ?
+        WHERE id = ? AND state = ?
+        """,
+        [
+          encoded, record.state.rawValue, String(time.timeIntervalSinceReferenceDate), detail, body,
+          record.id, previous.rawValue,
+        ])
+      try requireChange()
+      try event("dispatch." + change.kind, id: record.id, actor: actor)
+    }
+    if let body = change.body {
+      try writeBody(body.text, name: body.name) { _ in try commit() }
+    } else {
+      try database.transaction(commit)
+    }
+  }
+
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {
     guard
       let row = try database.run(
@@ -291,7 +332,7 @@ final class CoordinationStore {
     guard let created = Double(row[0]), let changed = Double(row[3]),
       let state = DispatchRecordState(rawValue: row[2])
     else { throw Failure.invalidRecord }
-    let binding = try JSONDecoder().decode(AgentDispatchBinding.self, from: Data(row[1].utf8))
+    var binding = try JSONDecoder().decode(AgentDispatchBinding.self, from: Data(row[1].utf8))
     let start = Date(timeIntervalSinceReferenceDate: created)
     let end = Date(timeIntervalSinceReferenceDate: changed)
     let record: AgentDispatchRecord
@@ -310,6 +351,10 @@ final class CoordinationStore {
     case .completed:
       guard let outcome = DispatchCompletionOutcome(rawValue: row[4]) else {
         throw Failure.invalidRecord
+      }
+      // A4b stored one completed answer, before submissions had numbers.
+      if let task = binding.task, task.submissions == nil {
+        binding.task?.submissions = [.init(assignment: task.assignment, outcome: outcome, facts: .init(), body: row[5])]
       }
       record = .completed(
         id: id, outcome: outcome, summary: try readBody(row[5]), createdAt: start, completedAt: end)

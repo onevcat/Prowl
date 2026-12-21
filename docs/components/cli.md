@@ -449,6 +449,28 @@ must be in the assigned pane. The old `agents dispatch-complete` command works
 only with one pending legacy assignment. Never infer an ID from the launch
 environment. Unprompted launches remain interactive.
 
+The pane that dispatched a task can also read it. Check the measured HEAD and
+changed file count (including untracked files), then compare the answer with
+the requested work. These facts describe the whole local worktree at submission.
+Missing values mean unknown, including for remote checkouts. The receipt is
+available to `agents wait` immediately. Adjudication is optional outside Missions.
+
+```bash
+prowl task read j0a23456789bc --json
+printf '%s' 'Add a regression test' | prowl task return j0a23456789bc --assignment 1 --submission 1 --reason -
+# After the next successful answer, read again before accepting.
+prowl task read j0a23456789bc --json
+prowl task accept j0a23456789bc --assignment 2 --submission 2
+```
+
+Use the exact assignment and submission you inspected. A return keeps the ID
+and sends the next assignment to the same live holder. A failure can be
+returned or cancelled. Two returns are allowed. To stop unfinished work, use
+`prowl task cancel <id> --assignment <n>`. Include `--submission <s>` if an
+answer exists. Cancellation does not terminate a process. A submitted receipt
+remains readable. Outside Prowl there is no verified giver pane. Use
+`agents dispatch-abandon` for an open dispatch.
+
 A pane keeps its agent between assignments. To hand a *new* task to an agent that is already
 running — a reviewer that should keep its context across rounds — dispatch into the pane
 instead of launching another Profile:

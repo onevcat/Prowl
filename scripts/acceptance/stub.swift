@@ -121,8 +121,10 @@ final class Stub {
     var trigger = String(text.prefix { !$0.isNewline })
     if trigger.hasPrefix("[Prowl] Task "), let id = trigger.split(separator: " ").dropFirst(2).first?.dropLast() {
       guard !text.contains("\n"), trigger.contains("prowl task read \(id)."),
-        trigger.contains("prowl task done \(id) --assignment 1"),
-        trigger.contains("prowl task fail \(id) --assignment 1") else { throw StubError.unexpectedInput(text) }
+        let number = trigger.components(separatedBy: "--assignment ").dropFirst().first?.split(separator: " ").first,
+        let assignment = Int(number), assignment > 0,
+        trigger.contains("prowl task done \(id) --assignment \(assignment) "),
+        trigger.contains("prowl task fail \(id) --assignment \(assignment) ") else { throw StubError.unexpectedInput(text) }
       try command(["task", "read", String(id), "--json"], output: "tasks.jsonl")
       trigger = "[Prowl] Task"
     }
@@ -132,6 +134,9 @@ final class Stub {
       if action == ["exit"] { return false }
       if action.first == "dispatch", action.count == 3 {
         try command(["agents", "dispatch", action[1], "--prompt", "-", "--json"], input: Data(action[2].utf8))
+      } else if action.first == "return", action.count == 7 {
+        try command(["task", "return"] + Array(action.dropFirst(2)) + ["--reason", "-", "--json"],
+          input: Data(action[1].utf8))
       } else if action.first == "refusal" {
         try command(Array(action.dropFirst()) + ["--json"], expectFailure: true)
       } else if action.first == "prowl", action.count > 1 {

@@ -169,6 +169,17 @@ struct GitClient {
     }
   }
 
+  /// Porcelain v1 quotes embedded newlines and puts a rename on one line.
+  nonisolated func changedFileCount(at url: URL) async throws -> Int {
+    let status = try await runGit(
+      operation: .diffNameStatus,
+      arguments: [
+        "-C", url.path(percentEncoded: false), "--no-optional-locks", "status",
+        "--porcelain=v1", "--renames", "--untracked-files=all", "--ignore-submodules=none",
+      ])
+    return status.split(separator: "\n").count
+  }
+
   nonisolated func isBareRepository(for repoRoot: URL) async throws -> Bool {
     let path = repoRoot.path(percentEncoded: false)
     let output = try await runGit(

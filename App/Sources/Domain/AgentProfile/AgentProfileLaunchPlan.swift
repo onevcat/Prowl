@@ -814,18 +814,18 @@ nonisolated enum AgentProfileLaunchPlanner {
 nonisolated enum AgentDispatchPrompt {
   static let injectedPrefix = "[Prowl] "
 
-  static func pointer(id: String) -> String {
+  static func pointer(id: String, assignment: Int = 1) -> String {
     "\(injectedPrefix)Task \(id). Read with prowl task read \(id). "
-      + "Only start work if the state is pending. " + answer(id: id)
+      + "Only start work if the state is pending. " + answer(id: id, assignment: assignment)
   }
 
   static func render(userPrompt: String, id: String) -> String {
     "\(userPrompt)\n\n---\nProwl task \(id). Check with prowl task read \(id).\n" + answer(id: id)
   }
 
-  private static func answer(id: String) -> String {
-    "Finish with prowl task done \(id) --assignment 1 --summary \"<result>\" "
-      + "or prowl task fail \(id) --assignment 1 --summary \"<reason>\"."
+  private static func answer(id: String, assignment: Int = 1) -> String {
+    "Finish with prowl task done \(id) --assignment \(assignment) --summary \"<result>\" "
+      + "or prowl task fail \(id) --assignment \(assignment) --summary \"<reason>\"."
   }
 }
 

@@ -1,14 +1,14 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states`, `two-workers`, `two-tasks`, `task-and-workflow` and `resume`, including a restart after every write.
+`delivery-states`, `message-states`, `two-workers`, `two-tasks`, `task-and-workflow`, `adjudicate` and `resume`, including a restart after every write.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step runs six full traces and 30 restart variants. CI allows 13 minutes,
+The step runs seven full traces and 35 restart variants. CI allows 13 minutes,
 about 1.5 times the 494 seconds measured in [#1272](https://github.com/onevcat/Prowl/actions/runs/50887584628/job/157075421692).
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
@@ -56,6 +56,11 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `message-states` has its own private app. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.
+
+`adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
+a decision by the worker, returns it with a reason, and checks the new pointer.
+A stale acceptance fails. Two identical acceptances produce one event. Each quit
+variant checks the receipt for its prefix, including the first answer before return.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 

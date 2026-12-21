@@ -61,7 +61,7 @@ struct CoordinationMachineTests {
     let moved = try interrupted.apply(.resume(pane), at: now)
     let expected = AgentDispatchBinding(
       surfaceID: pane.surfaceID, target: pane.target, evidenceEpoch: pane.evidenceEpoch,
-      task: .init(giver: "cli:1", body: "body", assignment: 2), agentID: "A")
+      task: .init(giver: "cli:1", body: "body", assignment: 2, assignedAt: now), agentID: "A")
     #expect(moved == .rebind(.pending(id: "d", createdAt: now), expected, kind: "dispatch.resumed"))
 
     // Another agent, no agent, and a workflow step are not resumed.
@@ -108,6 +108,7 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
+        "adjudicate",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -242,7 +243,8 @@ private final class CoordinationHarness {
       let result = try #require(response.data).decode(as: AgentWaitCommandPayload.self)
       guard case .dispatch(let value) = result else { throw Failure.malformed([alias]) }
       #expect(value.receipt.id == id)
-      #expect(value.receipt.summary == scenario.receipts[alias])
+      guard case .completed(_, _, let summary, _, _) = receipts[alias]?.record else { throw Failure.malformed([alias]) }
+      #expect(value.receipt.summary == summary)
       #expect(value.target == binding.target)
     }
   }
@@ -282,7 +284,8 @@ private final class CoordinationHarness {
     for alias in expected.sorted(by: { (ids[$0] ?? "") < (ids[$1] ?? "") }) {
       let id = try #require(ids[alias])
       let snapshot = try #require(store.snapshot(dispatchID: id))
-      #expect(snapshot.binding == assignments[alias]?.moved(to: pane))
+      let movedAt = Date(timeIntervalSinceReferenceDate: Double(tick))
+      #expect(snapshot.binding == assignments[alias]?.moved(to: pane, at: movedAt))
       assignments[alias] = snapshot.binding
       interrupted[alias] = nil
     }
@@ -303,7 +306,8 @@ private final class CoordinationHarness {
       try #require(ids[alias] == nil)
       if workflow { binding.purpose = .workflowStep }
       let id = try store.issue(taskBody: workflow ? nil : action[3]).record.id
-      try CoordinationStore.$actor.withValue(role) { try store.bind(dispatchID: id, binding: binding) }
+      let actor = bindings[role].map { "pane:" + $0.surfaceID.uuidString } ?? role
+      try CoordinationStore.$actor.withValue(actor) { try store.bind(dispatchID: id, binding: binding) }
       ids[alias] = id
       owners[alias] = target
       assignments[alias] = store.snapshot(dispatchID: id)?.binding
@@ -357,22 +361,81 @@ private final class CoordinationHarness {
       try #require(owners[alias] == role)
       try #require(states[role] == "working")
       let binding = try #require(bindings[role])
-      let summary = try #require(scenario.receipts[alias])
+      let summary = action.count == 3 ? action[2] : try #require(scenario.receipts[alias])
       // A resume moved the task to the current pane of the role, at the next assignment.
       try #require(assignments[alias]?.surfaceID == binding.surfaceID)
+      let version = try #require(assignments[alias]?.task?.assignment)
+      // Submissions count answers, not assignments: a resume adds an assignment and no submission.
+      let submitted = assignments[alias]?.task?.submissions?.count ?? 0
       let result = try store.answerTask(
-        id: id, caller: binding.surfaceID, assignment: assignments[alias]?.task?.assignment ?? 1,
-        outcome: .succeeded, summary: summary)
+        id: id, caller: binding.surfaceID, assignment: version,
+        outcome: .succeeded, summary: summary, facts: .init(head: "fixture", changedFiles: 1))
+      #expect(result.snapshot.binding?.task?.number == (action[0] == "replay" ? submitted : submitted + 1))
+      assignments[alias]?.task = result.snapshot.binding?.task
       #expect(result.snapshot.record.id == id)
       if action[0] == "replay" {
         #expect(result.replayed && result.snapshot == receipts[alias])
       } else {
         #expect(!result.replayed)
-        #expect(action[2] == summary)
+        #expect(result.snapshot.binding?.task?.current?.facts.changedFiles == 1)
         receipts[alias] = result.snapshot
         events.append(["completed", alias])
       }
     default: throw Failure.malformed(action)
+    }
+  }
+
+  private func review(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
+    let alias = action[1]
+    let id = try #require(ids[alias])
+    let caller = try #require(bindings[role]?.surfaceID)
+    let task = try #require(assignments[alias]?.task)
+    // The pointer is already durable in the task. A scheduled flush must not own the
+    // database when this trace immediately simulates a restart.
+    let queue = HeldMessageQueue(store: nil)
+    var lines: [String] = []
+    queue.attempt = { message in
+      lines.append(message.text)
+      return .delivered
+    }
+    let handler = TaskCommandHandler(
+      store: store,
+      resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: caller) },
+      queue: queue, available: { _ in true })
+    let command: TaskInput
+    switch action[0] {
+    case "inspect": command = .init(action: .read, id: id)
+    case "return":
+      command = .init(action: .return, id: id, assignment: task.assignment, submission: task.number, reason: action[2])
+    case "stale": command = .init(action: .accept, id: id, assignment: 1, submission: 1)
+    default: command = .init(action: .accept, id: id, assignment: task.assignment, submission: task.number)
+    }
+    let response = await handler.handle(
+      envelope: .init(output: .json, command: .task(command)), context: .init(callerProcessID: 1))
+    switch action[0] {
+    case "unauthorized": #expect(response.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    case "stale": #expect(response.error?.code == CLIErrorCode.taskStaleAssignment)
+    default:
+      let data = try #require(response.data).decode(as: TaskReadPayload.self)
+      let row = try #require(store.snapshot(dispatchID: id))
+      #expect(data.id == id)
+      if action[0] == "return" {
+        #expect(data.assignment == 2 && data.reason == action[2] && data.submission == nil)
+        await queue.flushAll()
+        #expect(lines == [AgentDispatchPrompt.pointer(id: id, assignment: 2)])
+        receipts.removeValue(forKey: alias)
+        events.append(["returned", alias])
+      } else {
+        #expect(data.facts == TaskFacts(head: "fixture", changedFiles: 1))
+        #expect(data.submission == task.number)
+        if action[0] != "inspect" {
+          #expect(data.decision == .accepted && data.submission == 2)
+          #expect(data.replayed == (action[0] == "repeat-accept"))
+          if action[0] == "accept" { events.append(["accepted", alias]) }
+          receipts[alias] = row
+        }
+      }
+      assignments[alias]?.task = row.binding?.task
     }
   }
 
@@ -433,6 +496,8 @@ private final class CoordinationHarness {
       let response = try await messages.send(String(repeating: "x", count: 4001), to: action[1], states: states)
       #expect(response.error?.code == CLIErrorCode.invalidArgument)
       #expect(messages.lines.isEmpty)
+    case ("inspect", 2), ("return", 3), ("accept", 2), ("repeat-accept", 2), ("unauthorized", 2), ("stale", 2):
+      try await review(action, as: role, store: store)
     case ("wait", 2):
       try #require(receipts[action[1]] != nil)
       try await wait(action[1])
@@ -476,6 +541,10 @@ private final class CoordinationHarness {
     if quitAfter == nil {
       #expect(waits == Set(scenario.receipts.keys))
       #expect(Set(receipts.keys) == waits)
+      for (alias, receipt) in receipts {
+        guard case .completed(_, _, let text, _, _) = receipt.record else { throw Failure.malformed([alias]) }
+        #expect(text == scenario.receipts[alias])
+      }
     }
     try closeAndCheckLog()
     recovered = true

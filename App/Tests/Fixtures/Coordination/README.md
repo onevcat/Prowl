@@ -12,6 +12,9 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
   finishes first, and the lead waits in issue order. T3 will replace this file
   with a reduced recording. Automatic wake-up belongs to A5a.
 - `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
+- `adjudicate` checks both versions of the same task across one return. The worker
+  redraws its empty composer after attempting the unauthorized decision so the stub
+  does not leave the previous command on screen as a draft.
 - `task-and-workflow` starts a current-role workflow with X open, receives Y,
   and settles Y, the step and X independently. The Swift harness drives the
   receipt bridge directly. Real panes run a local workflow and validate its token.
@@ -46,6 +49,10 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | `["hold", "draft", "other", "draft"]` | Bind a queued task without disturbing the draft or permission prompt. |
 | `["resume", "ask"]` | Wait for the queued pointer and verify its body. |
 | `["replay", "x"]` | Repeat the exact completion and compare the receipt. |
+| `["inspect", "x"]` | Read the current submission and its measured facts as giver. |
+| `["return", "x", "Add tests"]` | Return the answer and check the new pointer and reason. |
+| `["unauthorized", "x"]`, `["stale", "x"]` | Attempt acceptance as worker or with obsolete versions. |
+| `["accept", "x"]`, `["repeat-accept", "x"]` | Accept the current success and verify a retry has no effect. |
 | `["legacy", "y"]` | Try an ID-less completion and verify the refusal lists Y. |
 | `["workflow", "step"]`, `["deliver", "step"]` | Start the local workflow and deliver its brief. |
 | `["state", "working"]` | Report working, idle, permission, background, done or error. |

@@ -111,7 +111,7 @@ enum OutputRenderer {
         return
       }
 
-      if response.command == "task.read", let data = response.data,
+      if ["task.read", "task.accept", "task.return", "task.cancel"].contains(response.command), let data = response.data,
         let task = try? data.decode(as: TaskReadPayload.self)
       {
         print(taskReadText(task))
@@ -500,8 +500,16 @@ enum OutputRenderer {
 
   static func taskReadText(_ task: TaskReadPayload) -> String {
     let warning = task.state == .pending ? "" : " Do not start this task."
-    return "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)\n"
-      + task.prompt
+    var lines = ["Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"]
+    if let n = task.submission {
+      lines.append("HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")")
+      lines.append("Submission \(n) (\(task.outcome?.rawValue ?? "unknown")): \(task.summary ?? "")")
+    }
+    if let decision = task.decision { lines.append("Decision: \(decision.rawValue)") }
+    if task.replayed == true { lines.append("Replayed") }
+    if let reason = task.reason { lines.append("Return reason: \(reason)") }
+    lines.append(task.prompt)
+    return lines.joined(separator: "\n")
   }
 
   static func dispatchText(_ payload: AgentDispatchCommandPayload) -> String {
@@ -540,8 +548,9 @@ enum OutputRenderer {
 
   static func dispatchCompleteText(_ payload: DispatchCompleteCommandPayload) -> String {
     let replayed = payload.replayed ? " (replayed)" : ""
+    let version = payload.submission.map { ", submission \($0)" } ?? ""
     return [
-      "Completed dispatch \(payload.receipt.id): \(payload.receipt.outcome.rawValue)\(replayed)",
+      "Completed dispatch \(payload.receipt.id): \(payload.receipt.outcome.rawValue)\(version)\(replayed)",
       "  pane: \(payload.target.pane.id)",
       "  summary: \(payload.receipt.summary)",
     ].joined(separator: "\n")

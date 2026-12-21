@@ -113,6 +113,15 @@
       "$ref": "#/$defs/taskReadResponse"
     },
     {
+      "$ref": "#/$defs/taskAcceptResponse"
+    },
+    {
+      "$ref": "#/$defs/taskReturnResponse"
+    },
+    {
+      "$ref": "#/$defs/taskCancelResponse"
+    },
+    {
       "$ref": "#/$defs/taskDoneResponse"
     },
     {
@@ -7238,6 +7247,44 @@
             "gone",
             "abandoned"
           ]
+        },
+        "submission": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "summary": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "succeeded",
+            "failed"
+          ]
+        },
+        "decision": {
+          "enum": [
+            "accepted",
+            "cancelled"
+          ]
+        },
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "head": {
+              "type": "string"
+            },
+            "changed_files": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "reason": {
+          "type": "string"
+        },
+        "replayed": {
+          "type": "boolean"
         }
       }
     },
@@ -7293,6 +7340,186 @@
         }
       ]
     },
+    "taskAcceptResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.accept"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.accept.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.accept"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.accept.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskReturnResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.return"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.return.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.return"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.return.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskCancelResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.cancel"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.cancel.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.cancel"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.cancel.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskAnswerData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "receipt",
+        "replayed"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "receipt": {
+          "$ref": "#/$defs/dispatchCompletedRecord"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "submission": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "taskDoneResponse": {
       "oneOf": [
         {
@@ -7315,7 +7542,7 @@
               "const": "prowl.cli.task.done.v1"
             },
             "data": {
-              "$ref": "#/$defs/agentsDispatchCompleteData"
+              "$ref": "#/$defs/taskAnswerData"
             }
           }
         },
@@ -7367,7 +7594,7 @@
               "const": "prowl.cli.task.fail.v1"
             },
             "data": {
-              "$ref": "#/$defs/agentsDispatchCompleteData"
+              "$ref": "#/$defs/taskAnswerData"
             }
           }
         },

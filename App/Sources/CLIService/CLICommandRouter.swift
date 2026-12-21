@@ -128,7 +128,7 @@ final class CLICommandRouter {
     case .canvas: handler = canvasHandler
     }
     switch envelope.command {
-    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message:
+    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message, .task:
       let actor =
         resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
         ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"

@@ -6,6 +6,20 @@ import XCTest
 @testable import prowl
 
 final class AgentsCommandParsingTests: XCTestCase {
+  func testReviewVersionsAndReturnReason() throws {
+    let assignment = ["j123", "--assignment", "1"]
+    let args = assignment + ["--submission", "2"]
+    XCTAssertNil(try TaskCommand.Cancel.parse(assignment).submission)
+    XCTAssertEqual(try TaskCommand.Accept.parse(args).submission, 2)
+    XCTAssertThrowsError(try TaskCommand.Accept.parse(assignment))
+    let command = try TaskCommand.Return.parse(args + ["--reason", "-"])
+    XCTAssertThrowsError(try command.makeInput(terminal: true))
+    XCTAssertThrowsError(try command.makeInput(terminal: false) { Data("  ".utf8) })
+    let input = try command.makeInput(terminal: false) { Data("fix\nthis\n".utf8) }
+    XCTAssertEqual(input.reason, "fix\nthis")
+    XCTAssertEqual(input.submission, 2)
+  }
+
   func testTaskAnswersRequireTheIDVersionAndSummary() throws {
     XCTAssertEqual(try TaskCommand.Read.parse(["j123", "--json"]).id, "j123")
     let args = ["j123", "--assignment", "1", "--summary", "result"]

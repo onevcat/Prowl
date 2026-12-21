@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "roles": ["worker", "lead"],
+  "scripts": {
+    "lead": {
+      "start": [["dispatch", "x", "worker", "Review the change"]],
+      "revise": [["inspect", "x"], ["return", "x", "Add tests"]],
+      "approve": [["stale", "x"], ["accept", "x"]],
+      "again": [["repeat-accept", "x"], ["wait", "x"]]
+    },
+    "worker": {
+      "[Prowl] Task": [["state", "working"]],
+      "first": [["complete", "x", "First draft"]],
+      "check": [["unauthorized", "x"], ["state", "working"]],
+      "next": [["complete", "x", "Tests added"]]
+    }
+  },
+  "steps": [
+    ["lead", "start"], ["worker", "first"], ["worker", "check"],
+    ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"]
+  ],
+  "events": [
+    ["bound", "x"], ["completed", "x"], ["returned", "x"], ["completed", "x"], ["accepted", "x"]
+  ],
+  "receipts": {"x": "Tests added"}
+}

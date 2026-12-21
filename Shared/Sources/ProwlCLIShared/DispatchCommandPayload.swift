@@ -525,6 +525,7 @@ public struct AgentDispatchErrorDetails: Codable, Equatable, Sendable {
 }
 
 public struct DispatchCompleteCommandPayload: Codable, Equatable, Sendable {
+  public var submission: Int?
   public let target: TabTarget
   public let receipt: DispatchCompletedRecord
   public let replayed: Bool

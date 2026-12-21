@@ -541,7 +541,11 @@ extension AgentRecordTests {
     let answer = try store.answerTask(id: taskX, caller: resumed, assignment: 2, outcome: .succeeded, summary: "done")
     #expect(answer.snapshot.record.state == .completed)
     #expect(store.resumeDispatches(to: binding(resumed, agent: "A"), actor: "cli:2").isEmpty)
-    #expect(try store.coordination?.dispatch(id: taskX)?.binding == current.binding)
+    // The answer adds its submission (A4c) to the moved binding.
+    var answered = try #require(current.binding)
+    answered.task?.submissions = answer.snapshot.binding?.task?.submissions
+    #expect(answer.snapshot.binding == answered && answered.task?.number == 1)
+    #expect(try store.coordination?.dispatch(id: taskX)?.binding == answered)
   }
 
   /// The resume moves the dispatches when the new pane hosts the agent, not when the call starts:
@@ -586,6 +590,91 @@ extension AgentRecordTests {
     let answer = try fixture.dispatches.answerTask(
       id: kept, caller: newPane, assignment: 2, outcome: .succeeded, summary: "reviewed")
     #expect(answer.snapshot.record.state == .completed)
+  }
+
+  /// A4c with A6a: answer, `task return`, the launch of the worker ends, `agents resume`, answer again. The
+  /// resume copies the task (its submissions, return reason and giver agent stay) and changes only the
+  /// assignment and its time, so the giver can still decide on the new answer.
+  @Test func aReturnedTaskKeepsItsHistoryAcrossAResumeAndItsGiverStillDecides() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    fixture.dispatches.giverAgentID = { fixture.manager.agentRecords.agentIDsBySurfaceID[$0] }
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let giverAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: giver))
+    let workerAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let id = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try fixture.dispatch("review", to: worker)
+    }
+    let queue = HeldMessageQueue(store: nil)
+    queue.attempt = { _ in .delivered }
+    func task(_ input: TaskInput, as caller: UUID) async -> CommandResponse {
+      let handler = TaskCommandHandler(
+        store: fixture.dispatches,
+        resolveCaller: { _ in CallerPane(worktreeID: RecordFixture.worktree.id, surfaceID: caller) },
+        queue: queue, available: { _ in true })
+      return await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+    }
+
+    let first = await task(.init(action: .done, id: id, assignment: 1, summary: "first draft"), as: worker)
+    #expect(try first.data?.decode(as: DispatchCompleteCommandPayload.self).submission == 1)
+    let returned = await task(
+      .init(action: .return, id: id, assignment: 1, submission: 1, reason: "Add tests"), as: giver)
+    #expect(try returned.data?.decode(as: TaskReadPayload.self).assignment == 2)
+    await queue.flushAll()
+    let beforeResume = try #require(fixture.dispatches.snapshot(dispatchID: id)?.binding?.task)
+    #expect(beforeResume.giverAgentID == giverAgentID && beforeResume.submissions?.count == 1)
+
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    #expect(fixture.dispatches.snapshot(dispatchID: id)?.interruptionCause == .agentGone)
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.reportExactSession("S1", in: pane)
+    }
+    let resumeResponse = await handler.handle(envelope: RecordFixture.resume(workerAgentID))
+    #expect(resumeResponse.ok)
+    let newPane = try #require(fixture.launchedPanes.first)
+
+    let resumed = try #require(fixture.dispatches.snapshot(dispatchID: id))
+    #expect(resumed.record.state == .pending && resumed.binding?.surfaceID == newPane)
+    let moved = try #require(resumed.binding?.task)
+    var expected = beforeResume
+    expected.assignment = 3
+    expected.assignedAt = moved.assignedAt
+    #expect(moved == expected)
+    let movedAt = try #require(moved.assignedAt)
+    #expect(try movedAt > #require(beforeResume.assignedAt))
+    #expect(try fixture.owner.dispatch(id: id)?.binding == resumed.binding)
+    // The resumed worker reads the reason of the return at the new assignment.
+    let readResponse = await task(.init(action: .read, id: id), as: newPane)
+    let read = try #require(readResponse.data).decode(as: TaskReadPayload.self)
+    #expect(read.assignment == 3 && read.reason == "Add tests" && read.submission == nil)
+
+    // The old pane and the old assignment are refused; the new pane answers assignment 3.
+    let fromOldPane = await task(.init(action: .done, id: id, assignment: 3, summary: "stale"), as: worker)
+    #expect(fromOldPane.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    let oldAssignment = await task(.init(action: .done, id: id, assignment: 2, summary: "stale"), as: newPane)
+    #expect(oldAssignment.error?.code == CLIErrorCode.taskStaleAssignment)
+    let second = await task(.init(action: .done, id: id, assignment: 3, summary: "tests added"), as: newPane)
+    #expect(try second.data?.decode(as: DispatchCompleteCommandPayload.self).submission == 2)
+    let answered = try #require(fixture.dispatches.snapshot(dispatchID: id)?.binding?.task)
+    #expect(answered.assignment == 3 && answered.number == 2)
+    #expect(answered.submissions?.map(\.assignment) == [1, 3])
+    #expect(answered.submissions?.first?.returnBody == beforeResume.submissions?.first?.returnBody)
+    let afterAnswer = await task(.init(action: .done, id: id, assignment: 3, summary: "again"), as: worker)
+    #expect(afterAnswer.error?.code == CLIErrorCode.dispatchSourceMismatch)
+
+    // The giver adjudicates the answer of the resumed agent with the current versions.
+    let acceptResponse = await task(.init(action: .accept, id: id, assignment: 3, submission: 2), as: giver)
+    let accepted = try #require(acceptResponse.data).decode(as: TaskReadPayload.self)
+    #expect(accepted.decision == .accepted && accepted.summary == "tests added" && accepted.submission == 2)
+    #expect(
+      try fixture.dispatchEvents(id).map(\.[0]) == [
+        "dispatch.bound", "dispatch.completed", "dispatch.returned", "dispatch.interrupted", "dispatch.resumed",
+        "dispatch.completed", "dispatch.accepted",
+      ])
   }
 }
 

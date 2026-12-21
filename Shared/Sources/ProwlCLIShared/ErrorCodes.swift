@@ -34,6 +34,10 @@ nonisolated public enum CLIErrorCode {
   /// gone and the pane stays open; `details` has the pane and the cause.
   public static let agentResumeFailed = "AGENT_RESUME_FAILED"
   public static let taskIDRequired = "TASK_ID_REQUIRED"
+  public static let taskStaleSubmission = "TASK_STALE_SUBMISSION"
+  public static let taskInvalidDecision = "TASK_INVALID_DECISION"
+  public static let taskReturnLimit = "TASK_RETURN_LIMIT"
+  public static let taskHolderGone = "TASK_HOLDER_GONE"
   public static let taskStaleAssignment = "TASK_STALE_ASSIGNMENT"
   public static let dispatchContextRequired = "DISPATCH_CONTEXT_REQUIRED"
   public static let dispatchSourceMismatch = "DISPATCH_SOURCE_MISMATCH"
