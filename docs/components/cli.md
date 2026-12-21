@@ -969,7 +969,8 @@ JSON is `prowl.cli.skills.v1` with `data.action` = `list` | `install` | `uninsta
 `status` = `ok` | `skipped` | `conflict`, `reason` and `message` when not `ok`, `results[]`),
 and, for project scope, `.data.note`; `path` → `.data.skill.{id,name,audience,path}`.
 Reasons: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
-`occupied`.
+`source_not_app` (a synced folder and a CLI that does not run from the app bundle, for
+example with `PROWL_SKILLS_DIR`), `occupied`.
 `PROWL_SKILLS_DIR` points the command at a different skills root for development.
 Settings › Agents › CLI & Skills › **Agent Skills** offers the same user-scope actions
 from the GUI (Install / Remove / Repair / Replace per skill × detected target) and shows

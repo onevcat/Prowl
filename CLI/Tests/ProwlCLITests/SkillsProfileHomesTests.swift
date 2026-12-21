@@ -323,6 +323,38 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertFalse(try fixture.exclude().contains("/skills/prowl-cli"))
   }
 
+  func testSyncedFolderRefusesASourceOutsideAnAppBundleButALocalFolderAcceptsIt() throws {
+    let work = try connectWithSyncedSkills()
+    let local = try profile("Local", runtime: "codex", home: true)
+    let devRoot = fixture.base.appending(path: "dev-skills", directoryHint: .isDirectory)
+    let devSkill = devRoot.appending(path: "prowl-cli", directoryHint: .isDirectory)
+    try files.createDirectory(at: devSkill, withIntermediateDirectories: true)
+    try Data("---\nname: prowl-cli\ndescription: d.\n---\n".utf8).write(to: devSkill.appending(path: "SKILL.md"))
+    skills = try ProwlSkills.bundledForCLI(
+      executableURL: fixture.base.appending(path: "prowl"),
+      environment: ["PROWL_SKILLS_DIR": devRoot.path(percentEncoded: false)])
+    let excludeBefore = try fixture.exclude()
+
+    let change = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"]))
+    let statuses = Dictionary(uniqueKeysWithValues: try XCTUnwrap(change.profiles).map { ($0.name, $0) })
+    let synced = try XCTUnwrap(statuses["Work"])
+    XCTAssertEqual(synced.status, .conflict)
+    XCTAssertEqual(synced.reason, .sourceNotApp)
+    XCTAssertTrue(try XCTUnwrap(synced.message).contains("app bundle"))
+    XCTAssertNil(try? files.attributesOfItem(atPath: slot(work, "prowl-cli")))
+    XCTAssertEqual(try fixture.exclude(), excludeBefore, "No exclude line for a refused link")
+    XCTAssertEqual(statuses["Local"]?.status, .done, "A local skills folder accepts any source")
+    XCTAssertEqual(
+      try destination(slot(local, "prowl-cli")), devSkill.path(percentEncoded: false).trimmingTrailingPathSeparator())
+
+    let listed = try XCTUnwrap(try list().skills.first?.profiles.first { $0.name == "Work" })
+    XCTAssertEqual(listed.status, .conflict)
+    XCTAssertEqual(listed.reason, .sourceNotApp)
+
+    let removed = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    XCTAssertEqual(removed.profiles?.map(\.status), [.done], "Uninstall does not need an app bundle")
+  }
+
   func testMovingALocalSkillsFolderWithASkillLinkNamesTheUninstallStep() throws {
     let work = try profile("Work", runtime: "claude", home: true)
     let remote = try remotePath()

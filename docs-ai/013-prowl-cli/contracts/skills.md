@@ -97,7 +97,11 @@ Each profile is checked in this order before any change:
 3. In a synced folder, a slot that the sync repository tracks (`git ls-files` is not empty) →
    `conflict`, reason `tracked`; the message says that the copy is in the sync repository and that
    its deletion syncs to other Macs. A sync repository that Prowl cannot read →
-   `conflict`, reason `sync_unavailable`.
+   `conflict`, reason `sync_unavailable`. For `install` and `list`, a bundled skill that is not in
+   an app bundle (`<name>.app/Contents/Resources/skills/<skill id>`, for example a
+   `PROWL_SKILLS_DIR` root) → `conflict`, reason `source_not_app`, because a pull rejects such a
+   link; use the CLI of the Prowl app. A local skills folder accepts any source, and `uninstall`
+   does not check the source.
 4. The slot: absent → install; a link to this app → already installed; a dangling link → replace;
    a link to the same skill in another copy of the app
    (`<name>.app/Contents/Resources/skills/<skill id>`, for example Debug and Release) → replace;
@@ -182,7 +186,7 @@ link to another copy of the app, and two more:
 | `status` | Meaning |
 | --- | --- |
 | `skipped` | The home does not exist yet (`reason: home_missing`). |
-| `conflict` | `install` refuses this slot. `reason` is `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`, or `occupied`. |
+| `conflict` | `install` refuses this slot. `reason` is `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`, `source_not_app`, or `occupied`. |
 
 `reason` is required for `skipped` and `conflict` and forbidden otherwise. `destination` is
 required for `installed_different_source` and `broken`, optional for `conflict` (a foreign link),

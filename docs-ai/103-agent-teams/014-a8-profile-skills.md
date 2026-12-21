@@ -38,6 +38,9 @@ with the app version.
   creates the link; `uninstall` removes the link and then exactly that line. The exclude writer of
   setup is now the shared `ConfigSyncLocalExclude`. A slot that Git tracks is a conflict, because
   an exclude line has no effect on it; the message says that its deletion syncs to other Macs.
+  `install` also refuses a synced folder (`source_not_app`) when the bundled skill is not in an
+  app bundle, for example with `PROWL_SKILLS_DIR`: a pull accepts only links into an app bundle,
+  so such a link would not stay. A local skills folder accepts any source.
 - **Pull and link warnings.** Before this change, a pull validated the portable skills folder and
   rejected any link in it: it removed the managed home link and reported
   `PROFILE_FILE_CONFLICT`. Each sync also reported the bundled link as `LINKED_CONTENT`. Both now
@@ -47,7 +50,7 @@ with the app version.
 - **`list`.** Each skill has a `profiles` array (additive; the schema version stays
   `prowl.cli.skills.v1`). Its status adds `skipped` and `conflict` to the four link statuses,
   with a `reason`: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
-  or `occupied`.
+  `source_not_app`, or `occupied`.
 
 Codex with `CODEX_HOME` still reads `$HOME/.agents/skills` (Codex 0.179.0,
 `codex debug prompt-input`). A skill that is in a Codex profile home and in `~/.agents/skills` is

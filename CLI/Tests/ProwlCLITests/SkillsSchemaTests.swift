@@ -85,6 +85,7 @@ final class SkillsSchemaTests: XCTestCase {
       list(#"{\#(head),"status":"broken","synced":false,"destination":"/gone"}"#),
       list(#"{\#(head),"status":"skipped","synced":false,"reason":"home_missing"}"#),
       list(#"{\#(head),"status":"conflict","synced":false,"reason":"occupied","destination":"/mine"}"#),
+      list(#"{\#(head),"status":"conflict","synced":true,"reason":"source_not_app"}"#),
       install(#"{\#(head),"synced":false,"status":"ok","results":[\#(result)]}"#),
       install(#"{\#(head),"synced":true,"status":"conflict","reason":"tracked","message":"In the sync repository.","results":[]}"#),
     ]

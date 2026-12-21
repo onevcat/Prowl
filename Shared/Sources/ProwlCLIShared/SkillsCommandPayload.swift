@@ -129,6 +129,9 @@ public enum SkillsProfileReason: String, Codable, Equatable, Sendable {
   case syncUnavailable = "sync_unavailable"
   /// The sync repository tracks the slot.
   case tracked
+  /// The skills folder is synced, but the bundled skill is not in an app bundle (for example
+  /// `PROWL_SKILLS_DIR`), so sync would reject the link. `install` only.
+  case sourceNotApp = "source_not_app"
   /// A real file or folder, or a link that does not point into a Prowl app, is in the slot.
   case occupied
 }

@@ -4132,6 +4132,7 @@
         "skills_unsafe",
         "sync_unavailable",
         "tracked",
+        "source_not_app",
         "occupied"
       ]
     },

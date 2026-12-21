@@ -92,7 +92,8 @@ struct ProfileSkillHomes {
   // MARK: - Inspection
 
   /// Reads the home and its skills folder; it never writes. Slot problems are part of `problem`.
-  func inspect(_ eligible: Profile, skills: [BundledSkill]) -> Home {
+  /// `installing` adds the check that a synced folder gets only links into an app bundle.
+  func inspect(_ eligible: Profile, skills: [BundledSkill], installing: Bool) -> Home {
     let profile = eligible.summary
     let target = eligible.target
     let home = paths.dedicatedHome(for: profile.id)
@@ -145,6 +146,9 @@ struct ProfileSkillHomes {
               + "\(display(paths.config)). Check the sync with `prowl sync status`, then try again."))
       }
       tracked = found
+      if installing, let skill = skills.first(where: { !Self.hasAppSource($0) }) {
+        return result(synced: true, tracked: tracked, Self.sourceNotAppProblem(skill))
+      }
     }
 
     let partial = result(synced: synced, tracked: tracked, nil)
@@ -177,6 +181,19 @@ struct ProfileSkillHomes {
           ? .otherApp(destination: destination) : .foreignLink(destination: destination)
       }
     return (linkPath, slot)
+  }
+
+  /// A pull keeps a link in a synced folder only when it points into a Prowl app bundle.
+  static func hasAppSource(_ skill: BundledSkill) -> Bool {
+    ProwlSkills.isAppBundleSkillPath(ProwlSkillInstaller.sourcePath(skill), skillID: skill.id)
+  }
+
+  static func sourceNotAppProblem(_ skill: BundledSkill) -> Problem {
+    Problem(
+      status: .conflict, reason: .sourceNotApp,
+      message: "The skills folder is synced, and sync rejects a link to \(ProwlSkillInstaller.sourcePath(skill)), "
+        + "because this Prowl does not run from an app bundle (for example with PROWL_SKILLS_DIR). "
+        + "Use the CLI of the Prowl app, then try again.")
   }
 
   static func problem(for slot: Slot, path: String) -> Problem? {
