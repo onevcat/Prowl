@@ -84,6 +84,10 @@ Codex 0.177.3 with `gpt-6-luna`):
   surface before `applySnapshot: closing existing surfaces before restore`. An agent can meet
   this after a restart too. For now the caller waits for the restored tabs (the acceptance
   runner does). To do before G1.
+- From the hands-on use by onevclaw: an empty stdin gives `EMPTY_INPUT` with "Failed to read
+  the message from stdin as UTF-8", which names the wrong cause; the text output of a `queued`
+  line does not say that delivery is not certain; the text output names the pane by its full
+  UUID, not by the `pN` handle of `list` and `agents` (as in A1b).
 
 ## Refs
 
