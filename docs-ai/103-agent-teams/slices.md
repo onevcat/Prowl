@@ -204,7 +204,7 @@ command is useful alone.
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |
-| A6a | Durable agent identity and resume | M | A3 | Planned |
+| A6a | Durable agent identity and resume | M | A3 | [Spike done](011-a6a-agent-resume.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
 | A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |
@@ -456,7 +456,7 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   a resume intent). A dispatch that A3 marked interrupted becomes active again. Before this
   slice starts, a second small spike tests what the first one did not: the resume of a real
   Claude Code session and a real Codex session after a quit of the app, with the stand-in
-  script; its record is an amendment of this entry.
+  script; its record is an amendment of this entry ([011](011-a6a-agent-resume.md#spike-2-resume-after-a-quit-of-the-app)).
 - **Verify.** Scenario `resume`: close a pane, resume the agent, and its interrupted dispatch is
   active in the new pane; the same after a quit and a start of the instance. A runtime with no
   resume support returns a clear error. One time by hand for Claude Code and Codex: the resumed
