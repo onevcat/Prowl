@@ -60,6 +60,18 @@ seconds, and arrives as one line after the answer; a line behind a draft returns
 leaves the draft as it was; after a restart no held row remains and the store has the four
 events. The scenario uses the T1 format; T2 or A4b moves it to the shared format.
 
+A hands-on check ran once on `938fca592` with real agents, in a private Debug bundle and a
+throwaway repository, on the cheapest models (Claude Code 2.1.353 with `claude-haiku-5-5`,
+Codex 0.177.3 with `gpt-6-luna`):
+
+- Claude Code while answering: `delivered`. Claude Code held the line as its next input and
+  answered it after the running turn.
+- Claude Code on a Bash permission prompt: `queued`. Four seconds later the prompt was still on
+  screen and nothing had been typed. After the denial the line arrived and Claude answered it.
+- Codex while answering: `delivered`. Codex took the line into the running turn as a user
+  message (its session record has it 2.4 seconds after the prompt) and finished the turn with
+  an empty composer.
+
 ## Open items
 
 - After A6a gives an agent a durable identity, a held line could wait across a restart and go
