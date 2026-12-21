@@ -472,7 +472,7 @@ extension SkillsCommandExecutor {
       return entry(path: slotPath, problem.status == .skipped ? .skipped : .conflict, reason: problem.reason)
     }
     guard let profileHomes else { return entry(path: slotPath, .notInstalled) }
-    if home.synced, !ProfileSkillHomes.hasAppSource(skill) {
+    if home.synced, !profileHomes.hasAppSource(skill) {
       return entry(path: slotPath, .conflict, reason: .sourceNotApp)
     }
     let (path, slot) = profileHomes.slot(home, skill: skill)

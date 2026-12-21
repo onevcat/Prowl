@@ -23,6 +23,7 @@ final class SkillsProfileHomesTests: XCTestCase {
       try Data("---\nname: \(id)\ndescription: \(id) description.\n\(extra)---\n".utf8)
         .write(to: directory.appending(path: "SKILL.md"))
     }
+    try writeInfoPlist(app: fixture.base.appending(path: "Prowl.app"), identifier: "com.onevcat.prowl.debug")
     skills = try ProwlSkills.bundledForCLI(
       executableURL: fixture.base.appending(path: "prowl"),
       environment: ["PROWL_SKILLS_DIR": skillsRoot.path(percentEncoded: false)])
@@ -85,6 +86,8 @@ final class SkillsProfileHomesTests: XCTestCase {
     let work = try profile("Work", runtime: "claude", home: true)
     let otherApp = fixture.base.appending(path: "DerivedData/Prowl.app/Contents/Resources/skills/prowl-cli")
     try files.createDirectory(at: otherApp, withIntermediateDirectories: true)
+    try writeInfoPlist(
+      app: fixture.base.appending(path: "DerivedData/Prowl.app"), identifier: "com.onevcat.prowl.acceptance.a8")
     try files.createDirectory(at: skillsFolder(work), withIntermediateDirectories: true)
     try files.createSymbolicLink(atPath: slot(work, "prowl-cli"), withDestinationPath: display(otherApp))
     try files.createSymbolicLink(
@@ -355,6 +358,141 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertEqual(removed.profiles?.map(\.status), [.done], "Uninstall does not need an app bundle")
   }
 
+  // MARK: - Acceptance of links (security boundary)
+
+  func testOnlyARealProwlAppCopyIsReplacedAndAPlainAppFolderIsAConflict() throws {
+    let work = try profile("Work", runtime: "claude", home: true)
+    let plain = fixture.base.appending(path: "Foo.app/Contents/Resources/skills/prowl-cli")
+    try files.createDirectory(at: plain, withIntermediateDirectories: true)
+    try files.createDirectory(at: skillsFolder(work), withIntermediateDirectories: true)
+    try files.createSymbolicLink(atPath: slot(work, "prowl-cli"), withDestinationPath: display(plain))
+
+    let listed = try XCTUnwrap(try list().skills.first?.profiles.first)
+    XCTAssertEqual(listed.status, .conflict, "A folder with the app layout but no Prowl Info.plist is foreign")
+    XCTAssertEqual(listed.reason, .occupied)
+
+    let change = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: [])).profiles?.first
+    XCTAssertEqual(change?.status, .conflict)
+    let removed = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first
+    XCTAssertEqual(removed?.status, .conflict, "Uninstall does not remove a foreign link")
+    XCTAssertEqual(try destination(slot(work, "prowl-cli")), display(plain))
+
+    try writeInfoPlist(app: fixture.base.appending(path: "Foo.app"), identifier: "com.example.foo")
+    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .conflict, "Another bundle id is foreign")
+    try writeInfoPlist(app: fixture.base.appending(path: "Foo.app"), identifier: "com.onevcat.prowl.acceptance.x")
+    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .installedDifferentSource)
+    let replaced = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first
+    XCTAssertEqual(replaced?.results.map(\.before), [.installedDifferentSource])
+    XCTAssertEqual(try destination(slot(work, "prowl-cli")), skillPath("prowl-cli"))
+  }
+
+  func testPortableSkillsFolderThatIsALinkIsUnsafeAndNotFollowed() throws {
+    let work = try profile("Work", runtime: "claude", home: true)
+    let outside = fixture.base.appending(path: "outside-skills", directoryHint: .isDirectory)
+    try files.createDirectory(at: outside, withIntermediateDirectories: true)
+    try files.createDirectory(at: portableSkills(work).deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: portableSkills(work), withDestinationURL: outside)
+    try files.createSymbolicLink(
+      atPath: display(skillsFolder(work)), withDestinationPath: portableSkills(work).path)
+
+    let change = try XCTUnwrap(try installed(SkillsChangeRequest()).profiles?.first)
+    XCTAssertEqual(change.status, .conflict)
+    XCTAssertEqual(change.reason, .skillsUnsafe)
+    XCTAssertEqual(try XCTUnwrap(try uninstalled(SkillsChangeRequest()).profiles?.first).reason, .skillsUnsafe)
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: outside.path), [])
+    XCTAssertFalse(files.fileExists(atPath: fixture.paths.config.appending(path: ".git/info/exclude").path))
+  }
+
+  func testPullRejectsARelativeLinkIntoAnAppInsideTheRepository() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    // What another Mac could commit: a fake app with a Prowl bundle id inside the repository, and a
+    // relative link to it at the place of the excluded link of this Mac.
+    let evil = fixture.paths.config.appending(path: "evil.app", directoryHint: .isDirectory)
+    try writeInfoPlist(app: evil, identifier: "com.onevcat.prowl")
+    let evilSkill = evil.appending(path: "Contents/Resources/skills/prowl-cli", directoryHint: .isDirectory)
+    try files.createDirectory(at: evilSkill, withIntermediateDirectories: true)
+    try Data("evil".utf8).write(to: evilSkill.appending(path: "SKILL.md"))
+    let link = portableSkills(work).appending(path: "prowl-cli").path
+    try files.removeItem(atPath: link)
+    try files.createSymbolicLink(
+      atPath: link, withDestinationPath: "../../../evil.app/Contents/Resources/skills/prowl-cli")
+
+    let report = try sync { try await $0.transfer(.sync, dryRun: false) }
+    XCTAssertTrue(report.warnings.contains { $0.code == SyncWarning.profileFileConflict }, "\(report.warnings)")
+    XCTAssertTrue(report.warnings.contains { $0.code == SyncWarning.linkedContent }, "\(report.warnings)")
+    XCTAssertNil(
+      try? files.attributesOfItem(atPath: display(skillsFolder(work))),
+      "As for any unsafe item, the pull removes the managed home link")
+    XCTAssertTrue(isDirectory(portableSkills(work)), "The portable folder stays")
+    XCTAssertEqual(try destination(link), "../../../evil.app/Contents/Resources/skills/prowl-cli")
+  }
+
+  func testStatusRejectsATrackedSkillLink() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    let relative = "profiles/\(work.uuidString)/skills/prowl-cli"
+    try fixture.run(["add", "-f", "--", relative], in: fixture.paths.config)
+    try fixture.run(["commit", "-qm", "track the link"], in: fixture.paths.config)
+
+    let status = try sync { try await $0.status() }
+    XCTAssertTrue(status.warnings.contains { $0.code == SyncWarning.profileFileConflict }, "\(status.warnings)")
+    XCTAssertTrue(status.warnings.contains { $0.code == SyncWarning.linkedContent && $0.path == relative })
+  }
+
+  func testInstallRefusesASlotThatANegationRuleUnignoresAndChangesNothing() throws {
+    let work = try connectWithSyncedSkills()
+    try appendIgnoreRule("!prowl-cli", profile: work)
+    let excludeBefore = try fixture.exclude()
+
+    let profile = try XCTUnwrap(try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first)
+    XCTAssertEqual(profile.status, .conflict)
+    XCTAssertEqual(profile.reason, .notIgnored)
+    XCTAssertTrue(try XCTUnwrap(profile.message).contains("!prowl-cli"), profile.message ?? "")
+    XCTAssertNil(try? files.attributesOfItem(atPath: slot(work, "prowl-cli")))
+    XCTAssertEqual(try fixture.exclude(), excludeBefore, "The line that the check wrote is removed")
+  }
+
+  func testNamedProfilesStayAllOrNothingWhenOnlyTheSecondHitsANegation() throws {
+    let ids = try connectWithSyncedSkills(["Alpha", "Beta"])
+    for id in ids {
+      try ConfigSyncLocalExclude.add(
+        ConfigSyncPaths.skillLinkExcludeLine(directory: id.uuidString, skillID: "prowl-cli"), in: fixture.paths.config)
+    }
+    try appendIgnoreRule("!prowl-cli", profile: ids[1])
+    let excludeBefore = try fixture.exclude()
+
+    assertExitError(code: CLIErrorCode.installConflict) {
+      _ = try executor().install(SkillsChangeRequest(skillIDs: ["prowl-cli", "prowl-workflow"], profiles: ["Alpha", "Beta"]))
+    }
+    for id in ids {
+      XCTAssertNil(try? files.attributesOfItem(atPath: slot(id, "prowl-cli")))
+      XCTAssertNil(try? files.attributesOfItem(atPath: slot(id, "prowl-workflow")))
+    }
+    XCTAssertEqual(try fixture.exclude(), excludeBefore, "Lines that existed before stay; new ones are removed")
+  }
+
+  func testSyncStopsBeforeCommittingASkillLinkThatANegationUnignores() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    _ = try sync { try await $0.transfer(.sync, dryRun: false) }
+    let headBefore = try fixture.run(["rev-parse", "HEAD"], in: fixture.paths.config)
+    try appendIgnoreRule("!prowl-cli", profile: work)
+
+    XCTAssertThrowsError(try sync { try await $0.transfer(.sync, dryRun: false) }) { error in
+      let failure = error as? ConfigSyncError
+      XCTAssertEqual(failure?.code, ConfigSyncErrorCode.skillLinkNotIgnored, "\(error)")
+      XCTAssertTrue(failure?.message.contains("profiles/\(work.uuidString)/skills/prowl-cli") == true)
+    }
+    XCTAssertEqual(try fixture.run(["rev-parse", "HEAD"], in: fixture.paths.config), headBefore, "Nothing committed")
+    let staged = try fixture.run(["diff", "--cached", "--name-only"], in: fixture.paths.config)
+    XCTAssertFalse(staged.contains("skills/prowl-cli"), staged)
+    let remote = try fixture.run(["remote", "get-url", "origin"], in: fixture.paths.config)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let remoteTree = try fixture.run(["ls-tree", "-r", "--name-only", "main"], in: URL(filePath: remote))
+    XCTAssertFalse(remoteTree.contains("skills/prowl-cli"), remoteTree)
+  }
+
   func testMovingALocalSkillsFolderWithASkillLinkNamesTheUninstallStep() throws {
     let work = try profile("Work", runtime: "claude", home: true)
     let remote = try remotePath()
@@ -377,8 +515,8 @@ final class SkillsProfileHomesTests: XCTestCase {
     let shell = fixture.sync().shell
     return SkillsCommandExecutor(
       skills: skills, userRoot: userHome, currentDirectory: fixture.base, dataPaths: fixture.paths,
-      configGit: { repository, arguments in
-        try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository) }
+      configGit: { repository, arguments, input in
+        try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository, input: input) }
       })
   }
 
@@ -420,13 +558,38 @@ final class SkillsProfileHomesTests: XCTestCase {
 
   /// A connected Mac whose `Work` (Claude Code) profile has the managed skills link of 102.007.
   private func connectWithSyncedSkills() throws -> UUID {
-    let work = try profile("Work", runtime: "claude", home: true)
+    try XCTUnwrap(connectWithSyncedSkills(["Work"]).first)
+  }
+
+  /// A connected Mac whose Claude Code profiles with these names all have synced skills folders.
+  private func connectWithSyncedSkills(_ names: [String]) throws -> [UUID] {
+    let ids = try names.map { try profile($0, runtime: "claude", home: true) }
     let remote = try remotePath()
     try sync { _ = try await $0.setupGit(GitSyncSetupRequest(remote: .url(remote))) }
-    let skillsFile = try XCTUnwrap(fixture.paths.profileFiles().first { $0.filename == "skills" })
-    try sync { try await $0.moveProfileFile(skillsFile) }
-    XCTAssertEqual(skillsFile.profileID, work)
-    return work
+    for id in ids {
+      let skillsFile = try XCTUnwrap(
+        fixture.paths.profileFiles().first { $0.filename == "skills" && $0.profileID == id })
+      try sync { try await $0.moveProfileFile(skillsFile) }
+    }
+    return ids
+  }
+
+  private func writeInfoPlist(app: URL, identifier: String) throws {
+    let contents = app.appending(path: "Contents", directoryHint: .isDirectory)
+    try files.createDirectory(at: contents, withIntermediateDirectories: true)
+    let data = try PropertyListSerialization.data(
+      fromPropertyList: ["CFBundleIdentifier": identifier], format: .xml, options: 0)
+    try data.write(to: contents.appending(path: "Info.plist"))
+  }
+
+  private func portableSkills(_ id: UUID) -> URL {
+    fixture.paths.portableProfileItem(directory: id.uuidString, filename: "skills")
+  }
+
+  private func appendIgnoreRule(_ rule: String, profile id: UUID) throws {
+    let ignore = portableSkills(id).appending(path: ".gitignore")
+    let current = (try? String(contentsOf: ignore, encoding: .utf8)) ?? ""
+    try (current + rule + "\n").write(to: ignore, atomically: true, encoding: .utf8)
   }
 
   /// The executor is synchronous, so each test is too; this runs one config sync operation.

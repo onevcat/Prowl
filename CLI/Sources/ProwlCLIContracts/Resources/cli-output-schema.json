@@ -4267,6 +4267,7 @@
         "sync_unavailable",
         "tracked",
         "source_not_app",
+        "not_ignored",
         "occupied"
       ]
     },

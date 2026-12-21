@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated public enum ProwlSkillAudience: String, Codable, Equatable, Sendable {
@@ -70,14 +71,42 @@ nonisolated public enum ProwlSkills {
     )
   }
 
-  /// `true` when `path` has the layout of a bundled skill in any copy of the app:
-  /// `<name>.app/Contents/Resources/skills/<skillID>`. The path does not have to exist.
-  public static func isAppBundleSkillPath(_ path: String, skillID: String) -> Bool {
-    let components = URL(filePath: path).standardizedFileURL.pathComponents.filter { $0 != "/" }
+  /// The bundle identifier of the app and the prefix of its other builds (Debug is
+  /// `com.onevcat.prowl.debug`, acceptance copies are `com.onevcat.prowl.acceptance.*`).
+  public static let appBundleIdentifier = "com.onevcat.prowl"
+
+  /// `true` when `path` is the skill `skillID` in a real copy of the Prowl app: one rule for the
+  /// install source, for a link to another app copy, and for a link that a sync keeps.
+  ///
+  /// - The path is absolute.
+  /// - Its real path (all links resolved) exists and is not inside `root`, so content of the sync
+  ///   repository (`<root>/config`) cannot pass.
+  /// - The real path is `<name>.app/Contents/Resources/skills/<skillID>`, and that `.app` has a
+  ///   `Contents/Info.plist` whose `CFBundleIdentifier` is `com.onevcat.prowl` or starts with
+  ///   `com.onevcat.prowl.`.
+  public static func isProwlAppSkill(_ path: String, skillID: String, outside root: URL) -> Bool {
+    guard path.hasPrefix("/"), let real = realPath(path) else { return false }
+    let rootPath = realPath(root.path(percentEncoded: false)) ?? root.standardizedFileURL.path(percentEncoded: false)
+    let trimmedRoot = rootPath.trimmingTrailingPathSeparator()
+    guard real != trimmedRoot, !real.hasPrefix(trimmedRoot + "/") else { return false }
+    let components = URL(filePath: real).pathComponents.filter { $0 != "/" }
     guard components.count >= 5 else { return false }
     let tail = Array(components.suffix(5))
-    return tail[0].count > ".app".count && tail[0].hasSuffix(".app")
-      && tail[1] == "Contents" && tail[2] == "Resources" && tail[3] == resourcesDirectoryName && tail[4] == skillID
+    guard tail[0].count > ".app".count, tail[0].hasSuffix(".app"), tail[1] == "Contents", tail[2] == "Resources",
+      tail[3] == resourcesDirectoryName, tail[4] == skillID
+    else { return false }
+    let app = URL(filePath: "/" + components.dropLast(4).joined(separator: "/"), directoryHint: .isDirectory)
+    guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+      let identifier = plist["CFBundleIdentifier"] as? String
+    else { return false }
+    return identifier == appBundleIdentifier || identifier.hasPrefix(appBundleIdentifier + ".")
+  }
+
+  private static func realPath(_ path: String) -> String? {
+    guard let resolved = Darwin.realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
   }
 
   public static func skill(id: String, resourcesURL: URL) throws -> BundledSkill? {

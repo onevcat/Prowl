@@ -882,6 +882,7 @@ enum OutputRenderer {
     case (.conflict, .tracked?): skillsColumn("conflict (tracked in sync)").red
     case (.conflict, .syncUnavailable?): skillsColumn("conflict (sync repository)").red
     case (.conflict, .sourceNotApp?): skillsColumn("conflict (not an app bundle)").red
+    case (.conflict, .notIgnored?): skillsColumn("conflict (not ignored by Git)").red
     case (.conflict, .homeUnsafe?): skillsColumn("conflict (home folder)").red
     case (.conflict, .skillsUnsafe?): skillsColumn("conflict (skills folder)").red
     case (.conflict, _) where profile.destination != nil: skillsColumn("conflict (linked elsewhere)").red

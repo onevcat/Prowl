@@ -8,15 +8,15 @@ import ProwlCLIShared
 /// in the user home: Prowl never creates a home, never follows an unexpected link, and replaces
 /// only a link that points into a copy of the Prowl app.
 struct ProfileSkillHomes {
-  /// Runs `git` with arguments in a repository.
-  typealias Git = @Sendable (URL, [String]) throws -> ConfigSyncProcessOutput
+  /// Runs `git` with arguments and standard input in a repository.
+  typealias Git = @Sendable (URL, [String], Data) throws -> ConfigSyncProcessOutput
 
   let paths: ConfigSyncPaths
   let git: Git
 
-  static let liveGit: Git = { repository, arguments in
+  static let liveGit: Git = { repository, arguments, input in
     let shell = try ConfigSyncShell.current()
-    return try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository) }
+    return try CLIExecution.blockingAwait { try await shell.git(arguments, repository: repository, input: input) }
   }
 
   struct Problem: Equatable {
@@ -138,15 +138,10 @@ struct ProfileSkillHomes {
     var tracked: Set<String> = []
     if synced {
       guard let found = trackedPaths(profile) else {
-        return result(
-          synced: true,
-          Problem(
-            status: .conflict, reason: .syncUnavailable,
-            message: "\(display(skillsDirectory)) is synced, but Prowl cannot read the Git state of "
-              + "\(display(paths.config)). Check the sync with `prowl sync status`, then try again."))
+        return result(synced: true, syncUnavailableProblem(skillsDirectory))
       }
       tracked = found
-      if installing, let skill = skills.first(where: { !Self.hasAppSource($0) }) {
+      if installing, let skill = skills.first(where: { !hasAppSource($0) }) {
         return result(synced: true, tracked: tracked, Self.sourceNotAppProblem(skill))
       }
     }
@@ -158,15 +153,51 @@ struct ProfileSkillHomes {
         return result(synced: synced, tracked: tracked, problem)
       }
     }
+    if installing, synced, let problem = ignorePreflight(partial, skills: skills) {
+      return result(synced: synced, tracked: tracked, problem)
+    }
     return partial
+  }
+
+  /// An exact exclude line does not prove that Git ignores a path (a negation in a `.gitignore`
+  /// wins). So Prowl writes the missing lines, asks Git about every slot of the home in one
+  /// `check-ignore` call, and removes the lines that it wrote. Nothing stays changed, so a batch of
+  /// homes stays all or nothing; `install` writes the lines again.
+  private func ignorePreflight(_ home: Home, skills: [BundledSkill]) -> Problem? {
+    guard !skills.isEmpty else { return nil }
+    let added = skills.map { excludeLine(home, $0) }.filter { !ConfigSyncLocalExclude.contains($0, in: paths.config) }
+    defer {
+      for line in added { try? ConfigSyncLocalExclude.remove(line, in: paths.config) }
+    }
+    let relative = skills.map { relativeSlot(home, $0) }
+    guard (try? added.forEach { try ConfigSyncLocalExclude.add($0, in: paths.config) }) != nil,
+      let output = try? git(paths.config, ConfigSyncIgnoreCheck.arguments, ConfigSyncIgnoreCheck.input(relative)),
+      let results = ConfigSyncIgnoreCheck.parse(output, paths: relative)
+    else { return syncUnavailableProblem(home.skillsDirectory) }
+    let staged = relative.filter { results[$0]?.ignored != true }
+    guard !staged.isEmpty else { return nil }
+    let described = staged.map { path in results[path]?.rule.map { "\(path) (rule \($0))" } ?? path }
+    return Problem(
+      status: .conflict, reason: .notIgnored,
+      message: "Git would store \(described.joined(separator: ", ")) in the sync repository although "
+        + ".git/info/exclude ignores it, for example because of a `!` rule in a .gitignore. "
+        + "Fix the ignore rule, then try again.")
+  }
+
+  private func syncUnavailableProblem(_ skillsDirectory: URL) -> Problem {
+    Problem(
+      status: .conflict, reason: .syncUnavailable,
+      message: "\(display(skillsDirectory)) is synced, but Prowl cannot read the Git state of "
+        + "\(display(paths.config)). Check the sync with `prowl sync status`, then try again.")
   }
 
   /// The slot of one skill. In a synced folder, a path that Git tracks is `tracked` whatever it is.
   func slot(_ home: Home, skill: BundledSkill) -> (path: String, slot: Slot) {
     let linkPath = Self.display(home.skillsDirectory.appending(path: skill.id, directoryHint: .notDirectory))
     if home.synced {
-      let relative = "profiles/\(home.profile.directory)/skills/\(skill.id)"
-      if home.tracked.contains(where: { $0 == relative || $0.hasPrefix(relative + "/") }) {
+      let relative = relativeSlot(home, skill)
+      let folder = "profiles/\(home.profile.directory)/skills"
+      if home.tracked.contains(where: { $0 == relative || $0.hasPrefix(relative + "/") || $0 == folder }) {
         return (linkPath, .tracked)
       }
     }
@@ -177,22 +208,22 @@ struct ProfileSkillHomes {
       case .broken(_, let destination): .broken(destination: destination)
       case .installedDifferentSource(_, nil): .realItem
       case .installedDifferentSource(_, let destination?):
-        ProwlSkills.isAppBundleSkillPath(destination, skillID: skill.id)
+        ProwlSkills.isProwlAppSkill(destination, skillID: skill.id, outside: paths.root)
           ? .otherApp(destination: destination) : .foreignLink(destination: destination)
       }
     return (linkPath, slot)
   }
 
-  /// A pull keeps a link in a synced folder only when it points into a Prowl app bundle.
-  static func hasAppSource(_ skill: BundledSkill) -> Bool {
-    ProwlSkills.isAppBundleSkillPath(ProwlSkillInstaller.sourcePath(skill), skillID: skill.id)
+  /// A pull keeps a link in a synced folder only when it points into a real Prowl app.
+  func hasAppSource(_ skill: BundledSkill) -> Bool {
+    ProwlSkills.isProwlAppSkill(ProwlSkillInstaller.sourcePath(skill), skillID: skill.id, outside: paths.root)
   }
 
   static func sourceNotAppProblem(_ skill: BundledSkill) -> Problem {
     Problem(
       status: .conflict, reason: .sourceNotApp,
       message: "The skills folder is synced, and sync rejects a link to \(ProwlSkillInstaller.sourcePath(skill)), "
-        + "because this Prowl does not run from an app bundle (for example with PROWL_SKILLS_DIR). "
+        + "because this Prowl does not run from a Prowl app bundle (for example with PROWL_SKILLS_DIR). "
         + "Use the CLI of the Prowl app, then try again.")
   }
 
@@ -262,21 +293,25 @@ struct ProfileSkillHomes {
     ConfigSyncPaths.skillLinkExcludeLine(directory: home.profile.directory, skillID: skill.id)
   }
 
-  /// The link that Settings › Sync makes (docs-ai 102.007): exactly the portable folder, and it
-  /// resolves to a folder.
+  private func relativeSlot(_ home: Home, _ skill: BundledSkill) -> String {
+    "profiles/\(home.profile.directory)/skills/\(skill.id)"
+  }
+
+  /// The link that Settings › Sync makes (docs-ai 102.007): exactly the portable folder, and that
+  /// folder is a real folder (lstat). A portable `skills` that is itself a link (Git can deliver
+  /// one) could lead out of the repository, so it is not accepted.
   private func isManagedSyncLink(_ link: URL, profile: SavedProfileSummary) -> Bool {
     let portable = paths.portableProfileItem(directory: profile.directory, filename: "skills")
     guard (try? FileManager.default.destinationOfSymbolicLink(atPath: Self.display(link))) == portable.path else {
       return false
     }
-    var isDirectory: ObjCBool = false
-    return FileManager.default.fileExists(atPath: portable.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    return Self.kind(portable) == .typeDirectory
   }
 
   /// `nil` when the sync repository is missing or Git fails.
   private func trackedPaths(_ profile: SavedProfileSummary) -> Set<String>? {
     guard Self.kind(paths.config.appending(path: ".git", directoryHint: .notDirectory)) == .typeDirectory,
-      let output = try? git(paths.config, ["ls-files", "-z", "--", "profiles/\(profile.directory)/skills"]),
+      let output = try? git(paths.config, ["ls-files", "-z", "--", "profiles/\(profile.directory)/skills"], Data()),
       output.succeeded
     else { return nil }
     return Set(output.stdout.split(separator: "\0").map(String.init))

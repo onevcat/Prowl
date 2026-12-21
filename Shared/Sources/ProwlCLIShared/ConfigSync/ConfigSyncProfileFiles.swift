@@ -115,31 +115,34 @@ nonisolated extension ConfigSyncPaths {
     "/profiles/\(directory)/skills/\(skillID)"
   }
 
-  /// `true` for a link that `prowl skills install` put in a synced skills folder: a direct child
-  /// `profiles/<UUID>/skills/<id>` that is a link to the skill `<id>` of a Prowl app bundle, with
-  /// its exact line in `.git/info/exclude`. Git does not store it, so it is not linked content.
-  public func isExcludedSkillLink(_ relativePath: String) -> Bool {
+  /// `true` for a link that `prowl skills install` put in a synced skills folder, so that a pull
+  /// keeps it and a sync does not warn about it. All of these must hold:
+  /// - it is a direct child `profiles/<UUID>/skills/<id>` and a link with an absolute destination;
+  /// - the destination passes `ProwlSkills.isProwlAppSkill` (a real Prowl app outside the data root,
+  ///   so content of the repository cannot pass);
+  /// - `.git/info/exclude` has its exact line, and Git really ignores it (`ignored`, from one
+  ///   `git check-ignore` call): a tracked link or a negation rule fails. `nil` (unknown) fails.
+  public func isExcludedSkillLink(_ relativePath: String, ignored: Set<String>?) -> Bool {
     let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
     guard parts.count == 4, parts[0] == "profiles", UUID(uuidString: parts[1]) != nil, parts[2] == "skills",
-      !parts[3].isEmpty, !parts[3].hasPrefix(".")
+      !parts[3].isEmpty, !parts[3].hasPrefix("."), ignored?.contains(relativePath) == true
     else { return false }
     let link = config.appending(path: relativePath)
     guard kind(link) == .typeSymbolicLink,
       let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
     else { return false }
-    let resolved =
-      destination.hasPrefix("/")
-      ? destination : link.deletingLastPathComponent().appending(path: destination).path
-    return ProwlSkills.isAppBundleSkillPath(resolved, skillID: parts[3])
+    return ProwlSkills.isProwlAppSkill(destination, skillID: parts[3], outside: root)
       && ConfigSyncLocalExclude.contains(
         Self.skillLinkExcludeLine(directory: parts[1], skillID: parts[3]), in: config)
   }
 
   /// Never move user content in response to a pull. A collision affects only that item.
-  func profileFileWarnings(apply: Bool) -> [SyncWarning] {
+  /// `ignoredSkillLinks`: the skill links that Git ignores (`GitConfigSyncBackend.ignoredSkillLinks`).
+  func profileFileWarnings(apply: Bool, ignoredSkillLinks: Set<String>?) -> [SyncWarning] {
     profileFiles().compactMap { file in
       guard file.isActive else { return nil }
-      let item = ProfileItem(paths: self, file: file)
+      var item = ProfileItem(paths: self, file: file)
+      item.ignoredSkillLinks = ignoredSkillLinks
       do {
         try item.reconcile(apply: apply)
         return nil
@@ -189,6 +192,8 @@ private nonisolated func kind(_ url: URL) -> FileAttributeType? {
 private nonisolated struct ProfileItem {
   let paths: ConfigSyncPaths
   let file: SyncProfileFile
+  /// Only a pull and status read the portable folder with skill links; a move never accepts them.
+  var ignoredSkillLinks: Set<String>?
   private let manager = FileManager.default
 
   private var base: URL { paths.root.appending(path: "agent-profiles") }
@@ -257,7 +262,7 @@ private nonisolated struct ProfileItem {
         case .typeDirectory: pending.append(entry)
         case .typeSymbolicLink:
           if allowsSkillLinks, directory == folder,
-            paths.isExcludedSkillLink("\(file.id)/\(entry.lastPathComponent)")
+            paths.isExcludedSkillLink("\(file.id)/\(entry.lastPathComponent)", ignored: ignoredSkillLinks)
           {
             continue
           }
