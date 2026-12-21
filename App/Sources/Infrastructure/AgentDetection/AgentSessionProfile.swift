@@ -76,6 +76,9 @@ extension DetectedAgent {
     case .grok: .grok
     case .antigravity: .antigravity
     case .trae: .trae
+    #if DEBUG
+      case .stub: AgentSessionProfile()
+    #endif
     }
   }
 }

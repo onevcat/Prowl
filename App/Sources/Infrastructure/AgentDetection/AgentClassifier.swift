@@ -75,6 +75,9 @@ nonisolated enum AgentLauncher {
 
 nonisolated func identifyAgent(processName: String) -> DetectedAgent? {
   let lower = processName.lowercased()
+  #if DEBUG
+    if lower == DetectedAgent.stub.rawValue { return .stub }
+  #endif
   if let agent = knownAgentBinaries[lower] {
     return agent
   }

@@ -35,6 +35,7 @@ jobs:
     outputs:
       app: ${{ steps.scope.outputs.app }}
       cli: ${{ steps.scope.outputs.cli }}
+      acceptance: ${{ steps.scope.outputs.acceptance }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -240,6 +241,20 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
+      # All slices build the same Debug app. Run the pane scenario once on its own copy.
+      - name: Run acceptance (delivery-states)
+        id: acceptance
+        if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
+        timeout-minutes: 5
+        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
+      - name: Upload acceptance logs
+        if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/acceptance/*/logs/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Collect mirror diagnostics
         if: failure() || cancelled()
         shell: bash

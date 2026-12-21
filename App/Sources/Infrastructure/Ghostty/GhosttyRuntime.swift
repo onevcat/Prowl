@@ -433,6 +433,12 @@ final class GhosttyRuntime {
     return candidates.lazy.compactMap { $0 as? String }.first { !$0.isEmpty }
   }
 
+  // Foundation can use the per-user temporary directory even with a private TMPDIR.
+  // An isolated Debug instance must not replace another instance's configuration.
+  nonisolated static var overrideDirectory: URL {
+    ProwlPaths.debugDataDirectory ?? URL(fileURLWithPath: NSTemporaryDirectory())
+  }
+
   /// Maps the CJK ranges to the system CJK font when the user's config sets no
   /// font. See `GhosttyCJKFontFallback`.
   nonisolated static func loadCJKFontFallback(into config: ghostty_config_t, source: GhosttyConfigSource) {
@@ -444,7 +450,7 @@ final class GhosttyRuntime {
         preferredLanguages: GhosttyCJKFontFallback.preferredLanguages()
       )
     else { return }
-    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+    let url = Self.overrideDirectory
       .appendingPathComponent("prowl-ghostty-cjk-fonts.conf")
     do {
       try contents.write(to: url, atomically: true, encoding: .utf8)
@@ -458,7 +464,7 @@ final class GhosttyRuntime {
   }
 
   nonisolated static func loadTerminalProgramOverrides(into config: ghostty_config_t) {
-    let url = URL(fileURLWithPath: NSTemporaryDirectory())
+    let url = Self.overrideDirectory
       .appendingPathComponent("prowl-ghostty-term-program.conf")
     do {
       try terminalProgramOverrides(version: appVersion).write(to: url, atomically: true, encoding: .utf8)

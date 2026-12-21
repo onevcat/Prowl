@@ -1,0 +1,306 @@
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, call, patch
+
+from acceptance import run
+
+
+def observe_twice(description, observe):
+    for _ in range(2):
+        if result := observe():
+            return result
+    raise TimeoutError(description)
+
+
+def roster(at, reason="done", event="turn-ended"):
+    source = "hook_prowl-stub"
+    last = {"source": source, "event": event, "at": at}
+    channel = {"source": source, "state": "verified_live", "confidence": "exact", "events": ["turn-ended"]}
+    return {"agents": [{
+        "id": "worker", "type": "prowl-stub", "status": "done",
+        "detection_reason": f"osc.{reason}", "screen_reason": "screen.delegated",
+        "signals": {"last": last, "last_binding": "current", "channels": [channel]},
+    }]}
+
+
+class TestAcceptanceSignals(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        with patch.object(run.subprocess, "run"):
+            self.app = run.Instance(Path("Debug.app"), Path(tmp.name))
+        self.before = "2026-12-20T13:57:31.464Z"
+        self.after = "2026-12-20T13:57:32.063Z"
+        self.wait = patch.object(run, "wait_for", observe_twice)
+        self.wait.start()
+        self.addCleanup(self.wait.stop)
+
+    def send_and_wait(self, command, reason, *samples):
+        times = iter((self.before, *samples))
+
+        def reply(*args, **kwargs):
+            if args == ("agents",):
+                return roster(next(times), reason)
+            if args[0] == "read":
+                return {"text": "Stub>"}
+            self.assertEqual(args[0], "send")
+            return {"input": {"source": "stdin", "bytes": len(command)}}
+
+        with patch.object(self.app, "run", reply):
+            self.app.send("worker", command)
+            return self.app.state("worker", "done", reason, "turn-ended")
+
+    def test_missing_hook_cannot_reuse_an_earlier_turn(self):
+        for command, reason in (("job", "done"), ("fail", "error")):
+            with self.subTest(command=command), self.assertRaises(TimeoutError):
+                self.send_and_wait(command, reason, self.before, self.before)
+
+    def test_osc_can_arrive_before_the_hook(self):
+        result = self.send_and_wait("fail", "error", self.before, self.after)
+        self.assertEqual(result["signals"]["last"]["at"], self.after)
+
+    def test_missing_timestamp_is_not_a_new_signal(self):
+        with self.assertRaises(TimeoutError):
+            self.send_and_wait("job", "done", None, None)
+
+    def test_dispatch_also_requires_a_fresh_signal(self):
+        def reply(*args, **kwargs):
+            if args == ("agents",):
+                return roster(self.before)
+            if args[0] == "read":
+                return {"text": "Stub>"}
+            return {"dispatch": {"state": "pending"}}
+
+        with patch.object(self.app, "run", reply):
+            self.app.dispatch("worker")
+            with self.assertRaises(TimeoutError):
+                self.app.state("worker", "done", "done", "turn-ended")
+
+    def test_refusal_must_keep_the_same_signal(self):
+        pane = self.app.logs / "worker"
+        pane.mkdir(parents=True)
+        (pane / "input").write_bytes(b"")
+        times = iter((self.before, self.after))
+
+        def reply(*args, **kwargs):
+            if args == ("agents",):
+                return roster(next(times), event="needs-input")
+            return {"details": {"observation": {"status": "blocked"}}}
+
+        with patch.object(self.app, "run", reply), self.assertRaisesRegex(AssertionError, "signal"):
+            self.app.refusal("worker")
+
+
+class TestInstance(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        with patch.object(run.subprocess, "run"):
+            self.app = run.Instance(Path("Debug.app"), Path(tmp.name))
+        self.app.logs.mkdir()
+
+    def test_failed_quit_kills_the_process_group_and_the_panes(self):
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        self.app.process = process
+        quit = subprocess.TimeoutExpired("prowl-stub", 10)
+        with patch.object(run, "descendants", return_value={2000, 2001}), \
+             patch.object(run.subprocess, "run", side_effect=quit), \
+             patch.object(run.os, "killpg") as killpg, \
+             patch.object(run.os, "kill", side_effect=[None, ProcessLookupError()]) as kill, \
+             self.assertRaises(subprocess.TimeoutExpired):
+            self.app.stop()
+        killpg.assert_called_once_with(1234, signal.SIGKILL)
+        self.assertCountEqual(kill.call_args_list, [call(2000, signal.SIGKILL), call(2001, signal.SIGKILL)])
+        process.wait.assert_called_once_with()
+        self.assertIsNone(self.app.process)
+
+    def test_a_failed_process_list_still_quits_the_app(self):
+        process = Mock(pid=1234)
+        process.poll.side_effect = [None, 0, 0]
+        process.wait.return_value = 0
+        self.app.process = process
+        failure = subprocess.CalledProcessError(1, "ps")
+        with patch.object(run, "descendants", side_effect=failure), \
+             patch.object(run.subprocess, "run") as quit, \
+             patch.object(run.os, "killpg") as killpg:
+            self.app.stop()
+        quit.assert_called_once()
+        killpg.assert_not_called()
+        self.assertIsNone(self.app.process)
+
+    def test_restart_cannot_reuse_the_first_override_file(self):
+        overrides = self.app.root / "data/prowl-ghostty-term-program.conf"
+        overrides.write_text("first launch")
+
+        def launch(*args, **kwargs):
+            self.app.socket.touch()
+            process = Mock()
+            process.poll.return_value = None
+            return process
+
+        with patch.object(run.subprocess, "Popen", side_effect=launch), \
+             patch.object(self.app, "run", return_value={"items": []}), \
+             self.assertRaisesRegex(AssertionError, "Ghostty overrides"):
+            self.app.start()
+
+    def test_command_results_skip_other_output(self):
+        log = self.app.root / "commands.jsonl"
+        caller = {"caller": {"pane": {"id": "worker"}}}
+        completion = {"receipt": {"id": "d1"}, "replayed": False}
+        error = json.dumps({"ok": False, "error": {"code": "X"}}, indent=2)
+        log.write_text("\n".join([
+            "hook bridge text", json.dumps({"ok": True, "data": caller}), "", error, "[1, 2]",
+            json.dumps({"ok": True, "data": completion}),
+        ]) + "\n")
+        self.assertEqual(run.command_results(log), [caller, completion])
+
+
+class TestSignals(unittest.TestCase):
+    def test_terminate_and_hangup_run_the_cleanup(self):
+        child = """
+import os, signal, sys
+from acceptance import run
+run.install_signal_handlers()
+try:
+    os.kill(os.getpid(), getattr(signal, sys.argv[1]))
+    signal.pause()
+finally:
+    sys.stdout.write("cleaned")
+"""
+        for name in ("SIGTERM", "SIGHUP"):
+            with self.subTest(signal=name):
+                result = subprocess.run([sys.executable, "-c", child, name], capture_output=True, text=True,
+                                        cwd=Path(__file__).resolve().parent, timeout=10)
+                self.assertEqual(result.returncode, 128 + getattr(signal, name))
+                self.assertEqual(result.stdout, "cleaned")
+
+
+class TestPrivateBundle(unittest.TestCase):
+    def test_preexisting_cache_is_not_owned_by_this_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "logs").mkdir()
+            cache = root / "cache"
+            with patch.object(run.uuid, "uuid4") as uuid4, \
+                 patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
+                 patch.object(run.subprocess, "run"), patch.object(run.Path, "home", return_value=root):
+                uuid4.return_value.hex = "a" * 32
+                existing = cache / ("com.onevcat.prowl.acceptance." + uuid4.return_value.hex)
+                existing.mkdir(parents=True)
+                with self.assertRaisesRegex(AssertionError, "cache"):
+                    with run.private_bundle(Path("Debug.app"), root) as app:
+                        app.mkdir()
+                self.assertTrue(existing.is_dir())
+
+    def test_only_this_runs_cache_is_removed_even_after_a_failure(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "logs").mkdir()
+                cache = root / "cache"
+                neighbor = cache / "com.onevcat.prowl.acceptance.other"
+                neighbor.mkdir(parents=True)
+                (neighbor / "marker").write_text("keep")
+                with patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
+                     patch.object(run.subprocess, "run"), patch.object(run.Path, "home", return_value=root):
+                    with self.assertRaisesRegex(RuntimeError, "scenario") if fail else nullcontext():
+                        with run.private_bundle(Path("Debug.app"), root) as app:
+                            app.mkdir()
+                            domain = (root / "logs/domain").read_text()
+                            owned = cache / domain
+                            (owned / "com.apple.metal").mkdir(parents=True)
+                            if fail:
+                                raise RuntimeError("scenario")
+                self.assertFalse(owned.exists())
+                self.assertEqual((neighbor / "marker").read_text(), "keep")
+
+    def bundle_paths(self, root):
+        cache = root / "cache"
+        domain = (root / "logs/domain").read_text()
+        return root / "Library/Preferences" / f"{domain}.plist", root / "Debug.app", cache / domain
+
+    def run_bundle(self, root, body, run_side_effect=None):
+        (root / "logs").mkdir()
+        cache = root / "cache"
+        cache.mkdir()
+        with patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
+             patch.object(run.subprocess, "run", side_effect=run_side_effect) as commands, \
+             patch.object(run.Path, "home", return_value=root):
+            with run.private_bundle(Path("Debug.app"), root) as app:
+                body(app)
+        return commands
+
+    def test_a_failed_check_still_removes_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+
+            def body(app):
+                preferences, app_copy, cache = self.bundle_paths(root)
+                paths.extend((preferences, app_copy, cache))
+                # A directory cannot be unlinked, so the preferences check fails.
+                preferences.mkdir(parents=True)
+                app_copy.mkdir()
+                (cache / "com.apple.metal").mkdir(parents=True)
+
+            with self.assertRaisesRegex(AssertionError, "preferences file survived") as raised:
+                self.run_bundle(root, body)
+            preferences, app_copy, cache = paths
+            self.assertNotIn("app copy", str(raised.exception))
+            self.assertTrue(preferences.is_dir())
+            self.assertFalse(app_copy.exists())
+            self.assertFalse(cache.exists())
+
+    def test_one_failed_removal_does_not_keep_the_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            remove = run.shutil.rmtree
+
+            def body(app):
+                preferences, app_copy, cache = self.bundle_paths(root)
+                paths.extend((preferences, app_copy, cache))
+                preferences.parent.mkdir(parents=True)
+                preferences.write_text("")
+                app_copy.mkdir()
+                cache.mkdir()
+
+            def rmtree(path):
+                if Path(path).name == "Debug.app":
+                    raise PermissionError("busy")
+                remove(path)
+
+            with patch.object(run.shutil, "rmtree", side_effect=rmtree), \
+                 self.assertRaisesRegex(AssertionError, "PermissionError: busy; The app copy survived"):
+                self.run_bundle(root, body)
+            preferences, app_copy, cache = paths
+            self.assertFalse(preferences.exists())
+            self.assertTrue(app_copy.is_dir())
+            self.assertFalse(cache.exists())
+
+    def test_a_failed_signature_removes_the_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def command(args, **kwargs):
+                if args[0] == "cp":
+                    Path(args[-1]).mkdir()
+                if args[0] == "codesign":
+                    raise subprocess.CalledProcessError(1, args)
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_bundle(root, lambda app: self.fail("The body must not run"), command)
+            self.assertFalse((root / "Debug.app").exists())
+
+    def test_the_signature_keeps_the_entitlements_and_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            commands = self.run_bundle(Path(tmp), lambda app: None)
+            signature = next(c.args[0] for c in commands.call_args_list if c.args[0][0] == "codesign")
+            self.assertIn("--preserve-metadata=entitlements,flags", signature)

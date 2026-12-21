@@ -18,6 +18,9 @@ nonisolated enum ProgramStatusSupport: Equatable, Sendable {
   /// (0.26.9 and later), and Qoder (docs-ai 079.009).
   static func level(for agent: DetectedAgent) -> ProgramStatusSupport {
     switch agent {
+    #if DEBUG
+      case .stub: .verified
+    #endif
     case .claude, .pi, .omp, .codex, .amp, .antigravity, .devin, .droid, .grok, .copilot, .qwen, .qoder:
       .verified
     default: .unverified
@@ -31,6 +34,9 @@ extension DetectedAgent {
   /// it is authentic.
   nonisolated var programStatusApp: String? {
     switch self {
+    #if DEBUG
+      case .stub: rawValue
+    #endif
     case .claude: "claude-code"
     case .pi: "pi"
     case .omp: "omp"

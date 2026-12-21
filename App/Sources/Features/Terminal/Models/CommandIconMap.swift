@@ -14,6 +14,9 @@ import Foundation
 enum CommandIconMap {
   static func iconForFirstToken(_ title: String) -> TabIconSource? {
     let token = firstToken(of: title).lowercased()
+    #if DEBUG
+      if token == DetectedAgent.stub.rawValue { return TabIconSource(systemSymbol: "testtube.2") }
+    #endif
     return firstTokenMapping[token]
   }
 
