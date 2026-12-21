@@ -94,7 +94,7 @@ gives them a home of their own.
 
 | Need | Today | New |
 | --- | --- | --- |
-| An app instance that does not touch user data | `PROWL_DEBUG_DATA_DIRECTORY` and `PROWL_CLI_SOCKET`; the launch recipe `ProwlInstance` in `scripts/measure-interaction-counts.py` | The acceptance runner uses that recipe (T1) |
+| An app instance that does not touch user data | `PROWL_DEBUG_DATA_DIRECTORY` and `PROWL_CLI_SOCKET`; the launch recipe `ProwlInstance` in `scripts/measure-interaction-counts.py` | The acceptance runner uses the same variables in its own launch recipe, which also isolates the bundle ID and the preferences (T1) |
 | An agent that needs no model | None | The stub agent (T1) |
 | The stub is an agent for the app | A process is an agent by the name of its program; a runtime with program status reports gets its state from OSC 7501; a draft is read from the screen for three runtimes | A stub runtime in Debug builds with these three inputs, started from a profile so that its hooks are verified (T1) |
 | A harness with a pure machine | For workflows only | The same for the coordination store (T2) |
@@ -192,7 +192,7 @@ command is useful alone.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Stub agent and the acceptance runner | M–L | — | Planned |
+| T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
 | A1a | `prowl worktree create` | L | — | Code on a local branch (spike); no PR |
 | A1b | `prowl worktree archive` | L | A1a | Code on a local branch (spike); no PR |
 | A2 | Messages to a working agent | S–M | T1 | Planned |

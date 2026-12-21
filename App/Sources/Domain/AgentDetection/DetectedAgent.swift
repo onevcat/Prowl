@@ -20,6 +20,9 @@ enum DetectedAgent: String, CaseIterable, Equatable, Identifiable, Sendable {
   case grok
   case antigravity
   case trae
+  #if DEBUG
+    case stub = "prowl-stub"
+  #endif
 
   var id: String { rawValue }
 

@@ -26,7 +26,7 @@ struct AgentRuntimeAdapterTests {
   ]
 
   @Test func profileRuntimeCatalogCoversEveryLaunchableCLI() throws {
-    let expected = [
+    var expected = [
       CatalogExpectation(runtime: .claude, agent: .claude, executable: "claude", arguments: []),
       CatalogExpectation(runtime: .codex, agent: .codex, executable: "codex", arguments: []),
       CatalogExpectation(runtime: .gemini, agent: .gemini, executable: "gemini", arguments: []),
@@ -56,6 +56,9 @@ struct AgentRuntimeAdapterTests {
         arguments: Self.traeNotificationArguments),
     ]
 
+    #if DEBUG
+      expected.append(.init(runtime: .stub, agent: .stub, executable: "prowl-stub", arguments: []))
+    #endif
     #expect(AgentProfileRuntime.allCases.count == expected.count)
     for expectation in expected {
       let invocation = try AgentRuntimeAdapterRegistry.makeStartInvocation(
@@ -149,8 +152,12 @@ struct AgentRuntimeAdapterTests {
   }
 
   @Test func profileOptionsAreCapabilityGated() throws {
-    let noModel: Set<AgentProfileRuntime> = [.droid, .amp]
-    let noReasoning: Set<AgentProfileRuntime> = [.gemini, .cursor, .kimi, .droid, .devin]
+    var noModel: Set<AgentProfileRuntime> = [.droid, .amp]
+    var noReasoning: Set<AgentProfileRuntime> = [.gemini, .cursor, .kimi, .droid, .devin]
+    #if DEBUG
+      noModel.insert(.stub)
+      noReasoning.insert(.stub)
+    #endif
     let executionModeSelection: Set<AgentProfileRuntime> = [
       .claude, .codex, .gemini, .cursor, .cline, .opencode, .copilot, .kimi, .qoder, .qwen, .grok,
       .omp, .devin, .antigravity, .trae,

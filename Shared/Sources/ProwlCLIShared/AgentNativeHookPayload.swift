@@ -11,6 +11,9 @@ nonisolated public enum AgentNativeHookRuntime: String, Codable, CaseIterable, S
   // swiftlint:disable:next identifier_name
   case pi
   case omp
+  #if DEBUG
+    case stub = "prowl-stub"
+  #endif
   case opencode
 }
 
@@ -132,6 +135,10 @@ nonisolated public enum AgentNativeHookDecoder {
         "session_switch": .sessionStart,
         "tool_approval_requested": .needsInput,
       ]
+    #if DEBUG
+      case .stub:
+        return ["start": .sessionStart, "permission": .needsInput, "end": .turnEnded]
+    #endif
     case .opencode:
       // Non-announcing like Codex: the session is created lazily at the first prompt and
       // `/new` / resume emit nothing, so the first `session.idle` verifies and delivers.
@@ -166,6 +173,10 @@ nonisolated public enum AgentNativeHookDecoder {
       try decodeClaude(nativeEvent: nativeEvent, object: object)
     case .codex:
       try decodeCodex(nativeEvent: nativeEvent, object: object)
+    #if DEBUG
+      case .stub:
+        try decodeClaudeShaped(runtime: runtime, nativeEvent: nativeEvent, object: object)
+    #endif
     case .copilot, .droid, .qoder, .pi, .omp, .opencode:
       try decodeClaudeShaped(runtime: runtime, nativeEvent: nativeEvent, object: object)
     }

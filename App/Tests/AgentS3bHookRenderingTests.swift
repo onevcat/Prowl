@@ -39,7 +39,10 @@ struct AgentS3bHookRenderingTests {
       #expect(capability.nativeEvents["SubagentStop"] == nil)
     }
 
-    let hookedRuntimes: Set<AgentProfileRuntime> = [.claude, .codex, .copilot, .droid, .qoder, .pi, .omp, .opencode]
+    var hookedRuntimes: Set<AgentProfileRuntime> = [.claude, .codex, .copilot, .droid, .qoder, .pi, .omp, .opencode]
+    #if DEBUG
+      hookedRuntimes.insert(.stub)
+    #endif
     for runtime in AgentProfileRuntime.allCases where !hookedRuntimes.contains(runtime) {
       #expect(AgentRuntimeAdapterRegistry.profileAdapter(for: runtime)?.signalHooks == nil)
     }
