@@ -148,25 +148,27 @@ final class DispatchOutputRendererTests: XCTestCase {
   }
 
   func testWaitSuccessRendersModeProvenanceAndSummary() {
-    let payload = AgentWaitCommandPayload.dispatch(
-      AgentDispatchWaitPayload(
-        waitedMilliseconds: 125,
-        target: Self.target,
-        receipt: DispatchCompletedRecord(
-          id: "d1",
-          outcome: .succeeded,
-          summary: "Done",
-          createdAt: "2026-08-23T02:00:00.000Z",
-          completedAt: "2026-08-23T02:01:00.000Z"
-        ),
-        signals: AgentSignalsPayload(channels: [], last: nil, lastBinding: nil)
+    for milliseconds in [0, 125] {
+      let payload = AgentWaitCommandPayload.dispatch(
+        AgentDispatchWaitPayload(
+          waitedMilliseconds: milliseconds,
+          target: Self.target,
+          receipt: DispatchCompletedRecord(
+            id: "d1",
+            outcome: .succeeded,
+            summary: "Done",
+            createdAt: "2026-08-23T02:00:00.000Z",
+            completedAt: "2026-08-23T02:01:00.000Z"
+          ),
+          signals: AgentSignalsPayload(channels: [], last: nil, lastBinding: nil)
+        )
       )
-    )
 
-    XCTAssertEqual(
-      OutputRenderer.agentWaitText(payload),
-      "Dispatch d1 succeeded after 125 ms\n  pane: pane\n  summary: Done"
-    )
+      XCTAssertEqual(
+        OutputRenderer.agentWaitText(payload),
+        "Dispatch d1 succeeded (waited \(milliseconds) ms)\n  pane: pane\n  summary: Done"
+      )
+    }
   }
 
   func testStructuredWaitFailureTextIncludesLastKnownRecord() throws {

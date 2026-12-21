@@ -501,7 +501,7 @@ enum OutputRenderer {
     switch payload {
     case .dispatch(let wait):
       return [
-        "Dispatch \(wait.receipt.id) \(wait.receipt.outcome.rawValue) after \(wait.waitedMilliseconds) ms",
+        "Dispatch \(wait.receipt.id) \(wait.receipt.outcome.rawValue) (waited \(wait.waitedMilliseconds) ms)",
         "  pane: \(wait.target.pane.id)",
         "  summary: \(wait.receipt.summary)",
       ].joined(separator: "\n")
