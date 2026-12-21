@@ -85,7 +85,7 @@ struct AgentsDispatchCommand: ParsableCommand {
     return input
   }
 
-  private static func isExplicitPaneTarget(_ value: String) -> Bool {
+  static func isExplicitPaneTarget(_ value: String) -> Bool {
     if UUID(uuidString: value) != nil { return true }
     let normalized = value.lowercased()
     guard normalized.hasPrefix("p") else { return false }

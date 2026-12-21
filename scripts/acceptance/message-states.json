@@ -1,0 +1,8 @@
+{
+  "work": [["state", "working"]],
+  "ask": [["state", "permission"]],
+  "answer": [["state", "idle"]],
+  "edit": [["draft", "keep this"]],
+  "[Prowl] outside Prowl: ping while working": [["state", "working"]],
+  "[Prowl] outside Prowl: after the prompt ⏎ second line": [["state", "idle"]]
+}

@@ -32,6 +32,9 @@
       "$ref": "#/$defs/agentsWaitResponse"
     },
     {
+      "$ref": "#/$defs/messageResponse"
+    },
+    {
       "$ref": "#/$defs/profilesResponse"
     },
     {
@@ -1866,6 +1869,35 @@
         }
       }
     },
+    "messageData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "message_id",
+        "target",
+        "sender"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "delivered",
+            "queued"
+          ]
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "sender": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "profilesData": {
       "type": "object",
       "additionalProperties": false,
@@ -3262,6 +3294,58 @@
             },
             "error": {
               "$ref": "#/$defs/agentsWaitError"
+            }
+          }
+        }
+      ]
+    },
+    "messageResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "message"
+            },
+            "schema_version": {
+              "const": "prowl.cli.message.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/messageData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "message"
+            },
+            "schema_version": {
+              "const": "prowl.cli.message.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
             }
           }
         }

@@ -142,18 +142,26 @@ struct CoordinationStoreTests {
       #expect(try store.dispatch(id: "old")?.record.state == .interrupted)
     }
     do {
+      // A restored pane is a new surface: the next owner drops what still waits (A2).
       let store = try CoordinationStore(baseDirectory: root)
-      #expect(try store.heldMessages() == [message])
-      try store.removeHeldMessage(id: "h1")
-      try store.removeHeldMessage(id: "h1")
+      #expect(try store.heldMessages().isEmpty)
+      let delivered = CoordinationStore.HeldMessage(id: "h2", sender: "s", target: "t", text: "three")
+      try store.hold(delivered)
+      #expect(try store.heldMessages() == [delivered])
+      try store.removeHeldMessage(id: "h2", exit: .delivered)
+      try store.removeHeldMessage(id: "h2", exit: .delivered)
       #expect(try store.heldMessages().isEmpty)
     }
     let database = try CoordinationDatabase(directory: directory)
     #expect(try database.run("PRAGMA user_version") == [["2"]])
     #expect(
-      try database.run("SELECT kind FROM events ORDER BY sequence") == [
-        ["dispatch.interrupted"], ["message.held"], ["message.removed"],
+      try database.run("SELECT kind, actor FROM events ORDER BY sequence") == [
+        ["dispatch.interrupted", "app.restart"], ["message.held", "app"], ["message.dropped", "app.restart"],
+        ["message.held", "app"], ["message.delivered", "app"],
       ])
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "coordination-bodies").path).isEmpty
+    )
   }
 
   @Test func eventFailureRollsBackTheRowAndBody() throws {

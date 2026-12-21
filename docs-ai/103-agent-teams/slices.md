@@ -195,7 +195,7 @@ command is useful alone.
 | T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
 | A1a | `prowl worktree create` | L | — | [In review][A1a-review] |
 | A1b | `prowl worktree archive` | L | A1a | [In review][A1b-review] |
-| A2 | Messages to a working agent | S–M | T1 | Planned |
+| A2 | Messages to a working agent | S–M | T1 | [In review, #1260](008-a2-agent-messages.md) |
 | A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
 | T2 | Coordination harness and scenario files | M | A3, T1 | [In review, #1262](009-coordination-harness.md) |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [In review, #1264](010-workflow-step-receipts.md) |
