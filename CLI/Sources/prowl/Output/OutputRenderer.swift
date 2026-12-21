@@ -111,6 +111,14 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "message",
+         let data = response.data,
+         let payload = try? data.decode(as: MessageCommandPayload.self)
+      {
+        print(messageText(payload))
+        return
+      }
+
       if response.command == "agents.wait",
          let data = response.data,
          let payload = try? data.decode(as: AgentWaitCommandPayload.self)
@@ -485,6 +493,15 @@ enum OutputRenderer {
       "Abandoned dispatch \(payload.record.id)\(replayed)",
       "  pane: \(payload.target.pane.id)",
       "  reason: \(payload.record.reason)",
+    ].joined(separator: "\n")
+  }
+
+  static func messageText(_ payload: MessageCommandPayload) -> String {
+    let verb = payload.status == .delivered ? "Delivered" : "Queued"
+    return [
+      "\(verb) message \(payload.messageID)",
+      "  pane: \(payload.target.pane.id)",
+      "  sender: \(payload.sender)",
     ].joined(separator: "\n")
   }
 
