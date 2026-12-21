@@ -135,8 +135,10 @@ live status until it's ready.
 
 If creation fails, the error shows the end of Git's output, where Git and hooks
 report the cause. Prowl removes the worktree folder only if this attempt created it
-on the new branch, and keeps the branch. A Git hook that exits with an error fails
-the creation, even when the checkout itself succeeded.
+on the new branch, and deletes the new branch with `git branch -d` (a branch with
+commits of its own stays). For a project on this Mac, a destination that is a file or a
+folder that is not empty fails before Git runs. A Git hook that exits with an error
+fails the creation, even when the checkout itself succeeded.
 
 **Copying uncommitted files:** new worktrees can optionally copy `.gitignore`'d
 files (`copyIgnoredOnWorktreeCreate`) and/or untracked files
