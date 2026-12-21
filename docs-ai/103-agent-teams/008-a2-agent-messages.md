@@ -27,7 +27,11 @@ experimental until A5a replaces the body with a pointer.
 - **Store.** The owner of the data folder writes each line to A3's `held_messages` table. The
   event actor of `message.held` is the caller (`pane:` or `cli:`), as for dispatches. A
   delivered line logs `message.delivered`. A dropped line logs `message.dropped` with the cause
-  as the actor: `app.pane-closed`, `app.agent-gone` or `app.restart`. A restored pane is a new
+  as the actor: `app.pane-closed`, `app.agent-gone` or `app.restart`. An agent that exits drops
+  its pane's queue at once, so a new agent in the same pane cannot get the old lines. A held
+  line whose Enter Prowl cannot confirm is not typed again; it alone is dropped
+  (`app.unconfirmed`). The delivery event names `app`: a retry task would otherwise inherit
+  the actor of the first caller. A restored pane is a new
   surface (006), so when the store opens it drops every held row. A second instance keeps the
   queue in memory.
 - **Sender.** The socket peer resolves to a pane as for `agents signal`. The label is the pane's

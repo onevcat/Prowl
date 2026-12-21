@@ -41,8 +41,10 @@ stops when nothing waits. Each pane holds at most 50 lines; one more is `MESSAGE
 pane closes, when its agent exits, and when Prowl quits: a restored pane is a new surface. The
 owner of the data folder records each change in the coordination store
 (`message.held`, `message.delivered`, `message.dropped` with the cause as the actor:
-`app.pane-closed`, `app.agent-gone`, `app.restart`). A second instance keeps queued lines in
-memory only.
+`app.pane-closed`, `app.agent-gone`, `app.restart`). A queued line that Prowl typed but whose
+Enter it could not confirm is not typed again, since that could repeat it or bring back text
+someone removed: it alone is dropped (`app.unconfirmed`) and the next line still goes. A
+second instance keeps queued lines in memory only.
 
 ## Body
 
