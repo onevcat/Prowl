@@ -119,7 +119,8 @@ nonisolated extension ConfigSyncPaths {
   /// keeps it and a sync does not warn about it. All of these must hold:
   /// - it is a direct child `profiles/<UUID>/skills/<id>` and a link with an absolute destination;
   /// - the destination passes `ProwlSkills.isProwlAppSkill` (a real Prowl app outside the data root,
-  ///   so content of the repository cannot pass);
+  ///   so content of the repository cannot pass), or it dangles and passes
+  ///   `ProwlSkills.isDanglingAppSkill` (the app moved; such a link cannot load content);
   /// - `.git/info/exclude` has its exact line, and Git really ignores it (`ignored`, from one
   ///   `git check-ignore` call): a tracked link or a negation rule fails. `nil` (unknown) fails.
   public func isExcludedSkillLink(_ relativePath: String, ignored: Set<String>?) -> Bool {
@@ -131,7 +132,10 @@ nonisolated extension ConfigSyncPaths {
     guard kind(link) == .typeSymbolicLink,
       let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
     else { return false }
-    return ProwlSkills.isProwlAppSkill(destination, skillID: parts[3], outside: root)
+    let app =
+      ProwlSkills.isProwlAppSkill(destination, skillID: parts[3], outside: root)
+      || ProwlSkills.isDanglingAppSkill(destination, skillID: parts[3], outside: root)
+    return app
       && ConfigSyncLocalExclude.contains(
         Self.skillLinkExcludeLine(directory: parts[1], skillID: parts[3]), in: config)
   }

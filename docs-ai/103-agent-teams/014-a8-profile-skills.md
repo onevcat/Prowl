@@ -66,7 +66,11 @@ with the app version.
   written is absolute and passes the Prowl app rule, it has its exact exclude line, and Git really
   ignores it (one `git check-ignore` call per pull or status for all such links; unknown fails).
   So content of the sync repository cannot pass: a relative link, or a link into a fake `.app`
-  that another Mac committed, makes the folder unsafe as before. A move of a local skills folder
+  that another Mac committed, makes the folder unsafe as before. A dangling link is kept too, so
+  that moving the app does not make a pull hide the synced skills of the profile, when its absolute
+  destination has no `..`, has the app skill shape outside the data root, and its deepest existing
+  entry resolves outside the data root (`ProwlSkills.isDanglingAppSkill`); it cannot load content,
+  and `prowl skills install` replaces it. A move of a local skills folder
   into sync still rejects every link; only its message changed, and it now names
   `prowl skills uninstall --profile <name>`.
 - **`list`.** Each skill has a `profiles` array (additive; the schema version stays

@@ -103,6 +103,40 @@ nonisolated public enum ProwlSkills {
     return identifier == appBundleIdentifier || identifier.hasPrefix(appBundleIdentifier + ".")
   }
 
+  /// `true` for a dangling link destination that a sync keeps, so that a moved app does not make a
+  /// pull hide the synced skills of a profile. It cannot load content while it dangles:
+  /// - the path is absolute, does not exist, and its standardized form has no `..`;
+  /// - the standardized path is `<name>.app/Contents/Resources/skills/<skillID>` outside `root`;
+  /// - the deepest entry of the path that exists (lstat) resolves, and its real path is also
+  ///   outside `root`, so no existing link inside the data root redirects it.
+  public static func isDanglingAppSkill(_ path: String, skillID: String, outside root: URL) -> Bool {
+    guard path.hasPrefix("/"), realPath(path) == nil else { return false }
+    let standardized = URL(filePath: path).standardizedFileURL
+    let components = standardized.pathComponents.filter { $0 != "/" }
+    guard !components.contains(".."), components.count >= 5 else { return false }
+    let tail = Array(components.suffix(5))
+    guard tail[0].count > ".app".count, tail[0].hasSuffix(".app"), tail[1] == "Contents", tail[2] == "Resources",
+      tail[3] == resourcesDirectoryName, tail[4] == skillID
+    else { return false }
+    let rootPaths = [
+      realPath(root.path(percentEncoded: false)), root.standardizedFileURL.path(percentEncoded: false),
+    ].compactMap { $0?.trimmingTrailingPathSeparator() }
+    func isOutside(_ candidate: String) -> Bool {
+      rootPaths.allSatisfy { candidate != $0 && !candidate.hasPrefix($0 + "/") }
+    }
+    guard isOutside(standardized.path(percentEncoded: false).trimmingTrailingPathSeparator()) else { return false }
+    var ancestor = Array(components)
+    while !ancestor.isEmpty {
+      let candidate = "/" + ancestor.joined(separator: "/")
+      if (try? FileManager.default.attributesOfItem(atPath: candidate)) != nil {
+        guard let resolved = realPath(candidate) else { return false }
+        return isOutside(resolved)
+      }
+      ancestor.removeLast()
+    }
+    return false
+  }
+
   private static func realPath(_ path: String) -> String? {
     guard let resolved = Darwin.realpath(path, nil) else { return nil }
     defer { free(resolved) }

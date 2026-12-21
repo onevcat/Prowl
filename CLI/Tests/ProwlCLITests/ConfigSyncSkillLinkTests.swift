@@ -56,6 +56,40 @@ final class ConfigSyncSkillLinkTests: XCTestCase {
         outside: root))
   }
 
+  func testDanglingAppSkillIsAcceptedOnlyWhenNothingCanRedirectIt() throws {
+    let root = fixture.paths.root
+    func dangling(_ path: String, _ skill: String = "prowl-cli") -> Bool {
+      ProwlSkills.isDanglingAppSkill(path, skillID: skill, outside: root)
+    }
+    let gone = fixture.base.appending(path: "Gone.app/Contents/Resources/skills/prowl-cli").path
+    XCTAssertTrue(dangling(gone), "The app moved away")
+    XCTAssertFalse(dangling(gone, "other"), "Another skill id")
+    XCTAssertFalse(dangling(fixture.base.appending(path: "Gone/Contents/Resources/skills/prowl-cli").path))
+    XCTAssertFalse(dangling("Gone.app/Contents/Resources/skills/prowl-cli"), "Relative")
+    XCTAssertFalse(dangling(root.appending(path: "Gone.app/Contents/Resources/skills/prowl-cli").path), "In the root")
+    XCTAssertFalse(dangling(try app("Live.app", identifier: nil)), "A path that exists is not dangling")
+
+    let alias = fixture.base.appending(path: "alias")
+    try files.createSymbolicLink(at: alias, withDestinationURL: fixture.paths.config)
+    XCTAssertFalse(
+      dangling(alias.appending(path: "Gone.app/Contents/Resources/skills/prowl-cli").path),
+      "An existing link outside the root that leads into it")
+
+    let parent = fixture.base.appending(path: "Leaf.app/Contents/Resources/skills", directoryHint: .isDirectory)
+    try files.createDirectory(at: parent, withIntermediateDirectories: true)
+    try files.createSymbolicLink(
+      atPath: parent.appending(path: "prowl-cli").path,
+      withDestinationPath: fixture.paths.config.appending(path: "later").path)
+    XCTAssertFalse(dangling(parent.appending(path: "prowl-cli").path), "A dangling link at the leaf")
+
+    let relative = "profiles/\(id.uuidString)/skills/prowl-cli"
+    try files.createSymbolicLink(atPath: skills.appending(path: "prowl-cli").path, withDestinationPath: gone)
+    try ConfigSyncLocalExclude.add(
+      ConfigSyncPaths.skillLinkExcludeLine(directory: id.uuidString, skillID: "prowl-cli"), in: fixture.paths.config)
+    XCTAssertTrue(fixture.paths.isExcludedSkillLink(relative, ignored: [relative]))
+    XCTAssertFalse(fixture.paths.isExcludedSkillLink(relative, ignored: []))
+  }
+
   // MARK: - ConfigSyncIgnoreCheck
 
   func testIgnoreCheckReadsEachRecordAndNotTheExitCode() throws {

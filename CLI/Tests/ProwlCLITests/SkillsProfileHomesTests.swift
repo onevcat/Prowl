@@ -428,6 +428,33 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertEqual(try destination(link), "../../../evil.app/Contents/Resources/skills/prowl-cli")
   }
 
+  func testMovedAppKeepsTheSyncedHomeLinkAndInstallRepairsIt() throws {
+    let work = try connectWithSyncedSkills()
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    _ = try sync { try await $0.transfer(.sync, dryRun: false) }
+    let moved = fixture.base.appending(path: "Moved", directoryHint: .isDirectory)
+    try files.createDirectory(at: moved, withIntermediateDirectories: true)
+    try files.moveItem(at: fixture.base.appending(path: "Prowl.app"), to: moved.appending(path: "Prowl.app"))
+
+    let report = try sync { try await $0.transfer(.sync, dryRun: false) }
+    XCTAssertFalse(report.warnings.contains { $0.code == SyncWarning.profileFileConflict }, "\(report.warnings)")
+    XCTAssertFalse(report.warnings.contains { $0.code == SyncWarning.linkedContent }, "\(report.warnings)")
+    XCTAssertEqual(
+      try files.destinationOfSymbolicLink(atPath: display(skillsFolder(work))), portableSkills(work).path,
+      "The pull keeps the managed home link")
+
+    skills = try ProwlSkills.bundledForCLI(
+      executableURL: fixture.base.appending(path: "prowl"),
+      environment: [
+        "PROWL_SKILLS_DIR": moved.appending(path: "Prowl.app/Contents/Resources/skills").path(percentEncoded: false)
+      ])
+    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .broken)
+    let repaired = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    XCTAssertEqual(repaired.profiles?.first?.results.map(\.before), [.broken])
+    XCTAssertEqual(repaired.profiles?.first?.results.map(\.after), [.installed])
+    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .installed)
+  }
+
   func testStatusRejectsATrackedSkillLink() throws {
     let work = try connectWithSyncedSkills()
     _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))

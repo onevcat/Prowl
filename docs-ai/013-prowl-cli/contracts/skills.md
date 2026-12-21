@@ -136,7 +136,10 @@ report it as linked content, only when all of these hold: it is a direct child
 `profiles/<UUID>/skills/<skill id>`, its destination (as written, not resolved) is absolute and
 passes the Prowl app rule, `.git/info/exclude` has its exact line, and Git really ignores it (one
 `git check-ignore` call for all such links; a tracked link or a negation fails, and an unknown
-answer fails). Any other link makes the folder unsafe, as before: the pull removes the managed
+answer fails). A dangling link (the app moved) is also kept when its absolute, standardized
+destination has no `..`, has the `<name>.app/Contents/Resources/skills/<skill id>` shape outside the
+data root, and the deepest existing entry of that path resolves outside the data root; it cannot
+load content, and `install` shows it as `broken` and replaces it. Any other link makes the folder unsafe, as before: the pull removes the managed
 home link and reports `PROFILE_FILE_CONFLICT`. Before each commit, a sync checks every link with an
 exact exclude line in the same way; if Git would store one, the commit stops with
 `SKILL_LINK_NOT_IGNORED` and nothing is committed or pushed. Moving a local skills folder that holds a link into sync still
