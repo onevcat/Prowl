@@ -50,7 +50,7 @@ final class Stub {
     try String(getpid()).write(to: log.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
   }
 
-  func command(_ args: [String], input: Data? = nil, output name: String = "commands.jsonl") throws {
+  func command(_ args: [String], input: Data? = nil, expectFailure: Bool = false, output name: String = "commands.jsonl") throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: cli)
     process.arguments = args
@@ -73,7 +73,7 @@ final class Stub {
     if let input { try pipe.fileHandleForWriting.write(contentsOf: input) }
     try pipe.fileHandleForWriting.close()
     process.waitUntilExit()
-    guard process.terminationStatus == 0 else { throw StubError.commandFailed(args) }
+    guard (process.terminationStatus != 0) == expectFailure else { throw StubError.commandFailed(args) }
   }
 
   func signal(_ event: String) throws {
@@ -115,13 +115,22 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
-    let trigger = String(text.prefix { !$0.isNewline })
+    var trigger = String(text.prefix { !$0.isNewline })
+    if trigger.hasPrefix("[Prowl] Task "), let id = trigger.split(separator: " ").dropFirst(2).first?.dropLast() {
+      guard !text.contains("\n"), trigger.contains("prowl task read \(id)."),
+        trigger.contains("prowl task done \(id) --assignment 1"),
+        trigger.contains("prowl task fail \(id) --assignment 1") else { throw StubError.unexpectedInput(text) }
+      try command(["task", "read", String(id), "--json"], output: "tasks.jsonl")
+      trigger = "[Prowl] Task"
+    }
     guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
     composer = ""
     for action in actions {
       if action == ["exit"] { return false }
       if action.first == "dispatch", action.count == 3 {
         try command(["agents", "dispatch", action[1], "--prompt", "-", "--json"], input: Data(action[2].utf8))
+      } else if action.first == "refusal" {
+        try command(Array(action.dropFirst()) + ["--json"], expectFailure: true)
       } else if action.first == "prowl", action.count > 1 {
         try command(Array(action.dropFirst()) + ["--json"])
       } else if action.count == 2, action.first == "draft" {

@@ -3,13 +3,14 @@
   "roles": ["worker", "other"],
   "scripts": {
     "driver": {
-      "blocked": [["reject", "other", "permission"]],
+      "blocked": [["hold", "ask", "other", "permission"]],
       "start": [["dispatch", "check", "worker", "check the fixture"]],
+      "answered": [["wait", "ask"]],
       "read": [["wait", "check"]],
-      "protected": [["reject", "other", "draft"]]
+      "protected": [["hold", "draft", "other", "draft"]]
     },
     "worker": {
-      "[Prowl] check the fixture": [["state", "working"]],
+      "[Prowl] Task": [["state", "working"]],
       "submit": [["list"], ["complete", "check", "Fixture checked"], ["state", "done"]],
       "work": [["state", "working"]],
       "job": [["state", "background"]],
@@ -18,18 +19,20 @@
     },
     "other": {
       "work": [["state", "working"]],
+      "[Prowl] Task": [["state", "working"]],
       "ask": [["state", "permission"]],
-      "answer": [["state", "idle"]],
+      "answer": [["state", "idle"], ["resume", "ask"]],
+      "finish": [["complete", "ask", "Answered"], ["state", "idle"]],
       "edit": [["draft", "keep this"]]
     }
   },
   "steps": [
     ["other", "work"], ["other", "ask"], ["driver", "blocked"],
     ["driver", "start"], ["worker", "submit"], ["driver", "read"],
-    ["other", "answer"], ["other", "edit"], ["driver", "protected"],
+    ["other", "answer"], ["other", "finish"], ["driver", "answered"], ["other", "edit"], ["driver", "protected"],
     ["worker", "work"], ["worker", "job"], ["worker", "work"],
     ["worker", "fail"], ["worker", "exit"]
   ],
-  "events": [["bound", "check"], ["completed", "check"]],
-  "receipts": {"check": "Fixture checked"}
+  "events": [["bound", "ask"], ["bound", "check"], ["completed", "check"], ["completed", "ask"], ["bound", "draft"]],
+  "receipts": {"check": "Fixture checked", "ask": "Answered"}
 }

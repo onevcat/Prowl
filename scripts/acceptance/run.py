@@ -71,6 +71,8 @@ def command_results(path):
             continue
         if isinstance(record, dict) and record.get("ok") and isinstance(record.get("data"), dict):
             results.append(record["data"])
+        elif isinstance(record, dict) and record.get("ok") is False:
+            results.append({"error": record["error"]})
     return results
 
 
@@ -261,32 +263,22 @@ class Instance(ProwlInstance):
         sent = self.run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
+    def dispatch(self, pane, prompt, *, protected=False):
+        signal = self.signal_time(pane)
+        if not protected:
+            self.signal_before_input[pane] = signal
+        if protected:
+            received = self.logs / pane / "input"
+            before = received.read_bytes()
+        result = self.run("agents", "dispatch", pane, "--prompt", "-", text=prompt)
+        if protected:
+            require(result["status"] == "queued", result)
+            require(received.read_bytes() == before, "Queued pointer changed protected input")
+            require(self.signal_time(pane) == signal, "Queued pointer changed the signal")
+        return result
+
     def screen(self, pane):
         return self.run("read", "--pane", pane)["text"]
-
-    def dispatch(self, pane, error=None):
-        if not error:
-            self.signal_before_input[pane] = self.signal_time(pane)
-        return self.run("agents", "dispatch", pane, "--prompt", "-", text="check the fixture", error=error)
-
-    def refusal(self, pane):
-        # The edit guard runs before the draft and readiness checks. Every
-        # attempt must fail and leave the byte stream unchanged.
-        received = self.logs / pane / "input"
-        before = received.read_bytes()
-        signal = self.signal_time(pane)
-
-        def check():
-            error = self.dispatch(pane, "DISPATCH_TARGET_BUSY")
-            require(received.read_bytes() == before, "Dispatch typed into a protected pane")
-            details = error["details"]
-            if details.get("input", {}).get("reason") != "editing":
-                return details
-
-        details = wait_for("The edit guard did not release the pane", check)
-        require(self.signal_time(pane) == signal, "A refused dispatch changed the signal")
-        return details
-
 
 def load_scenario(name):
     scenario = json.loads((FIXTURES / f"{name}.json").read_text())
@@ -316,13 +308,15 @@ def validate(case):
         used.add((role, trigger))
         actions = scripts[role][trigger]
         require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
-        require(role != "driver" or all(a[0] in ("reject", "dispatch", "wait", "message", "oversize") for a in actions), actions)
+        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize") for a in actions), actions)
         for action in actions:
             op, *args = action
-            if op == "dispatch":
+            if op in ("dispatch", "hold"):
                 alias, target, text = args
+                if op == "hold":
+                    require(role == "driver" and text in ("permission", "draft"), action)
                 require(alias and alias not in owners and target in roles and text, action)
-                key = "[Prowl] " + text
+                key = "[Prowl] Task"
                 require(scripts[target][key] == [["state", "working"]], key)
                 used.add((target, key))
                 owners[alias] = target
@@ -354,8 +348,19 @@ def validate(case):
             elif op == "wait":
                 require(len(args) == 1 and args[0] in receipts, action)
                 read.add(args[0])
-            elif op == "reject":
-                require(role == "driver" and len(args) == 2 and args[0] in roles and args[1] in ("permission", "draft"), action)
+            elif op == "workflow":
+                alias, = args
+                require(alias not in owners and role == "worker", action)
+                owners[alias] = role
+                events.append(["bound", alias])
+            elif op == "deliver":
+                alias, = args
+                require(owners[alias] == role and alias not in receipts, action)
+                receipts[alias] = "Received delivery 'brief' for workflow step 'brief'."
+                events.append(["completed", alias])
+            elif op in ("replay", "legacy", "resume"):
+                alias, = args
+                require(owners[alias] == role and (alias in receipts) == (op == "replay"), action)
             elif op == "state":
                 require(len(args) == 1 and args[0] in ("working", "permission", "idle", "background", "error", "done"), action)
             elif op == "draft":
@@ -365,7 +370,7 @@ def validate(case):
         # A step may create at most one write, so every prefix is interruptible.
         require(len(events) - before <= 1, actions)
     require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
-    require(events == case["events"] and receipts == case["receipts"] and read == set(owners), case)
+    require(events == case["events"] and receipts == case["receipts"] and read == set(receipts), case)
 
 
 class Replay:
@@ -378,8 +383,11 @@ class Replay:
         self.expected = []
         self.jobs = {}
         self.drafts = {}
+        self.last_send = {}
         self.senders = {}
         self.owners = {}
+        self.prompts = {}
+        self.activations = {}
         self.messages = {}
         self.held = {}
         self.states = {}
@@ -391,6 +399,23 @@ class Replay:
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+        if any(a[0] == "workflow" for role in self.case["scripts"].values() for steps in role.values() for a in steps):
+            workflow = self.repo / ".prowl/workflows/independent.pwlworkflow"
+            workflow.mkdir(parents=True)
+            (workflow / "workflow.yaml").write_text("""schema: prowl.workflow/v1
+id: independent
+name: Independent receipt
+roles:
+  worker:
+    source: current
+steps:
+  - id: brief
+    message: worker
+    prompt: Prepare the brief.
+    expect:
+      delivery: brief
+""")
+            (app.root / "brief.md").write_text("Brief verified.")
         worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
         for role in self.case["roles"]:
@@ -452,12 +477,18 @@ class Replay:
         self.check_receipt(alias, result)
         require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
 
+    def after_local_edit(self, role):
+        # Only the runner's simulated keystrokes (prowl send) start the edit guard.
+        # Never wait between two automated deliveries to the same pane.
+        if role in self.last_send:
+            time.sleep(max(0, self.last_send.pop(role) + 2.5 - time.monotonic()))
+
     def message(self, alias, role, text, status):
         app, pane = self.app, self.panes[role]
         path = app.logs / pane / "input"
         before = path.read_bytes()
         if status == "delivered":
-            time.sleep(2.5)  # Wait out the local edit guard after the last send.
+            self.after_local_edit(role)
         result = app.run("message", pane, "--text", "-", text=text)
         require(result["status"] == status and result["sender"] == "outside Prowl"
                 and result["target"]["pane"]["id"] == pane, result)
@@ -517,6 +548,21 @@ class Replay:
         else:
             app.state(pane, value, value)
 
+    def task_arrives(self, alias):
+        role = self.owners[alias]
+        path = self.app.logs / self.panes[role] / "tasks.jsonl"
+        key = self.ids[alias]
+        def read():
+            return path.exists() and [r for r in command_results(path) if r.get("id") == key]
+
+        task, = wait_for(f"task read {key}", read)
+        require(task["assignment"] == 1 and task["prompt"] == self.prompts[alias]
+                and task["state"] == "pending" and task["target"]["pane"]["id"] == self.panes[role], task)
+        source = self.senders[alias]
+        if source != "driver":
+            require(task["giver"] == "pane:" + self.panes[source], task)
+        self.state(role, "working")
+
     def step(self, role, trigger):
         app = self.app
         actions = self.case["scripts"][role][trigger]
@@ -526,12 +572,21 @@ class Replay:
             for op, *args in actions:
                 if op == "dispatch":
                     _, target, prompt = args
+                    self.after_local_edit(target)
                     commands.append(["dispatch", self.panes[target], prompt])
                 elif op == "wait":
                     commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
-                elif op == "complete":
-                    commands.append(["prowl", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", args[1]])
-                elif op == "arrives":
+                elif op in ("complete", "replay"):
+                    commands.append(["prowl", "task", "done", self.ids[args[0]], "--assignment", "1",
+                                     "--summary", self.case["receipts"][args[0]]])
+                elif op == "legacy":
+                    commands.append(["refusal", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", "retry"])
+                elif op == "workflow":
+                    commands.append(["prowl", "workflow", "run", "independent"])
+                elif op == "deliver":
+                    commands.append(["prowl", "workflow", "deliver", "--token", self.activations[args[0]],
+                                     "--file", str(app.root / "brief.md")])
+                elif op in ("arrives", "resume"):
                     continue  # A runner assertion, not an input for the stub.
                 elif op == "list":
                     commands.append(["prowl", "list"])
@@ -541,27 +596,58 @@ class Replay:
             path = app.logs / pane / "commands.jsonl"
             index = len(command_results(path)) if path.exists() else 0
             app.send(pane, trigger)
+            self.last_send[role] = time.monotonic()
 
         for op, *args in actions:
-            if pane and op in ("dispatch", "complete", "wait", "list"):
+            if pane and op in ("dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
                 index += 1
-            if op == "dispatch":
+            if op in ("dispatch", "hold"):
                 alias, target, prompt = args
                 worker = self.panes[target]
                 if not pane:
-                    panes = {item["pane"]["id"]: item["pane"] for item in app.run("list")["items"]}
-                    require(not panes[worker]["focused"] and panes[self.panes[self.case["roles"][-1]]]["focused"],
-                            "Expected the worker in the background")
-                    result = app.run("agents", "dispatch", worker, "--prompt", "-", text=prompt)
+                    if op == "dispatch":
+                        panes = {item["pane"]["id"]: item["pane"] for item in app.run("list")["items"]}
+                        require(not panes[worker]["focused"] and panes[self.panes[self.case["roles"][-1]]]["focused"],
+                                "Expected the worker in the background")
+                    result = app.dispatch(worker, prompt, protected=op == "hold")
                 dispatch = result["dispatch"]
                 require(dispatch["state"] == "pending" and result["target"]["pane"]["id"] == worker, result)
+                require(result["assignment"] == 1 and result["status"] == ("queued" if op == "hold" else "delivered"), result)
                 self.senders[alias] = role
                 self.owners[alias] = target
                 self.ids[alias] = dispatch["id"]
+                self.prompts[alias] = prompt
                 self.expected.append(["bound", alias])
-                self.state(target, "working")
+                if op == "dispatch":
+                    self.task_arrives(alias)
+                else:
+                    if prompt == "permission":
+                        self.state(target, "permission")
+                    else:
+                        require(app.screen(worker).rstrip().endswith("Stub> " + self.drafts[target]), "The draft changed")
+            elif op == "resume":
+                self.task_arrives(args[0])
+            elif op == "workflow":
+                alias, = args
+                self.ids[alias] = result["activation"]["dispatch_id"]
+                self.senders[alias] = self.owners[alias] = role
+                self.activations[alias] = result["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
+                self.expected.append(["bound", alias])
+                app.run("agents", "dispatch-abandon", "--dispatch", self.ids[alias], "--reason", "stop",
+                        error="DISPATCH_SOURCE_MISMATCH")
+            elif op == "deliver":
+                alias, = args
+                require(result["delivery"]["state"] == "delivered", result)
+                self.check_wait(alias, app.run("agents", "wait", "--dispatch", self.ids[alias], "--timeout", "5"))
+                self.expected.append(["completed", alias])
+            elif op == "legacy":
+                require(result["error"]["code"] == "TASK_ID_REQUIRED", result)
+                require([item["id"] for item in result["error"]["details"]["tasks"]] == [self.ids[args[0]]], result)
+            elif op == "replay":
+                self.check_receipt(args[0], result)
+                require(result["replayed"], result)
             elif op == "list":
                 require(result["caller"]["pane"]["id"] == pane, result)
             elif op == "complete":
@@ -580,22 +666,12 @@ class Replay:
                     result = app.run("agents", "wait", "--dispatch", self.ids[alias], "--timeout", "15")
                 self.check_wait(alias, result)
             elif op == "state":
-                self.state(role, args[0])
+                # A released pointer can replace idle before the next roster read.
+                if not any(a[0] == "resume" for a in actions):
+                    self.state(role, args[0])
             elif op == "draft":
                 self.drafts[role] = args[0]
                 wait_for("The draft did not appear", lambda: app.screen(pane).rstrip().endswith("Stub> " + args[0]))
-            elif op == "reject":
-                target, reason = args
-                worker = self.panes[target]
-                details = app.refusal(worker)
-                if reason == "permission":
-                    require(details["observation"]["status"] == "blocked", details)
-                    self.state(target, "permission")
-                else:
-                    draft = details["input"]
-                    text = self.drafts[target]
-                    require(draft["reason"] == "draft" and draft["draft"] == {"text": text, "is_complete": True}, draft)
-                    require(app.screen(worker).rstrip().endswith("Stub> " + text), "The draft changed")
             elif op == "exit":
                 wait_for("The agent did not exit", lambda: all(a["id"] != pane for a in app.run("agents")["agents"]))
             else:
@@ -683,7 +759,7 @@ def install_signal_handlers():
 if __name__ == "__main__":
     install_signal_handlers()
     names = sorted(path.stem for path in FIXTURES.glob("*.json"))
-    require({"delivery-states", "two-workers", "message-states"}.issubset(names), "Missing required scenarios")
+    require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--scenario", choices=names)

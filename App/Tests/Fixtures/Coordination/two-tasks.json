@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "roles": ["worker", "lead"],
+  "scripts": {
+    "lead": {
+      "first": [["dispatch", "x", "worker", "Review code"]],
+      "second": [["dispatch", "y", "worker", "Review tests"]],
+      "check": [["wait", "y"], ["wait", "x"]]
+    },
+    "worker": {
+      "[Prowl] Task": [["state", "working"]],
+      "code": [["complete", "x", "Code reviewed"]],
+      "retry": [["replay", "x"], ["legacy", "y"]],
+      "tests": [["complete", "y", "Tests reviewed"], ["state", "done"]]
+    }
+  },
+  "steps": [
+    ["lead", "first"], ["lead", "second"], ["worker", "code"],
+    ["worker", "retry"], ["worker", "tests"], ["lead", "check"]
+  ],
+  "events": [["bound", "x"], ["bound", "y"], ["completed", "x"], ["completed", "y"]],
+  "receipts": {"x": "Code reviewed", "y": "Tests reviewed"}
+}

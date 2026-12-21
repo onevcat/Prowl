@@ -62,7 +62,8 @@ private struct Scenario: Decodable {
     let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
       .filter { $0.pathExtension == "json" }
     let names = Set(files.map { $0.deletingPathExtension().lastPathComponent })
-    try #require(names.isSuperset(of: ["delivery-states", "two-workers", "message-states"]))
+    try #require(
+      names.isSuperset(of: ["delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow"]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
 }
@@ -79,6 +80,8 @@ private final class CoordinationHarness {
   var store: AgentDispatchStore?
   var states: [String: String] = [:]
   var ids: [String: String] = [:]
+  var expectedLines: [String: String] = [:]
+  var assignments: [String: AgentDispatchBinding] = [:]
   var owners: [String: String] = [:]
   var messages: ScenarioMessages?
   var messageIDs: [String: String] = [:]
@@ -108,15 +111,17 @@ private final class CoordinationHarness {
     let database = try #require(store.coordination)
     #expect(Set(ids.values).count == ids.count)
     if !recovered { #expect(events == Array(scenario.events.prefix(events.count))) }
-    var occupied = Set<UUID>()
     #expect(try database.heldMessages().map(\.id) == held.compactMap { messageIDs[$0] })
     for (alias, id) in ids {
       let role = try #require(owners[alias])
       let row = try #require(try database.dispatch(id: id))
       let binding = try #require(bindings[role])
-      #expect(row.binding == binding)
+      #expect(row.binding == assignments[alias])
       #expect(store.snapshot(dispatchID: id) == row)
-      let pending = store.pendingSnapshot(surfaceID: binding.surfaceID)
+      let pending =
+        row.binding?.purpose == .workflowStep
+        ? store.pendingSnapshot(surfaceID: binding.surfaceID, purpose: .workflowStep)
+        : store.pendingDispatches(surfaceID: binding.surfaceID).first { $0.record.id == id }
       if let receipt = receipts[alias] {
         #expect(receipt == row)
         #expect(pending == nil)
@@ -126,7 +131,6 @@ private final class CoordinationHarness {
         #expect(row.record.endsWait)
       } else {
         #expect(row.record.state == .pending)
-        #expect(occupied.insert(binding.surfaceID).inserted)
         #expect(pending == row)
       }
     }
@@ -174,6 +178,86 @@ private final class CoordinationHarness {
     waits.insert(alias)
   }
 
+  private func performTask(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
+    switch (action.first, action.count) {
+    case ("dispatch", 4), ("hold", 4), ("workflow", 2):
+      let alias = action[1]
+      let workflow = action[0] == "workflow"
+      let target = workflow ? role : action[2]
+      var binding = try #require(bindings[target])
+      try #require(ids[alias] == nil)
+      if workflow { binding.purpose = .workflowStep }
+      let id = try store.issue(taskBody: workflow ? nil : action[3]).record.id
+      try CoordinationStore.$actor.withValue(role) { try store.bind(dispatchID: id, binding: binding) }
+      ids[alias] = id
+      owners[alias] = target
+      assignments[alias] = store.snapshot(dispatchID: id)?.binding
+      events.append(["bound", alias])
+      try check()
+      if workflow {
+        #expect(throws: AgentDispatchStoreError.notFound) { try store.ownedTask(id: id, caller: binding.surfaceID) }
+      } else if action[0] == "hold" {
+        try #require(states[target] == action[3])
+        let messages = try #require(messages)
+        try messages.hold(id: id, target: target, store: store, states: states)
+        await messages.queue.flushAll()
+        #expect(messages.lines.isEmpty)
+      } else {
+        try #require(["idle", "working"].contains(states[target] ?? ""))
+        #expect(try store.taskBody(id: id, caller: binding.surfaceID) == action[3])
+        let input = try #require(scenario.scripts[target]?["[Prowl] Task"])
+        try #require(input == [["state", "working"]])
+        try await perform(input[0], as: target)
+      }
+    case ("resume", 2):
+      let messages = try #require(messages)
+      messages.states = states
+      await messages.queue.flushAll()
+      let id = try #require(ids[action[1]])
+      try #require(messages.lines.count == 1)
+      let (owner, line) = messages.lines.removeFirst()
+      #expect(owner == role && line == AgentDispatchPrompt.pointer(id: id))
+      states[role] = "working"
+    case ("legacy", 2):
+      let pane = try #require(bindings[role]?.surfaceID)
+      let error = TaskCommandHandler.legacyRefusal(store: store, caller: pane)
+      #expect(error?.code == "TASK_ID_REQUIRED")
+      let id = try #require(ids[action[1]])
+      #expect(error?.message.contains(id) == true)
+      #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+        try store.complete(surfaceID: pane, outcome: .succeeded, summary: "ambiguous")
+      }
+    case ("deliver", 2):
+      let alias = action[1]
+      let id = try #require(ids[alias])
+      try #require(owners[alias] == role && assignments[alias]?.purpose == .workflowStep)
+      let summary = try #require(scenario.receipts[alias])
+      store.settleWorkflow(dispatchID: id, result: .delivered(summary))
+      receipts[alias] = try #require(store.snapshot(dispatchID: id))
+      events.append(["completed", alias])
+    case ("complete", 3), ("replay", 2):
+      let alias = action[1]
+      let id = try #require(ids[alias])
+      try #require(owners[alias] == role)
+      try #require(states[role] == "working")
+      let binding = try #require(bindings[role])
+      let summary = try #require(scenario.receipts[alias])
+      let result = try store.answerTask(
+        id: id, caller: binding.surfaceID, assignment: 1,
+        outcome: .succeeded, summary: summary)
+      #expect(result.snapshot.record.id == id)
+      if action[0] == "replay" {
+        #expect(result.replayed && result.snapshot == receipts[alias])
+      } else {
+        #expect(!result.replayed)
+        #expect(action[2] == summary)
+        receipts[alias] = result.snapshot
+        events.append(["completed", alias])
+      }
+    default: throw Failure.malformed(action)
+    }
+  }
+
   func perform(_ action: [String], as role: String) async throws {
     tick += 1
     let store = try #require(store)
@@ -191,40 +275,6 @@ private final class CoordinationHarness {
       states[role] = nil
     case ("list", 1):
       #expect(bindings[role] != nil)
-    case ("reject", 3):
-      #expect(states[action[1]] == action[2])
-      #expect(["permission", "draft"].contains(action[2]))
-      #expect(!owners.values.contains(action[1]))
-    case ("dispatch", 4):
-      let alias = action[1]
-      let target = action[2]
-      let binding = try #require(bindings[target])
-      try #require(states[target] == "idle")
-      try #require(ids[alias] == nil)
-      let id = try store.issue().record.id
-      try CoordinationStore.$actor.withValue(role) { try store.bind(dispatchID: id, binding: binding) }
-      ids[alias] = id
-      owners[alias] = target
-      events.append(["bound", alias])
-      try check()
-      let input = try #require(scenario.scripts[target]?["[Prowl] " + action[3]])
-      try #require(input == [["state", "working"]])
-      try await perform(input[0], as: target)
-    case ("complete", 3):
-      let alias = action[1]
-      try #require(owners[alias] == role)
-      try #require(states[role] == "working")
-      let binding = try #require(bindings[role])
-      let result = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: action[2])
-      #expect(!result.replayed)
-      #expect(result.snapshot.record.id == ids[alias])
-      #expect(action[2] == scenario.receipts[alias])
-      receipts[alias] = result.snapshot
-      events.append(["completed", alias])
-      try check()
-      let replay = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: action[2])
-      #expect(replay.replayed)
-      #expect(result.snapshot == replay.snapshot)
     case ("message", 5):
       let alias = action[1]
       let target = action[2]
@@ -237,13 +287,14 @@ private final class CoordinationHarness {
       #expect(payload.target.pane.id == messages.targets[target]?.paneID)
       try #require(!messageIDs.values.contains(payload.messageID))
       messageIDs[alias] = payload.messageID
+      expectedLines[alias] = "[Prowl] outside Prowl: " + action[3].replacingOccurrences(of: "\n", with: " ⏎ ")
       if payload.status == .queued {
         held.append(alias)
         events.append(["message.held", alias])
         await messages.queue.flushAll()
         #expect(messages.lines.isEmpty)
       } else {
-        try checkDelivery(to: target, messages: messages)
+        try checkDelivery(alias, to: target, messages: messages)
       }
     case ("arrives", 2):
       let alias = action[1]
@@ -251,7 +302,7 @@ private final class CoordinationHarness {
       try #require(held.first == alias)
       messages.states = states
       await messages.queue.flushAll()
-      try checkDelivery(to: role, messages: messages)
+      try checkDelivery(alias, to: role, messages: messages)
       held.removeFirst()
       events.append(["message.delivered", alias])
     case ("oversize", 2):
@@ -263,15 +314,16 @@ private final class CoordinationHarness {
       try #require(receipts[action[1]] != nil)
       try await wait(action[1])
     default:
-      throw Failure.malformed(action)
+      try await performTask(action, as: role, store: store)
     }
     try check()
   }
 
-  func checkDelivery(to role: String, messages: ScenarioMessages) throws {
+  func checkDelivery(_ alias: String, to role: String, messages: ScenarioMessages) throws {
     try #require(messages.lines.count == 1)
     let (target, text) = messages.lines.removeFirst()
     #expect(target == role)
+    #expect(text == expectedLines[alias])
     let state = try #require(states[role])
     #expect(scenario.scripts[role]?[text] == [["state", state]])
   }
@@ -383,6 +435,15 @@ private final class ScenarioMessages {
       lines.append((role(target) ?? "", text))
       return .submitted(replacedDraft: nil)
     })
+
+  func hold(id: String, target: String, store: AgentDispatchStore, states: [String: String]) throws {
+    self.states = states
+    _ = handler
+    queue.tasks = store
+    let pane = try #require(targets[target]?.paneID)
+    try queue.enqueue(
+      .init(id: id, sender: "driver", target: pane, text: AgentDispatchPrompt.pointer(id: id), isTask: true))
+  }
 
   func send(_ text: String, to role: String, states: [String: String]) async throws -> CommandResponse {
     self.states = states

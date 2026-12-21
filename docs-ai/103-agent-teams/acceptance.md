@@ -1,14 +1,14 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states` and `two-workers`, including a restart after every write.
+`delivery-states`, `message-states`, `two-workers`, `two-tasks` and `task-and-workflow`, including a restart after every write.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step has a seven-minute timeout for the twelve runs.
+The step runs five full traces and 22 restart variants. Its timeout is in the test workflow.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -32,8 +32,8 @@ commands and responses and `app.log` for the app output. Each pane has its own d
 `input` contains the exact bytes from the terminal, including paste delimiters and Enter.
 `commands.jsonl` contains the output from the CLI children. The runner reads only the JSON
 responses in it. `hooks.log` contains the output of the hook bridge. A new turn must have
-a new `signals.last.at` value. OSC status alone can change before the hook arrives. A refused
-dispatch must keep the same signal.
+a new `signals.last.at` value. OSC status alone can change before the hook arrives. A queued task must keep the same signal and input bytes. The stub records each task read in
+`tasks.jsonl`.
 Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Replay a scenario
