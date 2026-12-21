@@ -7,6 +7,11 @@ import SwiftUI
 
 let surfaceLogger = ProwlLogger("Surface")
 
+nonisolated enum TerminalInputOrigin: Sendable {
+  case interactive
+  case automated
+}
+
 enum GhosttyEventText {
   static func characters(for event: NSEvent) -> String? {
     guard event.type == .keyDown || event.type == .keyUp else {
@@ -165,10 +170,13 @@ final class GhosttySurfaceView: NSView, Identifiable {
   var focused = false
   private var detachedFocusClearTask: Task<Void, Never>?
   var markedText = NSMutableAttributedString()
+  // Mirror sequences and paste confirmation must still notice automatic edits.
   private(set) var lastEditingAt: TimeInterval?
+  private(set) var lastLocalEditingAt: TimeInterval?
 
-  func recordEditingActivity() {
+  func recordEditingActivity(origin: TerminalInputOrigin = .interactive) {
     lastEditingAt = ProcessInfo.processInfo.systemUptime
+    if origin == .interactive { lastLocalEditingAt = lastEditingAt }
     noteInput()
   }
 

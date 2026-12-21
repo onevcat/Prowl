@@ -81,6 +81,7 @@ final class CoordinationStore {
     /// The pane UUID.
     let target: String
     let text: String
+    var isTask = false
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
@@ -161,8 +162,7 @@ final class CoordinationStore {
       [String(time.timeIntervalSinceReferenceDate), actor, kind, id])
   }
 
-  private func writeBody(_ text: String, commit: (String) throws -> Void) throws {
-    let name = UUID().uuidString
+  private func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
     let url = bodies.appending(path: name)
     try storage.validate(url, allowMissing: true)
     try Data(text.utf8).write(to: url, options: .withoutOverwriting)
@@ -174,19 +174,23 @@ final class CoordinationStore {
     }
   }
 
-  private func readBody(_ name: String) throws -> String {
+  func readBody(_ name: String) throws -> String {
     guard UUID(uuidString: name) != nil else { throw Failure.invalidRecord }
     let url = bodies.appending(path: name)
     try storage.validate(url)
     return try String(contentsOf: url, encoding: .utf8)
   }
 
-  func bind(id: String, created: Date, binding: AgentDispatchBinding) throws {
+  func hasIssued(_ id: String) throws -> Bool {
+    try !database.run("SELECT 1 FROM events WHERE record_id = ? LIMIT 1", [id]).isEmpty
+  }
+
+  func bind(id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil) throws {
     guard let target = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
     let time = String(created.timeIntervalSinceReferenceDate)
-    try database.transaction {
+    func insert() throws {
       try database.run(
         """
         INSERT INTO dispatches(id, created, binding, state, changed, detail, body)
@@ -195,13 +199,25 @@ final class CoordinationStore {
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
     }
+    if let task = binding.task {
+      guard let prompt else { throw Failure.invalidRecord }
+      try writeBody(prompt, name: task.body) { _ in try insert() }
+    } else {
+      try database.transaction(insert)
+    }
   }
 
   func cancel(id: String) throws {
+    let body = try dispatch(id: id)?.binding?.task?.body
     try database.transaction {
       try database.run("DELETE FROM dispatches WHERE id = ? AND state = 'pending'", [id])
       try requireChange()
       try event("dispatch.cancelled", id: id, actor: Self.actor)
+    }
+    if let body, UUID(uuidString: body) != nil {
+      let url = bodies.appending(path: body)
+      try storage.validate(url, allowMissing: true)
+      try? FileManager.default.removeItem(at: url)
     }
   }
 

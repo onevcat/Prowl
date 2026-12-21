@@ -3,72 +3,51 @@ import ProwlCLIShared
 
 private let dispatchLogger = ProwlLogger("AgentDispatchCommandHandler")
 
-/// `prowl agents dispatch <pane> --prompt -`: creates a pending dispatch for an agent that
-/// already runs in the pane and types the prompt plus the completion protocol into it
-/// (docs-ai 064.014). The precondition reuses the `agents wait --until idle` evidence rules:
-/// a corroborated exact `turn-ended` resolves immediately, a detector-only idle view must
-/// stay unchanged for two seconds, and a working or blocked agent is refused rather than
-/// having text merged into its running turn.
+/// Dispatch binds an addressed task before typing or holding its pointer.
 @MainActor
 final class AgentDispatchCommandHandler: CommandHandler {
   typealias ResolveTarget = @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
-  typealias PendingDispatch = @MainActor (TabResolvedTarget) -> AgentDispatchSnapshot?
   typealias ConditionSnapshotProvider = @MainActor (TabResolvedTarget) -> AgentConditionSnapshot
-  typealias IssueDispatch = @MainActor (TabResolvedTarget) -> Result<AgentDispatchSnapshot, AgentDispatchStoreError>
+  typealias IssueDispatch =
+    @MainActor (TabResolvedTarget, String) -> Result<AgentDispatchSnapshot, AgentDispatchStoreError>
   /// Delivers the text under the caller's draft policy (docs-ai 090).
-  typealias DeliverPrompt = @MainActor (TabResolvedTarget, String, AgentDraftPolicy) async -> AgentLineOutcome
+  typealias DeliverPrompt =
+    @MainActor (TabResolvedTarget, String, AgentDraftPolicy, TerminalInputOrigin) async -> AgentLineOutcome
   /// Why the text cannot go into the pane's input box now, or nil. The text is passed so the box
   /// may already hold it, left without Enter by an earlier delivery; under `replace`, a draft the
   /// agent can clear is not a refusal.
   typealias InputProtection = @MainActor (TabResolvedTarget, String, AgentDraftPolicy) -> AgentInputRefusal?
   typealias CancelDispatch = @MainActor (String) -> Void
 
-  /// How long the precondition lets the evidence settle before refusing: a runtime
-  /// `turn-ended` the detector has not corroborated yet, or a detector-only idle view that still
-  /// needs its two seconds of stability. A pane the evidence already calls working or blocked is
-  /// refused at once.
-  nonisolated static let idleGraceMilliseconds = 5_000
-
-  private enum IdleVerdict {
-    case idle
-    case busy(AgentWaitObservation)
-    /// Idle by one source only; keep polling within the grace budget.
-    case settling(String)
-  }
-
-  private var deliveringPanes: Set<String> = []
+  private let queue: HeldMessageQueue
   private let inputProtection: InputProtection
   private let resolveTarget: ResolveTarget
-  private let pendingDispatch: PendingDispatch
   private let conditionSnapshot: ConditionSnapshotProvider
   private let issueDispatch: IssueDispatch
   private let deliverPrompt: DeliverPrompt
   private let cancelDispatch: CancelDispatch
-  private let clock: any Clock<Duration>
   private let now: @MainActor () -> Date
   private let formatter: ISO8601DateFormatter
 
   init(
     resolveTarget: @escaping ResolveTarget,
     inputProtection: @escaping InputProtection = { _, _, _ in nil },
-    pendingDispatch: @escaping PendingDispatch = { _ in nil },
+    queue: HeldMessageQueue = HeldMessageQueue(store: nil),
     conditionSnapshot: @escaping ConditionSnapshotProvider = { _ in
       AgentConditionSnapshot(agent: nil, signal: nil, revision: 0, isLive: false, signals: .empty)
     },
-    issueDispatch: @escaping IssueDispatch = { _ in .failure(.bindingMissing) },
-    deliverPrompt: @escaping DeliverPrompt = { _, _, _ in .notInserted },
+    issueDispatch: @escaping IssueDispatch = { _, _ in .failure(.bindingMissing) },
+    deliverPrompt: @escaping DeliverPrompt = { _, _, _, _ in .notInserted },
     cancelDispatch: @escaping CancelDispatch = { _ in },
-    clock: any Clock<Duration> = ContinuousClock(),
     now: @escaping @MainActor () -> Date = Date.init
   ) {
     self.inputProtection = inputProtection
     self.resolveTarget = resolveTarget
-    self.pendingDispatch = pendingDispatch
+    self.queue = queue
     self.conditionSnapshot = conditionSnapshot
     self.issueDispatch = issueDispatch
     self.deliverPrompt = deliverPrompt
     self.cancelDispatch = cancelDispatch
-    self.clock = clock
     self.now = now
     self.formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
   }
@@ -100,29 +79,22 @@ final class AgentDispatchCommandHandler: CommandHandler {
     case .success(let resolved):
       target = resolved
     }
-    guard deliveringPanes.insert(target.paneID).inserted else {
+    guard queue.delivering.insert(target.paneID).inserted else {
       return failure(code: CLIErrorCode.dispatchTargetBusy, message: "Another input is being delivered to this pane.")
     }
-    defer { deliveringPanes.remove(target.paneID) }
-    if !interactive, let pending = pendingDispatch(target) {
-      return pendingFailure(pending, target: target)
-    }
-    // Protection checks the text that will actually go in: automation adds its protocol.
-    let deliveryText = interactive ? input.prompt : AgentDispatchPrompt.renderInjected(userPrompt: input.prompt)
+    defer { queue.delivering.remove(target.paneID) }
     let policy = input.draftPolicy
-    if let refusal = await prepareDelivery(
-      target: target, text: deliveryText, needsReceipt: !interactive, policy: policy)
-    {
+    let deliveryText = input.prompt
+    if interactive, let refusal = humanInputRefusal(target: target, text: deliveryText, policy: policy) {
       return refusal
     }
-
     guard !Task.isCancelled else {
       return failure(code: CLIErrorCode.timeout, message: "Input was cancelled before delivery.")
     }
     if interactive {
       // Human input does not assert an outcome for an automation task or create a new one.
       let replaced: AgentReplacedDraftPayload?
-      switch await deliverPrompt(target, deliveryText, policy) {
+      switch await deliverPrompt(target, deliveryText, policy, .interactive) {
       case .submitted(let replacedDraft): replaced = replacedDraft
       case .refused(let refusal): return refusalFailure(refusal, target: target)
       case .notInserted, .notSubmitted:
@@ -146,15 +118,26 @@ final class AgentDispatchCommandHandler: CommandHandler {
       }
     }
 
-    return await dispatch(input: input, text: deliveryText, target: target, policy: policy)
+    return await dispatch(input: input, target: target, policy: policy)
   }
 
-  /// `text` is the injected prompt that protection already checked.
   private func dispatch(
-    input: DispatchInput, text deliveryText: String, target: TabResolvedTarget, policy: AgentDraftPolicy
+    input: DispatchInput, target: TabResolvedTarget, policy: AgentDraftPolicy
   ) async -> CommandResponse {
+    let snapshot = conditionSnapshot(target)
+    if let refusal = remoteAgentRefusal(snapshot, target: target) { return refusal }
+    let readiness = AgentInputReadiness.evaluate(snapshot) { nil }
+    if readiness == .gone || readiness == .noAgent {
+      return failure(
+        code: readiness == .gone ? CLIErrorCode.agentGone : CLIErrorCode.agentNotFound,
+        message: "The selected pane has no live agent.",
+        details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals))
+    }
+    guard queue.messages(for: target.paneID).count < HeldMessageQueue.capacityPerTarget else {
+      return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
+    }
     let issued: AgentDispatchSnapshot
-    switch issueDispatch(target) {
+    switch issueDispatch(target, input.prompt) {
     case .success(let snapshot):
       issued = snapshot
     case .failure(.capacityExceeded):
@@ -164,9 +147,6 @@ final class AgentDispatchCommandHandler: CommandHandler {
           + "complete or abandon a dispatch before dispatching another task."
       )
     case .failure(.surfacePending):
-      if let pending = pendingDispatch(target) {
-        return pendingFailure(pending, target: target)
-      }
       return failure(code: CLIErrorCode.dispatchPending, message: "The pane already holds a pending dispatch.")
     case .failure:
       return failure(
@@ -174,19 +154,46 @@ final class AgentDispatchCommandHandler: CommandHandler {
         message: "The dispatch could not be bound to the pane's current agent."
       )
     }
-    let replaced: AgentReplacedDraftPayload?
-    switch await deliverPrompt(target, deliveryText, policy) {
-    case .submitted(let replacedDraft):
-      replaced = replacedDraft
-    case .refused(let refusal):
-      cancelDispatch(issued.record.id)
-      return refusalFailure(refusal, target: target)
-    case .notInserted, .notSubmitted:
-      cancelDispatch(issued.record.id)
-      return failure(
-        code: CLIErrorCode.dispatchFailed,
-        message: "The prompt could not be submitted. Text may remain in the target pane. Check it before retrying."
-      )
+    return await sendPointer(issued, target: target, readiness: readiness, policy: policy)
+  }
+
+  private func sendPointer(
+    _ issued: AgentDispatchSnapshot, target: TabResolvedTarget, readiness: AgentInputReadiness, policy: AgentDraftPolicy
+  ) async -> CommandResponse {
+    let id = issued.record.id
+    let line = AgentDispatchPrompt.pointer(id: id)
+    var replaced: AgentReplacedDraftPayload?
+    var status = MessageDeliveryStatus.queued
+    let destination = TabTarget(from: target)
+    if readiness == .ready, !queue.holds(target: target.paneID), queue.reason(for: destination) == nil,
+      inputProtection(target, line, policy) == nil
+    {
+      switch await deliverPrompt(target, line, policy, .automated) {
+      case .submitted(let draft):
+        replaced = draft
+        status = .delivered
+      case .refused, .notInserted:
+        break
+      case .notSubmitted:
+        cancelDispatch(id)
+        return failure(
+          code: CLIErrorCode.dispatchFailed,
+          message: "The task pointer may remain in the pane. Check it before retrying.")
+      }
+    }
+    if status == .queued {
+      let current = conditionSnapshot(target)
+      guard !Task.isCancelled, current.isLive, current.agent != nil, current.agent?.remote == nil else {
+        cancelDispatch(id)
+        return failure(code: CLIErrorCode.dispatchFailed, message: "Task delivery was cancelled or the agent left.")
+      }
+      do {
+        try queue.enqueue(
+          .init(id: id, sender: CoordinationStore.actor, target: target.paneID, text: line, isTask: true))
+      } catch {
+        cancelDispatch(id)
+        return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
+      }
     }
     guard case .pending(let record) = issued.payload(using: formatter) else {
       return failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch record is not pending.")
@@ -198,45 +205,26 @@ final class AgentDispatchCommandHandler: CommandHandler {
         schemaVersion: "prowl.cli.agents.dispatch.v1",
         data: RawJSON(
           encoding: AgentDispatchCommandPayload(
-            target: TabTarget(from: target), dispatch: record, replacedDraft: replaced))
+            target: destination, dispatch: record, status: status, assignment: 1, replacedDraft: replaced,
+            queueReason: status == .queued ? queue.reason(for: destination) : nil))
       )
     } catch {
       return failure(code: CLIErrorCode.dispatchFailed, message: "Failed to encode the dispatch record.")
     }
   }
 
-  /// The receipt is reported with `prowl agents dispatch-complete` from inside the pane,
+  /// The receipt is reported with `prowl task done|fail` from inside the pane,
   /// which an agent on a remote host cannot run (docs-ai 082, L0 item 11). Human input
   /// (`agents input`) needs no receipt and is delivered as to any agent.
   private func remoteAgentRefusal(
-    _ snapshot: AgentConditionSnapshot, target: TabResolvedTarget, needsReceipt: Bool
+    _ snapshot: AgentConditionSnapshot, target: TabResolvedTarget
   ) -> CommandResponse? {
-    guard needsReceipt, snapshot.agent?.remote != nil else { return nil }
+    guard snapshot.agent?.remote != nil else { return nil }
     return failure(
       code: CLIErrorCode.remoteAgentUnsupported,
       message: "The selected pane's agent runs on a remote host; dispatch needs a local agent to report its receipt.",
       details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals)
     )
-  }
-
-  private func prepareDelivery(
-    target: TabResolvedTarget, text: String, needsReceipt: Bool, policy: AgentDraftPolicy
-  ) async -> CommandResponse? {
-    // A blocked agent has no composer either, so its reason comes before the composer check.
-    guard needsReceipt else { return humanInputRefusal(target: target, text: text, policy: policy) }
-    if let refusal = remoteAgentRefusal(conditionSnapshot(target), target: target, needsReceipt: needsReceipt) {
-      return refusal
-    }
-    // Code security: do not clear local IME input or append into an actively edited composer.
-    if let refusal = protectionRefusal(target, text: text, policy: policy) { return refusal }
-    if let refusal = await awaitIdleAgent(target: target, needsReceipt: needsReceipt) { return refusal }
-    return protectionRefusal(target, text: text, policy: policy)
-  }
-
-  private func protectionRefusal(
-    _ target: TabResolvedTarget, text: String, policy: AgentDraftPolicy
-  ) -> CommandResponse? {
-    inputProtection(target, text, policy).map { refusalFailure($0, target: target) }
   }
 
   /// `DISPATCH_TARGET_BUSY` for an input box that refused, with what it holds in `details.input`.
@@ -246,9 +234,6 @@ final class AgentDispatchCommandHandler: CommandHandler {
       details: AgentDispatchErrorDetails(target: TabTarget(from: target), input: refusal.details))
   }
 
-  /// Human input goes in as typed text, also while the agent works: the agent queues or steers
-  /// it by its own rules, as with the Mac keyboard (docs-ai 089 S6). Only automation waits for
-  /// the turn to end. The rule is `AgentInputReadiness`, which `prowl message` shares.
   private func humanInputRefusal(
     target: TabResolvedTarget, text: String, policy: AgentDraftPolicy
   ) -> CommandResponse? {
@@ -283,66 +268,6 @@ final class AgentDispatchCommandHandler: CommandHandler {
     }
   }
 
-  /// Nil when the pane hosts an idle agent; otherwise the structured refusal.
-  private func awaitIdleAgent(target: TabResolvedTarget, needsReceipt: Bool) async -> CommandResponse? {
-    var elapsedMilliseconds = 0
-    var stabilizer = AgentConditionEvidence.HeuristicStabilizer()
-    while true {
-      if Task.isCancelled {
-        return failure(code: CLIErrorCode.timeout, message: "The dispatch was cancelled.")
-      }
-      let snapshot = conditionSnapshot(target)
-      guard snapshot.isLive else {
-        return failure(
-          code: CLIErrorCode.agentGone,
-          message: "The selected agent pane is gone.",
-          details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals)
-        )
-      }
-      guard snapshot.agent != nil else {
-        return failure(
-          code: CLIErrorCode.agentNotFound,
-          message: "The selected pane hosts no detected agent; dispatch needs an idle agent to deliver to.",
-          details: AgentDispatchErrorDetails(target: TabTarget(from: target), signals: snapshot.signals)
-        )
-      }
-      if let refusal = remoteAgentRefusal(snapshot, target: target, needsReceipt: needsReceipt) { return refusal }
-      switch verdict(for: snapshot) {
-      case .idle:
-        return nil
-      case .busy(let observation):
-        return busyFailure(observation, snapshot: snapshot, target: target)
-      case .settling(let state):
-        let detectorCandidate =
-          AgentConditionEvidence.detectorReports(.idle, normalizedState: state)
-          && AgentConditionEvidence.allowsHeuristic(.auto, condition: .idle, snapshot: snapshot)
-        if stabilizer.observe(candidate: detectorCandidate ? state : nil, elapsedMilliseconds: elapsedMilliseconds) {
-          return nil
-        }
-        guard elapsedMilliseconds < Self.idleGraceMilliseconds else {
-          return busyFailure(heuristicObservation(snapshot, state: state), snapshot: snapshot, target: target)
-        }
-      }
-      do {
-        try await clock.sleep(for: .milliseconds(200))
-      } catch {
-        return failure(code: CLIErrorCode.timeout, message: "The dispatch was cancelled.")
-      }
-      elapsedMilliseconds += 200
-    }
-  }
-
-  /// The shared arm-time evaluation (`AgentConditionEvidence.idleVerdict`): either source alone
-  /// is not a refusal yet — the wait itself would keep polling — so it settles within the grace
-  /// budget; working or blocked without such evidence is refused.
-  private func verdict(for snapshot: AgentConditionSnapshot) -> IdleVerdict {
-    switch AgentConditionEvidence.idleVerdict(for: snapshot) {
-    case .idle: .idle
-    case .settling(let state): .settling(state)
-    case .busy(let state): .busy(heuristicObservation(snapshot, state: state))
-    }
-  }
-
   private func heuristicObservation(_ snapshot: AgentConditionSnapshot, state: String) -> AgentWaitObservation {
     AgentWaitObservation(
       status: AgentConditionEvidence.status(for: snapshot.agent, fallback: .idle),
@@ -351,40 +276,6 @@ final class AgentDispatchCommandHandler: CommandHandler {
       confidence: "heuristic",
       timestamp: formatter.string(from: snapshot.agent?.lastChangedAt ?? now()),
       revision: Int(clamping: snapshot.revision)
-    )
-  }
-
-  private func busyFailure(
-    _ observation: AgentWaitObservation,
-    snapshot: AgentConditionSnapshot,
-    target: TabResolvedTarget
-  ) -> CommandResponse {
-    let reason: String =
-      if let signal = snapshot.signal, signal.event == .needsInput {
-        "its runtime reported needs-input"
-      } else {
-        "the detector reports \(observation.status.rawValue)"
-      }
-    return failure(
-      code: CLIErrorCode.dispatchTargetBusy,
-      message: "The pane's agent is not idle (\(reason)); wait for it to finish before dispatching.",
-      details: AgentDispatchErrorDetails(
-        target: TabTarget(from: target),
-        observation: observation,
-        signals: snapshot.signals
-      )
-    )
-  }
-
-  private func pendingFailure(_ pending: AgentDispatchSnapshot, target: TabResolvedTarget) -> CommandResponse {
-    failure(
-      code: CLIErrorCode.dispatchPending,
-      message: "The pane already holds pending dispatch \(pending.record.id); "
-        + "wait for its receipt or abandon it before dispatching again.",
-      details: AgentDispatchErrorDetails(
-        target: TabTarget(from: target),
-        record: pending.payload(using: formatter)
-      )
     )
   }
 
@@ -532,7 +423,7 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
   typealias Abandon =
     @MainActor (
       String, String
-    ) -> Result<AgentDispatchMutationResult, AgentDispatchStoreError>
+    ) async -> Result<AgentDispatchMutationResult, AgentDispatchStoreError>
 
   private let abandon: Abandon
   private let formatter: ISO8601DateFormatter
@@ -546,7 +437,6 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
     _ = now
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     guard case .agentsDispatchAbandon(let input) = envelope.command else {
       return failure(code: CLIErrorCode.invalidArgument, message: "Expected an agents.dispatch-abandon command.")
@@ -554,7 +444,7 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
     if let message = input.validationErrorMessage {
       return failure(code: CLIErrorCode.invalidArgument, message: message)
     }
-    switch abandon(input.dispatchID, input.reason) {
+    switch await abandon(input.dispatchID, input.reason) {
     case .failure(.notFound):
       return failure(code: CLIErrorCode.dispatchNotFound, message: "The dispatch receipt was not found.")
     case .failure(.sourceMismatch):

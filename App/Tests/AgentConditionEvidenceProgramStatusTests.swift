@@ -138,13 +138,14 @@ struct AgentConditionEvidenceProgramStatusTests {
       resolveTarget: { _ in .success(target) },
       conditionSnapshot: { _ in
         self.snapshot(.idle, entryDecision: osc(.done, state: .idle), current: child)
-      }
+      },
+      issueDispatch: { _, _ in .success(.init(record: .pending(id: "j7", createdAt: Date()), binding: nil)) }
     )
     let response = await handler.handle(
       envelope: CommandEnvelope(
         output: .json, command: .agentsDispatch(.init(pane: surfaceID.uuidString, prompt: "next")))
     )
-    #expect(response.ok == false)
-    #expect(response.error?.code == CLIErrorCode.dispatchTargetBusy)
+    let payload = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+    #expect(payload.status == .queued)
   }
 }

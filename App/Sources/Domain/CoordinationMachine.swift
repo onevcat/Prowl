@@ -6,6 +6,7 @@ import ProwlCLIShared
 nonisolated struct CoordinationMachine {
   enum Event {
     case bind(AgentDispatchBinding, occupied: Bool)
+    case answer(UUID, Int, DispatchCompletionOutcome, String)
     case complete(UUID, DispatchCompletionOutcome, String)
     case abandon(String)
     case gone(DispatchGoneReason)
@@ -31,7 +32,14 @@ nonisolated struct CoordinationMachine {
       guard !occupied else { throw AgentDispatchStoreError.surfacePending }
       return .bind(binding)
 
+    case .answer(let caller, let version, let outcome, let summary):
+      guard let binding = snapshot.binding, binding.purpose == .dispatch,
+        binding.task?.assignment == version
+      else { throw AgentDispatchStoreError.sourceMismatch }
+      return try completion(caller: caller, outcome: outcome, summary: summary, now: now)
+
     case .complete(let caller, let outcome, let summary):
+      guard snapshot.binding?.task == nil else { throw AgentDispatchStoreError.sourceMismatch }
       return try completion(caller: caller, outcome: outcome, summary: summary, now: now)
 
     case .abandon(let reason):

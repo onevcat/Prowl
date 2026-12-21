@@ -126,10 +126,10 @@ extension GhosttySurfaceView: NSTextInputClient {
     onCommittedText?(chars)
   }
 
-  func insertCommittedTextForBroadcast(_ text: String) {
+  func insertCommittedTextForBroadcast(_ text: String, origin: TerminalInputOrigin = .interactive) {
     guard let surface else { return }
     guard !text.isEmpty else { return }
-    recordEditingActivity()
+    recordEditingActivity(origin: origin)
     unmarkText()
     let len = text.utf8CString.count
     guard len > 0 else { return }

@@ -23,6 +23,12 @@ nonisolated enum AgentLineSubmission: Equatable, Sendable {
 /// Paste/submit sequencing. This observes the composer, not Agent idleness.
 @MainActor
 struct AgentPromptDelivery {
+  /// Synchronous hooks around the only part of a paste that can suspend.
+  struct Paste {
+    var didInsert: @MainActor () -> Void = {}
+    var didSubmit: @MainActor () -> Void = {}
+  }
+
   struct Observation: Equatable {
     let composer: String?
     let editingRevision: TimeInterval?
@@ -45,6 +51,7 @@ struct AgentPromptDelivery {
   /// (docs-ai 090): insert all the same. The echo cannot be matched against such a reading, so
   /// Enter follows the first change of the reading, or the end of the wait.
   var toleratesDraft = false
+  var paste = Paste()
 
   func deliver(_ text: String) async -> AgentLineSubmission {
     guard !Task.isCancelled, let before = observe(), !before.hasMarkedText else { return .notInserted }
@@ -56,12 +63,18 @@ struct AgentPromptDelivery {
       return submit() ? .submitted : .notSubmitted
     }
     guard toleratesDraft || before.composer == "", insert(text) else { return .notInserted }
+    paste.didInsert()
     guard let pasted = observe() else { return .notSubmitted }
     // Taken before any wait, so an edit that ends this delivery can never become its provenance.
     let left = pasted.inputGeneration.map { AgentUnsentLine(text: text, inputGeneration: $0) }
     func leftUnsent() -> AgentLineSubmission {
       if let left { onUnsent?(left) }
       return .notSubmitted
+    }
+    func submitPaste() -> AgentLineSubmission {
+      guard submit() else { return leftUnsent() }
+      paste.didSubmit()
+      return .submitted
     }
     // Code security: the insertion updates editing activity itself; any later edit invalidates this paste.
     for _ in 0..<20 {
@@ -72,11 +85,11 @@ struct AgentPromptDelivery {
         current.editingRevision == pasted.editingRevision, current.inputGeneration == pasted.inputGeneration
       else { return leftUnsent() }
       if let composer = current.composer, Self.confirmsPaste(composer, text: text, adapter: adapter) {
-        return submit() ? .submitted : leftUnsent()
+        return submitPaste()
       }
-      if toleratesDraft, current.composer != before.composer { return submit() ? .submitted : leftUnsent() }
+      if toleratesDraft, current.composer != before.composer { return submitPaste() }
     }
-    if toleratesDraft { return submit() ? .submitted : leftUnsent() }
+    if toleratesDraft { return submitPaste() }
     return leftUnsent()
   }
 

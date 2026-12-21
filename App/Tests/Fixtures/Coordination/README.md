@@ -6,18 +6,22 @@ Keep text short, deterministic and free of personal data. Name panes by role and
 The runners resolve each alias to the ID returned at runtime. Do not put dates, paths, delays or credentials in a scenario.
 
 - `delivery-states` covers the terminal states and caller checks introduced in T1.
-- `message-states` sends a message during work, queues one behind a permission prompt,
+- `message-states` requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
   protects a draft, checks the size limit and drops undelivered messages at restart.
 - `two-workers` is hand-written. The lead dispatches twice, the second worker
   finishes first, and the lead waits in issue order. T3 will replace this file
   with a reduced recording. Automatic wake-up belongs to A5a.
+- `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
+- `task-and-workflow` starts a current-role workflow with X open, receives Y,
+  and settles Y, the step and X independently. The Swift harness drives the
+  receipt bridge directly. Real panes run a local workflow and validate its token.
 
 ## Format, version 2
 
 | Field | Meaning |
 | --- | --- |
 | `roles` | Pane names in launch order. The last one has focus. The reserved role `driver` runs outside all panes. |
-| `scripts` | A map from role to input line to ordered actions. A delivery triggers its worker's `[Prowl] <prompt>` line. |
+| `scripts` | A map from role to input line to ordered actions. A delivery triggers its worker's `[Prowl] Task` line. |
 | `steps` | Ordered pairs of role and input line. Each line releases one turn. The runner waits for the preceding effect before sending the next line. |
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
@@ -29,14 +33,18 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 
 | Action | Effect |
 | --- | --- |
-| `["dispatch", "tests", "one", "inspect tests"]` | Send the prompt to one idle pane and save its ID as `tests`. |
+| `["dispatch", "tests", "one", "inspect tests"]` | Deliver the task pointer to an idle or working pane and save its ID as `tests`. |
 | `["list"]` | Read the caller identity from the process tree in the stub run. |
 | `["complete", "tests", "Tests checked"]` | Submit a successful receipt from the worker. |
 | `["wait", "tests"]` | Read the task receipt by ID. |
 | `["message", "later", "worker", "text", "queued"]` | The driver sends a line and expects `queued` or `delivered`. Only queued lines write an event. |
 | `["arrives", "later"]` | Check delivery of the queued line in the same step as the answer. |
 | `["oversize", "worker"]` | Check rejection of a 4,001-character message. |
-| `["reject", "other", "draft"]` | The driver verifies refusal for a draft or `permission` prompt. |
+| `["hold", "draft", "other", "draft"]` | Bind a queued task without disturbing the draft or permission prompt. |
+| `["resume", "ask"]` | Wait for the queued pointer and verify its body. |
+| `["replay", "x"]` | Repeat the exact completion and compare the receipt. |
+| `["legacy", "y"]` | Try an ID-less completion and verify the refusal lists Y. |
+| `["workflow", "step"]`, `["deliver", "step"]` | Start the local workflow and deliver its brief. |
 | `["state", "working"]` | Report working, idle, permission, background, done or error. |
 | `["draft", "keep this"]`, `["exit"]` | Fill the composer or leave the pane shell running without a stub. |
 
