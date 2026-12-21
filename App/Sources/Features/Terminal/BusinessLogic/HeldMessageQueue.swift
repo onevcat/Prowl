@@ -16,8 +16,10 @@ final class HeldMessageQueue {
     case delivered
     /// The target cannot take the message now. Try again later.
     case hold
-    /// The target can never take it. `cause` is the event actor of the drop.
+    /// The target can never take it, nor any message after it. `cause` is the event actor.
     case drop(cause: String)
+    /// This message ends here and the next one may go; `cause` is the event actor.
+    case discard(cause: String)
   }
 
   enum EnqueueFailure: Error, Equatable {
@@ -30,6 +32,10 @@ final class HeldMessageQueue {
   /// while any message waits.
   nonisolated static let retryInterval: Duration = .seconds(1)
   nonisolated static let paneClosedCause = "app.pane-closed"
+  nonisolated static let agentGoneCause = "app.agent-gone"
+  /// Prowl typed the line and could not confirm its Enter. Typing it again could repeat it or
+  /// bring back text someone removed, so it is not retried.
+  nonisolated static let unconfirmedCause = "app.unconfirmed"
 
   /// Delivers one message if its target can take it now; set by `MessageCommandHandler`.
   var attempt: @MainActor (Message) async -> Attempt = { _ in .hold }
@@ -78,6 +84,11 @@ final class HeldMessageQueue {
     drop(target, cause: Self.paneClosedCause)
   }
 
+  /// At once, not at the next attempt: a new agent in the same pane must not get these lines.
+  func targetAgentGone(_ target: String) {
+    drop(target, cause: Self.agentGoneCause)
+  }
+
   func flush(_ target: String) async {
     guard flushing.insert(target).inserted else { return }
     defer {
@@ -92,9 +103,12 @@ final class HeldMessageQueue {
       case .hold:
         return
       case .delivered:
-        queues[target]?.removeFirst()
-        if queues[target]?.isEmpty == true { queues[target] = nil }
+        removeFirst(of: target)
         remove(message, exit: .delivered)
+      case .discard(let cause):
+        heldMessageLogger.info("Dropped held message \(message.id) for pane \(target): \(cause)")
+        removeFirst(of: target)
+        remove(message, exit: .dropped(cause: cause))
       case .drop(let cause):
         drop(target, cause: cause)
         return
@@ -106,6 +120,11 @@ final class HeldMessageQueue {
     for target in queues.keys.sorted() {
       await flush(target)
     }
+  }
+
+  private func removeFirst(of target: String) {
+    queues[target]?.removeFirst()
+    if queues[target]?.isEmpty == true { queues[target] = nil }
   }
 
   private func drop(_ target: String, cause: String) {

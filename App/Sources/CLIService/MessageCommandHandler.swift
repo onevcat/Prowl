@@ -53,8 +53,6 @@ final class MessageCommandHandler: CommandHandler {
   /// Types the line and presses Enter, refusing any draft.
   typealias Deliver = @MainActor (TabResolvedTarget, String) async -> AgentLineOutcome
 
-  nonisolated static let agentGoneCause = "app.agent-gone"
-
   private let queue: HeldMessageQueue
   private let resolveTarget: ResolveTarget
   private let resolveCaller: ResolveCaller
@@ -116,20 +114,19 @@ final class MessageCommandHandler: CommandHandler {
       id: makeID(), sender: sender, target: target.paneID, text: input.text)
     let line = AgentMessageLine.render(sender: sender, body: input.text)
 
-    // A newer message never passes an older one for the same pane.
-    if queue.holds(target: target.paneID) || delivering.contains(target.paneID) {
-      return hold(message, target: target)
-    }
-    switch readiness(target, line) {
+    let readiness = readiness(target, line)
+    switch readiness {
     case .gone:
       return failure(code: CLIErrorCode.agentGone, message: "The selected agent pane is gone.")
     case .noAgent:
       return failure(
         code: CLIErrorCode.agentNotFound, message: "The selected pane hosts no detected agent to send the message to.")
-    case .blocked, .inputRefused:
-      return hold(message, target: target)
-    case .ready:
+    case .blocked, .inputRefused, .ready:
       break
+    }
+    // A newer message never passes an older one for the same pane.
+    guard readiness == .ready, !queue.holds(target: target.paneID), !delivering.contains(target.paneID) else {
+      return hold(message, target: target)
     }
     delivering.insert(target.paneID)
     let outcome = await deliver(target, line)
@@ -171,15 +168,17 @@ final class MessageCommandHandler: CommandHandler {
     let line = AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
-    case .noAgent: return .drop(cause: Self.agentGoneCause)
+    case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
     guard delivering.insert(target.paneID).inserted else { return .hold }
     defer { delivering.remove(target.paneID) }
-    // `notSubmitted` stays held: the next attempt presses Enter on the same unedited line.
-    guard case .submitted = await deliver(target, line) else { return .hold }
-    return .delivered
+    switch await deliver(target, line) {
+    case .submitted: return .delivered
+    case .refused, .notInserted: return .hold
+    case .notSubmitted: return .discard(cause: HeldMessageQueue.unconfirmedCause)
+    }
   }
 
   private func success(

@@ -176,6 +176,43 @@ struct MessageCommandHandlerTests {
     #expect(fixture.delivered.isEmpty)
   }
 
+  @Test func unconfirmedHeldLineIsNotTypedAgainAndTheNextOneStillGoes() async {
+    let fixture = Fixture()
+    fixture.readiness = .blocked(state: "blocked")
+    _ = await fixture.send("first")
+    _ = await fixture.send("second")
+    fixture.readiness = .ready
+    // The person pressed Enter during the echo wait, or cleared the box: the box is empty again.
+    fixture.outcomes = [.notSubmitted]
+    await fixture.queue.flush(fixture.target.paneID)
+    await fixture.queue.flush(fixture.target.paneID)
+    #expect(fixture.attempts == ["[Prowl] outside Prowl: first", "[Prowl] outside Prowl: second"])
+    #expect(fixture.delivered == ["[Prowl] outside Prowl: second"])
+    #expect(!fixture.queue.holds(target: fixture.target.paneID))
+  }
+
+  @Test func agentExitDuringADeliveryDropsTheRestAtOnce() async {
+    let fixture = Fixture()
+    fixture.readiness = .blocked(state: "blocked")
+    _ = await fixture.send("first")
+    _ = await fixture.send("second")
+    fixture.readiness = .ready
+    let latch = Latch()
+    fixture.gate = { await withCheckedContinuation { latch.continuation = $0 } }
+    let flush = Task { await fixture.queue.flush(fixture.target.paneID) }
+    await settle { latch.continuation != nil }
+    // The old agent exits and a new one starts in the same pane before the first line returns.
+    fixture.queue.targetAgentGone(fixture.target.paneID)
+    #expect(!fixture.queue.holds(target: fixture.target.paneID))
+    fixture.gate = nil
+    latch.continuation?.resume()
+    await flush.value
+    #expect(fixture.attempts == ["[Prowl] outside Prowl: first"])
+    // A new request checks the pane first instead of joining a queue.
+    fixture.readiness = .noAgent
+    #expect(await fixture.send("third").error?.code == CLIErrorCode.agentNotFound)
+  }
+
   // MARK: - Queue
 
   @Test func retryTimerRunsOnlyWhileAMessageWaits() async throws {
@@ -201,6 +238,34 @@ struct MessageCommandHandlerTests {
     #expect(!queue.isRetrying)
     await clock.advance(by: .seconds(10))
     #expect(attempts.value == 2)
+  }
+
+  @Test func timerDeliveryIsRecordedAsTheAppNotAsTheFirstSender() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+      let clock = TestClock()
+      let queue = HeldMessageQueue(store: try CoordinationStore(baseDirectory: root), clock: clock)
+      let ready = Flag()
+      queue.attempt = { _ in ready.value ? .delivered : .hold }
+      // The retry task starts inside the first caller's context and inherits its actor.
+      try CoordinationStore.$actor.withValue("cli:1") {
+        try queue.enqueue(.init(id: "a", sender: "s", target: "p1", text: "one"))
+      }
+      try CoordinationStore.$actor.withValue("pane:2") {
+        try queue.enqueue(.init(id: "b", sender: "s", target: "p1", text: "two"))
+      }
+      ready.value = true
+      await clock.advance(by: HeldMessageQueue.retryInterval)
+      await settle { !queue.holds(target: "p1") }
+      #expect(!queue.isRetrying)
+    }
+    let database = try CoordinationDatabase(directory: root.appending(path: "state"))
+    #expect(
+      try database.run("SELECT kind, actor, record_id FROM events ORDER BY sequence") == [
+        ["message.held", "cli:1", "a"], ["message.held", "pane:2", "b"],
+        ["message.delivered", "app", "a"], ["message.delivered", "app", "b"],
+      ])
   }
 
   @Test func storeRecordsEachTransitionOfAHeldMessage() async throws {
@@ -258,6 +323,11 @@ private final class Flag {
 }
 
 @MainActor
+private final class Latch {
+  var continuation: CheckedContinuation<Void, Never>?
+}
+
+@MainActor
 private final class Counter {
   var value = 0
 }
@@ -271,6 +341,11 @@ private final class Fixture {
   let queue = HeldMessageQueue(store: nil)
   var readiness = AgentInputReadiness.ready
   var outcome = AgentLineOutcome.submitted(replacedDraft: nil)
+  /// Used before `outcome`, one per delivery.
+  var outcomes: [AgentLineOutcome] = []
+  /// When set, each delivery waits here before it returns.
+  var gate: (@MainActor () async -> Void)?
+  var attempts: [String] = []
   var resolves = true
   var caller: CallerPane?
   var delivered: [String] = []
@@ -286,9 +361,11 @@ private final class Fixture {
       senderLabel: { _ in "Coordinator (p1)" },
       readiness: { [unowned self] _, _ in readiness },
       deliver: { [unowned self] _, line in
-        guard case .submitted = outcome else { return outcome }
-        delivered.append(line)
-        return outcome
+        attempts.append(line)
+        if let gate { await gate() }
+        let result = outcomes.isEmpty ? outcome : outcomes.removeFirst()
+        if case .submitted = result { delivered.append(line) }
+        return result
       })
   }
 

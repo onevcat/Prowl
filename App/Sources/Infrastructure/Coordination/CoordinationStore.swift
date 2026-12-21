@@ -20,7 +20,7 @@ final class CoordinationStore {
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
-  /// actor names the cause (`app.restart`, `app.pane-closed`, `app.agent-gone`).
+  /// actor names the cause (`app.restart`, `app.pane-closed`, `app.agent-gone`, `app.unconfirmed`).
   enum HeldMessageExit: Equatable {
     case delivered
     case dropped(cause: String)
@@ -209,7 +209,8 @@ final class CoordinationStore {
     try database.transaction {
       try database.run("DELETE FROM held_messages WHERE id = ?", [id])
       switch exit {
-      case .delivered: try event("message.delivered", id: id, actor: Self.actor)
+      // Prowl delivers a held line, whoever held it; a retry task inherits the first caller's actor.
+      case .delivered: try event("message.delivered", id: id, actor: "app")
       case .dropped(let cause): try event("message.dropped", id: id, actor: cause)
       }
     }

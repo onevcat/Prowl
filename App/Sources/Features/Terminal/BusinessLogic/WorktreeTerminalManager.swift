@@ -1110,7 +1110,7 @@ final class WorktreeTerminalManager {
       guard let self else { return }
       revokeManagedHook(surfaceID: surfaceID, state: state)
       agentObservationStore.publishAgentRemoved(surfaceID: surfaceID)
-      heldMessages.targetChanged(surfaceID.uuidString)
+      heldMessages.targetAgentGone(surfaceID.uuidString)
       emit(.agentEntryRemoved(surfaceID))
     }
     state.onSurfaceClosed = { [weak self, weak state] surfaceID in
