@@ -1191,6 +1191,17 @@
         },
         "remote": {
           "$ref": "#/$defs/agentsRemote"
+        },
+        "agent_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -1270,6 +1281,122 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/agent"
+          }
+        }
+      }
+    },
+    "agentsGoneAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "profile",
+        "runtime",
+        "session_id",
+        "worktree",
+        "last_pane",
+        "gone_reason",
+        "changed"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "runtime": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worktree": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "path",
+            "branch"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string"
+            }
+          }
+        },
+        "last_pane": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gone_reason": {
+          "enum": [
+            "pane-closed",
+            "agent-exit",
+            "restart"
+          ]
+        },
+        "changed": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "agentsGoneData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "gone"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gone": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agentsGoneAgent"
           }
         }
       }
@@ -3009,7 +3136,14 @@
               "const": "prowl.cli.agents.v1"
             },
             "data": {
-              "$ref": "#/$defs/agentsData"
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/agentsData"
+                },
+                {
+                  "$ref": "#/$defs/agentsGoneData"
+                }
+              ]
             }
           }
         },

@@ -153,7 +153,8 @@ struct CoordinationStoreTests {
       #expect(try store.heldMessages().isEmpty)
     }
     let database = try CoordinationDatabase(directory: directory)
-    #expect(try database.run("PRAGMA user_version") == [["2"]])
+    #expect(try database.run("PRAGMA user_version") == [["3"]])
+    #expect(try database.run("SELECT count(*) FROM agents") == [["0"]])
     #expect(
       try database.run("SELECT kind, actor FROM events ORDER BY sequence") == [
         ["dispatch.interrupted", "app.restart"], ["message.held", "app"], ["message.dropped", "app.restart"],
@@ -441,5 +442,56 @@ extension CoordinationStoreTests {
     let database = try #require(store.coordination)
     #expect(try database.dispatch(id: id)?.binding?.purpose == .workflowStep)
     #expect(try database.dispatch(id: task)?.binding?.purpose == .dispatch)
+  }
+
+  @Test func version2GainsAgentRecordsAndKeepsItsRows() throws {
+    let root = temporaryRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appending(path: "state")
+    do {
+      let database = try CoordinationDatabase(directory: directory)
+      try database.run(
+        "CREATE TABLE events(sequence INTEGER PRIMARY KEY, time TEXT, actor TEXT, kind TEXT, record_id TEXT)")
+      try database.run(
+        """
+        CREATE TABLE dispatches(id TEXT PRIMARY KEY, created TEXT, binding TEXT,
+          state TEXT, changed TEXT, detail TEXT, body TEXT)
+        """
+      )
+      try database.run("CREATE TABLE held_messages(id TEXT PRIMARY KEY, sender TEXT, target TEXT, body TEXT)")
+      let encoded = try #require(String(data: JSONEncoder().encode(binding), encoding: .utf8))
+      try database.run(
+        "INSERT INTO dispatches VALUES ('old', '1', ?, 'completed', '2', 'succeeded', ?)", [encoded, ""])
+      try database.run("PRAGMA user_version = 2")
+    }
+    let record = AgentRecord(
+      id: "a1", created: Date(timeIntervalSinceReferenceDate: 1), changed: Date(timeIntervalSinceReferenceDate: 1),
+      state: .live, profileID: "profile", runtime: "codex",
+      worktree: .init(id: "wt", path: "/repo", root: "/repo", branch: "main"), lastPane: "pane")
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      try CoordinationStore.$actor.withValue("cli:42") { try store.startAgent(record) }
+      try store.updateAgentSession(id: "a1", sessionID: "s1")
+      #expect(try store.agents(state: .live).map(\.sessionID) == ["s1"])
+      #expect(try store.agents(state: .gone).isEmpty)
+    }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      let gone = try #require(try store.agents(state: .gone).first)
+      #expect(gone.id == "a1" && gone.goneReason == .restart && gone.sessionID == "s1")
+      #expect(gone.worktree == record.worktree && gone.lastPane == "pane" && gone.created == record.created)
+      // A gone record is final.
+      #expect(throws: CoordinationStore.Failure.invalidRecord) { try store.retireAgent(id: "a1", reason: .agentExit) }
+      #expect(throws: CoordinationStore.Failure.invalidRecord) {
+        try store.updateAgentSession(id: "a1", sessionID: "s2")
+      }
+    }
+    let database = try CoordinationDatabase(directory: directory)
+    #expect(try database.run("PRAGMA user_version") == [["3"]])
+    #expect(try database.run("SELECT state FROM dispatches WHERE id = 'old'") == [["completed"]])
+    #expect(
+      try database.run("SELECT kind, actor FROM events ORDER BY sequence") == [
+        ["agent.started", "cli:42"], ["agent.session", "app"], ["agent.gone", "app.restart"],
+      ])
   }
 }

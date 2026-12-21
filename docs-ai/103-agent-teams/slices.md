@@ -204,7 +204,7 @@ command is useful alone.
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |
-| A6a | Durable agent identity and resume | M | A3 | [Spike in review, #1269](011-a6a-agent-resume.md) |
+| A6a | Durable agent identity and resume | M | A3 | [In review, #TBD](011-a6a-agent-resume.md#pr-1-durable-agent-records) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
 | A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |

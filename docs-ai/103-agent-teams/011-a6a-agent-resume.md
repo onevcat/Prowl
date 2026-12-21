@@ -63,11 +63,56 @@ like the first one. For each runtime it:
 - `agents resume` returns when the new pane hosts the agent of the record, not when the pane
   is first idle (finding 5).
 
-### Left by the spike
+## PR 1: durable agent records
 
-- Claude Code: `~/.claude/projects/-private-tmp-a6sga71bfim-repo/8d1f6936-56dc-4f4f-b312-d089437fb531.jsonl`
-  and a trust entry for `/private/tmp/a6sga71bfim/repo` in `~/.claude.json`.
-- Codex: `~/.codex/sessions/2026/12/22/rollout-2026-12-22T03-58-42-01a299f8-6378-75c2-aa94-0035a2b4704e.jsonl`
-  and trust entries for `/private/tmp/a6shyy8xnqw/repo` and `/private/tmp/a6s4t8jixxg/repo` in
-  `~/.codex/config.toml` (the first is from a run that stopped on the notice of finding 5).
-- Nothing was deleted.
+PR 1 (#TBD) adds the records and shows
+them. It changes no behavior: a close still settles a dispatch `gone` as before, and no
+command resumes an agent.
+
+- **Store.** Version 3 of the coordination store adds the `agents` table: `id` (the Prowl
+  agent ID), `created`, `changed`, `state` (`live` or `gone`), `detail` (why gone:
+  `pane-closed`, `agent-exit`, `restart`), and a JSON `body` with `profile_id`, `runtime`,
+  `session_id` (absent until known), `worktree` (`id`, `path`, `root`, `branch`), and
+  `last_pane`. The migration goes from version 0, 1, or 2 to 3.
+- **Events.** One row in `events` for each change: `agent.started` with the caller as the
+  actor (`app`, `pane:`, or `cli:`, as for `dispatch.bound`), `agent.session` with `app`, and
+  `agent.gone` with `app.pane-closed`, `app.agent-gone`, or `app.restart`.
+- **Start.** `WorktreeTerminalManager.launchPreparedAgentProfile` makes the record when the
+  pane exists. Every Profile launch goes through it: the Agents menu and the palette,
+  `create tab|pane --profile`, and workflow steps. A plain shell where the person types an
+  agent gets no record.
+- **Session.** The record saves the session ID when the detector reports it with `exact`
+  confidence for the runtime of the Profile, or when a managed hook of the launch reports it.
+  A later ID that differs replaces it and writes another `agent.session`. A non-exact ID is
+  never saved. After a hook has reported a session, the detector no longer changes the ID:
+  the hook belongs to the launch, and a detector that lags a new conversation would move the
+  ID back.
+- **Gone.** A pane that closes makes its record `gone` (`pane-closed`). The launch identity of
+  the pane ends with its agent (docs-ai 053): when Prowl retires it while the pane stays, the
+  record is `gone` (`agent-exit`). When the store opens, each `live` record becomes `gone`
+  (`restart`), like `interruptPending`. A gone record is final; a later agent in the same pane
+  has no record.
+- **Owner only.** A second instance has no store: it keeps no record, `agent_id` is `null`,
+  and `--gone` returns `AGENTS_FAILED`.
+- **CLI.** Each row of `prowl agents` has `agent_id`, or `null`. `prowl agents --gone` is a
+  flag of the same command and schema version; its data is `count` and `gone[]`, newest
+  first ([contract](../013-prowl-cli/contracts/agents.md#gone-records)).
+
+Not in PR 1: `prowl agents resume`, the resume intent of the adapters, a dispatch that becomes
+`interrupted` instead of `gone` at a close, and the `resume` scenario. These are PR 2.
+
+### Verification
+
+`AgentRecordTests` covers the record of a Profile launch and none for a plain tab, the session
+rules, the close, the end of the agent, the restart, the order of `--gone`, and a second
+instance. `CoordinationStoreTests` checks the migration from version 1 and from version 2.
+`CLIAgentsCommandHandlerTests` checks `agent_id` and `--gone`. The CLI tests check the flag,
+the wire model, the text output, and the schema.
+
+### Open items
+
+- Gone records grow without a limit. Retention is not decided.
+- An undone close brings back a pane whose record is already `gone` (`pane-closed`), like its
+  dispatch. PR 2 must not resume a record whose `last_pane` is live again.
+- An agent that ends before the detector first sees it keeps its record `live` until its
+  pane closes or Prowl starts again.
