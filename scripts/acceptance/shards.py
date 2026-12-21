@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Split the acceptance runs over the CI jobs, and check that together they ran everything.
+
+A scenario and all of its restart variants stay in one shard. The weight of a scenario is its
+number of runs, so a new scenario joins a shard without a change to the workflow.
+"""
+
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+def parse_shard(text):
+    match = re.fullmatch(r"(\d+)/(\d+)", text)
+    if not match or int(match[1]) >= int(match[2]):
+        raise ValueError(f"Expected <index>/<count> with an index from 0, not {text!r}")
+    return int(match[1]), int(match[2])
+
+
+def assign(plan, count):
+    """Give each scenario of `plan` (name -> run labels) to the lightest shard, heaviest first."""
+    shards = [[] for _ in range(count)]
+    loads = [0] * count
+    for name in sorted(plan, key=lambda name: (-len(plan[name]), name)):
+        lightest = loads.index(min(loads))
+        shards[lightest].append(name)
+        loads[lightest] += len(plan[name])
+    return shards
+
+
+class Manifest:
+    """The runs that passed in one shard. `finished` is set only after the last one."""
+
+    def __init__(self, path, shard, count):
+        self.path = path
+        self.record = dict(shard=shard, count=count, attempt=int(os.environ.get("GITHUB_RUN_ATTEMPT", 1)),
+                           finished=False, passed=[])
+        self.write()
+
+    def add(self, label):
+        self.record["passed"].append(label)
+        self.write()
+
+    def finish(self):
+        self.record["finished"] = True
+        self.write()
+
+    def write(self):
+        self.path.write_text(json.dumps(self.record, indent=2) + "\n")
+
+
+def problems(plan, manifests):
+    """Compare the newest manifest of each shard with the plan.
+
+    "Re-run failed jobs" repeats only some shards. The others keep the manifest of an earlier
+    attempt, so two attempts of one shard are not a duplicate.
+    """
+    if not manifests:
+        return ["No shard left a manifest. Read the build jobs."]
+    count = max(manifests, key=lambda manifest: manifest["attempt"])["count"]
+    newest = {}
+    for manifest in sorted(manifests, key=lambda manifest: manifest["attempt"]):
+        if manifest["count"] == count:
+            newest[manifest["shard"]] = manifest
+    unfinished = []
+    for shard in range(count):
+        manifest = newest.get(shard)
+        if manifest is None:
+            unfinished.append(f"Shard {shard} did not finish: it left no manifest. Read job build ({shard}).")
+        elif not manifest["finished"]:
+            unfinished.append(f"Shard {shard} did not finish in attempt {manifest['attempt']}: "
+                              f"{len(manifest['passed'])} runs passed. Read job build ({shard}).")
+    if unfinished:
+        return unfinished
+    expected = {label for labels in plan.values() for label in labels}
+    passed = Counter(label for manifest in newest.values() for label in manifest["passed"])
+    return ([f"No shard ran: {label}" for label in sorted(expected - passed.keys())]
+            + [f"More than one shard ran: {label}" for label in sorted(passed) if passed[label] > 1]
+            + [f"Not in the plan: {label}" for label in sorted(passed.keys() - expected)])
+
+
+def main(root):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from acceptance import run
+
+    plan = run.plan(run.scenario_names())
+    manifests = [json.loads(path.read_text()) for path in Path(root).glob("**/manifest.json")]
+    found = problems(plan, manifests)
+    for problem in found:
+        print(f"::error title=Coordination acceptance::{problem}")
+    if not found:
+        print(f"All {sum(map(len, plan.values()))} acceptance runs passed, each in one shard.")
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

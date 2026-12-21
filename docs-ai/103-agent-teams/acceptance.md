@@ -5,11 +5,17 @@ Run `make acceptance` in a macOS window session. The target builds Prowl Debug a
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
-In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
-test slice runs the same script on the Debug app that it built for its tests. Look for
-**Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step runs five full traces and 22 restart variants. CI allows 13 minutes,
-about 1.5 times the 494 seconds measured in [#1272](https://github.com/onevcat/Prowl/actions/runs/50887584628/job/157075421692).
+In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. Each of the three Mac
+test slices runs one part of the pack (`run.py --shard <index>/3`) on the Debug app that it
+built for its tests. Look for **Run coordination acceptance** in **build (0–2)** and the
+**acceptance-logs-…-shard<index>** artifacts. A scenario and all of its restart variants stay in one
+shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
+workflow. CI allows eight minutes for each part.
+
+The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
+to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
+each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
+the failed part. "Shard N did not finish" means that the job **build (N)** has the failure.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -35,6 +41,8 @@ commands and responses and `app.log` for the app output. Each pane has its own d
 responses in it. `hooks.log` contains the output of the hook bridge. A new turn must have
 a new `signals.last.at` value. OSC status alone can change before the hook arrives. A queued task must keep the same signal and input bytes. The stub records each task read in
 `tasks.jsonl`.
+When the app does not start or quit in time, `sample-<run>-start-<pid>.txt` or
+`sample-<run>-quit-<pid>.txt` shows where its threads wait.
 Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Replay a scenario
