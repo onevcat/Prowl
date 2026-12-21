@@ -43,12 +43,18 @@ struct AgentsHookCommand: ParsableCommand {
       throw ValidationError("Missing managed hook token.")
     }
     let nativePayload: Data
-    if runtime == .codex {
-      guard let payload else { throw ValidationError("Codex hooks require a final JSON payload argument.") }
-      nativePayload = Data(payload.utf8)
-    } else {
+    switch runtime {
+    #if DEBUG
+      case .stub:
+        guard payload == nil else { throw ValidationError("This runtime's hooks read JSON from stdin.") }
+        nativePayload = stdin
+    #endif
+    case .claude, .copilot, .droid, .qoder, .pi, .omp, .opencode:
       guard payload == nil else { throw ValidationError("This runtime's hooks read JSON from stdin.") }
       nativePayload = stdin
+    case .codex:
+      guard let payload else { throw ValidationError("Codex hooks require a final JSON payload argument.") }
+      nativePayload = Data(payload.utf8)
     }
     let signal = try AgentNativeHookDecoder.decode(
       runtime: runtime,

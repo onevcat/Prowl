@@ -509,7 +509,16 @@ nonisolated enum AgentManagedHookPreparer {
           },
           warning: merged.warning
         )
-      default:
+      #if DEBUG
+        case .stub:
+          return Self.degraded(
+            plan: plan,
+            capability: capability,
+            launchCWD: launchCWD,
+            message: "Managed hooks could not be prepared for this runtime."
+          )
+      #endif
+      case .claude, .codex, .copilot, .pi, .omp, .opencode:
         return AgentManagedHookPreparation(
           preparedInvocation: nil,
           capability: capability,
