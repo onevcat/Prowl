@@ -154,8 +154,8 @@ otherwise have no completion contract:
 ```
 
 `dispatch` is absent for unprompted Profile launches and ordinary shell creation. The target
-returned alongside it is the immutable target retained by the dispatch store for later wait
-success and error payloads.
+returned alongside it identifies the first assignment. If the task moves to another pane,
+a pending wait follows the new assignment.
 
 A safe managed-hook preparation failure does not fail the Profile launch or alter its original
 argv. Success instead adds exactly one optional warning (omitted when empty):

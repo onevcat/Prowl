@@ -125,11 +125,15 @@ prowl agents wait --dispatch <id> [--timeout 1...600] [--include-screen 1...200]
 ```
 
 Dispatch mode is id-only and rejects pane, condition, and confidence options. A succeeded
-receipt returns success with `mode=dispatch`, `waited_ms`, immutable `target`, `receipt`,
+receipt returns success with `mode=dispatch`, `waited_ms`, `target`, `receipt`,
 current `signals`, and optional stable `screen`. Failed, abandoned, gone, needs-input,
 incomplete-turn, and timeout outcomes are nonzero structured errors. For those outcomes,
 `error.details` retains `mode`, `waited_ms`, `target`, the current tagged-union `record`,
 available observation/signal evidence, and stable `screen` evidence when requested.
+
+An active wait follows a pending task across moves. Timeout diagnostics use the
+current assignment's target, including its screen and any `queue_reason`. A waiter
+that already observed a receipt keeps that submission's target and outcome.
 
 For `DISPATCH_FAILED`, only `error.details.record.state=completed` together with
 `error.details.record.outcome=failed` confirms that the worker reported failure. If automatic

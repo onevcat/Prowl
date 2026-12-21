@@ -499,9 +499,9 @@ the receipt. An earlier dispatch may already have finished when the wait starts.
 
 Only a successful receipt makes this command succeed. Failed, abandoned, gone,
 needs-input, incomplete-turn, and timeout states return structured nonzero errors with the
-immutable launch target and current receipt evidence. When `--include-screen` is requested,
-that stable screen evidence remains available under `.error.details.screen` on these nonzero
-outcomes.
+target and current receipt evidence. With `--include-screen`, these errors also carry screen
+evidence under `.error.details.screen`. An active wait follows a pending task across moves.
+On timeout, the target, screen and optional `queue_reason` describe the current assignment.
 
 Keep the dispatch ID across restarts. The app that owns the data folder stores receipts under
 `~/.prowl/state/` without a count limit. After a restart, waiting on a completed dispatch

@@ -341,7 +341,7 @@ Key fields by command:
 - `agents signal` → `.data.pane.{id,worktree_id}`, `.data.signal.{event,source,confidence,binding,at,session_id,detail,claimed_origin}`, optional `.data.warnings[]` (`code=signal_unbound`); optional fields are omitted.
 - `agents dispatch` → `.data.target` and the pending `.data.dispatch.{id,state,created_at}`, plus `.data.status` and `.data.assignment`.
 - `message` → `.data.{status,message_id,target,sender}`; `status` is `delivered` or `queued`.
-- `agents wait --dispatch` → `.data.receipt`, immutable `.data.target`, `.data.signals`, optional `.data.screen`; on a nonzero exit, check for a record and evidence under `.error.details`. Storage errors can omit details.
+- `agents wait --dispatch` → `.data.receipt`, the receipt's `.data.target`, `.data.signals`, optional `.data.screen`. On a nonzero exit, check `.error.details` for the record and evidence. A pending wait follows the task across moves. On timeout, check `target` and any `screen` or `queue_reason` for the current assignment. Storage errors can omit details.
 - `agents wait <pane> --until …` → `.data.observation.{status,raw_state,source,confidence,at,revision}`, `.data.signals`, and optional `.data.screen`. `source`/`confidence` are the evidence that satisfied the condition; `status`/`raw_state` are what the screen detector saw at that moment, so `idle` satisfied by a `turn-ended` signal may still show `status: working`.
 - `read` → `.data.text`, `.data.line_count`, `.data.truncated`, `.data.mode`, `.data.source`; `.data.stabilized` / `.data.waited_ms` with `--wait-stable`.
 - `send` → `.data.input`, `.data.wait.{exit_code,duration_ms}` when waiting, `.data.capture.{text,line_count,truncated}` with `--capture`.
@@ -443,7 +443,7 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `TASK_ID_REQUIRED` lists open tasks in `.error.details.tasks`. For `TASK_STALE_ASSIGNMENT` read the task again.
 - `MESSAGE_QUEUE_FULL` (`message` or `agents dispatch`): 50 lines already wait for that pane; let its agent take them first. `MESSAGE_FAILED`: the line could not be held, or Prowl typed it and could not confirm Enter — check the pane before sending again.
 - `DISPATCH_FAILED` (`agents wait --dispatch`): treat the work as failed only when `.error.details.record` has both `state=completed` and `outcome=failed`. If the record is pending or missing, do not dispatch again. Restore storage access and repeat the wait with the same ID.
-- `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and immutable target in `.error.details`.
+- `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and its target in `.error.details`.
 - `AGENT_GONE`: inspect `.error.details.mode`. `dispatch` means the exact worker is terminal and retains a record; `condition` means the target pane closed. Without details on `agents signal`, the caller pane disappeared before recording.
 - `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE`: the dispatch remains pending; use the intervention sequencing in **Reading Agent Output** before waiting again.
 - `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED`: fix the path given to `open`, `create tab --path`, `projects` or `folders list`.
