@@ -159,8 +159,7 @@ ensure-ghostty: # Ensure GhosttyKit is up-to-date (fast path when unchanged)
 	echo "Building GhosttyKit locally for $$current_sha"; \
 	$(MAKE) -B build-ghostty-xcframework; \
 	if [ "$$current_sha" != "$$last_sha" ]; then \
-		rm -rf ~/Library/Developer/Xcode/DerivedData/Prowl-*; \
-		echo "Cleared Xcode DerivedData for ghostty header/module changes"; \
+		"$(CURRENT_MAKEFILE_DIR)/scripts/clear-derived-data.sh"; \
 	fi
 
 # Force a clean rebuild of GhosttyKit (ignores cached SHA, useful after submodule updates).

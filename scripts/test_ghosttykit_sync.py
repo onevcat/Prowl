@@ -1,5 +1,7 @@
+import hashlib
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -59,6 +61,60 @@ class EnsureArtifactsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("does not match", result.stdout)
         self.assertFalse(hash_kept)
+
+
+def make_derived_data_folder(root, name, workspace=None):
+    folder = root / "Library/Developer/Xcode/DerivedData" / name
+    folder.mkdir(parents=True)
+    if workspace is not None:
+        with open(folder / "info.plist", "wb") as file:
+            plistlib.dump({"WorkspacePath": str(workspace)}, file)
+    return folder
+
+
+def tests_folder_name(checkout):
+    digest = hashlib.sha1(f"{checkout.resolve()}\n".encode()).hexdigest()
+    return f"Prowl-Tests-{digest[:16]}"
+
+
+class ClearDerivedDataTests(unittest.TestCase):
+    def test_removes_only_the_folders_of_this_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            checkout = home / "Prowl"
+            other = home / "Other"
+            (checkout / "scripts").mkdir(parents=True)
+            other.mkdir()
+            script = checkout / "scripts/clear-derived-data.sh"
+            shutil.copyfile(REPOSITORY / "scripts/clear-derived-data.sh", script)
+            script.chmod(0o755)
+            # The temporary directory is a symbolic link on macOS, so Xcode can record either path.
+            removed = [
+                make_derived_data_folder(home, "Prowl-logical", checkout / "Prowl.xcworkspace"),
+                make_derived_data_folder(home, "Prowl-physical", checkout.resolve() / "Prowl.xcworkspace"),
+                make_derived_data_folder(home, tests_folder_name(checkout)),
+            ]
+            kept = [
+                make_derived_data_folder(home, "Prowl-other", other / "Prowl.xcworkspace"),
+                make_derived_data_folder(home, tests_folder_name(other), other / "Prowl.xcworkspace"),
+                make_derived_data_folder(home, "Prowl-unknown"),
+                make_derived_data_folder(home, "CompilationCache.noindex"),
+            ]
+            env = dict(os.environ, HOME=str(home))
+            result = subprocess.run([str(script)], cwd=other, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for folder in removed:
+                self.assertFalse(folder.exists(), folder.name)
+            for folder in kept:
+                self.assertTrue(folder.exists(), folder.name)
+
+    def test_ghostty_sync_does_not_remove_other_checkouts(self):
+        makefile = (REPOSITORY / "Makefile").read_text()
+        rule = re.search(r"^ensure-ghostty:.*?(?=^\S)", makefile, re.MULTILINE | re.DOTALL).group(0)
+        script = (REPOSITORY / "scripts/ensure-ghosttykit-artifacts.sh").read_text()
+        for source in [rule, script]:
+            self.assertNotIn("DerivedData/Prowl-*", source)
+            self.assertIn("clear-derived-data.sh", source)
 
 
 class MakefileTests(unittest.TestCase):
