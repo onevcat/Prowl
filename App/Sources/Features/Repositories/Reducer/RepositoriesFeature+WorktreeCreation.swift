@@ -575,13 +575,27 @@ extension RepositoriesFeature {
             try await repositoryHost.createBranch(
               named: name, in: repositoryLocation, startPoint: resolvedBaseRef.isEmpty ? startCommit : resolvedBaseRef)
           } catch let error as GitClientError where !Task.isCancelled {
-            // Git ran and refused, so it made no branch.
-            let branchNames = try? await repositoryHost.localBranchNames(in: repositoryLocation)
-            if branchNames?.contains(name.lowercased()) == true {
+            // Git can fail after it wrote the ref, for example when it cannot write the
+            // upstream config. The validation found no branch with the name, so a branch with
+            // it now is of another tool or of this call: the attempt keeps it and names it,
+            // with the error of git. Without the branches, the attempt cannot tell.
+            guard let branchNames = try? await repositoryHost.localBranchNames(in: repositoryLocation) else {
+              branch = .unconfirmed(name)
+              throw error
+            }
+            if branchNames.contains(name.lowercased()) {
               await send(
                 attempt.failed(
                   .branchAlreadyExists, title: String(localized: "Branch name already exists"),
-                  message: String(localized: "Choose a different branch name and try again."))
+                  message: String(
+                    localized: """
+                      Git could not create the branch, and a branch with this name exists now. It can be from \
+                      this attempt or from another tool: check it before you use or delete it.
+                      """),
+                  outputTail: Array(
+                    Self.worktreeCreationErrorDescription(error).split(whereSeparator: \.isNewline).map(String.init)
+                      .suffix(WorktreeCreationOutcome.outputTailLimit)),
+                  branch: .unconfirmed(name))
               )
               return
             }

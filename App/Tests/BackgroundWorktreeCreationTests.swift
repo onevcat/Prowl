@@ -789,6 +789,8 @@ struct BackgroundWorktreeCreationTests {
   /// that no branch had the name when the creation read the branches is no proof that the
   /// creation made it. `git branch` refuses the name, so the creation fails with
   /// `BRANCH_ALREADY_EXISTS` before `wt` runs, and the cleanup does not delete the branch.
+  /// The validation found no such branch, so the attempt cannot tell whose branch it is: the
+  /// failure names it, with the error of git.
   @Test func aBranchThatAnotherToolMadeAfterTheChecksIsNotDeleted() async {
     let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
     fixture.anotherToolMakesTheBranch.setValue(true)
@@ -802,10 +804,74 @@ struct BackgroundWorktreeCreationTests {
     await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
     await store.finish()
 
-    #expect(store.state.backgroundWorktreeCreationOutcomes[requestID] == .failed(.branchAlreadyExists, outputTail: []))
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .branchAlreadyExists,
+          outputTail: [
+            "Git command failed: git branch topic origin/main", "stderr:",
+            "fatal: a branch named 'topic' already exists",
+          ],
+          keptBranch: "topic"))
     #expect(fixture.stream.requests.value.isEmpty)
     #expect(fixture.deletedBranches.value.isEmpty)
     #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  /// `git branch` can fail after it wrote the ref: with `.git/config.lock` held, it cannot
+  /// write the upstream config and exits 1 (the review of PR 1252). A branch with the name
+  /// then exists: the failure is `BRANCH_ALREADY_EXISTS`, with the error of git and the
+  /// branch that can remain, and nothing is deleted.
+  @Test func aGitBranchThatFailsAfterItWroteTheRefNamesTheBranch() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.branchCreationFailure.setValue(
+      GitClientError.commandFailed(
+        command: "git branch topic origin/main",
+        message: "stderr:\nerror: could not lock config file .git/config: File exists"))
+    fixture.localBranchNamesAfterFirstRead.setValue(["topic"])
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .branchAlreadyExists,
+          outputTail: [
+            "Git command failed: git branch topic origin/main", "stderr:",
+            "error: could not lock config file .git/config: File exists",
+          ],
+          keptBranch: "topic"))
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletionRequests.value.isEmpty)
+    #expect(fixture.deletedBranches.value.isEmpty)
+    #expect(store.state.worktreeCreationReservations.isEmpty)
+  }
+
+  /// `git branch` failed, and the branches cannot be read after it: the attempt cannot tell
+  /// whether git wrote the branch, so the failure names it, with the error of git.
+  @Test func aGitBranchFailureWithoutTheBranchesAfterItNamesTheBranch() async {
+    let fixture = Fixture(created: createdWorktree, listed: [mainWorktree])
+    fixture.branchCreationFailure.setValue(
+      GitClientError.commandFailed(command: "git branch topic origin/main", message: "stderr:\nerror: boom"))
+    fixture.failsLaterBranchReads.setValue(true)
+    let store = fixture.makeStore(initialState: makeState(repositories: [repository]))
+    let requestID = UUID()
+
+    await store.send(create(requestID: requestID, name: .explicit("topic")))
+    await store.receive(\.worktreeCreation.createRandomWorktreeFailed)
+    await store.finish()
+
+    #expect(
+      store.state.backgroundWorktreeCreationOutcomes[requestID]
+        == .failed(
+          .creationFailed("Git command failed: git branch topic origin/main\nstderr:\nerror: boom"), outputTail: [],
+          keptBranch: "topic"))
+    #expect(fixture.stream.requests.value.isEmpty)
+    #expect(fixture.deletionRequests.value.isEmpty)
   }
 
   /// Git refused `git branch` for another reason than a name that exists: the creation
@@ -1240,6 +1306,8 @@ private final class Fixture: Sendable {
   let localBranchNames = LockIsolated<Set<String>>([])
   /// The branches from the second read on; nil keeps `localBranchNames`.
   let localBranchNamesAfterFirstRead = LockIsolated<Set<String>?>(nil)
+  /// Each read of the branches after the first fails.
+  let failsLaterBranchReads = LockIsolated(false)
   let branchReads = LockIsolated(0)
   /// The commit of each ref that names one.
   let commitIDs = LockIsolated(["origin/main": "1111111111111111111111111111111111111111"])
@@ -1380,6 +1448,9 @@ private final class Fixture: Sendable {
         let read = fixture.branchReads.withValue { count in
           count += 1
           return count
+        }
+        if read > 1, fixture.failsLaterBranchReads.value {
+          throw GitClientError.commandFailed(command: "git for-each-ref", message: "no branches")
         }
         if read > 1, let later = fixture.localBranchNamesAfterFirstRead.value { return later }
         return fixture.localBranchNames.value

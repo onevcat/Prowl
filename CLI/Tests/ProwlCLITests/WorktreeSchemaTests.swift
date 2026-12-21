@@ -60,6 +60,14 @@ final class WorktreeSchemaTests: XCTestCase {
       details: try RawJSON(encoding: WorktreeCreateFailedDetails(outputTail: [], keptBranch: "topic"))
     )
     try assertValidity(try encoded(errorResponse(kept)), expected: true)
+    // A branch that exists after a failed `git branch`: git can have written it.
+    let exists = CommandError(
+      code: CLIErrorCode.branchAlreadyExists,
+      message: "git branch failed, and the branch 'topic' exists now.",
+      details: try RawJSON(
+        encoding: WorktreeCreateFailedDetails(outputTail: ["error: could not lock config file"], keptBranch: "topic"))
+    )
+    try assertValidity(try encoded(errorResponse(exists)), expected: true)
     let notLoaded = CommandError(
       code: CLIErrorCode.worktreeCreateFailed,
       message: "The worktree exists, but Prowl did not load it in time.",

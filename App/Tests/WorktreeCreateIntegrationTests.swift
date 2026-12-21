@@ -385,6 +385,35 @@ struct WorktreeCreateIntegrationTests {
     expectTheMacIsAsItWas(fixture)
   }
 
+  /// `git branch` can fail after it wrote the ref (the review of PR 1252): with
+  /// `.git/config.lock` held, it cannot write the upstream of a remote-tracking base and
+  /// exits 1. The error stays `BRANCH_ALREADY_EXISTS`, with the error of git and the branch
+  /// that can remain, and the branch stays.
+  @Test(.dependencies) func aGitBranchThatFailsAfterItWroteTheRefNamesTheBranch() async throws {
+    let app = "\(home)/code/app"
+    let lock = "\(app)/.git/config.lock"
+    defer { try? FileManager.default.removeItem(atPath: lock) }
+    let fixture = try await makeFixture(anotherTool: {
+      guard FileManager.default.createFile(atPath: lock, contents: nil) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    })
+
+    let response = await send(
+      fixture, WorktreeCreateInput(repository: "app", branch: "locked", base: "origin/main"))
+    try FileManager.default.removeItem(atPath: lock)
+
+    let error = try #require(response.error)
+    #expect(error.code == CLIErrorCode.branchAlreadyExists, "\(error)")
+    #expect(error.message.contains("'locked' exists now"), "\(error.message)")
+    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    #expect(details.keptBranch == "locked")
+    #expect(details.outputTail.contains { $0.contains("could not lock config file") }, "\(details.outputTail)")
+    #expect(try git(["branch", "--list", "locked"], in: app).contains("locked"))
+    #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
+    expectTheMacIsAsItWas(fixture)
+  }
+
   /// Another tool makes the branch after the checks of Prowl and before its `git branch` (the
   /// review of PR 1252). Git refuses the name: the creation fails with
   /// `BRANCH_ALREADY_EXISTS`, and the branch of that tool stays.
@@ -397,6 +426,8 @@ struct WorktreeCreateIntegrationTests {
     let response = await send(fixture, WorktreeCreateInput(repository: "app", branch: "theirs"))
 
     #expect(response.error?.code == CLIErrorCode.branchAlreadyExists, "\(String(describing: response.error))")
+    // The attempt cannot tell whose branch it is, so the error names it.
+    #expect(try response.error?.details?.decode(as: WorktreeCreateFailedDetails.self).keptBranch == "theirs")
     #expect(try git(["branch", "--list", "theirs"], in: app).contains("theirs"))
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     #expect(
