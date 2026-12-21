@@ -1866,6 +1866,11 @@ struct ProwlApp: App {
       .onAppear {
         WindowLifecycleDiagnostics.logWithWindows("mainWindow content onAppear")
         WindowLifecycleDiagnostics.noteMainWindowAppeared()
+        #if DEBUG
+          CoordinationWindowExport.captureOnLaunch { [store] in
+            store.state.repositories.isInitialLoadComplete && !store.state.isRestoringLaunchLayout
+          }
+        #endif
         syncGhosttyManagedShortcuts(with: store.resolvedKeybindings)
         ghostty.setConfigSource(GhosttyConfigSource(dedicatedPath: store.settings.ghosttyConfigPath))
       }

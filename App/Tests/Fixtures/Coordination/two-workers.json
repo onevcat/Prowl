@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "roles": ["one", "two", "lead"],
+  "scripts": {
+    "lead": {
+      "start": [["dispatch", "one", "inspect tests"]],
+      "next": [["dispatch", "two", "inspect docs"]],
+      "read one": [["wait", "one"]],
+      "read two": [["wait", "two"]]
+    },
+    "one": {
+      "[Prowl] inspect tests": [["state", "working"]],
+      "submit": [["list"], ["complete", "Tests checked"], ["state", "done"]]
+    },
+    "two": {
+      "[Prowl] inspect docs": [["state", "working"]],
+      "submit": [["list"], ["complete", "Docs checked"], ["state", "done"]]
+    }
+  },
+  "steps": [
+    ["lead", "start"], ["lead", "next"],
+    ["two", "submit"], ["one", "submit"],
+    ["lead", "read one"], ["lead", "read two"]
+  ],
+  "events": [["bound", "one"], ["bound", "two"], ["completed", "two"], ["completed", "one"]],
+  "receipts": {"one": "Tests checked", "two": "Docs checked"}
+}

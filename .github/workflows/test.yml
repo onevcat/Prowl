@@ -241,11 +241,11 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
-      # All slices build the same Debug app. Run the pane scenario once on its own copy.
-      - name: Run acceptance (delivery-states)
+      # All slices build the same Debug app. Run the scenario pack once on private copies.
+      - name: Run coordination acceptance
         id: acceptance
         if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
       - name: Upload acceptance logs
         if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0

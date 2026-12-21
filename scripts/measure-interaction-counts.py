@@ -60,6 +60,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from prowl_instance import ProwlInstance
+
 
 def import_lldb():
   lldb_python = subprocess.run(
@@ -131,73 +133,6 @@ def seed_repositories(root: Path, repo_count: int, extra_worktrees: int) -> list
       paths.append(path)
     groups.append(paths)
   return groups
-
-
-class ProwlInstance:
-  def __init__(self, app: Path, workdir: Path, language: str, app_env: list[str] | None = None):
-    self.app = app
-    self.app_env = app_env or []
-    self.workdir = workdir
-    self.language = language
-    self.home = workdir / "home"
-    self.data = workdir / "data"
-    self.socket = workdir / "cli.sock"
-    self.cli = app / "Contents/Resources/prowl-cli/prowl"
-    self.pid: int | None = None
-
-  def launch(self) -> int:
-    self.home.mkdir(parents=True, exist_ok=True)
-    self.data.mkdir(parents=True, exist_ok=True)
-    executable_dir = self.app / "Contents/MacOS/ProwlApp"
-    before = set(self._pids(executable_dir))
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_CHILD_SESSION"}
-    run(
-      [
-        "open", "-n", "-g",
-        "--env", f"CFFIXED_USER_HOME={self.home}",
-        "--env", f"PROWL_DEBUG_DATA_DIRECTORY={self.data}",
-        "--env", f"PROWL_CLI_SOCKET={self.socket}",
-        *[arg for pair in self.app_env for arg in ("--env", pair)],
-        str(self.app),
-        "--args", "-AppleLanguages", f"({self.language})",
-      ],
-      env=env,
-    )
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-      new = set(self._pids(executable_dir)) - before
-      if new and self.socket.exists():
-        self.pid = max(new)
-        return self.pid
-      time.sleep(0.25)
-    raise RuntimeError("Prowl did not start or did not open its CLI socket within 60 s")
-
-  @staticmethod
-  def _pids(executable_dir: Path) -> list[int]:
-    result = subprocess.run(["pgrep", "-f", str(executable_dir)], capture_output=True, text=True)
-    return [int(line) for line in result.stdout.split()]
-
-  def cli_json(self, *args: str, timeout: float = 60) -> dict:
-    env = dict(os.environ, PROWL_CLI_SOCKET=str(self.socket))
-    result = subprocess.run(
-      [str(self.cli), *args, "--json"], capture_output=True, text=True, env=env, timeout=timeout
-    )
-    try:
-      payload = json.loads(result.stdout)
-    except json.JSONDecodeError as error:
-      raise RuntimeError(f"prowl {' '.join(args)} returned no JSON: {result.stdout}{result.stderr}") from error
-    if not payload.get("ok", False):
-      raise RuntimeError(f"prowl {' '.join(args)} failed: {json.dumps(payload)}")
-    return payload
-
-  def terminate(self) -> None:
-    if self.pid is None:
-      return
-    subprocess.run(["kill", str(self.pid)], capture_output=True)
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and subprocess.run(["kill", "-0", str(self.pid)], capture_output=True).returncode == 0:
-      time.sleep(0.2)
-    subprocess.run(["kill", "-9", str(self.pid)], capture_output=True)
 
 
 class Counter:
