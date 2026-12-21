@@ -1226,7 +1226,11 @@ normal pane inspection should keep the default viewport source.
 ### `prowl send [target] [text]`
 Type into a pane, optionally wait for completion and capture output.
 
-- Text source: argv, or stdin if no argv (don't provide both → `EMPTY_INPUT`).
+- Text source: argv, or stdin if no argv. Without argv, `send` reads a pipe or a
+  redirect to its end, so a slow writer (`slow-command | prowl send p3`) works; a
+  writer that keeps the pipe open without data makes it wait. An interactive
+  terminal fails at once with `EMPTY_INPUT`. With argv, `send` does not wait for
+  stdin; stdin that already has data is refused (`INVALID_ARGUMENT`).
 - `--capture` — wait and capture the command's output (screen diff). **Requires
   OSC 133 shell integration** on the target; sends a trailing Enter; **cannot**
   combine with `--no-wait` or `--no-enter`.
@@ -1518,7 +1522,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `CANVAS_NOT_SHOWING` | `canvas layout` or `canvas fit` while Canvas is hidden; add `--show`. |
 | `CANVAS_UNAVAILABLE` | Canvas cannot open because no worktree or folder is open; open one first. |
 | `NO_ACTIVE_PANE` | No pane for focused-target; pass an explicit `--pane`. |
-| `EMPTY_INPUT` | `send` got neither argv nor stdin (or both). |
+| `EMPTY_INPUT` | `send` got no argv, and stdin is an interactive terminal or ended with no data. Text in argv and in stdin together is `INVALID_ARGUMENT`. |
 | `INVALID_ARGUMENT` | Bad flag/combo (e.g. `--capture --no-wait`) or out-of-range value. |
 | `CAPTURE_UNSUPPORTED` | Target lacks OSC 133 — drop `--capture`, use `read --wait-stable`. |
 | `WAIT_TIMEOUT` | `send` did not finish, or `agents wait` saw no matching evidence, before `--timeout`; wait details retain the last observation and signals. Raise `--timeout`, use `--no-wait` (send), or re-arm the wait. |

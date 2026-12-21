@@ -10,10 +10,50 @@ import Foundation
 import ProwlCLIShared
 
 struct SendCommand: ParsableCommand {
-  /// Check if stdin has readable data using poll(2) with zero timeout.
+  /// Whether stdin has data to read now: poll(2) with a zero timeout.
   private static func stdinHasData() -> Bool {
     var pfd = pollfd(fd: fileno(stdin), events: Int16(POLLIN), revents: 0)
     return poll(&pfd, 1, 0) > 0 && (pfd.revents & Int16(POLLIN)) != 0
+  }
+
+  /// The text to send and where it came from: the argument, or else stdin.
+  ///
+  /// Without an argument, stdin that is not a terminal is read to its end, so a writer that
+  /// is slow (`slow-command | prowl send`) is not empty input. A writer that keeps the pipe
+  /// open and writes nothing makes the command wait, as for each command that reads stdin.
+  /// With an argument, the command does not wait for stdin: the check for text in both
+  /// places sees only stdin that is ready at the start.
+  static func resolveInput(
+    text: String?,
+    stdinIsTerminal: Bool = isatty(fileno(stdin)) != 0,
+    stdinHasData: () -> Bool = stdinHasData,
+    readStdin: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
+  ) throws -> (String, InputSource) {
+    if let text {
+      if !stdinIsTerminal && stdinHasData() {
+        throw ExitError(
+          code: CLIErrorCode.invalidArgument,
+          message: "Cannot provide text as both argument and stdin."
+        )
+      }
+      return (text, .argv)
+    }
+    guard !stdinIsTerminal else {
+      throw ExitError(
+        code: CLIErrorCode.emptyInput,
+        message: "No input provided. Pass text as argument or pipe via stdin."
+      )
+    }
+    guard let stdinData = try? readStdin(),
+          let stdinText = String(data: stdinData, encoding: .utf8),
+          !stdinText.isEmpty
+    else {
+      throw ExitError(
+        code: CLIErrorCode.emptyInput,
+        message: "No input provided via argument or stdin."
+      )
+    }
+    return (stdinText, .stdin)
   }
 
   static let configuration = CommandConfiguration(
@@ -95,37 +135,7 @@ struct SendCommand: ParsableCommand {
         )
       }
 
-      // Resolve input source: argv xor stdin
-      let stdinIsPiped = isatty(fileno(stdin)) == 0 && Self.stdinHasData()
-      let inputText: String
-      let source: InputSource
-      if let argText = positionalText {
-        if stdinIsPiped {
-          throw ExitError(
-            code: CLIErrorCode.invalidArgument,
-            message: "Cannot provide text as both argument and stdin."
-          )
-        }
-        inputText = argText
-        source = .argv
-      } else if stdinIsPiped {
-        guard let stdinData = try? FileHandle.standardInput.readToEnd(),
-              let stdinText = String(data: stdinData, encoding: .utf8),
-              !stdinText.isEmpty
-        else {
-          throw ExitError(
-            code: CLIErrorCode.emptyInput,
-            message: "No input provided via argument or stdin."
-          )
-        }
-        inputText = stdinText
-        source = .stdin
-      } else {
-        throw ExitError(
-          code: CLIErrorCode.emptyInput,
-          message: "No input provided. Pass text as argument or pipe via stdin."
-        )
-      }
+      let (inputText, source) = try Self.resolveInput(text: positionalText)
 
       let envelope = CommandEnvelope(
         output: options.outputMode,
