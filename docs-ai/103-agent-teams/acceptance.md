@@ -8,7 +8,8 @@ The app opens a window and can take focus.
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step runs five full traces and 22 restart variants. Its timeout is in the test workflow.
+The step runs five full traces and 22 restart variants. CI allows 13 minutes,
+about 1.5 times the 494 seconds measured in [#1272](https://github.com/onevcat/Prowl/actions/runs/50887584628/job/157075421692).
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path

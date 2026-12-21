@@ -245,7 +245,7 @@ jobs:
       - name: Run coordination acceptance
         id: acceptance
         if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 13
         run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
       - name: Upload acceptance logs
         if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0
