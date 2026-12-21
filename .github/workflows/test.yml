@@ -251,7 +251,7 @@ jobs:
         if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0
         uses: actions/upload-artifact@v4
         with:
-          name: acceptance-logs
+          name: acceptance-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/acceptance/*/logs/
           if-no-files-found: warn
           retention-days: 7
