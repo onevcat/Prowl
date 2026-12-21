@@ -96,6 +96,8 @@ final class AgentWaitCommandHandler: CommandHandler {
   ) async -> CommandResponse {
     let stream: AgentDispatchObservationStream
     switch observeDispatch(dispatchID) {
+    case .failure(.storageFailed):
+      return failure(code: CLIErrorCode.dispatchFailed, message: "Could not read the stored dispatch.")
     case .failure:
       return failure(code: CLIErrorCode.dispatchNotFound, message: "The dispatch receipt was not found.")
     case .success(let value):
@@ -162,12 +164,14 @@ final class AgentWaitCommandHandler: CommandHandler {
   ) -> (event: AgentDispatchObservation, signals: AgentSignalsPayload)? {
     // Diagnostics can refresh the detector too. Capture them before the final
     // validation so they cannot invalidate evidence after the exit decision.
-    let signals = event.snapshot.binding.map { signalsProvider($0.target) } ?? .empty
+    let signals: AgentSignalsPayload =
+      event.snapshot.record.state == .interrupted
+      ? .empty : event.snapshot.binding.map { signalsProvider($0.target) } ?? .empty
     let current = revalidateDispatch(event)
     latestSnapshot.set(current.snapshot)
     switch current {
     case .snapshot(let snapshot), .changed(let snapshot):
-      guard snapshot.record.isTerminal else { return nil }
+      guard snapshot.record.endsWait else { return nil }
     case .needsInput, .incomplete:
       break
     }
@@ -244,6 +248,11 @@ final class AgentWaitCommandHandler: CommandHandler {
         includeScreenLines: includeScreenLines,
         signals: signals
       )
+    case .interrupted:
+      return await dispatchFailure(
+        code: CLIErrorCode.dispatchInterrupted,
+        message: "Prowl restarted before the dispatch completed. Abandon it if it is no longer needed.",
+        snapshot: snapshot, waitedMilliseconds: waitedMilliseconds, includeScreenLines: nil, signals: .empty)
     case .abandoned:
       return await dispatchFailure(
         code: CLIErrorCode.dispatchAbandoned,

@@ -1,0 +1,109 @@
+import Foundation
+import ProwlCLIShared
+import SQLite3
+
+/// A single connection. The owner holds the folder lock through migration and recovery.
+nonisolated final class CoordinationDatabase {
+  private let ownership: WorkflowHistoryLock
+  private let handle: OpaquePointer
+
+  init(directory: URL) throws {
+    let storage = WorkflowHistoryStorage(baseURL: directory)
+    do {
+      ownership = try storage.coordinate()
+    } catch WorkflowHistoryError.occupied {
+      throw CoordinationStore.Failure.occupied
+    }
+    let url = storage.baseURL.appending(path: "coordination.sqlite")
+    try storage.validate(url, allowMissing: true)
+    var connection: OpaquePointer?
+    let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+    guard sqlite3_open_v2(url.path, &connection, flags, nil) == SQLITE_OK, let connection else {
+      sqlite3_close(connection)
+      throw CoordinationStore.Failure.database
+    }
+    handle = connection
+  }
+
+  deinit { sqlite3_close(handle) }
+
+  func transaction(_ write: () throws -> Void) throws {
+    try run("BEGIN IMMEDIATE")
+    do {
+      try write()
+      try run("COMMIT")
+    } catch {
+      _ = try? run("ROLLBACK")
+      throw error
+    }
+  }
+
+  /// All values in this store are non-null. IDs and file names are always bound parameters.
+  @discardableResult
+  func run(_ sql: String, _ values: [String] = []) throws -> [[String]] {
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+      throw CoordinationStore.Failure.database
+    }
+    defer { sqlite3_finalize(statement) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    for (index, value) in values.enumerated() {
+      guard
+        sqlite3_bind_text(statement, Int32(index + 1), value, Int32(value.utf8.count), transient)
+          == SQLITE_OK
+      else {
+        throw CoordinationStore.Failure.database
+      }
+    }
+    var rows: [[String]] = []
+    while true {
+      switch sqlite3_step(statement) {
+      case SQLITE_ROW:
+        rows.append(
+          try (0..<sqlite3_column_count(statement)).map { column in
+            guard let bytes = sqlite3_column_text(statement, column) else {
+              throw CoordinationStore.Failure.database
+            }
+            let buffer = UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, column)))
+            guard let text = String(bytes: buffer, encoding: .utf8) else {
+              throw CoordinationStore.Failure.invalidRecord
+            }
+            return text
+          })
+      case SQLITE_DONE: return rows
+      default: throw CoordinationStore.Failure.database
+      }
+    }
+  }
+
+  func migrate() throws {
+    let version = try run("PRAGMA user_version").first?.first
+    guard let version, ["0", "1", "2"].contains(version) else {
+      throw CoordinationStore.Failure.database
+    }
+    if version == "2" { return }
+    try transaction {
+      if version == "0" {
+        try run(
+          """
+          CREATE TABLE dispatches(
+            id TEXT PRIMARY KEY, created TEXT NOT NULL, binding TEXT NOT NULL, state TEXT NOT NULL,
+            changed TEXT NOT NULL, detail TEXT NOT NULL, body TEXT NOT NULL)
+          """)
+        try run("CREATE INDEX dispatch_pending ON dispatches(state) WHERE state = 'pending'")
+        try run(
+          """
+          CREATE TABLE events(
+            sequence INTEGER PRIMARY KEY, time TEXT NOT NULL, actor TEXT NOT NULL,
+            kind TEXT NOT NULL, record_id TEXT NOT NULL)
+          """)
+      }
+      try run(
+        """
+        CREATE TABLE held_messages(
+          id TEXT PRIMARY KEY, sender TEXT NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL)
+        """)
+      try run("PRAGMA user_version = 2")
+    }
+  }
+}

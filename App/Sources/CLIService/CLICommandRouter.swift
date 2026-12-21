@@ -6,6 +6,7 @@ import ProwlCLIShared
 
 @MainActor
 final class CLICommandRouter {
+  private let resolveDispatchCaller: AgentSignalCommandHandler.ResolveCaller
   private let openHandler: any CommandHandler
   private let listHandler: any CommandHandler
   private let agentsHandler: any CommandHandler
@@ -30,6 +31,7 @@ final class CLICommandRouter {
   private let canvasHandler: any CommandHandler
 
   init(
+    resolveDispatchCaller: @escaping AgentSignalCommandHandler.ResolveCaller = { _ in nil },
     openHandler: any CommandHandler = StubCommandHandler(command: "open"),
     listHandler: any CommandHandler = StubCommandHandler(command: "list"),
     agentsHandler: any CommandHandler = StubCommandHandler(command: "agents"),
@@ -53,6 +55,7 @@ final class CLICommandRouter {
     workflowHandler: any CommandHandler = StubCommandHandler(command: "workflow"),
     canvasHandler: any CommandHandler = StubCommandHandler(command: "canvas")
   ) {
+    self.resolveDispatchCaller = resolveDispatchCaller
     self.openHandler = openHandler
     self.listHandler = listHandler
     self.agentsHandler = agentsHandler
@@ -108,7 +111,17 @@ final class CLICommandRouter {
     case .workflow: handler = workflowHandler
     case .canvas: handler = canvasHandler
     }
-    return await handler.handle(envelope: envelope, context: context)
+    switch envelope.command {
+    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .workflow:
+      let actor =
+        resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
+        ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"
+      return await CoordinationStore.$actor.withValue(actor) {
+        await handler.handle(envelope: envelope, context: context)
+      }
+    default:
+      return await handler.handle(envelope: envelope, context: context)
+    }
   }
 }
 

@@ -250,6 +250,34 @@
         }
       }
     },
+    "dispatchInterruptedRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "created_at",
+        "interrupted_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "state": {
+          "const": "interrupted"
+        },
+        "interrupted_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
     "dispatchCompletedRecord": {
       "type": "object",
       "additionalProperties": false,
@@ -364,6 +392,9 @@
       "oneOf": [
         {
           "$ref": "#/$defs/dispatchPendingRecord"
+        },
+        {
+          "$ref": "#/$defs/dispatchInterruptedRecord"
         },
         {
           "$ref": "#/$defs/dispatchCompletedRecord"

@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), [A3](006-coordination-store.md); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -739,7 +739,8 @@ this profile with a Dedicated Home".
 
 The app is the only writer of the database; the CLI uses the socket. One app process owns the
 coordination state of a data folder: it holds a lock, and a second instance on the same folder
-(a Debug build next to the release app) turns the coordination features off and says so. Only
+(a Debug build next to the release app) warns that dispatch receipts are temporary. It keeps
+in-memory dispatch for workflows and disables features that require the store. Only
 the owner can mark the work of an earlier process as interrupted. A body is written first, as a
 file with a unique name; the rows that point to it are committed after that, so a failed write
 publishes nothing and a file with no row can be removed. A record is the one exception: it is
@@ -857,6 +858,9 @@ Mission runs normally; a drill-down does not leave the view.
   records how often the second Mac needed a record that it did not have.
 
 ## Amendments
+
+- 2026-12-21 — [A3, coordination store and event log](006-coordination-store.md). A second
+  instance retains in-memory dispatch so existing workflows still run.
 
 - Updated 2026-12-21: the joint evaluation of #1256 (two reviewers, one report). It kept the
   five releases and the three choices of the amendment below, and changed these rules: a save

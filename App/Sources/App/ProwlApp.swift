@@ -248,6 +248,16 @@ struct ProwlApp: App {
     }
   }
 
+  @MainActor
+  private static func warnIfVolatile(_ dispatchStore: AgentDispatchStore, in appStore: StoreOf<AppFeature>) {
+    if dispatchStore.coordination == nil {
+      let message = String(
+        localized: "Coordination storage is unavailable. Dispatch receipts in this instance will be lost when it quits."
+      )
+      appStore.send(.repositories(.showToast(.warning(message))))
+    }
+  }
+
   @MainActor init() {
     NSWindow.allowsAutomaticWindowTabbing = false
     UserDefaults.standard.set(200, forKey: "NSInitialToolTipDelay")
@@ -267,9 +277,11 @@ struct ProwlApp: App {
     _ghostty = State(initialValue: runtime)
     let shortcuts = GhosttyShortcutManager(runtime: runtime)
     _ghosttyShortcuts = State(initialValue: shortcuts)
+    let dispatchStore = AgentDispatchStore.live(baseDirectory: ProwlPaths.baseDirectory)
     let terminalManager = WorktreeTerminalManager(
       runtime: runtime,
-      preferredFontSize: initialSettings.terminalFontSize
+      preferredFontSize: initialSettings.terminalFontSize,
+      agentDispatchStore: dispatchStore
     )
     terminalManager.startAgentHookRuntimeMaintenance()
     _terminalManager = State(initialValue: terminalManager)
@@ -323,6 +335,7 @@ struct ProwlApp: App {
 
     _store = State(initialValue: appStore)
     storeBox.store = appStore
+    Self.warnIfVolatile(dispatchStore, in: appStore)
 
     let (cliServer, cliRouter) = Self.makeCLISocketServer(
       appStore: appStore,
@@ -1216,6 +1229,7 @@ struct ProwlApp: App {
       runtime: workflowCoordinator
     )
     return CLICommandRouter(
+      resolveDispatchCaller: resolveAgentSignalCaller,
       openHandler: openHandler,
       listHandler: listHandler,
       agentsHandler: agentsHandler,

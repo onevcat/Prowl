@@ -607,6 +607,37 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(input.reason, "Superseded")
   }
 
+  func testInterruptedDispatchWaitReturnsTheStoredErrorOverSocket() throws {
+    let details = AgentDispatchWaitErrorDetails(
+      waitedMilliseconds: 0,
+      target: makeTabTarget(),
+      record: .interrupted(DispatchInterruptedRecord(
+        id: "d1", createdAt: "2026-08-23T04:00:00.000Z", interruptedAt: "2026-08-23T04:01:00.000Z"))
+    )
+    let response = try CommandResponse(
+      ok: false,
+      command: "agents.wait",
+      schemaVersion: "prowl.cli.agents.wait.v1",
+      error: CommandError(
+        code: CLIErrorCode.dispatchInterrupted,
+        message: "Prowl restarted.",
+        details: RawJSON(encoding: AgentWaitErrorDetails.dispatch(details))
+      )
+    )
+    let (_, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "interrupted"),
+      response: response,
+      args: ["agents", "wait", "--dispatch", "d1", "--json"]
+    )
+    XCTAssertNotEqual(result.exitCode, 0)
+    let payload = try jsonObject(from: result.stdout)
+    let error = try XCTUnwrap(payload["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, "DISPATCH_INTERRUPTED")
+    let returned = try XCTUnwrap(error["details"] as? [String: Any])
+    let record = try XCTUnwrap(returned["record"] as? [String: Any])
+    XCTAssertEqual(record["state"] as? String, "interrupted")
+  }
+
   func testDispatchWaitRoundTripsOverSocket() throws {
     let socketPath = temporarySocketPath(suffix: "dispatch-wait")
     let response = try CommandResponse(

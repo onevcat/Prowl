@@ -2,6 +2,7 @@ import Foundation
 
 public enum DispatchRecordState: String, Codable, Sendable {
   case pending
+  case interrupted
   case completed
   case gone
   case abandoned
@@ -39,6 +40,42 @@ public struct DispatchPendingRecord: Codable, Equatable, Sendable {
         forKey: .state,
         in: container,
         debugDescription: "Pending dispatch record must use state=pending."
+      )
+    }
+  }
+}
+
+public struct DispatchInterruptedRecord: Codable, Equatable, Sendable {
+  public let id: String
+  public let state: DispatchRecordState
+  public let createdAt: String
+  public let interruptedAt: String
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case state
+    case interruptedAt = "interrupted_at"
+    case createdAt = "created_at"
+  }
+
+  public init(id: String, createdAt: String, interruptedAt: String) {
+    self.interruptedAt = interruptedAt
+    self.id = id
+    self.state = .interrupted
+    self.createdAt = createdAt
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.interruptedAt = try container.decode(String.self, forKey: .interruptedAt)
+    self.id = try container.decode(String.self, forKey: .id)
+    self.state = try container.decode(DispatchRecordState.self, forKey: .state)
+    self.createdAt = try container.decode(String.self, forKey: .createdAt)
+    guard state == .interrupted else {
+      throw DecodingError.dataCorruptedError(
+        forKey: .state,
+        in: container,
+        debugDescription: "Interrupted dispatch record must use state=interrupted."
       )
     }
   }
@@ -176,6 +213,7 @@ public struct DispatchAbandonedRecord: Codable, Equatable, Sendable {
 
 public enum DispatchRecordPayload: Codable, Equatable, Sendable {
   case pending(DispatchPendingRecord)
+  case interrupted(DispatchInterruptedRecord)
   case completed(DispatchCompletedRecord)
   case gone(DispatchGoneRecord)
   case abandoned(DispatchAbandonedRecord)
@@ -183,6 +221,7 @@ public enum DispatchRecordPayload: Codable, Equatable, Sendable {
   public var id: String {
     switch self {
     case .pending(let record): record.id
+    case .interrupted(let record): record.id
     case .completed(let record): record.id
     case .gone(let record): record.id
     case .abandoned(let record): record.id
@@ -192,6 +231,7 @@ public enum DispatchRecordPayload: Codable, Equatable, Sendable {
   public var state: DispatchRecordState {
     switch self {
     case .pending: .pending
+    case .interrupted: .interrupted
     case .completed: .completed
     case .gone: .gone
     case .abandoned: .abandoned
@@ -205,6 +245,8 @@ public enum DispatchRecordPayload: Codable, Equatable, Sendable {
     let actualKeys = Set(container.allKeys.map(\.stringValue))
     let expectedKeys: Set<String>
     switch state {
+    case .interrupted:
+      expectedKeys = ["id", "state", "created_at", "interrupted_at"]
     case .pending:
       expectedKeys = ["id", "state", "created_at"]
     case .completed:
@@ -223,6 +265,8 @@ public enum DispatchRecordPayload: Codable, Equatable, Sendable {
       )
     }
     switch state {
+    case .interrupted:
+      self = .interrupted(try DispatchInterruptedRecord(from: decoder))
     case .pending:
       self = .pending(try DispatchPendingRecord(from: decoder))
     case .completed:
@@ -236,6 +280,7 @@ public enum DispatchRecordPayload: Codable, Equatable, Sendable {
 
   public func encode(to encoder: Encoder) throws {
     switch self {
+    case .interrupted(let record): try record.encode(to: encoder)
     case .pending(let record): try record.encode(to: encoder)
     case .completed(let record): try record.encode(to: encoder)
     case .gone(let record): try record.encode(to: encoder)
