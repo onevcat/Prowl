@@ -96,17 +96,19 @@ final class AgentRecordBook {
 
   private func saveSession(_ sessionID: String, surfaceID: UUID, fromHook: Bool) {
     guard let store, var record = live[surfaceID] else { return }
-    if fromHook { record.hookOwnsSession = true }
     defer { live[surfaceID] = record }
-    guard record.sessionID != sessionID else { return }
-    do {
-      try store.updateAgentSession(id: record.id, sessionID: sessionID, at: now())
-    } catch {
-      // The next report tries again.
-      agentRecordLogger.warning("Could not store the session of an agent.", error: error)
-      return
+    if record.sessionID != sessionID {
+      do {
+        try store.updateAgentSession(id: record.id, sessionID: sessionID, at: now())
+      } catch {
+        // The next report tries again. A hook whose ID is not stored does not own the
+        // session yet, so the detector can still save the same exact ID.
+        agentRecordLogger.warning("Could not store the session of an agent.", error: error)
+        return
+      }
+      record.sessionID = sessionID
     }
-    record.sessionID = sessionID
+    if fromHook { record.hookOwnsSession = true }
   }
 
   private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {

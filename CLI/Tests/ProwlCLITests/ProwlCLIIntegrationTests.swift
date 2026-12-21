@@ -3048,6 +3048,37 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       "2026-12-22T03:58:42Z  agent-exit  Reviewer  claude  main  session=8d1f6936  agent=A1")
   }
 
+  /// An app from before A6a ignores `gone` and answers with the live roster (docs-ai 103 A6a).
+  func testAgentsGoneRejectsTheRosterOfAnOlderApp() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "agents",
+      schemaVersion: "prowl.cli.agents.v1",
+      data: RawJSON(encoding: AgentsResponseData(count: 0, agents: []))
+    )
+
+    let (_, json) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-gone-old-json"),
+      response: response,
+      args: ["agents", "--gone", "--json"]
+    )
+    XCTAssertNotEqual(json.exitCode, 0)
+    let payload = try jsonObject(from: json.stdout)
+    XCTAssertEqual(payload["ok"] as? Bool, false)
+    let error = try XCTUnwrap(payload["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, CLIErrorCode.agentsFailed)
+    XCTAssertTrue((error["message"] as? String)?.contains("did not honor --gone") == true)
+
+    let (_, text) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-gone-old-text"),
+      response: response,
+      args: ["agents", "--gone"]
+    )
+    XCTAssertNotEqual(text.exitCode, 0)
+    XCTAssertEqual(text.stdout, "")
+    XCTAssertTrue(text.stderr.contains("error [AGENTS_FAILED]"), text.stderr)
+  }
+
   func testListRendersPanesFromAnAppThatOmitsVisibility() throws {
     let socketPath = temporarySocketPath(suffix: "list-no-visible")
     let data = try RawJSON(

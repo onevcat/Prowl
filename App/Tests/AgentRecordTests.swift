@@ -88,6 +88,31 @@ struct AgentRecordTests {
       ])
   }
 
+  /// Without `COMMAND_FINISHED`, the next agent can appear before the entry is released.
+  @Test func aNewLocalLaunchRootEndsTheRecordAndAnEngineReplacementDoesNot() throws {
+    let fixture = try RecordFixture()
+    let surfaceID = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    fixture.state.onAgentEntryChanged?(try fixture.entry(surfaceID, agent: .claude, session: "original", .exact))
+    let launched = PaneAgentState(detectedAgent: .claude, agentProcess: .local(101), launchProcess: .local(100))
+
+    // The same launch root with a new engine process is the same launch.
+    let engine = PaneAgentState(detectedAgent: .claude, agentProcess: .local(102), launchProcess: .local(100))
+    fixture.state.retireReplacedLocalLaunch(previous: launched, next: engine, surfaceID: surfaceID)
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == agentID)
+    #expect(fixture.state.launchProfilesBySurface[surfaceID] != nil)
+
+    // Another agent of the same runtime started by hand, with no probe gap in between.
+    let successor = PaneAgentState(detectedAgent: .claude, agentProcess: .local(201), launchProcess: .local(200))
+    fixture.state.retireReplacedLocalLaunch(previous: launched, next: successor, surfaceID: surfaceID)
+    fixture.state.onAgentEntryChanged?(try fixture.entry(surfaceID, agent: .claude, session: "manual", .exact))
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: surfaceID) == nil)
+    #expect(fixture.state.launchProfilesBySurface[surfaceID] == nil)
+    let gone = try #require(try fixture.owner.agents(state: .gone).first)
+    #expect(gone.id == agentID && gone.goneReason == .agentExit && gone.sessionID == "original")
+    #expect(try fixture.events().last == ["agent.gone", "app.agent-gone", agentID])
+  }
+
   @Test func aRestartRetiresEveryLiveRecordAndGoneRecordsAreNewestFirst() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

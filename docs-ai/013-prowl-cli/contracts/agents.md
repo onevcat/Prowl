@@ -30,7 +30,8 @@ when Prowl never knew the session with `exact` confidence), `worktree` (`id`, `p
 `branch`), `last_pane` (pane UUID), `gone_reason` (`pane-closed`, `agent-exit`, `restart`),
 and `changed` (ISO-8601). A record exists only for a Profile launch, and only in the instance
 that owns the data folder; a second instance answers `--gone` with `AGENTS_FAILED`. The
-request sends `gone` only when it is set.
+request sends `gone` only when it is set. An app from before `--gone` ignores the flag and
+returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks to update Prowl.
 
 `detection_reason` can report `native.working`, `native.blocked`, or `native.idle`
 for process-scoped native evidence, and `osc.working`, `osc.idle`, `osc.done`,

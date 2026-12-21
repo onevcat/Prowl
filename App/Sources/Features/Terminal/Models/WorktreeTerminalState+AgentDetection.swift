@@ -250,8 +250,21 @@ extension WorktreeTerminalState {
           probe: probe, retainedAgent: agent, raw: raw, reason: detection.reason, stabilized: stabilized)
       )
     }
+    retireReplacedLocalLaunch(previous: previous, next: next, surfaceID: surfaceID)
     commitAgentState(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
     return true
+  }
+
+  /// A shell without `COMMAND_FINISHED` gives no signal when the launched agent exits, and a
+  /// probe can find the next agent before six misses release the entry. A new local launch
+  /// root (an engine replaced under a live launcher keeps the old one) is then a successor:
+  /// the launch identity ends here, as `applyCommandFinished` ends it for a successor.
+  func retireReplacedLocalLaunch(previous: PaneAgentState, next: PaneAgentState, surfaceID: UUID) {
+    guard let old = previous.launchProcess, let new = next.launchProcess, old != new,
+      old.origin == .local, new.origin == .local,
+      launchProfilesBySurface.removeValue(forKey: surfaceID) != nil
+    else { return }
+    onLaunchedAgentEnded?(surfaceID)
   }
 
   /// The screen half of one poll. A verified OSC 7501 root record decides the state,

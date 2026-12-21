@@ -89,7 +89,9 @@ command resumes an agent.
   ID back.
 - **Gone.** A pane that closes makes its record `gone` (`pane-closed`). The launch identity of
   the pane ends with its agent (docs-ai 053): when Prowl retires it while the pane stays, the
-  record is `gone` (`agent-exit`). When the store opens, each `live` record becomes `gone`
+  record is `gone` (`agent-exit`). A shell without `COMMAND_FINISHED` can show the next agent
+  before the entry is released; a new local launch root ends the record the same way (an engine
+  replaced under a live launcher keeps it). When the store opens, each `live` record becomes `gone`
   (`restart`), like `interruptPending`. A gone record is final; a later agent in the same pane
   has no record.
 - **Owner only.** A second instance has no store: it keeps no record, `agent_id` is `null`,
