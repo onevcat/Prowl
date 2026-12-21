@@ -125,7 +125,9 @@ final class MessageCommandHandler: CommandHandler {
       break
     }
     // A newer message never passes an older one for the same pane.
-    guard readiness == .ready, !queue.holds(target: target.paneID), !queue.delivering.contains(target.paneID) else {
+    guard readiness == .ready, !queue.holds(target: target.paneID), !queue.delivering.contains(target.paneID),
+      queue.reason(for: TabTarget(from: target)) == nil
+    else {
       return hold(message, target: target)
     }
     queue.delivering.insert(target.paneID)
@@ -172,7 +174,9 @@ final class MessageCommandHandler: CommandHandler {
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
-    guard queue.delivering.insert(target.paneID).inserted else { return .hold }
+    guard queue.reason(for: TabTarget(from: target)) == nil,
+      queue.delivering.insert(target.paneID).inserted
+    else { return .hold }
     defer { queue.delivering.remove(target.paneID) }
     switch await deliver(target, line, queue.paste(for: message), { [queue] in queue.isCurrent(message) }) {
     case .submitted: return .delivered
@@ -189,7 +193,8 @@ final class MessageCommandHandler: CommandHandler {
         ok: true, command: "message", schemaVersion: "prowl.cli.message.v1",
         data: RawJSON(
           encoding: MessageCommandPayload(
-            status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender)))
+            status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender,
+            queueReason: status == .queued ? queue.reason(for: TabTarget(from: target)) : nil)))
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Failed to encode the message receipt.")
     }

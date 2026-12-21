@@ -43,6 +43,10 @@ final class DispatchSchemaTests: XCTestCase {
       try assertValid(completion.replacingOccurrences(of: "agents.dispatch-complete", with: verb))
     }
     try assertValid(timeout)
+    let held = timeout.replacingOccurrences(
+      of: #""mode":"dispatch""#, with: #""mode":"dispatch","queue_reason":"unconfirmed_input""#)
+    try assertValid(held)
+    try assertInvalid(held.replacingOccurrences(of: "unconfirmed_input", with: "other"))
     let interrupted = timeout.replacingOccurrences(of: "WAIT_TIMEOUT", with: "DISPATCH_INTERRUPTED")
       .replacingOccurrences(
         of: #""state":"pending""#, with: #""state":"interrupted","interrupted_at":"2026-08-23T02:01:00.000Z""#)
@@ -86,6 +90,15 @@ final class DispatchSchemaTests: XCTestCase {
     for status in ["delivered", "queued"] {
       try assertValid(success.replacingOccurrences(
         of: #""dispatch":{"#, with: #""status":"\#(status)","assignment":1,"dispatch":{"#))
+    }
+    let queued = success.replacingOccurrences(
+      of: #""dispatch":{"#, with: #""status":"queued","queue_reason":"unconfirmed_input","dispatch":{"#)
+    let message =
+      #"{"ok":true,"command":"message","schema_version":"prowl.cli.message.v1","data":{"target":"# + target
+      + #","status":"queued","message_id":"m1","sender":"driver","queue_reason":"unconfirmed_input"}}"#
+    for receipt in [queued, message] {
+      try assertValid(receipt)
+      try assertInvalid(receipt.replacingOccurrences(of: "queued", with: "delivered"))
     }
     try assertValid(pending)
     try assertValid(busy)

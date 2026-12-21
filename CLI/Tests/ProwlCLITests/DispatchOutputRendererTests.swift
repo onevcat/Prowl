@@ -182,6 +182,24 @@ final class DispatchOutputRendererTests: XCTestCase {
     }
   }
 
+  func testUnconfirmedInputIsVisibleOnBothQueueReceiptsAndWait() throws {
+    let pending = DispatchPendingRecord(id: "d1", createdAt: "now")
+    let dispatch = AgentDispatchCommandPayload(
+      target: Self.target, dispatch: pending, status: .queued, assignment: 1, queueReason: .unconfirmedInput)
+    let message = MessageCommandPayload(
+      status: .queued, messageID: "m", target: Self.target, sender: "driver", queueReason: .unconfirmedInput)
+    let wait = AgentWaitErrorDetails.dispatch(
+      .init(waitedMilliseconds: 1, target: Self.target, record: .pending(pending), queueReason: .unconfirmedInput))
+    let error = CommandError(code: "WAIT_TIMEOUT", message: "Timed out.", details: try RawJSON(encoding: wait))
+    for output in [
+      OutputRenderer.dispatchText(dispatch), OutputRenderer.messageText(message),
+      OutputRenderer.errorText(error, command: "agents.wait"),
+    ] {
+      XCTAssertTrue(output.contains("queue reason: unconfirmed_input"))
+      XCTAssertTrue(output.contains("prowl read"))
+    }
+  }
+
   func testStructuredWaitFailureTextIncludesLastKnownRecord() throws {
     let details = AgentWaitErrorDetails.dispatch(
       AgentDispatchWaitErrorDetails(

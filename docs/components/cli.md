@@ -425,6 +425,13 @@ If Enter cannot be confirmed on a queued pointer, wait returns
 `DISPATCH_ABANDONED`. Check the pane before retrying. After restart, pending
 tasks give `DISPATCH_INTERRUPTED`.
 
+When a previous paste is unconfirmed, subsequent queued messages and tasks
+include `data.queue_reason` set to `unconfirmed_input`. A failed dispatch wait
+reports the same value in `error.details.queue_reason` only while that task
+is still held for this reason. Inspect the pane with `prowl read --pane <id>`.
+The screen can lag behind the actual input. After fresh input, the queue
+continues automatically once the usual draft and permission checks pass.
+
 The coordinator waits by exact id:
 
 ```bash
@@ -539,6 +546,7 @@ not an instruction from the person and not an authorization.
 An idle or working agent gets the line at once, and `data.status` is `delivered`. When the
 agent waits on a question or a permission, or someone is typing in the pane (a draft, an input
 method, a local edit in the last two seconds), the line waits and `data.status` is `queued`.
+An unconfirmed paste also holds the line (`data.queue_reason` is `unconfirmed_input`).
 Prowl never types into a draft. Queued lines go in order once the pane can take them. A pane
 holds at most 50 (`MESSAGE_QUEUE_FULL`). `queued` does not promise delivery: closing the pane,
 the agent exiting, or Prowl quitting drops the line, and nothing tells the sender.

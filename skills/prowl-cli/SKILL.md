@@ -161,6 +161,15 @@ or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact
 if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
 Never guess from `PROWL_DISPATCH_ID`.
 
+For both messages and tasks, `.data.queue_reason == "unconfirmed_input"` means
+an earlier paste may still be in the pane. A failed dispatch wait can report
+the same value in `.error.details.queue_reason` for that queued task. Inspect
+`prowl read --pane "$pane" --last 80 --wait-stable` first. An empty screen alone
+does not prove that the input is gone. If you can identify your own unsent line
+and have authority to clear it, use `prowl key` with the runtime's clearing keys.
+Otherwise ask before clearing user input or closing the pane. The queue resumes
+automatically when the box is clear after new input. Do not resend queued work.
+
 To tell a running agent something without assigning a task, send it one line (experimental):
 
 ```bash

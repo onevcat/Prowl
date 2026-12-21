@@ -311,6 +311,122 @@ struct MessageCommandHandlerTests {
     #expect(fixture.delivered.isEmpty)
   }
 
+  @Test func missingEchoProtectsTheNextLineAcrossRetriesUntilNewInput() async throws {
+    let fixture = Fixture()
+    let pane = fixture.target.paneID
+    let id = try fixture.enqueuePointer()
+    let pointer = AgentDispatchPrompt.pointer(id: id)
+    var composer = ""
+    var generation: UInt64 = 0
+    var unsent: AgentUnsentLine?
+    var submitted: [String] = []
+    var inserted: [String] = []
+    fixture.queue.hasUnconfirmedInput = { _ in unsent?.inputGeneration == generation }
+    fixture.delivery = { _, line, paste, isLive in
+      let delivery = AgentPromptDelivery(
+        observe: {
+          guard isLive() else { return nil }
+          // The first paste reached the pane, but the screen still looks empty.
+          return .init(
+            composer: generation == 0 ? "" : composer, editingRevision: nil, hasMarkedText: false,
+            inputGeneration: generation)
+        },
+        insert: {
+          inserted.append($0)
+          composer += $0
+          return true
+        },
+        submit: {
+          submitted.append(composer)
+          composer = ""
+          return true
+        }, clock: ImmediateClock(), onUnsent: { unsent = $0 }, paste: paste)
+      switch await delivery.deliver(line) {
+      case .submitted: return .submitted(replacedDraft: nil)
+      case .notInserted: return .notInserted
+      case .notSubmitted: return .notSubmitted
+      }
+    }
+    try #require(await fixture.send("next").ok)
+    await fixture.queue.flush(pane)
+    #expect(fixture.tasks.snapshot(dispatchID: id)?.record.state == .abandoned)
+    #expect(inserted == [pointer])
+    await fixture.retryClock.advance(by: .seconds(3))
+    await fixture.queue.flush(pane)
+    #expect(composer == pointer && submitted.isEmpty)
+    #expect(fixture.queue.messages(for: pane).map(\.text) == ["next"])
+
+    generation += 1
+    composer = ""
+    await fixture.retryClock.advance(by: HeldMessageQueue.retryInterval)
+    await settle { !fixture.queue.holds(target: pane) }
+    #expect(submitted == ["[Prowl] outside Prowl: next"])
+    #expect(inserted == [pointer] + submitted)
+    #expect(!fixture.queue.holds(target: pane))
+  }
+
+  @Test(arguments: [false, true])
+  func unconfirmedReasonFollowsOnlyQueuedWork(messageFirst: Bool) async throws {
+    let fixture = Fixture()
+    let pane = fixture.target.paneID
+    let queue = fixture.queue
+    let delivered = try fixture.issueTask().record.id
+    let blocked = Flag()
+    blocked.value = true
+    queue.hasUnconfirmedInput = { _ in blocked.value }
+    let dispatch = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(fixture.target) }, queue: queue,
+      conditionSnapshot: { _ in self.snapshot(status: .working) },
+      issueDispatch: { _, _ in
+        do { return .success(try fixture.issueTask()) } catch { return .failure(.bindingMissing) }
+      },
+      deliverPrompt: { _, _, _, _ in
+        Issue.record("Attempted to paste over unconfirmed input")
+        return .notInserted
+      })
+    func message() async throws {
+      let reply = await fixture.send("queued")
+      let receipt = try #require(reply.data).decode(as: MessageCommandPayload.self)
+      #expect(receipt.status == .queued && receipt.queueReason == .unconfirmedInput)
+    }
+    if messageFirst { try await message() }
+    let response = await dispatch.handle(
+      envelope: .init(output: .json, command: .agentsDispatch(.init(pane: pane, prompt: "held"))))
+    let task = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+    #expect(task.status == .queued && task.queueReason == .unconfirmedInput)
+    if !messageFirst { try await message() }
+    let waiter = AgentWaitCommandHandler(
+      observeDispatch: { id in
+        do { return .success(try fixture.tasks.observe(dispatchID: id)) } catch { return .failure(.notFound) }
+      },
+      queueReason: { queue.reason(forDispatch: $0, target: $1) }, clock: ImmediateClock())
+    func reason(_ id: String) async throws -> DeliveryQueueReason? {
+      let reply = await waiter.handle(
+        envelope: .init(output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+      let error = try #require(reply.error)
+      #expect(error.code == CLIErrorCode.waitTimeout)
+      let details = try #require(error.details).decode(as: AgentWaitErrorDetails.self)
+      guard case .dispatch(let value) = details else {
+        Issue.record("Missing dispatch wait details")
+        return nil
+      }
+      return value.queueReason
+    }
+    #expect(try await reason(delivered) == nil)
+    #expect(try await reason(task.dispatch.id) == .unconfirmedInput)
+    #expect(fixture.attempts.isEmpty)
+    blocked.value = false
+    fixture.readiness = .inputRefused(AgentInputRefusal("draft"))
+    await queue.flush(pane)
+    #expect(fixture.attempts.isEmpty)
+    #expect(try await reason(task.dispatch.id) == nil)
+    fixture.readiness = .ready
+    await queue.flush(pane)
+    #expect(fixture.delivered.count == 2)
+    blocked.value = true
+    #expect(try await reason(task.dispatch.id) == nil)
+  }
+
   @Test func unconfirmedHeldLineIsNotTypedAgainAndTheNextOneStillGoes() async {
     let fixture = Fixture()
     fixture.readiness = .blocked(state: "blocked")
@@ -473,6 +589,7 @@ private final class Fixture {
     worktreeID: "w1", worktreeName: "App", worktreePath: "/App", worktreeRootPath: "/App", worktreeKind: "git",
     tabID: UUID().uuidString, tabTitle: "Agent", tabSelected: true, paneID: UUID().uuidString,
     paneTitle: "Agent", paneCWD: "/App", paneFocused: true)
+  let retryClock = TestClock()
   let queue: HeldMessageQueue
   let tasks: AgentDispatchStore
   var readiness = AgentInputReadiness.ready
@@ -489,7 +606,7 @@ private final class Fixture {
   private var handler: MessageCommandHandler!
 
   init(store: CoordinationStore? = nil) {
-    queue = HeldMessageQueue(store: store, clock: TestClock())
+    queue = HeldMessageQueue(store: store, clock: retryClock)
     tasks = AgentDispatchStore(coordination: store)
     queue.tasks = tasks
     handler = MessageCommandHandler(

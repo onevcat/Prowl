@@ -45,6 +45,7 @@ final class HeldMessageQueue {
   // durable; restart interrupts it, so no second held-message row is needed.
   weak var tasks: AgentDispatchStore?
   var delivering: Set<String> = []
+  var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
 
   private let store: CoordinationStore?
   private let clock: any Clock<Duration>
@@ -99,6 +100,15 @@ final class HeldMessageQueue {
       stopRetryingIfEmpty()
     }
     return queues[target] ?? []
+  }
+
+  func reason(for target: TabTarget) -> DeliveryQueueReason? {
+    hasUnconfirmedInput(target) ? .unconfirmedInput : nil
+  }
+
+  func reason(forDispatch id: String, target: TabTarget) -> DeliveryQueueReason? {
+    guard messages(for: target.pane.id).contains(where: { $0.isTask && $0.id == id }) else { return nil }
+    return reason(for: target)
   }
 
   func holds(target: String) -> Bool {

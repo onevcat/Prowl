@@ -1027,6 +1027,14 @@ struct ProwlApp: App {
       }
       return terminalManager.agentConditionSnapshot(surfaceID: surfaceID, agent: agent)
     }
+    // An empty screen during a delayed echo is not proof that the composer is clear.
+    terminalManager.heldMessages.hasUnconfirmedInput = { [weak terminalManager] target in
+      guard let id = UUID(uuidString: target.pane.id),
+        let state = terminalManager?.stateIfExists(for: target.worktree.id),
+        let surface = state.surfaceView(for: id)
+      else { return false }
+      return state.unsentAgentLines[id]?.inputGeneration == surface.inputGeneration
+    }
     let agentWaitHandler = AgentWaitCommandHandler(
       observeDispatch: { dispatchID in
         do {
@@ -1038,6 +1046,7 @@ struct ProwlApp: App {
         }
       },
       revalidateDispatch: { terminalManager.revalidateAgentDispatch($0) },
+      queueReason: { terminalManager.heldMessages.reason(forDispatch: $0, target: $1) },
       observeCondition: { surfaceID in
         terminalManager.observeAgentState(surfaceID: surfaceID)
       },

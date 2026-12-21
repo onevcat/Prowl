@@ -164,7 +164,10 @@ final class AgentDispatchCommandHandler: CommandHandler {
     let line = AgentDispatchPrompt.pointer(id: id)
     var replaced: AgentReplacedDraftPayload?
     var status = MessageDeliveryStatus.queued
-    if readiness == .ready, !queue.holds(target: target.paneID), inputProtection(target, line, policy) == nil {
+    let destination = TabTarget(from: target)
+    if readiness == .ready, !queue.holds(target: target.paneID), queue.reason(for: destination) == nil,
+      inputProtection(target, line, policy) == nil
+    {
       switch await deliverPrompt(target, line, policy, .automated) {
       case .submitted(let draft):
         replaced = draft
@@ -202,7 +205,8 @@ final class AgentDispatchCommandHandler: CommandHandler {
         schemaVersion: "prowl.cli.agents.dispatch.v1",
         data: RawJSON(
           encoding: AgentDispatchCommandPayload(
-            target: TabTarget(from: target), dispatch: record, status: status, assignment: 1, replacedDraft: replaced))
+            target: destination, dispatch: record, status: status, assignment: 1, replacedDraft: replaced,
+            queueReason: status == .queued ? queue.reason(for: destination) : nil))
       )
     } catch {
       return failure(code: CLIErrorCode.dispatchFailed, message: "Failed to encode the dispatch record.")

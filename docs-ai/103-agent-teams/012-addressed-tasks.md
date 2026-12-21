@@ -65,6 +65,20 @@ keys or retries the pointer. An abandonment with a different reason then gets
 `DISPATCH_ALREADY_TERMINAL`. On restart the original ID gives
 `DISPATCH_INTERRUPTED` and no old pointer enters the new pane.
 
+## After an unconfirmed paste
+
+The pane may still show an empty composer while it holds the pasted line. The
+queue compares the input generation on the surface with the one recorded
+immediately after paste. While they match, neither a new automated line nor a
+retry may paste. New input allows the normal draft and permission checks to run.
+Prowl never clears the box or automatically repeats the unconfirmed line.
+
+Both queued receipts expose `queue_reason` as `unconfirmed_input` in this case.
+A dispatch wait error checks the exact ID again after collecting diagnostics.
+Follow-up: classify other holds if the queue gains that information. Today a
+question and a permission prompt share a detector state, and multiple input
+protections can refuse the same line.
+
 ## Verification
 
 The [shared traces](../../App/Tests/Fixtures/Coordination/README.md) exercise

@@ -38,6 +38,13 @@ close or agent exit, or interrupted after app restart. If Prowl cannot confirm E
 after a queued paste, wait returns `DISPATCH_ABANDONED` with the reason. Inspect
 the pane before retrying. Wait by the original ID.
 
+A later dispatch held behind an unconfirmed paste includes
+`data.queue_reason: "unconfirmed_input"`. This optional field also appears as
+`error.details.queue_reason` on a dispatch wait failure if that exact task is
+still queued behind the unconfirmed input at response time. Other pending tasks
+in the same pane do not inherit it. New input allows normal draft checks to
+resume. A permission prompt or an ordinary draft alone has no queue reason.
+
 The app resolves the caller from the socket peer. Only the holder can read the
 task or answer it. Read returns `id`, `assignment`, `giver`, `target`, `prompt` and
 `state`. Use the returned version. A stale version returns `TASK_STALE_ASSIGNMENT`

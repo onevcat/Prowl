@@ -43,8 +43,14 @@ owner of the data folder records each change in the coordination store
 (`message.held`, `message.delivered`, `message.dropped` with the cause as the actor:
 `app.pane-closed`, `app.agent-gone`, `app.restart`). A queued line that Prowl typed but whose
 Enter it could not confirm is not typed again, since that could repeat it or bring back text
-someone removed: it alone is dropped (`app.unconfirmed`) and the next line still goes. A
-second instance keeps queued lines in memory only.
+someone removed. Only that line is dropped (`app.unconfirmed`). A second instance keeps
+queued lines in memory only.
+
+An unconfirmed paste can look empty on screen. While the pane has had no new input,
+Prowl holds later lines, even on timer retries. A queued response in this state adds
+`data.queue_reason` with value `unconfirmed_input`. Other responses omit the field.
+After new input, the usual draft and permission checks still apply. Inspect the pane
+with `prowl read` before deciding how to clear it. Never resend the queued line.
 
 ## Body
 

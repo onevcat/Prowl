@@ -1598,7 +1598,17 @@
         "target",
         "dispatch"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "required": ["status"],
+        "properties": {
+          "status": { "const": "queued" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "target": {
           "$ref": "#/$defs/target"
         },
@@ -1797,7 +1807,16 @@
         "target",
         "record"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "properties": {
+          "record": { "$ref": "#/$defs/dispatchPendingRecord" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "mode": {
           "const": "dispatch"
         },
@@ -1900,7 +1919,16 @@
         "target",
         "sender"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "properties": {
+          "status": { "const": "queued" }
+        }
+      },
       "properties": {
+        "queue_reason": {
+          "const": "unconfirmed_input"
+        },
         "status": {
           "enum": [
             "delivered",

@@ -366,15 +366,20 @@ public struct AgentDispatchCommandPayload: Codable, Equatable, Sendable {
   /// The draft the delivery cleared first, under `on_draft: replace` or `discard`.
   public let replacedDraft: AgentReplacedDraftPayload?
 
+  public let queueReason: DeliveryQueueReason?
+
   enum CodingKeys: String, CodingKey {
+    case queueReason = "queue_reason"
     case target, dispatch, status, assignment
     case replacedDraft = "replaced_draft"
   }
 
   public init(
     target: TabTarget, dispatch: DispatchPendingRecord, status: MessageDeliveryStatus? = nil, assignment: Int? = nil,
-    replacedDraft: AgentReplacedDraftPayload? = nil
+    replacedDraft: AgentReplacedDraftPayload? = nil,
+    queueReason: DeliveryQueueReason? = nil
   ) {
+    self.queueReason = queueReason
     self.target = target
     self.dispatch = dispatch
     self.status = status
@@ -801,7 +806,10 @@ public struct AgentDispatchWaitErrorDetails: Codable, Equatable, Sendable {
   public let signals: AgentSignalsPayload?
   public let screen: AgentWaitScreenPayload?
 
+  public let queueReason: DeliveryQueueReason?
+
   enum CodingKeys: String, CodingKey {
+    case queueReason = "queue_reason"
     case mode
     case waitedMilliseconds = "waited_ms"
     case target
@@ -817,8 +825,10 @@ public struct AgentDispatchWaitErrorDetails: Codable, Equatable, Sendable {
     record: DispatchRecordPayload,
     observation: AgentWaitObservation? = nil,
     signals: AgentSignalsPayload? = nil,
-    screen: AgentWaitScreenPayload? = nil
+    screen: AgentWaitScreenPayload? = nil,
+    queueReason: DeliveryQueueReason? = nil
   ) {
+    self.queueReason = queueReason
     self.waitedMilliseconds = waitedMilliseconds
     self.target = target
     self.record = record
@@ -874,6 +884,7 @@ public enum AgentWaitErrorDetails: Codable, Equatable, Sendable {
     switch mode {
     case .dispatch:
       var keys: Set<String> = ["mode", "waited_ms", "target", "record"]
+      if container.contains(DynamicCodingKey("queue_reason")) { keys.insert("queue_reason") }
       if container.contains(DynamicCodingKey("observation")) { keys.insert("observation") }
       if container.contains(DynamicCodingKey("signals")) { keys.insert("signals") }
       if container.contains(DynamicCodingKey("screen")) { keys.insert("screen") }

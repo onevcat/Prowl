@@ -470,6 +470,7 @@ enum OutputRenderer {
     if let status = payload.status, let assignment = payload.assignment {
       lines.append("  delivery: \(status.rawValue), assignment: \(assignment)")
     }
+    if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
     if let replaced = payload.replacedDraft {
       lines.append(
         replaced.cleared
@@ -514,11 +515,17 @@ enum OutputRenderer {
 
   static func messageText(_ payload: MessageCommandPayload) -> String {
     let verb = payload.status == .delivered ? "Delivered" : "Queued"
-    return [
+    var lines = [
       "\(verb) message \(payload.messageID)",
       "  pane: \(payload.target.pane.id)",
       "  sender: \(payload.sender)",
-    ].joined(separator: "\n")
+    ]
+    if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
+    return lines.joined(separator: "\n")
+  }
+
+  private static func queueReasonText(_ reason: DeliveryQueueReason) -> String {
+    "  queue reason: \(reason.rawValue) (inspect the pane with prowl read before clearing input)"
   }
 
   static func agentWaitText(_ payload: AgentWaitCommandPayload) -> String {
@@ -578,6 +585,7 @@ enum OutputRenderer {
     switch details {
     case .dispatch(let wait):
       lines.append("  dispatch: \(wait.record.id) (\(wait.record.state.rawValue))")
+      if let reason = wait.queueReason { lines.append(queueReasonText(reason)) }
       lines.append("  pane: \(wait.target.pane.id)")
       lines.append("  waited: \(wait.waitedMilliseconds) ms")
     case .condition(let wait):
