@@ -84,7 +84,10 @@ private struct WorkflowHistorySummarySection: View {
   }
 
   private var summary: String {
-    guard store.hasLoaded else { return String(localized: "Loading run history…") }
+    guard store.hasLoaded else {
+      return store.error == nil
+        ? String(localized: "Loading run history…") : String(localized: "Run history is not available.")
+    }
     let count = store.runCount
     let size = ByteCountFormatter.string(fromByteCount: store.totalBytes, countStyle: .file)
     if count == 0 { return String(localized: "No workflow runs recorded.") }

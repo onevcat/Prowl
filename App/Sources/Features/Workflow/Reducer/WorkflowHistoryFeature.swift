@@ -4,56 +4,77 @@ import Foundation
 import ProwlCLIShared
 import UniformTypeIdentifiers
 
+/// This app has no store, so it does not know which runs the history holds (docs-ai 103.016).
+struct WorkflowHistoryUnavailable: Error, CustomStringConvertible {
+  let limit: WorkflowRunIndexClient.Limit
+  var description: String { limit.message }
+}
+
 struct WorkflowHistoryOperations: DependencyKey, Sendable {
-  var preview: @Sendable () async throws -> WorkflowHistoryPreview
+  var preview: @MainActor @Sendable () async throws -> WorkflowHistoryPreview
   /// Removes one finished run on explicit request (Workflow History › Delete Run).
-  var delete: @Sendable (URL) async throws -> Void
+  var delete: @MainActor @Sendable (URL) async throws -> Void
   /// Removes every finished run that is not in use (Settings › Clear History).
-  var clear: @Sendable () async throws -> WorkflowHistoryCleanup
+  var clear: @MainActor @Sendable () async throws -> WorkflowHistoryCleanup
+  /// Automatic retention, at launch and after each run. Does nothing in an app without the store.
+  var maintain: @MainActor @Sendable () async throws -> Void
   var export: @MainActor @Sendable (URL) async throws -> URL?
 
   static var liveValue: Self {
     Self(
-      preview: {
-        let storage = WorkflowHistoryStorage.configured
-        @Dependency(\.date.now) var now
-        let timestamp = now
-        return try await Task.detached(priority: .utility) {
-          try WorkflowHistory(storage: storage).preview(now: timestamp)
-        }.value
-      },
+      preview: { try await withHistory { try $0.preview(now: $1) } },
       delete: { directory in
-        let storage = WorkflowHistoryStorage.configured
-        @Dependency(\.date.now) var now
-        let timestamp = now
-        try await Task.detached(priority: .utility) {
-          try WorkflowHistory(storage: storage).delete(directory, now: timestamp)
-        }.value
+        try await withHistory { try $0.delete(directory, now: $1) }
+        guard let id = UUID(uuidString: directory.lastPathComponent) else { return }
+        @Dependency(WorkflowRunIndexClient.self) var index
+        try index.delete([id])
       },
       clear: {
-        let storage = WorkflowHistoryStorage.configured
-        @Dependency(\.date.now) var now
-        let timestamp = now
-        return try await Task.detached(priority: .utility) {
-          try WorkflowHistory(storage: storage).clear(now: timestamp)
-        }.value
+        let result = try await withHistory { try $0.clear(now: $1) }
+        @Dependency(WorkflowRunIndexClient.self) var index
+        try index.delete(result.removed + result.missing)
+        return result
+      },
+      maintain: {
+        @Dependency(WorkflowRunIndexClient.self) var index
+        guard index.limit() == nil, let result = try await withHistory({ try $0.maintenance(now: $1) }) else { return }
+        try index.delete(result.removed + result.missing)
       },
       export: { directory in
+        @Dependency(WorkflowRunIndexClient.self) var index
+        guard let id = UUID(uuidString: directory.lastPathComponent), let row = try index.find(id) else {
+          throw WorkflowHistoryError.protectedRun
+        }
+        let status = try WorkflowRunRecord.makeEncoder().encode(row)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "workflow-\(directory.lastPathComponent).zip"
         guard await panel.begin() == .OK, let destination = panel.url else { return nil }
-        let storage = WorkflowHistoryStorage.configured
+        let history = WorkflowHistory(storage: .configured, runs: [row.historyRun])
         try await Task.detached(priority: .utility) {
-          try WorkflowHistory(storage: storage).export(directory, to: destination)
+          try history.export(directory, to: destination, status: status)
         }.value
         return destination
       })
   }
 
+  /// Folder work runs off the main actor, with a snapshot of the rows. The callers delete rows only
+  /// after the folders are gone, so a crash leaves a row that the next cleanup reports as missing.
+  @MainActor
+  private static func withHistory<Value: Sendable>(
+    _ operation: @escaping @Sendable (WorkflowHistory, Date) throws -> Value
+  ) async throws -> Value {
+    @Dependency(WorkflowRunIndexClient.self) var index
+    @Dependency(\.date.now) var now
+    if let limit = index.limit() { throw WorkflowHistoryUnavailable(limit: limit) }
+    let history = WorkflowHistory(storage: .configured, runs: try index.all().map(\.historyRun))
+    let timestamp = now
+    return try await Task.detached(priority: .utility) { try operation(history, timestamp) }.value
+  }
+
   static let testValue = Self(
     preview: { WorkflowHistoryPreview(entries: [], now: Date(timeIntervalSince1970: 0)) },
-    delete: { _ in }, clear: { WorkflowHistoryCleanup() }, export: { _ in nil })
+    delete: { _ in }, clear: { WorkflowHistoryCleanup() }, maintain: {}, export: { _ in nil })
 }
 
 /// The Settings › Workflows history summary: how much the archive holds and a way to clear it.

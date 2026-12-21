@@ -25,20 +25,20 @@ struct WorkflowHistoryRetentionTests {
   @Test func cleanupRechecksOccupancyAndKeepsWholeRun() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let a = try write(history, days: 4)
-    let b = try write(history, days: 40)
-    let preview = try history.preview(now: now)
+    var fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let a = try fixture.write(days: 4)
+    let b = try fixture.write(days: 40)
+    let preview = try fixture.history.preview(now: now)
     #expect(preview.candidates.count == 2)
-    let occupiedA = try history.storage.occupy(a)
-    let occupiedB = try history.storage.occupy(b)
-    let result = try history.cleanup(candidates: preview.candidates.map(\.id), now: now)
+    let occupiedA = try fixture.storage.occupy(a)
+    let occupiedB = try fixture.storage.occupy(b)
+    let result = try fixture.history.cleanup(candidates: preview.candidates.map(\.id), now: now)
     #expect(result.removed.isEmpty)
     #expect(FileManager.default.fileExists(atPath: a.path))
     #expect(FileManager.default.fileExists(atPath: b.path))
     occupiedA.close()
     occupiedB.close()
-    let second = try history.cleanup(candidates: preview.candidates.map(\.id), now: now)
+    let second = try fixture.history.cleanup(candidates: preview.candidates.map(\.id), now: now)
     #expect(Set(second.removed) == [UUID(uuidString: a.lastPathComponent)!, UUID(uuidString: b.lastPathComponent)!])
     #expect(!FileManager.default.fileExists(atPath: a.path))
     #expect(!FileManager.default.fileExists(atPath: b.path))
@@ -47,23 +47,23 @@ struct WorkflowHistoryRetentionTests {
   @Test func explicitDeleteIgnoresTheGraceButNotLiveOrOccupiedRuns() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let fresh = try write(history, days: 0.1)
-    let live = try write(history, days: 0.1, state: "running")
-    let busy = try write(history, days: 5)
-    let entries = try history.preview(now: now).entries
+    var fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let fresh = try fixture.write(days: 0.1)
+    let live = try fixture.write(days: 0.1, state: "running")
+    let busy = try fixture.write(days: 5)
+    let entries = try fixture.history.preview(now: now).entries
     #expect(entries.first { $0.id == Self.id(fresh) }?.removable == true)
     #expect(entries.first { $0.id == Self.id(live) }?.removable == false)
     #expect(entries.first { $0.id == Self.id(busy) }?.removable == true)
 
-    try history.delete(fresh, now: now)
+    try fixture.history.delete(fresh, now: now)
     #expect(!FileManager.default.fileExists(atPath: fresh.path))
 
-    #expect(throws: WorkflowHistoryError.self) { try history.delete(live, now: now) }
+    #expect(throws: WorkflowHistoryError.self) { try fixture.history.delete(live, now: now) }
     #expect(FileManager.default.fileExists(atPath: live.path))
 
-    let occupied = try history.storage.occupy(busy)
-    #expect(throws: WorkflowHistoryError.self) { try history.delete(busy, now: now) }
+    let occupied = try fixture.storage.occupy(busy)
+    #expect(throws: WorkflowHistoryError.self) { try fixture.history.delete(busy, now: now) }
     occupied.close()
     #expect(FileManager.default.fileExists(atPath: busy.path))
   }
@@ -71,126 +71,157 @@ struct WorkflowHistoryRetentionTests {
   @Test func clearRemovesEveryFinishedRunAndKeepsLiveOnes() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let fresh = try write(history, days: 0.1)
-    let old = try write(history, days: 40)
-    let live = try write(history, days: 0.1, state: "needs_attention")
-    let result = try history.clear(now: now)
-    #expect(Set(result.removed) == [UUID(uuidString: fresh.lastPathComponent)!, UUID(uuidString: old.lastPathComponent)!])
+    var fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let fresh = try fixture.write(days: 0.1)
+    let old = try fixture.write(days: 40)
+    let live = try fixture.write(days: 0.1, state: "needs_attention")
+    let result = try fixture.history.clear(now: now)
+    #expect(Set(result.removed) == [UUID(uuidString: fresh.lastPathComponent)!, Self.id(old)])
     #expect(result.failures.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: fresh.path))
     #expect(!FileManager.default.fileExists(atPath: old.path))
     #expect(FileManager.default.fileExists(atPath: live.path))
-    #expect(try history.preview(now: now).entries.map(\.id) == [Self.id(live)])
+    #expect(try fixture.history.preview(now: now).entries.map(\.id) == [Self.id(live)])
   }
 
-  private static func id(_ directory: URL) -> UUID { UUID(uuidString: directory.lastPathComponent)! }
+  fileprivate static func id(_ directory: URL) -> UUID { UUID(uuidString: directory.lastPathComponent)! }
 
-  @Test func corruptAndUnknownStatesAreProtected() throws {
+  @Test func unknownStatesAndUnsafeFoldersAreProtected() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let unknown = try write(history, days: 40, state: "future_state")
-    let corrupt = try write(history, days: 40)
-    try Data("broken".utf8).write(to: corrupt.appending(path: "run.json"))
-    let preview = try history.preview(now: now)
+    var fixture = Fixture(storage: .init(baseURL: base.appending(path: "history")), now: now)
+    let unknown = try fixture.write(days: 40, state: "future_state")
+    let linked = try fixture.writeFolder(days: 40)
+    try FileManager.default.createSymbolicLink(at: linked.appending(path: "link"), withDestinationURL: base)
+    let preview = try fixture.history.preview(now: now)
     #expect(preview.candidates.isEmpty)
     #expect(preview.protectedEntries.count == 2)
-    #expect(try history.storage.find(UUID(uuidString: unknown.lastPathComponent)!)?.path == unknown.path)
-    #expect(throws: (any Error).self) { try history.export(unknown, to: base.appending(path: "bad.zip")) }
+    #expect(try fixture.history.clear(now: now).removed.isEmpty)
+    #expect(throws: (any Error).self) {
+      try fixture.history.export(unknown, to: base.appending(path: "bad.zip"), status: Data("{}".utf8))
+    }
+  }
+
+  @Test func foldersWithoutRowsExpireByTheirLastLogLine() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let expired = try fixture.writeFolder(days: 3.1)
+    let kept = try fixture.writeFolder(days: 2)
+    let recent = try fixture.writeFolder(days: 0.5)
+    let live = try fixture.writeFolder(days: 10)
+    let occupancy = try fixture.storage.occupy(live)
+    defer { occupancy.close() }
+    // An action can write a file with a date in the future.
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(86400 * 365)],
+      ofItemAtPath: expired.appending(path: "output.md").path)
+
+    let preview = try fixture.history.preview(now: now)
+    #expect(preview.entries.count == 4)
+    #expect(preview.totalBytes == preview.entries.reduce(0) { $0 + $1.bytes } && preview.totalBytes > 0)
+    #expect(preview.candidates.map(\.id) == [Self.id(expired)])
+    let overBudget = WorkflowHistoryPreview(entries: preview.entries, now: now, budget: 1)
+    #expect(overBudget.candidates.map(\.id) == [Self.id(expired), Self.id(kept)])
+
+    #expect(try fixture.history.maintenance(now: now)?.removed == [Self.id(expired)])
+    #expect(!FileManager.default.fileExists(atPath: expired.path))
+    for directory in [kept, recent, live] { #expect(FileManager.default.fileExists(atPath: directory.path)) }
+
+    #expect(Set(try fixture.history.clear(now: now).removed) == [Self.id(kept), Self.id(recent)])
+    #expect(FileManager.default.fileExists(atPath: live.path))
+  }
+
+  @Test func aFolderWithoutALogExpiresByItsOwnDate() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let directory = try fixture.writeFolder(days: 0)
+    try FileManager.default.removeItem(at: directory.appending(path: "log.md"))
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-4 * 86400)], ofItemAtPath: directory.path)
+    #expect(try fixture.history.preview(now: now).candidates.map(\.id) == [Self.id(directory)])
+  }
+
+  @Test func rowsWithoutFoldersAreReportedOnlyWhenTheRunEnded() throws {
+    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    var fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let ended = try fixture.write(days: 0.1)
+    let running = try fixture.write(days: 0.1, state: "running")
+    for directory in [ended, running] { try FileManager.default.removeItem(at: directory) }
+    #expect(try fixture.history.maintenance(now: now)?.missing == [Self.id(ended)])
+    #expect(try fixture.history.clear(now: now).missing == [Self.id(ended)])
+    try fixture.history.delete(ended, now: now)
+    #expect(throws: (any Error).self) { try fixture.history.delete(running, now: now) }
   }
 
   @Test func exportIsIndependentAndRejectsArtifactLinks() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base.appending(path: "history")))
-    let directory = try write(history, days: 31)
+    var fixture = Fixture(storage: .init(baseURL: base.appending(path: "history")), now: now)
+    let directory = try fixture.write(days: 31)
     let zip = base.appending(path: "run.zip")
-    try history.export(directory, to: zip)
+    try fixture.history.export(directory, to: zip, status: Data("{}".utf8))
     #expect(FileManager.default.fileExists(atPath: zip.path))
     let outside = base.appending(path: "outside")
     try Data("keep".utf8).write(to: outside)
     try FileManager.default.createSymbolicLink(at: directory.appending(path: "artifact"), withDestinationURL: outside)
-    #expect(throws: (any Error).self) { try history.export(directory, to: base.appending(path: "unsafe.zip")) }
-    #expect(try history.preview(now: now).candidates.isEmpty)
+    #expect(throws: (any Error).self) { try fixture.history.export(directory, to: base.appending(path: "unsafe.zip"), status: Data("{}".utf8)) }
+    #expect(try fixture.history.preview(now: now).candidates.isEmpty)
     #expect(try String(contentsOf: outside, encoding: .utf8) == "keep")
   }
 
   @Test func maintenanceUsesInjectedTimeAndPreservesFailedUnits() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base.appending(path: "history")))
-    let old = try write(history, days: 40)
-    #expect(try history.maintenance(now: now)?.removed == [UUID(uuidString: old.lastPathComponent)!])
-    let failed = try write(history, days: 40)
+    var fixture = Fixture(storage: .init(baseURL: base.appending(path: "history")), now: now)
+    let old = try fixture.write(days: 40)
+    #expect(try fixture.history.maintenance(now: now)?.removed == [Self.id(old)])
+    let failed = try fixture.write(days: 40)
     try Data().write(to: failed.appending(path: ".cleanup-failed"))
-    #expect(try history.maintenance(now: now.addingTimeInterval(299)) == nil)
-    #expect(try history.maintenance(now: now.addingTimeInterval(300))?.removed.isEmpty == true)
-    #expect(throws: (any Error).self) { try history.export(failed, to: base.appending(path: "failed.zip")) }
+    #expect(try fixture.history.maintenance(now: now.addingTimeInterval(299)) == nil)
+    #expect(try fixture.history.maintenance(now: now.addingTimeInterval(300))?.removed.isEmpty == true)
+    #expect(throws: (any Error).self) { try fixture.history.export(failed, to: base.appending(path: "failed.zip"), status: Data("{}".utf8)) }
     #expect(!FileManager.default.fileExists(atPath: base.appending(path: "failed.zip").path))
   }
 
-  @Test func exportedArtifactsSurviveSourceCleanup() throws {
+  @Test func exportedArtifactsAndStatusSurviveSourceCleanup() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base.appending(path: "history")))
-    let directory = try write(history, days: 40)
+    var fixture = Fixture(storage: .init(baseURL: base.appending(path: "history")), now: now)
+    let directory = try fixture.write(days: 40)
     let zip = base.appending(path: "run.zip")
-    try history.export(directory, to: zip)
-    _ = try history.cleanup(candidates: [UUID(uuidString: directory.lastPathComponent)!], now: now)
-    let process = Process()
-    let output = Pipe()
-    process.executableURL = URL(filePath: "/usr/bin/unzip")
-    process.arguments = ["-p", zip.path, "\(directory.lastPathComponent)/output.md"]
-    process.standardOutput = output
-    try process.run()
-    let bytes = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    #expect(process.terminationStatus == 0)
-    #expect(String(data: bytes, encoding: .utf8) == "artifact")
+    try fixture.history.export(directory, to: zip, status: Data("{}".utf8))
+    _ = try fixture.history.cleanup(candidates: [UUID(uuidString: directory.lastPathComponent)!], now: now)
+    func member(_ name: String) throws -> String? {
+      let process = Process()
+      let output = Pipe()
+      process.executableURL = URL(filePath: "/usr/bin/unzip")
+      process.arguments = ["-p", zip.path, "\(directory.lastPathComponent)/\(name)"]
+      process.standardOutput = output
+      try process.run()
+      let bytes = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      #expect(process.terminationStatus == 0)
+      return String(data: bytes, encoding: .utf8)
+    }
+    #expect(try member("output.md") == "artifact")
+    #expect(try member("status.json") == "{}")
   }
 
   @Test func duplicateUUIDsAreProtectedBeforeCleanupIsOffered() throws {
     let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let source = try write(history, days: 40)
-    let copy = history.storage.directory(
+    var fixture = Fixture(storage: .init(baseURL: base), now: now)
+    let source = try fixture.write(days: 40)
+    let copy = fixture.storage.directory(
       root: URL(filePath: "/another-project"), createdAt: now, runID: UUID(uuidString: source.lastPathComponent)!)
-    try history.storage.prepare(copy.deletingLastPathComponent())
+    try fixture.storage.prepare(copy.deletingLastPathComponent())
     try FileManager.default.copyItem(at: source, to: copy)
-    let preview = try history.preview(now: now)
+    let preview = try fixture.history.preview(now: now)
     #expect(preview.candidates.isEmpty)
     #expect(preview.protectedEntries.count == 2)
-  }
-
-  @Test func missingOrChangedHistoryMetadataPreventsDeletion() throws {
-    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let directory = try write(history, days: 40)
-    let file = directory.appending(path: "run.json")
-    let data = try Data(contentsOf: file)
-    try data.write(to: file, options: .atomic)
-    #expect(try history.preview(now: now).candidates.isEmpty)
-    try FileManager.default.removeItem(at: directory.appending(path: WorkflowHistoryMetadata.fileName))
-    #expect(try history.preview(now: now).candidates.isEmpty)
-  }
-
-  @Test func failedRecordPublicationInvalidatesThePreviousHeader() throws {
-    let base = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let history = WorkflowHistory(storage: .init(baseURL: base))
-    let directory = try write(history, days: 40)
-    let file = directory.appending(path: "run.json")
-    try FileManager.default.removeItem(at: file)
-    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
-    let metadata = WorkflowHistoryMetadata(
-      id: UUID(uuidString: directory.lastPathComponent)!, name: "Test", root: "/project", state: "running",
-      startedAt: now, finishedAt: nil)
-    #expect(throws: (any Error).self) { try metadata.write(record: Data(), directory: directory, storage: history.storage) }
-    #expect(!FileManager.default.fileExists(atPath: directory.appending(path: WorkflowHistoryMetadata.fileName).path))
-    #expect(try history.preview(now: now).candidates.isEmpty)
   }
 
   private func entry(days: Double, protection: String? = nil) -> WorkflowHistoryEntry {
@@ -200,21 +231,35 @@ struct WorkflowHistoryRetentionTests {
       removable: protection == nil)
   }
 
-  private func write(_ history: WorkflowHistory, days: Double, state: String = "completed") throws -> URL {
-    let id = UUID()
-    let date = now.addingTimeInterval(-days * 86400)
-    let directory = history.storage.directory(root: URL(filePath: "/project"), createdAt: date, runID: id)
-    try history.storage.prepare(directory)
-    let object: [String: Any] = [
-      "version": 1,
-      "run": ["id": id.uuidString, "workflow_name": "Test", "status": ["state": state],
-              "started_at": date.ISO8601Format(), "finished_at": date.ISO8601Format()],
-      "worktree": ["path": "/project"],
-    ]
-    try WorkflowHistoryMetadata(
-      id: id, name: "Test", root: "/project", state: state, startedAt: date, finishedAt: date
-    ).write(record: JSONSerialization.data(withJSONObject: object), directory: directory, storage: history.storage)
-    try Data("artifact".utf8).write(to: directory.appending(path: "output.md"))
-    return directory
+  /// The rows that the app keeps in its store, and the folders that belong to them.
+  private struct Fixture {
+    let storage: WorkflowHistoryStorage
+    let now: Date
+    var rows: [WorkflowHistoryRun] = []
+    var history: WorkflowHistory { WorkflowHistory(storage: storage, runs: rows) }
+
+    /// A folder as an earlier version left it: no row, and `log.md` shows the last activity.
+    func writeFolder(days: Double) throws -> URL {
+      let date = now.addingTimeInterval(-days * 86400)
+      let directory = storage.directory(root: URL(filePath: "/project"), createdAt: date, runID: UUID())
+      try storage.prepare(directory)
+      try Data("{}".utf8).write(to: directory.appending(path: "run.json"))
+      try Data("artifact".utf8).write(to: directory.appending(path: "output.md"))
+      let log = directory.appending(path: "log.md")
+      try Data("log".utf8).write(to: log)
+      try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: log.path)
+      return directory
+    }
+
+    mutating func write(days: Double, state: String = "completed") throws -> URL {
+      let directory = try writeFolder(days: days)
+      let date = now.addingTimeInterval(-days * 86400)
+      rows.append(
+        WorkflowHistoryRun(
+          id: WorkflowHistoryRetentionTests.id(directory),
+          directory: WorkflowHistoryStorage.relativePath(of: directory), name: "Test", root: "/project",
+          state: state, startedAt: date, finishedAt: date))
+      return directory
+    }
   }
 }

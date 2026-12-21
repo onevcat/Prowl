@@ -277,10 +277,12 @@ struct WorkflowRuntimeCoordinatorTests {
     session.run = machine.run
     try session.store.ensureLayout(runID: session.run.id)
     try session.store.writeRecord(WorkflowRunRecord(run: session.run))
+    @Dependency(WorkflowRunIndexClient.self) var index
+    try index.save(WorkflowHistoryIndex(run: session.run))
     fixture.sessions = [session]
     let request = WorkflowInput(action: .status, runID: session.run.id.uuidString)
     #expect(fixture.coordinator.status(request, callerPane: nil).ok)
-    try FileManager.default.removeItem(at: session.run.runDirectory)
+    try index.delete([session.run.id])
     #expect(fixture.coordinator.status(request, callerPane: nil).error?.code == CLIErrorCode.runNotFound)
   }
 
@@ -667,8 +669,12 @@ struct WorkflowRuntimeCoordinatorTests {
 
     // A run that is not live any more is read back from its record: no activation, no tokens.
     try session.store.ensureLayout(runID: session.run.id)
-    try session.store.writeRecord(WorkflowRunRecord(run: session.run).interrupted(at: Self.now))
+    try session.store.writeRecord(WorkflowRunRecord(run: session.run))
     fixture.sessions = []
+    @Dependency(WorkflowRunIndexClient.self) var index
+    var ended = session.run
+    ended.status = .interrupted
+    try index.save(WorkflowHistoryIndex(run: ended))
     let recorded = fixture.coordinator.status(
       WorkflowInput(action: .status, runID: session.run.id.uuidString), callerPane: nil)
     guard case .status(let record) = try payload(recorded) else {

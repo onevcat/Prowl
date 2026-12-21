@@ -92,6 +92,11 @@ nonisolated public struct WorkflowHistoryStorage: Equatable, Sendable {
     return baseURL.appending(path: rootKey(root)).appending(path: month).appending(path: runID.uuidString)
   }
 
+  /// `<root-key>/YYYY-MM/<UUID>`: the location of a run folder below any base folder.
+  public static func relativePath(of directory: URL) -> String {
+    directory.pathComponents.suffix(3).joined(separator: "/")
+  }
+
   public func prepare(_ directory: URL) throws {
     try validate(directory, allowMissing: true)
     try FileManager.default.createDirectory(

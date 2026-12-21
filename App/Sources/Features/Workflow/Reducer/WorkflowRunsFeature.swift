@@ -129,6 +129,8 @@ struct WorkflowRunsFeature {
 
   @Dependency(TerminalClient.self) var terminal
   @Dependency(WorkflowHistoryStorageKey.self) var historyStorage
+  @Dependency(WorkflowHistoryOperations.self) var historyOperations
+  @Dependency(WorkflowRunIndexClient.self) var runIndex
   @Dependency(WorkflowRuntimeClient.self) var runtime
   @Dependency(WorkflowActivationClient.self) var activation
   @Dependency(WorkflowWatchdogClient.self) var watchdog
@@ -257,24 +259,15 @@ struct WorkflowRunsFeature {
         guard state.scannedWorktreeRoots.isEmpty else { return .none }
         state.scannedWorktreeRoots.formUnion(roots.isEmpty ? ["global"] : roots)
         let storage = historyStorage
-        // Resolve the generator here: a detached task has no task-local
-        // dependency overrides, so reading the wrapper inside it would fall
-        // back to the live date (and fail under test).
-        let date = date
-        return .run { _ in
-          await Task.detached(priority: .utility) {
-            do {
+        return .run { [runIndex, historyOperations] _ in
+          do {
+            try await Task.detached(priority: .utility) {
               _ = try WorkflowActionProcessRegistry(directory: storage.baseURL.appending(path: ".processes"))
                 .recoverAbandonedProcesses()
-              let store = WorkflowRunStore(rootURL: storage.baseURL, storage: storage)
-              let result = try store.markInterruptedRuns(now: { date() }, allRoots: true)
-              if !result.interrupted.isEmpty || !result.unreadable.isEmpty {
-                Self.logger.info(
-                  "Workflow history: \(result.interrupted.count) interrupted, \(result.unreadable.count) unreadable.")
-              }
-              _ = try WorkflowHistory(storage: storage).maintenance(now: date())
-            } catch { Self.logger.warning("Workflow history maintenance failed", error: error) }
-          }.value
+            }.value
+          } catch { Self.logger.warning("Cannot recover workflow action processes", error: error) }
+          await Self.logInterruptedRuns(index: runIndex, storage: storage)
+          await Self.maintainHistory(historyOperations)
         }
 
       case .finishedNoticeExpired(let runID):
@@ -846,6 +839,10 @@ struct WorkflowRunsFeature {
       } catch {
         Self.logger.warning("[Workflow] Could not persist run \(runID)", error: error)
       }
+      // Also after a failed file: the state must stay correct when the content is incomplete.
+      do { try runIndex.save(WorkflowHistoryIndex(run: session.run)) } catch {
+        Self.logger.warning("[Workflow] Could not save the state of run \(runID)", error: error)
+      }
 
     case .log(let line):
       appendLog(line, store: store, runID: runID)
@@ -853,15 +850,27 @@ struct WorkflowRunsFeature {
     case .finished:
       queue.finish(runID)
       session.run.context.occupancy?.finish()
-      let storage = store.storage
-      let timestamp = now
-      await Task.detached(priority: .utility) {
-        do { _ = try WorkflowHistory(storage: storage).maintenance(now: timestamp) } catch {
-          Self.logger.warning("Workflow history maintenance failed", error: error)
-        }
-      }.value
+      await Self.maintainHistory(historyOperations)
     }
     return .continue
+  }
+
+  nonisolated private static func maintainHistory(_ operations: WorkflowHistoryOperations) async {
+    do { try await operations.maintain() } catch {
+      logger.warning("Workflow history maintenance failed", error: error)
+    }
+  }
+
+  /// The store marked these runs when it opened. Their logs get the same fact for a person who reads them.
+  private static func logInterruptedRuns(index: WorkflowRunIndexClient, storage: WorkflowHistoryStorage) {
+    for id in index.interrupted() {
+      do {
+        guard let row = try index.find(id), let finished = row.finishedAt else { continue }
+        let directory = storage.baseURL.appending(path: row.directory)
+        try WorkflowRunStore(rootURL: directory, directory: directory, storage: storage).appendLog(
+          runID: id, line: "Run marked interrupted at app launch (no resume in V1).", now: finished)
+      } catch { logger.warning("[Workflow] Could not append to the log of run \(id)", error: error) }
+    }
   }
 
   private func appendLog(_ line: String, store: WorkflowRunStore, runID: UUID) {

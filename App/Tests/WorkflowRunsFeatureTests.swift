@@ -22,10 +22,18 @@ struct WorkflowTypedLineRecord {
   .dependencies {
     $0[WorkflowHistoryStorageKey.self] = WorkflowHistoryStorage(
       baseURL: FileManager.default.temporaryDirectory.appending(path: "workflow-history-\(UUID().uuidString)"))
+    $0[WorkflowRunIndexClient.self] = .memory()
   }
 )
 @MainActor
 struct WorkflowRunsFeatureTests {
+  @Dependency(WorkflowRunIndexClient.self) private var index
+
+  /// What a restart would read: the store row and `run.json`.
+  private func record(_ session: WorkflowRunSession) throws -> WorkflowRunRecord {
+    try WorkflowRunStore.readRecord(try #require(try index.find(session.run.id)), storage: session.store.storage)
+  }
+
   nonisolated private static let now = Date(timeIntervalSince1970: 1_760_000_000)
   private static let authorPane = WorkflowRunMachineTests.authorPane
   private static let reviewerProfile = WorkflowRunMachineTests.reviewerProfile
@@ -344,7 +352,7 @@ struct WorkflowRunsFeatureTests {
     await store.receive(\.event)
     await store.finish()
     let run = try #require(store.state.sessions[id]?.run)
-    let record = try session.store.readRecord(runID: id)
+    let record = try self.record(session)
     #expect(run.status == .cancelled)
     #expect(record.run.status.state == "cancelled")
     #expect(fixture.completed.isEmpty)
@@ -450,7 +458,7 @@ struct WorkflowRunsFeatureTests {
       "the instruction file must exist before the pointer is typed")
     #expect(fixture.typed[0].line.contains("PROWL_WORKFLOW_TOKEN=\(Self.firstToken) prowl workflow deliver -"))
     #expect(fixture.armed.map(\.ordinal) == [1])
-    let record = try session.store.readRecord(runID: runID)
+    let record = try self.record(session)
     #expect(record.run.status.state == "running")
 
     let requestID = UUID()
@@ -500,7 +508,7 @@ struct WorkflowRunsFeatureTests {
     await store.finish()
     #expect(fixture.abandoned.map(\.dispatchID) == ["dispatch-2"])
     #expect(fixture.disarmed.sorted() == [1, 2])
-    #expect(try session.store.readRecord(runID: runID).run.status.state == "cancelled")
+    #expect(try self.record(session).run.status.state == "cancelled")
     let log = try String(contentsOf: runDirectory.appending(path: "log.md"), encoding: .utf8)
     #expect(log.contains("Run finished: cancelled."))
     #expect(!log.contains("TOKEN-"))
@@ -1285,29 +1293,49 @@ struct WorkflowRunsFeatureTests {
 
   // MARK: - Restart scan
 
-  @Test(.dependencies) func recoveryRunsOnceGlobally() async throws {
+  @Test func launchLogsTheRunsThatTheStoreInterruptedAndRunsOnce() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let (session, _) = try fixture.session()
+    let root = fixture.root.appending(path: "store")
+    try session.store.ensureLayout(runID: session.run.id)
+    try session.store.writeRecord(WorkflowRunRecord(run: session.run))
+    try CoordinationStore(baseDirectory: root).saveWorkflowRun(WorkflowHistoryIndex(run: session.run))
+    let coordination = try CoordinationStore(baseDirectory: root)
+    let maintained = LockIsolated(0)
+    let log = session.run.runDirectory.appending(path: "log.md")
+    try await withDependencies {
+      $0[WorkflowRunIndexClient.self] = .store(coordination)
+      $0[WorkflowHistoryOperations.self].maintain = { maintained.withValue { $0 += 1 } }
+    } operation: {
+      let store = makeStore(fixture, queue: RecordingQueue().client)
+      await store.send(.markInterruptedRuns(worktreeRoots: ["/project"])) {
+        $0.scannedWorktreeRoots = ["/project"]
+      }
+      await store.finish()
+      let row = try #require(try coordination.workflowRun(id: session.run.id))
+      #expect(try WorkflowRunStore.readRecord(row, storage: session.store.storage).run.status.state == "interrupted")
+      #expect(try String(contentsOf: log, encoding: .utf8).contains("marked interrupted"))
+
+      await store.send(.markInterruptedRuns(worktreeRoots: ["/other"]))
+      await store.finish()
+    }
+    #expect(maintained.value == 1)
+    #expect(try String(contentsOf: log, encoding: .utf8).components(separatedBy: "marked interrupted").count == 2)
+  }
+
+  @Test func theStateIsSavedWhenTheRecordFileFails() async throws {
     let fixture = try Fixture()
     defer { fixture.cleanUp() }
     let (session, _) = try fixture.session()
     try session.store.ensureLayout(runID: session.run.id)
-    try session.store.writeRecord(WorkflowRunRecord(run: session.run))
-    let queue = RecordingQueue()
-    let store = makeStore(fixture, queue: queue.client)
-    let root = fixture.root.path(percentEncoded: false)
-
-    await store.send(.markInterruptedRuns(worktreeRoots: [root])) {
-      $0.scannedWorktreeRoots = [root]
-    }
-    await store.finish()
-    #expect(try session.store.readRecord(runID: session.run.id).run.status.state == "interrupted")
-
-    // A second scan of the same root is a no-op even after a new run started there.
-    await store.send(.started(session, effects: []))
-    await store.send(.markInterruptedRuns(worktreeRoots: [root]))
-    await store.finish()
-    #expect(store.state.sessions[session.run.id]?.run.status == .running)
+    try FileManager.default.createDirectory(
+      at: session.run.runDirectory.appending(path: "run.json"), withIntermediateDirectories: false)
+    let store = makeStore(fixture, queue: WorkflowEffectQueue().client)
+    await store.send(.started(session, effects: [.persist]))
     await store.send(.userAction(runID: session.run.id, .cancel))
     await store.finish()
+    #expect(try index.find(session.run.id)?.state == "cancelled")
   }
 
   // MARK: - Helpers

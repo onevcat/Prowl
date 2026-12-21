@@ -61,7 +61,7 @@ extension WorkflowRunPayload {
     )
   }
 
-  /// A run read back from `run.json` after a restart: no tokens exist any more, so no completion
+  /// A run read back from the store and `run.json` after a restart: no tokens exist any more, so no completion
   /// commands, no activation, and no self-initiated line.
   nonisolated init(record: WorkflowRunRecord) {
     let formatter = Self.makeDateFormatter()

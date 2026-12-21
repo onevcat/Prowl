@@ -305,16 +305,19 @@ The creation month stays fixed. No project-local runtime files or Git-ignore rul
 are created. Personal and team workflow definitions keep their existing locations.
 
 Each run contains `run.json`, `log.md`, its frozen bundle in `definition/`,
-`prompts/`, `skills/`, `deliveries/`, and `actions/`. Metadata records the original
-execution root. `prowl workflow status <run-id>` finds saved history even after that
-root is closed, moved, or deleted. A moved folder does not inherit the old history.
+`prompts/`, `skills/`, `deliveries/`, and `actions/`. `run.json` records what the run did
+and its original execution root. It does not record how the run ended: Prowl keeps the list
+of runs and their states in its own database, and `log.md` ends with the final state.
+`prowl workflow status <run-id>` finds saved history even after that root is closed, moved,
+or deleted. A moved folder does not inherit the old history.
 
 **Settings → Agents → Workflows → Run History** shows how many runs the archive
 holds and their size on disk, with **Clear History…**: after confirmation it
 deletes every finished run that is not in use, ignoring the retention window.
 Active runs are kept. Export (from a run's More menu in Workflow History) creates
-a complete ZIP of a finished run; choose a location outside workflow history for
-durable results. Outputs and action artifacts inside history expire with their run.
+a complete ZIP of a finished run, with its final state and times in `status.json`;
+choose a location outside workflow history for durable results. Outputs and action
+artifacts inside history expire with their run.
 
 Automatic cleanup removes finished runs three days after completion; there is no
 per-run protection and no user-facing retention setting. The global budget is
@@ -323,6 +326,15 @@ Runs finished in the last 24 hours, live runs (including Needs Attention),
 occupied runs, and ambiguous or unsafe records are protected from automatic
 cleanup. Startup and completion trigger background cleanup with a shared
 five-minute rate limit. Old project-local data is neither migrated nor deleted.
+
+Runs from a Prowl version that kept their state in the run folder are not in Workflow
+History. Their folders stay in `~/.prowl/logs/workflow-runs/`, count toward the budget, and
+expire three days after the last line in their `log.md`. **Clear History…** also deletes them.
+
+Only one Prowl app at a time can use the history of a data folder. A second app can run
+workflows, but its Workflow History lists only its own runs, and it cannot delete runs or
+clear the history. Quit the other app, then reopen this one to see all runs. The folders
+of the second app expire like the folders above.
 
 Both `message` and `launch` require `prompt`; the retired `text` and `instruction`
 fields are not accepted. A message waits for an idle agent, then Prowl chooses direct
@@ -476,20 +488,12 @@ matching `PROWL_CLI_SOCKET`. Release builds ignore this directory override.
 | `workflow read` page | 256 KiB; continue with `next_offset` |
 | Complete launch prompt, including protocol text | 128 KiB |
 | Frozen workflow bundle | 64 MiB / 8192 entries |
-| `history.json` | 64 KiB |
 | JSON socket frame / serialized action request | 96 MiB + 64 KiB, including escaping and envelope fields |
 
 Action input is measured as compact JSON; request context and JSON escaping have
 separate transport headroom. These are Prowl limits; an agent runtime can impose
 a smaller launch limit. Larger results should use action artifacts. Individual
 artifacts and complete runs have no hard byte cap; the 5 GiB history budget remains soft.
-
-`history.json` holds bounded display and lifecycle fields, separately from full
-action/state data in `run.json`. Long workflow names are shortened only in history
-metadata. History scans check the record's file identity without decoding its
-contents. Missing metadata or a changed record protects the run from cleanup and
-export until it can be inspected. Record replacement invalidates the old metadata
-before publishing the new pair. No old-history migration or fallback is performed.
 
 ## Built-in Handoff
 

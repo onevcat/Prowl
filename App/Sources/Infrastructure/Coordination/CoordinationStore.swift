@@ -93,9 +93,11 @@ final class CoordinationStore {
   }
 
   @TaskLocal static var actor = "app"
-  private let database: CoordinationDatabase
+  let database: CoordinationDatabase
   private let storage: WorkflowHistoryStorage
   private let bodies: URL
+  /// The workflow runs that this launch marked as interrupted.
+  private(set) var interruptedRuns: [UUID] = []
 
   init(baseDirectory: URL) throws {
     storage = WorkflowHistoryStorage(baseURL: baseDirectory)
@@ -108,6 +110,7 @@ final class CoordinationStore {
     try interruptPending()
     try dropHeldMessages()
     try retireLiveAgents()
+    interruptedRuns = try interruptWorkflowRuns()
   }
 
   private func interruptPending() throws {
@@ -157,7 +160,7 @@ final class CoordinationStore {
     }
   }
 
-  private func event(_ kind: String, id: String, actor: String, at time: Date = Date()) throws {
+  func event(_ kind: String, id: String, actor: String, at time: Date = Date()) throws {
     try database.run(
       "INSERT INTO events(time, actor, kind, record_id) VALUES (?, ?, ?, ?)",
       [String(time.timeIntervalSinceReferenceDate), actor, kind, id])

@@ -1,6 +1,35 @@
 import CryptoKit
 import Foundation
 
+/// The part of a run's store row that the history rules need. The store owns the state of a run;
+/// a run folder without a row was written by an earlier version, or by an app without the store.
+nonisolated public struct WorkflowHistoryRun: Equatable, Sendable {
+  public let id: UUID
+  /// `WorkflowHistoryStorage.relativePath(of:)` of the run folder.
+  public let directory: String
+  public let name: String
+  public let root: String
+  public let state: String
+  public let startedAt: Date
+  public let finishedAt: Date?
+
+  public init(
+    id: UUID, directory: String, name: String, root: String, state: String, startedAt: Date, finishedAt: Date?
+  ) {
+    self.id = id
+    self.directory = directory
+    self.name = name
+    self.root = root
+    self.state = state
+    self.startedAt = startedAt
+    self.finishedAt = finishedAt
+  }
+
+  var terminal: Bool {
+    ["completed", "cancelled", "skipped", "iteration_limit_reached", "interrupted"].contains(state)
+  }
+}
+
 nonisolated public struct WorkflowHistoryEntry: Equatable, Identifiable, Sendable {
   public let id: UUID
   public let directory: URL
@@ -75,12 +104,23 @@ nonisolated public struct WorkflowHistoryPreview: Equatable, Sendable {
 nonisolated public struct WorkflowHistoryCleanup: Equatable, Sendable {
   public init() {}
   public var removed: [UUID] = []
+  /// Finished runs that have a row but no folder, for example after a crash between the two deletes.
+  public var missing: [UUID] = []
   public var failures: [String] = []
 }
 
 nonisolated public struct WorkflowHistory: Sendable {
+  public static let statusFileName = "status.json"
+
   public let storage: WorkflowHistoryStorage
-  public init(storage: WorkflowHistoryStorage) { self.storage = storage }
+  /// A snapshot of the store. A run that starts later holds its occupancy lock, so it is safe
+  /// although the snapshot does not contain it.
+  private let runs: [UUID: WorkflowHistoryRun]
+
+  public init(storage: WorkflowHistoryStorage, runs: [WorkflowHistoryRun]) {
+    self.storage = storage
+    self.runs = Dictionary(runs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+  }
 
   public func preview(now: Date) throws -> WorkflowHistoryPreview {
     let lock = try storage.coordinate()
@@ -104,10 +144,11 @@ nonisolated public struct WorkflowHistory: Sendable {
 
   /// Removes one finished run on the user's explicit request. Unlike automatic cleanup it ignores
   /// the retention window and the diagnostic grace, but never touches a live, occupied,
-  /// ambiguous, or unreadable run.
+  /// ambiguous, or unreadable run. The caller deletes the row after the folder is gone.
   public func delete(_ directory: URL, now: Date) throws {
     let lock = try storage.coordinate()
     defer { lock.close() }
+    if let run = run(at: directory), missing().contains(run.id) { return }
     let occupancy = try storage.occupy(directory)
     defer { occupancy.close() }
     let entry = inspect(directory, now: now, checkOccupancy: false)
@@ -120,6 +161,7 @@ nonisolated public struct WorkflowHistory: Sendable {
     let lock = try storage.coordinate()
     defer { lock.close() }
     var result = WorkflowHistoryCleanup()
+    result.missing = missing()
     for entry in try previewLocked(now: now).entries where entry.removable {
       do {
         let occupancy = try storage.occupy(entry.directory)
@@ -138,6 +180,7 @@ nonisolated public struct WorkflowHistory: Sendable {
     let lock = try storage.coordinate()
     defer { lock.close() }
     var result = WorkflowHistoryCleanup()
+    result.missing = missing()
     // Never expand the user's confirmed set. Eligibility and budget can change after preview.
     let eligible = Set(try previewLocked(now: now).candidates.map(\.id))
     for id in candidates where eligible.contains(id) {
@@ -158,7 +201,9 @@ nonisolated public struct WorkflowHistory: Sendable {
     return result
   }
 
-  public func export(_ directory: URL, to destination: URL) throws {
+  /// `status` is the row of the run. It goes into the archive as `status.json`, because the files
+  /// of a run do not say how it ended.
+  public func export(_ directory: URL, to destination: URL, status: Data) throws {
     let lock = try storage.coordinate()
     let occupancy: WorkflowHistoryLock
     do { occupancy = try storage.occupy(directory) } catch {
@@ -167,19 +212,29 @@ nonisolated public struct WorkflowHistory: Sendable {
     }
     lock.close()
     defer { occupancy.close() }
-    let record = try header(directory)
-    guard record.terminal, let finish = record.finishedAt, finish >= record.startedAt else {
-      throw WorkflowHistoryError.protectedRun
-    }
+    guard let run = run(at: directory), run.terminal, let finish = run.finishedAt, finish >= run.startedAt,
+      !cleanupFailed(directory)
+    else { throw WorkflowHistoryError.protectedRun }
     let snapshot = try fingerprints(directory)
     let target = WorkflowHistoryStorage.canonicalURL(destination)
     guard !target.path.hasPrefix(storage.baseURL.path + "/"), target != storage.baseURL,
       !FileManager.default.fileExists(atPath: target.path)
     else { throw WorkflowHistoryError.unsafePath(target.path) }
     let temporary = target.deletingLastPathComponent().appending(path: ".workflow-export-\(UUID().uuidString).zip")
-    defer { try? FileManager.default.removeItem(at: temporary) }
-    try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", directory.path, temporary.path])
-    try run("/usr/bin/unzip", ["-tqq", temporary.path])
+    let staging = FileManager.default.temporaryDirectory.appending(path: "prowl-export-\(UUID().uuidString)")
+    defer {
+      try? FileManager.default.removeItem(at: temporary)
+      try? FileManager.default.removeItem(at: staging)
+    }
+    try execute("/usr/bin/ditto", ["-c", "-k", "--keepParent", directory.path, temporary.path])
+    let member = "\(directory.lastPathComponent)/\(Self.statusFileName)"
+    let statusURL = staging.appending(path: member)
+    try FileManager.default.createDirectory(
+      at: statusURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    try status.write(to: statusURL)
+    try execute("/usr/bin/zip", ["-q", temporary.path, member], in: staging)
+    try execute("/usr/bin/unzip", ["-tqq", temporary.path])
     guard try fingerprints(directory) == snapshot else { throw WorkflowHistoryError.exportFailed }
     // Move fails if a destination appeared while the archive was being built.
     try FileManager.default.moveItem(at: temporary, to: target)
@@ -222,30 +277,22 @@ nonisolated public struct WorkflowHistory: Sendable {
 
   private func inspect(_ directory: URL, now: Date, checkOccupancy: Bool = true) -> WorkflowHistoryEntry {
     let id = UUID(uuidString: directory.lastPathComponent)!
-    var name = id.uuidString
-    var root = "Unknown execution root"
-    var state = "unknown"
-    var finished: Date?
+    let run = run(at: directory)
+    var finished = run?.finishedAt
     var bytes: Int64 = 0
     var protection: String?
     var removable = false
     do {
-      let files = try storage.files(in: directory)
-      for file in files {
+      // Before the occupancy check: that check can create the lock file and change the folder.
+      if run == nil { finished = try lastActivity(directory) }
+      for file in try storage.files(in: directory) {
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         bytes += (attributes[.size] as? NSNumber)?.int64Value ?? 0
       }
-      if FileManager.default.fileExists(atPath: directory.appending(path: ".cleanup-failed").path) {
-        throw WorkflowHistoryError.invalidRecord
-      }
-      let record = try header(directory)
-      name = record.name
-      root = record.root
-      state = record.state
-      finished = record.finishedAt
-      if !record.terminal {
+      guard !cleanupFailed(directory) else { throw WorkflowHistoryError.invalidRecord }
+      if let run, !run.terminal {
         protection = "Active or unknown state"
-      } else if let finish = finished, finish >= record.startedAt {
+      } else if let finish = finished, finish >= run?.startedAt ?? finish {
         removable = true
         if now.timeIntervalSince(finish) < WorkflowHistoryPreview.grace { protection = "24-hour diagnostic window" }
       } else {
@@ -259,19 +306,38 @@ nonisolated public struct WorkflowHistory: Sendable {
       protection = "In use by a Prowl process"
       removable = false
     } catch {
-      protection = "Unreadable or unsafe record; size may be incomplete"
+      protection = "Unreadable or unsafe folder; size may be incomplete"
       removable = false
     }
     return WorkflowHistoryEntry(
-      id: id, directory: directory, name: name, root: root, state: state, finishedAt: finished,
-      bytes: bytes, protection: protection, removable: removable)
+      id: id, directory: directory, name: run?.name ?? id.uuidString, root: run?.root ?? "Unknown execution root",
+      state: run?.state ?? "unknown", finishedAt: finished, bytes: bytes, protection: protection,
+      removable: removable)
   }
 
-  private func header(_ directory: URL) throws -> WorkflowHistoryMetadata {
-    guard !FileManager.default.fileExists(atPath: directory.appending(path: ".cleanup-failed").path) else {
-      throw WorkflowHistoryError.invalidRecord
-    }
-    return try WorkflowHistoryMetadata.read(directory: directory, storage: storage)
+  private func run(at directory: URL) -> WorkflowHistoryRun? {
+    guard let id = UUID(uuidString: directory.lastPathComponent), let run = runs[id],
+      run.directory == WorkflowHistoryStorage.relativePath(of: directory)
+    else { return nil }
+    return run
+  }
+
+  private func missing() -> [UUID] {
+    runs.values.filter {
+      $0.terminal && !FileManager.default.fileExists(atPath: storage.baseURL.appending(path: $0.directory).path)
+    }.map(\.id)
+  }
+
+  /// When a run without a row ended. Prowl appends the last line of `log.md` when a run finishes;
+  /// an action can give its own files any date.
+  private func lastActivity(_ directory: URL) throws -> Date? {
+    let log = directory.appending(path: "log.md")
+    let path = FileManager.default.fileExists(atPath: log.path) ? log.path : directory.path
+    return try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
+  }
+
+  private func cleanupFailed(_ directory: URL) -> Bool {
+    FileManager.default.fileExists(atPath: directory.appending(path: ".cleanup-failed").path)
   }
 
   private func fingerprints(_ directory: URL) throws -> [String: String] {
@@ -288,8 +354,9 @@ nonisolated public struct WorkflowHistory: Sendable {
     return result
   }
 
-  private func run(_ executable: String, _ arguments: [String]) throws {
+  private func execute(_ executable: String, _ arguments: [String], in directory: URL? = nil) throws {
     let process = Process()
+    process.currentDirectoryURL = directory
     process.executableURL = URL(filePath: executable)
     process.arguments = arguments
     process.standardOutput = FileHandle.nullDevice

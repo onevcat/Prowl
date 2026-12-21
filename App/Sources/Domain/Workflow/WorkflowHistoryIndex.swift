@@ -1,19 +1,46 @@
 import Foundation
 import ProwlCLIShared
 
-/// Small navigation data, separate from step outputs and state payloads.
+/// The store row of a run (docs-ai 103.016): what the history lists show, and the only copy of the
+/// run's state on disk. `run.json` holds what the run did.
 nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifiable {
-  static let fileName = "navigation.json"
   let id: UUID
   let name: String
   let worktreeID: String
   let root: String
-  let state: String
+  let status: WorkflowRunRecord.Status
   let startedAt: Date
+  let updatedAt: Date
   let finishedAt: Date?
+  /// The run folder, relative to the history folder.
+  let directory: String
   let sourcePaneID: UUID?
   let participants: [String: [UUID]]
   let sessions: [String: [String]]
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case worktreeID = "worktree_id"
+    case root
+    case status
+    case startedAt = "started_at"
+    case updatedAt = "updated_at"
+    case finishedAt = "finished_at"
+    case directory
+    case sourcePaneID = "source_pane_id"
+    case participants
+    case sessions
+  }
+
+  var state: String { status.state }
+
+  /// The view of the row that the shared history rules use.
+  var historyRun: WorkflowHistoryRun {
+    WorkflowHistoryRun(
+      id: id, directory: directory, name: name, root: root, state: state, startedAt: startedAt,
+      finishedAt: finishedAt)
+  }
 
   func matches(paneID: UUID?, session: String?) -> Bool {
     if let paneID, sourcePaneID == paneID || participants.values.contains(where: { $0.contains(paneID) }) {
@@ -31,14 +58,20 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     return roles.isEmpty ? nil : String(localized: "Role: \(roles.joined(separator: ", "))")
   }
 
-  init(record: WorkflowRunRecord) {
+  init(run: WorkflowRun) {
+    self.init(record: WorkflowRunRecord(run: run), directory: run.runDirectory)
+  }
+
+  init(record: WorkflowRunRecord, directory: URL) {
     id = record.run.id
     name = record.run.workflowName
     worktreeID = record.worktree.id
     root = record.worktree.path
-    state = record.run.status.state
+    status = record.run.status
     startedAt = record.run.startedAt
+    updatedAt = record.run.updatedAt
     finishedAt = record.run.finishedAt
+    self.directory = WorkflowHistoryStorage.relativePath(of: directory)
     sourcePaneID = record.sourcePaneID
     var panes = record.participants ?? [:]
     for (role, binding) in record.bindings {
@@ -51,16 +84,19 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   }
 
   init(
-    id: UUID, name: String, worktreeID: String, root: String, state: String, startedAt: Date,
-    finishedAt: Date?, sourcePaneID: UUID?, participants: [String: [UUID]], sessions: [String: [String]]
+    id: UUID, name: String, worktreeID: String, root: String, status: WorkflowRunRecord.Status, startedAt: Date,
+    updatedAt: Date, finishedAt: Date?, directory: String, sourcePaneID: UUID?, participants: [String: [UUID]],
+    sessions: [String: [String]]
   ) {
     self.id = id
     self.name = name
     self.worktreeID = worktreeID
     self.root = root
-    self.state = state
+    self.status = status
     self.startedAt = startedAt
+    self.updatedAt = updatedAt
     self.finishedAt = finishedAt
+    self.directory = directory
     self.sourcePaneID = sourcePaneID
     self.participants = participants
     self.sessions = sessions

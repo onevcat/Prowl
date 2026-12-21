@@ -1141,7 +1141,7 @@ prowl workflow schema [--action] [--json]                          # workflow or
 - `status` without an argument answers "who am I": the calling pane's active run, its role,
   the step in progress, and — for the role that owes it — the awaited output with its
   requirements and completion commands (`.data.activation`). With a run UUID it reports that
-  run, live or, after an app restart, from its `run.json` (`.data.source` is `live` or
+  run, live or, after an app restart, from saved history (`.data.source` is `live` or
   `record`; a record has no activation and no tokens). Runs an earlier app instance left
   unfinished are marked `interrupted` at launch; V1 does not resume them.
 - While a run is active in the selected worktree, the toolbar's center status item shows its

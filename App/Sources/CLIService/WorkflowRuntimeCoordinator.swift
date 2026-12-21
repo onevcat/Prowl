@@ -3,6 +3,7 @@
 // reducer's sessions, attributes a `deliver` to an activation (decision W3), enters the reducer
 // through actions, and awaits the `deliver` rendezvous (decision W1). It owns no run state.
 
+import ComposableArchitecture
 import Foundation
 import ProwlCLIShared
 
@@ -485,11 +486,11 @@ final class WorkflowRuntimeCoordinator {
     session.run.bindings.first { $0.value.pane?.surfaceID == surfaceID }?.key
   }
 
-  /// A v1 record from any known worktree root; nothing is reconstructed from it (decision W5).
+  /// The row of the run with its `run.json`; nothing is reconstructed from it (decision W5).
   private func readRecord(runID: UUID) -> WorkflowRunRecord? {
-    let storage = WorkflowHistoryStorage.configured
-    guard let directory = try? storage.find(runID) else { return nil }
-    return try? WorkflowRunStore(rootURL: directory, directory: directory, storage: storage).readRecord(runID: runID)
+    @Dependency(WorkflowRunIndexClient.self) var index
+    guard let row = try? index.find(runID) else { return nil }
+    return try? WorkflowRunStore.readRecord(row, storage: .configured)
   }
 
   static func success(_ payload: WorkflowCommandPayload) -> CommandResponse {
