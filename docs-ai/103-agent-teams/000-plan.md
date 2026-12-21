@@ -879,6 +879,8 @@ Mission runs normally; a drill-down does not leave the view.
   form of a team. Team memory moved from the last slice to the saved team. The delivery plan has
   five releases: "Teams that learn" is release 3, and the team definitions in depth are release
   5, with a scope that is decided again after real use (#1256) — see [slices.md](slices.md).
+- Updated 2026-12-20: T1 adds the Debug stub and the acceptance runner — see
+  [003-stub-acceptance.md](003-stub-acceptance.md).
 - Updated 2026-12-20: three independent reviews of the plan. They added: version numbers on
   each action, the digest after a resume, the second check at the accept of a result, a durable
   coordinator, person-only actions, the empty brief, the early worktree guard, gates for ad hoc

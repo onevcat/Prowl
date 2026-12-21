@@ -154,6 +154,9 @@ nonisolated enum AgentComposerAdapters {
   /// typed and entered directly, and its box is not checked for drafts.
   static func adapter(for agent: DetectedAgent) -> (any AgentComposerAdapter)? {
     switch agent {
+    #if DEBUG
+      case .stub: StubComposerAdapter()
+    #endif
     case .claude: ClaudeComposerAdapter()
     case .codex: CodexComposerAdapter()
     case .devin: DevinComposerAdapter()

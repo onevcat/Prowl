@@ -288,6 +288,9 @@ extension AgentProfileRuntime {
     case .qwen: QwenRuntimeAdapter()
     case .grok: GrokRuntimeAdapter()
     case .antigravity: AntigravityRuntimeAdapter()
+    #if DEBUG
+      case .stub: StubRuntimeAdapter()
+    #endif
     case .trae: TraeRuntimeAdapter()
     case .pi: PiRuntimeAdapter()
     case .omp: OMPRuntimeAdapter()

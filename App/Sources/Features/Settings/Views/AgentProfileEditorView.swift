@@ -55,7 +55,7 @@ struct AgentProfileEditorView: View {
           set: { store.send(.runtimeChanged($0)) }
         )
       ) {
-        ForEach(AgentProfileRuntime.allCases) { runtime in
+        ForEach(AgentProfileRuntime.selectableCases(including: store.profile.runtime)) { runtime in
           Text(AgentRuntimeAdapterRegistry.displayName(for: runtime)).tag(runtime)
         }
       }

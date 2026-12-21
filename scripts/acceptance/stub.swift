@@ -1,0 +1,207 @@
+import AppKit
+
+#if !DEBUG
+  #error("Build the acceptance stub only for Debug.")
+#endif
+
+// Use the normal AppKit quit path. A PID identifies this run even if another Debug app is open.
+func quit(_ pid: String) -> Never {
+  guard let id = pid_t(pid), let app = NSRunningApplication(processIdentifier: id),
+    app.executableURL?.lastPathComponent == "ProwlApp", app.terminate()
+  else { exit(1) }
+  exit(0)
+}
+
+enum StubError: Error {
+  case missingEnvironment(String)
+  case unexpectedInput(String)
+  case invalidAction([String])
+  case commandFailed([String])
+  case noTerminal
+}
+
+func required(_ key: String) throws -> String {
+  guard let value = ProcessInfo.processInfo.environment[key], !value.isEmpty else {
+    throw StubError.missingEnvironment(key)
+  }
+  return value
+}
+
+func write(_ text: String) {
+  FileHandle.standardOutput.write(Data(text.utf8))
+}
+
+final class Stub {
+  let cli: String
+  let session = UUID().uuidString
+  let log: URL
+  let script: URL
+  var job: Process?
+  var jobInput: Pipe?
+  var composer = ""
+
+  init() throws {
+    cli = try required("PROWL_STUB_CLI")
+    let root = URL(fileURLWithPath: try required("PROWL_STUB_ROOT"))
+    let pane = try required("PROWL_PANE_ID")
+    log = root.appendingPathComponent("logs/\(pane)")
+    script = root.appendingPathComponent("\(pane).json")
+    try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+    try String(getpid()).write(to: log.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+  }
+
+  func command(_ args: [String], input: Data? = nil, output name: String = "commands.jsonl") throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: cli)
+    process.arguments = args
+    var environment = ProcessInfo.processInfo.environment
+    environment.removeValue(forKey: "PROWL_PANE_ID")
+    environment.removeValue(forKey: "CODEX_THREAD_ID")
+    process.environment = environment
+    let pipe = Pipe()
+    process.standardInput = pipe
+    let output = log.appendingPathComponent(name)
+    if !FileManager.default.fileExists(atPath: output.path) {
+      FileManager.default.createFile(atPath: output.path, contents: nil)
+    }
+    let handle = try FileHandle(forWritingTo: output)
+    defer { try? handle.close() }
+    try handle.seekToEnd()
+    process.standardOutput = handle
+    process.standardError = handle
+    try process.run()
+    if let input { try pipe.fileHandleForWriting.write(contentsOf: input) }
+    try pipe.fileHandleForWriting.close()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw StubError.commandFailed(args) }
+  }
+
+  func signal(_ event: String) throws {
+    let data = try JSONEncoder().encode([
+      "hook_event_name": event, "session_id": session, "cwd": FileManager.default.currentDirectoryPath,
+    ])
+    // Keep the bridge output out of the command responses that the runner reads.
+    try command(["agents", "_hook", "prowl-stub", event], input: data, output: "hooks.log")
+  }
+
+  func render(_ state: String) {
+    let label = state == "permission" ? "Allow access?" : state
+    let status = state == "permission" ? "blocked:kind=permission" : state
+    write("\u{1b}[2J\u{1b}[H\(label)\r\nStub> \(composer)")
+    write("\u{1b}]7501;state=\(status):app=prowl-stub\u{7}")
+  }
+
+  func stopJob() {
+    jobInput?.fileHandleForWriting.closeFile()
+    job?.waitUntilExit()
+    job = nil
+    jobInput = nil
+  }
+
+  func startJob() throws {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/bin/cat")
+    let pipe = Pipe()
+    task.standardInput = pipe
+    try task.run()
+    job = task
+    jobInput = pipe
+    try String(task.processIdentifier).write(
+      to: log.appendingPathComponent("job"), atomically: true, encoding: .utf8)
+    write("\u{1b}]7501;state=working:id=job:app=prowl-stub\u{7}")
+    render("done")
+    try signal("end")
+  }
+
+  func play(_ text: String) throws -> Bool {
+    let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
+    let trigger = String(text.prefix { !$0.isNewline })
+    guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
+    composer = ""
+    for action in actions {
+      if action == ["exit"] { return false }
+      if action.first == "prowl", action.count > 1 {
+        try command(Array(action.dropFirst()) + ["--json"])
+      } else if action.count == 2, action.first == "draft" {
+        composer = action[1]
+        render("idle")
+      } else if action.count == 2, action.first == "state" {
+        if job != nil {
+          stopJob()
+          write("\u{1b}]7501;state=clear:id=job\u{7}")
+        }
+        switch action[1] {
+        case "background": try startJob()
+        case "permission":
+          render("permission")
+          try signal("permission")
+        case "error", "done":
+          render(action[1])
+          try signal("end")
+        case "working", "idle": render(action[1])
+        default: throw StubError.invalidAction(action)
+        }
+      } else {
+        throw StubError.invalidAction(action)
+      }
+    }
+    return true
+  }
+
+  func run() throws {
+    var saved = termios()
+    guard tcgetattr(STDIN_FILENO, &saved) == 0 else { throw StubError.noTerminal }
+    var raw = saved
+    cfmakeraw(&raw)
+    guard tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0 else { throw StubError.noTerminal }
+    defer {
+      stopJob()
+      write("\u{1b}[?2004l")
+      tcsetattr(STDIN_FILENO, TCSANOW, &saved)
+    }
+    let path = log.appendingPathComponent("input")
+    FileManager.default.createFile(atPath: path.path, contents: nil)
+    let input = try FileHandle(forWritingTo: path)
+    write("\u{1b}[?2004h")
+    render("idle")
+    try signal("start")
+
+    // Keep the paste and Enter separate even when they arrive in one read.
+    let begin = Array("\u{1b}[200~".utf8)
+    let end = Array("\u{1b}[201~".utf8)
+    var buffer: [UInt8] = []
+    var pasting = false
+    while true {
+      let data = FileHandle.standardInput.availableData
+      if data.isEmpty { return }
+      try input.write(contentsOf: data)
+      for byte in data {
+        if !pasting && (byte == 13 || byte == 10) {
+          let line = composer + String(decoding: buffer, as: UTF8.self)
+          buffer.removeAll()
+          guard try play(line) else { return }
+        } else {
+          buffer.append(byte)
+          if !pasting && buffer == begin {
+            pasting = true
+            buffer.removeAll()
+          } else if pasting && buffer.suffix(end.count).elementsEqual(end) {
+            let text = String(decoding: buffer.dropLast(end.count), as: UTF8.self)
+            composer += text
+            write(text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            pasting = false
+            buffer.removeAll()
+          }
+        }
+      }
+    }
+  }
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--quit" { quit(CommandLine.arguments[2]) }
+do {
+  try Stub().run()
+} catch {
+  FileHandle.standardError.write(Data("\(error)\n".utf8))
+  exit(1)
+}
