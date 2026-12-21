@@ -199,7 +199,7 @@ command is useful alone.
 | A3 | Coordination store and event log | M–L | — | [Merged, #1257](006-coordination-store.md) |
 | T2 | Coordination harness and scenario files | M | A3, T1 | [Merged, #1262](009-coordination-harness.md) |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [Merged, #1264](010-workflow-step-receipts.md) |
-| A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
+| A4b | Tasks: IDs, more than one for each pane | L | A4a, T2 | [In review, #1272](012-addressed-tasks.md) |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
 | A5b | Questions | S–M | A5a | Planned |

@@ -9,7 +9,7 @@ and the executable [schema bundle](schema.md).
 ```text
 prowl [path]
 prowl open [path]
-prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | message | profiles | projects | folders | worktree | skills | focus | canvas | read | send | key | handoff | create | close
+prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | task read|done|fail | message | profiles | projects | folders | worktree | skills | focus | canvas | read | send | key | handoff | create | close
 ```
 
 Bare path forms (`/`, `./`, `../`, `~/`, `file://`, `.`, `..`) enter `open`.
@@ -117,7 +117,9 @@ See [agents-signal.md](agents-signal.md).
 ## Agent dispatch grammar
 
 ```bash
-prowl agents dispatch <pN|pane-uuid> --prompt - [--on-draft <refuse|replace>]
+prowl agents dispatch <pN|pane-uuid> --prompt - [--on-draft <refuse|replace|discard>]
+prowl task read <id>
+prowl task done|fail <id> --assignment <n> --summary <text>
 prowl agents dispatch-complete --outcome <succeeded|failed> --summary <text>
 prowl agents dispatch-abandon --dispatch <id> --reason <text>
 prowl agents wait --dispatch <id> [--timeout <1...600>] [--include-screen <1...200>]
@@ -128,7 +130,7 @@ prowl agents wait <pN|pane-uuid> --until <idle|blocked|changed|exit> [--timeout 
 `agents dispatch` requires a pane-only target and `--prompt -`: the prompt is piped UTF-8
 stdin up to 256 KiB, CRLF-normalized, trailing newlines dropped, non-empty, and free of
 control characters other than newline and tab. `--on-draft` defaults to `refuse`; only
-`replace` is sent on the wire (`on_draft`). `dispatch-complete` takes no id; it forwards
+`replace` or `discard` is sent on the wire (`on_draft`). `dispatch-complete` takes no id; it forwards
 a launch-scoped `PROWL_DISPATCH_ID` only when present. See [agents-wait.md](agents-wait.md).
 
 ## Message grammar (experimental)

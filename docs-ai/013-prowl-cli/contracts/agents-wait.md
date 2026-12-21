@@ -9,84 +9,59 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
-## Exact dispatch completion
+- `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
-Every prompted `create tab|pane --profile … --prompt -` returns a pending dispatch, and
-`agents dispatch` (below) returns one for an agent already running in a pane. Callers cannot
-supply an id to completion manually.
+## Addressed tasks
 
 ```bash
-prowl agents dispatch-complete --outcome succeeded|failed --summary <text> [--json]
+prowl agents dispatch <pane> --prompt - [--on-draft refuse|replace|discard] [--json]
+prowl task read <id> [--json]
+prowl task done <id> --assignment <n> --summary <text> [--json]
+prowl task fail <id> --assignment <n> --summary <text> [--json]
 ```
 
-`--summary` is required, control-free, and limited to 32768 UTF-8 bytes. The app resolves the
-socket peer ancestry to the caller's pane and completes its current ordinary dispatch.
-A pending workflow step has a separate ID and takes only `workflow deliver`. If the step is
-the only outstanding record, completion returns `WORKFLOW_DELIVERY_REQUIRED`. Otherwise,
-with no pending record it addresses the pane's most recent ordinary dispatch so an identical
-retry replays its receipt and a conflicting one fails. A caller outside any pane fails with
-`DISPATCH_CONTEXT_REQUIRED`; a pane that never held a dispatch fails with
-`DISPATCH_NOT_FOUND`. The launch child still receives `PROWL_DISPATCH_ID`, and the CLI
-forwards it when present, but it is compatibility diagnostics only: a process launched with an
-older id completes the pane's current record. Completion is first-write-wins. `turn-ended` is
-observation only and never becomes success.
+A prompted Profile launch or a dispatch to a local agent creates an ordinary task.
+Its dispatch ID is `j` and 12 lowercase hexadecimal digits. Prowl reserves issued IDs
+across restarts of the same coordination store, including cancelled IDs. Old IDs
+remain valid for wait and abandon. A pane can hold several tasks and a workflow step.
 
-Success returns `target`, completed `receipt`, and `replayed`. The immutable receipt contains
-`id`, `state=completed`, `outcome`, `summary`, `created_at`, and `completed_at`.
+An existing agent receives a single pointer line. Working and idle agents receive
+it immediately. Permission prompts, drafts, composition, recent local edits and
+older queued lines hold it. The default draft policy protects the draft. Explicit
+replacement or discard applies only to the initial attempt. Retries protect input.
+The response adds `status` (`delivered` or `queued`) and `assignment` (1) to
+`target`, `dispatch` and optional `replaced_draft`. Pointers and messages share a FIFO
+of 50 per pane (`MESSAGE_QUEUE_FULL`). Concurrent delivery can fail with
+`DISPATCH_TARGET_BUSY`. No idle wait is required. Remote agents cannot submit a
+local receipt (`REMOTE_AGENT_UNSUPPORTED`). A queued task ends as gone on pane
+close or agent exit, or interrupted after app restart. If Prowl cannot confirm Enter
+after a queued paste, wait returns `DISPATCH_ABANDONED` with the reason. Inspect
+the pane before retrying. Wait by the original ID.
 
-## Re-dispatch into an existing pane
+A later dispatch held behind an unconfirmed paste includes
+`data.queue_reason: "unconfirmed_input"`. This optional field also appears as
+`error.details.queue_reason` on a dispatch wait failure if that exact task is
+still queued behind the unconfirmed input at response time. Other pending tasks
+in the same pane do not inherit it. New input allows normal draft checks to
+resume. A permission prompt or an ordinary draft alone has no queue reason.
 
-```bash
-prowl agents dispatch <pN|pane-uuid> --prompt - [--on-draft refuse|replace] [--json]
-```
+The app resolves the caller from the socket peer. Only the holder can read the
+task or answer it. Read returns `id`, `assignment`, `giver`, `target`, `prompt` and
+`state`. Use the returned version. A stale version returns `TASK_STALE_ASSIGNMENT`
+with the current `assignment` and `record` in details, without a write.
+The summary is a nonempty single line of at most 32 KiB with no control characters.
+Done and fail return `target`, `receipt` and `replayed` with the existing completion
+shape. Identical retries replay the first receipt. A different answer fails with
+`DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`,
+a caller without a pane gets `DISPATCH_CONTEXT_REQUIRED`, and an unknown task
+or workflow step gets `DISPATCH_NOT_FOUND`.
 
-The pane is resolved once to the immutable target snapshot. `--prompt` accepts only `-` and
-reads piped UTF-8 stdin up to 256 KiB; an interactive terminal is rejected. CRLF is
-normalized and trailing newlines are dropped by the CLI; the app rejects an empty prompt or
-any control character other than newline and tab with `INVALID_ARGUMENT`, because the text is
-delivered through the pane's input path (one bracketed paste — `ghostty_surface_text` goes
-through Ghostty's paste encoder, so newlines survive as one message in Claude Code and Codex —
-followed by Enter) where other control bytes are stripped or reinterpreted.
-
-Checks run in this order, before any text is typed:
-
-1. `DISPATCH_PENDING` when the pane already holds a pending ordinary dispatch; `error.details.record`
-   carries it. The existing record is never overwritten — complete, abandon, or lose it first.
-2. `AGENT_NOT_FOUND` when the pane hosts no detected agent (no appearance grace: the command
-   targets an agent that already exists); `AGENT_GONE` when the surface is closed.
-3. `DISPATCH_TARGET_BUSY` unless the agent is idle by the arm-time rules of
-   `agents wait --until idle` under `auto`: an exact `turn-ended` level counts only with detector
-   corroboration (idle/done); a detector-only idle view counts after two seconds unchanged, and
-   only where the wait would fall back to the detector (no covering `verified_live` channel, or
-   one holding no terminal level). Idle by one source alone — a `turn-ended` the detector has
-   not corroborated yet, or a detector view still stabilizing — is not a refusal: the
-   precondition polls every 200 ms for up to five seconds, as the wait would, and refuses only
-   when the budget expires. A working or blocked detector state without
-   such evidence, or a runtime `needs-input` level, refuses immediately.
-   `error.details.observation` and `signals` carry the evidence.
-4. `DISPATCH_TARGET_BUSY` when the agent's input box is not clear, with
-   `error.details.input` (docs-ai 090): `reason` is `draft` (text or an attachment, with
-   `draft.text` as the screen shows it and `draft.is_complete` false when a collapsed paste or
-   image marker hides content), `unrecognized` (the box could not be read), `editing` (a local
-   edit in the last two seconds), `composing` (an input method), or `clearing` (a replacement
-   left the box non-empty); `replaceable` and `recovery` (`stash`) say what `--on-draft
-   replace` would do. A dim hint in the box is never a draft. Under `--on-draft replace`
-   (`on_draft` on the wire; absent means `refuse`), a replaceable draft is cleared by the
-   agent's `AgentComposerAdapter` plan — Claude Code ⌃S stash, Codex ⌃U line kills — under the
-   key-sequence guard, and the box must re-read as empty before the paste.
-
-Then one main-actor step issues the record and binds it to the pane's *current* evidence
-epoch — never a new one, so the generation that will report the receipt is the one already
-proven for the pane — and the rendered text (`[Prowl] ` + prompt + the versioned completion
-protocol) is inserted and submitted. A delivery failure cancels the issuance. Success returns
-`target` and the pending `dispatch` record with the `create` shape, plus `replaced_draft`
-(`text`, `is_complete`, `recovery`) when a draft was cleared first; the id never appears in the
-typed text.
-
-Every later rule is unchanged: `agents wait --dispatch`, `dispatch-abandon`,
-`DISPATCH_NEEDS_INPUT`, `DISPATCH_INCOMPLETE`, `AGENT_GONE`, and persistence apply to the
-new record exactly as to a launch record. One pending ordinary dispatch per surface is enforced by the
-store on binding (`surfacePending`), so a launch and a re-dispatch can never race for one pane.
+`agents dispatch-complete --outcome succeeded|failed --summary <text>` can
+only answer a single pending ordinary binding without task metadata. With
+addressed work, `TASK_ID_REQUIRED` lists open IDs and assignments in
+`error.details.tasks`. With no work, the list is empty (`DISPATCH_NOT_FOUND`).
+A workflow step alone retains `WORKFLOW_DELIVERY_REQUIRED`. The launch environment
+never selects a receipt.
 
 ## Explicit abandonment
 
@@ -99,6 +74,13 @@ succeed, or fail the worker. It accepts pending ordinary dispatches and interrup
 of either kind. A pending workflow step returns `DISPATCH_SOURCE_MISMATCH`. Use
 `workflow cancel <run-id>` to end the run. An identical abandonment replays the receipt.
 Other terminal records return `DISPATCH_ALREADY_TERMINAL`. Later completion is rejected.
+
+An abandoned task leaves the queue before paste. Once a queued pointer is
+pasted, abandonment waits for the submission attempt. On success the app saves
+the abandonment before serving the resulting read. An unconfirmed submission
+abandons the task with its own reason. A conflicting reason then returns
+`DISPATCH_ALREADY_TERMINAL`. Start only when the state is `pending`. For every
+other state, `task read` warns on the first line before printing the body.
 
 The app that owns the data folder
 retains bound dispatches across restarts without a count limit. When storage is unavailable
@@ -135,7 +117,7 @@ with `DISPATCH_INTERRUPTED` and a record containing only `id`, `state`, `created
 `interrupted_at`. The old pane cannot provide a live screen or accept completion.
 
 Observed outstanding work from either the selected log root or the process-scoped
-native provider prevents Idle admission to condition waits, dispatch, and workflow
+native provider prevents Idle admission to condition waits and workflow
 readiness. A native Idle on an unmatched screen can supply heuristic evidence;
 it still requires the existing stabilization and cannot satisfy exact confidence
 or a task receipt by itself.

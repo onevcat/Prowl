@@ -93,7 +93,7 @@ prowl agents signal turn-ended --detail "Review complete" --json
 prowl agents signal needs-input --session session-1 --json
 ```
 
-The app attributes the socket peer PID through process ancestry. `turn-ended` means a runtime turn edge, not task completion; only an `agents dispatch-complete` receipt proves an assigned task finished. Public `--origin` is claimed metadata and never upgrades trust. Check `.data.signal.binding` on the receipt: `current` means the signal is wait/dispatch evidence; `unbound` (with a `signal_unbound` entry in `.data.warnings[]`) means it was only recorded as diagnostics — the pane has no detected agent yet, the caller is outside that agent's process tree, or `--session` names a different session than the one Prowl knows. Report distinct events from distinct turns: waits see the latest terminal signal, so `needs-input` followed within 200 ms by `turn-ended` leaves only the `turn-ended`.
+The app attributes the socket peer PID through process ancestry. `turn-ended` means a runtime turn edge, not task completion; only a task receipt proves an assigned task finished. Public `--origin` is claimed metadata and never upgrades trust. Check `.data.signal.binding` on the receipt: `current` means the signal is wait/dispatch evidence; `unbound` (with a `signal_unbound` entry in `.data.warnings[]`) means it was only recorded as diagnostics — the pane has no detected agent yet, the caller is outside that agent's process tree, or `--session` names a different session than the one Prowl knows. Report distinct events from distinct turns: waits see the latest terminal signal, so `needs-input` followed within 200 ms by `turn-ended` leaves only the `turn-ended`.
 
 ## Common Recipes
 
@@ -130,9 +130,8 @@ select a hidden anchor's tab/worktree.
 
 Only a succeeded dispatch receipt proves that prompted assignment completed. The receipt may
 arrive before the TUI paints its final response — and, for Codex, a second or two before its
-own `turn-ended`, so `prowl agents` / `agents read` right after a receipt can still report
-`working` / `pending`; if the next action sends another prompt to the same pane, wait for an
-idle condition or read a stable screen first.
+own `turn-ended`.
+A subsequent dispatch may arrive while the agent is still working.
 
 Reuse one reviewer across rounds instead of launching a fresh Profile per round: launch once,
 then hand each later round to the same pane with `agents dispatch`, which keeps the reviewer's
@@ -147,7 +146,6 @@ pane="$(printf '%s\n' "$launch" | jq -r '.data.target.pane.id')"
 dispatch="$(printf '%s\n' "$launch" | jq -r '.data.dispatch.id')"
 prowl agents wait --dispatch "$dispatch" --json | jq -r '.data.receipt.summary'
 # … fix the findings, then:
-prowl agents wait "$pane" --until idle --timeout 30 --json >/dev/null
 round="$(prowl agents dispatch "$pane" --prompt - --json <<'EOF'
 Round 2: re-review the diff against main. Report only findings not already fixed; write them to /tmp/review-2.md.
 EOF
@@ -156,17 +154,23 @@ dispatch="$(printf '%s\n' "$round" | jq -r '.data.dispatch.id')"
 prowl agents wait --dispatch "$dispatch" --json | jq -r '.data.receipt.summary'
 ```
 
-`agents dispatch` needs a pane whose detected agent is idle: it applies the same evidence
-rules as `--until idle` (a corroborated `turn-ended` resolves at once; a detector-only idle
-view must hold for two seconds) and refuses a working or blocked agent with
-`DISPATCH_TARGET_BUSY` instead of merging text into the running turn — hence the `--until idle`
-between rounds, which also covers Codex's late `turn-ended`. When that wait resolved on a fresh
-runtime `turn-ended` a moment before the screen caught up, the dispatch waits up to five
-seconds for the screen to agree before refusing, so the two commands work back to back. A pane
-holds at most one pending dispatch: a second `dispatch` fails with `DISPATCH_PENDING` (the
-record is in `.error.details.record`) until you wait for or `dispatch-abandon` the previous
-one. The prompt is piped stdin (multi-line is fine; it arrives as one message), and the
-reviewer completes with the usual `agents dispatch-complete` — from its own pane, no id needed.
+Keep each ID separately. A pane can work on several tasks at once. Check
+`.data.status` for `delivered` or `queued`. A permission prompt or draft holds the line.
+Do not resend a queued task. From the assigned pane run `prowl task read <id> --json`.
+Only start work if `.data.state` is `pending`. Check the giver, body and assignment.
+Use `prowl task done <id> --assignment <n> --summary "<result>"`
+or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact command
+if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
+Never guess from `PROWL_DISPATCH_ID`.
+
+For both messages and tasks, `.data.queue_reason == "unconfirmed_input"` means
+an earlier paste may still be in the pane. A failed dispatch wait can report
+the same value in `.error.details.queue_reason` for that queued task. Inspect
+`prowl read --pane "$pane" --last 80 --wait-stable` first. An empty screen alone
+does not prove that the input is gone. If you can identify your own unsent line
+and have authority to clear it, use `prowl key` with the runtime's clearing keys.
+Otherwise ask before clearing user input or closing the pane. The queue resumes
+automatically when the box is clear after new input. Do not resend queued work.
 
 To tell a running agent something without assigning a task, send it one line (experimental):
 
@@ -217,7 +221,7 @@ prowl workflow status --json | jq '.data.activation'       # what this pane stil
 `provisional` when the body had issues a non-strict step tolerates (`.data.delivery.warnings[]`)
 — then the run waits for the user, not for another `deliver`. A pane whose step moved on gets
 `STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`. A dispatch may stay open throughout a run.
-`agents dispatch-complete` settles that dispatch only. If only the step is pending, it returns
+`task done` and `task fail` settle only the named task. If only the step is pending, `agents dispatch-complete` returns
 `WORKFLOW_DELIVERY_REQUIRED` with the delivery command. `prowl
 workflow cancel <run-id>` ends a run and keeps every pane and output; `status <run-id>` reads a
 run even after an app restart (`.data.source: record`).
@@ -315,7 +319,7 @@ Key fields by command:
 - `agents` → `.data.agents[]` with `.status`, `.raw_state`, `.detection_reason`, `.screen_reason`, `.type`, `.name`, `.pane.{id,focused,cwd}`, `.tab`, `.worktree`, `.project.{name,branch,path}`, and `.remote.{host,correlation,confidence,freshness,state_known}` only for an agent behind the pane's `ssh` (a `stale` or `state_known: false` status is not evidence).
 - `agents read` → `.data.agent`, `.data.blocker.text`, `.data.result.{state,text}` — `pending`, `unavailable`, `missing`, `incomplete`, `too_large` carry no partial text; `pending` is returned whenever the agent is working or blocked, even if an earlier turn completed.
 - `agents signal` → `.data.pane.{id,worktree_id}`, `.data.signal.{event,source,confidence,binding,at,session_id,detail,claimed_origin}`, optional `.data.warnings[]` (`code=signal_unbound`); optional fields are omitted.
-- `agents dispatch` → `.data.target` and the new pending `.data.dispatch.{id,state,created_at}`; refusals carry `.error.details.{target,record,observation,signals}`.
+- `agents dispatch` → `.data.target` and the pending `.data.dispatch.{id,state,created_at}`, plus `.data.status` and `.data.assignment`.
 - `message` → `.data.{status,message_id,target,sender}`; `status` is `delivered` or `queued`.
 - `agents wait --dispatch` → `.data.receipt`, immutable `.data.target`, `.data.signals`, optional `.data.screen`; on a nonzero exit, check for a record and evidence under `.error.details`. Storage errors can omit details.
 - `agents wait <pane> --until …` → `.data.observation.{status,raw_state,source,confidence,at,revision}`, `.data.signals`, and optional `.data.screen`. `source`/`confidence` are the evidence that satisfied the condition; `status`/`raw_state` are what the screen detector saw at that moment, so `idle` satisfied by a `turn-ended` signal may still show `status: working`.
@@ -413,10 +417,11 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `CAPTURE_UNSUPPORTED`: drop `--capture` and use `read --wait-stable` or file redirection.
 - `WAIT_TIMEOUT`: inspect `.error.details`, then re-arm the wait if the task remains active.
 - `DISPATCH_INTERRUPTED` (`agents wait --dispatch`) means Prowl restarted while the work was pending. Inspect the work before repeating it. Use `agents dispatch-abandon` to retire the old ID. Completed receipts survive restarts unless Prowl warned that this instance keeps receipts in memory.
-- `AGENT_NOT_FOUND` (`agents wait`, `agents dispatch`): no detected agent in the pane (a wait tolerates ten seconds; a dispatch does not) — confirm the pane with `prowl agents --json`. `DISPATCH_NOT_FOUND`: no such dispatch record, or `dispatch-complete` ran in a pane that never held one. `DISPATCH_CONTEXT_REQUIRED`: `dispatch-complete` ran from a process outside any Prowl pane. `DISPATCH_ALREADY_TERMINAL`: `dispatch-abandon` hit a record that completed, is gone or was abandoned with a different reason. Repeating the original reason returns the same receipt.
+- `AGENT_NOT_FOUND` (`agents wait`, `agents dispatch`): no detected agent in the pane (a wait tolerates ten seconds; a dispatch does not) — confirm the pane with `prowl agents --json`. `DISPATCH_NOT_FOUND`: no matching record, or `dispatch-complete` found no open task. `DISPATCH_CONTEXT_REQUIRED`: run task commands and `dispatch-complete` from the assigned pane. `DISPATCH_ALREADY_TERMINAL`: `dispatch-abandon` hit a record that completed, is gone or was abandoned with a different reason. Repeating the original reason returns the same receipt.
 - `DISPATCH_SOURCE_MISMATCH` (`agents dispatch-abandon`): the ID belongs to a pending workflow step. Use `workflow cancel <run-id>` to stop the run.
-- `DISPATCH_PENDING` / `DISPATCH_TARGET_BUSY` (`agents dispatch`): the pane still holds a pending ordinary dispatch (wait for it or abandon it), or its agent is working/blocked (wait `--until idle`, then retry). Nothing was typed into the pane.
-- `MESSAGE_QUEUE_FULL` (`message`): 50 lines already wait for that pane; let its agent take them first. `MESSAGE_FAILED`: the line could not be held, or Prowl typed it and could not confirm Enter — check the pane before sending again.
+- `DISPATCH_TARGET_BUSY` on dispatch means another delivery is in flight. Retry when it finishes.
+- `TASK_ID_REQUIRED` lists open tasks in `.error.details.tasks`. For `TASK_STALE_ASSIGNMENT` read the task again.
+- `MESSAGE_QUEUE_FULL` (`message` or `agents dispatch`): 50 lines already wait for that pane; let its agent take them first. `MESSAGE_FAILED`: the line could not be held, or Prowl typed it and could not confirm Enter — check the pane before sending again.
 - `DISPATCH_FAILED` (`agents wait --dispatch`): treat the work as failed only when `.error.details.record` has both `state=completed` and `outcome=failed`. If the record is pending or missing, do not dispatch again. Restore storage access and repeat the wait with the same ID.
 - `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and immutable target in `.error.details`.
 - `AGENT_GONE`: inspect `.error.details.mode`. `dispatch` means the exact worker is terminal and retains a record; `condition` means the target pane closed. Without details on `agents signal`, the caller pane disappeared before recording.
@@ -461,4 +466,4 @@ the required briefing through the workflow protocol. See `components/handoff.md`
 
 ## Command Set
 
-`list`, `agents [--gone]`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `worktree create|archive|list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.
+`list`, `agents [--gone]`, `agents read`, `agents signal`, `agents dispatch`, `task read|done|fail`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `worktree create|archive|list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.

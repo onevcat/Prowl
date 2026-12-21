@@ -34,7 +34,7 @@
         },
         clock: YieldingClock(), adapter: adapter
       )
-      let text = AgentDispatchPrompt.renderInjected(userPrompt: "check the fixture")
+      let text = AgentDispatchPrompt.pointer(id: "j123")
       #expect(await delivery.deliver(text) == .notInserted)
       #expect(inputs.isEmpty && submissions == 0)
       #expect(screen == "Stub> keep this")

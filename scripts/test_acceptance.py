@@ -78,11 +78,11 @@ class TestAcceptanceSignals(unittest.TestCase):
             return {"dispatch": {"state": "pending"}}
 
         with patch.object(self.app, "run", reply):
-            self.app.dispatch("worker")
+            self.app.dispatch("worker", "check the fixture")
             with self.assertRaises(TimeoutError):
                 self.app.state("worker", "done", "done", "turn-ended")
 
-    def test_refusal_must_keep_the_same_signal(self):
+    def test_queued_pointer_must_keep_the_same_signal(self):
         pane = self.app.logs / "worker"
         pane.mkdir(parents=True)
         (pane / "input").write_bytes(b"")
@@ -91,10 +91,10 @@ class TestAcceptanceSignals(unittest.TestCase):
         def reply(*args, **kwargs):
             if args == ("agents",):
                 return roster(next(times), event="needs-input")
-            return {"details": {"observation": {"status": "blocked"}}}
+            return {"status": "queued"}
 
         with patch.object(self.app, "run", reply), self.assertRaisesRegex(AssertionError, "signal"):
-            self.app.refusal("worker")
+            self.app.dispatch("worker", "check the fixture", protected=True)
 
 
 class TestInstance(unittest.TestCase):

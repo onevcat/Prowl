@@ -338,12 +338,9 @@ struct AgentProfileTests {
       plan.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName]
     )
     #expect(effectivePrompt.hasPrefix("Review the current diff."))
-    #expect(effectivePrompt.contains("Prowl dispatch completion protocol v1"))
-    #expect(effectivePrompt.contains("prowl agents dispatch-complete"))
-    #expect(effectivePrompt.contains("--outcome succeeded|failed"))
-    #expect(effectivePrompt.contains("single line"))
-    #expect(effectivePrompt.contains("no control characters"))
-    #expect(!effectivePrompt.contains(dispatchID))
+    #expect(effectivePrompt.contains("prowl task read \(dispatchID)"))
+    #expect(effectivePrompt.contains("prowl task done \(dispatchID) --assignment 1"))
+    #expect(effectivePrompt.contains("prowl task fail \(dispatchID) --assignment 1"))
     #expect(
       plan.surfaceEnvironment[AgentProfileLaunchPlanner.dispatchCarrierName] == dispatchID
     )

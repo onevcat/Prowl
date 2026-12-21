@@ -45,9 +45,15 @@ public enum MessageDeliveryStatus: String, Codable, Sendable, Equatable {
   case queued
 }
 
+/// Present only when the pane still holds an unconfirmed input generation.
+public enum DeliveryQueueReason: String, Codable, Sendable, Equatable {
+  case unconfirmedInput = "unconfirmed_input"
+}
+
 public struct MessageCommandPayload: Codable, Sendable, Equatable {
   public let status: MessageDeliveryStatus
   public let messageID: String
+  public let queueReason: DeliveryQueueReason?
   public let target: TabTarget
   /// The sender as the line names it.
   public let sender: String
@@ -55,11 +61,16 @@ public struct MessageCommandPayload: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case status
     case messageID = "message_id"
+    case queueReason = "queue_reason"
     case target
     case sender
   }
 
-  public init(status: MessageDeliveryStatus, messageID: String, target: TabTarget, sender: String) {
+  public init(
+    status: MessageDeliveryStatus, messageID: String, target: TabTarget, sender: String,
+    queueReason: DeliveryQueueReason? = nil
+  ) {
+    self.queueReason = queueReason
     self.status = status
     self.messageID = messageID
     self.target = target

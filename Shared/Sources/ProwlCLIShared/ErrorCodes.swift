@@ -26,6 +26,8 @@ nonisolated public enum CLIErrorCode {
   public static let agentUnsupported = "AGENT_UNSUPPORTED"
   public static let agentReadFailed = "AGENT_READ_FAILED"
   public static let agentGone = "AGENT_GONE"
+  public static let taskIDRequired = "TASK_ID_REQUIRED"
+  public static let taskStaleAssignment = "TASK_STALE_ASSIGNMENT"
   public static let dispatchContextRequired = "DISPATCH_CONTEXT_REQUIRED"
   public static let dispatchSourceMismatch = "DISPATCH_SOURCE_MISMATCH"
   public static let dispatchNotFound = "DISPATCH_NOT_FOUND"
@@ -37,9 +39,9 @@ nonisolated public enum CLIErrorCode {
   public static let dispatchNeedsInput = "DISPATCH_NEEDS_INPUT"
   public static let dispatchInterrupted = "DISPATCH_INTERRUPTED"
   public static let dispatchIncomplete = "DISPATCH_INCOMPLETE"
-  /// `agents dispatch` refused because the pane already holds a pending dispatch.
+  /// A previous workflow activation has not settled yet.
   public static let dispatchPending = "DISPATCH_PENDING"
-  /// `agents dispatch` refused because the pane's agent is working or blocked.
+  /// Another delivery is in flight, or interactive input is protected.
   public static let dispatchTargetBusy = "DISPATCH_TARGET_BUSY"
   public static let blockerUnreadable = "BLOCKER_UNREADABLE"
   public static let sessionUnresolved = "SESSION_UNRESOLVED"

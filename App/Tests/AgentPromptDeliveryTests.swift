@@ -269,6 +269,22 @@ struct AgentPromptDeliveryTests {
     #expect(submitted == 0)
   }
 
+  @Test func automaticPastesAdvanceInputWithoutExtendingLocalEditProtection() {
+    let view = GhosttySurfaceView(
+      runtime: GhosttyRuntime(), workingDirectory: URL(fileURLWithPath: "/tmp"), fontSize: nil,
+      context: GHOSTTY_SURFACE_CONTEXT_TAB, skipsSurfaceCreationForTesting: true)
+    let start = view.inputGeneration
+    view.recordEditingActivity(origin: .automated)
+    #expect(view.lastLocalEditingAt == nil)
+    #expect(view.lastEditingAt != nil)
+    view.recordEditingActivity()
+    let local = view.lastEditingAt
+    #expect(local != nil)
+    view.recordEditingActivity(origin: .automated)
+    #expect(view.lastLocalEditingAt == local)
+    #expect(view.inputGeneration == start + 3)
+  }
+
   /// Ghostty binding actions such as `csi:` and `text:` write to the pty directly; they count as
   /// input too (PR #1057 review R7).
   @Test func bindingActionsCountAsInput() {

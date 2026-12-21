@@ -10,7 +10,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("delivery-states", 2), ("two-workers", 4), ("message-states", 3)]:
+        for name, writes in [("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])

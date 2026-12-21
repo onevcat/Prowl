@@ -399,25 +399,23 @@ not dispatch or workflow completion.
 
 ### Dispatch completion and waiting
 
-Every prompted Profile launch made by `prowl create tab|pane --profile … --prompt -`
-returns a pending `data.dispatch` record. Prowl passes its opaque id only to the launched
-child as `PROWL_DISPATCH_ID` and appends the completion protocol to the effective prompt.
-The worker must report exactly one terminal receipt before ending its assigned turn:
+A prompted Profile launch and each new assignment return a task ID in
+`data.dispatch.id`. One pane can hold several tasks. From that pane, read the
+task, check its giver and assignment number, and send either done or fail.
 
 ```bash
-prowl agents dispatch-complete --outcome succeeded --summary "Implemented and verified"
-prowl agents dispatch-complete --outcome failed --summary "Blocked by an invalid fixture"
+prowl task read j0a23456789bc --json
+prowl task done j0a23456789bc --assignment 1 --summary "Implemented and verified"
+# On failure instead:
+prowl task fail j0a23456789bc --assignment 1 --summary "Blocked by an invalid fixture"
 ```
 
-The required summary must be one non-empty line with no control characters and at most 32 KiB
-of UTF-8. The command accepts no public dispatch id: Prowl resolves the socket caller's
-process ancestry to its pane and completes *that pane's current pending dispatch*, so a
-worker completes whatever it was most recently assigned even when it was launched with an
-older `PROWL_DISPATCH_ID` (the variable is kept for the launch case as diagnostics only).
-Outside any Prowl pane the command fails with `DISPATCH_CONTEXT_REQUIRED`; in a pane that
-never held a dispatch it fails with `DISPATCH_NOT_FOUND`. Repeating an identical completion
-replays the receipt; a conflicting retry is rejected. Unprompted Profile launches remain
-interactive and do not create a dispatch.
+Use a nonempty single line without control characters, up to 32 KiB. If the
+response is lost, retry with the same ID, assignment, outcome and summary.
+Prowl returns the original receipt even if another task has arrived. The caller
+must be in the assigned pane. The old `agents dispatch-complete` command works
+only with one pending legacy assignment. Never infer an ID from the launch
+environment. Unprompted launches remain interactive.
 
 A pane keeps its agent between assignments. To hand a *new* task to an agent that is already
 running — a reviewer that should keep its context across rounds — dispatch into the pane
@@ -429,50 +427,33 @@ Round 2: re-review the diff against main. Report only findings not already fixed
 EOF
 ```
 
-`--prompt -` reads the prompt from piped stdin (up to 256 KiB of UTF-8; newlines and tabs are
-allowed, other control characters are rejected with `INVALID_ARGUMENT`). `--on-draft replace`
-lets the dispatch clear a draft someone left in the agent's input box first (see below),
-`--on-draft discard` removes it so that it does not come back, and the
-default `refuse` reports it instead. Prowl creates a new
-pending `data.dispatch` bound to the pane and its current agent generation, then types the
-prompt plus the same completion protocol a launch appends — as one bracketed paste followed by
-Enter, prefixed with `[Prowl] ` so the origin is visible — through the pane's input path.
-The response carries `data.target` and `data.dispatch.{id,state,created_at}` exactly like a
-prompted `create`, and every wait, receipt, abandon, needs-input, incomplete, and gone rule
-below applies to the new record unchanged.
+Pipe up to 256 KiB of UTF-8. The agent receives a single line with the ID and
+the read and answer commands. The prompt stays in Prowl until read. A working
+agent can take the line immediately. Its runtime decides how to handle it.
+Check `data.status` for `delivered` or `queued` and keep `data.dispatch.id`
+in both cases. An active permission prompt, an input method, a draft or recent
+typing protects the input. The queue holds the pointer until the box is ready.
 
-Preconditions are checked before anything is typed: the pane must host a detected agent
-(`AGENT_NOT_FOUND` otherwise) that is idle by the same evidence rules as
-`agents wait --until idle` — a `turn-ended` the detector corroborates resolves at once; a
-`turn-ended` the screen has not caught up with yet (the detector holds `working` for a few
-seconds after a turn) or a detector-only idle view that still needs its two seconds of
-stability is given up to five seconds to settle; a working or blocked agent without such
-evidence (including a runtime `needs-input` the screen does not show) is refused with
-`DISPATCH_TARGET_BUSY` rather than having text merged into its running turn. The pane's input
-must be clear as well: a draft or attachment in the agent's input box, text being composed
-with an input method, or a local edit within the last two seconds is refused with the same
-code before anything is typed, with the reason and the draft's text in `.error.details.input`
-(`reason`, `draft.text`, `draft.is_complete`, `replaceable`, `recovery`, `discardable`). A dim hint in the
-input box is not a draft, whatever it says: Claude Code's `Try "…"` hint and its prompt
-suggestion after a turn, Codex's placeholder. With `--on-draft replace`, a draft the agent can
-clear is cleared the agent's own way before the paste — Claude Code stashes it with ⌃S and puts
-it back in the box by itself after the message is sent (⌃S toggles it), Codex kills its lines
-with ⌃U — under the same guard as other
-keys Prowl presses, and the box is re-read first; the receipt then carries
-`data.replaced_draft`. A box that still reads as a draft after those keys gets the prompt all
-the same, and the receipt has `replaced_draft.cleared: false`: the screen can show a draft that
-is not there, which no key removes, and `replace` already accepts the loss of the draft. Someone
-typing on the Mac during the keys still refuses. Devin drafts and attachments the agent cannot
-stash still refuse. One pending
-dispatch per pane: while a record is pending, a second `dispatch` fails with
-`DISPATCH_PENDING` and never overwrites it; complete, abandon, or lose the previous record
-first. Because a receipt can precede Codex's own `turn-ended` by a second or two, wait for
-`--until idle` between rounds before dispatching again.
+Use `--on-draft replace` or `discard` only when you intend to clear a draft.
+Replacement uses Claude Code's stash or Codex's line removal. Discard removes
+the draft without stashing it. Inspect `data.replaced_draft` when present. A
+queued retry always protects new drafts. Messages and task pointers share the
+50-line limit. Abandoning a queued task frees its slot. If the pointer was
+already pasted, abandonment waits for the submission attempt to finish. On
+success the worker may see a pointer for an abandoned task. Only start work
+when `task read` reports `pending`. If submission cannot be confirmed, check
+the pane for unsent text. Prowl never retries that pointer. A pointer lost to
+pane closure or agent exit gives `AGENT_GONE`.
+If Enter cannot be confirmed on a queued pointer, wait returns
+`DISPATCH_ABANDONED`. Check the pane before retrying. After restart, pending
+tasks give `DISPATCH_INTERRUPTED`.
 
-For Codex, observed open main or child work in the selected log keeps this
-precondition busy even if a parent `turn-ended` signal has arrived. Claude native
-Working/Waiting applies the same veto, including assigned children. A Claude pane whose
-turn has ended while background shells still run is `idle` and accepts a dispatch.
+When a previous paste is unconfirmed, subsequent queued messages and tasks
+include `data.queue_reason` set to `unconfirmed_input`. A failed dispatch wait
+reports the same value in `error.details.queue_reason` only while that task
+is still held for this reason. Inspect the pane with `prowl read --pane <id>`.
+The screen can lag behind the actual input. After fresh input, the queue
+continues automatically once the usual draft and permission checks pass.
 
 The coordinator waits by exact id:
 
@@ -564,7 +545,7 @@ detection buffer until it is stable for 800 ms (or the two-second cap), then ret
 requested trailing lines on both success and structured timeout/error details.
 Strict dispatch waits never accept a visual or idle-state substitute. Closing or killing the
 waiting CLI cancels its server-side subscription promptly. `turn-ended` is a runtime turn
-edge; only a `dispatch-complete` receipt proves that an assigned task finished. A receipt can
+edge; only a task receipt proves that an assigned task finished. A receipt can
 also precede the runtime's own `turn-ended` by a second or two (Codex's notifier fires after
 the turn), so `agents` and `agents read` immediately after a receipt may still report
 `working` / `pending`.
@@ -588,6 +569,7 @@ not an instruction from the person and not an authorization.
 An idle or working agent gets the line at once, and `data.status` is `delivered`. When the
 agent waits on a question or a permission, or someone is typing in the pane (a draft, an input
 method, a local edit in the last two seconds), the line waits and `data.status` is `queued`.
+An unconfirmed paste also holds the line (`data.queue_reason` is `unconfirmed_input`).
 Prowl never types into a draft. Queued lines go in order once the pane can take them. A pane
 holds at most 50 (`MESSAGE_QUEUE_FULL`). `queued` does not promise delivery: closing the pane,
 the agent exiting, or Prowl quitting drops the line, and nothing tells the sender.
@@ -1169,8 +1151,8 @@ prowl workflow schema [--action] [--json]                          # workflow or
   undeclared verdict, …), listed in `.data.delivery.warnings[]`; it is on disk but the run waits
   for a decision in Prowl (accept, ask again, skip). Empty bodies are `OUTPUT_INVALID`, bodies
   above the step's cap `OUTPUT_TOO_LARGE`, and `strict: true` steps reject issues outright.
-  `agents dispatch-complete` completes only the pane's ordinary dispatch. If only the
-  workflow step is pending, it returns `WORKFLOW_DELIVERY_REQUIRED` with the delivery command.
+  `task done` and `task fail` apply only to the named task. If only the
+  workflow step is pending, `agents dispatch-complete` returns `WORKFLOW_DELIVERY_REQUIRED` with the delivery command.
 - `status` without an argument answers "who am I": the calling pane's active run, its role,
   the step in progress, and — for the role that owes it — the awaited output with its
   requirements and completion commands (`.data.activation`). With a run UUID it reports that
@@ -1581,12 +1563,14 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKTREE_LIST_FAILED` | `worktree list`: the project list did not load in 30 seconds after the launch of Prowl, or the command was cancelled. Try again. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
-| `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one. |
+| `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
 | `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
-| `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
-| `DISPATCH_PENDING` | `agents dispatch` refused: the pane already holds a pending dispatch (`.error.details.record`). Wait for it, or `dispatch-abandon` it, before dispatching again. |
-| `DISPATCH_TARGET_BUSY` | `agents dispatch` refused: the pane's agent is working or blocked (`.error.details.observation`, `.signals`), or its input is not clear (`.error.details.input`: a draft or attachment with its text, input-method composition, a local edit in the last two seconds). Wait for `--until idle`, clear the input on Host, or pass `--on-draft replace` for a `replaceable` draft, then retry. |
-| `DISPATCH_SOURCE_MISMATCH` | `dispatch-abandon` targeted a pending workflow step. Use `workflow cancel <run-id>` to stop the run. Interrupted steps can still be abandoned by ID. |
+| `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
+| `TASK_ID_REQUIRED` | Read the assigned IDs in `.error.details.tasks` and use the one you worked on. |
+| `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |
+| `DISPATCH_TARGET_BUSY` | Another input delivery is in flight, or interactive input is protected. Check the pane before retrying. |
+| `DISPATCH_ALREADY_COMPLETED` | The answer differs from the stored receipt. Check the result by ID. |
+| `DISPATCH_SOURCE_MISMATCH` | The caller does not hold the task, or `dispatch-abandon` targeted a pending workflow step. Use `workflow cancel <run-id>` to stop the run. Interrupted steps can still be abandoned by ID. |
 | `DISPATCH_ALREADY_TERMINAL` | The record completed, is gone or was abandoned with a different reason. Repeating the original abandonment returns the same receipt. |
 | `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
 | `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
@@ -1675,7 +1659,7 @@ fi
   a supported agent's status, blocker, and trustworthy result state; use `prowl list --json`
   when you need all panes, including ordinary shells.
 - Use `prowl agents signal` only from the pane reporting the event; it never targets focus
-  or another pane, and `turn-ended` never substitutes for a `dispatch-complete` receipt. Check
+  or another pane, and `turn-ended` never substitutes for a task receipt. Check
   `.data.signal.binding`: an `unbound` signal is diagnostics only.
 - After launching an agent by hand (`send 'claude'`), wait until `prowl agents --json` lists
   the pane before arming waits or sending prompts: a wait tolerates ten seconds of detector
@@ -1683,7 +1667,7 @@ fi
 - `--until idle|blocked` report the current state (a pre-existing signal needs the detector to
   agree); use `--until changed` to wait for the next turn edge.
 - To give a running agent another task with a receipt, use `agents dispatch <pane> --prompt -`
-  once it is idle — not `send` (no receipt) and not a fresh Profile launch (loses its context).
+  even while the agent is working. Keep the returned task ID.
 - `agents read` returns `pending` while the agent works or is blocked, even if a previous turn
   completed.
 - `--capture` needs shell integration; otherwise `read --wait-stable` or file
