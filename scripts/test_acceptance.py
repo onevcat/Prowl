@@ -121,6 +121,21 @@ class TestInstance(unittest.TestCase):
         process.wait.assert_called_once_with()
         self.assertIsNone(self.app.process)
 
+    def test_restart_cannot_reuse_the_first_override_file(self):
+        overrides = self.app.root / "data/prowl-ghostty-term-program.conf"
+        overrides.write_text("first launch")
+
+        def launch(*args, **kwargs):
+            self.app.socket.touch()
+            process = Mock()
+            process.poll.return_value = None
+            return process
+
+        with patch.object(run.subprocess, "Popen", side_effect=launch), \
+             patch.object(self.app, "run", return_value={"items": []}), \
+             self.assertRaisesRegex(AssertionError, "Ghostty overrides"):
+            self.app.start()
+
     def test_command_results_skip_other_output(self):
         log = self.app.root / "commands.jsonl"
         caller = {"caller": {"pane": {"id": "worker"}}}

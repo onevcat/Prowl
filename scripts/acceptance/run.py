@@ -146,6 +146,9 @@ class Instance:
 
     def start(self):
         require(not self.socket.exists(), "The previous socket is still present")
+        # Each launch must write its own override. A file from the first launch proves nothing.
+        overrides = self.root / "data/prowl-ghostty-term-program.conf"
+        overrides.unlink(missing_ok=True)
         with (self.logs / "app.log").open("a") as log:
             self.process = subprocess.Popen(
                 [self.executable, "-AppleLanguages", "(en)"], env=self.env, cwd=self.root,
@@ -154,8 +157,7 @@ class Instance:
         wait_for("Start the Debug instance", lambda: self.socket.exists() or self.process.poll() is not None, 60)
         require(self.process.poll() is None, "The app exited during startup")
         listing = self.run("list")
-        require((self.root / "data/prowl-ghostty-term-program.conf").is_file(),
-                "The app did not isolate its Ghostty overrides")
+        require(overrides.is_file(), "The app did not isolate its Ghostty overrides")
         require("caller" not in listing, "The controller must be outside all panes")
         return listing["items"]
 
