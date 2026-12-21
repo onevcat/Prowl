@@ -44,7 +44,11 @@ struct ProfileSkillHomes {
 
   enum Slot: Equatable {
     case absent
+    /// A link whose destination, as written, is exactly the absolute source path.
     case installed
+    /// A link that resolves to this app's skill but is written another way (for example relative).
+    /// A pull keeps only the absolute form, so `install` writes it again.
+    case otherSpelling(destination: String)
     /// A link to the same skill in another copy of the app (for example Debug and Release).
     case otherApp(destination: String)
     case broken(destination: String)
@@ -54,7 +58,7 @@ struct ProfileSkillHomes {
 
     var replaceable: Bool {
       switch self {
-      case .absent, .installed, .otherApp, .broken: true
+      case .absent, .installed, .otherSpelling, .otherApp, .broken: true
       case .foreignLink, .realItem, .tracked: false
       }
     }
@@ -63,7 +67,7 @@ struct ProfileSkillHomes {
       switch self {
       case .absent: .notInstalled
       case .installed: .installed
-      case .otherApp: .installedDifferentSource
+      case .otherSpelling, .otherApp: .installedDifferentSource
       case .broken: .broken
       // Never in a result: a home with such a slot is a conflict.
       case .foreignLink, .realItem, .tracked: .installedDifferentSource
@@ -201,10 +205,15 @@ struct ProfileSkillHomes {
         return (linkPath, .tracked)
       }
     }
+    let source = ProwlSkillInstaller.sourcePath(skill)
     let slot: Slot =
-      switch SymlinkInstaller.status(linkPath: linkPath, source: ProwlSkillInstaller.sourcePath(skill)) {
+      switch SymlinkInstaller.status(linkPath: linkPath, source: source) {
       case .notInstalled: .absent
-      case .installed: .installed
+      case .installed:
+        // The shared status compares real paths; a profile slot needs the exact absolute text.
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath)).map { raw in
+          raw == source ? .installed : .otherSpelling(destination: raw)
+        } ?? .installed
       case .broken(_, let destination): .broken(destination: destination)
       case .installedDifferentSource(_, nil): .realItem
       case .installedDifferentSource(_, let destination?):
@@ -229,7 +238,7 @@ struct ProfileSkillHomes {
 
   static func problem(for slot: Slot, path: String) -> Problem? {
     switch slot {
-    case .absent, .installed, .otherApp, .broken:
+    case .absent, .installed, .otherSpelling, .otherApp, .broken:
       return nil
     case .foreignLink(let destination):
       return Problem(

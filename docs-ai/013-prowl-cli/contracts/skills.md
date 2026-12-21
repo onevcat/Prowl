@@ -84,6 +84,10 @@ User scope also covers the Dedicated Homes of profiles ([103.014](../../103-agen
   `INVALID_ARGUMENT`. `--profile` with `--scope project` is `INVALID_ARGUMENT`, and so is a
   `--target` set that does not select the runtime of a named profile.
 
+A hint in a message that gives a command names the profile by its UUID
+(`prowl skills uninstall --profile <UUID>`): names can repeat, and a shell would read quotes or `$`
+in a name. The name is only description text.
+
 Each profile is checked in this order before any change:
 
 1. `agent-profiles` or the home is missing → `skipped` with reason `home_missing`. Prowl never
@@ -103,7 +107,10 @@ Each profile is checked in this order before any change:
    pass the **Prowl app rule** below (for example a `PROWL_SKILLS_DIR` root) → `conflict`, reason
    `source_not_app`, because a pull rejects such a link; use the CLI of the Prowl app. A local
    skills folder accepts any source, and `uninstall` does not check the source.
-4. The slot: absent → install; a link to this app → already installed; a dangling link → replace;
+4. The slot: absent → install; a link whose destination, as written, is exactly the absolute path
+   of this app's skill → already installed; a link that resolves to this app's skill but is written
+   another way (for example relative) → `installed_different_source`, and `install` writes the
+   absolute link again, because a sync keeps only that form; a dangling link → replace;
    a link to the same skill in another copy of the app that passes the Prowl app rule (for example
    Debug and Release) → replace, and `uninstall` removes it; any other link (also a plain
    `Foo.app/Contents/Resources/skills/<skill id>` folder without a Prowl `Info.plist`) or a real
@@ -143,7 +150,7 @@ load content, and `install` shows it as `broken` and replaces it. Any other link
 home link and reports `PROFILE_FILE_CONFLICT`. Before each commit, a sync checks every link with an
 exact exclude line in the same way; if Git would store one, the commit stops with
 `SKILL_LINK_NOT_IGNORED` and nothing is committed or pushed. Moving a local skills folder that holds a link into sync still
-fails; the message says to run `prowl skills uninstall --profile <name>` first, move, then install
+fails; the message says to run `prowl skills uninstall --profile <UUID>` first, move, then install
 again.
 
 Codex with `CODEX_HOME` still reads `$HOME/.agents/skills` (verified with Codex 0.179.0

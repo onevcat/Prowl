@@ -72,7 +72,11 @@ with the app version.
   entry resolves outside the data root (`ProwlSkills.isDanglingAppSkill`); it cannot load content,
   and `prowl skills install` replaces it. A move of a local skills folder
   into sync still rejects every link; only its message changed, and it now names
-  `prowl skills uninstall --profile <name>`.
+  `prowl skills uninstall --profile <UUID>`. Each hint that gives a command names the profile by
+  its UUID; the name is only description text, because names can repeat and a shell reads quotes
+  or `$`. A slot link that resolves to this app but is not the exact absolute path (for example a
+  relative link made by hand) is written again as the absolute link, because a sync keeps only that
+  form.
 - **`list`.** Each skill has a `profiles` array (additive; the schema version stays
   `prowl.cli.skills.v1`). Its status adds `skipped` and `conflict` to the four link statuses,
   with a `reason`: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
@@ -83,7 +87,7 @@ with the app version.
 the managed `skills` link of the home and reports `PROFILE_FILE_CONFLICT`; each later pull reports
 it again and does not link the folder again. No data is lost: the skills folder and the bundled
 links stay in `config/profiles/<UUID>/skills`, and the exclude lines keep the links out of Git.
-Because the home link is already gone, `prowl skills uninstall --profile <name>` no longer finds
+Because the home link is already gone, `prowl skills uninstall --profile <id>` no longer finds
 the links: run it before you switch to the older app. After the switch, delete the `<skill>`
 links in `config/profiles/<UUID>/skills` by hand (and a `skills` folder that a later `install`
 made in the home), then sync again; the next pull links the folder again. A pull of this version

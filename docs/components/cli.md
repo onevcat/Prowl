@@ -952,7 +952,7 @@ directory exists:
   link and that line. A skill folder that the sync repository already tracks is a conflict:
   it is a copy in the repository, and deleting it syncs the deletion to your other Macs. To
   move a local skills folder with links into sync, run `prowl skills uninstall --profile
-  <name>` first, move it, then install again.
+  <id>` first, move it, then install again.
 - Codex with a Dedicated Home still reads `~/.agents/skills` too, so a skill linked into both
   a Codex profile and the `agents` target shows twice in that profile, as it does for the
   `codex` and `agents` targets.
@@ -1590,7 +1590,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `RESOLUTION_NOT_STAGED` (`sync`) | A merge is in progress, and a resolved file is not staged. Stage it with `git add` (or `git rm`), then run the continue command again. |
 | `BEHIND_REMOTE` / `PUSH_REJECTED` (`sync`) | `push`: the remote has commits that this Mac does not have, or it changed during the push. Run `prowl sync` to pull them first. |
 | `REMOTE_BRANCH_MISSING` (`sync`) | The remote branch was deleted. Prowl does not create it again; run `sync setup git` again to start a new backup there. |
-| `SKILL_LINK_NOT_IGNORED` (`sync`) | A bundled skill link of `prowl skills install` in a synced skills folder has its `.git/info/exclude` line, but Git would still store it (a `!` rule in a `.gitignore`, or the link is tracked). Nothing is committed or pushed. Fix the ignore rule, or run `prowl skills uninstall --profile <name>`, then sync again. |
+| `SKILL_LINK_NOT_IGNORED` (`sync`) | A bundled skill link of `prowl skills install` in a synced skills folder has its `.git/info/exclude` line, but Git would still store it (a `!` rule in a `.gitignore`, or the link is tracked). Nothing is committed or pushed. Fix the ignore rule, or run the `prowl skills uninstall --profile <id>` that the message names, then sync again. |
 | `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
 | `FINDINGS_BLOCK_COMMIT` / `FINDINGS_BLOCK_PUSH` (`sync`) | A value that looks like a token or a private key is in the changes or in an outgoing commit. `.error.details.findings[]` names the file and line, and `.error.details.advice` says how to remove it. Ask the user; repeat with `--allow-findings` only when the user confirms that it is not a secret. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |

@@ -456,8 +456,10 @@ final class SkillsProfileHomesTests: XCTestCase {
   }
 
   func testPullStopNamesTheUninstallOfABundledSkillLinkInTheWay() throws {
-    let work = try connectWithSyncedSkills()
-    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    // Two profiles have the same name, so the hint must name the UUID of the one in the way.
+    let ids = try connectWithSyncedSkills(["Work", "Work"])
+    let work = ids[0]
+    _ = try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ids.map(\.uuidString)))
     _ = try sync { try await $0.transfer(.sync, dryRun: false) }
     let remote = try fixture.run(["remote", "get-url", "origin"], in: fixture.paths.config)
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -473,15 +475,38 @@ final class SkillsProfileHomesTests: XCTestCase {
     XCTAssertThrowsError(try sync { try await $0.transfer(.pull, dryRun: false) }) { error in
       let failure = error as? ConfigSyncError
       XCTAssertEqual(failure?.code, ConfigSyncErrorCode.ignoredFileInTheWay, "\(error)")
-      XCTAssertTrue(failure?.message.contains("bundled skill link from `prowl skills install`") == true)
-      XCTAssertTrue(
-        failure?.message.contains("`prowl skills uninstall --profile \"Work\"`") == true, failure?.message ?? "")
+      let message = failure?.message ?? ""
+      XCTAssertTrue(message.contains("bundled skill link of profile \"Work\" from `prowl skills install`"), message)
+      XCTAssertTrue(message.contains("`prowl skills uninstall --profile \(work.uuidString)`"), message)
+      XCTAssertFalse(message.contains(ids[1].uuidString), message)
     }
     XCTAssertEqual(try destination(slot(work, "prowl-cli")), skillPath("prowl-cli"), "The stop changes nothing")
 
-    _ = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: ["Work"]))
+    _ = try uninstalled(SkillsChangeRequest(skillIDs: ["prowl-cli"], profiles: [work.uuidString]))
     _ = try sync { try await $0.transfer(.pull, dryRun: false) }
     XCTAssertEqual(try Data(contentsOf: URL(filePath: slot(work, "prowl-cli")).appending(path: "SKILL.md")), Data("copy".utf8))
+  }
+
+  func testRelativeLinkToThisAppIsWrittenAgainAsAbsoluteAndSyncKeepsIt() throws {
+    let work = try connectWithSyncedSkills()
+    // A hand-made link that resolves to this app's skill, from config/profiles/<UUID>/skills.
+    let link = portableSkills(work).appending(path: "prowl-cli").path
+    try files.createSymbolicLink(
+      atPath: link, withDestinationPath: "../../../../../Prowl.app/Contents/Resources/skills/prowl-cli")
+    XCTAssertTrue(isDirectory(link), "The relative link resolves to the skill")
+    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .installedDifferentSource)
+
+    let change = try XCTUnwrap(try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first)
+    XCTAssertEqual(change.status, .done)
+    XCTAssertEqual(change.results.map(\.before), [.installedDifferentSource])
+    XCTAssertEqual(change.results.map(\.after), [.installed])
+    XCTAssertEqual(try destination(link), skillPath("prowl-cli"), "The slot is now the absolute link")
+
+    let report = try sync { try await $0.transfer(.sync, dryRun: false) }
+    XCTAssertFalse(report.warnings.contains { $0.code == SyncWarning.profileFileConflict }, "\(report.warnings)")
+    XCTAssertEqual(
+      try files.destinationOfSymbolicLink(atPath: display(skillsFolder(work))), portableSkills(work).path,
+      "The pull keeps the managed home link")
   }
 
   func testStatusRejectsATrackedSkillLink() throws {
@@ -558,7 +583,8 @@ final class SkillsProfileHomesTests: XCTestCase {
 
     XCTAssertThrowsError(try sync { try await $0.moveProfileFile(skillsFile) }) { error in
       let message = (error as? ConfigSyncError)?.message ?? "\(error)"
-      XCTAssertTrue(message.contains("prowl skills uninstall --profile \"Work\""), message)
+      XCTAssertTrue(message.contains("`prowl skills uninstall --profile \(work.uuidString)`"), message)
+      XCTAssertTrue(message.contains("of profile \"Work\""), message)
     }
     XCTAssertEqual(try destination(slot(work, "prowl-cli")), skillPath("prowl-cli"), "The failed move keeps the link")
   }

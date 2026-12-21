@@ -99,10 +99,14 @@ extension GitConfigSyncBackend {
     let staged = candidates.filter { results[$0]?.ignored != true }
     guard !staged.isEmpty else { return }
     let described = staged.map { path in results[path]?.rule.map { "\(path) (\($0))" } ?? "\(path) (tracked)" }
+    let profiles = paths.savedProfiles()
+    let commands = Set(staged.map { $0.split(separator: "/").map(String.init)[1] }).sorted().map { directory in
+      "`prowl skills uninstall --profile \(profiles.first { $0.directory == directory }?.id.uuidString ?? directory)`"
+    }
     throw ConfigSyncError(
       ConfigSyncErrorCode.skillLinkNotIgnored,
       "Git would store the skill link \(described.joined(separator: ", ")), which is a path on this Mac. "
-        + "Nothing is committed. Fix the ignore rule, or run `prowl skills uninstall --profile <name>`, "
+        + "Nothing is committed. Fix the ignore rule, or run \(commands.joined(separator: " and ")), "
         + "then sync again.")
   }
 }

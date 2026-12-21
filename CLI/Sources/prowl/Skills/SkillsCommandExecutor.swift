@@ -479,7 +479,8 @@ extension SkillsCommandExecutor {
     switch slot {
     case .absent: return entry(path: path, .notInstalled)
     case .installed: return entry(path: path, .installed)
-    case .otherApp(let destination): return entry(path: path, .installedDifferentSource, destination: destination)
+    case .otherApp(let destination), .otherSpelling(let destination):
+      return entry(path: path, .installedDifferentSource, destination: destination)
     case .broken(let destination): return entry(path: path, .broken, destination: destination)
     case .foreignLink(let destination): return entry(path: path, .conflict, reason: .occupied, destination: destination)
     case .realItem: return entry(path: path, .conflict, reason: .occupied)

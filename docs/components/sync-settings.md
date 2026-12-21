@@ -45,7 +45,7 @@ replaces a link on save can leave a separate local file.
   Keep the generated `skills/.gitignore` so Git can store an empty folder and skip
   the Codex system skills. Resolve links, embedded repositories and ignored user
   files before moving a skills folder. For a skill link from `prowl skills install`,
-  run `prowl skills uninstall --profile <name>`, move the folder, then install again:
+  run `prowl skills uninstall --profile <id>` (the profile UUID), move the folder, then install again:
   in a synced folder the link stays on this Mac through `.git/info/exclude`.
 - Switching between Codex and Claude Code keeps the same profile ID, home and
   skills. Prowl does not copy instructions between formats. A synced instruction

@@ -243,9 +243,9 @@ private nonisolated struct ProfileItem {
   private var skillLinkInFolder: ConfigSyncError {
     ConfigSyncError(
       ConfigSyncErrorCode.failed,
-      "Cannot move \(local.path): links are in the folder, for example a skill link from `prowl skills install`. "
-        + "Run `prowl skills uninstall --profile \"\(file.profileName)\"` first, move the folder, "
-        + "then run `prowl skills install --profile \"\(file.profileName)\"` again.")
+      "Cannot move \(local.path) of profile \"\(file.profileName)\": links are in the folder, for example a skill "
+        + "link from `prowl skills install`. Run `prowl skills uninstall --profile \(file.profileID.uuidString)` "
+        + "first, move the folder, then run `prowl skills install --profile \(file.profileID.uuidString)` again.")
   }
 
   /// `allowsSkillLinks`: a synced folder can hold the excluded links of `prowl skills install`.
