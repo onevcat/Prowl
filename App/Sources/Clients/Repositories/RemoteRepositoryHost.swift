@@ -162,6 +162,10 @@ nonisolated struct RemoteRepositoryHost: Sendable {
     await GitClient.local.isValidBranchName(name, for: URL(filePath: "/", directoryHint: .isDirectory))
   }
 
+  func commitID(of ref: String, at path: String) async throws -> String? {
+    try await git.commitID(of: ref, for: Self.url(path))
+  }
+
   func branchRefs(at path: String) async throws -> [String] {
     try await git.branchRefs(for: Self.url(path))
   }
@@ -199,6 +203,11 @@ nonisolated struct RemoteRepositoryHost: Sendable {
     try await git.isBareRepository(for: Self.url(path))
   }
 
+  /// One command on the host, as on this Mac.
+  func createBranch(named name: String, at path: String, startPoint: String) async throws {
+    try await git.createBranch(named: name, for: Self.url(path), startPoint: startPoint)
+  }
+
   /// The same rules as the local host: a branch that does not exist is not found, and
   /// `main`, `master` and the default branch of `origin` are protected. The local host
   /// ignores a failed default-branch read; here it fails the deletion, because a dropped
@@ -209,13 +218,32 @@ nonisolated struct RemoteRepositoryHost: Sendable {
     guard !name.isEmpty else { return .notRequested }
     let normalizedName = name.lowercased()
     guard try await localBranchNames(at: path).contains(normalizedName) else { return .notFound }
+    guard try await !protectedBranchNames(at: path).contains(normalizedName) else { return .protected }
+    try await runGit(["-C", path, "branch", force ? "-D" : "-d", name], operation: .branchDelete)
+    return .deleted
+  }
+
+  /// `main`, `master`, and the default branch of `origin`, lowercased. A failed read of the
+  /// default branch fails, as for `deleteLocalBranch`.
+  func protectedBranchNames(at path: String) async throws -> Set<String> {
     var protectedNames: Set<String> = ["main", "master"]
     if let defaultBranch = try await originDefaultBranch(at: path) {
       protectedNames.insert(defaultBranch.lowercased())
     }
-    guard !protectedNames.contains(normalizedName) else { return .protected }
-    try await runGit(["-C", path, "branch", force ? "-D" : "-d", name], operation: .branchDelete)
-    return .deleted
+    return protectedNames
+  }
+
+  /// One command on the host each, as on this Mac.
+  func checkedOutBranchRefs(at path: String) async throws -> Set<String> {
+    try await git.checkedOutBranchRefs(for: Self.url(path))
+  }
+
+  func deleteBranch(named name: String, ifAt commit: String, at path: String) async throws {
+    try await git.deleteBranch(named: name, ifAt: commit, for: Self.url(path))
+  }
+
+  func removeBranchConfig(named name: String, at path: String) async throws {
+    try await git.removeBranchConfig(named: name, for: Self.url(path))
   }
 
   /// The branch that `refs/remotes/origin/HEAD` names; nil when it is not set.

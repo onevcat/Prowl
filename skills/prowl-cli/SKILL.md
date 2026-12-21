@@ -208,6 +208,26 @@ pane="$(prowl create tab "$worktree" --json | jq -r '.data.target.pane.id')"
 
 Pass the `worktree.id` (its path) from `prowl list --json`: `worktree.name` is the checked-out branch for Git worktrees and stops matching after a checkout, and a hand-typed path is easy to get wrong. Without a worktree, the tab goes to the worktree of your own pane. `--path` sets the directory that the tab starts in, and it can be outside the worktree: `prowl create tab --path . --profile <name>` starts an agent in the current directory, which does not have to be a project. `prowl open /path` is navigation — it may reuse an existing pane — so use `create tab`/`create pane` when you need a guaranteed new shell.
 
+Create a worktree for a task, then start work in it. The command runs in the background: it does not change the selection, the focus or the front window, so it is safe while a person works in the app.
+
+```bash
+wt="$(prowl worktree create "$repository" --branch fix/login --base origin/main --fetch --json)"
+worktree="$(printf '%s\n' "$wt" | jq -r '.data.worktree.id')"
+printf '%s\n' "$wt" | jq -r '.data.warnings[]? | "\(.code): \(.message)"'
+pane="$(prowl create tab "$worktree" --json | jq -r '.data.target.pane.id')"
+```
+
+`$repository` is a repository id, path or name, or one of its worktrees (`.` works inside one). Always pass `--branch`: the branch is the key that finds the worktree again when the command stops before it answers. Omit `--base` to use the base ref of the repository settings. Use this command and not `git worktree add`: Prowl applies the copy rules and the setup script of the repository, and the first tab runs that script. The command returns when that tab exists, so the tab that you create next does not replace it. Check `.data.warnings`: `fetch_failed` means that the base ref can be out of date. A creation that copies many files can take minutes; the command has no time limit, and it continues in the app when you stop it (for example when your tool call times out). Create a worktree only when the task needs one.
+
+After a run that stopped before it answered, do not create again at once. First look for the branch in `prowl list`; when it is there, the first run made it:
+
+```bash
+worktree="$(prowl list --json | jq -r --arg branch fix/login --arg root "$root_path" \
+  '[.data.items[].worktree | select(.name == $branch and .root_path == $root)][0].id // empty')"
+```
+
+`$root_path` is `.worktree.root_path` of the repository, as `prowl list --json` shows it. When the branch is not there, run the same `worktree create` again. `BRANCH_ALREADY_EXISTS` then means that the first run still works on it: wait, and look in `prowl list` again. A request does not join a creation that runs.
+
 Run a command and capture its output and exit code:
 
 ```bash
@@ -258,6 +278,7 @@ Key fields by command:
 - `profiles add` / `profiles update` → `.data.profile` (the `profiles list` item, with its new `.revision`); `add` also has `.data.created`.
 - `projects suggest` → `.data.suggestions[]` with `.path`, `.name`, `.parent_path`, `.modified_at`. `folders list [path]` → `.data.{path,parent_path}` and `.data.entries[]` with `.name`, `.path`, `.is_repository`, `.is_accessible`, `.already_added`, `.needs_mac`.
 - `projects resolve <path>` (changes nothing) → `.data.{root,name,kind,already_added}`; `projects add <path> --expected-root <root>` → the same fields and `.data.worktree_id` for `create tab`. A relative path starts at the current directory. Add a project only when the user asks for it.
+- `worktree create <repository> [--branch <name>] [--base <ref>] [--fetch]` → `.data.worktree.{id,name,path,root_path,kind}` (give `.id` to `create tab`), `.data.base_ref` (absent for `HEAD`), optional `.data.warnings[]` with `.code` (`fetch_failed`) and `.message`.
 - `canvas show|hide|layout|fit|status` → `.data.{action,showing,card_count}` and `.data.layout` (`arrange`|`organize`|`tile`|`freeform`, absent until Canvas laid out cards). After creating several agent tabs for a person to watch, `prowl canvas layout tile --show` tiles them; Canvas keeps tiling as tabs come and go. `layout`/`fit` without `--show` fail with `CANVAS_NOT_SHOWING` while Canvas is hidden — do not switch views the person did not ask for.
 
 `detection_reason` explains the final status; `screen_reason` explains the screen classifier.
@@ -333,6 +354,7 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `PROFILE_CONFLICT`: the Profile changed after you read it. Re-run `prowl profiles list --json`, take the new `.revision`, and repeat the change if it still applies.
 - `UNRESTRICTED_NEEDS_CONFIRMATION`: the Profile would run unrestricted (`.error.details.cause`). Do not add `--confirm-unrestricted` by yourself; ask the user first.
 - `FOLDER_NEEDS_MAC`: the folder is in a location that macOS protects (Desktop, Documents, Downloads, Library, a volume), and Prowl could not read it. `.error.details.reason` says why: `denied` (the user allows Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac; the user answers there, then you try again) or `not_tried` (ask the user to add the folder in Prowl on the Mac). `PROJECT_TARGET_CHANGED`: the folder now makes another project root; run `projects resolve` again and confirm the new `.data.root`.
+- `worktree create`: `TARGET_NOT_UNIQUE` means that the reference matches more than one repository (a branch such as `main`); repeat the command with an `id` from `.error.details.candidates[]`. `NOT_GIT_REPOSITORY`: the target is a plain folder. `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS`: choose another `--branch` (the second also means that another creation of the branch runs now; after a stopped run, look for the branch in `prowl list` first). `BRANCH_ALREADY_EXISTS` with `.error.details.kept_branch`: `git branch` failed (the git error is in `.error.details.output_tail`) and the branch exists now; it can be from this attempt or from another tool, so Prowl did not delete it: tell the user, or check it before you use or delete it. `BASE_REF_NOT_FOUND`: the base ref names no commit, and nothing was created; pass an existing ref, or `--fetch`. `WORKTREE_CREATE_FAILED`: read `.error.details.output_tail` (the end of the git output); `.error.details.kept_branch` names a branch that Prowl kept, because it could not prove that the branch is its own, unchanged, and not checked out: tell the user, or check it (`git log`, `git worktree list`) and delete it with `git branch -D` only when nothing needs it; with `.error.details.created`, the worktree exists at `.error.details.path` (Prowl did not load it, or did not open its first tab, in time), so do not create it again; use `.error.details.id` for `create tab` when it is there.
 - `NO_ACTIVE_PANE`: focused-pane targeting found nothing — pass `--pane`. `SOURCE_REQUIRED`: a caller-owned command (`agents signal`, `workflow run` with a `current` role) could not map process ancestry to a Prowl pane.
 - `EMPTY_INPUT`, `INVALID_ARGUMENT`, `UNSUPPORTED_KEY`, `INVALID_REPEAT`: fix the arguments (`prowl <cmd> --help`).
 - `CAPTURE_UNSUPPORTED`: drop `--capture` and use `read --wait-stable` or file redirection.
@@ -384,4 +406,4 @@ the required briefing through the workflow protocol. See `components/handoff.md`
 
 ## Command Set
 
-`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.
+`list`, `agents`, `agents read`, `agents signal`, `agents dispatch`, `agents dispatch-complete`, `agents dispatch-abandon`, `agents wait`, `profiles list|runtimes|add|update`, `projects suggest|resolve|add`, `folders list`, `worktree create`, `skills list|install|uninstall|path` (local-only), `sync`, `sync setup git|status|pull|push|abort|disconnect` (local-only), `workflow list|run|status|deliver|cancel` (`workflow validate|schema` local-only), `read`, `send`, `key`, `focus`, `canvas show|hide|layout|fit|status`, `create tab`, `create pane`, `close`, and `open` (default). There is no CLI `quit`; close temporary tabs or panes with an explicit `close`. `tab create`, `tab close`, and `pane close` remain deprecated aliases for one release; `handoff` remains for one release as a non-executing `HANDOFF_RETIRED` stub.

@@ -63,6 +63,17 @@ nonisolated public enum CLIErrorCode {
   /// `projects add`: the folder makes another root than the `expected_root` of the request.
   public static let projectTargetChanged = "PROJECT_TARGET_CHANGED"
 
+  // Worktree
+  /// `worktree create`: the branch name is empty, has a space, or is not a valid Git branch name.
+  public static let branchNameInvalid = "BRANCH_NAME_INVALID"
+  /// `worktree create`: the repository already has a branch or a worktree with the name.
+  public static let branchAlreadyExists = "BRANCH_ALREADY_EXISTS"
+  /// `worktree create`: the base ref does not name a commit. Nothing was created.
+  public static let baseRefNotFound = "BASE_REF_NOT_FOUND"
+  /// `worktree create`: the target is a plain folder or a workspace, which has no worktrees.
+  public static let notGitRepository = "NOT_GIT_REPOSITORY"
+  public static let worktreeCreateFailed = "WORKTREE_CREATE_FAILED"
+
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"
   /// `canvas layout|fit` while Canvas is hidden and `--show` was not given.
