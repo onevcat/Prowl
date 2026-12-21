@@ -239,18 +239,23 @@ pane="$(prowl create tab "$worktree" --json | jq -r '.data.target.pane.id')"
 
 `$repository` is a repository id, path or name, or one of its worktrees (`.` works inside one). Always pass `--branch`: the branch is the key that finds the worktree again when the command stops before it answers. Omit `--base` to use the base ref of the repository settings. Use this command and not `git worktree add`: Prowl applies the copy rules and the setup script of the repository, and the first tab runs that script. The command returns when that tab exists, so the tab that you create next does not replace it. Check `.data.warnings`: `fetch_failed` means that the base ref can be out of date. A creation that copies many files can take minutes; the command has no time limit, and it continues in the app when you stop it (for example when your tool call times out). Create a worktree only when the task needs one.
 
-After a run that stopped before it answered, do not create again at once. A worktree with the branch name is not proof that this run made it: it can be older, or archived. So save the ids before the create, and look for a new worktree after the stop:
+After a run that stopped before it answered, do not create again at once. A worktree with the branch name is not proof that this run made it: it can be older, archived, or from another tool. Save the ids before the create, and after the stop list each worktree with the branch name:
 
 ```bash
 # Before the create:
 before="$(prowl worktree list "$repository" --include-archived --json | jq -c '[.data.items[].worktree.id]')"
 # After a stopped run:
-worktree="$(prowl worktree list "$repository" --include-archived --json \
-  | jq -r --arg branch fix/login --argjson before "$before" \
-  '[.data.items[] | select(.worktree.name == $branch and (.archived | not) and (.worktree.id | IN($before[]) | not))][0].worktree.id // empty')"
+matches="$(prowl worktree list "$repository" --include-archived --json \
+  | jq -c --arg branch fix/login --argjson before "$before" \
+  '[.data.items[] | select(.worktree.name == $branch)
+    | {id: .worktree.id, path: .worktree.path, archived, new: (.worktree.id | IN($before[]) | not)}]')"
 ```
 
-A new worktree that is not archived is the result of the first run: use its id. A worktree with the branch that was in the list before, or that is archived, is not from this run: stop and ask the user. When there is no match, run the same `worktree create` again. `BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, or that the branch exists without a worktree: wait a few seconds and look again. When there is still no new worktree, stop and check the branch (`git branch --list <name>`) before you do more. A request does not join a creation that runs.
+- `[]`: no worktree has the branch. Run the same `worktree create` again. `BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, or that the branch exists without a worktree: wait a few seconds and list again. When there is still no match, stop and check the branch (`git branch --list <name>`).
+- One match with `new: true` and `archived: false`: a candidate from the first run, not a proof (the first list can miss a worktree that Prowl did not load yet, for example on a remote host). Confirm it before you use its id: its `HEAD` is the base commit that you asked for, and the task knows of no other user of it. When you cannot confirm it, ask the user.
+- Any other result (an old id, an archived worktree, more than one match): stop and ask the user. Do not use it and do not create again.
+
+A request does not join a creation that runs.
 
 List the worktrees of a repository, also those without a pane (`prowl list` shows only worktrees with a pane):
 

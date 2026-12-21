@@ -767,15 +767,19 @@ git -C <repository> branch -D <kept_branch>
 The creation has no time limit, because a copy of many files can take minutes. When you
 stop the command (for example at the time limit of an agent tool), the creation continues
 in the app. A worktree with the branch as its `name` is not proof that the first run made
-it: it can be older, or archived. So save the ids of
-`prowl worktree list <repository> --include-archived --json` before the creation. Before you
-try again, list again: a new worktree with the branch that is not archived is the result of
-the first run, so use its `id`. A worktree with the branch that was there before, or that is
-archived, is not from this run: stop and check it. When there is none, run the same command
-again. `BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, or that
-the branch exists without a worktree: wait and look again, and when there is still no new
-worktree, check the branch (`git branch --list <name>`). A request does not join a creation
-that runs.
+it: it can be older, archived, or from another tool. So save the ids of
+`prowl worktree list <repository> --include-archived --json` before the creation. After a
+stop, list again and look at each worktree with the branch:
+
+- None: run the same command again. `BRANCH_ALREADY_EXISTS` then means that the first run
+  still holds the name, or that the branch exists without a worktree: wait and look again,
+  and when there is still none, check the branch (`git branch --list <name>`).
+- One that is new and not archived: a candidate from the first run. Confirm it (its `HEAD`
+  is the base commit, and nothing else uses it) before you use its `id`. The first list can
+  miss a worktree that Prowl did not load yet, so a new id alone is no proof.
+- Anything else (an old one, an archived one, more than one): stop and check by hand.
+
+A request does not join a creation that runs.
 
 ### `prowl worktree archive`
 

@@ -147,17 +147,20 @@ it was, and the success payload has a `fetch_failed` warning.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
   in the app. `prowl list` does not show a worktree without a tab; `worktree list` and the
   sidebar show the result. A worktree with the branch as its `name` is no proof that the
-  stopped run made it: it can be older, or archived (an archived worktree keeps its branch,
-  and the default list leaves it out). To try again safely, the caller saves the ids of
-  `prowl worktree list <repository> --include-archived --json` before the creation and
-  passes the same `--branch` again. After a stop it lists again: a worktree with the branch
-  that is new and not archived is the result of the first run, so it uses its `id`. A
-  worktree with the branch that was in the list before, or that is archived, is not from
-  this run: the caller stops and checks it. When there is none, a new `worktree create`
-  either makes it, or fails with `BRANCH_ALREADY_EXISTS` while the first run still holds
-  the name or when the branch exists without a worktree; then the caller waits and lists
-  again, and checks the branch when there is still no new worktree. A request does not join
-  a creation that runs: each request is one attempt.
+  stopped run made it: it can be older, archived (an archived worktree keeps its branch, and
+  the default list leaves it out), or from another tool. To try again safely, the caller
+  saves the ids of `prowl worktree list <repository> --include-archived --json` before the
+  creation and passes the same `--branch` again. After a stop it lists each worktree with
+  the branch:
+  - None: a new `worktree create` either makes it, or fails with `BRANCH_ALREADY_EXISTS`
+    while the first run still holds the name or when the branch exists without a worktree;
+    then the caller waits and lists again, and checks the branch when there is still none.
+  - One that is new and not archived: a candidate, not a proof. The first list can miss a
+    worktree that the app did not load yet (a remote poll). The caller confirms it (its
+    `HEAD` is the base commit, and nothing else uses it) before it uses the `id`.
+  - Any other result: the caller stops and checks by hand.
+
+  A request does not join a creation that runs: each request is one attempt.
 
 ## Success
 
