@@ -241,6 +241,35 @@ struct BackgroundWorktreeArchiveTests {
     #expect(fixture.delegates.value.isEmpty)
   }
 
+  /// A `worktree create` made the worktree and still waits for its load or its first tab.
+  /// An archive then is refused, in the app as for the CLI, and the creation is as it was.
+  @Test func aWorktreeThatACreationStillSetsUpIsRefused() async {
+    var state = makeLoadedState()
+    let creationID = UUID()
+    state.awaitedBackgroundWorktreeCreationIDs = [creationID]
+    state.backgroundWorktreeCreationOutcomes[creationID] = .created(
+      .init(worktree: topic, repositoryID: repository.id, baseRef: "", fetchFailure: nil))
+    let fixture = ArchiveFixture()
+    let store = fixture.makeStore(initialState: state)
+    let requestID = UUID()
+
+    #expect(
+      store.state.worktreeArchiveReadiness(worktreeID: topic.id, repositoryID: repository.id) == .refused(.creating))
+    await store.send(archive(requestID))
+    #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .failed(.creating, outputTail: []))
+    await store.send(.worktreeLifecycle(.requestArchiveWorktree(topic.id, repository.id)))
+    #expect(store.state.alert == alertOfThePerson)
+    // Another worktree of the repository is not held.
+    #expect(store.state.worktreeArchiveReadiness(worktreeID: other.id, repositoryID: repository.id) == .ready)
+    await store.finish()
+    #expect(store.state.archivedWorktrees.isEmpty)
+    #expect(fixture.script.directories.value.isEmpty)
+
+    // Once the creation has answered, the archive can start.
+    await store.send(.worktreeCreation(.backgroundCreationOutcomeConsumed(creationID)))
+    #expect(store.state.worktreeArchiveReadiness(worktreeID: topic.id, repositoryID: repository.id) == .ready)
+  }
+
   // MARK: - Remote worktrees
 
   /// The app does not run the archive script on a remote host. A background archive

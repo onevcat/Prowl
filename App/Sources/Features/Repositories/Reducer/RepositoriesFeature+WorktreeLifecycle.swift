@@ -749,8 +749,20 @@ extension RepositoriesFeature.State {
     guard let worktree = repository.worktrees[id: worktreeID] else { return .refused(.worktreeNotFound) }
     if isMainWorktree(worktree) { return .refused(.mainWorktree) }
     if deletingWorktreeIDs.contains(worktreeID) { return .refused(.deleting) }
+    if isAwaitedBackgroundCreation(worktree) { return .refused(.creating) }
     if archivingWorktreeIDs.contains(worktreeID) { return .refused(.archiving) }
     return isWorktreeArchived(worktreeID) ? .alreadyArchived : .ready
+  }
+
+  /// Whether a background creation made the worktree, and its caller still waits: for the
+  /// load or for the first tab, which runs the setup script. An archive then would close
+  /// that tab, or take the worktree away from the creation before it answers.
+  private func isAwaitedBackgroundCreation(_ worktree: Worktree) -> Bool {
+    backgroundWorktreeCreationOutcomes.values.contains { outcome in
+      guard case .created(let created) = outcome else { return false }
+      return created.worktree.id == worktree.id
+        || RepositoriesFeature.isSameDestination(created.worktree.location, worktree.location)
+    }
   }
 
   /// Keeps the outcome for its caller. A caller that gave up does not take it, so it is not

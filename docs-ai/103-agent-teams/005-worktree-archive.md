@@ -20,3 +20,6 @@ The suite also checks a script failure, a retry during a save and removal of a r
 The protection rule is the one for `prowl close`. A plain command that sends no progress
 can still lose its terminal. See [013.003](../013-prowl-cli/003-worktree-command.md) for
 this limit and the decisions for a repository that leaves during an archive.
+
+A worktree that a `worktree create` still sets up is refused with `WORKTREE_BUSY`
+(`creating`).

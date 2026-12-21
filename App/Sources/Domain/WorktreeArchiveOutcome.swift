@@ -11,6 +11,9 @@ nonisolated enum WorktreeArchiveFailure: Equatable, Sendable {
   /// An archive of the worktree runs, for example its archive script.
   case archiving
   case deleting
+  /// A creation for a caller that waits (`prowl worktree create`) has made the worktree,
+  /// and has not answered yet: it waits for the load or for the first tab.
+  case creating
   case repositoryBeingRemoved
   /// The archive script failed. `exitCode` is nil when the script did not start or its
   /// process gave no exit code.

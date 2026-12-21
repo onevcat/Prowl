@@ -727,8 +727,8 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   also your own pane when you run inside the worktree; then you can lose the answer.
 - The main worktree (`WORKTREE_IS_MAIN`), a plain folder or a workspace
   (`NOT_GIT_REPOSITORY`), and a worktree that another operation holds (`WORKTREE_BUSY`, with
-  `.error.details.reason`: `archiving`, `deleting`, `repository_removing`) are refused, also
-  with `--force`.
+  `.error.details.reason`: `archiving`, `creating` (a `worktree create` for it has not
+  returned yet), `deleting`, `repository_removing`) are refused, also with `--force`.
 - A worktree that is archived already is a success with an `already_archived` warning, so a
   repeat is safe. That success also waits until the list is saved and the terminals are
   closed. For a remote worktree the archive script does not run; the result has an
@@ -1373,7 +1373,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. |
 | `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch); without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
 | `WORKTREE_IS_MAIN` | `worktree archive`: the target is the main worktree. It cannot be archived, also with `--force`. |
-| `WORKTREE_BUSY` | `worktree archive`: another operation holds the worktree. `.error.details.reason` is `archiving` (an archive runs: wait, then check with `list`), `deleting`, or `repository_removing`. |
+| `WORKTREE_BUSY` | `worktree archive`: another operation holds the worktree. `.error.details.reason` is `archiving` (an archive runs: wait, then check with `list`), `creating` (a `worktree create` for it has not returned yet), `deleting`, or `repository_removing`. |
 | `WORKTREE_PROTECTED` | `worktree archive` without `--force`: the archive would close terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`, `long_running_command`, `recent_input`). Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
 | `ARCHIVE_SCRIPT_FAILED` | `worktree archive`: the archive script of the repository failed. The worktree is not archived and its terminals stay. `.error.details.output_tail` has the last lines of the script, `.error.details.exit_code` its exit code. |
 | `WORKTREE_ARCHIVE_FAILED` | `worktree archive` failed for another reason. With `.error.details.archived`, Prowl archived the worktree, but did not save the list or close the terminals in 10 seconds: do not archive it again. Without details: the project list did not load, or the worktree was removed while its archive ran. |

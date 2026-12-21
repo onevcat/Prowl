@@ -258,6 +258,8 @@ extension WorktreeCommandHandler {
       return busy(.archiving, "An archive of \(name) runs now.")
     case .deleting:
       return busy(.deleting, "\(name) is being deleted.")
+    case .creating:
+      return busy(.creating, "\(name) is being created: its creation has not ended yet.")
     case .repositoryBeingRemoved:
       return busy(.repositoryRemoving, "The repository \(repository) is being removed.")
     case .interrupted:

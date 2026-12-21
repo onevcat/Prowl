@@ -238,8 +238,10 @@ worktree that is busy. The meaning is that of `prowl close --force`.
 - **Refusals.** Before anything else, in this order: the repository is being removed
   (`WORKTREE_BUSY`, `repository_removing`); the target is a plain folder or a workspace
   (`NOT_GIT_REPOSITORY`); the target is the main worktree (`WORKTREE_IS_MAIN`); the worktree
-  is being deleted (`WORKTREE_BUSY`, `deleting`); an archive of the worktree runs
-  (`WORKTREE_BUSY`, `archiving`). A refusal has no effect.
+  is being deleted (`WORKTREE_BUSY`, `deleting`); a `worktree create` made the worktree and
+  has not answered yet, because it waits for the load or for the first tab
+  (`WORKTREE_BUSY`, `creating`); an archive of the worktree runs (`WORKTREE_BUSY`,
+  `archiving`). A refusal has no effect. The archive in the app has the same refusals.
 - **Limit of `repository_removing`.** The app marks a repository as "being removed" only
   while a removal still does work (the removal of a workspace together with its files).
   The removal of a Git repository from Prowl ends that mark in the same step, before the
@@ -342,7 +344,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `TARGET_NOT_UNIQUE` | The reference matches more than one worktree. `details.candidates[]` has `id`, `name` and `path` |
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `WORKTREE_IS_MAIN` | The target is the main worktree of its repository |
-| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `deleting` or `repository_removing` |
+| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting` or `repository_removing` |
 | `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`, `long_running_command`, `recent_input`) |
 | `ARCHIVE_SCRIPT_FAILED` | The archive script failed. The worktree is not archived, and its terminals stay. `details.output_tail` has the last lines of the script (at most 20, oldest first) and `details.exit_code` its exit code; `details` is absent when the script gave neither |
 | `WORKTREE_ARCHIVE_FAILED` | The archive failed for another reason; see below |

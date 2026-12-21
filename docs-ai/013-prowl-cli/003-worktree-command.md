@@ -48,7 +48,7 @@ An orchestrating agent archives a worktree that it has finished with. `unarchive
 | Execution | In the background: no alert, no toast, no change of the focus, and an alert that the person looks at stays. The selection moves, by the rule of the app, only when the archived worktree is the selected one |
 | One archive path | `archiveWorktreeInBackground` and `archiveWorktreeConfirmed` start the same function (`beginWorktreeArchive`). The script effect, `archiveScriptSucceeded`, `archiveScriptFailed` and `archiveWorktreeApply` are the actions of the app. `backgroundWorktreeArchives[worktreeID]` names the request that owns an archive in flight; only one archive runs for a worktree (`archivingWorktreeIDs`), so the owner tells a background archive from one of the app without a change of those actions |
 | `<worktree>` | A worktree id, path or name, with the rules of `create` (id or path before name, `.` and `..`, `alias:/path`, no local preference). The matches are not merged by repository: a name in two worktrees is `TARGET_NOT_UNIQUE` with the candidate ids. A plain folder or a workspace resolves, and is then refused |
-| Refusals | One function, `State.worktreeArchiveReadiness`, serves the handler, the reducer, and the archive requests of the app (`requestArchiveWorktree(s)`): `NOT_GIT_REPOSITORY`, `WORKTREE_IS_MAIN`, and `WORKTREE_BUSY` with `details.reason` (`archiving`, `deleting`, `repository_removing`). No refusal has an effect |
+| Refusals | One function, `State.worktreeArchiveReadiness`, serves the handler, the reducer, and the archive requests of the app (`requestArchiveWorktree(s)`): `NOT_GIT_REPOSITORY`, `WORKTREE_IS_MAIN`, and `WORKTREE_BUSY` with `details.reason` (`archiving`, `creating`, `deleting`, `repository_removing`). `creating`: `backgroundWorktreeCreationOutcomes` has a `created` outcome for the worktree, so a `worktree create` still waits for its load or its first tab. No refusal has an effect |
 | Protected terminal work | The archive closes each terminal of the worktree without a question (`prune` to `closeAllSurfaces`). Without `--force`, the handler asks `WorktreeTerminalState.closeProtectedPanes()`, which runs `closeProtectionCandidates` and `TerminalCloseConfirmationPolicy.decision` for each pane of each tab. A protected pane refuses the archive with `WORKTREE_PROTECTED` and `details.panes`; no script runs. `--force` skips this check and no other check, as `prowl close --force`. The check and the start are in one main-actor step without a suspension. The check runs once: the script time is not checked again, as in the app |
 | Archive script | It runs as in the app, without a time limit. A failure archives nothing and closes no terminal: `ARCHIVE_SCRIPT_FAILED` with `details.output_tail` (at most 20 lines) |
 | Remote worktree | The app does not run the archive script there. The command archives, shows no toast, and gives an `archive_script_skipped` warning only when the repository has an archive script: without one, nothing was skipped |
@@ -172,6 +172,10 @@ Facts from the implementation:
   the skill. Protection of a plain command needs a new signal for `close` and `archive`
   together (for example Ghostty `needsConfirmQuit`), which is separate work.
 - Review round 2 (PR #1253):
+  - An archive while a `worktree create` still waited for its load or its first tab could
+    close that tab. The refusal `creating` reads the outcome of the creation, which stays
+    until the create command answers. `pendingSetupScriptWorktreeIDs` is not that signal:
+    only a tab with a setup script clears it, so it stays for a repository without one.
   - The archive, the unarchive, the delete, and the prune of a load each saved the whole
     archived list in a separate effect, so an older list could land after a newer one and
     drop an archive. Each save now uses `CancelID.archivedWorktreesSave` with

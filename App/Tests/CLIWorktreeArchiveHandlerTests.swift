@@ -299,6 +299,8 @@ struct CLIWorktreeArchiveHandlerTests {
     FailureCase(.archiving, CLIErrorCode.worktreeBusy, .archiving, "An archive of topic runs now."),
     FailureCase(.deleting, CLIErrorCode.worktreeBusy, .deleting, "topic is being deleted."),
     FailureCase(
+      .creating, CLIErrorCode.worktreeBusy, .creating, "topic is being created: its creation has not ended yet."),
+    FailureCase(
       .repositoryBeingRemoved, CLIErrorCode.worktreeBusy, .repositoryRemoving, "The repository app is being removed."),
     FailureCase(.worktreeNotFound, CLIErrorCode.targetNotFound, nil, "The worktree topic is not in Prowl any more."),
     FailureCase(

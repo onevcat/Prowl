@@ -174,6 +174,8 @@ public struct WorktreeBusyDetails: Codable, Sendable, Equatable {
     /// An archive of the worktree runs, for example its archive script.
     case archiving
     case deleting
+    /// A `worktree create` that made the worktree has not answered yet.
+    case creating
     /// The repository of the worktree leaves Prowl.
     case repositoryRemoving = "repository_removing"
   }
