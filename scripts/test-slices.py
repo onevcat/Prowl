@@ -12,7 +12,7 @@ import re
 
 # Only helpers are compiled more than once. A new file is a test by default.
 SUPPORT = {
-    "GitExecutable+Testing.swift", "MirrorTestDefaults.swift",
+    "GitExecutable+Testing.swift", "HeldLookup.swift", "MirrorTestDefaults.swift",
     "MirrorTestPort.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
     "SkillInstallFixture.swift", "TemporaryProfileFolder.swift", "TemporaryProjectDirectory.swift",
     "TestStoreRealWork.swift", "TestWaiting.swift", "WritableKeyPath+Sendable.swift",
@@ -54,7 +54,7 @@ GROUPS = (
         "WorkflowRoleBadgeTests", "WorkflowStartContextTests",
     },
     {
-        "AgentDispatchStoreTests", "GitClientBranchRefsTests", "GitClientRemoveWorktreeTests",
+        "AgentDispatchStoreTests", "GitClientBranchRefsTests", "GitClientCommitIDTests", "GitClientRemoveWorktreeTests",
         "GitWorktreeRegistryMonitorTests",
         "GithubCLIClientTests", "MirrorHostConversationTests", "PullRequestCheckCountsTests",
     },
