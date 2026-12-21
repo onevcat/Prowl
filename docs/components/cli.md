@@ -1561,7 +1561,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
 | `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
-| `TASK_ID_REQUIRED` | Read the assigned IDs in `.error.details.tasks` and use the one you worked on. |
+| `TASK_ID_REQUIRED` | For `agents dispatch-complete`, find the task you worked on in `.error.details.tasks` and use `task done` or `task fail` with its assignment. For `agents dispatch` or a prompted `create`, pass `--serves <id>` to name the parent task. These commands omit the list. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |
 | `DISPATCH_TARGET_BUSY` | Another input delivery is in flight, or interactive input is protected. Check the pane before retrying. |
 | `DISPATCH_ALREADY_COMPLETED` | The answer differs from the stored receipt. Check the result by ID. |

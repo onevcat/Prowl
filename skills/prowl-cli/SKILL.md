@@ -440,7 +440,8 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `AGENT_NOT_FOUND` (`agents wait`, `agents dispatch`): no detected agent in the pane (a wait tolerates ten seconds; a dispatch does not) — confirm the pane with `prowl agents --json`. `DISPATCH_NOT_FOUND`: no matching record, or `dispatch-complete` found no open task. `DISPATCH_CONTEXT_REQUIRED`: run task commands and `dispatch-complete` from the assigned pane. `DISPATCH_ALREADY_TERMINAL`: `dispatch-abandon` hit a record that completed, is gone or was abandoned with a different reason. Repeating the original reason returns the same receipt.
 - `DISPATCH_SOURCE_MISMATCH` (`agents dispatch-abandon`): the ID belongs to a pending workflow step. Use `workflow cancel <run-id>` to stop the run.
 - `DISPATCH_TARGET_BUSY` on dispatch means another delivery is in flight. Retry when it finishes.
-- `TASK_ID_REQUIRED` lists open tasks in `.error.details.tasks`. For `TASK_STALE_ASSIGNMENT` read the task again.
+- `TASK_ID_REQUIRED` from `agents dispatch-complete` lists open tasks in `.error.details.tasks`. From `agents dispatch` or a prompted `create`, it asks for `--serves <id>` without listing tasks. Name the open task you are delegating from.
+- For `TASK_STALE_ASSIGNMENT`, read the task again.
 - `MESSAGE_QUEUE_FULL` (`message` or `agents dispatch`): 50 lines already wait for that pane; let its agent take them first. `MESSAGE_FAILED`: the line could not be held, or Prowl typed it and could not confirm Enter — check the pane before sending again.
 - `DISPATCH_FAILED` (`agents wait --dispatch`): treat the work as failed only when `.error.details.record` has both `state=completed` and `outcome=failed`. If the record is pending or missing, do not dispatch again. Restore storage access and repeat the wait with the same ID.
 - `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and its target in `.error.details`.
