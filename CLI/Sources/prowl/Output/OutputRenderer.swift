@@ -900,7 +900,7 @@ enum OutputRenderer {
     switch (profile.status, profile.reason) {
     case (.installed, _): skillsColumn("installed").green
     case (.notInstalled, _): skillsColumn("not installed").dim
-    case (.installedDifferentSource, _): skillsColumn("other Prowl app").yellow
+    case (.installedDifferentSource, _): skillsColumn("different link path").yellow
     case (.broken, _): skillsColumn("broken link").red
     case (.skipped, _): skillsColumn("skipped (no home yet)").yellow
     case (.conflict, .tracked?): skillsColumn("conflict (tracked in sync)").red

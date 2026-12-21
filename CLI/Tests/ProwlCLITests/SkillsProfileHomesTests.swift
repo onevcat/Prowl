@@ -494,7 +494,9 @@ final class SkillsProfileHomesTests: XCTestCase {
     try files.createSymbolicLink(
       atPath: link, withDestinationPath: "../../../../../Prowl.app/Contents/Resources/skills/prowl-cli")
     XCTAssertTrue(isDirectory(link), "The relative link resolves to the skill")
-    XCTAssertEqual(try list().skills.first?.profiles.first?.status, .installedDifferentSource)
+    let before = try XCTUnwrap(try list().skills.first?.profiles.first)
+    XCTAssertEqual(before.status, .installedDifferentSource)
+    XCTAssertEqual(before.destination, "../../../../../Prowl.app/Contents/Resources/skills/prowl-cli", "The link text as written")
 
     let change = try XCTUnwrap(try installed(SkillsChangeRequest(skillIDs: ["prowl-cli"])).profiles?.first)
     XCTAssertEqual(change.status, .done)

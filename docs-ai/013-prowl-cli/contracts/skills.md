@@ -216,8 +216,11 @@ the status: it is required for `broken`, optional for `installed_different_sourc
 for a foreign symlink, absent for a real file or directory, so its absence identifies a
 non-symlink occupant), and forbidden for `installed` and `not_installed`.
 
-A profile entry of `list` uses the same four values, with `installed_different_source` only for a
-link to another copy of the app, and two more:
+A profile entry of `list` uses the same four values, and two more. In a profile entry,
+`installed_different_source` is a link that `install` replaces with the exact absolute link: a
+link to another copy of the app, or a link to this app's skill that is written in another way
+(for example a relative path). For the second kind, `destination` is the link text as written,
+not the resolved target. Any other link or item is a `conflict`.
 
 | `status` | Meaning |
 | --- | --- |
