@@ -79,6 +79,25 @@ struct TerminalCloseProtectedPanesTests {
     #expect(decision.reasons == [.agentActive])
   }
 
+  /// Recent input protects a pane with an unseen result, so an archive without `--force`
+  /// stops. With `--force` the archive closes the pane, so the check still names it for the
+  /// `unseen_result` warning.
+  @Test func anUnseenResultWithRecentInputIsProtectedAndAWarning() throws {
+    let state = makeState()
+    let tab = try addTab(to: state, panes: 1)
+    let done = tab.surfaces[0]
+    state.surfaceAgentStates[done.id] = PaneAgentState(detectedAgent: .claude, state: .idle, seen: false)
+    done.recordEditingActivity()
+
+    let check = state.archiveCloseCheck()
+
+    #expect(
+      check.protectedPanes == [
+        TerminalCloseProtectedPane(surfaceID: done.id, tabID: tab.tabID, reasons: [.recentInput])
+      ])
+    #expect(check.unseenResultPanes == [.init(surfaceID: done.id, tabID: tab.tabID)])
+  }
+
   private struct Tab {
     let tabID: TerminalTabID
     let surfaces: [GhosttySurfaceView]

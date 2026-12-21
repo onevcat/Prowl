@@ -255,7 +255,10 @@ extension WorktreeTerminalState {
         if decision.requiresConfirmation {
           check.protectedPanes.append(
             TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tab.id, reasons: decision.reasons))
-        } else if candidates.contains(where: { $0.hasAgent && $0.agentDisplayState == .done }) {
+        }
+        // A pane can also be protected for recent input. `--force` closes it, so its result
+        // still gets the warning.
+        if candidates.contains(where: { $0.hasAgent && $0.agentDisplayState == .done }) {
           check.unseenResultPanes.append(.init(surfaceID: surface.id, tabID: tab.id))
         }
       }
