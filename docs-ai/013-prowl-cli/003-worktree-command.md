@@ -70,8 +70,9 @@ Facts from the implementation:
 
 - The seven failure sends of the creation effect now go through
   `WorktreeCreationAttempt.failed`, which carries the origin and the structured failure. A
-  creation from the Mac behaves as before; `aCreationFromTheMacIsAsItWas` and the existing
-  `RepositoriesFeatureTests` hold that.
+  creation from the Mac behaves as before (since the third review round it also makes the
+  check of the base ref); `aCreationFromTheMacSelectsTheRowAndShowsAnAlert` and the
+  existing `RepositoriesFeatureTests` hold that.
 - A background creation sends `delegate(.selectedWorktreeChanged)` only when the selection
   did change (the person selected the pending row). That delegate resets the run-script
   prompt and the custom commands of the selected worktree in `AppFeature`.
