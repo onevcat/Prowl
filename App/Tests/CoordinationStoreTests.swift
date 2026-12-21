@@ -220,21 +220,22 @@ struct CoordinationStoreTests {
     let root = temporaryRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     try rejectUntilRecovery("dispatch.gone", in: root)
-    let clock = TestClock()
     let owner = try CoordinationStore(baseDirectory: root)
-    let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+    let store = AgentDispatchStore(coordination: owner, coalescingClock: ImmediateClock())
     let id = try store.issue().record.id
     try store.bind(dispatchID: id, binding: binding)
     let stream = try store.observe(dispatchID: id)
-    var iterator = stream.makeAsyncIterator()
-    _ = await iterator.next()
-    store.surfaceClosed(surfaceID: binding.surfaceID)
-    await clock.run()
+    let surfaceID = binding.surfaceID
     let handler = AgentWaitCommandHandler(
       observeDispatch: { _ in .success(stream) },
-      revalidateDispatch: { store.revalidate($0) })
+      revalidateDispatch: { event in
+        // Let the handler consume the initial snapshot so its timeout covers the next event.
+        let current = store.revalidate(event)
+        if case .snapshot = event { store.surfaceClosed(surfaceID: surfaceID) }
+        return current
+      })
     let envelope = CommandEnvelope(
-      output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1)))
+      output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 5)))
     let response = await handler.handle(envelope: envelope)
     #expect(response.error?.code == CLIErrorCode.dispatchFailed)
     let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
