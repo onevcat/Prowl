@@ -676,6 +676,57 @@ extension AgentRecordTests {
         "dispatch.completed", "dispatch.accepted",
       ])
   }
+
+  /// Intentional: the pointer of a return that never left the held queue is dropped when the launch ends, so
+  /// the task is `gone` (A4b), not `interrupted`, and a resume does not take it over (see 011, PR 2 follow-ups).
+  @Test func aReturnWhosePointerIsStillHeldIsGoneWhenTheLaunchEndsAndIsNotResumed() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let workerAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let id = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try fixture.dispatch("review", to: worker)
+    }
+    // The queue of the app. Nothing delivers in the fixture (`attempt` holds), as for a pane whose
+    // input is busy or protected, so the pointer of the return stays queued.
+    let queue = fixture.manager.heldMessages
+    func task(_ input: TaskInput, as caller: UUID) async -> CommandResponse {
+      let handler = TaskCommandHandler(
+        store: fixture.dispatches,
+        resolveCaller: { _ in CallerPane(worktreeID: RecordFixture.worktree.id, surfaceID: caller) },
+        queue: queue, available: { _ in true })
+      return await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+    }
+
+    let first = await task(.init(action: .done, id: id, assignment: 1, summary: "first draft"), as: worker)
+    #expect(first.ok)
+    let returned = await task(
+      .init(action: .return, id: id, assignment: 1, submission: 1, reason: "Add tests"), as: giver)
+    #expect(try returned.data?.decode(as: TaskReadPayload.self).assignment == 2)
+    await queue.flushAll()
+    #expect(queue.messages(for: worker.uuidString).map(\.assignment) == [2])
+
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+
+    #expect(queue.messages(for: worker.uuidString).isEmpty)
+    #expect(try fixture.owner.dispatch(id: id)?.record.state == .gone)
+    #expect(try fixture.dispatchEvents(id).last == ["dispatch.gone", "app.agent-gone"])
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.reportExactSession("S1", in: pane)
+    }
+    let resumeResponse = await handler.handle(envelope: RecordFixture.resume(workerAgentID))
+    #expect(resumeResponse.ok)
+    // The agent comes back, its task does not: the giver reads `gone` and can dispatch again.
+    #expect(fixture.dispatches.snapshot(dispatchID: id)?.record.state == .gone)
+    #expect(try !fixture.dispatchEvents(id).contains { $0[0] == "dispatch.resumed" })
+    let readResponse = await task(.init(action: .read, id: id), as: giver)
+    let read = try #require(readResponse.data).decode(as: TaskReadPayload.self)
+    #expect(read.state == .gone && read.assignment == 2)
+  }
 }
 
 @MainActor

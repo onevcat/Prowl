@@ -200,6 +200,14 @@ Follow-up: an agent without a record (typed into a shell) still leaves a deliver
 pending when it exits without a `session-end`, until its pane closes or Prowl starts again.
 Only the end of a Profile launch settles a dispatch.
 
+Follow-up: a returned task whose new pointer still waits. The agent had assignment 1 and answered,
+the giver ran `task return` (A4c), and the pointer of assignment 2 waits in the held queue (the
+input of the pane is busy or protected). When the launch ends, the queue drops that pointer and the
+task becomes `gone` (actor `app.agent-gone`, as for a dropped pointer in A4b), not `interrupted`. A
+resume brings the agent back without the task; the giver sees `gone` and can dispatch again. This
+stays: an `interrupted` result would need the resume to deliver the undelivered return pointer
+again, which is new behavior (`AgentRecordTests`, the test of a held return pointer).
+
 Not in PR 2: an automatic resume after a restart (the Resume of a Mission), the resume of a
 workflow step, starting agents again when a layout is restored, refusing a resume for a
 Mission member (B1a), and A6b. The retention of gone records stays open; a resume adds no
