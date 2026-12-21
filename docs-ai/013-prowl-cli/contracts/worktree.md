@@ -5,17 +5,22 @@
 **Experimental.** This contract can change until acceptance of release 1 of
 [Agent Teams](../../103-agent-teams/slices.md).
 
-Current version: `prowl.cli.worktree.create.v1`.
+Current versions: `prowl.cli.worktree.create.v1`, `prowl.cli.worktree.archive.v1`.
 
 Added 2026-12-20 ([013.003](../003-worktree-command.md)). `worktree` is the command group for
-the worktrees of a repository. V1 has `create`. An orchestrating agent uses it to make a
-worktree when nobody is at the Mac, then opens tabs in it with `create tab`.
-
-## Input
+the worktrees of a repository. An orchestrating agent uses it when nobody is at the Mac:
+`create` makes a worktree, in which `create tab` then opens tabs, and `archive` archives a
+worktree that the agent has finished with. Both run in the background. `unarchive`, `remove`
+and `delete` are not in the CLI.
 
 ```bash
 prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
+prowl worktree archive <worktree> [--force] [--json]
 ```
+
+# `worktree create`
+
+## Input
 
 Wire input: `worktreeCreate` with `repository`, optional `branch`, optional `base`, and
 `fetch` (sent only when `true`). An empty or blank `repository`, `branch` or `base` fails
@@ -253,3 +258,174 @@ with the git error in the message and the same `details.kept_branch`.
 Text mode prints the worktree of the `created` details as `name  path` (`label:path` for a
 remote folder), and its `id` when the details have one. It prints `output_tail` line by line,
 then `kept branch: <name>` when `kept_branch` is there.
+
+# `worktree archive`
+
+## Input
+
+Wire input: `worktreeArchive` with `worktree`, and `force` (sent only when `true`). An empty
+or blank `worktree` fails with `INVALID_ARGUMENT`, in the CLI before transport and in the app.
+
+### `<worktree>`
+
+A reference to one worktree: its id, its path, or its name (the branch). The rules are those
+of `create`: an id or a path match wins over a name match; the CLI resolves `.`, `..`, `./…`
+and `../…` against the current directory; a path matches with or without its trailing slash;
+a remote folder is `alias:/path`; there is no local preference.
+
+The difference from `create`: the matches are **not** merged by repository. A name in two
+worktrees, in one repository or in two, is `TARGET_NOT_UNIQUE`. The message lists the ids,
+and `error.details.candidates[]` has `id`, `name` and `path` for each worktree. The name of
+a Git repository is not a worktree name. A plain folder or a workspace resolves by its id,
+path or name, and is then refused with `NOT_GIT_REPOSITORY`.
+
+### `--force`
+
+Without `--force`, the command archives nothing when the worktree has terminal work that
+Prowl protects (see Protected terminal work). With `--force`, that one check is skipped. No
+other check is skipped: `--force` does not archive a main worktree, a plain folder, or a
+worktree that is busy. The meaning is that of `prowl close --force`.
+
+## Behavior
+
+- **Background.** No alert and no toast, for a success and for a failure, and an alert that
+  the person looks at stays open. The focus and the front window do not change. The
+  selection changes only when the archived worktree is the selected one: it then moves to
+  the next worktree by the rule of the app.
+- **One archive path.** The command starts the archive of the app: the archive script of
+  the repository, then the archive. While the script runs, the row in the sidebar shows it,
+  as for an archive in the app.
+- **Refusals.** Before anything else, in this order: the repository is being removed
+  (`WORKTREE_BUSY`, `repository_removing`); the target is a plain folder or a workspace
+  (`NOT_GIT_REPOSITORY`); the target is the main worktree (`WORKTREE_IS_MAIN`); the worktree
+  is being deleted (`WORKTREE_BUSY`, `deleting`); a `worktree create` made the worktree and
+  has not answered yet, because it waits for the load or for the first tab
+  (`WORKTREE_BUSY`, `creating`); an archive of the worktree runs (`WORKTREE_BUSY`,
+  `archiving`). A refusal has no effect. The archive in the app has the same refusals.
+- **Limit of `repository_removing`.** The app marks a repository as "being removed" only
+  while a removal still does work (the removal of a workspace together with its files).
+  The removal of a Git repository from Prowl ends that mark in the same step, before the
+  saved list and the reload that drop the repository. Until that reload ends, `list` still
+  shows the repository, and an archive of one of its worktrees starts as usual.
+  `worktree create` and an archive from the app have the same window.
+- **A target that leaves during the archive.** The command then ends with an error: it
+  reports no success, and it does not wait for ever. The error and its time depend on how
+  the target left:
+  - The app deletes the worktree (a delete that ends while the script runs). The command
+    answers at once with `WORKTREE_ARCHIVE_FAILED`, without details. The archive script can
+    still run at that time: this answer is not a sign that the script ended.
+  - A reload drops the worktree or its repository (git removed the worktree, or the person
+    removed the repository). The script continues, and the command answers when it ends.
+    After a script that ended with success, the archive has no target: `TARGET_NOT_FOUND`.
+    After a script that failed: `ARCHIVE_SCRIPT_FAILED`, as for each failed script.
+- **Protected terminal work.** An archive closes each terminal of the worktree: each tab and
+  each split, also tabs that are not selected. The app asks the person before it closes
+  terminal work; the CLI has nobody to ask. So without `--force`, the command checks each
+  pane with the rule of the close confirmation: an agent that works or waits for an answer
+  (`agent_active`); a command that has reported progress to the
+  terminal (OSC 9;4) for 10 seconds or more (`long_running_command`); text typed in the last
+  10 seconds, or an input method that composes text (`recent_input`). One protected pane
+  refuses the archive with `WORKTREE_PROTECTED`; `details.panes[]` has `id`, `tab_id` and
+  `reasons` for each protected pane. Nothing changed, and the archive script did not run.
+- **An unseen agent result.** The close confirmation of the app also protects an agent that
+  is done with a result that nobody viewed in Prowl. The archive does not: `prowl read` and
+  `prowl agents wait` do not mark a result as seen, so a caller without a person could
+  never archive the worktree of a finished agent without `--force`. The archive closes
+  that pane, and the success has an `unseen_result` warning whose message names the pane
+  ids. With recent input, the pane is protected (`recent_input`). The close confirmation of
+  the app and `prowl close` do not change.
+- **Work that is not protected.** The rule is that of `prowl close` and of the app, and the
+  command adds nothing to it. A command that does not report progress is not protected, for
+  how long it has run: a build or a test run without a progress report, a development
+  server, a plain `sleep`. The archive closes it without `--force` and without an error. A
+  caller must look at the worktree first (`prowl list`, `prowl read`).
+- **One check.** The check and the start of the archive are one step in the app, so no
+  terminal work can start between them. The check is not made again while the archive
+  script runs, as in the app: work that starts in the worktree during the script is closed.
+- **The caller's own pane.** The command does not treat the pane of the caller in a special
+  way. When the caller runs in the worktree that it archives, its own agent usually protects
+  the worktree. With `--force`, the archive closes the pane of the caller too, and the caller
+  can lose the answer.
+- **Archive script.** It runs in the folder of the worktree, with no time limit. When it
+  fails, the worktree is not archived and its terminals stay: `ARCHIVE_SCRIPT_FAILED`. A
+  repository without an archive script is archived at once.
+- **Remote worktree.** The app does not run the archive script on a remote host. The command
+  archives the worktree, and gives an `archive_script_skipped` warning when the repository
+  has an archive script. Without a script, nothing was skipped, and there is no warning.
+- **Already archived.** A worktree that is in the archived list is a success with an
+  `already_archived` warning. Nothing starts, and no script runs, so a retry after a
+  disconnect is safe. The archive that put the worktree in the list can still be in flight,
+  for another caller or for the app. So this success has the same meaning and the same
+  wait as each other success: see "When the command answers".
+- **One archive for a worktree.** While an archive of a worktree runs, a second request for
+  it is refused with `WORKTREE_BUSY` (`archiving`), also when the first one came from the
+  app or from its cleanup sheet. The script never runs twice, and each request keeps its
+  own result.
+- **When the command answers.** A success says three things: the worktree is in the archived
+  list, the list is saved, and the terminals of the worktree are closed. The command reads
+  the saved list and the terminal state of the app for this, so it holds for an archive of
+  any caller, also with an `already_archived` warning. The wait for the save and for the
+  terminals is at most 10 seconds after the archive; see `WORKTREE_ARCHIVE_FAILED` below.
+  After a success, `create tab` with the id fails.
+- **Disconnect.** When the client disconnects, the command stops and the archive continues
+  in the app, also its script. No alert shows when that archive fails.
+
+## Success
+
+```json
+{
+  "ok": true,
+  "command": "worktree.archive",
+  "schema_version": "prowl.cli.worktree.archive.v1",
+  "data": {
+    "worktree": {
+      "id": "/Users/me/.prowl/repos/app/swift-otter/",
+      "name": "swift-otter",
+      "path": "/Users/me/.prowl/repos/app/swift-otter/",
+      "root_path": "/Users/me/Projects/app/",
+      "kind": "git"
+    },
+    "warnings": [
+      { "code": "already_archived", "message": "…" }
+    ]
+  }
+}
+```
+
+- `worktree` is the worktree object of `list` (`#/$defs/worktree`), with the values from
+  before the archive, and with `host` for a remote folder.
+- `warnings` is absent when there is none. The codes are `already_archived`,
+  `archive_script_skipped` and `unseen_result` (the archive closed panes with an agent
+  result that nobody viewed in Prowl; the message names the pane ids).
+
+JSON mode keeps `warnings` in stdout. Text mode prints the worktree on stdout, and each
+warning once on stderr.
+
+## Errors
+
+The app takes each code from the case of a structured failure, never from localized text.
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENT` | `worktree` is empty |
+| `TARGET_NOT_FOUND` | No loaded worktree matches the reference; or the worktree left Prowl before the archive ended |
+| `TARGET_NOT_UNIQUE` | The reference matches more than one worktree. `details.candidates[]` has `id`, `name` and `path` |
+| `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
+| `WORKTREE_IS_MAIN` | The target is the main worktree of its repository |
+| `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting` or `repository_removing` |
+| `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`) |
+| `ARCHIVE_SCRIPT_FAILED` | The archive script failed. The worktree is not archived, and its terminals stay. `details.output_tail` has the last lines of the script (at most 20, oldest first) and `details.exit_code` its exit code; `details` is absent when the script gave neither |
+| `WORKTREE_ARCHIVE_FAILED` | The archive failed for another reason; see below |
+
+`WORKTREE_ARCHIVE_FAILED` has two forms:
+
+- **Prowl archived the worktree, but the list was not saved, or the terminals did not close,
+  in 10 seconds.** `details` is `{"archived": true, "id", "path", "name"}`, with `host` for
+  a remote folder. The message says which of the two did not end. The worktree is archived:
+  do not archive it again.
+- **No details:** the project list did not load in 30 seconds, the worktree was removed
+  while its archive ran, or the command was cancelled.
+
+Text mode prints, under the error line: the protected panes with their reasons, the lines of
+`output_tail`, the candidates of an ambiguous reference, or the worktree of the `archived`
+details.

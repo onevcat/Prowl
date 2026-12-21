@@ -2,20 +2,36 @@ import AppKit
 import SwiftUI
 
 struct WorktreeTerminalTabsView: View {
-  let worktree: Worktree
   let manager: WorktreeTerminalManager
-  let shouldRunSetupScript: Bool
   let forceAutoFocus: Bool
   let createTab: () -> Void
   /// Chrome tint for the tab bar background, matching the toolbar / nav
   /// bands so the bar reads as part of the same tinted chrome. `nil` keeps
   /// the neutral system bar background.
   var barTint: WindowChromeTint.Fill?
+  /// Resolved when the parent builds this view, never in `body`. If `body` read the terminal
+  /// states, a prune would make SwiftUI evaluate `body` of the view of a removed worktree
+  /// once more, and create an empty state again for that worktree.
+  private let state: WorktreeTerminalState
   @State private var windowActivity = WindowActivityState.inactive
   @State private var configReloadCounter = 0
 
+  init(
+    worktree: Worktree,
+    manager: WorktreeTerminalManager,
+    shouldRunSetupScript: Bool,
+    forceAutoFocus: Bool,
+    createTab: @escaping () -> Void,
+    barTint: WindowChromeTint.Fill? = nil
+  ) {
+    self.manager = manager
+    self.forceAutoFocus = forceAutoFocus
+    self.createTab = createTab
+    self.barTint = barTint
+    state = manager.state(for: worktree) { shouldRunSetupScript }
+  }
+
   var body: some View {
-    let state = manager.state(for: worktree) { shouldRunSetupScript }
     let _ = configReloadCounter
     // The gap between the tab bar and the terminal surface lives inside the
     // tab bar (`TerminalTabBarMetrics.barBottomGap`) so the chrome tint band

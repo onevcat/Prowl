@@ -176,6 +176,7 @@ func cleanupWorktreeState(
   state.pendingSetupScriptWorktreeIDs.remove(worktreeID)
   state.pendingTerminalFocusWorktreeIDs.remove(worktreeID)
   state.archivingWorktreeIDs.remove(worktreeID)
+  state.endBackgroundArchive(of: worktreeID, with: .failed(.interrupted, outputTail: []))
   state.archiveScriptProgressByWorktreeID.removeValue(forKey: worktreeID)
   state.deletingWorktreeIDs.remove(worktreeID)
   state.worktreeInfoByID.removeValue(forKey: worktreeID)

@@ -408,6 +408,36 @@ public struct WorktreeCreateInput: Codable, Sendable, Equatable {
   }
 }
 
+/// `worktree archive` (docs-ai 013.003): archives a worktree in the background.
+public struct WorktreeArchiveInput: Codable, Sendable, Equatable {
+  /// A worktree id, path or name.
+  public let worktree: String
+  /// True archives also when the worktree has terminal work that Prowl protects: the
+  /// archive closes it.
+  public let force: Bool
+
+  public init(worktree: String, force: Bool = false) {
+    self.worktree = worktree
+    self.force = force
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case worktree, force
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    worktree = try container.decode(String.self, forKey: .worktree)
+    force = try container.decodeIfPresent(Bool.self, forKey: .force) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(worktree, forKey: .worktree)
+    if force { try container.encode(true, forKey: .force) }
+  }
+}
+
 public struct ProfilesRuntimesInput: Codable, Sendable {
   public init() {}
 }

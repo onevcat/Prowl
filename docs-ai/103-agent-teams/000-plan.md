@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -860,6 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [T2, coordination scenarios](009-coordination-harness.md) (#1262). The harness
+  and stubs replay the same dispatch traces and restart after each write.
+
 - 2026-12-21 — [A3, coordination store and event log](006-coordination-store.md) (#1257). A second
   instance retains in-memory dispatch so existing workflows still run.
 - 2026-12-21 — [A9, folder trust option for profiles](007-a9-folder-trust.md) (#1258). Only Pi has a
@@ -895,3 +898,5 @@ Mission runs normally; a drill-down does not leave the view.
   and the slices — see [002-protocol-spike.md](002-protocol-spike.md).
 - Updated 2026-12-20: A1a adds the experimental `prowl worktree create` command.
   See [004-worktree-create.md](004-worktree-create.md).
+- Updated 2026-12-20: A1b adds the experimental `prowl worktree archive` command.
+  See [005-worktree-archive.md](005-worktree-archive.md).

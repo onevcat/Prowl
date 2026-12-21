@@ -339,7 +339,7 @@ struct WorktreeCreateIntegrationTests {
 
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
-    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(!details.outputTail.isEmpty)
     #expect(details.outputTail.contains { $0.contains("taken") }, "\(details.outputTail)")
     #expect(details.keptBranch == nil)
@@ -376,7 +376,7 @@ struct WorktreeCreateIntegrationTests {
 
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
-    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(details.keptBranch == "taken/topic")
     let commit = try #require(moved.value)
     #expect(try git(["rev-parse", "refs/heads/taken/topic"], in: app) == "\(commit)\n")
@@ -406,7 +406,7 @@ struct WorktreeCreateIntegrationTests {
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.branchAlreadyExists, "\(error)")
     #expect(error.message.contains("'locked' exists now"), "\(error.message)")
-    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(details.keptBranch == "locked")
     #expect(details.outputTail.contains { $0.contains("could not lock config file") }, "\(details.outputTail)")
     #expect(try git(["branch", "--list", "locked"], in: app).contains("locked"))
@@ -427,7 +427,7 @@ struct WorktreeCreateIntegrationTests {
 
     #expect(response.error?.code == CLIErrorCode.branchAlreadyExists, "\(String(describing: response.error))")
     // The attempt cannot tell whose branch it is, so the error names it.
-    #expect(try response.error?.details?.decode(as: WorktreeCreateFailedDetails.self).keptBranch == "theirs")
+    #expect(try response.error?.details?.decode(as: WorktreeOutputTailDetails.self).keptBranch == "theirs")
     #expect(try git(["branch", "--list", "theirs"], in: app).contains("theirs"))
     #expect(try git(["worktree", "list", "--porcelain"], in: app).components(separatedBy: "worktree ").count == 2)
     #expect(
