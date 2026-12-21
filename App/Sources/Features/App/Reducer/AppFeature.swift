@@ -35,6 +35,7 @@ struct AppFeature {
     var hasAppliedInitialViewMode = false
     var suppressLayoutSaveUntilRelaunch = false
     var launchedAt: Date?
+    var showsCoordinationWarning = false
     var leftSidebarVisibility: NavigationSplitViewVisibility = .all
     @Presents var workflowStart: WorkflowStartFeature.State?
     var workflowStartFromSettings = false
@@ -66,6 +67,7 @@ struct AppFeature {
 
   enum Action {
     case appLaunched
+    case dismissCoordinationWarning
     case appActivityChanged(isActive: Bool)
     case repositories(RepositoriesFeature.Action)
     case settings(SettingsFeature.Action)
@@ -189,6 +191,10 @@ struct AppFeature {
             }
           }
         )
+
+      case .dismissCoordinationWarning:
+        state.showsCoordinationWarning = false
+        return .none
 
       // Driven by `NSApplication` activation, not the SwiftUI scene phase: on macOS a
       // scene stays `.active` while its window is visible, also when Prowl is in the

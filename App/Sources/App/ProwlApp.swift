@@ -160,7 +160,6 @@ struct ProwlApp: App {
   @State private var commandKeyObserver: CommandKeyObserver
   @State private var cliSocketServer: CLISocketServer
   @State private var store: StoreOf<AppFeature>
-  @State private var showsCoordinationWarning: Bool
   @State private var memoryWatchdog: MemoryWatchdog
   @State private var askAgentHelp = AskAgentHelpPresenter()
 
@@ -295,6 +294,7 @@ struct ProwlApp: App {
         systemPreferredLanguages: appLanguageClient.systemLanguages()
       )
     )
+    initialAppState.showsCoordinationWarning = dispatchStore.coordination == nil
     if let cliOpenPath = Self.cliLaunchOpenPath() {
       initialAppState.launchRestoreMode = .cliOpenPath(cliOpenPath)
     }
@@ -326,7 +326,6 @@ struct ProwlApp: App {
 
     _store = State(initialValue: appStore)
     storeBox.store = appStore
-    _showsCoordinationWarning = State(initialValue: dispatchStore.coordination == nil)
 
     let (cliServer, cliRouter) = Self.makeCLISocketServer(
       appStore: appStore,
@@ -1844,25 +1843,23 @@ struct ProwlApp: App {
         ghostty: ghostty,
         preferredColorScheme: store.settings.appearanceMode.colorScheme
       ) {
-        ContentView(
-          store: store, terminalManager: terminalManager, showsCoordinationWarning: $showsCoordinationWarning
-        )
-        .environment(remoteMirror)
-        .environment(ghosttyShortcuts)
-        .environment(commandKeyObserver)
-        .environment(\.resolvedKeybindings, store.resolvedKeybindings)
-        .environment(askAgentHelp)
-        .sheet(
-          isPresented: Binding(
-            get: { askAgentHelp.isPresented },
-            set: { askAgentHelp.isPresented = $0 }
-          )
-        ) {
-          AskAgentHelpView(
-            appLocale: Locale(identifier: store.settings.effectiveLanguageAtLaunch.rawValue),
-            systemLocale: AskAgentHelpPrompt.systemPreferredLocale()
-          ) { askAgentHelp.dismiss() }
-        }
+        ContentView(store: store, terminalManager: terminalManager)
+          .environment(remoteMirror)
+          .environment(ghosttyShortcuts)
+          .environment(commandKeyObserver)
+          .environment(\.resolvedKeybindings, store.resolvedKeybindings)
+          .environment(askAgentHelp)
+          .sheet(
+            isPresented: Binding(
+              get: { askAgentHelp.isPresented },
+              set: { askAgentHelp.isPresented = $0 }
+            )
+          ) {
+            AskAgentHelpView(
+              appLocale: Locale(identifier: store.settings.effectiveLanguageAtLaunch.rawValue),
+              systemLocale: AskAgentHelpPrompt.systemPreferredLocale()
+            ) { askAgentHelp.dismiss() }
+          }
       }
       .registersMainWindowOpener()
       .registersSettingsWindowOpener()
