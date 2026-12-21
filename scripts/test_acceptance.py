@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -131,3 +132,87 @@ class TestPrivateBundle(unittest.TestCase):
                                 raise RuntimeError("scenario")
                 self.assertFalse(owned.exists())
                 self.assertEqual((neighbor / "marker").read_text(), "keep")
+
+    def bundle_paths(self, root):
+        cache = root / "cache"
+        domain = (root / "logs/domain").read_text()
+        return root / "Library/Preferences" / f"{domain}.plist", root / "Debug.app", cache / domain
+
+    def run_bundle(self, root, body, run_side_effect=None):
+        (root / "logs").mkdir()
+        cache = root / "cache"
+        cache.mkdir()
+        with patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
+             patch.object(run.subprocess, "run", side_effect=run_side_effect) as commands, \
+             patch.object(run.Path, "home", return_value=root):
+            with run.private_bundle(Path("Debug.app"), root) as app:
+                body(app)
+        return commands
+
+    def test_a_failed_check_still_removes_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+
+            def body(app):
+                preferences, app_copy, cache = self.bundle_paths(root)
+                paths.extend((preferences, app_copy, cache))
+                # A directory cannot be unlinked, so the preferences check fails.
+                preferences.mkdir(parents=True)
+                app_copy.mkdir()
+                (cache / "com.apple.metal").mkdir(parents=True)
+
+            with self.assertRaisesRegex(AssertionError, "preferences file survived") as raised:
+                self.run_bundle(root, body)
+            preferences, app_copy, cache = paths
+            self.assertNotIn("app copy", str(raised.exception))
+            self.assertTrue(preferences.is_dir())
+            self.assertFalse(app_copy.exists())
+            self.assertFalse(cache.exists())
+
+    def test_one_failed_removal_does_not_keep_the_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            remove = run.shutil.rmtree
+
+            def body(app):
+                preferences, app_copy, cache = self.bundle_paths(root)
+                paths.extend((preferences, app_copy, cache))
+                preferences.parent.mkdir(parents=True)
+                preferences.write_text("")
+                app_copy.mkdir()
+                cache.mkdir()
+
+            def rmtree(path):
+                if Path(path).name == "Debug.app":
+                    raise PermissionError("busy")
+                remove(path)
+
+            with patch.object(run.shutil, "rmtree", side_effect=rmtree), \
+                 self.assertRaisesRegex(AssertionError, "PermissionError: busy; The app copy survived"):
+                self.run_bundle(root, body)
+            preferences, app_copy, cache = paths
+            self.assertFalse(preferences.exists())
+            self.assertTrue(app_copy.is_dir())
+            self.assertFalse(cache.exists())
+
+    def test_a_failed_signature_removes_the_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def command(args, **kwargs):
+                if args[0] == "cp":
+                    Path(args[-1]).mkdir()
+                if args[0] == "codesign":
+                    raise subprocess.CalledProcessError(1, args)
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_bundle(root, lambda app: self.fail("The body must not run"), command)
+            self.assertFalse((root / "Debug.app").exists())
+
+    def test_the_signature_keeps_the_entitlements_and_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            commands = self.run_bundle(Path(tmp), lambda app: None)
+            signature = next(c.args[0] for c in commands.call_args_list if c.args[0][0] == "codesign")
+            self.assertIn("--preserve-metadata=entitlements,flags", signature)

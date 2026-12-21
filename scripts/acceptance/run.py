@@ -54,6 +54,32 @@ def descendants(root):
     return result
 
 
+def remove_private_bundle(domain, preferences, app, cache):
+    # Try every removal before any check, so that one failure does not keep the other files.
+    def remove_tree(path):
+        if os.path.lexists(path):
+            shutil.rmtree(path)
+
+    steps = (
+        # The daemon can leave an empty plist after it removes the keys.
+        lambda: subprocess.run(["defaults", "delete", domain], capture_output=True),
+        lambda: preferences.unlink(missing_ok=True),
+        lambda: remove_tree(app),
+        lambda: remove_tree(cache),
+    )
+    problems = []
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            problems.append(f"{type(error).__name__}: {error}")
+    for path, detail in ((preferences, "The preferences file survived quit"),
+                         (app, "The app copy survived cleanup"), (cache, "The bundle cache survived quit")):
+        if os.path.lexists(path):
+            problems.append(detail)
+    require(not problems, "; ".join(problems))
+
+
 @contextmanager
 def private_bundle(source, root):
     # cfprefsd can ignore HOME and CFFIXED_USER_HOME. Give it a disposable
@@ -67,22 +93,17 @@ def private_bundle(source, root):
     cache = cache_root / domain
     require(not os.path.lexists(cache), "The bundle cache is already in use")
     app = root / source.name
-    subprocess.run(["cp", "-cR", source, app], check=True)
-    subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", domain,
-                    app / "Contents/Info.plist"], check=True)
-    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
-    (root / "logs/domain").write_text(domain)
     try:
+        subprocess.run(["cp", "-cR", source, app], check=True)
+        subprocess.run(["plutil", "-replace", "CFBundleIdentifier", "-string", domain,
+                        app / "Contents/Info.plist"], check=True)
+        # A plain ad hoc signature drops the entitlements and the flags of the Debug build.
+        subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,flags", app],
+                       check=True)
+        (root / "logs/domain").write_text(domain)
         yield app
     finally:
-        # The daemon can leave an empty plist after it removes the keys.
-        subprocess.run(["defaults", "delete", domain], capture_output=True)
-        preferences.unlink(missing_ok=True)
-        require(not preferences.exists(), "The preferences file survived quit")
-        shutil.rmtree(app)
-        if cache.is_dir():
-            shutil.rmtree(cache)
-        require(not os.path.lexists(cache), "The bundle cache survived quit")
+        remove_private_bundle(domain, preferences, app, cache)
 
 
 class Instance:
