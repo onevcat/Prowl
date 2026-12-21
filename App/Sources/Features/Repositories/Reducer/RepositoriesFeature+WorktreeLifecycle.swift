@@ -214,9 +214,7 @@ extension RepositoriesFeature {
       )
       var effects: [Effect<Action>] = [
         .send(.delegate(.repositoriesChanged(repositories))),
-        .run { _ in
-          await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-        },
+        saveArchivedWorktreesEffect(archivedWorktrees),
       ]
       if wasPinned {
         let pinnedWorktreeIDs = state.pinnedWorktreeIDs
@@ -250,9 +248,7 @@ extension RepositoriesFeature {
       let repositories = state.repositories
       return .merge(
         .send(.delegate(.repositoriesChanged(repositories))),
-        .run { _ in
-          await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-        }
+        saveArchivedWorktreesEffect(archivedWorktrees)
       )
 
     case .requestDeleteWorktree(let worktreeID, let repositoryID):
@@ -468,9 +464,7 @@ extension RepositoriesFeature {
       if wasArchived {
         let archivedWorktrees = state.archivedWorktrees
         followupEffects.append(
-          .run { _ in
-            await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
-          }
+          saveArchivedWorktreesEffect(archivedWorktrees)
         )
       }
       if didUpdateWorktreeOrder {
@@ -755,6 +749,20 @@ extension RepositoriesFeature {
       }
     }
     .cancellable(id: CancelID.archiveScript(worktreeID), cancelInFlight: true)
+  }
+}
+
+extension RepositoriesFeature {
+  /// Saves the archived list. Each save writes the whole list from its own effect, so a newer
+  /// save cancels an older one. The effect runs on the main actor and checks the cancel just
+  /// before the write, so an older list never lands after a newer one.
+  func saveArchivedWorktreesEffect(_ archivedWorktrees: [ArchivedWorktree]) -> Effect<Action> {
+    let repositoryPersistence = self.repositoryPersistence
+    return .run { @MainActor _ in
+      try Task.checkCancellation()
+      await repositoryPersistence.saveArchivedWorktrees(archivedWorktrees)
+    }
+    .cancellable(id: CancelID.archivedWorktreesSave, cancelInFlight: true)
   }
 }
 

@@ -130,6 +130,7 @@ struct RepositoriesFeature {
     static let workspaceCreation = "repositories.workspaceCreation"
     static let workspaceRootPathResolution = "repositories.workspaceRootPathResolution"
     static let workspaceChildrenRefresh = "repositories.workspaceChildrenRefresh"
+    static let archivedWorktreesSave = "repositories.archivedWorktreesSave"
     static func archiveScript(_ worktreeID: Worktree.ID) -> String {
       "repositories.archiveScript.\(worktreeID)"
     }

@@ -110,6 +110,27 @@ struct BackgroundWorktreeArchiveTests {
     #expect(store.state.backgroundWorktreeArchiveOutcomes[requestID] == .archived(.init()))
   }
 
+  /// Two archives close together. Each save writes the whole list in its own effect, so a
+  /// save that ends late must not write the older list over the newer one.
+  @Test func twoArchivesCloseTogetherKeepBothInTheSavedList() async {
+    let fixture = ArchiveFixture()
+    fixture.holdsNextSave.setValue(true)
+    let store = fixture.makeStore(initialState: makeLoadedState(script: nil))
+
+    await store.send(archive(UUID(), topic))
+    await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
+    await fixture.nextSaveHeld.waitUntilEntered()
+    await store.send(archive(UUID(), other))
+    await store.receive(\.worktreeLifecycle.archiveWorktreeApply)
+    await waitUntil { fixture.savedLists.value.contains([topic.id, other.id]) }
+    // The first save ends after the second one.
+    fixture.nextSaveHeld.release()
+    await store.finish()
+
+    #expect(store.state.archivedWorktrees.map(\.id) == [topic.id, other.id])
+    #expect(fixture.savedLists.value == [[topic.id, other.id]])
+  }
+
   @Test func theArchiveOfTheSelectedWorktreeMovesTheSelectionAsInTheApp() async {
     let fixture = ArchiveFixture()
     let store = fixture.makeStore(initialState: makeLoadedState(selection: topic.id))
@@ -593,6 +614,9 @@ private final class ArchiveFixture: Sendable {
   let savedLists = LockIsolated<[[Worktree.ID]]>([])
   let holdsSave = LockIsolated(false)
   let saveHeld = HeldLookup()
+  /// Holds the next save only.
+  let holdsNextSave = LockIsolated(false)
+  let nextSaveHeld = HeldLookup()
   let delegates = LockIsolated<[Delegate]>([])
 
   @MainActor
@@ -612,6 +636,14 @@ private final class ArchiveFixture: Sendable {
       $0.date = .constant(Date(timeIntervalSince1970: 1_000_000))
       $0.repositoryPersistence.saveArchivedWorktrees = { archived in
         if fixture.holdsSave.value { await fixture.saveHeld.hold() }
+        let holdsThisSave = fixture.holdsNextSave.withValue { holds in
+          defer { holds = false }
+          return holds
+        }
+        if holdsThisSave { await fixture.nextSaveHeld.hold() }
+        // A save that a newer list replaced while it waited writes nothing, as a live save
+        // that has not started yet.
+        guard !Task.isCancelled else { return }
         fixture.savedLists.withValue { $0.append(archived.map(\.id)) }
       }
       $0.repositoryPersistence.savePinnedWorktreeIDs = { _ in }

@@ -171,6 +171,11 @@ Facts from the implementation:
   on 2026-12-20 to keep the rule as it is and to say so in the contract, the manual and
   the skill. Protection of a plain command needs a new signal for `close` and `archive`
   together (for example Ghostty `needsConfirmQuit`), which is separate work.
+- Review round 2 (PR #1253):
+  - The archive, the unarchive, the delete, and the prune of a load each saved the whole
+    archived list in a separate effect, so an older list could land after a newer one and
+    drop an archive. Each save now uses `CancelID.archivedWorktreesSave` with
+    `cancelInFlight` and runs on the main actor, and checks the cancel before the write.
 - Tests: `App/Tests/BackgroundWorktreeArchiveTests.swift` (reducer),
   `App/Tests/CLIWorktreeArchiveHandlerTests.swift` (handler, injected clock),
   `App/Tests/WorktreeArchiveIntegrationTests.swift` (real Git and a real script),
