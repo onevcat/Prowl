@@ -10,24 +10,36 @@ struct AgentsRuntimeSnapshot {
   let screenDetectionsBySurfaceID: [UUID: AgentScreenDetection]
   let decisionsBySurfaceID: [UUID: AgentStateDecision]
   let signalsBySurfaceID: [UUID: AgentSignalsPayload]
+  /// The live agent records by pane (docs-ai 103 A6a).
+  let agentIDsBySurfaceID: [UUID: String]
 
   init(
     repositoriesState: RepositoriesFeature.State,
     listSnapshot: ListRuntimeSnapshot,
     screenDetectionsBySurfaceID: [UUID: AgentScreenDetection],
     signalsBySurfaceID: [UUID: AgentSignalsPayload] = [:],
-    decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
+    decisionsBySurfaceID: [UUID: AgentStateDecision] = [:],
+    agentIDsBySurfaceID: [UUID: String] = [:]
   ) {
     self.repositoriesState = repositoriesState
     self.listSnapshot = listSnapshot
     self.screenDetectionsBySurfaceID = screenDetectionsBySurfaceID
     self.signalsBySurfaceID = signalsBySurfaceID
     self.decisionsBySurfaceID = decisionsBySurfaceID
+    self.agentIDsBySurfaceID = agentIDsBySurfaceID
   }
+}
+
+/// The records that `prowl agents --gone` lists, and the names of the Profiles that still exist.
+struct AgentsGoneSnapshot {
+  let records: [AgentRecord]
+  let profileNamesByID: [String: String]
 }
 
 final class AgentsCommandHandler: CommandHandler {
   typealias SnapshotProvider = @MainActor () throws -> AgentsRuntimeSnapshot
+  /// Nil in a second instance, which does not own the coordination store.
+  typealias GoneProvider = @MainActor () throws -> AgentsGoneSnapshot?
 
   private struct TerminalAgentContext {
     let worktree: ListRuntimeSnapshot.Worktree
@@ -37,10 +49,12 @@ final class AgentsCommandHandler: CommandHandler {
   }
 
   private let snapshotProvider: SnapshotProvider
+  private let goneProvider: GoneProvider
   private let dateFormatter: ISO8601DateFormatter
 
-  init(snapshotProvider: @escaping SnapshotProvider) {
+  init(snapshotProvider: @escaping SnapshotProvider, goneProvider: @escaping GoneProvider = { nil }) {
     self.snapshotProvider = snapshotProvider
+    self.goneProvider = goneProvider
     self.dateFormatter = ISO8601DateFormatter()
     self.dateFormatter.formatOptions = [.withInternetDateTime]
     self.dateFormatter.timeZone = TimeZone(secondsFromGMT: 0)
@@ -48,6 +62,9 @@ final class AgentsCommandHandler: CommandHandler {
 
   // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    if case .agents(let input) = envelope.command, input.gone {
+      return goneResponse()
+    }
     do {
       let snapshot = try snapshotProvider()
       let payload = makePayload(from: snapshot, includeHandles: envelope.output == .text)
@@ -67,6 +84,50 @@ final class AgentsCommandHandler: CommandHandler {
           message: "Failed to list agents."
         )
       )
+    }
+  }
+
+  private func goneResponse() -> CommandResponse {
+    func failure(_ message: String) -> CommandResponse {
+      CommandResponse(
+        ok: false,
+        command: "agents",
+        schemaVersion: "prowl.cli.agents.v1",
+        error: CommandError(code: CLIErrorCode.agentsFailed, message: message)
+      )
+    }
+    let snapshot: AgentsGoneSnapshot
+    do {
+      guard let value = try goneProvider() else {
+        return failure(
+          "Another Prowl instance owns the coordination store, so this instance has no agent records.")
+      }
+      snapshot = value
+    } catch {
+      return failure("Failed to read the agent records.")
+    }
+    let gone = snapshot.records.map { record in
+      AgentsGoneAgent(
+        agentID: record.id,
+        profile: AgentsGoneProfile(id: record.profileID, name: snapshot.profileNamesByID[record.profileID]),
+        runtime: record.runtime,
+        sessionID: record.sessionID,
+        worktree: AgentsGoneWorktree(
+          id: record.worktree.id, path: record.worktree.path, branch: record.worktree.branch),
+        lastPane: record.lastPane,
+        goneReason: record.goneReason?.rawValue ?? "",
+        changed: dateFormatter.string(from: record.changed)
+      )
+    }
+    do {
+      return try CommandResponse(
+        ok: true,
+        command: "agents",
+        schemaVersion: "prowl.cli.agents.v1",
+        data: RawJSON(encoding: AgentsGonePayload(count: gone.count, gone: gone))
+      )
+    } catch {
+      return failure("Failed to list the agent records.")
     }
   }
 
@@ -150,7 +211,8 @@ final class AgentsCommandHandler: CommandHandler {
           )
         },
         signals: snapshot.signalsBySurfaceID[entry.surfaceID] ?? .empty,
-        remote: entry.remote.map(remotePayload)
+        remote: entry.remote.map(remotePayload),
+        agentID: snapshot.agentIDsBySurfaceID[entry.surfaceID]
       )
     }
 

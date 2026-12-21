@@ -3025,7 +3025,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
                 path: "/Users/me/.codex/sessions/rollout.jsonl",
                 confidence: "exact",
                 source: "open_file"
-              )
+              ),
+              agentID: "4B0C9E52-5C2D-4F7A-9E61-2D6F0A1B3C4D"
             ),
             makeAgentResponse(
               id: "blocked-pane",
@@ -3066,6 +3067,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertTrue(lines[1].contains("Working"), "Expected working second: \(result.stdout)")
     XCTAssertTrue(lines[2].contains("Done"), "Expected done third: \(result.stdout)")
     XCTAssertTrue(lines[2].contains("session=019f4e9e-1234-4567-89ab-0123456789ab [exact]"))
+    XCTAssertTrue(lines[2].contains("agent=4B0C9E52-5C2D-4F7A-9E61-2D6F0A1B3C4D"))
+    XCTAssertFalse(lines[0].contains("agent="), "A pane without a record names none: \(result.stdout)")
     XCTAssertFalse(result.stdout.contains("legacy.detector"), "Detection reason must remain JSON-only")
   }
 
@@ -3086,6 +3089,65 @@ final class ProwlCLIIntegrationTests: XCTestCase {
 
     XCTAssertEqual(result.exitCode, 0)
     XCTAssertTrue(result.stdout.contains("No agents found."), "Expected empty message: \(result.stdout)")
+  }
+
+  func testAgentsGoneRoundTripsOverSocketInTextMode() throws {
+    let socketPath = temporarySocketPath(suffix: "agents-gone")
+    let record = AgentsGoneAgent(
+      agentID: "A1", profile: AgentsGoneProfile(id: "P1", name: "Reviewer"), runtime: "claude",
+      sessionID: "8d1f6936", worktree: AgentsGoneWorktree(id: "/repo", path: "/repo", branch: "main"),
+      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit", changed: "2026-12-22T03:58:42Z")
+    let response = try CommandResponse(
+      ok: true,
+      command: "agents",
+      schemaVersion: "prowl.cli.agents.v1",
+      data: RawJSON(encoding: AgentsGonePayload(count: 1, gone: [record]))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: socketPath,
+      response: response,
+      args: ["agents", "--gone"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .agents(let input) = envelope.command else { return XCTFail("Expected agents command envelope") }
+    XCTAssertTrue(input.gone)
+    XCTAssertEqual(
+      result.stdout.trimmingCharacters(in: .newlines),
+      "2026-12-22T03:58:42Z  agent-exit  Reviewer  claude  main  session=8d1f6936  agent=A1")
+  }
+
+  /// An app from before A6a ignores `gone` and answers with the live roster (docs-ai 103 A6a).
+  func testAgentsGoneRejectsTheRosterOfAnOlderApp() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "agents",
+      schemaVersion: "prowl.cli.agents.v1",
+      data: RawJSON(encoding: AgentsResponseData(count: 0, agents: []))
+    )
+
+    let (_, json) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-gone-old-json"),
+      response: response,
+      args: ["agents", "--gone", "--json"]
+    )
+    XCTAssertNotEqual(json.exitCode, 0)
+    let payload = try jsonObject(from: json.stdout)
+    XCTAssertEqual(payload["ok"] as? Bool, false)
+    let error = try XCTUnwrap(payload["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, CLIErrorCode.agentsFailed)
+    XCTAssertTrue((error["message"] as? String)?.contains("did not honor --gone") == true)
+
+    let (_, text) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "agents-gone-old-text"),
+      response: response,
+      args: ["agents", "--gone"]
+    )
+    XCTAssertNotEqual(text.exitCode, 0)
+    XCTAssertEqual(text.stdout, "")
+    XCTAssertTrue(text.stderr.contains("error [AGENTS_FAILED]"), text.stderr)
   }
 
   func testListRendersPanesFromAnAppThatOmitsVisibility() throws {
@@ -4298,7 +4360,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     branch: String,
     tabTitle: String,
     detectionReason: String? = nil,
-    session: AgentsResponseSession? = nil
+    session: AgentsResponseSession? = nil,
+    agentID: String? = nil
   ) -> AgentsResponseAgent {
     AgentsResponseAgent(
       id: id,
@@ -4325,7 +4388,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
         cwd: "/Projects/\(projectName)",
         focused: false
       ),
-      session: session
+      session: session,
+      agentID: agentID
     )
   }
 
@@ -4634,6 +4698,7 @@ private struct AgentsResponseAgent: Encodable {
     case tab
     case pane
     case session
+    case agentID = "agent_id"
   }
 
   let rawState: String
@@ -4644,6 +4709,7 @@ private struct AgentsResponseAgent: Encodable {
   let tab: ListTab
   let pane: AgentsResponsePane
   let session: AgentsResponseSession?
+  let agentID: String?
 }
 
 private struct AgentsResponseSession: Encodable {

@@ -78,10 +78,10 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2"].contains(version) else {
+    guard let version, ["0", "1", "2", "3"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "2" { return }
+    if version == "3" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -98,12 +98,21 @@ nonisolated final class CoordinationDatabase {
             kind TEXT NOT NULL, record_id TEXT NOT NULL)
           """)
       }
+      if version != "2" {
+        try run(
+          """
+          CREATE TABLE held_messages(
+            id TEXT PRIMARY KEY, sender TEXT NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL)
+          """)
+      }
       try run(
         """
-        CREATE TABLE held_messages(
-          id TEXT PRIMARY KEY, sender TEXT NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL)
+        CREATE TABLE agents(
+          id TEXT PRIMARY KEY, created TEXT NOT NULL, changed TEXT NOT NULL, state TEXT NOT NULL,
+          detail TEXT NOT NULL, body TEXT NOT NULL)
         """)
-      try run("PRAGMA user_version = 2")
+      try run("CREATE INDEX agent_live ON agents(state) WHERE state = 'live'")
+      try run("PRAGMA user_version = 3")
     }
   }
 }

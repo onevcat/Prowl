@@ -26,8 +26,29 @@ public struct ListInput: Codable, Sendable {
   public init() {}
 }
 
-public struct AgentsInput: Codable, Sendable {
-  public init() {}
+public struct AgentsInput: Codable, Sendable, Equatable {
+  /// `--gone`: list the records of the agents that are gone (docs-ai 103 A6a) instead of the
+  /// live roster.
+  public let gone: Bool
+
+  public init(gone: Bool = false) {
+    self.gone = gone
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case gone
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    gone = try container.decodeIfPresent(Bool.self, forKey: .gone) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    // Absent unless set, so a roster request encodes as it did before.
+    if gone { try container.encode(true, forKey: .gone) }
+  }
 }
 
 public enum DispatchCompletionOutcome: String, Codable, CaseIterable, Sendable {

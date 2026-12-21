@@ -1,0 +1,77 @@
+import Foundation
+import JSONSchema
+import ProwlCLIContracts
+import ProwlCLIShared
+import XCTest
+
+@testable import prowl
+
+/// `prowl agents --gone` and the `agent_id` of the roster (docs-ai 103 A6a).
+final class AgentsGoneCommandTests: XCTestCase {
+  func testGoneIsAFlagOfAgentsAndIsSentOnlyWhenSet() throws {
+    XCTAssertTrue(try AgentsCommand.parse(["--gone", "--json"]).gone)
+    XCTAssertFalse(try AgentsCommand.parse([]).gone)
+
+    let roster = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .agents(AgentsInput())))
+    XCTAssertFalse(String(decoding: roster, as: UTF8.self).contains("gone"))
+    let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
+    let decoded = try JSONDecoder().decode(CommandEnvelope.self, from: data)
+    XCTAssertEqual(decoded.command.name, "agents")
+    guard case .agents(let input) = decoded.command else { return XCTFail("Expected an agents command") }
+    XCTAssertEqual(input, AgentsInput(gone: true))
+  }
+
+  func testTextOutputListsGoneRecordsNewestFirst() {
+    XCTAssertEqual(OutputRenderer.goneAgentsText(AgentsGonePayload(count: 0, gone: [])), "No gone agents.")
+    XCTAssertEqual(
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 2, gone: [record, deleted])),
+      """
+      2026-12-22T03:58:42Z  pane-closed  Reviewer  claude  feature/a6a  session=8d1f6936  agent=A1
+      2026-12-22T03:00:00Z  restart  P2 (deleted)  codex  main  no session  agent=A2
+      """)
+  }
+
+  func testSchemaAcceptsGoneRecordsAndTheRosterAgentID() throws {
+    let gone = try encoded(AgentsGonePayload(count: 2, gone: [record, deleted]))
+    XCTAssertTrue(gone.contains(#""session_id":null"#) && gone.contains(#""name":null"#))
+    let success = #"{"ok":true,"command":"agents","schema_version":"prowl.cli.agents.v1","data":"# + gone + "}"
+    try assert(success, valid: true)
+    try assert(success.replacingOccurrences(of: #""pane-closed""#, with: #""closed""#), valid: false)
+    try assert(success.replacingOccurrences(of: #""last_pane":"pane-1","#, with: ""), valid: false)
+
+    let agent = AgentsCommandAgent(
+      id: "pane", type: "claude", name: "Reviewer", status: .idle, rawState: "idle",
+      lastChangedAt: "2026-12-22T00:00:00Z",
+      project: .init(name: "Prowl", branch: "main", path: "/tmp/repo"),
+      worktree: .init(id: "w", name: "main", path: "/tmp/repo", rootPath: "/tmp/repo", kind: "git"),
+      tab: .init(id: "tab", title: "Terminal", selected: true),
+      pane: .init(id: "pane", index: 1, title: "Claude", cwd: "/tmp/repo", focused: true))
+    let none = try encoded(AgentsCommandPayload(count: 1, agents: [agent]))
+    XCTAssertTrue(none.contains(#""agent_id":null"#))
+    let roster = #"{"ok":true,"command":"agents","schema_version":"prowl.cli.agents.v1","data":"#
+    try assert(roster + none + "}", valid: true)
+    try assert(roster + none.replacingOccurrences(of: #""agent_id":null"#, with: #""agent_id":"A1""#) + "}", valid: true)
+    try assert(roster + none.replacingOccurrences(of: #""agent_id":null"#, with: #""agent_id":7"#) + "}", valid: false)
+  }
+
+  private let record = AgentsGoneAgent(
+    agentID: "A1", profile: .init(id: "P1", name: "Reviewer"), runtime: "claude", sessionID: "8d1f6936",
+    worktree: .init(id: "/repo/a6a", path: "/repo/a6a", branch: "feature/a6a"), lastPane: "pane-1",
+    goneReason: "pane-closed", changed: "2026-12-22T03:58:42Z")
+  private let deleted = AgentsGoneAgent(
+    agentID: "A2", profile: .init(id: "P2", name: nil), runtime: "codex", sessionID: nil,
+    worktree: .init(id: "/repo", path: "/repo", branch: "main"), lastPane: "pane-2", goneReason: "restart",
+    changed: "2026-12-22T03:00:00Z")
+
+  private func encoded(_ value: some Encodable) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return String(decoding: try encoder.encode(value), as: UTF8.self)
+  }
+
+  private func assert(_ instance: String, valid: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+    let schemaText = try XCTUnwrap(String(data: ProwlCLIContractBundle.schemaData, encoding: .utf8))
+    let result = try Schema(instance: schemaText).validate(instance: instance)
+    XCTAssertEqual(result.isValid, valid, "\(result.errors ?? [])", file: file, line: line)
+  }
+}
