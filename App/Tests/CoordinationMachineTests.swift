@@ -233,7 +233,8 @@ private final class CoordinationHarness {
       try #require(owners[alias] == role && assignments[alias]?.purpose == .workflowStep)
       let summary = try #require(scenario.receipts[alias])
       store.settleWorkflow(dispatchID: id, result: .delivered(summary))
-      receipts[alias] = try #require(store.snapshot(dispatchID: id))
+      let receipt: AgentDispatchSnapshot = try #require(store.snapshot(dispatchID: id))
+      receipts[alias] = receipt
       events.append(["completed", alias])
     case ("complete", 3), ("replay", 2):
       let alias = action[1]
@@ -431,7 +432,8 @@ private final class ScenarioMessages {
       default: return .noAgent
       }
     },
-    deliver: { [unowned self] target, text in
+    deliver: { [unowned self] target, text, _, isLive in
+      guard isLive() else { return .notSubmitted }
       lines.append((role(target) ?? "", text))
       return .submitted(replacedDraft: nil)
     })

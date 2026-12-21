@@ -949,10 +949,10 @@ final class WorktreeTerminalManager {
     try agentDispatchStore.complete(surfaceID: surfaceID, outcome: outcome, summary: summary)
   }
 
-  func abandonAgentDispatch(dispatchID: String, reason: String) throws
+  func abandonAgentDispatch(dispatchID: String, reason: String) async throws
     -> AgentDispatchMutationResult
   {
-    try agentDispatchStore.abandon(dispatchID: dispatchID, reason: reason)
+    try await heldMessages.abandon(dispatchID: dispatchID, reason: reason)
   }
 
   func settleWorkflowActivation(dispatchID: String, result: AgentDispatchStore.WorkflowSettlement) {
@@ -1822,6 +1822,7 @@ final class WorktreeTerminalManager {
       self.agentObservationStore = AgentObservationStore(bufferCapacity: 64)
       self.agentDispatchStore = AgentDispatchStore()
       self.heldMessages = HeldMessageQueue(store: nil)
+      self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()
       self.codexShellEnvironmentResolver = { _, _ in nil }
       self.codexVersionQuery = { _ in nil }

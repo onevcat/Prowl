@@ -155,7 +155,8 @@ prowl agents wait --dispatch "$dispatch" --json | jq -r '.data.receipt.summary'
 Keep each ID separately. A pane can work on several tasks at once. Check
 `.data.status` for `delivered` or `queued`. A permission prompt or draft holds the line.
 Do not resend a queued task. From the assigned pane run `prowl task read <id> --json`.
-Check the giver, body and assignment. Use `prowl task done <id> --assignment <n> --summary "<result>"`
+Only start work if `.data.state` is `pending`. Check the giver, body and assignment.
+Use `prowl task done <id> --assignment <n> --summary "<result>"`
 or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact command
 if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
 Never guess from `PROWL_DISPATCH_ID`.

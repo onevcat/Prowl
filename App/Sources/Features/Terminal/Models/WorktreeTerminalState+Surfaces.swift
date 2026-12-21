@@ -33,7 +33,7 @@ extension WorktreeTerminalState {
   /// receipt says the draft was not cleared.
   func deliverAgentInput(
     _ text: String, surfaceID: UUID, policy: AgentDraftPolicy, origin: TerminalInputOrigin = .interactive,
-    isLive: @escaping @MainActor () -> Bool = { true }
+    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool = { true }
   ) async -> AgentLineOutcome {
     guard isLive(), let surface = surfaces[surfaceID] else { return .notInserted }
     if let refusal = dispatchInputProtection(surfaceID: surfaceID, delivering: text, policy: policy) {
@@ -72,7 +72,7 @@ extension WorktreeTerminalState {
     }
     let delivery = await deliverLine(
       text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
-      overDraft: replaced?.cleared == false,
+      overDraft: replaced?.cleared == false, paste: paste,
       isLive: isLive)
     switch delivery {
     case .submitted: return .submitted(replacedDraft: replaced)
@@ -83,7 +83,8 @@ extension WorktreeTerminalState {
 
   private func deliverLine(
     _ text: String, surface: GhosttySurfaceView, surfaceID: UUID, purpose: AgentLinePurpose,
-    origin: TerminalInputOrigin = .interactive, overDraft: Bool = false, isLive: @escaping @MainActor () -> Bool
+    origin: TerminalInputOrigin = .interactive, overDraft: Bool = false,
+    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool
   ) async -> AgentLineSubmission {
     let agent = surfaceAgentStates[surfaceID]?.detectedAgent
     guard let adapter = agent.flatMap(AgentComposerAdapters.adapter(for:)),
@@ -106,6 +107,7 @@ extension WorktreeTerminalState {
       // The text may stay in the box. Remember exactly what Prowl left, so a retry of the same
       // text can press Enter instead of refusing it as someone's draft.
       onUnsent: { [weak self] in self?.unsentAgentLines[surfaceID] = $0 })
+    delivery.paste = paste
     delivery.toleratesDraft = overDraft
     let result = await delivery.deliver(text)
     if result == .submitted { unsentAgentLines.removeValue(forKey: surfaceID) }

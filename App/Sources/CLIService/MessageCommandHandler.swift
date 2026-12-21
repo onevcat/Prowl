@@ -50,8 +50,10 @@ final class MessageCommandHandler: CommandHandler {
   typealias SenderLabel = @MainActor (CallerPane) -> String
   /// The readiness of the pane for the line about to go in.
   typealias Readiness = @MainActor (TabResolvedTarget, String) -> AgentInputReadiness
-  /// Types the line and presses Enter, refusing any draft.
-  typealias Deliver = @MainActor (TabResolvedTarget, String) async -> AgentLineOutcome
+  /// Check liveness again before Enter, since the task can settle while the paste echoes.
+  typealias Deliver =
+    @MainActor (TabResolvedTarget, String, AgentPromptDelivery.Paste, @escaping @MainActor () -> Bool) async ->
+    AgentLineOutcome
 
   private let queue: HeldMessageQueue
   private let resolveTarget: ResolveTarget
@@ -127,7 +129,7 @@ final class MessageCommandHandler: CommandHandler {
       return hold(message, target: target)
     }
     queue.delivering.insert(target.paneID)
-    let outcome = await deliver(target, line)
+    let outcome = await deliver(target, line, .init(), { true })
     queue.delivering.remove(target.paneID)
     switch outcome {
     case .submitted:
@@ -172,7 +174,7 @@ final class MessageCommandHandler: CommandHandler {
     }
     guard queue.delivering.insert(target.paneID).inserted else { return .hold }
     defer { queue.delivering.remove(target.paneID) }
-    switch await deliver(target, line) {
+    switch await deliver(target, line, queue.paste(for: message), { [queue] in queue.isCurrent(message) }) {
     case .submitted: return .delivered
     case .refused, .notInserted: return .hold
     case .notSubmitted: return .discard(cause: HeldMessageQueue.unconfirmedCause)

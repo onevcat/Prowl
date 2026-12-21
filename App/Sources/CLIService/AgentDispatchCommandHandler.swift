@@ -419,7 +419,7 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
   typealias Abandon =
     @MainActor (
       String, String
-    ) -> Result<AgentDispatchMutationResult, AgentDispatchStoreError>
+    ) async -> Result<AgentDispatchMutationResult, AgentDispatchStoreError>
 
   private let abandon: Abandon
   private let formatter: ISO8601DateFormatter
@@ -433,7 +433,6 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
     _ = now
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
     guard case .agentsDispatchAbandon(let input) = envelope.command else {
       return failure(code: CLIErrorCode.invalidArgument, message: "Expected an agents.dispatch-abandon command.")
@@ -441,7 +440,7 @@ final class AgentDispatchAbandonCommandHandler: CommandHandler {
     if let message = input.validationErrorMessage {
       return failure(code: CLIErrorCode.invalidArgument, message: message)
     }
-    switch abandon(input.dispatchID, input.reason) {
+    switch await abandon(input.dispatchID, input.reason) {
     case .failure(.notFound):
       return failure(code: CLIErrorCode.dispatchNotFound, message: "The dispatch receipt was not found.")
     case .failure(.sourceMismatch):

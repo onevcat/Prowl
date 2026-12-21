@@ -1,5 +1,7 @@
 # A4b — Addressed tasks
 
+PR #1272 builds on the shared scenarios in #1268.
+
 A worker can keep task X open, run a workflow and take task Y in the same pane.
 Each task answers to its own dispatch ID. A4c will add move, return and acceptance.
 This slice keeps the existing terminal receipt and starts each assignment at 1.
@@ -43,10 +45,24 @@ to report `delivered` while working, with no delay between automated inputs.
 The pointer shares the message FIFO and the 50-line per-pane limit. Binding
 is the sole durable write. The queue entry is disposable because restart interrupts
 every pending task. Prompt and draft protection applies to each retry. Settlement
-makes a queued pointer ineligible for delivery. Losing the target closes the
-task as gone (pane closure or session end). If a queued paste reached the pane
-but Prowl could not confirm Enter, it abandons the task with a reason and never
-retypes the line. On restart the original ID gives
+removes a pointer from the capacity count even behind a protected line. Prowl
+skips a settled task before pasting. Losing the target closes the task as gone
+(pane closure or session end).
+
+Once Prowl has pasted a queued pointer, it treats the paste and Enter as one
+operation for abandonment. Stopping halfway would leave a draft that blocks an
+unattended pane. Clearing keys differ across runtimes and can erase a user's edit.
+The existing echo check still protects edits and limits the wait to 20 intervals
+of 100 ms. When Enter succeeds, Prowl commits waiting abandonments in arrival
+order in the same main actor turn, before a worker can read the ID or the next
+line can go in. The pointer has no body. It tells the worker to start only if
+`task read` says `pending`. Text output warns on the first line for every other
+state. JSON keeps the same state field.
+
+If an edit or missing echo prevents submission, the queue records
+`app.unconfirmed` first. Text may remain in the pane. Prowl never sends clearing
+keys or retries the pointer. An abandonment with a different reason then gets
+`DISPATCH_ALREADY_TERMINAL`. On restart the original ID gives
 `DISPATCH_INTERRUPTED` and no old pointer enters the new pane.
 
 ## Verification

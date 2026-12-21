@@ -373,10 +373,11 @@ struct AgentDispatchCommandHandlerTests {
     let queue = HeldMessageQueue(store: nil)
     queue.tasks = store
     var lines: [String] = []
-    var status = AgentDisplayState.working
+    final class Pane { var status = AgentDisplayState.working }
+    let agent = Pane()
     let handler = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) }, queue: queue,
-      conditionSnapshot: { _ in self.snapshot(target, status: status, signal: self.turnEnded) },
+      conditionSnapshot: { _ in self.snapshot(target, status: agent.status, signal: self.turnEnded) },
       issueDispatch: { _, prompt in
         do {
           let id = try store.issue(taskBody: prompt).record.id
@@ -399,7 +400,7 @@ struct AgentDispatchCommandHandlerTests {
       #expect(lines.last == AgentDispatchPrompt.pointer(id: payload.dispatch.id))
     }
     #expect(store.pendingDispatches(surfaceID: pane).count == 2)
-    status = .blocked
+    agent.status = .blocked
     for _ in 0..<HeldMessageQueue.capacityPerTarget {
       let response = await handler.handle(envelope: dispatch(pane: target.paneID))
       let payload = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)

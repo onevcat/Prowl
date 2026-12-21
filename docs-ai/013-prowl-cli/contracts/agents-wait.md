@@ -68,6 +68,13 @@ of either kind. A pending workflow step returns `DISPATCH_SOURCE_MISMATCH`. Use
 `workflow cancel <run-id>` to end the run. An identical abandonment replays the receipt.
 Other terminal records return `DISPATCH_ALREADY_TERMINAL`. Later completion is rejected.
 
+An abandoned task leaves the queue before paste. Once a queued pointer is
+pasted, abandonment waits for the submission attempt. On success the app saves
+the abandonment before serving the resulting read. An unconfirmed submission
+abandons the task with its own reason. A conflicting reason then returns
+`DISPATCH_ALREADY_TERMINAL`. Start only when the state is `pending`. For every
+other state, `task read` warns on the first line before printing the body.
+
 The app that owns the data folder
 retains bound dispatches across restarts without a count limit. When storage is unavailable
 (for example, another instance owns the folder), Prowl warns and uses a separate in-memory

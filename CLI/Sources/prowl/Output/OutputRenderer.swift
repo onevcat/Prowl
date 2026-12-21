@@ -98,8 +98,7 @@ enum OutputRenderer {
       if response.command == "task.read", let data = response.data,
         let task = try? data.decode(as: TaskReadPayload.self)
       {
-        print("Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)")
-        print(task.prompt)
+        print(taskReadText(task))
         return
       }
 
@@ -454,6 +453,12 @@ enum OutputRenderer {
       event = payload.signal.event.rawValue
     }
     return "Signaled \(event) for pane \(payload.pane.id)."
+  }
+
+  static func taskReadText(_ task: TaskReadPayload) -> String {
+    let warning = task.state == .pending ? "" : " Do not start this task."
+    return "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)\n"
+      + task.prompt
   }
 
   static func dispatchText(_ payload: AgentDispatchCommandPayload) -> String {

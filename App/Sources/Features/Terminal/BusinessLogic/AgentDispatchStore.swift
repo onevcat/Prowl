@@ -585,10 +585,14 @@ final class AgentDispatchStore {
     }
   }
 
+  // Only live bindings can own a queued pointer. Never load a historical receipt here.
+  func isPendingTask(_ id: String) -> Bool {
+    guard let snapshot = entries[id]?.snapshot, snapshot.binding?.task != nil else { return false }
+    return snapshot.record.state == .pending && deferred[id] == nil
+  }
+
   func dropPointer(id: String, cause: String) {
-    guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .pending,
-      snapshot.binding?.task != nil, deferred[id] == nil
-    else { return }
+    guard isPendingTask(id), let snapshot = entries[id]?.snapshot else { return }
     if cause == HeldMessageQueue.unconfirmedCause {
       settleAutomatically(
         snapshot, event: .abandon("Task pointer submission was not confirmed. Check the pane before retrying."),

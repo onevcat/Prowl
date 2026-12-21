@@ -808,7 +808,8 @@ nonisolated enum AgentDispatchPrompt {
   static let injectedPrefix = "[Prowl] "
 
   static func pointer(id: String) -> String {
-    "\(injectedPrefix)Task \(id). Read with prowl task read \(id). " + answer(id: id)
+    "\(injectedPrefix)Task \(id). Read with prowl task read \(id). "
+      + "Only start work if the state is pending. " + answer(id: id)
   }
 
   static func render(userPrompt: String, id: String) -> String {

@@ -160,6 +160,141 @@ struct MessageCommandHandlerTests {
     #expect(fixture.queue.messages(for: fixture.target.paneID).count == HeldMessageQueue.capacityPerTarget)
   }
 
+  @Test(arguments: ["echo", "timeout", "edit"])
+  func abandoningDuringPasteWaitsForSubmission(outcome: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try await exercisePaste(outcome: outcome, root: root)
+    let database = try CoordinationDatabase(directory: root.appending(path: "state"))
+    let actor = outcome == "echo" ? "cli:42" : HeldMessageQueue.unconfirmedCause
+    #expect(try database.run("SELECT actor FROM events WHERE kind = 'dispatch.abandoned'") == [[actor]])
+  }
+
+  private func exercisePaste(outcome: String, root: URL) async throws {
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let id = try fixture.enqueuePointer()
+    let pane = fixture.target.paneID
+    let surfaceID = try #require(UUID(uuidString: pane))
+    let clock = TestClock()
+    let pointer = AgentDispatchPrompt.pointer(id: id)
+    #expect(pointer.contains("Only start work if the state is pending."))
+    let reader = TaskCommandHandler(
+      store: fixture.tasks, resolveCaller: { _ in .init(worktreeID: "w1", surfaceID: surfaceID) })
+    var read: Task<CommandResponse, Never>?
+    var composer = ""
+    var generation: UInt64 = 0
+    var submitted: [String] = []
+    var inserted: [String] = []
+    fixture.delivery = { [tasks = fixture.tasks] _, line, paste, isLive in
+      let delivery = AgentPromptDelivery(
+        observe: {
+          guard isLive() else { return nil }
+          return .init(
+            composer: outcome == "timeout" ? "" : composer, editingRevision: nil,
+            hasMarkedText: false, inputGeneration: generation)
+        },
+        insert: {
+          inserted.append($0)
+          composer += $0
+          return true
+        },
+        submit: {
+          if line == pointer {
+            #expect(tasks.snapshot(dispatchID: id)?.record.state == .pending)
+            // Queue the worker's read on Enter, before the abandon caller resumes.
+            read = Task {
+              #expect((try? store.dispatch(id: id))?.record.state == .abandoned)
+              return await reader.handle(
+                envelope: .init(output: .json, command: .task(.init(action: .read, id: id))),
+                context: .init(callerProcessID: 100))
+            }
+          }
+          submitted.append(composer)
+          composer = ""
+          return true
+        }, clock: clock, paste: paste)
+      switch await delivery.deliver(line) {
+      case .submitted: return .submitted(replacedDraft: nil)
+      case .notInserted: return .notInserted
+      case .notSubmitted: return .notSubmitted
+      }
+    }
+    let flush = Task { await fixture.queue.flush(pane) }
+    await settle { composer == pointer }
+    try #require(composer == pointer)
+    let release = Task {
+      if outcome == "edit" {
+        composer += " user input"
+        generation += 1
+      }
+      await clock.advance(by: .seconds(3))
+    }
+    let reason = "no longer needed"
+    func abandon() async throws -> AgentDispatchMutationResult {
+      try await CoordinationStore.$actor.withValue("cli:42") {
+        try await fixture.queue.abandon(dispatchID: id, reason: reason)
+      }
+    }
+    if outcome == "echo" {
+      let result = try await abandon()
+      #expect(!result.replayed && submitted == [pointer])
+    } else {
+      await #expect(throws: AgentDispatchStoreError.alreadyTerminal) { try await abandon() }
+    }
+    await release.value
+    await flush.value
+    await fixture.queue.flush(pane)
+    #expect(inserted == [pointer])
+    #expect(!fixture.queue.holds(target: pane))
+    #expect(fixture.tasks.snapshot(dispatchID: id)?.record.state == .abandoned)
+    guard outcome == "echo" else {
+      #expect(submitted.isEmpty && read == nil)
+      #expect(composer == (outcome == "edit" ? pointer + " user input" : pointer))
+      return
+    }
+    let response = try #require(await read?.value)
+    let payload = try #require(response.data).decode(as: TaskReadPayload.self)
+    #expect(payload.state == .abandoned)
+    #expect(try fixture.tasks.abandon(dispatchID: id, reason: reason).replayed)
+    #expect(composer.isEmpty)
+    let next = Task { await fixture.send("next") }
+    await settle { !composer.isEmpty }
+    await clock.advance(by: .seconds(3))
+    let receipt = try #require(await next.value.data).decode(as: MessageCommandPayload.self)
+    #expect(receipt.status == .delivered)
+    #expect(submitted == [pointer, "[Prowl] outside Prowl: next"])
+    #expect(composer.isEmpty)
+  }
+
+  @Test(arguments: [false, true])
+  func abandonedPointersBehindADraftFreeSpaceForMessagesAndTasks(dispatchFirst: Bool) async throws {
+    let fixture = Fixture()
+    let pane = fixture.target.paneID
+    fixture.readiness = .inputRefused(AgentInputRefusal("draft"))
+    try #require(await fixture.send("oldest").ok)
+    let ids = try (1..<HeldMessageQueue.capacityPerTarget).map { _ in try fixture.enqueuePointer() }
+    #expect(await fixture.send("full").error?.code == CLIErrorCode.messageQueueFull)
+    for id in ids { _ = try fixture.tasks.abandon(dispatchID: id, reason: "cancelled") }
+
+    let handler = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(fixture.target) }, queue: fixture.queue,
+      conditionSnapshot: { _ in self.snapshot(status: .blocked) },
+      issueDispatch: { _, _ in
+        do { return .success(try fixture.issueTask()) } catch { return .failure(.bindingMissing) }
+      })
+    if !dispatchFirst { try #require(await fixture.send("next").ok) }
+    let response = await handler.handle(
+      envelope: CommandEnvelope(output: .json, command: .agentsDispatch(.init(pane: pane, prompt: "new"))))
+    let task = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+    #expect(task.status == .queued)
+    if dispatchFirst { try #require(await fixture.send("next").ok) }
+    let line = AgentDispatchPrompt.pointer(id: task.dispatch.id)
+    let expected = dispatchFirst ? ["oldest", line, "next"] : ["oldest", "next", line]
+    #expect(fixture.queue.messages(for: pane).map(\.text) == expected)
+    #expect(fixture.attempts.isEmpty)
+  }
+
   @Test func heldMessageIsDroppedWhenItsAgentExitsOrItsPaneCloses() async {
     let fixture = Fixture()
     fixture.readiness = .blocked(state: "blocked")
@@ -338,20 +473,25 @@ private final class Fixture {
     worktreeID: "w1", worktreeName: "App", worktreePath: "/App", worktreeRootPath: "/App", worktreeKind: "git",
     tabID: UUID().uuidString, tabTitle: "Agent", tabSelected: true, paneID: UUID().uuidString,
     paneTitle: "Agent", paneCWD: "/App", paneFocused: true)
-  let queue = HeldMessageQueue(store: nil)
+  let queue: HeldMessageQueue
+  let tasks: AgentDispatchStore
   var readiness = AgentInputReadiness.ready
   var outcome = AgentLineOutcome.submitted(replacedDraft: nil)
   /// Used before `outcome`, one per delivery.
   var outcomes: [AgentLineOutcome] = []
   /// When set, each delivery waits here before it returns.
   var gate: (@MainActor () async -> Void)?
+  var delivery: MessageCommandHandler.Deliver?
   var attempts: [String] = []
   var resolves = true
   var caller: CallerPane?
   var delivered: [String] = []
   private var handler: MessageCommandHandler!
 
-  init() {
+  init(store: CoordinationStore? = nil) {
+    queue = HeldMessageQueue(store: store, clock: TestClock())
+    tasks = AgentDispatchStore(coordination: store)
+    queue.tasks = tasks
     handler = MessageCommandHandler(
       queue: queue,
       resolveTarget: { [unowned self] _ in
@@ -360,13 +500,31 @@ private final class Fixture {
       resolveCaller: { [unowned self] _ in caller },
       senderLabel: { _ in "Coordinator (p1)" },
       readiness: { [unowned self] _, _ in readiness },
-      deliver: { [unowned self] _, line in
+      deliver: { [unowned self] target, line, paste, isLive in
+        if let delivery { return await delivery(target, line, paste, isLive) }
+        guard isLive() else { return .notInserted }
         attempts.append(line)
         if let gate { await gate() }
+        guard isLive() else { return .notSubmitted }
         let result = outcomes.isEmpty ? outcome : outcomes.removeFirst()
         if case .submitted = result { delivered.append(line) }
         return result
       })
+  }
+
+  func issueTask() throws -> AgentDispatchSnapshot {
+    let id = try tasks.issue(taskBody: "new").record.id
+    let pane = try #require(UUID(uuidString: target.paneID))
+    try tasks.bind(
+      dispatchID: id, binding: .init(surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID()))
+    return try #require(tasks.snapshot(dispatchID: id))
+  }
+
+  func enqueuePointer() throws -> String {
+    let id = try issueTask().record.id
+    try queue.enqueue(
+      .init(id: id, sender: "driver", target: target.paneID, text: AgentDispatchPrompt.pointer(id: id), isTask: true))
+    return id
   }
 
   func send(_ text: String, context: CLICommandContext = CLICommandContext()) async -> CommandResponse {

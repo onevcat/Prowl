@@ -415,7 +415,12 @@ Use `--on-draft replace` or `discard` only when you intend to clear a draft.
 Replacement uses Claude Code's stash or Codex's line removal. Discard removes
 the draft without stashing it. Inspect `data.replaced_draft` when present. A
 queued retry always protects new drafts. Messages and task pointers share the
-50-line limit. A pointer lost to pane closure or agent exit gives `AGENT_GONE`.
+50-line limit. Abandoning a queued task frees its slot. If the pointer was
+already pasted, abandonment waits for the submission attempt to finish. On
+success the worker may see a pointer for an abandoned task. Only start work
+when `task read` reports `pending`. If submission cannot be confirmed, check
+the pane for unsent text. Prowl never retries that pointer. A pointer lost to
+pane closure or agent exit gives `AGENT_GONE`.
 If Enter cannot be confirmed on a queued pointer, wait returns
 `DISPATCH_ABANDONED`. Check the pane before retrying. After restart, pending
 tasks give `DISPATCH_INTERRUPTED`.

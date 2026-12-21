@@ -52,6 +52,36 @@ final class HeldMessageQueue {
   private var flushing: Set<String> = []
   private var retry: Task<Void, Never>?
 
+  // An entry exists only between a pointer paste and its submission or failure.
+  private var afterPaste: [String: [@MainActor () -> Void]] = [:]
+
+  func paste(for message: Message) -> AgentPromptDelivery.Paste {
+    guard message.isTask else { return .init() }
+    return .init(
+      didInsert: { self.afterPaste[message.id] = [] },
+      didSubmit: { self.finishPaste(message.id) })
+  }
+
+  func abandon(dispatchID: String, reason: String) async throws -> AgentDispatchMutationResult {
+    guard let tasks else { throw AgentDispatchStoreError.notFound }
+    guard afterPaste[dispatchID] != nil else {
+      return try tasks.abandon(dispatchID: dispatchID, reason: reason)
+    }
+    return try await withCheckedThrowingContinuation { continuation in
+      // The paste runs in a different task. Preserve the abandoning caller's event source.
+      afterPaste[dispatchID]?.append { [actor = CoordinationStore.actor] in
+        CoordinationStore.$actor.withValue(actor) {
+          continuation.resume(with: Result { try tasks.abandon(dispatchID: dispatchID, reason: reason) })
+        }
+      }
+    }
+  }
+
+  private func finishPaste(_ id: String) {
+    // Commit before yielding the main actor to a task read triggered by Enter.
+    for settle in afterPaste.removeValue(forKey: id) ?? [] { settle() }
+  }
+
   init(store: CoordinationStore?, clock: any Clock<Duration> = ContinuousClock()) {
     self.store = store
     self.clock = clock
@@ -61,11 +91,22 @@ final class HeldMessageQueue {
   var isRetrying: Bool { retry != nil }
 
   func messages(for target: String) -> [Message] {
-    queues[target] ?? []
+    // A draft can hold the first line indefinitely. Reclaim settled pointers behind
+    // it before checking order or capacity, without touching durable messages.
+    queues[target]?.removeAll { [tasks] in $0.isTask && tasks?.isPendingTask($0.id) != true }
+    if queues[target]?.isEmpty == true {
+      queues[target] = nil
+      stopRetryingIfEmpty()
+    }
+    return queues[target] ?? []
   }
 
   func holds(target: String) -> Bool {
-    queues[target]?.isEmpty == false
+    !messages(for: target).isEmpty
+  }
+
+  func isCurrent(_ message: Message) -> Bool {
+    queues[message.target]?.first == message && (!message.isTask || tasks?.isPendingTask(message.id) == true)
   }
 
   func enqueue(_ message: Message) throws {
@@ -102,10 +143,12 @@ final class HeldMessageQueue {
       stopRetryingIfEmpty()
     }
     while let message = queues[target]?.first {
-      if message.isTask, tasks?.snapshot(dispatchID: message.id)?.record.state != .pending {
+      if !isCurrent(message) {
         removeFirst(of: target)
         continue
       }
+      // On failure settle the queue exit (including app.unconfirmed) before waking callers.
+      defer { if message.isTask { finishPaste(message.id) } }
       let result = await attempt(message)
       // The pane closed during the attempt and took the queue with it.
       guard queues[target]?.first == message else { continue }

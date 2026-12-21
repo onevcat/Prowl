@@ -5,6 +5,17 @@ import XCTest
 @testable import prowl
 
 final class DispatchOutputRendererTests: XCTestCase {
+  func testOnlyPendingTasksCanStart() {
+    for state: DispatchRecordState in [.pending, .abandoned, .completed, .gone, .interrupted] {
+      let task = TaskReadPayload(
+        id: "j1", assignment: 1, giver: "driver", target: Self.target, prompt: "Check this.", state: state)
+      let warning = state == .pending ? "" : " Do not start this task."
+      XCTAssertEqual(
+        OutputRenderer.taskReadText(task),
+        "Task j1 (\(state.rawValue)), assignment 1, from driver\(warning)\nCheck this.")
+    }
+  }
+
   func testCompletionAndAbandonmentReceiptsRenderDeterministically() {
     let completion = DispatchCompleteCommandPayload(
       target: Self.target,

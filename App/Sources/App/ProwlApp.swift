@@ -774,13 +774,14 @@ struct ProwlApp: App {
           return state.dispatchInputProtection(surfaceID: surfaceID, delivering: line, policy: .refuse)
         }
       },
-      deliver: { target, line in
+      deliver: { target, line, paste, isLive in
         guard let surfaceID = UUID(uuidString: target.paneID),
           let state = terminalManager.stateIfExists(for: target.worktreeID)
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(line, surfaceID: surfaceID, policy: .refuse, origin: .automated)
+        return await state.deliverAgentInput(
+          line, surfaceID: surfaceID, policy: .refuse, origin: .automated, paste: paste, isLive: isLive)
       }
     )
   }
@@ -884,7 +885,7 @@ struct ProwlApp: App {
       abandon: { dispatchID, reason in
         do {
           return .success(
-            try terminalManager.abandonAgentDispatch(dispatchID: dispatchID, reason: reason))
+            try await terminalManager.abandonAgentDispatch(dispatchID: dispatchID, reason: reason))
         } catch let error as AgentDispatchStoreError {
           return .failure(error)
         } catch {
