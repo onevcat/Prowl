@@ -65,7 +65,7 @@ like the first one. For each runtime it:
 
 ## PR 1: durable agent records
 
-PR 1 (#TBD) adds the records and shows
+PR 1 ([#1273](https://github.com/onevcat/Prowl/pull/1273)) adds the records and shows
 them. It changes no behavior: a close still settles a dispatch `gone` as before, and no
 command resumes an agent.
 
