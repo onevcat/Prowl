@@ -102,6 +102,10 @@ Every item in `data.items` represents exactly one actionable pane.
 - `path`: string, absolute path to the worktree or plain folder shown in the UI
 - `root_path`: string, absolute repository root or plain-folder root
 - `kind`: `"git"` | `"plain"` | `"workspace"`
+- `host`: object, only for a folder on another machine over SSH (docs-ai 084 C2):
+  `profile_id` (the host profile UUID, lowercase) and `label` (the host alias). `path` and
+  `root_path` are then paths on that host. Absent for a worktree on this Mac. Each command
+  that returns a `worktree` object uses this shape (`#/$defs/worktree`).
 
 ### `tab`
 

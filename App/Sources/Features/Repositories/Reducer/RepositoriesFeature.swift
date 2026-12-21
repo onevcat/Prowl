@@ -163,7 +163,10 @@ struct RepositoriesFeature {
       nameSource: WorktreeCreationNameSource,
       baseRefSource: WorktreeCreationBaseRefSource,
       fetchRemote: Bool,
-      placement: WorktreePlacementOverride = WorktreePlacementOverride()
+      placement: WorktreePlacementOverride = WorktreePlacementOverride(),
+      /// `.background` keeps the selection, shows no alert, checks the base ref, and keeps
+      /// the outcome in `backgroundWorktreeCreationOutcomes` (docs-ai 013.003).
+      origin: WorktreeCreationOrigin = .interactive
     )
     /// The prompt could not load, such as when a remote host's home could not be read.
     case promptLoadFailed(message: String)
@@ -194,7 +197,12 @@ struct RepositoriesFeature {
     case createRandomWorktreeSucceeded(
       Worktree,
       repositoryID: Repository.ID,
-      pendingID: Worktree.ID
+      pendingID: Worktree.ID,
+      origin: WorktreeCreationOrigin = .interactive,
+      /// The ref that the branch started at; empty for `HEAD`.
+      baseRef: String = "",
+      /// The message of the fetch that failed before the creation.
+      fetchFailure: String? = nil
     )
     case createRandomWorktreeFailed(
       title: String,
@@ -205,8 +213,21 @@ struct RepositoriesFeature {
       repositoryLocation: RepositoryLocation,
       name: String?,
       /// The directory this attempt created, if any. Cleanup removes only this directory.
-      worktreeLocation: RepositoryLocation?
+      worktreeLocation: RepositoryLocation?,
+      failure: WorktreeCreationFailure = .creationFailed(""),
+      origin: WorktreeCreationOrigin = .interactive,
+      /// The last lines that the creation printed.
+      outputTail: [String] = [],
+      /// The branch that this attempt asked git to make; nil when it did not ask. The cleanup
+      /// deletes only a branch that git made in this attempt (`.created`).
+      branch: WorktreeCreationBranch? = nil
     )
+    /// The caller took the outcome, or gave up. A later outcome of the request is not kept.
+    case backgroundCreationOutcomeConsumed(UUID)
+    /// The cleanup of the failed attempt with this pending row ID ended. A background attempt
+    /// keeps its `outcome` only now, so that its caller does not answer while the worktree is
+    /// on the disk.
+    case creationCleanupFinished(Worktree.ID, origin: WorktreeCreationOrigin, outcome: WorktreeCreationOutcome)
     case consumeSetupScript(Worktree.ID)
     case consumeTerminalFocus(Worktree.ID)
   }
@@ -319,7 +340,9 @@ struct RepositoriesFeature {
       failures: [LoadFailure],
       roots: [RepositoryLocation],
       /// Remote repositories that the load kept as they were (docs-ai 084 B3f).
-      reusedRemoteRepositoryIDs: Set<Repository.ID> = []
+      reusedRemoteRepositoryIDs: Set<Repository.ID> = [],
+      /// `State.worktreeCreationGeneration` when the load started.
+      creationGeneration: Int = 0
     )
     case requestRemoveRepository(Repository.ID)
     case requestRemoveFailedRepository(Repository.ID)
@@ -467,6 +490,11 @@ struct RepositoriesFeature {
     var isOpeningRepositories = false
     /// A refresh that arrived during an add/open runs after it instead of cancelling it.
     var needsReloadAfterOpen = false
+    /// The number of worktree creations that ended with a worktree. A load or a poll carries
+    /// the value from its start: a list that it read before a creation lacks the new worktree.
+    var worktreeCreationGeneration = 0
+    /// The `worktreeCreationGeneration` of the last creation in each repository.
+    var lastWorktreeCreationGenerations: [Repository.ID: Int] = [:]
     /// Folders from Finder or the Dock that wait for the saved list to restore or an add/open to finish.
     var pendingSystemFolderURLs: [URL] = []
     /// Projects that an add from the Mac saved. The load after the add selects the first one.
@@ -475,6 +503,15 @@ struct RepositoriesFeature {
     var backgroundRepositoryAddOutcomes: [UUID: [RepositoryAddOutcome]] = [:]
     /// The background adds whose caller still waits. An outcome is kept only for one of them.
     var awaitedBackgroundRepositoryAddIDs: Set<UUID> = []
+    /// The branch name that each worktree creation holds, by the ID of its pending row, from
+    /// the start of the attempt until its cleanup ends. A second creation of a held name in
+    /// the repository is refused, so two attempts never make, or clean up, one branch.
+    var worktreeCreationReservations: [Worktree.ID: WorktreeCreationReservation] = [:]
+    /// What each background worktree creation did, by request, until its caller takes it.
+    var backgroundWorktreeCreationOutcomes: [UUID: WorktreeCreationOutcome] = [:]
+    /// The background worktree creations whose caller still waits. An outcome is kept only
+    /// for one of them.
+    var awaitedBackgroundWorktreeCreationIDs: Set<UUID> = []
     var canOpenSystemFolders: Bool {
       snapshotPersistencePhase.hasLoadedLiveRepositories && !isOpeningRepositories
     }
@@ -613,9 +650,18 @@ struct RepositoriesFeature {
     /// `reusedRemoteRepositoryIDs` are the remote repositories that the load kept as they
     /// were; the reducer keeps its current version of them, which a poll may have updated
     /// while the load ran (docs-ai 084 B3f).
+    ///
+    /// `readRepositoryIDs` are the repositories that the sender read from git. Nil means each
+    /// repository of the list; a refresh of one remote repository names only that one, because
+    /// it carries the others as the state has them.
+    ///
+    /// `creationGeneration` is `State.worktreeCreationGeneration` when the load started. A
+    /// load of each repository that read one before a creation in it ended is not applied.
     case repositoriesLoaded(
       [Repository], failures: [LoadFailure], roots: [RepositoryLocation], animated: Bool,
-      reusedRemoteRepositoryIDs: Set<Repository.ID> = [])
+      reusedRemoteRepositoryIDs: Set<Repository.ID> = [],
+      readRepositoryIDs: Set<Repository.ID>? = nil,
+      creationGeneration: Int = 0)
     case refreshAllCustomTitles
     case refreshCustomTitle(RepositoryLocation)
     case customTitlesLoaded([Repository.ID: String])
@@ -664,7 +710,8 @@ struct RepositoriesFeature {
     case worktreeLineChangesLoaded(worktreeID: Worktree.ID, changes: GitLineChanges)
     /// A remote repository's next poll is due, or its worktree was selected (B3f).
     case remoteRepositoryRefreshDue(Repository.ID)
-    case remoteRepositoryRefreshed(Repository.ID, RemoteRefreshResult)
+    /// `creationGeneration` is `State.worktreeCreationGeneration` when the poll started.
+    case remoteRepositoryRefreshed(Repository.ID, RemoteRefreshResult, creationGeneration: Int = 0)
     /// The user asked to rebind a host profile whose SSH configuration changed (C1).
     case remoteHostRebindRequested(HostProfile.ID)
     case remoteHostRebindResolved(RemoteHostTarget)

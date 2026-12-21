@@ -39,6 +39,22 @@ struct GitClientBranchRefsTests {
     #expect(remote == nil)
   }
 
+  /// A caller of the CLI can spell a remote-tracking branch in each way that git reads.
+  /// The fetch is for the same remote in each case, and a local branch has no remote.
+  @Test func remoteToFetchReadsEachSpellingOfARemoteTrackingBranch() {
+    let remotes = ["origin", "origin-fork"]
+    for ref in ["origin/main", "remotes/origin/main", "refs/remotes/origin/main"] {
+      #expect(GitRemoteMatcher.remoteToFetch(forBaseRef: ref, from: remotes) == "origin", "\(ref)")
+    }
+    #expect(
+      GitRemoteMatcher.remoteToFetch(forBaseRef: "refs/remotes/origin-fork/topic", from: remotes) == "origin-fork")
+    for ref in ["main", "refs/heads/main", "heads/origin/main", "refs/tags/origin/v1", "refs/remotes/", "remotes"] {
+      #expect(GitRemoteMatcher.remoteToFetch(forBaseRef: ref, from: remotes) == nil, "\(ref)")
+    }
+    // A remote with the name `remotes` keeps its short spelling.
+    #expect(GitRemoteMatcher.remoteToFetch(forBaseRef: "remotes/main", from: ["remotes"]) == "remotes")
+  }
+
   @Test func branchRefsIncludesLocalAndRemoteTrackingRefs() async throws {
     let store = ShellCallStore()
     let shell = ShellClient(
