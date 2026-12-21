@@ -1110,7 +1110,9 @@ final class WorktreeTerminalManager {
       guard let self else { return }
       revokeManagedHook(surfaceID: surfaceID, state: state)
       agentObservationStore.publishAgentRemoved(surfaceID: surfaceID)
-      heldMessages.targetAgentGone(surfaceID.uuidString)
+      // Closing a pane removes its surface, then its agent entry, then reports the close:
+      // there the close names the drop.
+      if state?.surfaceView(for: surfaceID) != nil { heldMessages.targetAgentGone(surfaceID.uuidString) }
       emit(.agentEntryRemoved(surfaceID))
     }
     state.onSurfaceClosed = { [weak self, weak state] surfaceID in
