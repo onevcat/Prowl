@@ -354,6 +354,241 @@ struct AgentRecordTests {
 
 }
 
+// MARK: - Dispatches of a record (PR 2)
+
+extension AgentRecordTests {
+  @Test func aDispatchBindsTheAgentOfItsPane() throws {
+    let fixture = try RecordFixture()
+    let launched = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: launched))
+    let plainTab = try #require(fixture.state.createTab())
+    let plain = try #require(fixture.state.focusedSurfaceId(in: plainTab))
+
+    let owned = try fixture.dispatch("review", to: launched)
+    let unowned = try fixture.dispatch("check", to: plain)
+
+    #expect(try fixture.owner.dispatch(id: owned)?.binding?.agentID == agentID)
+    #expect(try fixture.owner.dispatch(id: unowned)?.binding?.agentID == nil)
+    #expect(fixture.dispatches.snapshot(dispatchID: owned)?.binding?.agentID == agentID)
+    // The binding JSON has `agent_id` next to the task; a binding from before A6a has none.
+    let binding = try #require(fixture.dispatches.snapshot(dispatchID: owned)?.binding)
+    var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(binding)) as? [String: Any])
+    #expect(json["agent_id"] as? String == agentID && json["task"] != nil)
+    json["agent_id"] = nil
+    let legacy = try JSONDecoder().decode(AgentDispatchBinding.self, from: JSONSerialization.data(withJSONObject: json))
+    #expect(legacy.agentID == nil && legacy.task == binding.task)
+  }
+
+  /// A launch that ends without a session end settles only the dispatches of its own agent, after
+  /// the completion window of a close (onevclaw 18689baa).
+  @Test func theEndOfALaunchSettlesOnlyItsOwnDispatches() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let exits = try fixture.launch()
+    let answers = try fixture.launch()
+    let exitsID = try #require(fixture.manager.agentRecords.agentID(surfaceID: exits))
+    fixture.reportExactSession("S1", in: exits)
+    fixture.reportExactSession("S2", in: answers)
+    let lost = try fixture.dispatch("review", to: exits)
+    let answered = try fixture.dispatch("check", to: answers)
+    let wait = Task { await RecordFixture.wait(lost, store: fixture.dispatches) }
+    await waitUntil { fixture.dispatches.subscriberCount(dispatchID: lost) == 1 }
+
+    fixture.endAgent(in: exits)
+    fixture.endAgent(in: answers)
+    // A completion inside the window wins, as at a close.
+    _ = try fixture.dispatches.answerTask(
+      id: answered, caller: answers, assignment: 1, outcome: .succeeded, summary: "checked")
+    await RecordFixture.settle(clock)
+
+    #expect(fixture.dispatches.snapshot(dispatchID: lost)?.interruptionCause == .agentGone)
+    #expect(fixture.dispatches.snapshot(dispatchID: answered)?.record.state == .completed)
+    #expect(
+      try fixture.dispatchEvents(lost) == [["dispatch.bound", "app"], ["dispatch.interrupted", "app.agent-gone"]])
+    // The waiting `agents wait` returns at once, not at its timeout.
+    let response = await wait.value
+    #expect(response.error?.code == CLIErrorCode.dispatchInterrupted)
+    let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
+    guard case .dispatch(let value) = details else { throw CocoaError(.coderInvalidValue) }
+    #expect(value.cause == .agentGone && value.agentID == exitsID && value.record.state == .interrupted)
+    #expect(response.error?.message.contains("prowl agents resume \(exitsID)") == true)
+
+    // A later agent in the same pane, started by hand, has no record; its task is its own.
+    let later = try fixture.dispatch("again", to: exits)
+    #expect(fixture.dispatches.snapshot(dispatchID: later)?.binding?.agentID == nil)
+    fixture.endAgent(in: exits)
+    fixture.dispatches.agentEnded(agentID: exitsID)
+    await RecordFixture.settle(clock)
+    #expect(fixture.dispatches.snapshot(dispatchID: later)?.record.state == .pending)
+  }
+
+  @Test func aLostDispatchIsInterruptedOnlyWhenItsAgentCanResume() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let known = try fixture.launch()
+    fixture.reportExactSession("S1", in: known)
+    let unknown = try fixture.launch()
+    let plainTab = try #require(fixture.state.createTab())
+    let plain = try #require(fixture.state.focusedSurfaceId(in: plainTab))
+    let ids = try [known, unknown, plain].map { try fixture.dispatch("review", to: $0) }
+
+    for pane in [known, unknown, plain] {
+      #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    }
+    await RecordFixture.settle(clock)
+
+    let records = try ids.map { try #require(try fixture.owner.dispatch(id: $0)).record }
+    #expect(records.map(\.state) == [.interrupted, .gone, .gone])
+    #expect(try fixture.dispatchEvents(ids[0]).last == ["dispatch.interrupted", "app.pane-closed"])
+    // Without a session (or a record), a close settles the dispatch as in A3.
+    for id in ids.dropFirst() {
+      #expect(try fixture.dispatchEvents(id).last == ["dispatch.gone", "app.surface_closed"])
+    }
+  }
+
+  @Test func aSessionEndInterruptsOnlyTheDispatchOfAResumableAgent() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let known = try fixture.launch()
+    fixture.reportExactSession("S1", in: known)
+    let unknown = try fixture.launch()
+    let ids = try [known, unknown].map { try fixture.dispatch("review", to: $0) }
+
+    for id in ids {
+      fixture.dispatches.noteTerminalEvidence(dispatchID: id, evidence: .sessionEnd)
+    }
+    await RecordFixture.settle(clock)
+
+    let records = try ids.map { try #require(try fixture.owner.dispatch(id: $0)).record }
+    #expect(records.map(\.state) == [.interrupted, .gone])
+    #expect(try fixture.dispatchEvents(ids[0]).last == ["dispatch.interrupted", "app.agent-gone"])
+    // Without a session, a session end settles the dispatch as in A3.
+    #expect(try fixture.dispatchEvents(ids[1]).last == ["dispatch.gone", "app.session_end"])
+  }
+
+  /// Profile A gets X and exits; B, started by hand in the same pane, gets Y; Prowl restarts.
+  /// Resuming A makes only X pending, in the new pane, at the next assignment.
+  @Test func aResumeMovesOnlyTheInterruptedDispatchesOfItsAgent() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let pane = UUID()
+    let resumed = UUID()
+    func binding(_ surfaceID: UUID, agent: String?, purpose: AgentDispatchBinding.Purpose = .dispatch)
+      -> AgentDispatchBinding
+    {
+      AgentDispatchBinding(
+        surfaceID: surfaceID,
+        target: TabTarget(
+          worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
+          tab: TabTargetTab(id: "tab", title: "Tab", selected: true),
+          pane: TabTargetPane(id: surfaceID.uuidString, title: "Pane", cwd: "/repo", focused: true)),
+        evidenceEpoch: UUID(), purpose: purpose, agentID: agent)
+    }
+    let taskX: String
+    let taskY: String
+    let lostStep: String
+    let step: String
+    do {
+      let clock = TestClock()
+      let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root), coalescingClock: clock)
+      store.canResumeAgent = { $0 == "A" }
+      taskX = try store.issue(taskBody: "x").record.id
+      try CoordinationStore.$actor.withValue("cli:1") {
+        try store.bind(dispatchID: taskX, binding: binding(pane, agent: "A"))
+      }
+      lostStep = try store.issue().record.id
+      try store.bind(dispatchID: lostStep, binding: binding(pane, agent: "A", purpose: .workflowStep))
+      store.agentEnded(agentID: "A")
+      await RecordFixture.settle(clock)
+      #expect(store.snapshot(dispatchID: taskX)?.interruptionCause == .agentGone)
+      // A workflow step is never resumed, so its loss stays `gone` for the run.
+      #expect(store.snapshot(dispatchID: lostStep)?.record.state == .gone)
+      taskY = try store.issue(taskBody: "y").record.id
+      try store.bind(dispatchID: taskY, binding: binding(pane, agent: nil))
+      // A step of the same agent that the restart interrupts.
+      step = try store.issue().record.id
+      try store.bind(dispatchID: step, binding: binding(UUID(), agent: "A", purpose: .workflowStep))
+    }
+    let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+    #expect(store.snapshot(dispatchID: taskX)?.interruptionCause == .agentGone)
+    #expect(store.snapshot(dispatchID: taskY)?.interruptionCause == .restart)
+    #expect(store.snapshot(dispatchID: step)?.interruptionCause == .restart)
+    let waited = await RecordFixture.wait(taskY, store: store)
+    let details = try #require(waited.error?.details).decode(as: AgentWaitErrorDetails.self)
+    guard case .dispatch(let value) = details else { throw CocoaError(.coderInvalidValue) }
+    #expect(value.cause == .restart && value.agentID == nil)
+
+    let moved = CoordinationStore.$actor.withValue("cli:2") {
+      store.resumeDispatches(to: binding(resumed, agent: "A"), actor: CoordinationStore.actor)
+    }
+
+    #expect(moved == [taskX])
+    let current = try #require(store.snapshot(dispatchID: taskX))
+    #expect(current.record.state == .pending && current.binding?.surfaceID == resumed)
+    #expect(current.binding?.agentID == "A" && current.binding?.task?.assignment == 2)
+    #expect(current.binding?.task?.giver == "cli:1")
+    #expect(store.snapshot(dispatchID: taskY)?.record.state == .interrupted)
+    #expect(store.snapshot(dispatchID: step)?.record.state == .interrupted)
+    #expect(store.pendingDispatches(surfaceID: resumed).map(\.record.id) == [taskX])
+    #expect(try store.taskBody(id: taskX, caller: resumed) == "x")
+    // The old assignment and the old pane are refused; the new pane answers the new assignment.
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.answerTask(id: taskX, caller: resumed, assignment: 1, outcome: .succeeded, summary: "done")
+    }
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.answerTask(id: taskX, caller: pane, assignment: 2, outcome: .succeeded, summary: "done")
+    }
+    let answer = try store.answerTask(id: taskX, caller: resumed, assignment: 2, outcome: .succeeded, summary: "done")
+    #expect(answer.snapshot.record.state == .completed)
+    #expect(store.resumeDispatches(to: binding(resumed, agent: "A"), actor: "cli:2").isEmpty)
+    #expect(try store.coordination?.dispatch(id: taskX)?.binding == current.binding)
+  }
+
+  /// The resume moves the dispatches when the new pane hosts the agent, not when the call starts:
+  /// a dispatch that changed meanwhile stays as it is.
+  @Test func aResumeLeavesADispatchThatChangedMeanwhile() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.reportExactSession("S1", in: pane)
+    let kept = try fixture.dispatch("review", to: pane)
+    let abandoned = try fixture.dispatches.issue(taskBody: "check").record.id
+    try fixture.dispatches.bind(
+      dispatchID: abandoned,
+      binding: try #require(fixture.dispatches.snapshot(dispatchID: kept)?.binding))
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    #expect(
+      try [kept, abandoned].map { try fixture.owner.dispatch(id: $0)?.record.state } == [.interrupted, .interrupted])
+
+    let handlerClock = TestClock()
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: handlerClock)
+    let task = Task {
+      await CoordinationStore.$actor.withValue("cli:7") {
+        await handler.handle(envelope: RecordFixture.resume(agentID))
+      }
+    }
+    await waitUntil { fixture.launchedPanes.count == 1 }
+    let newPane = try #require(fixture.launchedPanes.first)
+    #expect(try fixture.owner.dispatch(id: kept)?.record.state == .interrupted)
+    _ = try fixture.dispatches.abandon(dispatchID: abandoned, reason: "superseded")
+    fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: newPane)
+    let response = try #require(await advance(handlerClock, by: .milliseconds(200), until: task))
+
+    #expect(response.ok)
+    let current = try #require(fixture.dispatches.snapshot(dispatchID: kept))
+    #expect(current.record.state == .pending && current.binding?.surfaceID == newPane)
+    #expect(current.binding?.target.pane.id == newPane.uuidString && current.binding?.task?.assignment == 2)
+    #expect(fixture.dispatches.snapshot(dispatchID: abandoned)?.record.state == .abandoned)
+    #expect(try fixture.dispatchEvents(kept).last == ["dispatch.resumed", "cli:7"])
+    // The resumed agent completes the task from its new pane.
+    let answer = try fixture.dispatches.answerTask(
+      id: kept, caller: newPane, assignment: 2, outcome: .succeeded, summary: "reviewed")
+    #expect(answer.snapshot.record.state == .completed)
+  }
+}
+
 @MainActor
 private final class RecordFixture {
   static let worktree = Worktree(
@@ -366,10 +601,10 @@ private final class RecordFixture {
   let manager: WorktreeTerminalManager
   let state: WorktreeTerminalState
 
-  init() throws {
+  init(clock: any Clock<Duration> = ContinuousClock()) throws {
     owner = try CoordinationStore(baseDirectory: root)
     manager = WorktreeTerminalManager(
-      runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: owner),
+      runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: owner, coalescingClock: clock),
       skipsSurfaceCreationForTesting: true)
     state = manager.state(for: Self.worktree)
   }
@@ -481,11 +716,61 @@ private final class RecordFixture {
         }
       },
       paneHandle: { [state] in state.paneHandle(for: $0) },
+      resumeDispatches: { [self] agentID, pane, actor in
+        manager.resumeAgentDispatches(agentID: agentID, target: target(pane), actor: actor)
+      },
       clock: clock)
   }
 
+  // MARK: Dispatches
+
+  var dispatches: AgentDispatchStore { manager.agentDispatchStore }
+
+  func target(_ pane: UUID) -> TabResolvedTarget {
+    TabResolvedTarget(
+      worktreeID: Self.worktree.id, worktreeName: "records", worktreePath: "/tmp/repo/records",
+      worktreeRootPath: "/tmp/repo", worktreeKind: "git",
+      tabID: state.tabID(containing: pane)?.rawValue.uuidString ?? "",
+      tabTitle: "Agent", tabSelected: true, paneID: pane.uuidString, paneTitle: "Agent", paneCWD: "/tmp/repo/records",
+      paneFocused: true)
+  }
+
+  /// A task bound the way a prompted launch binds it.
+  func dispatch(_ prompt: String, to pane: UUID) throws -> String {
+    let id = try dispatches.issue(taskBody: prompt).record.id
+    try manager.bindAgentDispatch(dispatchID: id, target: target(pane))
+    return id
+  }
+
+  /// The launched agent of `pane` exits without a session end; the pane stays.
+  func endAgent(in pane: UUID) {
+    state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude)
+    state.removeAgentEntryIfNeeded(surfaceID: pane)
+  }
+
+  /// The waits of the dispatch tests: lets the 300 ms window of the store commit.
+  static func settle(_ clock: TestClock<Duration>) async {
+    for _ in 0..<10 { await Task.yield() }
+    await clock.advance(by: .milliseconds(300))
+    for _ in 0..<10 { await Task.yield() }
+  }
+
+  static func wait(_ id: String, store: AgentDispatchStore) async -> CommandResponse {
+    let handler = AgentWaitCommandHandler(
+      observeDispatch: { key in
+        do { return .success(try store.observe(dispatchID: key)) } catch { return .failure(.notFound) }
+      },
+      revalidateDispatch: { store.revalidate($0) })
+    return await handler.handle(
+      envelope: .init(output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 600))))
+  }
+
+  func dispatchEvents(_ id: String) throws -> [[String]] {
+    try events(kinds: "dispatch.%").filter { $0[2] == id }.map { [$0[0], $0[1]] }
+  }
+
   /// Read beside the live store: its folder lock keeps `CoordinationDatabase` out.
-  func events() throws -> [[String]] {
+  func events(kinds: String = "agent.%") throws -> [[String]] {
     var handle: OpaquePointer?
     let path = root.appending(path: "state/coordination.sqlite").path
     guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
@@ -493,11 +778,15 @@ private final class RecordFixture {
     }
     defer { sqlite3_close(handle) }
     var statement: OpaquePointer?
-    let query = "SELECT kind, actor, record_id FROM events WHERE kind LIKE 'agent.%' ORDER BY sequence"
+    let query = "SELECT kind, actor, record_id FROM events WHERE kind LIKE ? ORDER BY sequence"
     guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK else {
       throw CocoaError(.fileReadUnknown)
     }
     defer { sqlite3_finalize(statement) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    guard sqlite3_bind_text(statement, 1, kinds, -1, transient) == SQLITE_OK else {
+      throw CocoaError(.fileReadUnknown)
+    }
     var rows: [[String]] = []
     while sqlite3_step(statement) == SQLITE_ROW {
       rows.append((0..<3).map { String(cString: sqlite3_column_text(statement, $0)) })

@@ -222,6 +222,24 @@ final class DispatchOutputRendererTests: XCTestCase {
     )
   }
 
+  func testInterruptedWaitTextNamesTheCauseAndTheAgent() throws {
+    let details = AgentWaitErrorDetails.dispatch(
+      AgentDispatchWaitErrorDetails(
+        waitedMilliseconds: 0, target: Self.target,
+        record: .interrupted(
+          DispatchInterruptedRecord(
+            id: "j0123456789ab", createdAt: "2026-12-22T02:00:00.000Z", interruptedAt: "2026-12-22T02:01:00.000Z")),
+        cause: .paneClosed, agentID: "agent-1"))
+    let error = CommandError(
+      code: "DISPATCH_INTERRUPTED", message: "Interrupted.", details: try RawJSON(encoding: details))
+
+    XCTAssertEqual(
+      OutputRenderer.errorText(error, command: "agents.wait"),
+      "error [DISPATCH_INTERRUPTED]: Interrupted.\n  dispatch: j0123456789ab (interrupted)\n"
+        + "  cause: app.pane-closed\n  agent: agent-1 (prowl agents resume agent-1)\n  pane: pane\n  waited: 0 ms"
+    )
+  }
+
   private static let target = TabTarget(
     worktree: TabTargetWorktree(
       id: "wt", name: "main", path: "/Projects/Prowl", rootPath: "/Projects/Prowl", kind: "git"

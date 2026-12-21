@@ -635,6 +635,8 @@ enum OutputRenderer {
     case .dispatch(let wait):
       lines.append("  dispatch: \(wait.record.id) (\(wait.record.state.rawValue))")
       if let reason = wait.queueReason { lines.append(queueReasonText(reason)) }
+      if let cause = wait.cause { lines.append("  cause: \(cause.rawValue)") }
+      if let agentID = wait.agentID { lines.append("  agent: \(agentID) (prowl agents resume \(agentID))") }
       lines.append("  pane: \(wait.target.pane.id)")
       lines.append("  waited: \(wait.waitedMilliseconds) ms")
     case .condition(let wait):

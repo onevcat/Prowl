@@ -280,6 +280,12 @@ class Instance(ProwlInstance):
     def screen(self, pane):
         return self.run("read", "--pane", pane)["text"]
 
+    def wait_in_background(self, key):
+        # A loss must end this wait at once, long before its timeout.
+        return subprocess.Popen([self.cli, "agents", "wait", "--dispatch", key, "--timeout", "60", "--json"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=self.env, cwd=self.root)
+
 def load_scenario(name):
     scenario = json.loads((FIXTURES / f"{name}.json").read_text())
     validate(scenario)
@@ -303,15 +309,35 @@ def validate(case):
     events, owners, receipts, read = [], {}, {}, set()
     messages = {}
     used = set()
+    # A6a: the state of each task, and the workflow steps, which a resume never moves.
+    states, steps = {}, set()
+
+    def lose(role):
+        for alias, owner in owners.items():
+            if owner == role and states[alias] == "pending":
+                require(alias not in steps, f"A lost step is gone, not interrupted: {alias}")
+                states[alias] = "interrupted"
+                events.append(["interrupted", alias])
+
     for role, trigger in case["steps"]:
         before = len(events)
         used.add((role, trigger))
         actions = scripts[role][trigger]
         require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
-        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize") for a in actions), actions)
+        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize", "close", "resume")
+                                        for a in actions), actions)
         for action in actions:
             op, *args = action
-            if op in ("dispatch", "hold"):
+            if role == "driver" and op in ("close", "resume"):
+                target, = args
+                require(target in roles, action)
+                if op == "close":
+                    lose(target)
+                for alias, owner in owners.items():
+                    if op == "resume" and owner == target and states[alias] == "interrupted":
+                        states[alias] = "pending"
+                        events.append(["resumed", alias])
+            elif op in ("dispatch", "hold"):
                 alias, target, text = args
                 if op == "hold":
                     require(role == "driver" and text in ("permission", "draft"), action)
@@ -320,10 +346,13 @@ def validate(case):
                 require(scripts[target][key] == [["state", "working"]], key)
                 used.add((target, key))
                 owners[alias] = target
+                states[alias] = "pending"
                 events.append(["bound", alias])
             elif op == "complete":
                 alias, summary = args
                 require(owners.get(alias) == role and alias not in receipts and summary, action)
+                require(states[alias] == "pending", action)
+                states[alias] = "completed"
                 receipts[alias] = summary
                 events.append(["completed", alias])
             elif op == "message":
@@ -352,10 +381,13 @@ def validate(case):
                 alias, = args
                 require(alias not in owners and role == "worker", action)
                 owners[alias] = role
+                states[alias] = "pending"
+                steps.add(alias)
                 events.append(["bound", alias])
             elif op == "deliver":
                 alias, = args
                 require(owners[alias] == role and alias not in receipts, action)
+                states[alias] = "completed"
                 receipts[alias] = "Received delivery 'brief' for workflow step 'brief'."
                 events.append(["completed", alias])
             elif op in ("replay", "legacy", "resume"):
@@ -365,8 +397,11 @@ def validate(case):
                 require(len(args) == 1 and args[0] in ("working", "permission", "idle", "background", "error", "done"), action)
             elif op == "draft":
                 require(len(args) == 1 and args[0], action)
+            elif op == "exit":
+                require(not args, action)
+                lose(role)
             else:
-                require(action in (["list"], ["exit"]), action)
+                require(action in (["list"],), action)
         # A step may create at most one write, so every prefix is interruptible.
         require(len(events) - before <= 1, actions)
     require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
@@ -392,6 +427,14 @@ class Replay:
         self.held = {}
         self.states = {}
         self.restarted = False
+        # A6a: the agent record of each role, the current pane and assignment of each task, the
+        # cause of each interruption, and the actor of each dispatch event in order.
+        self.agent_ids = {}
+        self.targets = {}
+        self.assignments = {}
+        self.interrupted = {}
+        self.actors = {}
+        self.losing = {}
 
     def setup(self):
         app = self.app
@@ -423,6 +466,9 @@ steps:
             pane = app.launch_stub(worktree, "Acceptance")
             require(pane not in self.panes.values(), "Expected separate panes")
             self.panes[role] = pane
+            agent, = [a["agent_id"] for a in app.run("agents")["agents"] if a["id"] == pane]
+            require(agent, f"No agent record for {pane}")
+            self.agent_ids[role] = agent
             # The worker can react before dispatch returns. Install incoming triggers first.
             self.write_script(role)
 
@@ -452,7 +498,7 @@ steps:
         require({pane.upper() for pane in self.panes.values()} <= records.keys(), (records, self.panes))
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
         require(len(log) == len(self.expected), (log, self.expected))
-        for (kind, key, actor), (event, alias) in zip(log, self.expected):
+        for index, ((kind, key, actor), (event, alias)) in enumerate(zip(log, self.expected)):
             if event.startswith("message."):
                 require(kind == event and key == self.messages[alias][0], log)
                 if event == "message.held":
@@ -463,15 +509,11 @@ steps:
                     require(actor in ("app.pane-closed", "app.restart"), log)
                 continue
             require(kind == "dispatch." + event and key == self.ids[alias], log)
-            if event == "interrupted":
-                require(actor == "app.restart", log)
-            elif event == "bound" and self.senders[alias] == "driver":
-                require(actor.startswith("cli:"), log)
-            else:
-                source = self.senders[alias] if event == "bound" else self.owners[alias]
-                require(actor == "pane:" + self.panes[source], log)
+            # A pane, the CLI outside all panes (`cli:` and the process), or the cause of a loss.
+            expected = self.actors[index]
+            require(actor.startswith("cli:") if expected == "cli:" else actor == expected, (index, log))
         require(len(set(self.ids.values())) == len(self.ids), self.ids)
-        states = {self.ids[alias]: "pending" if kind == "bound" else kind
+        states = {self.ids[alias]: "pending" if kind in ("bound", "resumed") else kind
                   for kind, alias in self.expected if not kind.startswith("message.")}
         require(rows == states, (rows, states))
 
@@ -483,7 +525,52 @@ steps:
 
     def check_wait(self, alias, result):
         self.check_receipt(alias, result)
-        require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
+        require(result["target"]["pane"]["id"] == self.targets[alias], result)
+
+    def expect(self, event, alias, actor):
+        self.actors[len(self.expected)] = actor
+        self.expected.append([event, alias])
+
+    def check_interrupted(self, alias, details):
+        # The details name the cause and the agent of the binding: `prowl agents resume <agent_id>`.
+        require(details["record"]["id"] == self.ids[alias] and details["record"]["state"] == "interrupted"
+                and details["target"]["pane"]["id"] == self.targets[alias]
+                and details.get("cause") == self.interrupted.get(alias, "app.restart")
+                and details.get("agent_id") == self.agent_ids[self.owners[alias]], details)
+
+    def start_loss(self, role):
+        # Each pending task of the role has a wait running when its pane closes or its agent exits.
+        lost = [alias for alias, owner in self.owners.items()
+                if owner == role and alias not in self.receipts and alias not in self.interrupted]
+        self.losing = {alias: self.app.wait_in_background(self.ids[alias]) for alias in lost}
+        time.sleep(1)  # Let each wait subscribe before the loss.
+        self.lost_at = time.monotonic()
+
+    def finish_loss(self, cause):
+        for alias, process in self.losing.items():
+            output, _ = process.communicate(timeout=20)
+            require(time.monotonic() - self.lost_at < 30, f"The wait on {alias} ran to its timeout")
+            payload = json.loads(output)
+            require(process.returncode != 0 and payload["error"]["code"] == "DISPATCH_INTERRUPTED", payload)
+            self.interrupted[alias] = cause
+            self.check_interrupted(alias, payload["error"]["details"])
+            self.expect("interrupted", alias, cause)
+        self.losing = {}
+
+    def resume(self, role):
+        result = self.app.run("agents", "resume", self.agent_ids[role], "--timeout", "30")
+        pane = result["pane"]["id"]
+        require(result["agent_id"] == self.agent_ids[role] and pane not in self.panes.values(), result)
+        self.panes[role] = pane
+        self.write_script(role)
+        self.app.state(pane, "idle", "idle", "session-start")
+        self.states[role] = "idle"
+        for alias, owner in self.owners.items():
+            if owner == role and alias in self.interrupted:
+                del self.interrupted[alias]
+                self.targets[alias] = pane
+                self.assignments[alias] += 1
+                self.expect("resumed", alias, "cli:")
 
     def after_local_edit(self, role):
         # Only the runner's simulated keystrokes (prowl send) start the edit guard.
@@ -564,7 +651,7 @@ steps:
             return path.exists() and [r for r in command_results(path) if r.get("id") == key]
 
         task, = wait_for(f"task read {key}", read)
-        require(task["assignment"] == 1 and task["prompt"] == self.prompts[alias]
+        require(task["assignment"] == self.assignments[alias] and task["prompt"] == self.prompts[alias]
                 and task["state"] == "pending" and task["target"]["pane"]["id"] == self.panes[role], task)
         source = self.senders[alias]
         if source != "driver":
@@ -585,7 +672,8 @@ steps:
                 elif op == "wait":
                     commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
                 elif op in ("complete", "replay"):
-                    commands.append(["prowl", "task", "done", self.ids[args[0]], "--assignment", "1",
+                    commands.append(["prowl", "task", "done", self.ids[args[0]],
+                                     "--assignment", str(self.assignments[args[0]]),
                                      "--summary", self.case["receipts"][args[0]]])
                 elif op == "legacy":
                     commands.append(["refusal", "agents", "dispatch-complete", "--outcome", "succeeded", "--summary", "retry"])
@@ -603,10 +691,20 @@ steps:
             self.write_script(role, trigger, commands)
             path = app.logs / pane / "commands.jsonl"
             index = len(command_results(path)) if path.exists() else 0
+            if ["exit"] in actions:
+                self.start_loss(role)
             app.send(pane, trigger)
             self.last_send[role] = time.monotonic()
 
         for op, *args in actions:
+            if not pane and op == "close":
+                self.start_loss(args[0])
+                app.run("close", self.panes[args[0]], "--force")
+                self.finish_loss("app.pane-closed")
+                continue
+            if not pane and op == "resume":
+                self.resume(args[0])
+                continue
             if pane and op in ("dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
@@ -619,6 +717,7 @@ steps:
                         panes = {item["pane"]["id"]: item["pane"] for item in app.run("list")["items"]}
                         require(not panes[worker]["focused"] and panes[self.panes[self.case["roles"][-1]]]["focused"],
                                 "Expected the worker in the background")
+                        self.after_local_edit(target)
                     result = app.dispatch(worker, prompt, protected=op == "hold")
                 dispatch = result["dispatch"]
                 require(dispatch["state"] == "pending" and result["target"]["pane"]["id"] == worker, result)
@@ -627,7 +726,9 @@ steps:
                 self.owners[alias] = target
                 self.ids[alias] = dispatch["id"]
                 self.prompts[alias] = prompt
-                self.expected.append(["bound", alias])
+                self.targets[alias] = worker
+                self.assignments[alias] = 1
+                self.expect("bound", alias, "pane:" + pane if pane else "cli:")
                 if op == "dispatch":
                     self.task_arrives(alias)
                 else:
@@ -641,15 +742,16 @@ steps:
                 alias, = args
                 self.ids[alias] = result["activation"]["dispatch_id"]
                 self.senders[alias] = self.owners[alias] = role
+                self.targets[alias] = pane
                 self.activations[alias] = result["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
-                self.expected.append(["bound", alias])
+                self.expect("bound", alias, "pane:" + pane)
                 app.run("agents", "dispatch-abandon", "--dispatch", self.ids[alias], "--reason", "stop",
                         error="DISPATCH_SOURCE_MISMATCH")
             elif op == "deliver":
                 alias, = args
                 require(result["delivery"]["state"] == "delivered", result)
                 self.check_wait(alias, app.run("agents", "wait", "--dispatch", self.ids[alias], "--timeout", "5"))
-                self.expected.append(["completed", alias])
+                self.expect("completed", alias, "pane:" + pane)
             elif op == "legacy":
                 require(result["error"]["code"] == "TASK_ID_REQUIRED", result)
                 require([item["id"] for item in result["error"]["details"]["tasks"]] == [self.ids[args[0]]], result)
@@ -661,7 +763,8 @@ steps:
             elif op == "complete":
                 self.check_receipt(args[0], result)
                 require(not result["replayed"], result)
-                self.expected.append(["completed", args[0]])
+                require(result["target"]["pane"]["id"] == pane == self.targets[args[0]], result)
+                self.expect("completed", args[0], "pane:" + pane)
             elif op == "message":
                 self.message(*args)
             elif op == "arrives":
@@ -682,6 +785,8 @@ steps:
                 wait_for("The draft did not appear", lambda: app.screen(pane).rstrip().endswith("Stub> " + args[0]))
             elif op == "exit":
                 wait_for("The agent did not exit", lambda: all(a["id"] != pane for a in app.run("agents")["agents"]))
+                # The stub exits without a session end: the end of its launch settles its tasks.
+                self.finish_loss("app.agent-gone")
             else:
                 raise AssertionError(op)
         # The stub may already have submitted its receipt when we read the preceding
@@ -711,10 +816,10 @@ steps:
             if alias in self.receipts:
                 self.check_wait(alias, app.run(*args))
             else:
-                details = app.run(*args, error="DISPATCH_INTERRUPTED")["details"]
-                require(details["record"]["id"] == key and details["record"]["state"] == "interrupted"
-                        and details["target"]["pane"]["id"] == self.panes[self.owners[alias]], details)
-                self.expected.append(["interrupted", alias])
+                self.check_interrupted(alias, app.run(*args, error="DISPATCH_INTERRUPTED")["details"])
+                if alias not in self.interrupted:
+                    self.interrupted[alias] = "app.restart"
+                    self.expect("interrupted", alias, "app.restart")
         for alias in self.held:
             self.expected.append(["message.dropped", alias])
         self.held.clear()
@@ -768,7 +873,8 @@ def install_signal_handlers():
 if __name__ == "__main__":
     install_signal_handlers()
     names = sorted(path.stem for path in FIXTURES.glob("*.json"))
-    require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks"}.issubset(names), "Missing required scenarios")
+    require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "resume"}.issubset(names),
+            "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("--scenario", choices=names)

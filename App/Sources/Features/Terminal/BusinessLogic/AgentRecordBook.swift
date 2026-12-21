@@ -147,6 +147,22 @@ final class AgentRecordBook {
     resuming[id] != nil
   }
 
+  /// True when `agents resume` could start the agent of the record `id` again: its runtime has a resume
+  /// form and Prowl knows its session. A dispatch of such an agent is interrupted, not gone, when it is lost.
+  func canResume(_ id: String) -> Bool {
+    let record: Record?
+    do {
+      record = try store?.agent(id: id)
+    } catch {
+      agentRecordLogger.warning("Could not read the record of an agent.", error: error)
+      return false
+    }
+    guard let record, record.sessionID != nil, let runtime = AgentProfileRuntime(rawValue: record.runtime) else {
+      return false
+    }
+    return AgentRuntimeAdapterRegistry.canResume(runtime)
+  }
+
   /// A record that is live while its pane hosts no agent: the agent ended before the detector
   /// first saw it. The record ends as `agent-exit`.
   func endLiveRecordWithoutAgent(id: String) throws {

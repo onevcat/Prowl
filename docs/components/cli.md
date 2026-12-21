@@ -329,6 +329,10 @@ when one opened. The record stays gone and the pane stays open: read it with `pr
 to see why (for example a missing session file, or a runtime that updated itself and quit).
 Prowl does not try again. A second Prowl instance returns `AGENTS_FAILED`.
 
+A successful resume also makes the `interrupted` dispatches of the agent pending again in the
+new pane (see [Dispatch completion and waiting](#dispatch-completion-and-waiting)), except a workflow step and a dispatch that
+someone abandoned while the resume waited.
+
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
 **Claude Code**, or **TraeCode CLI** pane. It requires an explicit `pN` handle or UUID from `agents`;
@@ -474,7 +478,8 @@ the pane for unsent text. Prowl never retries that pointer. A pointer lost to
 pane closure or agent exit gives `AGENT_GONE`.
 If Enter cannot be confirmed on a queued pointer, wait returns
 `DISPATCH_ABANDONED`. Check the pane before retrying. After restart, pending
-tasks give `DISPATCH_INTERRUPTED`.
+tasks give `DISPATCH_INTERRUPTED`; so can a delivered task whose agent can resume, when its
+pane closes or its agent exits (see below).
 
 When a previous paste is unconfirmed, subsequent queued messages and tasks
 include `data.queue_reason` set to `unconfirmed_input`. A failed dispatch wait
@@ -526,6 +531,26 @@ Use `workflow cancel <run-id>` to stop the run.
 
 A closed worker pane turns its pending record into `gone` a moment after the close.
 If a wait at that instant reports `DISPATCH_INCOMPLETE`, repeat the wait.
+
+When the worker is an agent that Prowl started from a Profile and can resume (Claude Code or
+Codex, with a known session), a close of its pane or the exit of that agent makes the dispatch
+`interrupted` instead, a moment later; a completion in that moment still wins. Waits return
+`DISPATCH_INTERRUPTED` at once. `.error.details.cause` is `app.pane-closed` or `app.agent-gone`
+(`app.restart` after a restart), and `.error.details.agent_id` names the agent of the
+dispatch. Continue the work with the same agent:
+
+```bash
+new_pane=$(prowl agents resume "$agent_id" --json | jq -r '.data.pane.id')
+printf 'Continue task %s. Read it again with prowl task read %s.\n' "$dispatch_id" "$dispatch_id" \
+  | prowl message "$new_pane" --text -
+prowl agents wait --dispatch "$dispatch_id" --timeout 600 --json
+```
+
+The resume makes the interrupted dispatches of that agent pending again in the new pane, and a
+task gets the next assignment: the agent reads it again with `prowl task read`. Ask the person
+before you resume after `app.pane-closed`: someone closed that pane. Prowl never resumes by
+itself. A workflow step is not resumed, and an agent that you typed into a shell has no record:
+when it exits without ending its session, its dispatch stays pending until its pane closes.
 
 Managed Codex turn-end hooks must match the independently detected pane session before
 resolving a dispatch wait. Hooks awaiting that confirmation remain pending in a bounded
@@ -1556,7 +1581,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
 | `AGENT_RESUME_UNSUPPORTED` / `AGENT_RESUME_REFUSED` / `AGENT_RESUME_FAILED` | `agents resume`: the runtime of the record has no resume form; the resume was refused before it opened a pane (`.error.details.reason`); or the new pane did not host the agent of the record (`.error.details.cause`, `.error.details.pane`). The record stays gone; see `agents resume`. |
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
-| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
+| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); then continue the agent with `prowl message`. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
 | `TASK_ID_REQUIRED` | Read the assigned IDs in `.error.details.tasks` and use the one you worked on. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |

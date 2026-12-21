@@ -261,7 +261,7 @@ final class AgentWaitCommandHandler: CommandHandler {
     case .interrupted:
       return await dispatchFailure(
         code: CLIErrorCode.dispatchInterrupted,
-        message: "Prowl restarted before the dispatch completed. Abandon it if it is no longer needed.",
+        message: Self.interruptedMessage(snapshot),
         snapshot: snapshot, waitedMilliseconds: waitedMilliseconds, includeScreenLines: nil, signals: .empty)
     case .abandoned:
       return await dispatchFailure(
@@ -293,6 +293,18 @@ final class AgentWaitCommandHandler: CommandHandler {
     }
   }
 
+  private static func interruptedMessage(_ snapshot: AgentDispatchSnapshot) -> String {
+    guard case .interrupted(_, _, _, let cause) = snapshot.record else { return "The dispatch is interrupted." }
+    let resume =
+      snapshot.binding?.agentID.map { " Resume its agent with prowl agents resume \($0), or abandon it." }
+      ?? " Abandon it if it is no longer needed."
+    return switch cause {
+    case .restart: "Prowl restarted before the dispatch completed." + resume
+    case .paneClosed: "The pane of the dispatched agent closed before the dispatch completed." + resume
+    case .agentGone: "The dispatched agent exited before the dispatch completed." + resume
+    }
+  }
+
   private func dispatchFailure(
     code: String,
     message: String,
@@ -321,7 +333,9 @@ final class AgentWaitCommandHandler: CommandHandler {
                   requestedLines: includeScreenLines,
                   target: binding.target
                 ),
-                queueReason: snapshot.record.state == .pending ? queueReason(snapshot.record.id, binding.target) : nil
+                queueReason: snapshot.record.state == .pending ? queueReason(snapshot.record.id, binding.target) : nil,
+                cause: snapshot.interruptionCause,
+                agentID: snapshot.interruptionCause == nil ? nil : binding.agentID
               )))
         )
       )

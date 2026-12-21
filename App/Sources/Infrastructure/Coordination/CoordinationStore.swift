@@ -244,9 +244,42 @@ final class CoordinationStore {
       try writeBody(reason) { try update(time: abandonedAt, body: $0) }
     case .gone(_, _, let goneAt, let reason):
       try database.transaction { try update(time: goneAt, detail: reason.rawValue) }
-    case .pending, .interrupted:
+    case .interrupted(_, _, let interruptedAt, let cause):
+      // The event actor is the cause; `dispatch(id:)` reads it back.
+      guard actor == cause.rawValue else { throw Failure.invalidRecord }
+      try database.transaction { try update(time: interruptedAt) }
+    case .pending:
       throw Failure.invalidRecord
     }
+  }
+
+  /// Moves a dispatch to another pane: `binding` replaces the old binding and the row is pending again
+  /// (docs-ai 103 A6a). Only a row that is still in `previous` changes; `kind` names the event.
+  func rebind(
+    id: String, from previous: DispatchRecordState, to binding: AgentDispatchBinding, kind: String, actor: String,
+    at time: Date = Date()
+  ) throws {
+    guard let text = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    try database.transaction {
+      try database.run(
+        "UPDATE dispatches SET state = 'pending', binding = ?, changed = ? WHERE id = ? AND state = ?",
+        [text, String(time.timeIntervalSinceReferenceDate), id, previous.rawValue])
+      try requireChange()
+      try event(kind, id: id, actor: actor, at: time)
+    }
+  }
+
+  /// The interrupted dispatches whose binding names the agent record `agentID`, oldest first.
+  func interruptedDispatches(agentID: String) throws -> [String] {
+    try database.run(
+      """
+      SELECT id FROM dispatches
+      WHERE state = 'interrupted' AND json_extract(binding, '$.agent_id') = ? ORDER BY rowid
+      """,
+      [agentID]
+    ).map { $0[0] }
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {
@@ -264,7 +297,16 @@ final class CoordinationStore {
     let record: AgentDispatchRecord
     switch state {
     case .pending: record = .pending(id: id, createdAt: start)
-    case .interrupted: record = .interrupted(id: id, createdAt: start, interruptedAt: end)
+    case .interrupted:
+      let actor = try database.run(
+        """
+        SELECT actor FROM events WHERE record_id = ? AND kind = 'dispatch.interrupted'
+        ORDER BY sequence DESC LIMIT 1
+        """,
+        [id]
+      ).first?.first
+      guard let cause = actor.flatMap(DispatchInterruptionCause.init(rawValue:)) else { throw Failure.invalidRecord }
+      record = .interrupted(id: id, createdAt: start, interruptedAt: end, cause: cause)
     case .completed:
       guard let outcome = DispatchCompletionOutcome(rawValue: row[4]) else {
         throw Failure.invalidRecord

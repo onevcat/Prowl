@@ -778,6 +778,11 @@ struct ProwlApp: App {
       },
       paneHandle: { surfaceID in
         terminalManager.allWorktreeStates.lazy.compactMap { $0.paneHandle(for: surfaceID) }.first
+      },
+      resumeDispatches: { agentID, pane, actor in
+        let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+        guard case .success(let target) = resolver.resolve(.pane(pane.uuidString)) else { return }
+        terminalManager.resumeAgentDispatches(agentID: agentID, target: TabResolvedTarget(from: target), actor: actor)
       }
     )
   }

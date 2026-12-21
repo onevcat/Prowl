@@ -34,7 +34,8 @@ The response adds `status` (`delivered` or `queued`) and `assignment` (1) to
 of 50 per pane (`MESSAGE_QUEUE_FULL`). Concurrent delivery can fail with
 `DISPATCH_TARGET_BUSY`. No idle wait is required. Remote agents cannot submit a
 local receipt (`REMOTE_AGENT_UNSUPPORTED`). A queued task ends as gone on pane
-close or agent exit, or interrupted after app restart. If Prowl cannot confirm Enter
+close or agent exit, or interrupted after app restart. A delivered task can become
+interrupted at a close or an agent exit ([below](#interrupted-dispatches-and-resume)). If Prowl cannot confirm Enter
 after a queued paste, wait returns `DISPATCH_ABANDONED` with the reason. Inspect
 the pane before retrying. Wait by the original ID.
 
@@ -110,11 +111,38 @@ storage access and retry the wait with the original ID.
 
 `turn-ended`, matching `session-end`, and surface close open a 300 ms completion-priority
 window. A completion arriving inside the window wins; otherwise waits report
-`DISPATCH_INCOMPLETE` or retained `AGENT_GONE`. Detector removal alone is diagnostic. Multiple
+`DISPATCH_INCOMPLETE`, retained `AGENT_GONE`, or `DISPATCH_INTERRUPTED` (below). Detector removal alone is diagnostic. Multiple
 waiters are non-destructive. After the owner restarts, completed receipts retain their original
 target and outcome. Pending records become `interrupted`. Waiting on one returns immediately
 with `DISPATCH_INTERRUPTED` and a record containing only `id`, `state`, `created_at`, and
 `interrupted_at`. The old pane cannot provide a live screen or accept completion.
+
+## Interrupted dispatches and resume
+
+A dispatch that binds to a pane with a live agent record saves its `agent_id` in the binding.
+When that pane closes, or the Profile launch of that agent ends while the pane stays (the agent
+exits, with or without a `session-end`), the same 300 ms completion-priority window opens. A
+pending plain dispatch whose agent can resume (a runtime with a resume form and an `exact`
+session) then becomes `interrupted` with the actor `app.pane-closed` or `app.agent-gone`.
+Without a record, a resume form, or a session, a close settles it `gone` (`surface_closed`) as
+before, and the end of a launch settles it `gone` (`session_end`, actor `app.agent-gone`). A
+workflow step is never interrupted this way: it is gone. A queued pointer that the pane never
+received is gone too (A4b). A detector removal that does not end the launch, and a dispatch
+that a later agent in the same pane got, settle nothing.
+
+For `DISPATCH_INTERRUPTED`, `error.details` adds `cause` (`app.restart`, `app.pane-closed`, or
+`app.agent-gone`) and `agent_id` (absent when the binding has none, for example a binding from
+before resume, or a pane without a record). The message names `prowl agents resume <agent_id>`.
+
+`prowl agents resume <agent_id>` makes the interrupted plain dispatches of that agent pending
+again when the new pane hosts the agent. Prowl checks each dispatch at that moment: one that
+was abandoned, settled, or moved since the call started stays as it is. The binding moves to
+the new pane and its current evidence, keeps `agent_id`, the giver and the prompt, and a task
+gets the next `assignment` (`dispatch.resumed`, with the caller of `agents resume` as the
+actor). An answer with the old assignment returns `TASK_STALE_ASSIGNMENT`; the old pane gets
+`DISPATCH_SOURCE_MISMATCH`. Workflow steps stay interrupted. Prowl never resumes by itself. The
+resumed agent gets no new pointer: continue it with `prowl message`, and let it read the task
+again with `prowl task read <id>` for the new assignment.
 
 Observed outstanding work from either the selected log root or the process-scoped
 native provider prevents Idle admission to condition waits and workflow

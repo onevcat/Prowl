@@ -77,6 +77,12 @@ Errors, in the order that Prowl checks them:
   session), `pane-closed`, `store-failed`, or `launch-failed` (no pane). The record stays gone
   and the pane stays open, so the caller can `prowl read` it. Prowl does not try again.
 
+On success, the interrupted plain dispatches whose binding names the record become pending in
+the new pane, at the next assignment (`dispatch.resumed`); a dispatch that changed since the
+call started, and a workflow step, stay as they are
+([dispatch contract](agents-wait.md#interrupted-dispatches-and-resume)). The data does not list
+them: wait on their IDs as before.
+
 A record that is live while its pane has no agent (the agent ended before the detector first
 saw it) ends as `gone` (`agent-exit`) first, and the resume goes on. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a

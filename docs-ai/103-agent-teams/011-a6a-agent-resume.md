@@ -157,7 +157,17 @@ of existing rows and writes two new events.
 - **Close and exit.** When a pane whose agent has a record closes, or that agent exits, its
   dispatches become `interrupted` (actors `app.pane-closed`, `app.agent-gone`) if the runtime
   can resume and the session is known. Otherwise they become `gone`, as in A3. The restart
-  rule of A3 does not change.
+  rule of A3 does not change. The exit is the end of the Profile launch identity
+  (`onLaunchedAgentEnded`), with or without a `session-end`: before PR 2, a delivered dispatch
+  whose agent exited without one stayed pending. Both use the 300 ms window of a close, and
+  a completion in the window wins. The settlement reads the record when the window ends, so
+  a hook session that the record writes when it ends counts. Without a resume form or a
+  session, the end of a launch settles the dispatch `gone` (`session_end`, actor
+  `app.agent-gone`, as for the dropped pointer of A4b). A matching `session-end` follows the
+  same rule: it interrupts the dispatch of a resumable agent (`app.agent-gone`) and settles the
+  others `gone` as in A3. Two cases stay `gone`: a workflow step (it is never resumed, and its
+  run reacts to `gone`), and a queued pointer that the agent never got (A4b; the end of a
+  launch now drops the held lines of the pane, as an agent removal does).
 - **Dispatch ownership.** When a dispatch binds to a pane with a live record, the binding JSON
   saves `agent_id` next to the optional task field of A4b. A resume makes pending again only the
   plain dispatches whose `agent_id` is the agent of the record: state machine event `resume`,
@@ -166,6 +176,14 @@ of existing rows and writes two new events.
   `interrupted`. A binding from before PR 2 has no `agent_id` and is never resumed. No
   environment variable carries the dispatch ID: the resumed agent completes it from the new
   pane through the binding.
+- **Rebinding.** The resume applies when the new pane hosts the agent, not when the call
+  starts: it reads the interrupted dispatches of the record then, and the machine checks each
+  one again, so a dispatch that was abandoned, settled, or moved meanwhile stays. The new
+  binding has the surface, target, and current evidence epoch of the new pane. A task keeps its
+  giver, body, and events and gets the next assignment, so an answer to the old one gets
+  `TASK_STALE_ASSIGNMENT`. One store call does the move (`AgentDispatchStore.rebind`), so that
+  `task move` of A4c can use it with its own machine event. The resumed agent gets no new
+  pointer: the caller continues it with `prowl message`.
 - **Finding the ID.** The details of `DISPATCH_INTERRUPTED` give the cause (`app.restart`,
   `app.pane-closed`, `app.agent-gone`) and the `agent_id` of the binding.
 - **Hook session retry.** A hook session whose write failed stays pending and is written at
@@ -174,6 +192,10 @@ of existing rows and writes two new events.
 - **Guidance.** The contracts, the manual, and the skill add `agents resume` to the recipe for
   `DISPATCH_INTERRUPTED`, and `prowl message` to continue after it. A dispatch interrupted by a
   closed pane needs the person's confirmation before a resume; Prowl never resumes by itself.
+
+Follow-up: an agent without a record (typed into a shell) still leaves a delivered dispatch
+pending when it exits without a `session-end`, until its pane closes or Prowl starts again.
+Only the end of a Profile launch settles a dispatch.
 
 Not in PR 2: an automatic resume after a restart (the Resume of a Mission), the resume of a
 workflow step, starting agents again when a layout is restored, refusing a resume for a

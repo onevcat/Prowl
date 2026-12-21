@@ -3,7 +3,7 @@ import ProwlCLIShared
 
 nonisolated enum AgentDispatchRecord: Equatable, Sendable {
   case pending(id: String, createdAt: Date)
-  case interrupted(id: String, createdAt: Date, interruptedAt: Date)
+  case interrupted(id: String, createdAt: Date, interruptedAt: Date, cause: DispatchInterruptionCause)
   case completed(
     id: String,
     outcome: DispatchCompletionOutcome,
@@ -16,7 +16,7 @@ nonisolated enum AgentDispatchRecord: Equatable, Sendable {
 
   var id: String {
     switch self {
-    case .pending(let id, _), .interrupted(let id, _, _),
+    case .pending(let id, _), .interrupted(let id, _, _, _),
       .completed(let id, _, _, _, _),
       .gone(let id, _, _, _),
       .abandoned(let id, _, _, _):
@@ -36,7 +36,7 @@ nonisolated enum AgentDispatchRecord: Equatable, Sendable {
 
   var createdAt: Date {
     switch self {
-    case .pending(_, let createdAt), .interrupted(_, let createdAt, _),
+    case .pending(_, let createdAt), .interrupted(_, let createdAt, _, _),
       .completed(_, _, _, let createdAt, _),
       .gone(_, let createdAt, _, _),
       .abandoned(_, let createdAt, _, _):
@@ -66,6 +66,18 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
 
   var task: Assignment?
   var purpose: Purpose = .dispatch
+  /// The agent record of the pane when the dispatch bound (docs-ai 103 A6a). Nil for a pane without a
+  /// record, and for a binding from before A6a.
+  var agentID: String?
+
+  enum CodingKeys: String, CodingKey {
+    case surfaceID
+    case target
+    case evidenceEpoch
+    case task
+    case purpose
+    case agentID = "agent_id"
+  }
 }
 
 extension AgentDispatchBinding {
@@ -77,18 +89,34 @@ extension AgentDispatchBinding {
     // A3 recorded the caller, which can be the same for either purpose.
     task = try values.decodeIfPresent(Assignment.self, forKey: .task)
     purpose = try values.decodeIfPresent(Purpose.self, forKey: .purpose) ?? .dispatch
+    agentID = try values.decodeIfPresent(String.self, forKey: .agentID)
+  }
+
+  /// The binding in another pane: `pane` gives the surface, the target, the evidence epoch, and the agent. The
+  /// purpose and the task stay. The task keeps its giver and body and gets the next assignment, so an answer
+  /// to the old assignment is refused (A4b).
+  nonisolated func moved(to pane: AgentDispatchBinding) -> AgentDispatchBinding {
+    AgentDispatchBinding(
+      surfaceID: pane.surfaceID, target: pane.target, evidenceEpoch: pane.evidenceEpoch,
+      task: task.map { Assignment(giver: $0.giver, body: $0.body, assignment: $0.assignment + 1) },
+      purpose: purpose, agentID: pane.agentID)
   }
 }
 
 nonisolated struct AgentDispatchSnapshot: Equatable, Sendable {
   let record: AgentDispatchRecord
   let binding: AgentDispatchBinding?
+
+  var interruptionCause: DispatchInterruptionCause? {
+    if case .interrupted(_, _, _, let cause) = record { return cause }
+    return nil
+  }
 }
 
 extension AgentDispatchSnapshot {
   func payload(using formatter: ISO8601DateFormatter) -> DispatchRecordPayload {
     switch record {
-    case .interrupted(let id, let createdAt, let interruptedAt):
+    case .interrupted(let id, let createdAt, let interruptedAt, _):
       return .interrupted(
         DispatchInterruptedRecord(
           id: id, createdAt: formatter.string(from: createdAt),
@@ -179,9 +207,11 @@ final class AgentDispatchStore {
   private enum CandidateKind {
     case incomplete
     case gone(DispatchGoneReason)
+    /// The pane closed, or the launch of the bound agent ended while the pane stays (docs-ai 103 A6a).
+    case lost(DispatchInterruptionCause)
 
     var isSignalEvidence: Bool {
-      if case .gone(.surfaceClosed) = self { return false }
+      if case .lost = self { return false }
       return true
     }
   }
@@ -201,7 +231,14 @@ final class AgentDispatchStore {
       return nil
     }
 
-    var releasesPane: Bool { goneReason == nil }
+    var releasesPane: Bool { goneReason == nil && record.state != .interrupted }
+
+    var closedPane: Bool {
+      switch record {
+      case .gone(_, _, _, .surfaceClosed), .interrupted(_, _, _, .paneClosed): true
+      default: false
+      }
+    }
   }
 
   private var deferred: [String: DeferredSettlement] = [:]
@@ -221,6 +258,8 @@ final class AgentDispatchStore {
   private var issuanceOrder: [String] = []
   private var candidates: [String: Candidate] = [:]
   var refreshEvidence: @MainActor (UUID) -> Void = { _ in }
+  /// True when the agent record of this ID has a runtime that can resume and a known session (A6a).
+  var canResumeAgent: @MainActor (String) -> Bool = { _ in false }
 
   init(
     coordination: CoordinationStore? = nil,
@@ -438,7 +477,7 @@ final class AgentDispatchStore {
   ) throws -> AgentDispatchMutationResult {
     let effect = try CoordinationMachine(snapshot: current).apply(event, at: now())
     switch effect {
-    case .bind:
+    case .bind, .rebind:
       preconditionFailure("Binding is handled before delivery")
     case .replay:
       return AgentDispatchMutationResult(snapshot: current, replayed: true)
@@ -606,21 +645,32 @@ final class AgentDispatchStore {
   func surfaceClosed(surfaceID: UUID) {
     for id in issuanceOrder where deferred[id] == nil && entries[id]?.snapshot.binding?.surfaceID == surfaceID {
       if entries[id]?.snapshot.record.state == .pending {
-        scheduleCandidate(dispatchID: id, kind: .gone(.surfaceClosed))
+        scheduleCandidate(dispatchID: id, kind: .lost(.paneClosed))
       } else if coordination != nil {
         remove(dispatchID: id)
       }
     }
   }
 
+  /// The launch of the agent `agentID` ended and its pane stays (A6a). Only the dispatches that this agent got
+  /// settle, after the same completion window as a close; a later agent in the pane keeps its own.
+  func agentEnded(agentID: String) {
+    for id in issuanceOrder where deferred[id] == nil {
+      guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .pending,
+        snapshot.binding?.agentID == agentID
+      else { continue }
+      scheduleCandidate(dispatchID: id, kind: .lost(.agentGone))
+    }
+  }
+
   private func scheduleCandidate(dispatchID: String, kind: CandidateKind) {
     if var existing = candidates[dispatchID] {
-      if case .gone(.surfaceClosed) = kind {
+      switch (existing.kind, kind) {
+      case (_, .lost(.paneClosed)), (.incomplete, .gone), (.incomplete, .lost):
         existing.kind = kind
         candidates[dispatchID] = existing
-      } else if case .incomplete = existing.kind, case .gone = kind {
-        existing.kind = kind
-        candidates[dispatchID] = existing
+      default:
+        break
       }
       return
     }
@@ -652,8 +702,89 @@ final class AgentDispatchStore {
       entry.activeEvidence = .turnEnded
       entries[dispatchID] = entry
       publish(.incomplete(entry.snapshot), dispatchID: dispatchID)
+    case .gone(.sessionEnd) where isResumable(entry.snapshot):
+      // A matching session end is an exit of the agent too: a resumable one is interrupted (A6a).
+      settleAutomatically(
+        entry.snapshot, event: .interrupt(.agentGone), actor: DispatchInterruptionCause.agentGone.rawValue)
     case .gone(let reason):
       settleAutomatically(entry.snapshot, event: .gone(reason), actor: "app." + reason.rawValue)
+    case .lost(let cause):
+      settleLost(entry.snapshot, cause: cause)
+    }
+  }
+
+  /// A3 settles a lost dispatch `gone`. A6a interrupts a plain dispatch whose agent can resume, so that
+  /// `agents resume` can make it pending again. A workflow step is never resumed.
+  private func settleLost(_ snapshot: AgentDispatchSnapshot, cause: DispatchInterruptionCause) {
+    if isResumable(snapshot) {
+      settleAutomatically(snapshot, event: .interrupt(cause), actor: cause.rawValue)
+    } else if cause == .paneClosed {
+      settleAutomatically(
+        snapshot, event: .gone(.surfaceClosed), actor: "app." + DispatchGoneReason.surfaceClosed.rawValue)
+    } else {
+      // As for the dropped pointer of an agent that is gone (A4b).
+      settleAutomatically(snapshot, event: .gone(.sessionEnd), actor: cause.rawValue)
+    }
+  }
+
+  private func isResumable(_ snapshot: AgentDispatchSnapshot) -> Bool {
+    guard snapshot.binding?.purpose == .dispatch, let agentID = snapshot.binding?.agentID else { return false }
+    return canResumeAgent(agentID)
+  }
+
+  /// Moves a dispatch to another pane in one write (A6a resume; A4c `task move` reuses it). The machine checks
+  /// `event` against the current snapshot, so a dispatch that changed meanwhile stays as it is.
+  @discardableResult
+  func rebind(dispatchID: String, _ event: CoordinationMachine.Event, actor: String) throws -> AgentDispatchSnapshot {
+    guard deferred[dispatchID] == nil else { throw AgentDispatchStoreError.storageFailed }
+    guard let current = try lookup(dispatchID) else { throw AgentDispatchStoreError.notFound }
+    let time = now()
+    guard
+      case .rebind(let record, let binding, let kind) = try CoordinationMachine(snapshot: current).apply(
+        event, at: time)
+    else { throw AgentDispatchStoreError.sourceMismatch }
+    try persist {
+      try $0.rebind(id: dispatchID, from: current.record.state, to: binding, kind: kind, actor: actor, at: time)
+    }
+    let snapshot = AgentDispatchSnapshot(record: record, binding: binding)
+    cancelCandidate(dispatchID: dispatchID)
+    var entry = entries[dispatchID] ?? Entry(snapshot: snapshot, prompt: nil, activeEvidence: nil)
+    entry.snapshot = snapshot
+    entry.activeEvidence = nil
+    entries[dispatchID] = entry
+    if !issuanceOrder.contains(dispatchID) { issuanceOrder.append(dispatchID) }
+    return snapshot
+  }
+
+  /// `agents resume` started the agent `pane.agentID` again in `pane` (A6a). Each plain dispatch that is still
+  /// interrupted and still names that agent becomes pending there; the IDs that moved, oldest first.
+  @discardableResult
+  func resumeDispatches(to pane: AgentDispatchBinding, actor: String) -> [String] {
+    guard let agentID = pane.agentID else { return [] }
+    var ids: [String]
+    do {
+      ids = try coordination?.interruptedDispatches(agentID: agentID) ?? []
+    } catch {
+      appLogger.warning("Could not read the interrupted dispatches of a resumed agent.", error: error)
+      return []
+    }
+    for id in issuanceOrder where !ids.contains(id) {
+      guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .interrupted,
+        snapshot.binding?.agentID == agentID
+      else { continue }
+      ids.append(id)
+    }
+    return ids.filter { id in
+      do {
+        try rebind(dispatchID: id, .resume(pane), actor: actor)
+        return true
+      } catch AgentDispatchStoreError.sourceMismatch, AgentDispatchStoreError.alreadyTerminal {
+        // A workflow step, or a dispatch that changed since the query.
+        return false
+      } catch {
+        appLogger.warning("Could not resume an interrupted dispatch.", error: error)
+        return false
+      }
     }
   }
 
@@ -711,7 +842,7 @@ final class AgentDispatchStore {
     entry.activeEvidence = nil
     entries[id] = entry
     publishTerminal(entry.snapshot, dispatchID: id)
-    if coordination != nil, case .gone(_, _, _, .surfaceClosed) = settlement.record {
+    if coordination != nil, settlement.closedPane {
       remove(dispatchID: id)
     }
   }

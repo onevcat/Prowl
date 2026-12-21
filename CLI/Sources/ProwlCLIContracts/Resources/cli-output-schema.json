@@ -2078,15 +2078,39 @@
         "target",
         "record"
       ],
-      "if": { "required": ["queue_reason"] },
-      "then": {
-        "properties": {
-          "record": { "$ref": "#/$defs/dispatchPendingRecord" }
+      "allOf": [
+        {
+          "if": { "required": ["queue_reason"] },
+          "then": {
+            "properties": {
+              "record": { "$ref": "#/$defs/dispatchPendingRecord" }
+            }
+          }
+        },
+        {
+          "if": { "anyOf": [{ "required": ["cause"] }, { "required": ["agent_id"] }] },
+          "then": {
+            "required": ["cause"],
+            "properties": {
+              "record": { "$ref": "#/$defs/dispatchInterruptedRecord" }
+            }
+          }
         }
-      },
+      ],
       "properties": {
         "queue_reason": {
           "const": "unconfirmed_input"
+        },
+        "cause": {
+          "enum": [
+            "app.restart",
+            "app.pane-closed",
+            "app.agent-gone"
+          ]
+        },
+        "agent_id": {
+          "type": "string",
+          "minLength": 1
         },
         "mode": {
           "const": "dispatch"

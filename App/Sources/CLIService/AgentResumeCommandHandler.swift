@@ -41,6 +41,8 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let worktree: @MainActor (AgentRecord.Worktree) -> WorktreeCheck
   private let launch: Launch
   private let paneHandle: @MainActor (UUID) -> Int?
+  /// Moves the interrupted dispatches of the agent to its new pane (agent ID, pane, actor).
+  private let resumeDispatches: @MainActor (String, UUID, String) -> Void
   private let clock: any Clock<Duration>
 
   init(
@@ -50,6 +52,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     worktree: @escaping @MainActor (AgentRecord.Worktree) -> WorktreeCheck,
     launch: @escaping Launch,
     paneHandle: @escaping @MainActor (UUID) -> Int?,
+    resumeDispatches: @escaping @MainActor (String, UUID, String) -> Void = { _, _, _ in },
     clock: any Clock<Duration> = ContinuousClock()
   ) {
     self.records = records
@@ -58,6 +61,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.worktree = worktree
     self.launch = launch
     self.paneHandle = paneHandle
+    self.resumeDispatches = resumeDispatches
     self.clock = clock
   }
 
@@ -143,6 +147,8 @@ final class AgentResumeCommandHandler: CommandHandler {
     while true {
       switch records.resumeProgress(agentID: record.id) {
       case .hosted(let pane):
+        // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
+        resumeDispatches(record.id, pane, CoordinationStore.actor)
         return success(record: record, profile: profile, sessionID: sessionID, pane: pane)
       case .failed(let pane, let cause):
         return failed(

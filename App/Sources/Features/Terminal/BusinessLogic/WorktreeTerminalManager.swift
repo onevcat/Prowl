@@ -697,6 +697,9 @@ final class WorktreeTerminalManager {
     agentDispatchStore.refreshEvidence = { [weak self] surfaceID in
       _ = self?.refreshEvidenceEpoch(surfaceID: surfaceID)
     }
+    agentDispatchStore.canResumeAgent = { [weak self] agentID in
+      self?.agentRecords.canResume(agentID) ?? false
+    }
   }
 
   private func retireForwardingRecord(_ record: CodexForwardingRecord) {
@@ -855,9 +858,26 @@ final class WorktreeTerminalManager {
       binding: AgentDispatchBinding(
         surfaceID: surfaceID,
         target: target,
-        evidenceEpoch: evidenceEpoch, purpose: purpose
+        evidenceEpoch: evidenceEpoch, purpose: purpose, agentID: agentRecords.agentID(surfaceID: surfaceID)
       )
     )
+  }
+
+  /// `agents resume` confirmed that `target` hosts the agent `agentID` again (docs-ai 103 A6a): its
+  /// interrupted plain dispatches move to that pane and its current evidence. The IDs that moved.
+  @discardableResult
+  func resumeAgentDispatches(agentID: String, target: TabResolvedTarget, actor: String) -> [String] {
+    guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID),
+      agentRecords.agentID(surfaceID: surfaceID) == agentID
+    else { return [] }
+    refreshEvidenceEpoch(surfaceID: surfaceID)
+    let evidenceEpoch =
+      agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID)
+      ?? agentObservationStore.beginDispatchEpoch(surfaceID: surfaceID)
+    return agentDispatchStore.resumeDispatches(
+      to: AgentDispatchBinding(
+        surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, agentID: agentID),
+      actor: actor)
   }
 
   /// Issues a record for an agent already running in `target` and binds it to the pane's
@@ -885,7 +905,7 @@ final class WorktreeTerminalManager {
         binding: AgentDispatchBinding(
           surfaceID: surfaceID,
           target: TabTarget(from: target),
-          evidenceEpoch: evidenceEpoch, purpose: purpose
+          evidenceEpoch: evidenceEpoch, purpose: purpose, agentID: agentRecords.agentID(surfaceID: surfaceID)
         )
       )
     } catch {
@@ -1149,7 +1169,14 @@ final class WorktreeTerminalManager {
       agentRecords.surfaceClosed(surfaceID)
     }
     state.onLaunchedAgentEnded = { [weak self] surfaceID in
-      self?.agentRecords.agentEnded(surfaceID)
+      guard let self else { return }
+      // A pointer that the agent never got is gone (A4b), not interrupted, as at a close.
+      heldMessages.targetAgentGone(surfaceID.uuidString)
+      // Before the record ends: the settlement reads it after the completion window.
+      if let agentID = agentRecords.agentID(surfaceID: surfaceID) {
+        agentDispatchStore.agentEnded(agentID: agentID)
+      }
+      agentRecords.agentEnded(surfaceID)
     }
     state.onAgentProfileSurfacePrepared = { [weak self] surfaceID, plan in
       guard let self, containsSurface(surfaceID) else { return false }

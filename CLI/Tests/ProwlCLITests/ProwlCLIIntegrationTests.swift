@@ -612,7 +612,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       waitedMilliseconds: 0,
       target: makeTabTarget(),
       record: .interrupted(DispatchInterruptedRecord(
-        id: "d1", createdAt: "2026-08-23T04:00:00.000Z", interruptedAt: "2026-08-23T04:01:00.000Z"))
+        id: "d1", createdAt: "2026-08-23T04:00:00.000Z", interruptedAt: "2026-08-23T04:01:00.000Z")),
+      cause: .agentGone, agentID: "agent-1"
     )
     let response = try CommandResponse(
       ok: false,
@@ -636,6 +637,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let returned = try XCTUnwrap(error["details"] as? [String: Any])
     let record = try XCTUnwrap(returned["record"] as? [String: Any])
     XCTAssertEqual(record["state"] as? String, "interrupted")
+    XCTAssertEqual(returned["cause"] as? String, "app.agent-gone")
+    XCTAssertEqual(returned["agent_id"] as? String, "agent-1")
   }
 
   func testDispatchWaitRoundTripsOverSocket() throws {

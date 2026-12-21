@@ -1,14 +1,14 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states`, `two-workers`, `two-tasks` and `task-and-workflow`, including a restart after every write.
+`delivery-states`, `message-states`, `two-workers`, `two-tasks`, `task-and-workflow` and `resume`, including a restart after every write.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step runs five full traces and 22 restart variants. CI allows 13 minutes,
+The step runs six full traces and 30 restart variants. CI allows 13 minutes,
 about 1.5 times the 494 seconds measured in [#1272](https://github.com/onevcat/Prowl/actions/runs/50887584628/job/157075421692).
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
@@ -47,6 +47,11 @@ without a shell. Deadlines catch hangs and never trigger a scripted action.
 Each stub starts from a Profile, so the runner also checks that every pane has an agent
 record and that a restart makes every record `gone`. The event order of a scenario leaves
 out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-records)).
+`resume` closes a worker pane with `prowl close --force`, resumes the worker with
+`prowl agents resume`, and moves the role to the new pane. The stub keeps the session of
+`--resume <id>` for its hooks. Before a close or an exit, the runner starts
+`agents wait --dispatch` on each pending task of the role, and requires
+`DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `message-states` has its own private app. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes

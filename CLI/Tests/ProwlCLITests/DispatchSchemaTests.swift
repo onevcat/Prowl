@@ -51,6 +51,17 @@ final class DispatchSchemaTests: XCTestCase {
       .replacingOccurrences(
         of: #""state":"pending""#, with: #""state":"interrupted","interrupted_at":"2026-08-23T02:01:00.000Z""#)
     try assertValid(interrupted)
+    // A6a: an interrupted record names its cause and the agent of its binding.
+    let resumable = interrupted.replacingOccurrences(
+      of: #""mode":"dispatch""#, with: #""mode":"dispatch","cause":"app.pane-closed","agent_id":"agent-1""#)
+    try assertValid(resumable)
+    try assertValid(resumable.replacingOccurrences(of: #","agent_id":"agent-1""#, with: ""))
+    try assertInvalid(resumable.replacingOccurrences(of: "app.pane-closed", with: "app.surface_closed"))
+    try assertInvalid(resumable.replacingOccurrences(of: #""cause":"app.pane-closed","#, with: ""))
+    try assertInvalid(resumable.replacingOccurrences(of: #""agent_id":"agent-1""#, with: #""agent_id":"""#))
+    let pendingWithCause = timeout.replacingOccurrences(
+      of: #""mode":"dispatch""#, with: #""mode":"dispatch","cause":"app.restart""#)
+    try assertInvalid(pendingWithCause)
   }
 
   func testSchemaAcceptsDispatchSuccessAndStructuredRefusalsButNotUnknownDetails() throws {
