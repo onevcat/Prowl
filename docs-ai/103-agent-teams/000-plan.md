@@ -860,7 +860,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-22 — [A6a spike 2, resume after a quit](011-a6a-agent-resume.md). Claude Code and
+- 2026-12-22 — [A6a spike 2, resume after a quit](011-a6a-agent-resume.md) (#1269). Claude Code and
   Codex resume their native sessions after a quit of the app; the resume commands differ in shape.
 
 - 2026-12-22 — [A4a, workflow step receipts](010-workflow-step-receipts.md) (#1264). A workflow step
