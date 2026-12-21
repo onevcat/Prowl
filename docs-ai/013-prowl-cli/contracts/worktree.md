@@ -146,13 +146,18 @@ it was, and the success payload has a `fetch_failed` warning.
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
   in the app. `prowl list` does not show a worktree without a tab; `worktree list` and the
-  sidebar show the result. To try again safely after a stopped run, the caller passes the
-  same `--branch` as before and first looks in `prowl worktree list <repository> --json`
-  for a worktree with that branch as its `name`. When it is there, the first run made it:
-  use its `id`. When it is not there, a new `worktree create` either makes it, or fails
-  with `BRANCH_ALREADY_EXISTS` while the first run still holds the name; then wait and look
-  in `worktree list` again. A request does not join a creation that runs: each request is one
-  attempt.
+  sidebar show the result. A worktree with the branch as its `name` is no proof that the
+  stopped run made it: it can be older, or archived (an archived worktree keeps its branch,
+  and the default list leaves it out). To try again safely, the caller saves the ids of
+  `prowl worktree list <repository> --include-archived --json` before the creation and
+  passes the same `--branch` again. After a stop it lists again: a worktree with the branch
+  that is new and not archived is the result of the first run, so it uses its `id`. A
+  worktree with the branch that was in the list before, or that is archived, is not from
+  this run: the caller stops and checks it. When there is none, a new `worktree create`
+  either makes it, or fails with `BRANCH_ALREADY_EXISTS` while the first run still holds
+  the name or when the branch exists without a worktree; then the caller waits and lists
+  again, and checks the branch when there is still no new worktree. A request does not join
+  a creation that runs: each request is one attempt.
 
 ## Success
 
@@ -534,7 +539,7 @@ in the list after the other worktrees of their repository.
 Text mode prints one line per worktree: `<project>:<name>  <path>`, with `label:path` for a
 remote folder. The line ends with `main` for the main worktree, and with
 `archived <archived_at>` for an archived one. An empty list prints the sentence
-`No worktrees found: Prowl has no Git repository loaded.`
+`No worktrees found.`
 
 ## Errors
 

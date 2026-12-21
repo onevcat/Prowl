@@ -1833,7 +1833,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     )
 
     XCTAssertEqual(result.exitCode, 0)
-    XCTAssertEqual(result.stdout, "No worktrees found: Prowl has no Git repository loaded.\n")
+    XCTAssertEqual(result.stdout, "No worktrees found.\n")
   }
 
   func testWorktreeListErrorsShowTheirCandidates() throws {

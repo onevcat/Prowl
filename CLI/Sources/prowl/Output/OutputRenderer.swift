@@ -695,7 +695,7 @@ enum OutputRenderer {
   /// worktree ends with `archived` and its archive date.
   static func renderWorktreeList(_ payload: WorktreeListCommandPayload) -> String {
     guard !payload.items.isEmpty else {
-      return "No worktrees found: Prowl has no Git repository loaded."
+      return "No worktrees found."
     }
     return payload.items.map { item in
       let worktree = item.worktree
