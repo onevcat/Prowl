@@ -296,3 +296,24 @@ Known limits:
 - The text of a failed git command (`fetch_failed`, `WORKTREE_CREATE_FAILED`) is fixed
   English with the output of git. Any other error text (the placement, a remote host) is
   the localized description of the error. No code depends on a text.
+
+## Follow-ups
+
+Found in the hands-on check of `worktree create` and `worktree archive` before the merge of
+PR #1253 (2026-12-21). They do not block the commands. Each one makes a caller try or look
+again without need.
+
+- `recent_input` does not tell the caller how long to wait. An agent that runs `prowl send`
+  and then `worktree archive` gets `WORKTREE_PROTECTED` with this reason. The rule
+  (`TerminalCloseConfirmationPolicy.recentEditingThreshold`) protects a pane for 10 seconds
+  after its last edit, and for all the time that it has marked text. The error message, the
+  manual and the skill should give the 10 seconds and say to try again after them. Marked
+  text has no end time, so the message must not promise a wait for it.
+- An archived worktree keeps its branch and its folder. A later `worktree create` with the
+  same branch name fails with `BRANCH_ALREADY_EXISTS`, and the caller cannot see that an
+  archived worktree holds the branch. The manual should say this next to the error. A
+  `details` field that names the archived worktree is a possible next step.
+- The text output of `worktree archive` names a pane by its full UUID (for example in
+  `WORKTREE_PROTECTED`), but the text output of `prowl list` shows the short `pN` handle.
+  A caller cannot match the two without `--json`. The text output should show the same
+  handle as `list`, or both.
