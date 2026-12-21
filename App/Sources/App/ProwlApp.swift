@@ -1077,6 +1077,28 @@ struct ProwlApp: App {
         return surface.readActiveContentsForCLI()
       }
     )
+    let factReader = TaskFactReader()
+    terminalManager.agentDispatchStore.giverAgentID = { [weak terminalManager] id in
+      terminalManager?.agentRecords.agentIDsBySurfaceID[id]
+    }
+    let taskHandler = TaskCommandHandler(
+      store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
+      queue: terminalManager.heldMessages,
+      available: { binding in
+        guard terminalManager.canReturnTask(to: binding),
+          case .success(let target) = resolveTabTarget(.pane(binding.surfaceID.uuidString))
+        else { return false }
+        let current = agentConditionSnapshot(target)
+        return current.isLive && current.agent != nil && current.agent?.remote == nil
+      },
+      facts: { target in
+        guard
+          let tree = resolveCLITerminalWorktree(
+            id: target.worktree.id, repositories: Array(appStore.state.repositories.repositories)),
+          tree.isGitCheckout, case .local(let url) = tree.location
+        else { return .init() }
+        return await factReader.read(url)
+      })
     let dispatchHandler = AgentDispatchCommandHandler(
       resolveTarget: { pane in
         resolveTabTarget(.pane(pane))
@@ -1281,8 +1303,7 @@ struct ProwlApp: App {
       agentsDispatchCompleteHandler: dispatchCompleteHandler,
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
-      taskHandler: TaskCommandHandler(
-        store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller),
+      taskHandler: taskHandler,
       messageHandler: makeMessageHandler(
         appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
