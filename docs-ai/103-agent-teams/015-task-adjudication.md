@@ -60,7 +60,7 @@ probes, including stalled probes, and stops waiting after 220 ms. When a close o
 another terminal signal is already being settled it skips the probe. After the
 await the store checks ownership and version again before applying the answer.
 
-## Part 2. Moving work and naming its parent
+## Part 2. Moving work and naming its parent (#1278)
 
 A giver uses `task move <id> --to <pane> --assignment <n>`, including
 `--submission <s>` exactly when the task has a current submission. The target
