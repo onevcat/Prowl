@@ -6,6 +6,23 @@ import XCTest
 @testable import prowl
 
 final class AgentsCommandParsingTests: XCTestCase {
+  func testMoveVersionsAndParentTask() throws {
+    let args = ["j123", "--assignment", "3", "--to", "p2"]
+    XCTAssertNil(try TaskCommand.Move.parse(args).submission)
+    XCTAssertEqual(try TaskCommand.Move.parse(args + ["--submission", "1"]).submission, 1)
+    XCTAssertThrowsError(try TaskCommand.Move.parse(["j123", "--assignment", "1"]))
+    XCTAssertNotNil(TaskInput(action: .move, id: "j123", assignment: 1, destination: "focused").validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .read, id: "j123", destination: "p2").validationErrorMessage)
+    let options = ["--prompt", "-", "--serves", "j123"]
+    let dispatch = try AgentsDispatchCommand.parse(["p3"] + options)
+    XCTAssertEqual(try dispatch.makeInput(stdinIsTerminal: false) { Data("go".utf8) }.serves, "j123")
+    let create = try CreateLaunchOptions.parse(["--profile", "worker"] + options)
+    let launch = try create.resolve(stdinIsTerminal: false) { Data("go".utf8) }.launch
+    let encoded = try JSONEncoder().encode(launch)
+    XCTAssertEqual(try JSONDecoder().decode(CreateLaunchInput.self, from: encoded).serves, "j123")
+    XCTAssertThrowsError(try CreateLaunchOptions.parse(["--profile", "worker", "--serves", "j123"]).resolve())
+  }
+
   func testReviewVersionsAndReturnReason() throws {
     let assignment = ["j123", "--assignment", "1"]
     let args = assignment + ["--submission", "2"]

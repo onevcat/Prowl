@@ -29,6 +29,7 @@ struct AgentsDispatchCommand: ParsableCommand {
         + "the draft's text."))
   var onDraft: AgentDraftPolicy = .refuse
 
+  @Option(help: "The task this dispatch serves. Required when holding several.") var serves: String?
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
@@ -78,22 +79,14 @@ struct AgentsDispatchCommand: ParsableCommand {
     guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw ExitError(code: CLIErrorCode.emptyInput, message: "The dispatch prompt is empty.")
     }
-    let input = DispatchInput(pane: pane, prompt: prompt, onDraft: onDraft == .refuse ? nil : onDraft)
+    let input = DispatchInput(pane: pane, prompt: prompt, onDraft: onDraft == .refuse ? nil : onDraft, serves: serves)
     if let message = input.validationErrorMessage {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
     }
     return input
   }
 
-  static func isExplicitPaneTarget(_ value: String) -> Bool {
-    if UUID(uuidString: value) != nil { return true }
-    let normalized = value.lowercased()
-    guard normalized.hasPrefix("p") else { return false }
-    let digits = normalized.dropFirst()
-    return !digits.isEmpty
-      && digits.allSatisfy { $0.isASCII && $0.isNumber }
-      && Int(digits).map({ $0 > 0 }) == true
-  }
+  static func isExplicitPaneTarget(_ value: String) -> Bool { TaskInput.isPane(value) }
 }
 
 extension AgentDraftPolicy: @retroactive ExpressibleByArgument {}

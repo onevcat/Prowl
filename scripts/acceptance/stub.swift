@@ -131,9 +131,9 @@ final class Stub {
       if action == ["exit"] { return false }
       if action.first == "dispatch", action.count == 3 {
         try command(["agents", "dispatch", action[1], "--prompt", "-", "--json"], input: Data(action[2].utf8))
-      } else if action.first == "return", action.count == 7 {
+      } else if ["return", "refuse-return"].contains(action.first ?? ""), action.count == 7 {
         try command(["task", "return"] + Array(action.dropFirst(2)) + ["--reason", "-", "--json"],
-          input: Data(action[1].utf8))
+          input: Data(action[1].utf8), expectFailure: action.first == "refuse-return")
       } else if action.first == "refusal" {
         try command(Array(action.dropFirst()) + ["--json"], expectFailure: true)
       } else if action.first == "prowl", action.count > 1 {

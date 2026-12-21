@@ -5,6 +5,17 @@ import XCTest
 @testable import prowl
 
 final class DispatchOutputRendererTests: XCTestCase {
+  func testQueuedPointerAndParent() {
+    var task = TaskReadPayload(
+      id: "j2", assignment: 2, giver: "lead", target: Self.target, prompt: "Check.", state: .pending)
+    task.serves = "j1"
+    task.status = .queued
+    task.queueReason = .unconfirmedInput
+    let text = OutputRenderer.taskReadText(task)
+    XCTAssertTrue(text.contains("Serves: j1\nPointer: queued to \(Self.target.pane.id)"))
+    XCTAssertTrue(text.contains("queue reason: unconfirmed_input"))
+  }
+
   func testOnlyPendingTasksCanStart() {
     for state: DispatchRecordState in [.pending, .abandoned, .completed, .gone, .interrupted] {
       let task = TaskReadPayload(

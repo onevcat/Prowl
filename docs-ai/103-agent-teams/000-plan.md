@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [A4c, part 2](015-task-adjudication.md). Move a task to a live agent with the
+  same ID, expose delivery status on reassignment and name a parent task with `--serves`.
 - 2026-12-22 — [A4c, part 1](015-task-adjudication.md) (#1275). Versioned answers carry measured Git
   facts. The giver can accept, return and cancel. Move and `--serves` follow in part 2 before K2.
 

@@ -9,16 +9,20 @@ Current version: `prowl.cli.create.v1`.
 ## Input
 
 ```bash
-prowl create tab [<worktree>] [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]] [--json]
-prowl create tab --worktree <worktree> [--path <directory>] [--profile <name|uuid> [--prompt -] [--background]] [--json]
-prowl create pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]] [--json]
-prowl create pane --pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt -] [--background]] [--json]
+prowl create tab [<worktree>] [--path <directory>] [--profile <name|uuid> [--prompt - [--serves <id>]] [--background]] [--json]
+prowl create tab --worktree <worktree> [--path <directory>] [--profile <name|uuid> [--prompt - [--serves <id>]] [--background]] [--json]
+prowl create pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt - [--serves <id>]] [--background]] [--json]
+prowl create pane --pane <pane> --direction <right|left|up|down> [--profile <name|uuid> [--prompt - [--serves <id>]] [--background]] [--json]
 ```
 
 `create tab` accepts one positional worktree reference or `--worktree`. `--pane`, `--tab`, and
 a positional-plus-flag combination fail before transport with `INVALID_ARGUMENT`. Without a
 worktree, the tab goes to the worktree of the pane that spawned the CLI process. A caller
 outside a Prowl pane gets `INVALID_ARGUMENT`; the focused worktree is never a fallback.
+
+Use `--serves` only with a prompted launch. The link follows
+[the dispatch rules](agents-wait.md#addressed-tasks). The caller must name the
+parent when holding several open tasks. An invalid link prevents launch.
 
 `--path` is the directory that the tab starts in. The worktree only owns the tab, so a local
 path can be outside it, as the directory of a pane can after `cd`. The app checks a local path:

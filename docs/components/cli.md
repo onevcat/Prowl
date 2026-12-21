@@ -439,6 +439,16 @@ answer exists. Cancellation does not terminate a process. A submitted receipt
 remains readable. Outside Prowl there is no verified giver pane. Use
 `agents dispatch-abandon` for an open dispatch.
 
+If the holder leaves, move the same task to a live local agent with
+`prowl task move <id> --to p7 --assignment <n>`. Include `--submission <s>` for
+an existing answer. Moving a submission counts as one return. The former holder
+can no longer answer. Return and move report whether the new pointer was
+`delivered` or `queued`. Check `task read` again before resending anything.
+
+When delegating part of your own task, add `--serves <id>` to `agents dispatch`
+or a prompted `create`. Prowl infers a single open task held by your pane and
+requires an explicit choice for multiple tasks. The child shows `serves` on read.
+
 A pane keeps its agent between assignments. To hand a *new* task to an agent that is already
 running — a reviewer that should keep its context across rounds — dispatch into the pane
 instead of launching another Profile:

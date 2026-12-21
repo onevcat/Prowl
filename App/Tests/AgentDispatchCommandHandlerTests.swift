@@ -378,9 +378,9 @@ struct AgentDispatchCommandHandlerTests {
     let handler = AgentDispatchCommandHandler(
       resolveTarget: { _ in .success(target) }, queue: queue,
       conditionSnapshot: { _ in self.snapshot(target, status: agent.status, signal: self.turnEnded) },
-      issueDispatch: { _, prompt in
+      issueDispatch: { _, request in
         do {
-          let id = try store.issue(taskBody: prompt).record.id
+          let id = try store.issue(taskBody: request.prompt, serves: request.serves).record.id
           try store.bind(
             dispatchID: id, binding: .init(surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID()))
           guard let bound = store.snapshot(dispatchID: id) else { return .failure(.bindingMissing) }

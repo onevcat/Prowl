@@ -172,6 +172,12 @@ unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 - Pipe a reason to `prowl task return <id> --assignment <n> --submission <s> --reason -`.
   The same task returns to its holder with a new assignment. Read the reason before
   revising the work. At most two returns are allowed.
+- To change the holder, use `prowl task move <id> --to <pane> --assignment <n>`.
+  Include `--submission <s>` for an existing answer. Moving an answer counts
+  as one return. Check `status` on return, move or a pending read. If queued,
+  do not send a duplicate pointer.
+- Add `--serves <id>` to a dispatch or prompted create when holding several
+  open tasks. Choose the one this new task helps. A single task is inferred.
 - Use `prowl task cancel <id> --assignment <n>` to end open work. Add
   `--submission <s>` when submitted. Neither a failure nor a cancellation is a success.
 - On `TASK_STALE_ASSIGNMENT` or `TASK_STALE_SUBMISSION` review the new version.

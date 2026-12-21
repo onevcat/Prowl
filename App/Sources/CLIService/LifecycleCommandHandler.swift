@@ -142,7 +142,7 @@ final class LifecycleCommandHandler: CommandHandler {
     @MainActor (CLIProfileLaunchRequest) -> Result<TabResolvedTarget, CLIProfileLaunchFailure>
   typealias CancelProfilePreparationProvider = @MainActor (CLIProfileLaunchRequest) -> Void
   typealias IssueDispatchProvider =
-    @MainActor (String) -> Result<DispatchPendingRecord, AgentDispatchStoreError>
+    @MainActor (DispatchTaskRequest) -> Result<DispatchPendingRecord, AgentDispatchStoreError>
   typealias BindDispatchProvider =
     @MainActor (String, TabResolvedTarget) -> Result<Void, AgentDispatchStoreError>
   typealias CancelDispatchProvider = @MainActor (String) -> Void
@@ -225,6 +225,10 @@ final class LifecycleCommandHandler: CommandHandler {
   }
 
   private func handleCreate(_ input: CreateInput, context: CLICommandContext) async -> CommandResponse {
+    if let launch = input.launch, launch.serves != nil, launch.interactive || launch.prompt == nil {
+      return errorResponse(
+        command: "create", code: CLIErrorCode.invalidArgument, message: "--serves requires a prompted dispatch.")
+    }
     if let prompt = input.launch?.prompt {
       if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return errorResponse(
@@ -420,7 +424,7 @@ final class LifecycleCommandHandler: CommandHandler {
       return cancelledPreparationResponse()
     }
     // An interactive kickoff (Remote Mirror) has a person reading the reply; nothing waits on a receipt.
-    let dispatchResult = launch.interactive ? (record: nil, response: nil) : issuedDispatch(prompt: launch.prompt)
+    let dispatchResult = launch.interactive ? (record: nil, response: nil) : issuedDispatch(launch)
     if let response = dispatchResult.response {
       cancelProfilePreparation(preparedRequest)
       return response
@@ -502,10 +506,20 @@ final class LifecycleCommandHandler: CommandHandler {
   }
 
   private func issuedDispatch(
-    prompt: String?
+    _ launch: CreateLaunchInput
   ) -> (record: DispatchPendingRecord?, response: CommandResponse?) {
-    guard let prompt else { return (nil, nil) }
-    switch issueDispatch(prompt) {
+    guard let prompt = launch.prompt else { return (nil, nil) }
+    switch issueDispatch(.init(prompt: prompt, serves: launch.serves)) {
+    case .failure(.parentRequired):
+      return (
+        nil,
+        errorResponse(command: "create", code: CLIErrorCode.taskIDRequired, message: DispatchTaskRequest.parentRequired)
+      )
+    case .failure(.invalidParent):
+      return (
+        nil,
+        errorResponse(command: "create", code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.invalidParent)
+      )
     case .success(let record):
       return (record, nil)
     case .failure:

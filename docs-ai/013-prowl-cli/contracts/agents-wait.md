@@ -9,16 +9,17 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
-- `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`
+- `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`, `prowl.cli.task.move.v1`
 - `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
 ## Addressed tasks
 
 ```bash
-prowl agents dispatch <pane> --prompt - [--on-draft refuse|replace|discard] [--json]
+prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
 prowl task read <id> [--json]
 prowl task accept <id> --assignment <n> --submission <s> [--json]
 prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
+prowl task move <id> --to <pane> --assignment <n> [--submission <s>] [--json]
 prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]
@@ -58,6 +59,17 @@ Done and fail add `submission` to `target`, `receipt` and `replayed`. Identical 
 `DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`,
 a caller without a pane gets `DISPATCH_CONTEXT_REQUIRED`, and an unknown task
 or workflow step gets `DISPATCH_NOT_FOUND`.
+
+The optional `serves` field names the parent task. Dispatch and prompted create
+infer the only pending task held by the caller. With several, omitting `--serves`
+fails with `TASK_ID_REQUIRED`. An explicit ID outside that set is `INVALID_ARGUMENT`.
+
+Move takes a different live local agent pane and the same versions as cancel.
+It keeps the task ID and increments the assignment. A submitted move consumes
+one return. A pending, gone or interrupted move keeps the prior reason. Repeating
+the same move while the new assignment is pending replays it without delivery.
+A pending read, return or move includes `status` (`queued` or `delivered`) and may
+include `queue_reason: unconfirmed_input` while queued.
 
 A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
 `head` or `changed_files` in facts means unknown. The changed file count includes

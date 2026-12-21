@@ -8,7 +8,7 @@ The app opens a window and can take focus.
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The first Mac
 test slice runs the same script on the Debug app that it built for its tests. Look for
 **Run coordination acceptance** in **build (0)** and the **acceptance-logs-…** artifact.
-The step runs six full traces and 27 restart variants. CI allows 13 minutes,
+The step runs six full traces and 31 restart variants. CI allows 13 minutes,
 about 1.5 times the 494 seconds measured in [#1272](https://github.com/onevcat/Prowl/actions/runs/50887584628/job/157075421692).
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
@@ -56,6 +56,11 @@ of each paste and Enter, the protected input, and the source of each event.
 a decision by the worker, returns it with a reason, and checks the new pointer.
 A stale acceptance fails. Two identical acceptances produce one event. Each quit
 variant checks the receipt for its prefix, including the first answer before return.
+The lead then gives another task to the worker. After its answer the driver closes
+the worker pane. Returning fails without an event. Moving to the backup keeps the
+ID, increments the assignment and delivers a new pointer. The lead waits for the
+backup's answer. The Swift harness also submits a late answer under the old pane ID.
+The scenario has nine writes and nine restart variants.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 
