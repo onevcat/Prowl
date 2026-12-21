@@ -75,11 +75,13 @@ After the fetch and before the creation, Prowl asks git for the commit of the fi
 ref (`git rev-parse --verify --quiet <ref>^{commit}`). A ref without a commit fails with
 `BASE_REF_NOT_FOUND`. At that time git has made no folder and no branch. When no base ref
 applies, the branch starts at `HEAD`, and the check is for `HEAD`: a repository without a
-commit fails with `BASE_REF_NOT_FOUND` for `HEAD`.
+commit fails with `BASE_REF_NOT_FOUND` for `HEAD`. The cleanup compares the branch with this
+commit (see **Errors**).
 No branch or tag name starts with `-`, and git reads such a value as an option. So a base
 ref that starts with `-` fails with `BASE_REF_NOT_FOUND` before the fetch, and no git command
 gets it. The check does not use `--end-of-options`, which `rev-parse` knows only from Git 2.30:
-a remote host can have an older Git. A creation in the app does not make this check.
+a remote host can have an older Git. A creation in the app makes the same checks; there the
+failure is an alert.
 
 ### `--fetch`
 
@@ -106,6 +108,15 @@ it was, and the success payload has a `fetch_failed` warning.
 - **One creation path.** The copy rules (ignored and untracked files), the location of the
   folder, and the setup script are those of a creation in the app: the command starts the
   same reducer action with a background origin.
+- **Branch first.** After the checks, Prowl makes the branch as its own step:
+  `git branch <name> <base ref>`, or `git branch <name> <commit of HEAD>` without a base
+  ref. So a remote-tracking base ref becomes the upstream of the branch, as with
+  `git worktree add -b`. Git refuses a name that exists, and the ref update is atomic: only
+  a success proves that this request made the branch. A branch that another tool makes
+  after the checks of Prowl and before this step fails the request with
+  `BRANCH_ALREADY_EXISTS`, and stays. Then `wt` checks out the branch at the destination
+  (`wt sw --path <destination>`, also for the default placement `<base>/<branch>`). For a
+  remote folder, the branch step is one more command on the host.
 - **First tab.** The first tab of a new worktree runs the setup script; `create tab` does
   not. A success says that the first tab exists, so a `create tab` that follows cannot take
   its place. The wait is at most 10 seconds; after that the command fails with
@@ -185,14 +196,25 @@ The app takes each code from the case of a structured failure, never from locali
 `WORKTREE_CREATE_FAILED` has four forms:
 
 - **Git, the placement, or the copy of files failed.** `details.output_tail` is an array
-  with the last lines that the creation printed (at most 20, oldest first). It is absent
-  when nothing was printed. The cleanup is that of the app: it removes the worktree and the
-  folder that this attempt made, and the branch that `git worktree add -b` made (the
-  attempt found no branch with the name before git ran). It deletes the branch with
-  `git branch -d`, so a branch with commits of its own stays. The command answers after
-  the cleanup ends. A destination of a local worktree that is a file or a folder that is
-  not empty fails before git runs, because `git worktree add -b` makes the branch before it
-  refuses such a destination.
+  with the last lines that the creation printed (at most 20, oldest first; empty when
+  nothing was printed). `details` is absent when nothing was printed and no branch remains.
+  The cleanup is that of the app: it removes the worktree and the folder that this attempt
+  made. It deletes the branch only when this request made it (its `git branch` succeeded)
+  and the branch is still at the commit that it started at; then it deletes with
+  `git branch -D`, because `git branch -d` keeps a branch that `HEAD` does not contain (a
+  branch from `origin/feature`). The command answers after the cleanup ends. A destination
+  of a local worktree that is a file or a folder that is not empty fails before git runs,
+  so the request makes no branch for it.
+
+  `details.kept_branch` names the branch of the request when the cleanup did not delete it:
+  the branch got a commit after Prowl made it, a worktree still has it checked out, its name
+  is protected (`main`, `master`, the default branch), or the connection to a remote host
+  dropped while `git branch` ran, so Prowl does not know whether git made it. Prowl never
+  deletes a branch that it cannot prove that it made; that no branch had the name when Prowl
+  read the branches is no proof. The caller (or the person) checks the branch and deletes it
+  when nothing needs it, in the repository (on its host for a remote folder):
+  `git log <branch>`, `git worktree list`, then `git branch -D <branch>`. A new request for
+  the same name fails with `BRANCH_ALREADY_EXISTS` until then.
 - **Git made the worktree, but no load listed it in 30 seconds.** `details` is
   `{"created": true, "path", "name"}`, with `host` (`profile_id`, `label`) for a remote
   folder: the worktree is on the disk of its host at `path`, on the branch `name`. The app
@@ -206,4 +228,5 @@ The app takes each code from the case of a structured failure, never from locali
   removed, each default name is in use, or the command was cancelled.
 
 Text mode prints the worktree of the `created` details as `name  path` (`label:path` for a
-remote folder), and its `id` when the details have one.
+remote folder), and its `id` when the details have one. It prints `output_tail` line by line,
+then `kept branch: <name>` when `kept_branch` is there.

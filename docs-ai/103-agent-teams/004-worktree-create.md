@@ -11,7 +11,9 @@ The experimental [create contract](../013-prowl-cli/contracts/worktree.md) uses 
 path of the app. Success requires a loaded worktree and its first tab. This keeps the setup
 script on that tab. A failed fetch gives a warning. A failure after Git made the worktree
 reports its path so the caller can avoid a second creation. A failure answers after its
-cleanup, which also deletes the branch that the attempt made. A load or a remote poll that
+cleanup. The attempt makes its branch first with `git branch`, which refuses a name that
+exists, so the cleanup deletes only a branch that the attempt proved it made; a branch that
+it cannot delete safely stays, and the error names it (`details.kept_branch`). A load or a remote poll that
 read the worktrees before the creation ended is not applied. A caller that can stop early
 passes `--branch` and looks for that branch in `prowl list` before it tries again.
 

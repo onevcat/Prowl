@@ -690,10 +690,26 @@ the command fails with `WORKTREE_CREATE_FAILED` and `.error.details.created`.
 One creation holds its branch name until it ends. A second `worktree create` for the same
 branch, at the same time, fails with `BRANCH_ALREADY_EXISTS` and runs no git command.
 
-When the creation fails after git started, Prowl removes the worktree and the folder that
-it made, and deletes the new branch with `git branch -d`; the command answers after this
-cleanup. A local destination that is a file or a folder that is not empty fails before git
-runs.
+Prowl first makes the branch with `git branch <name> <base>`, which fails when a branch
+with the name exists (also one that another tool made after the checks of Prowl: then the
+command fails with `BRANCH_ALREADY_EXISTS`). Then `wt` checks out that branch in the new
+folder. When the creation fails after that, Prowl removes the worktree and the folder that
+it made, and deletes the branch that it made when the branch is still at its start commit;
+the command answers after this cleanup. A local destination that is a file or a folder that
+is not empty fails before git runs.
+
+When Prowl cannot prove that a branch is gone, it keeps the branch, and
+`.error.details.kept_branch` names it: the branch got a commit after Prowl made it, a
+worktree still has it checked out, or the connection to a remote host dropped while
+`git branch` ran. Prowl never deletes a branch that it did not make. To remove a kept
+branch yourself, check that it has no work that you need, then delete it (for a remote
+folder, run the commands on its host):
+
+```bash
+git -C <repository> log --oneline -3 <kept_branch>
+git -C <repository> worktree list        # no worktree may have the branch checked out
+git -C <repository> branch -D <kept_branch>
+```
 
 The creation has no time limit, because a copy of many files can take minutes. When you
 stop the command (for example at the time limit of an agent tool), the creation continues
@@ -1336,7 +1352,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `NOT_GIT_REPOSITORY` | `worktree create`: the target is a plain folder or a workspace, which has no worktrees. |
 | `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. |
 | `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch) or starts with `-`; without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
-| `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output, and Prowl removed what the attempt made. With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
+| `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
 | `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
