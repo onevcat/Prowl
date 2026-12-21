@@ -377,7 +377,10 @@ def message_states(app):
         return data["message_id"]
 
     def arrives(line):
-        wait_for(f"{line} did not arrive", lambda: f"[Prowl] outside Prowl: {line}".encode() in received.read_bytes())
+        # The paste shows up before Prowl confirms its echo; wait for the Enter after it, so the
+        # next send does not land in the composer that still holds the line.
+        submitted = f"[Prowl] outside Prowl: {line}\x1b[201~\r".encode()
+        wait_for(f"{line} was not submitted", lambda: submitted in received.read_bytes())
 
     def stays_out(before, seconds=3):
         # Longer than the edit guard and several retries of the queue.
