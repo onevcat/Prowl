@@ -859,6 +859,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-21 — [A2, messages to a working agent](008-a2-agent-messages.md) (#1260). A held line
+  is dropped on pane close, agent exit and restart; `queued` has no receipt until A5a.
+
 - 2026-12-21 — [A3, coordination store and event log](006-coordination-store.md) (#1257). A second
   instance retains in-memory dispatch so existing workflows still run.
 
