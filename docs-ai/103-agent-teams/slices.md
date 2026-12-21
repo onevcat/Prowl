@@ -197,7 +197,7 @@ command is useful alone.
 | A1b | `prowl worktree archive` | L | A1a | Code on a local branch (spike); no PR |
 | A2 | Messages to a working agent | S–M | T1 | Planned |
 | A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
-| T2 | Coordination harness and scenario files | M | A3, T1 | [In review](009-coordination-harness.md) |
+| T2 | Coordination harness and scenario files | M | A3, T1 | [In review, #1262](009-coordination-harness.md) |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | Planned |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
 | A4c | Adjudication, facts, and versions | M | A4b | Planned |
