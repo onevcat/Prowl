@@ -43,6 +43,9 @@ actions, event order and expected receipts. The Swift harness loads the same fil
 during `make test`. The runner expands role names and receipt IDs for each trigger.
 The stub reads a bracketed paste as one input and waits for Enter. It runs CLI commands
 without a shell. Deadlines catch hangs and never trigger a scripted action.
+Each stub starts from a Profile, so the runner also checks that every pane has an agent
+record and that a restart makes every record `gone`. The event order of a scenario leaves
+out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-records)).
 
 `message-states` has its own private app. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes

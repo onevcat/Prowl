@@ -453,6 +453,8 @@ final class WorktreeTerminalState {
   var onTaskStatusChanged: ((WorktreeTaskStatus) -> Void)?
   var onAgentEntryChanged: ((ActiveAgentEntry) -> Void)?
   var onAgentEntryRemoved: ((ActiveAgentEntry.ID) -> Void)?
+  /// The agent of a Profile launch ended and its pane stays: the launch identity is retired.
+  var onLaunchedAgentEnded: ((UUID) -> Void)?
   /// Emitted exactly once after agent cleanup for each torn-down surface.
   var onSurfaceClosed: ((UUID) -> Void)?
   /// A close kept its surfaces alive; the receiver owns them until it restores

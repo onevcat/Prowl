@@ -173,6 +173,69 @@ struct CLIAgentsCommandHandlerTests {
     #expect(payload.agents[1].pane.handle == 11)
   }
 
+  @Test func eachRowNamesItsAgentRecordOrNull() async throws {
+    let fixture = makePayloadFixture()
+    let snapshot = AgentsRuntimeSnapshot(
+      repositoriesState: fixture.snapshot.repositoriesState, listSnapshot: fixture.snapshot.listSnapshot,
+      screenDetectionsBySurfaceID: fixture.snapshot.screenDetectionsBySurfaceID,
+      agentIDsBySurfaceID: [fixture.otherPaneID: "record-1"])
+    let handler = AgentsCommandHandler { snapshot }
+    let response = await handler.handle(envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput())))
+    let payload = try #require(try response.data?.decode(as: AgentsCommandPayload.self))
+    #expect(payload.agents.map(\.agentID) == [nil, "record-1"])
+    let data = try #require(response.data?.bytes)
+    let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let agents = try #require(raw["agents"] as? [[String: Any]])
+    #expect(agents[0]["agent_id"] is NSNull)
+  }
+
+  @Test func goneListsTheRecordsWithTheProfileNameWhileItExists() async throws {
+    let changed = Date(timeIntervalSince1970: 1_790_000_000)
+    func record(_ id: String, profile: String, session: String?, reason: AgentRecord.GoneReason)
+      -> AgentRecord
+    {
+      AgentRecord(
+        id: id, created: changed, changed: changed, state: .gone, goneReason: reason, profileID: profile,
+        runtime: "claude", sessionID: session,
+        worktree: .init(id: "/tmp/repo/wt", path: "/tmp/repo/wt", root: "/tmp/repo", branch: "feature/a6a"),
+        lastPane: "pane-" + id)
+    }
+    let handler = AgentsCommandHandler(
+      snapshotProvider: { throw CoordinationStore.Failure.database },
+      goneProvider: {
+        AgentsGoneSnapshot(
+          records: [
+            record("a2", profile: "p-live", session: "s2", reason: .agentExit),
+            record("a1", profile: "p-deleted", session: nil, reason: .restart),
+          ],
+          profileNamesByID: ["p-live": "Reviewer"])
+      })
+    let response = await handler.handle(
+      envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
+    #expect(response.ok && response.command == "agents" && response.schemaVersion == "prowl.cli.agents.v1")
+    let payload = try #require(try response.data?.decode(as: AgentsGonePayload.self))
+    #expect(
+      payload
+        == AgentsGonePayload(
+          count: 2,
+          gone: [
+            AgentsGoneAgent(
+              agentID: "a2", profile: .init(id: "p-live", name: "Reviewer"), runtime: "claude", sessionID: "s2",
+              worktree: .init(id: "/tmp/repo/wt", path: "/tmp/repo/wt", branch: "feature/a6a"), lastPane: "pane-a2",
+              goneReason: "agent-exit", changed: "2026-09-21T14:13:20Z"),
+            AgentsGoneAgent(
+              agentID: "a1", profile: .init(id: "p-deleted", name: nil), runtime: "claude", sessionID: nil,
+              worktree: .init(id: "/tmp/repo/wt", path: "/tmp/repo/wt", branch: "feature/a6a"), lastPane: "pane-a1",
+              goneReason: "restart", changed: "2026-09-21T14:13:20Z"),
+          ]))
+    let failing = AgentsCommandHandler(
+      snapshotProvider: { throw CoordinationStore.Failure.database },
+      goneProvider: { throw CoordinationStore.Failure.database })
+    let failure = await failing.handle(
+      envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
+    #expect(failure.error?.code == CLIErrorCode.agentsFailed)
+  }
+
   @Test func returnsAgentsFailedWhenSnapshotProviderThrows() async {
     struct DummyError: Error {}
 

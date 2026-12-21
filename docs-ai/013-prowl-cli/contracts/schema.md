@@ -13,7 +13,7 @@ The bundle has one versioned success-or-error response schema for every wire com
 | --- | --- |
 | `open` | `#/$defs/openResponse` |
 | `list` | `#/$defs/listResponse` |
-| `agents` | `#/$defs/agentsResponse` |
+| `agents` | `#/$defs/agentsResponse` (`--gone` data is `#/$defs/agentsGoneData`) |
 | `agents.read` | `#/$defs/agentsReadResponse` |
 | `agents.signal` | `#/$defs/agentsSignalResponse` |
 | `agents.dispatch` | `#/$defs/agentsDispatchResponse` (errors may carry `#/$defs/agentsDispatchErrorDetails`) |

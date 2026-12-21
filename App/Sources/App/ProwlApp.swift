@@ -839,7 +839,16 @@ struct ProwlApp: App {
         ),
         screenDetectionsBySurfaceID: screenDetectionsBySurfaceID,
         signalsBySurfaceID: signalsBySurfaceID,
-        decisionsBySurfaceID: decisionsBySurfaceID
+        decisionsBySurfaceID: decisionsBySurfaceID,
+        agentIDsBySurfaceID: terminalManager.agentRecords.agentIDsBySurfaceID
+      )
+    } goneProvider: {
+      guard let records = try terminalManager.agentRecords.goneRecords() else { return nil }
+      @Shared(.userGlobalSettings) var settings
+      return AgentsGoneSnapshot(
+        records: records,
+        profileNamesByID: Dictionary(
+          settings.agentProfiles.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
       )
     }
     let resolveAgentSignalCaller: AgentSignalCommandHandler.ResolveCaller =

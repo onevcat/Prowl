@@ -27,6 +27,9 @@ public struct AgentsCommandAgent: Codable, Equatable {
   public let signals: AgentSignalsPayload?
   /// Set for an agent on a remote host (docs-ai 082).
   public let remote: AgentsCommandRemote?
+  /// The durable record of an agent that Prowl started from a Profile (docs-ai 103 A6a);
+  /// `null` when the pane has no record.
+  public let agentID: String?
 
   enum CodingKeys: String, CodingKey {
     case id
@@ -44,6 +47,7 @@ public struct AgentsCommandAgent: Codable, Equatable {
     case session
     case signals
     case remote
+    case agentID = "agent_id"
   }
 
   public init(
@@ -61,7 +65,8 @@ public struct AgentsCommandAgent: Codable, Equatable {
     pane: AgentsCommandPane,
     session: AgentsCommandSession? = nil,
     signals: AgentSignalsPayload? = nil,
-    remote: AgentsCommandRemote? = nil
+    remote: AgentsCommandRemote? = nil,
+    agentID: String? = nil
   ) {
     self.id = id
     self.type = type
@@ -78,6 +83,130 @@ public struct AgentsCommandAgent: Codable, Equatable {
     self.session = session
     self.signals = signals
     self.remote = remote
+    self.agentID = agentID
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(type, forKey: .type)
+    try container.encode(name, forKey: .name)
+    try container.encode(status, forKey: .status)
+    try container.encode(rawState, forKey: .rawState)
+    try container.encodeIfPresent(detectionReason, forKey: .detectionReason)
+    try container.encodeIfPresent(screenReason, forKey: .screenReason)
+    try container.encode(lastChangedAt, forKey: .lastChangedAt)
+    try container.encode(project, forKey: .project)
+    try container.encode(worktree, forKey: .worktree)
+    try container.encode(tab, forKey: .tab)
+    try container.encode(pane, forKey: .pane)
+    try container.encodeIfPresent(session, forKey: .session)
+    try container.encodeIfPresent(signals, forKey: .signals)
+    try container.encodeIfPresent(remote, forKey: .remote)
+    // Always present: `null` says that the pane has no record.
+    try container.encode(agentID, forKey: .agentID)
+  }
+}
+
+/// `prowl agents --gone` (docs-ai 103 A6a): the records of the agents that are gone, newest first.
+public struct AgentsGonePayload: Codable, Equatable {
+  public let count: Int
+  public let gone: [AgentsGoneAgent]
+
+  public init(count: Int, gone: [AgentsGoneAgent]) {
+    self.count = count
+    self.gone = gone
+  }
+}
+
+public struct AgentsGoneAgent: Codable, Equatable {
+  public let agentID: String
+  public let profile: AgentsGoneProfile
+  public let runtime: String
+  /// The native session; `null` when Prowl never knew it with `exact` confidence.
+  public let sessionID: String?
+  public let worktree: AgentsGoneWorktree
+  /// The UUID of the pane where the agent ran last.
+  public let lastPane: String
+  /// `pane-closed`, `agent-exit`, or `restart`.
+  public let goneReason: String
+  public let changed: String
+
+  enum CodingKeys: String, CodingKey {
+    case agentID = "agent_id"
+    case profile
+    case runtime
+    case sessionID = "session_id"
+    case worktree
+    case lastPane = "last_pane"
+    case goneReason = "gone_reason"
+    case changed
+  }
+
+  public init(
+    agentID: String,
+    profile: AgentsGoneProfile,
+    runtime: String,
+    sessionID: String?,
+    worktree: AgentsGoneWorktree,
+    lastPane: String,
+    goneReason: String,
+    changed: String
+  ) {
+    self.agentID = agentID
+    self.profile = profile
+    self.runtime = runtime
+    self.sessionID = sessionID
+    self.worktree = worktree
+    self.lastPane = lastPane
+    self.goneReason = goneReason
+    self.changed = changed
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(agentID, forKey: .agentID)
+    try container.encode(profile, forKey: .profile)
+    try container.encode(runtime, forKey: .runtime)
+    try container.encode(sessionID, forKey: .sessionID)
+    try container.encode(worktree, forKey: .worktree)
+    try container.encode(lastPane, forKey: .lastPane)
+    try container.encode(goneReason, forKey: .goneReason)
+    try container.encode(changed, forKey: .changed)
+  }
+}
+
+public struct AgentsGoneProfile: Codable, Equatable {
+  public let id: String
+  /// `null` when the Profile no longer exists.
+  public let name: String?
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case name
+  }
+
+  public init(id: String, name: String?) {
+    self.id = id
+    self.name = name
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(name, forKey: .name)
+  }
+}
+
+public struct AgentsGoneWorktree: Codable, Equatable {
+  public let id: String
+  public let path: String
+  public let branch: String
+
+  public init(id: String, path: String, branch: String) {
+    self.id = id
+    self.path = path
+    self.branch = branch
   }
 }
 
