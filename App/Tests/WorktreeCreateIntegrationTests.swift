@@ -312,7 +312,7 @@ struct WorktreeCreateIntegrationTests {
 
     let error = try #require(response.error)
     #expect(error.code == CLIErrorCode.worktreeCreateFailed)
-    let details = try #require(error.details).decode(as: WorktreeCreateFailedDetails.self)
+    let details = try #require(error.details).decode(as: WorktreeOutputTailDetails.self)
     #expect(!details.outputTail.isEmpty)
     #expect(details.outputTail.contains { $0.contains("taken") }, "\(details.outputTail)")
     #expect(fileManager.fileExists(atPath: parent.path(percentEncoded: false)))
