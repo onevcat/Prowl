@@ -138,6 +138,7 @@ extension RepositoriesFeature {
     else { return .none }
     state.remoteRefreshInFlightIDs.insert(repositoryID)
     let repositoryHost = repositoryHost
+    let creationGeneration = state.worktreeCreationGeneration
     return .merge(
       .cancel(id: CancelID.remoteRefreshTimer(repositoryID)),
       .run { send in
@@ -149,14 +150,14 @@ extension RepositoriesFeature {
             message: error.localizedDescription, isHostUnreachable: isRemoteHostUnreachable(error),
             authority: RemoteAuthorityCheck(error), isConnectionFailure: isRemoteConnectionFailure(error))
         }
-        await send(.remoteRepositoryRefreshed(repositoryID, result))
+        await send(.remoteRepositoryRefreshed(repositoryID, result, creationGeneration: creationGeneration))
       }
       .cancellable(id: CancelID.remoteRefreshRun(repositoryID), cancelInFlight: true)
     )
   }
 
   func reduceRemoteRefreshed(
-    _ repositoryID: Repository.ID, _ result: RemoteRefreshResult, state: inout State
+    _ repositoryID: Repository.ID, _ result: RemoteRefreshResult, creationGeneration: Int, state: inout State
   ) -> Effect<Action> {
     state.remoteRefreshInFlightIDs.remove(repositoryID)
     guard state.remoteRefreshRepositoryIDs.contains(repositoryID),
@@ -193,6 +194,12 @@ extension RepositoriesFeature {
         let change = markRebind(hostProfileID, .passed, state: &state)
         effects.append(connectionHoldEffects(for: change, state: state))
       }
+      // The host answered before a creation in this repository ended, so its list lacks the
+      // new worktree and would close its first tab. Poll again at once.
+      if (state.lastWorktreeCreationGenerations[repositoryID] ?? 0) > creationGeneration {
+        effects.append(.send(.remoteRepositoryRefreshDue(repositoryID)))
+        return .merge(effects)
+      }
       effects.append(contentsOf: applyRemoteRefresh(refresh, to: repository, state: &state))
     }
     effects.append(scheduleRemoteRefresh(repositoryID, state: state))
@@ -218,7 +225,8 @@ extension RepositoriesFeature {
       effects.append(
         .send(
           .repositoriesLoaded(
-            repositories, failures: state.currentLoadFailures, roots: state.repositoryRoots, animated: true)))
+            repositories, failures: state.currentLoadFailures, roots: state.repositoryRoots, animated: true,
+            readRepositoryIDs: [repository.id])))
     } else {
       for worktree in worktrees where repository.worktrees[id: worktree.id]?.name != worktree.name {
         updateWorktreeName(worktree.id, name: worktree.name, state: &state)

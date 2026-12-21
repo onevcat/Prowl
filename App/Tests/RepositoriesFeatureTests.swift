@@ -3278,6 +3278,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.finish(throwing: GitClientError.commandFailed(command: "wt sw", message: "boom"))
@@ -3391,6 +3393,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 2 }
       $0.gitClient.untrackedFileCount = { _ in 1 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.outputLine(ShellStreamLine(source: .stderr, text: "[1/2] copy .env")))
@@ -3440,6 +3444,8 @@ struct RepositoriesFeatureTests {
       }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         events.withValue { $0.append("create") }
         return AsyncThrowingStream { continuation in
@@ -3491,6 +3497,8 @@ struct RepositoriesFeatureTests {
       }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.finished(createdWorktree))
@@ -3537,6 +3545,8 @@ struct RepositoriesFeatureTests {
       }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.finished(createdWorktree))
@@ -3586,6 +3596,8 @@ struct RepositoriesFeatureTests {
       }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.finished(createdWorktree))
@@ -3638,6 +3650,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { request in
         observedBaseDirectory.withValue { $0 = request.baseDirectory }
         return AsyncThrowingStream { continuation in
@@ -3691,6 +3705,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { request in
         observedBaseDirectory.withValue { $0 = request.baseDirectory }
         return AsyncThrowingStream { continuation in
@@ -3746,6 +3762,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { request in
         observedCopyFlags.withValue {
           $0 = (request.copyFiles.ignored, request.copyFiles.untracked)
@@ -3797,6 +3815,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 0 }
       $0.gitClient.untrackedFileCount = { _ in 0 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { request in
         observedCopyFlags.withValue {
           $0 = (request.copyFiles.ignored, request.copyFiles.untracked)
@@ -3838,6 +3858,8 @@ struct RepositoriesFeatureTests {
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.ignoredFileCount = { _ in 2 }
       $0.gitClient.untrackedFileCount = { _ in 1 }
+      $0.gitClient.commitID = { _, _ in "1111111111111111111111111111111111111111" }
+      $0.gitClient.createBranch = { _, _, _ in }
       $0.gitClient.createWorktreeStream = { _ in
         AsyncThrowingStream { continuation in
           continuation.yield(.outputLine(ShellStreamLine(source: .stderr, text: "[1/2] copy .env")))
@@ -5662,6 +5684,8 @@ struct RepositoriesFeatureTests {
         $0.append(newWorktree.id)
       }
       $0.repositories = [updatedRepository]
+      $0.worktreeCreationGeneration = 1
+      $0.lastWorktreeCreationGenerations = [repository.id: 1]
     }
 
     await store.receive(\.reloadRepositories)

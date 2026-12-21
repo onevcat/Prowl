@@ -35,6 +35,7 @@ nonisolated public enum CLIErrorCode {
   public static let dispatchFailed = "DISPATCH_FAILED"
   public static let dispatchAbandoned = "DISPATCH_ABANDONED"
   public static let dispatchNeedsInput = "DISPATCH_NEEDS_INPUT"
+  public static let dispatchInterrupted = "DISPATCH_INTERRUPTED"
   public static let dispatchIncomplete = "DISPATCH_INCOMPLETE"
   /// `agents dispatch` refused because the pane already holds a pending dispatch.
   public static let dispatchPending = "DISPATCH_PENDING"
@@ -61,6 +62,17 @@ nonisolated public enum CLIErrorCode {
   public static let folderNeedsMac = "FOLDER_NEEDS_MAC"
   /// `projects add`: the folder makes another root than the `expected_root` of the request.
   public static let projectTargetChanged = "PROJECT_TARGET_CHANGED"
+
+  // Worktree
+  /// `worktree create`: the branch name is empty, has a space, or is not a valid Git branch name.
+  public static let branchNameInvalid = "BRANCH_NAME_INVALID"
+  /// `worktree create`: the repository already has a branch or a worktree with the name.
+  public static let branchAlreadyExists = "BRANCH_ALREADY_EXISTS"
+  /// `worktree create`: the base ref does not name a commit. Nothing was created.
+  public static let baseRefNotFound = "BASE_REF_NOT_FOUND"
+  /// `worktree create`: the target is a plain folder or a workspace, which has no worktrees.
+  public static let notGitRepository = "NOT_GIT_REPOSITORY"
+  public static let worktreeCreateFailed = "WORKTREE_CREATE_FAILED"
 
   // Canvas
   public static let canvasFailed = "CANVAS_FAILED"

@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl profiles list, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl profiles list, prowl worktree create, create worktree, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -462,9 +462,23 @@ Only a successful receipt makes this command succeed. Failed, abandoned, gone,
 needs-input, incomplete-turn, and timeout states return structured nonzero errors with the
 immutable launch target and current receipt evidence. When `--include-screen` is requested,
 that stable screen evidence remains available under `.error.details.screen` on these nonzero
-outcomes. Pending receipts are memory-only,
-survive pane closure as retained `gone` records, never expire automatically, and are bounded
-to 256 records. A coordinator can explicitly stop tracking one without stopping its worker:
+outcomes.
+
+Keep the dispatch ID across restarts. The app that owns the data folder stores receipts under
+`~/.prowl/state/` without a count limit. After a restart, waiting on a completed dispatch
+returns its original receipt. A pending dispatch becomes `interrupted`. Waiting on it returns
+`DISPATCH_INTERRUPTED` immediately, without a live screen. Inspect the work before retrying it.
+If the store is unavailable, including when a second instance shares that folder, Prowl warns
+that receipts are temporary. The warning stays in the main window until dismissed. Dismissing
+it does not enable storage. That instance keeps up to 256 records in memory until it quits.
+
+For `DISPATCH_FAILED`, treat the work as failed only when `.error.details.record` has both
+`state=completed` and `outcome=failed`. If Prowl cannot save a pane closure or workflow receipt
+after retrying, an active wait returns the pending record. A new wait while storage is still
+unavailable can omit `.error.details`. In either case, do not dispatch again. Restore access to
+the data folder and repeat the wait with the same ID.
+
+A coordinator can abandon a pending or interrupted dispatch without stopping a worker:
 
 ```bash
 prowl agents dispatch-abandon --dispatch "$dispatch_id" --reason "Superseded assignment"
@@ -641,6 +655,96 @@ folder only when you name it. A listing does not open a protected subfolder (it 
 its name and `needs_mac: true`), and `projects suggest` tries none. A try fails with
 `FOLDER_NEEDS_MAC` when macOS denies the folder (`details.reason` is `denied`), or when the
 read does not return within 10 seconds because macOS asks on the Mac (`no_answer`).
+
+### `prowl worktree create`
+
+This command is experimental. Its contract can change.
+
+Create a worktree in a repository, in the background. Use it when nobody is at the Mac: the
+selection, the focus and the front window do not change, and no alert or panel opens. The
+sidebar shows the new row and its progress.
+
+```bash
+prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
+
+wt="$(prowl worktree create Prowl --branch fix/login --base origin/main --fetch --json)"
+id="$(printf '%s\n' "$wt" | jq -r '.data.worktree.id')"
+prowl create tab "$id" --profile Reviewer --background --json
+```
+
+- `<repository>` is a repository id, path or name, or the id, path or name of one of its
+  worktrees; `.`, `..`, `./x` and `../x` start at the current directory. An id or a path
+  wins over a name. A name that matches more than one repository fails with
+  `TARGET_NOT_UNIQUE`; the message and `.error.details.candidates[]` give an id for each, so
+  repeat the command with one. A remote folder is `alias:/path`. Unlike `create tab`, a
+  local repository does not win over a remote one with the same name.
+- `--branch` is the branch of the new worktree. Without it, Prowl makes a name
+  (`.data.worktree.name`). An agent always passes `--branch`: the branch finds the worktree
+  again when the command stops before it answers (see below).
+- `--base` is the ref that the branch starts at. Without it, the base ref of the repository
+  settings applies. Prowl checks the ref after the fetch and before git creates anything: a
+  ref that names no commit fails with `BASE_REF_NOT_FOUND`, and no folder or branch exists.
+  No branch or tag name starts with `-`, so a ref that starts with `-` (given as
+  `--base=<ref>`) also fails with `BASE_REF_NOT_FOUND`; no git command gets it.
+- `--fetch` fetches the remote of the base ref first (`origin` for `origin/main`, also
+  spelled `remotes/origin/main` or `refs/remotes/origin/main`; a local ref has no remote).
+  Without it, the setting **Fetch origin before worktree creation** decides. A failed fetch
+  does not stop the creation: the result has a `fetch_failed` warning, and the base ref can
+  be out of date.
+- The copy rules, the location of the folder and the setup script are those of a worktree
+  that is created in the app.
+
+The result is `.data.worktree` (`id`, `name`, `path`, `root_path`, `kind`, and `host` for a
+remote folder), `.data.base_ref` (absent when the branch started at `HEAD`), and
+`.data.warnings[]` (`code` is `fetch_failed`, `message`; absent without a warning). In text
+mode the warnings go to stderr.
+
+While Git checks out the branch and Prowl copies files, the worktree stays pending.
+A refresh cannot make it a target for `create tab` during this time.
+The command succeeds after the app has loaded the new worktree and its first tab exists. So
+`.data.worktree.id` is valid for `create tab` at once, and your tab cannot take the place of
+the first tab, which runs the setup script. When the first tab does not open in 10 seconds,
+the command fails with `WORKTREE_CREATE_FAILED` and `.error.details.created`.
+
+One creation holds its branch name until it ends. A second `worktree create` for the same
+branch, at the same time, fails with `BRANCH_ALREADY_EXISTS` and runs no git command.
+
+Prowl first makes the branch with `git branch <name> <base>`, which fails when a branch
+with the name exists (also one that another tool made after the checks of Prowl: then the
+command fails with `BRANCH_ALREADY_EXISTS`). Then `wt` checks out that branch in the new
+folder. When the creation fails after that, Prowl removes the worktree and the folder that
+it made, and deletes the branch that it made when no worktree has it checked out and the
+branch is still at its start commit (`git update-ref -d` with the start commit, so a branch
+that gets a commit during the cleanup stays). Then it removes the upstream config of the
+deleted branch. The command answers after this cleanup. A local destination that is a file
+or a folder that is not empty fails before git runs.
+
+When Prowl cannot prove that a branch is gone, it keeps the branch, and
+`.error.details.kept_branch` names it: the branch got a commit after Prowl made it, a
+worktree still has it checked out, a step of the cleanup failed, or the connection to a
+remote host dropped while `git branch` ran. `git branch` can also fail after it wrote the
+branch (for example when it cannot write the upstream config). When a branch with the name
+exists after such a failure, the command fails with `BRANCH_ALREADY_EXISTS`, and
+`.error.details` has `output_tail` (the git error) and `kept_branch`: the branch can be from
+this attempt or from another tool, so Prowl does not delete it. Prowl never deletes a
+branch that it did not make. To remove a kept
+branch yourself, check that it has no work that you need, then delete it (for a remote
+folder, run the commands on its host):
+
+```bash
+git -C <repository> log --oneline -3 <kept_branch>
+git -C <repository> worktree list        # no worktree may have the branch checked out
+git -C <repository> branch -D <kept_branch>
+```
+
+The creation has no time limit, because a copy of many files can take minutes. When you
+stop the command (for example at the time limit of an agent tool), the creation continues
+in the app. Before you try again, look for the branch in `prowl list --json`: a worktree
+with that branch as its `name` and the `root_path` of the repository is the result of the
+first run, so use its `id`. When there is none, run the same command again;
+`BRANCH_ALREADY_EXISTS` then means that the first run still holds the name, so wait and
+look again. A request does not join a creation that runs. This command only creates:
+archive and delete a worktree in the app.
 
 ### `prowl skills`
 Link the agent skills bundled inside the Prowl app (`Prowl.app/Contents/Resources/skills/`)
@@ -1270,13 +1374,20 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `UNRESTRICTED_NEEDS_CONFIRMATION` | `profiles add` or `profiles update` would store a Profile that runs unrestricted. Nothing is stored; `details.cause` is `execution_mode` or `extra_arguments`. Repeat with `--confirm-unrestricted`. |
 | `FOLDER_NEEDS_MAC` | `projects resolve`, `projects add` or `folders list`: the path is in a location that macOS protects, and Prowl could not read it. `details.path` is the protected path; `details.reason` is `denied` (allow Prowl in System Settings > Privacy & Security > Files and Folders), `no_answer` (macOS asks on the Mac: answer there, then try again) or `not_tried` (a repository root or Git folder that the command did not name: add the folder in Prowl on the Mac). |
 | `PROJECT_TARGET_CHANGED` | `projects add --expected-root`: the folder now makes another project root (`details.root`). Nothing is added; run `projects resolve` again. |
+| `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` (`worktree create`) | No loaded repository or worktree matches the reference, or it matches more than one repository. For the second, `.error.details.candidates[]` has `id`, `name` and `path`: repeat the command with one `id`. |
+| `NOT_GIT_REPOSITORY` | `worktree create`: the target is a plain folder or a workspace, which has no worktrees. |
+| `BRANCH_NAME_INVALID` / `BRANCH_ALREADY_EXISTS` | `worktree create --branch`: the name has a space or is not a valid Git branch name; or the repository already has a branch or a worktree with the name, or another creation that runs now holds it. Nothing was created; choose another name. With `.error.details.kept_branch`, `git branch` failed (the git error is in `.error.details.output_tail`) and the branch exists now: it can be from this attempt, so check it before you use or delete it (see `worktree create`). |
+| `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch) or starts with `-`; without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
+| `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` targeted a pane with no detected agent. Re-run `agents`. |
-| `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one; records are memory-only and reset on app restart. |
+| `DISPATCH_NOT_FOUND` | No dispatch record matches `--dispatch`, or `dispatch-complete` ran in a pane that never held one. |
+| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | `dispatch-complete` ran from a process outside any Prowl pane (tmux/detached wrapper, another terminal), so no pane could own the receipt. |
 | `DISPATCH_PENDING` | `agents dispatch` refused: the pane already holds a pending dispatch (`.error.details.record`). Wait for it, or `dispatch-abandon` it, before dispatching again. |
 | `DISPATCH_TARGET_BUSY` | `agents dispatch` refused: the pane's agent is working or blocked (`.error.details.observation`, `.signals`), or its input is not clear (`.error.details.input`: a draft or attachment with its text, input-method composition, a local edit in the last two seconds). Wait for `--until idle`, clear the input on Host, or pass `--on-draft replace` for a `replaceable` draft, then retry. |
 | `DISPATCH_ALREADY_TERMINAL` | `dispatch-abandon` targeted a record that already completed, was abandoned, or is gone. |
-| `DISPATCH_FAILED` / `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
+| `DISPATCH_FAILED` | For `agents wait --dispatch`, only a completed record with `outcome=failed` confirms worker failure. If the record is pending or absent, restore storage access and wait on the same ID without dispatching again. |
+| `DISPATCH_ABANDONED` / `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE` | `agents wait --dispatch` structured outcomes; `.error.details` retains the record, target, and evidence (see **Dispatch completion and waiting**). |
 | `SOURCE_REQUIRED` | A caller-owned command such as `agents signal`, `workflow run` of a workflow with a `current` role, `workflow status` without a run id, or `workflow deliver` without `--run --step` could not map the socket peer ancestry to a Prowl pane. Run it inside the source pane without tmux/detached wrappers, or use an explicit selector where that command permits one. |
 | `AGENT_GONE` | The meaning is mode-specific: a signal caller disappeared, a dispatch worker became terminal, or a generic condition target closed. Inspect `.error.details.mode`; dispatch details retain a record, while condition details retain the requested condition and exact surface observation. |
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |
@@ -1323,7 +1434,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED` | Fix the `open`/`create tab`/`projects`/`folders list` path, or the `skills --scope project` start point (`--path` and the current directory must lie inside a Git repository). |
 | `LAUNCH_FAILED` | App launch or socket wait failed; the message includes the last socket diagnostic when available. |
 | `TRANSPORT_FAILED` | Socket transport failed for a reason other than app availability or permission, such as `ENOTSOCK` or an invalid `PROWL_CLI_SOCKET` path. |
-| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `PROJECTS_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
+| `*_FAILED` (`LIST_FAILED`, `AGENTS_FAILED`, `PROFILES_FAILED`, `PROJECTS_FAILED`, `WORKTREE_CREATE_FAILED`, `SKILLS_FAILED`, `FOCUS_FAILED`, `SEND_FAILED`, `READ_FAILED`, `CREATE_FAILED`, `CLOSE_FAILED`, `TAB_FAILED`, `PANE_FAILED`, `OPEN_FAILED`, `WORKFLOW_FAILED`, `CANVAS_FAILED`) | The action itself failed. |
 
 ## Safety & self-targeting
 
@@ -1374,5 +1485,7 @@ fi
 - `--capture` needs shell integration; otherwise `read --wait-stable` or file
   redirection.
 - `open` is navigation, not a guaranteed new pane — use `create tab` or `create pane`.
+- For a new worktree, use `worktree create` and give `.data.worktree.id` to `create tab`. Do
+  not run `git worktree add` yourself: Prowl then applies no copy rules and no setup script.
 - In zsh, don't name a variable `status` (it's readonly).
 - Pass shell values into `jq` with `--arg`.

@@ -116,23 +116,16 @@ struct GitClient {
   }
 
   nonisolated func localBranchNames(for repoRoot: URL) async throws -> Set<String> {
-    let path = repoRoot.path(percentEncoded: false)
+    Set(try await localBranchRefs(for: repoRoot, operation: .branchNames).map { $0.lowercased() })
+  }
+
+  // A short ref can include "heads/" when a tag has the same name. Strip exactly the local namespace.
+  nonisolated private func localBranchRefs(for repoRoot: URL, operation: GitOperation) async throws -> [String] {
     let output = try await runGit(
-      operation: .branchNames,
-      arguments: [
-        "-C",
-        path,
-        "for-each-ref",
-        "--format=%(refname:short)",
-        "refs/heads",
-      ]
+      operation: operation,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "for-each-ref", "--format=%(refname)", "refs/heads"]
     )
-    let names =
-      output
-      .split(whereSeparator: \.isNewline)
-      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-      .filter { !$0.isEmpty }
-    return Set(names)
+    return parseRefLines(output, prefix: "refs/heads/")
   }
 
   nonisolated func isValidBranchName(_ branchName: String, for repoRoot: URL) async -> Bool {
@@ -145,6 +138,34 @@ struct GitClient {
       return true
     } catch {
       return false
+    }
+  }
+
+  /// The commit that `ref` names, or nil when it names none. A ref that starts with `-`
+  /// names none and runs no git: no branch or tag name starts with `-`, and git would read
+  /// it as an option. `rev-parse` before Git 2.30 (a remote host can have one) does not know
+  /// `--end-of-options`, so the check of the ref is here.
+  nonisolated func commitID(of ref: String, for repoRoot: URL) async throws -> String? {
+    guard !ref.hasPrefix("-") else { return nil }
+    let arguments = [
+      "-C", repoRoot.path(percentEncoded: false),
+      "rev-parse", "--verify", "--quiet", "\(ref)^{commit}",
+    ]
+    let git = try await resolveGit(false)
+    do {
+      let commit = try await git.run(arguments, shell: shell).stdout
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return commit.isEmpty ? nil : commit
+    } catch let error as RemoteRepositoryHostError {
+      // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
+      throw error
+    } catch let error as ShellClientError where error.exitCode == 1 {
+      // With `--quiet`, exit code 1 is the answer that the ref names no commit.
+      return nil
+    } catch {
+      let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
+      throw wrapShellError(
+        error, operation: .commitLookup, command: command, directory: gitWorkingDirectory(arguments))
     }
   }
 
@@ -163,16 +184,8 @@ struct GitClient {
 
   nonisolated func branchRefOptions(for repoRoot: URL) async throws -> [GitBranchRefOption] {
     let path = repoRoot.path(percentEncoded: false)
-    let localOutput = try await runGit(
-      operation: .branchRefs,
-      arguments: [
-        "-C",
-        path,
-        "for-each-ref",
-        "--format=%(refname)",
-        "refs/heads",
-      ]
-    )
+    let localRefs = try await localBranchRefs(for: repoRoot, operation: .branchRefs)
+      .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     let remoteOutput = try await runGit(
       operation: .branchRefs,
       arguments: [
@@ -183,8 +196,6 @@ struct GitClient {
         "refs/remotes",
       ]
     )
-    let localRefs = parseRefLines(localOutput, prefix: "refs/heads/")
-      .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     let remoteRefs = parseRefLines(remoteOutput, prefix: "refs/remotes/")
       // Drop `<remote>/HEAD` symbolic pointers: they resolve to a branch that is
       // already listed, and selecting one would derive an invalid `HEAD` branch
@@ -336,7 +347,7 @@ struct GitClient {
                 guard let pathLine else {
                   throw GitClientError.commandFailed(command: command, message: "Empty output")
                 }
-                let worktreeURL = URL(fileURLWithPath: pathLine).standardizedFileURL
+                let worktreeURL = Self.listedWorktreeURL(forCreatedPath: pathLine)
                 let detail = Self.relativePath(from: repositoryRootURL, to: worktreeURL)
                 let resourceValues = try? worktreeURL.resourceValues(forKeys: [
                   .creationDateKey, .contentModificationDateKey,
@@ -371,6 +382,18 @@ struct GitClient {
         }
       }
     }
+  }
+
+  /// The URL of a new worktree as `worktrees(for:)` gives it after the next load. `wt`
+  /// prints the folder as the caller placed it, also through a link, and git lists the
+  /// physical folder. One spelling from the start keeps the ID of the worktree, and with it
+  /// its terminal state and its setup script, through that load.
+  nonisolated static func listedWorktreeURL(forCreatedPath path: String) -> URL {
+    guard let resolved = realpath(path, nil) else {
+      return URL(fileURLWithPath: path).standardizedFileURL
+    }
+    defer { free(resolved) }
+    return URL(fileURLWithPath: String(cString: resolved)).standardizedFileURL
   }
 
   /// The `wt` arguments of a creation; the remote host runs the same ones (docs-ai 084 B3c).
@@ -1240,6 +1263,60 @@ struct GitClient {
     return Set(Self.parseGitWorktreePorcelainPaths(output).map(Self.canonicalWorktreePath))
   }
 
+  /// Creates the branch `branchName` at `startPoint`. Git refuses a name that exists, and the
+  /// ref update is atomic, so a success proves that this call made the branch. A start
+  /// point that is a remote-tracking branch sets the upstream, as `git worktree add -b` does.
+  nonisolated func createBranch(named branchName: String, for repoRoot: URL, startPoint: String) async throws {
+    _ = try await runGit(
+      operation: .branchCreate,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "branch", branchName, startPoint]
+    )
+  }
+
+  /// The branches that the worktrees of the repository have checked out, as full refs
+  /// (`refs/heads/<name>`), as `git worktree list --porcelain` lists them.
+  nonisolated func checkedOutBranchRefs(for repoRoot: URL) async throws -> Set<String> {
+    let output = try await runGit(
+      operation: .worktreeList,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "worktree", "list", "--porcelain"]
+    )
+    return Self.parseGitWorktreePorcelainBranchRefs(output)
+  }
+
+  /// Deletes the branch `branchName` only while it is at `commit`. Git compares the old value
+  /// and deletes the ref in one locked update, so a branch that moved stays, and the call
+  /// fails. Unlike `git branch -D`, the update does not remove the `branch.<name>` config.
+  nonisolated func deleteBranch(named branchName: String, ifAt commit: String, for repoRoot: URL) async throws {
+    _ = try await runGit(
+      operation: .branchDelete,
+      arguments: [
+        "-C", repoRoot.path(percentEncoded: false), "update-ref", "--no-deref", "-d", "refs/heads/\(branchName)",
+        commit,
+      ]
+    )
+  }
+
+  /// Removes the `branch.<name>` section of the repository config (the upstream that
+  /// `git branch` set). A config without the section is not an error.
+  nonisolated func removeBranchConfig(named branchName: String, for repoRoot: URL) async throws {
+    let arguments = [
+      "-C", repoRoot.path(percentEncoded: false), "config", "--remove-section", "branch.\(branchName)",
+    ]
+    let git = try await resolveGit(false)
+    do {
+      _ = try await git.run(arguments, shell: shell)
+    } catch let error as RemoteRepositoryHostError {
+      // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
+      throw error
+    } catch let error as ShellClientError where error.stderr.contains("no such section") {
+      return
+    } catch {
+      let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
+      throw wrapShellError(
+        error, operation: .branchConfigRemove, command: command, directory: gitWorkingDirectory(arguments))
+    }
+  }
+
   nonisolated func deleteLocalBranch(
     named branchName: String,
     for repoRoot: URL,
@@ -1259,7 +1336,9 @@ struct GitClient {
     return .deleted
   }
 
-  nonisolated private func protectedLocalBranchNames(for repoRoot: URL) async -> Set<String> {
+  /// `main`, `master`, and the default branch of `origin`, lowercased. A failed read of the
+  /// default branch leaves it out.
+  nonisolated func protectedLocalBranchNames(for repoRoot: URL) async -> Set<String> {
     var names: Set<String> = ["main", "master"]
     if let defaultRef = try? await defaultRemoteBranchRef(for: repoRoot),
       let defaultBranchName = Self.localBranchName(fromRef: defaultRef)
@@ -1588,6 +1667,22 @@ struct GitClient {
         .split(whereSeparator: \.isNewline)
         .compactMap { line -> String? in
           let prefix = "worktree "
+          guard line.hasPrefix(prefix) else {
+            return nil
+          }
+          return String(line.dropFirst(prefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .filter { !$0.isEmpty }
+    )
+  }
+
+  nonisolated static func parseGitWorktreePorcelainBranchRefs(_ output: String) -> Set<String> {
+    Set(
+      output
+        .split(whereSeparator: \.isNewline)
+        .compactMap { line -> String? in
+          let prefix = "branch "
           guard line.hasPrefix(prefix) else {
             return nil
           }

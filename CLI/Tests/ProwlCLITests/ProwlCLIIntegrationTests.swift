@@ -607,6 +607,37 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual(input.reason, "Superseded")
   }
 
+  func testInterruptedDispatchWaitReturnsTheStoredErrorOverSocket() throws {
+    let details = AgentDispatchWaitErrorDetails(
+      waitedMilliseconds: 0,
+      target: makeTabTarget(),
+      record: .interrupted(DispatchInterruptedRecord(
+        id: "d1", createdAt: "2026-08-23T04:00:00.000Z", interruptedAt: "2026-08-23T04:01:00.000Z"))
+    )
+    let response = try CommandResponse(
+      ok: false,
+      command: "agents.wait",
+      schemaVersion: "prowl.cli.agents.wait.v1",
+      error: CommandError(
+        code: CLIErrorCode.dispatchInterrupted,
+        message: "Prowl restarted.",
+        details: RawJSON(encoding: AgentWaitErrorDetails.dispatch(details))
+      )
+    )
+    let (_, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "interrupted"),
+      response: response,
+      args: ["agents", "wait", "--dispatch", "d1", "--json"]
+    )
+    XCTAssertNotEqual(result.exitCode, 0)
+    let payload = try jsonObject(from: result.stdout)
+    let error = try XCTUnwrap(payload["error"] as? [String: Any])
+    XCTAssertEqual(error["code"] as? String, "DISPATCH_INTERRUPTED")
+    let returned = try XCTUnwrap(error["details"] as? [String: Any])
+    let record = try XCTUnwrap(returned["record"] as? [String: Any])
+    XCTAssertEqual(record["state"] as? String, "interrupted")
+  }
+
   func testDispatchWaitRoundTripsOverSocket() throws {
     let socketPath = temporarySocketPath(suffix: "dispatch-wait")
     let response = try CommandResponse(
@@ -1512,6 +1543,188 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       input, ProjectsAddInput(path: "/Users/me/Projects/app/Sources", expectedRoot: "/Users/me/Projects/app"))
     XCTAssertTrue(result.stdout.contains("added: app  git  /Users/me/Projects/app"), result.stdout)
     XCTAssertTrue(result.stdout.contains("worktree: /Users/me/Projects/app"), result.stdout)
+  }
+
+  // MARK: - worktree
+
+  func testWorktreeCreateRoundTripsOverSocket() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      data: RawJSON(
+        encoding: WorktreeCreateCommandPayload(
+          worktree: ListCommandWorktree(
+            id: "/Users/me/Projects/app-worktrees/feature/x/",
+            name: "feature/x",
+            path: "/Users/me/Projects/app-worktrees/feature/x/",
+            rootPath: "/Users/me/Projects/app/",
+            kind: .git
+          ),
+          baseRef: "origin/main",
+          warnings: [WorktreeCommandWarning(code: .fetchFailed, message: "git fetch failed: network unreachable")]
+        ))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create"),
+      response: response,
+      args: [
+        "worktree", "create", "/Users/me/Projects/app", "--branch", "feature/x", "--base", "origin/main", "--fetch",
+        "--no-color",
+      ]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .worktreeCreate(let input) = envelope.command else {
+      return XCTFail("Expected worktree.create command envelope")
+    }
+    XCTAssertEqual(
+      input,
+      WorktreeCreateInput(
+        repository: "/Users/me/Projects/app", branch: "feature/x", base: "origin/main", fetch: true))
+    XCTAssertTrue(
+      result.stdout.contains("created: app:feature/x  /Users/me/Projects/app-worktrees/feature/x/"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("id: /Users/me/Projects/app-worktrees/feature/x/"), result.stdout)
+    XCTAssertTrue(result.stdout.contains("base: origin/main"), result.stdout)
+    XCTAssertTrue(
+      result.stderr.contains("warning: [fetch_failed] git fetch failed: network unreachable"), result.stderr)
+  }
+
+  func testWorktreeCreateJSONKeepsTheResponseOfTheApp() throws {
+    let response = try CommandResponse(
+      ok: true,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      data: RawJSON(
+        encoding: WorktreeCreateCommandPayload(
+          worktree: ListCommandWorktree(
+            id: "/Users/me/Projects/app-worktrees/swift-otter/",
+            name: "swift-otter",
+            path: "/Users/me/Projects/app-worktrees/swift-otter/",
+            rootPath: "/Users/me/Projects/app/",
+            kind: .git
+          )))
+    )
+
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-json"),
+      response: response,
+      args: ["worktree", "create", "app", "--json"]
+    )
+
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .worktreeCreate(let input) = envelope.command else {
+      return XCTFail("Expected worktree.create command envelope")
+    }
+    XCTAssertEqual(input, WorktreeCreateInput(repository: "app"))
+    let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(result.stdout.utf8))
+    let payload = try XCTUnwrap(decoded.data).decode(as: WorktreeCreateCommandPayload.self)
+    XCTAssertEqual(payload.worktree.id, "/Users/me/Projects/app-worktrees/swift-otter/")
+    XCTAssertNil(payload.baseRef)
+    XCTAssertNil(payload.warnings)
+    XCTAssertEqual(result.stderr, "")
+  }
+
+  func testWorktreeCreateErrorsKeepTheirCodeAndShowTheirDetails() throws {
+    let failed = CommandResponse(
+      ok: false,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      error: CommandError(
+        code: CLIErrorCode.worktreeCreateFailed,
+        message: "git could not create the worktree.",
+        details: try RawJSON(
+          encoding: WorktreeCreateFailedDetails(
+            outputTail: ["Preparing worktree", "fatal: could not create leading directories"], keptBranch: "topic"))
+      )
+    )
+    let (_, failedResult) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-failed"),
+      response: failed,
+      args: ["worktree", "create", "app", "--no-color"]
+    )
+    XCTAssertNotEqual(failedResult.exitCode, 0)
+    XCTAssertTrue(
+      failedResult.stderr.contains("error [WORKTREE_CREATE_FAILED]: git could not create the worktree."),
+      failedResult.stderr)
+    XCTAssertTrue(failedResult.stderr.contains("  fatal: could not create leading directories"), failedResult.stderr)
+    XCTAssertTrue(failedResult.stderr.contains("  kept branch: topic"), failedResult.stderr)
+
+    let ambiguous = CommandResponse(
+      ok: false,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      error: CommandError(
+        code: CLIErrorCode.targetNotUnique,
+        message: "'main' names 2 repositories. Use one of these ids: /Users/me/a/, /Users/me/b/",
+        details: try RawJSON(
+          encoding: WorktreeRepositoryCandidatesDetails(candidates: [
+            .init(id: "/Users/me/a/", name: "a", path: "/Users/me/a/"),
+            .init(id: "/Users/me/b/", name: "b", path: "/Users/me/b/"),
+          ]))
+      )
+    )
+    let (_, ambiguousResult) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-ambiguous"),
+      response: ambiguous,
+      args: ["worktree", "create", "main", "--json"]
+    )
+    XCTAssertNotEqual(ambiguousResult.exitCode, 0)
+    let decoded = try JSONDecoder().decode(CommandResponse.self, from: Data(ambiguousResult.stdout.utf8))
+    XCTAssertEqual(decoded.error?.code, CLIErrorCode.targetNotUnique)
+    XCTAssertEqual(
+      try decoded.error?.details?.decode(as: WorktreeRepositoryCandidatesDetails.self).candidates.map(\.id),
+      ["/Users/me/a/", "/Users/me/b/"])
+
+    let created = CommandResponse(
+      ok: false,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      error: CommandError(
+        code: CLIErrorCode.worktreeCreateFailed,
+        message: "The worktree exists, but Prowl did not load it in time.",
+        details: try RawJSON(
+          encoding: WorktreeCreatedDetails(path: "/Users/me/Projects/app-worktrees/swift-otter/", name: "swift-otter"))
+      )
+    )
+    let (_, createdResult) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-not-loaded"),
+      response: created,
+      args: ["worktree", "create", "app", "--no-color"]
+    )
+    XCTAssertNotEqual(createdResult.exitCode, 0)
+    XCTAssertTrue(
+      createdResult.stderr.contains("  worktree: swift-otter  /Users/me/Projects/app-worktrees/swift-otter/"),
+      createdResult.stderr)
+    XCTAssertFalse(createdResult.stderr.contains("  id: "), createdResult.stderr)
+
+    // A remote worktree shows with its host, and with its id when the app has it.
+    let remoteID = "ssh:5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42:/srv/app-worktrees/topic"
+    let remoteCreated = CommandResponse(
+      ok: false,
+      command: "worktree.create",
+      schemaVersion: "prowl.cli.worktree.create.v1",
+      error: CommandError(
+        code: CLIErrorCode.worktreeCreateFailed,
+        message: "git created the worktree at mini:/srv/app-worktrees/topic, but its first tab did not open in time.",
+        details: try RawJSON(
+          encoding: WorktreeCreatedDetails(
+            path: "/srv/app-worktrees/topic", name: "topic", id: remoteID,
+            host: ListCommandHost(profileID: "5c1f0a8e-7d1b-4c63-9a3e-2f1b6c9d0e42", label: "mini")))
+      )
+    )
+    let (_, remoteResult) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "worktree-create-remote-no-tab"),
+      response: remoteCreated,
+      args: ["worktree", "create", "mini:/srv/app", "--no-color"]
+    )
+    XCTAssertNotEqual(remoteResult.exitCode, 0)
+    XCTAssertTrue(
+      remoteResult.stderr.contains("  worktree: topic  mini:/srv/app-worktrees/topic"), remoteResult.stderr)
+    XCTAssertTrue(remoteResult.stderr.contains("  id: \(remoteID)"), remoteResult.stderr)
   }
 
   // MARK: - canvas

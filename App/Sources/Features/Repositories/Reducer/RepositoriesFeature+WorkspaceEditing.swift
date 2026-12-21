@@ -83,7 +83,8 @@ extension RepositoriesFeature {
         .send(.showToast(.success(String(localized: "Workspace saved")))),
         loadRepositories(
           fallbackRoots: state.repositoryRoots, animated: true,
-          knownRemoteRepositories: state.retainedRemoteRepositories)
+          knownRemoteRepositories: state.retainedRemoteRepositories,
+          creationGeneration: state.worktreeCreationGeneration)
       )
 
     case .workspaceSaveFailed(let message):

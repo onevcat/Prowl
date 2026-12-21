@@ -193,10 +193,10 @@ command is useful alone.
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | T1 | Stub agent and the acceptance runner | M–L | — | [In review](003-stub-acceptance.md) |
-| A1a | `prowl worktree create` | L | — | Code on a local branch (spike); no PR |
+| A1a | `prowl worktree create` | L | — | [In review][A1a-review] |
 | A1b | `prowl worktree archive` | L | A1a | Code on a local branch (spike); no PR |
 | A2 | Messages to a working agent | S–M | T1 | Planned |
-| A3 | Coordination store and event log | M–L | — | Planned |
+| A3 | Coordination store and event log | M–L | — | [In review, #1257](006-coordination-store.md) |
 | T2 | Coordination harness and scenario files | M | A3, T1 | Planned |
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | Planned |
 | A4b | Tasks: IDs, more than one for each pane | M | A4a, T2 | Planned |
@@ -208,6 +208,8 @@ command is useful alone.
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
 | A9 | Folder trust option for profiles | S–M | — | [In review, #1258](007-a9-folder-trust.md) |
+
+[A1a-review]: 004-worktree-create.md
 
 **Order.** T1 first: each later slice uses it. Then two lanes: A3 → A4a → A4b → A4c → A5a → A5b
 → A5c → A6b is the long chain; T2, A6a, and T3 run next to it. A1a, A1b, A2, and A9 are free.
@@ -261,7 +263,7 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   (`App/Sources/Features/Repositories/Reducer/RepositoriesFeature+WorktreeCreation.swift`), so the
   names, the copy rules, the location, and the setup script apply. It shows no sheet and does not
   change the selection or the focus. The success means that the first tab of the worktree exists.
-- **Verify.** The returned `worktree.id` is accepted by `prowl create tab` at once. Errors are
+- **Verify.** Scenario `worktree-create`. The returned `worktree.id` is accepted by `prowl create tab` at once. Errors are
   structured: invalid branch name, branch exists, missing base, not a Git repository, Git
   failure with the end of the output. A failed fetch is a warning.
 - **State.** The protocol spike made this slice ([002-protocol-spike.md](002-protocol-spike.md)).
@@ -301,8 +303,9 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   the file first, with a unique name, and commits the rows after that. **Each transition writes
   one event row** (what changed, who caused it, the numbers of the records); this log is the
   source for `mission log`, for recordings, and for the invariant checks. One app process owns
-  the state of a data folder: it holds a lock, and a second instance turns the coordination
-  features off and says so. A dispatch that was pending when the owner quit becomes
+  the state of a data folder. A second instance warns that receipts are temporary, keeps the
+  existing in-memory dispatch and workflow behavior, and disables features that need durable
+  coordination. Only the owner runs recovery. A dispatch pending when the owner quit becomes
   **interrupted**: its agent process is gone. This state is not final (A6a can resume it), but
   `agents wait --dispatch` ends at once with a structured error that names it, and
   `dispatch-abandon` accepts it. The slice selects the SQLite wrapper and records the reason.

@@ -1,0 +1,187 @@
+import Foundation
+import ProwlCLIShared
+
+/// The data folder, not the socket, identifies the owner. Only the owner performs recovery.
+@MainActor
+final class CoordinationStore {
+  nonisolated enum Failure: Error, Equatable {
+    case occupied
+    case database
+    case invalidRecord
+  }
+
+  struct HeldMessage: Equatable {
+    let id: String
+    let sender: String
+    let target: String
+    let text: String
+  }
+
+  @TaskLocal static var actor = "app"
+  private let database: CoordinationDatabase
+  private let storage: WorkflowHistoryStorage
+  private let bodies: URL
+
+  init(baseDirectory: URL) throws {
+    storage = WorkflowHistoryStorage(baseURL: baseDirectory)
+    let directory = storage.baseURL.appending(path: "state")
+    try storage.prepare(directory)
+    database = try CoordinationDatabase(directory: directory)
+    bodies = directory.appending(path: "coordination-bodies")
+    try storage.prepare(bodies)
+    try database.migrate()
+    try interruptPending()
+  }
+
+  private func interruptPending() throws {
+    let rows = try database.run("SELECT id FROM dispatches WHERE state = 'pending' ORDER BY rowid")
+    guard !rows.isEmpty else { return }
+    let time = Date()
+    try database.transaction {
+      try database.run(
+        "UPDATE dispatches SET state = 'interrupted', changed = ? WHERE state = 'pending'",
+        [String(time.timeIntervalSinceReferenceDate)])
+      for row in rows {
+        try event("dispatch.interrupted", id: row[0], actor: "app.restart", at: time)
+      }
+    }
+  }
+
+  private func event(_ kind: String, id: String, actor: String, at time: Date = Date()) throws {
+    try database.run(
+      "INSERT INTO events(time, actor, kind, record_id) VALUES (?, ?, ?, ?)",
+      [String(time.timeIntervalSinceReferenceDate), actor, kind, id])
+  }
+
+  private func writeBody(_ text: String, commit: (String) throws -> Void) throws {
+    let name = UUID().uuidString
+    let url = bodies.appending(path: name)
+    try storage.validate(url, allowMissing: true)
+    try Data(text.utf8).write(to: url, options: .withoutOverwriting)
+    do {
+      try database.transaction { try commit(name) }
+    } catch {
+      try? FileManager.default.removeItem(at: url)
+      throw error
+    }
+  }
+
+  private func readBody(_ name: String) throws -> String {
+    guard UUID(uuidString: name) != nil else { throw Failure.invalidRecord }
+    let url = bodies.appending(path: name)
+    try storage.validate(url)
+    return try String(contentsOf: url, encoding: .utf8)
+  }
+
+  func bind(id: String, created: Date, binding: AgentDispatchBinding) throws {
+    guard let target = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    let time = String(created.timeIntervalSinceReferenceDate)
+    try database.transaction {
+      try database.run(
+        """
+        INSERT INTO dispatches(id, created, binding, state, changed, detail, body)
+        VALUES (?, ?, ?, 'pending', ?, '', '')
+        """,
+        [id, time, target, time])
+      try event("dispatch.bound", id: id, actor: Self.actor)
+    }
+  }
+
+  func cancel(id: String) throws {
+    try database.transaction {
+      try database.run("DELETE FROM dispatches WHERE id = ? AND state = 'pending'", [id])
+      try requireChange()
+      try event("dispatch.cancelled", id: id, actor: Self.actor)
+    }
+  }
+
+  private func requireChange() throws {
+    guard try database.run("SELECT changes()") == [["1"]] else { throw Failure.invalidRecord }
+  }
+
+  func settle(_ record: AgentDispatchRecord, actor: String) throws {
+    func update(time: Date, detail: String = "", body: String = "") throws {
+      let state = record.state.rawValue
+      try database.run(
+        """
+        UPDATE dispatches SET state = ?, changed = ?, detail = ?, body = ?
+        WHERE id = ? AND (state = 'pending' OR (state = 'interrupted' AND ? = 'abandoned'))
+        """,
+        [state, String(time.timeIntervalSinceReferenceDate), detail, body, record.id, state])
+      try requireChange()
+      try event("dispatch." + state, id: record.id, actor: actor, at: time)
+    }
+    switch record {
+    case .completed(_, let outcome, let summary, _, let completedAt):
+      try writeBody(summary) { try update(time: completedAt, detail: outcome.rawValue, body: $0) }
+    case .abandoned(_, _, let abandonedAt, let reason):
+      try writeBody(reason) { try update(time: abandonedAt, body: $0) }
+    case .gone(_, _, let goneAt, let reason):
+      try database.transaction { try update(time: goneAt, detail: reason.rawValue) }
+    case .pending, .interrupted:
+      throw Failure.invalidRecord
+    }
+  }
+
+  func dispatch(id: String) throws -> AgentDispatchSnapshot? {
+    guard
+      let row = try database.run(
+        "SELECT created, binding, state, changed, detail, body FROM dispatches WHERE id = ?", [id]
+      ).first
+    else { return nil }
+    guard let created = Double(row[0]), let changed = Double(row[3]),
+      let state = DispatchRecordState(rawValue: row[2])
+    else { throw Failure.invalidRecord }
+    let binding = try JSONDecoder().decode(AgentDispatchBinding.self, from: Data(row[1].utf8))
+    let start = Date(timeIntervalSinceReferenceDate: created)
+    let end = Date(timeIntervalSinceReferenceDate: changed)
+    let record: AgentDispatchRecord
+    switch state {
+    case .pending: record = .pending(id: id, createdAt: start)
+    case .interrupted: record = .interrupted(id: id, createdAt: start, interruptedAt: end)
+    case .completed:
+      guard let outcome = DispatchCompletionOutcome(rawValue: row[4]) else {
+        throw Failure.invalidRecord
+      }
+      record = .completed(
+        id: id, outcome: outcome, summary: try readBody(row[5]), createdAt: start, completedAt: end)
+    case .abandoned:
+      record = .abandoned(id: id, createdAt: start, abandonedAt: end, reason: try readBody(row[5]))
+    case .gone:
+      guard let reason = DispatchGoneReason(rawValue: row[4]) else { throw Failure.invalidRecord }
+      record = .gone(id: id, createdAt: start, goneAt: end, reason: reason)
+    }
+    return AgentDispatchSnapshot(record: record, binding: binding)
+  }
+
+  func hold(_ message: HeldMessage) throws {
+    try writeBody(message.text) { body in
+      try database.run(
+        "INSERT INTO held_messages(id, sender, target, body) VALUES (?, ?, ?, ?)",
+        [message.id, message.sender, message.target, body])
+      try event("message.held", id: message.id, actor: message.sender)
+    }
+  }
+
+  func heldMessages() throws -> [HeldMessage] {
+    try database.run("SELECT id, sender, target, body FROM held_messages ORDER BY rowid").map {
+      row in
+      try HeldMessage(id: row[0], sender: row[1], target: row[2], text: readBody(row[3]))
+    }
+  }
+
+  func removeHeldMessage(id: String) throws {
+    guard
+      let name = try database.run("SELECT body FROM held_messages WHERE id = ?", [id]).first?.first
+    else { return }
+    guard UUID(uuidString: name) != nil else { throw Failure.invalidRecord }
+    try storage.validate(bodies.appending(path: name), allowMissing: true)
+    try database.transaction {
+      try database.run("DELETE FROM held_messages WHERE id = ?", [id])
+      try event("message.removed", id: id, actor: Self.actor)
+    }
+    try? FileManager.default.removeItem(at: bodies.appending(path: name))
+  }
+}

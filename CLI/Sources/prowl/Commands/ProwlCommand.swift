@@ -25,6 +25,7 @@ struct ProwlCommand: ParsableCommand {
       ProfilesCommand.self,
       ProjectsCommand.self,
       FoldersCommand.self,
+      WorktreeCommand.self,
       SkillsCommand.self,
       SyncCommand.self,
       WorkflowCommand.self,

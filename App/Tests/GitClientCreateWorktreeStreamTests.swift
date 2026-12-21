@@ -109,6 +109,44 @@ struct GitClientCreateWorktreeStreamTests {
     #expect(snapshot.arguments.contains("swift-otter"))
   }
 
+  /// `wt` prints the folder as the caller placed it, also through a link. Git lists the
+  /// worktree by its physical folder, and that folder is its ID after each later load.
+  @Test func createWorktreeStreamReturnsTheFolderThatGitLists() async throws {
+    let fileManager = FileManager.default
+    let home = fileManager.temporaryDirectory.appending(path: "prowl-wt-stream-\(UUID().uuidString)")
+    defer { try? fileManager.removeItem(at: home) }
+    let real = home.appending(path: "real/topic", directoryHint: .isDirectory)
+    try fileManager.createDirectory(at: real, withIntermediateDirectories: true)
+    let link = home.appending(path: "link").path(percentEncoded: false)
+    try fileManager.createSymbolicLink(atPath: link, withDestinationPath: home.appending(path: "real").path)
+    let printed = "\(link)/topic"
+    let shell = ShellClient(
+      run: { _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) },
+      runLoginStreamImpl: { _, _, _, _ in
+        AsyncThrowingStream { continuation in
+          continuation.yield(.line(ShellStreamLine(source: .stdout, text: printed)))
+          continuation.yield(.finished(ShellOutput(stdout: printed, stderr: "", exitCode: 0)))
+          continuation.finish()
+        }
+      }
+    )
+    let client = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
+
+    var created: Worktree?
+    for try await event in client.createWorktreeStream(makeRequest(name: "topic", repoRoot: home)) {
+      if case .finished(let worktree) = event { created = worktree }
+    }
+
+    // What `worktrees(for:)` makes of the path that `git worktree list` prints.
+    let resolved = try #require(realpath(real.path(percentEncoded: false), nil))
+    defer { free(resolved) }
+    let listed = URL(fileURLWithPath: String(cString: resolved)).standardizedFileURL
+    #expect(created?.location == .local(listed))
+    #expect(created?.id == listed.path(percentEncoded: false))
+    #expect(created?.id.contains("/link/") == false)
+  }
+
   @Test func createWorktreeStreamForwardsOutputLines() async throws {
     let shell = ShellClient(
       run: { _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) },

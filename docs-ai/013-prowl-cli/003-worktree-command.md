@@ -1,0 +1,176 @@
+# 013.003 — `prowl worktree`: worktree lifecycle over the CLI
+
+## Context
+
+An orchestrating agent can open tabs and panes with `prowl create`, but only in a worktree
+that exists. Until now a new worktree needed a person at the Mac: the menu command, the
+creation panel, and a selection change. This entry adds the command group `prowl worktree`.
+The first command is `create`. `archive` follows in a separate change; `remove` and
+`delete` are not planned here.
+
+```bash
+prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
+```
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| Execution | In the background, as `projects add` (docs-ai 099): no alert, no creation panel, no change of the selection, the focus or the front window. The sidebar shows the pending row and its progress as for a creation on the Mac |
+| Selection after a failure | A background creation never changed the selection, so its failure compares the selection across the failure handling: a selection that the person made meanwhile is no change, and a selected pending row that the failure removes is one. A creation from the Mac keeps its comparison with the selection from before the creation |
+| One creation path | The command starts `createWorktreeInRepository` with `origin: .background(requestID)`. Copy rules, placement, the setup script and the cleanup after a failure are the code that the Mac uses. `createRandomWorktreeInRepository` is not used, because it can open the creation panel |
+| Outcome | The reducer keeps a `WorktreeCreationOutcome` in `backgroundWorktreeCreationOutcomes[requestID]` only while the request is in `awaitedBackgroundWorktreeCreationIDs`. The handler sends `backgroundCreationOutcomeConsumed` on each way out, before it answers, so an abandoned request leaves nothing in the state. A failure with a cleanup keeps its outcome only in `creationCleanupFinished`, so the command does not answer while the worktree, its folder or its branch is still on the disk |
+| Error codes | The creation effect reports a `WorktreeCreationFailure` case. The handler maps the case to a code. It reads no localized text |
+| `<repository>` | A repository id, path or name, or the id, path or name of one of its worktrees. An id or path match wins over a name match. The matches are merged by repository; more than one repository is `TARGET_NOT_UNIQUE`. A remote folder needs `alias:/path`; a bare path matches local folders only. The CLI resolves `.`, `..`, `./x` and `../x`, as `create tab` does |
+| Local preference | Not applied. `create tab` lets a local worktree win over a remote one with the same name, because a remote folder could not open a tab then. A remote repository can create a worktree, so the same name in two repositories is ambiguous. The error lists an id for each repository (message and `details.candidates`), so the caller can try again |
+| `--branch` | Absent: the `.random` name source. Present: the `.explicit` source with its validation |
+| One creation per branch | `worktreeCreationReservations` holds the branch name of each attempt, by pending row, from its start until its cleanup ends (`creationCleanupFinished`). The names that other attempts hold count as branches that exist, so a second request fails with `BRANCH_ALREADY_EXISTS` before git runs, also after the first caller disconnected. Without it, two attempts for one branch both reach `git worktree add`, and the cleanup of the one that fails removes the worktree of the other. A generated name is held from the moment it is chosen; two creations that generate the same name in the same instant are not covered |
+| Retry after a stopped CLI | Documentation only: pass `--branch`, and after a stopped run look for the branch in `prowl list` before a new request. A request that joins a creation in flight for the same branch was not added. It covers only the time before the first creation ends (after that the branch exists and the request fails anyway), it needs a second waiter per outcome, and a request with another `--base` or `--fetch` would get a worktree that it did not ask for |
+| Branch after a failure | The cleanup deletes only a branch that the attempt proved that it made. That no branch had the name when the attempt read the branches is no proof: another tool can make one after the read (and on a remote host an SSH round trip lies between the read and git). So the attempt makes the branch first, as its own step: `RepositoryHost.createBranch` runs `git branch <name> <start>`, which refuses a name that exists, with an atomic ref update. Only a success sets `WorktreeCreationBranch.created(name:commit:)`. Then `wt sw --path <destination>` checks out the branch that exists (`wt` stops with "branch exists without worktree" without `--path`, so the path goes also for the default placement). A `GitClientError` from `git branch` is no proof that git made no branch: git can fail after it wrote the ref (it cannot write the upstream config while `.git/config.lock` is held, and exits 1). The validation found no branch with the name, so a branch with the name in the branch list after the failure is of another tool or of this call: it is `BRANCH_ALREADY_EXISTS` with the lines of the git error in `outputTail` and the name as `.unconfirmed` (`details.kept_branch`). A failed read of the branch list is a creation failure with the same `.unconfirmed` branch. Only a list without the name gives a creation failure without a kept branch. Nothing is cleaned up. Any other error (a dropped connection) is `.unconfirmed` too. The cleanup of a `.created` branch (`deleteCreatedBranch`) keeps a protected name (`RepositoryHost.protectedBranchNames`), then keeps a branch that `git worktree list --porcelain` lists as `branch refs/heads/<name>` (`checkedOutBranchRefs`; a failed read keeps it), then runs `git update-ref --no-deref -d refs/heads/<name> <start commit>` (`deleteBranch(named:ifAt:)`): git compares the old value and deletes in one locked update, so a branch that moved stays, also when it moves during the cleanup. A failure of any step keeps the branch. `update-ref` leaves the `branch.<name>` config that `git branch` set, so after a deletion, and only when `refs/heads/<name>` does not exist again (a new branch of another tool owns that config then), `git config --remove-section branch.<name>` removes it; a failure there is logged and does not keep the branch. `deleteLocalBranch` (`git branch -d/-D`) is unchanged for its other callers. A branch that stays is in `WorktreeCreationOutcome.failed(keptBranch:)` and in `details.kept_branch`. No ownership comes from the text of git output. For a local repository, a destination that is a file or a folder that is not empty still fails before git runs (`WorktreePlacementError.destinationNotEmpty`), so it makes no branch. A creation from the Mac has the same flow and cleanup |
+| Lists from before a creation | `worktreeCreationGeneration` counts the creations that ended with a worktree, and `lastWorktreeCreationGenerations` keeps the value of the last one in each repository. A load (`repositoriesLoaded` with `readRepositoryIDs` nil, `openRepositoriesFinished`) and a remote poll (`remoteRepositoryRefreshed`) carry the value from their start. When a repository that the result read (not a remote repository that the load kept as it was) had a creation after that value, the result is not applied and changes no state: a full load reads again as a reload (`loadRepositories`), the load of an add reads again as the load of an add, and a poll starts a new poll at once. This replaces the flag `openLoadInvalidatedByCreation`, which a full load during an add cleared (a project removal starts one) |
+| `--base` | Absent: `.repositorySetting`. After the fetch and before the creation, each creation asks git for the commit of the final base ref (`rev-parse --verify --quiet <ref>^{commit}`). No commit: `BASE_REF_NOT_FOUND`, and no folder or branch exists. A creation on the Mac makes the same check since the branch step needs the start commit; its failure is an alert. `git branch` gets the base ref by its name, so a remote-tracking branch becomes the upstream, as with `git worktree add -b` before; the cleanup compares with the commit of the check. A ref that moves between the check and `git branch` makes a branch that the cleanup keeps (the safe side) |
+| Ref that starts with `-` | `BASE_REF_NOT_FOUND` before the fetch, and no git command gets it: no branch or tag name starts with `-`, and `wt`, `git fetch` and `git worktree add` read it as an option. `GitClient.commitID` also gives nil for it without git. The first version used `rev-parse --end-of-options`, which Git before 2.30 does not know: `--verify` then exits 1 for each ref, so each background creation on a remote host with such a Git (Ubuntu 20.04 has 2.25) failed with `BASE_REF_NOT_FOUND` |
+| Branch from `HEAD` | Without a base ref, the branch starts at `HEAD`, as `wt` started it (`rev-parse HEAD`). The check asks for the commit of `HEAD`, and `git branch` gets that commit. A repository without a commit gives `BASE_REF_NOT_FOUND` and not a failure of git |
+| `--fetch` | Forces the fetch. Absent: the global setting `fetchOriginBeforeWorktreeCreation`. The fetch is of the remote that the base ref names (`origin` for `origin/main`); a local base ref has no remote and nothing is fetched. A failed fetch does not stop the creation: the success payload has a `fetch_failed` warning |
+| Setup script | The first tab runs it, and `create tab` does not. A success says that the first tab exists, so a `create tab` that follows cannot take its place. The wait has a limit of 10 seconds; after that the command fails with `WORKTREE_CREATE_FAILED` and `details.created`. A success with a warning was the first design; the review replaced it, because a caller that reads only `ok` would then skip the setup script |
+| Returned id | One id from the start: `GitClient.listedWorktreeURL(forCreatedPath:)` gives a new local worktree the physical folder that git lists, also when the folder for worktrees is behind a link (`wt` prints the path through the link). The setup-script flag, the terminal state and the answer then use the same id. The reducer also marks the outcome as loaded only when the state has the worktree after a load that answered for its repository (`readRepositoryIDs`; a refresh of another remote repository is no evidence), and the handler waits for that mark for 30 seconds; after that the error says that the worktree exists (`details.created`, with `path` and `name`) |
+| Time limits | 30 seconds for the saved project list after launch. None for the creation itself: a copy of many files can take minutes. When the client disconnects, the handler stops and the creation continues |
+| Remote Mirror | Not exposed. `MirrorCommandRequest.Command` is a separate type and does not change |
+
+## Change
+
+- Shared: `Command.worktreeCreate` (`worktree.create`, `prowl.cli.worktree.create.v1`),
+  `WorktreeCreateInput`, `WorktreeCreateCommandPayload` (the `worktree` object of `list`,
+  `base_ref`, `warnings`), and the error codes `BRANCH_NAME_INVALID`,
+  `BRANCH_ALREADY_EXISTS`, `BASE_REF_NOT_FOUND`, `NOT_GIT_REPOSITORY` and
+  `WORKTREE_CREATE_FAILED`.
+- CLI: `WorktreeCommand` with the leaf `WorktreeCreateCommand`, the text renderer, the
+  response definition in `cli-output-schema.json`.
+- App: `WorktreeCreationOrigin`, `WorktreeCreationOutcome` and `WorktreeCreationFailure`
+  in the repositories reducer; `GitClient.commitID(of:for:)` behind `RepositoryHost`;
+  `WorktreeCommandHandler` behind `CLICommandRouter`.
+- Contracts: `contracts/worktree.md` (new), and the lists in `schema.md`, `targeting.md`,
+  `input.md` and `architecture.md`. Manual: `docs/components/cli.md`,
+  `docs/components/repositories-and-worktrees.md`, `skills/prowl-cli/SKILL.md`.
+
+## Result
+
+Implemented 2026-12-20 on `feature/cli-worktree-commands`.
+
+| Layer | Files |
+| --- | --- |
+| Wire contract | `Shared/Sources/ProwlCLIShared/WorktreeCommandPayload.swift`, `InputModels.swift` (`WorktreeCreateInput`), `CommandEnvelope.swift`, `ErrorCodes.swift` |
+| CLI | `CLI/Sources/prowl/Commands/WorktreeCommand.swift`, `CLI/Sources/prowl/Output/OutputRenderer.swift`, `CLI/Sources/ProwlCLIContracts/Resources/cli-output-schema.json` |
+| Reducer | `App/Sources/Domain/WorktreeCreationOutcome.swift`, `App/Sources/Features/Repositories/Reducer/RepositoriesFeature+WorktreeCreation.swift` (`WorktreeCreationAttempt`, `rejectWorktreeCreation`, `settleBackgroundWorktreeCreations`) |
+| Git | `GitClient.commitID(of:for:)` in `App/Sources/Clients/Git/GitClient.swift`, behind `App/Sources/Clients/Repositories/RepositoryHost.swift` |
+| Handler | `App/Sources/CLIService/WorktreeCommandHandler.swift`, wired in `App/Sources/App/ProwlApp.swift` (`makeWorktreeHandler`) |
+| Tests | `App/Tests/BackgroundWorktreeCreationTests.swift` (reducer), `App/Tests/CLIWorktreeCommandHandlerTests.swift` (handler, injected clock), `App/Tests/WorktreeCreateIntegrationTests.swift` (real Git and the real reducer), `CLI/Tests/ProwlCLITests/WorktreeCommandParsingTests.swift`, `WorktreeSchemaTests.swift`, and the socket fixtures in `ProwlCLIIntegrationTests.swift` |
+
+Facts from the implementation:
+
+- The seven failure sends of the creation effect now go through
+  `WorktreeCreationAttempt.failed`, which carries the origin and the structured failure. A
+  creation from the Mac behaves as before (since the third review round it also makes the
+  check of the base ref); `aCreationFromTheMacSelectsTheRowAndShowsAnAlert` and the
+  existing `RepositoriesFeatureTests` hold that.
+- A background creation sends `delegate(.selectedWorktreeChanged)` only when the selection
+  did change (the person selected the pending row). That delegate resets the run-script
+  prompt and the custom commands of the selected worktree in `AppFeature`.
+- The remote creation script prints the physical path. The local creation resolves the
+  path that `wt` prints. The integration test runs in a folder behind the `/var` link, with
+  the folder for worktrees behind one more link, and resolves the returned id through
+  `resolveCLITabCreationTarget` after another reload.
+- A separate commit adds the optional `host` object to the shared `worktree` definition of
+  the schema bundle. The app sends it since docs-ai 084 C2, and the definition was closed.
+- The second review round added two corrections in a third commit. `--fetch` reads the
+  spellings `remotes/origin/main` and `refs/remotes/origin/main` as `origin/main`
+  (`GitRemoteMatcher.remoteToFetch`); before, it fetched nothing for them. The
+  already-created details carry `id` (when the app has the worktree) and `host` (for a
+  remote folder), because a bare path of a remote worktree names a folder of this Mac.
+- The review of PR 1252 found six more gaps, which the review-fix commits close: the
+  check of the base ref used `rev-parse --end-of-options` (Git 2.30 and later only), a
+  failed creation kept the branch that `git worktree add -b` made, a remote poll that
+  started before a creation could drop the new worktree, a full load during an add (from a
+  project removal) cleared the flag that protected the new worktree, a background failure
+  answered before its cleanup ended, and the two creation actions made different checks.
+  `worktreeCreationTarget` now makes the checks for both. Each fix has a test that failed
+  first, where the test could run against the old code.
+- The third review round of PR 1252 showed that the evidence of the branch cleanup was
+  not proof. The cleanup deleted the branch of the name when no branch had the name at the
+  validation (and, from the second round, at a read just before git). Another tool can
+  make the branch after that read: `wt sw` then stops with "branch exists without worktree",
+  or with `--path` checks out the branch of that tool, and the cleanup deleted the branch of
+  that tool. The rule now: delete only a branch that the request proved that it made;
+  when the result is unknown, keep the branch and name it in `details.kept_branch`, and
+  the manual says how to check and delete it. The proof is a separate `git branch` before
+  `wt` (see "Branch after a failure"); no `wt` change was needed. The read just before git
+  is gone. A remote creation costs one more command on the host. Regression tests:
+  `aBranchThatAnotherToolMadeAfterTheChecksIsNotDeleted` (reducer) and
+  `aBranchThatAnotherToolMakesDuringTheCreationStays` (real Git). They failed against a
+  reducer with the old ownership rule.
+- The Review Loop of the task found four gaps, which a second commit closes: two requests
+  for one branch (the reservations above), the id of a worktree in a folder behind a link
+  together with the success without a first tab, a redundant selection delegate after a
+  failure, and the missing check of `HEAD`. Each has a regression test that failed first.
+  The change of `listedWorktreeURL` also applies to a creation from the Mac: there the
+  worktree lost its terminal state and its setup-script flag at the reload, when its folder
+  was behind a link.
+
+Verification on 2026-12-20: `make check`, `make build-cli`, `make test-cli-smoke`,
+`make test-cli-unit`, `make test-cli-integration`, `make build-app` and the full `make test`
+passed. A separate Debug instance (`PROWL_DEBUG_DATA_DIRECTORY` and its own
+`PROWL_CLI_SOCKET`) with a temporary repository and a setup script that writes a marker
+file ran `worktree create --json`, then `create tab` with the returned id at once: both
+succeeded, the marker file existed, the pane of the main worktree kept the focus, and the
+`fetch_failed` warning showed for a remote that does not exist. After the review fixes
+the same instance check ran with the folder for worktrees behind a link (the id was the
+physical folder, and the setup script ran), with two requests for one branch at the same
+time (one worktree, one `BRANCH_ALREADY_EXISTS`), and with a repository without a commit
+(`BASE_REF_NOT_FOUND` for `HEAD`). A disconnect in the middle of a creation was not tried
+on the live app; the reducer and handler tests cover it.
+
+- The fourth review round of PR 1252 found two more gaps. First, the cleanup read the tip
+  of the branch, then ran more commands (the branch list, the default branch; SSH calls on
+  a remote host), then `git branch -D`: a commit that landed on the branch in that window
+  was lost with it. The cleanup now deletes with `git update-ref --no-deref -d <ref> <start
+  commit>`, after a check of `git worktree list --porcelain`, and removes the upstream
+  config itself. Second, `git branch` can exit non-zero after it wrote the ref; the failure
+  was a plain `BRANCH_ALREADY_EXISTS` without the git error and without the branch. Now the
+  error carries both, and nothing is deleted. Regression tests:
+  `aBranchThatMovesJustBeforeItsDeletionIsKeptAndNamed` (reducer; it failed with the old
+  tip read and `-D`) and `aGitBranchThatFailsAfterItWroteTheRefNamesTheBranch` (real Git
+  with `.git/config.lock`; it failed with the old error shape), with
+  `aBranchThatMovesBeforeItsDeletionKeepsTheNewCommit` (real Git),
+  `theCleanupKeepsABranchThatItCannotProveIsFree`,
+  `theConfigStaysForABranchWithTheNameThatExistsAgain` and
+  `theCleanupOfACreatedBranchRunsOneCommandForEachStep` (remote command shape).
+
+Known limits:
+
+- A branch that the cleanup keeps (a moved tip, a worktree that still has it checked out,
+  a protected name, a failed step of the cleanup, a `git branch` that failed with the name
+  in the list after it, or a remote `git branch` whose result is unknown) stays until a
+  person or the caller deletes it, and a second try with the same name gets
+  `BRANCH_ALREADY_EXISTS`. Manual cleanup is accepted: the failure names the branch. A
+  branch that another tool deleted before the cleanup is also named, because
+  `update-ref` fails for it.
+- `git update-ref -d` does not refuse a branch that a worktree has checked out. The cleanup
+  checks `git worktree list --porcelain` just before it, but a checkout that another tool
+  starts after that check and before the deletion is not seen: the branch is deleted under
+  that worktree. No commit of the branch is lost, because git deletes it only while it is
+  at the start commit. The window is one git command (one SSH call on a remote host); this
+  risk is accepted.
+- A remote destination is not checked before git runs: the folder is on the host. There,
+  `git branch` makes the branch and `wt` then refuses the destination; the cleanup deletes
+  the branch.
+- A path reference matches as text, after the CLI resolved `.` and `..`. An absolute path
+  through a link that the app does not store (`/private/tmp/…` for `/tmp/…`) does not
+  match. `create tab` has the same limit; use the id, the name, or `.`.
+- Remote folders: a reload keeps a loaded remote repository as it is, so the reload after
+  a creation is no proof that the host lists the worktree. A poll that started before a
+  creation is not applied (see "Lists from before a creation"); before the review of PR
+  1252 it could drop the new worktree and close its first tab. The fix was not checked on a
+  real SSH host; the reducer test uses the remote scripts through a local lane.
+- The text of a failed git command (`fetch_failed`, `WORKTREE_CREATE_FAILED`) is fixed
+  English with the output of git. Any other error text (the placement, a remote host) is
+  the localized description of the error. No code depends on a text.

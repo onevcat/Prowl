@@ -8,6 +8,30 @@ import Testing
 
 @MainActor
 struct AppFeatureAppActivityTests {
+  @Test(.dependencies) func dismissingTheCoordinationWarningSurvivesReactivation() async {
+    var state = AppFeature.State()
+    state.showsCoordinationWarning = true
+    state.repositories.isInitialLoadComplete = true
+    state.repositories.isRemoteRefreshPaused = true
+    let store = TestStore(initialState: state) {
+      AppFeature()
+    } withDependencies: {
+      $0.worktreeInfoWatcher.send = { _ in }
+    }
+
+    await store.send(.dismissCoordinationWarning) {
+      $0.showsCoordinationWarning = false
+    }
+    await store.send(.appActivityChanged(isActive: true))
+    await store.receive(\.repositories.setRemoteRefreshActive) {
+      $0.repositories.isRemoteRefreshPaused = false
+    }
+    await store.receive(\.autoSync.appBecameActive)
+    await store.receive(\.repositories.reloadRepositories)
+    await store.finish()
+    #expect(!store.state.showsCoordinationWarning)
+  }
+
   @Test(.dependencies) func becomingActiveReloadsRepositoriesAndResumesRemotePolls() async {
     var repositories = RepositoriesFeature.State()
     repositories.isInitialLoadComplete = true

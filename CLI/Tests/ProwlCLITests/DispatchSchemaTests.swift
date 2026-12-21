@@ -13,6 +13,7 @@ final class DispatchSchemaTests: XCTestCase {
       "dispatchPendingRecord",
       "dispatchCompletedRecord",
       "dispatchGoneRecord",
+      "dispatchInterruptedRecord",
       "dispatchAbandonedRecord",
       "dispatchRecord",
       "agentSignals",
@@ -38,6 +39,10 @@ final class DispatchSchemaTests: XCTestCase {
 
     try assertValid(completion)
     try assertValid(timeout)
+    let interrupted = timeout.replacingOccurrences(of: "WAIT_TIMEOUT", with: "DISPATCH_INTERRUPTED")
+      .replacingOccurrences(
+        of: #""state":"pending""#, with: #""state":"interrupted","interrupted_at":"2026-08-23T02:01:00.000Z""#)
+    try assertValid(interrupted)
   }
 
   func testSchemaAcceptsDispatchSuccessAndStructuredRefusalsButNotUnknownDetails() throws {

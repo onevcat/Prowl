@@ -267,9 +267,11 @@ struct ProwlApp: App {
     _ghostty = State(initialValue: runtime)
     let shortcuts = GhosttyShortcutManager(runtime: runtime)
     _ghosttyShortcuts = State(initialValue: shortcuts)
+    let dispatchStore = AgentDispatchStore.live(baseDirectory: ProwlPaths.baseDirectory)
     let terminalManager = WorktreeTerminalManager(
       runtime: runtime,
-      preferredFontSize: initialSettings.terminalFontSize
+      preferredFontSize: initialSettings.terminalFontSize,
+      agentDispatchStore: dispatchStore
     )
     terminalManager.startAgentHookRuntimeMaintenance()
     _terminalManager = State(initialValue: terminalManager)
@@ -292,6 +294,7 @@ struct ProwlApp: App {
         systemPreferredLanguages: appLanguageClient.systemLanguages()
       )
     )
+    initialAppState.showsCoordinationWarning = dispatchStore.coordination == nil
     if let cliOpenPath = Self.cliLaunchOpenPath() {
       initialAppState.launchRestoreMode = .cliOpenPath(cliOpenPath)
     }
@@ -770,6 +773,7 @@ struct ProwlApp: App {
       )
     }
     let projectsHandler = Self.makeProjectsHandler(appStore: appStore)
+    let worktreeHandler = Self.makeWorktreeHandler(appStore: appStore, terminalManager: terminalManager)
     let agentsHandler = AgentsCommandHandler {
       var decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
       var screenDetectionsBySurfaceID: [UUID: AgentScreenDetection] = [:]
@@ -1181,14 +1185,7 @@ struct ProwlApp: App {
       rollbackProfileLaunch: { resource, target in
         // A forced close never asks, so it needs no suspending variant.
         guard let state = terminalManager.stateIfExists(for: target.worktreeID) else { return }
-        switch resource {
-        case .tab:
-          guard let tabUUID = UUID(uuidString: target.tabID) else { return }
-          _ = state.closeTab(TerminalTabID(rawValue: tabUUID), confirmation: .skip)
-        case .pane:
-          guard let paneID = UUID(uuidString: target.paneID) else { return }
-          _ = state.closeSurface(id: paneID, confirmation: .skip)
-        }
+        state.rollbackProfileLaunch(resource, tabID: target.tabID, paneID: target.paneID)
       },
       closeTab: closeTab,
       closePane: closePane
@@ -1216,6 +1213,7 @@ struct ProwlApp: App {
       runtime: workflowCoordinator
     )
     return CLICommandRouter(
+      resolveDispatchCaller: resolveAgentSignalCaller,
       openHandler: openHandler,
       listHandler: listHandler,
       agentsHandler: agentsHandler,
@@ -1228,6 +1226,7 @@ struct ProwlApp: App {
       agentsWaitHandler: agentWaitHandler,
       profilesHandler: profilesHandler,
       projectsHandler: projectsHandler,
+      worktreeHandler: worktreeHandler,
       focusHandler: focusHandler,
       sendHandler: sendHandler,
       keyHandler: keyHandler,
@@ -1429,6 +1428,47 @@ struct ProwlApp: App {
         },
         loadFailure: { root in
           appStore.state.repositories.loadFailuresByID[root]
+        }
+      )
+    )
+  }
+
+  private static func makeWorktreeHandler(
+    appStore: StoreOf<AppFeature>,
+    terminalManager: WorktreeTerminalManager
+  ) -> WorktreeCommandHandler {
+    WorktreeCommandHandler(
+      environment: WorktreeCommandHandler.Environment(
+        isReady: {
+          appStore.state.repositories.snapshotPersistencePhase.hasLoadedLiveRepositories
+        },
+        repositories: {
+          WorktreeCommandHandler.repositoryReferences(in: appStore.state.repositories)
+        },
+        fetchesBeforeCreation: {
+          @Shared(.settingsFile) var settingsFile
+          return settingsFile.global.fetchOriginBeforeWorktreeCreation
+        },
+        startCreation: { requestID, request in
+          appStore.send(
+            .repositories(
+              .worktreeCreation(
+                .createWorktreeInRepository(
+                  repositoryID: request.repositoryID,
+                  nameSource: request.nameSource,
+                  baseRefSource: request.baseRefSource,
+                  fetchRemote: request.fetchRemote,
+                  origin: .background(requestID)
+                ))))
+        },
+        outcome: { requestID in
+          appStore.state.repositories.backgroundWorktreeCreationOutcomes[requestID]
+        },
+        consumeOutcome: { requestID in
+          appStore.send(.repositories(.worktreeCreation(.backgroundCreationOutcomeConsumed(requestID))))
+        },
+        hasTab: { worktreeID in
+          terminalManager.stateIfExists(for: worktreeID)?.tabManager.tabs.isEmpty == false
         }
       )
     )

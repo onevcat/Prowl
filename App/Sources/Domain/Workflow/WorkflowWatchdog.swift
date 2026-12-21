@@ -449,7 +449,13 @@ final class WorkflowWatchdog {
       switch snapshot.record {
       case .pending: nil
       case .gone(_, _, _, let reason): .gone(reason == .sessionEnd ? .sessionEnded : .paneClosed)
-      case .completed, .abandoned: .activationClosed
+      case .completed, .abandoned, .interrupted: .activationClosed
+      }
+    case .storageFailed(_, let reason):
+      if let reason {
+        .gone(reason == .sessionEnd ? .sessionEnded : .paneClosed)
+      } else {
+        .activationClosed
       }
     case .needsInput:
       .needsInput
