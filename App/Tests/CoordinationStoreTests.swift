@@ -221,22 +221,27 @@ struct CoordinationStoreTests {
     defer { try? FileManager.default.removeItem(at: root) }
     try rejectUntilRecovery("dispatch.gone", in: root)
     let owner = try CoordinationStore(baseDirectory: root)
-    let store = AgentDispatchStore(coordination: owner, coalescingClock: ImmediateClock())
+    let store = AgentDispatchStore(coordination: owner, coalescingClock: YieldingClock())
     let id = try store.issue().record.id
     try store.bind(dispatchID: id, binding: binding)
     let stream = try store.observe(dispatchID: id)
     let surfaceID = binding.surfaceID
+    let deadline = TestClock()
     let handler = AgentWaitCommandHandler(
       observeDispatch: { _ in .success(stream) },
       revalidateDispatch: { event in
-        // Let the handler consume the initial snapshot so its timeout covers the next event.
+        // Close only once the waiter has seen the pending record.
         let current = store.revalidate(event)
         if case .snapshot = event { store.surfaceClosed(surfaceID: surfaceID) }
         return current
-      })
+      },
+      clock: deadline)
     let envelope = CommandEnvelope(
       output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 5)))
-    let response = await handler.handle(envelope: envelope)
+    // Keep the CLI deadline frozen. The bounded test helper still cancels a stuck waiter.
+    let task = Task { await handler.handle(envelope: envelope) }
+    let result = await advance(deadline, by: .zero, until: task)
+    let response = try #require(result)
     #expect(response.error?.code == CLIErrorCode.dispatchFailed)
     let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
     guard case .dispatch(let dispatch) = details else {
@@ -303,9 +308,8 @@ struct CoordinationStoreTests {
     let root = temporaryRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     try rejectUntilRecovery(delivered ? "dispatch.completed" : "dispatch.abandoned", in: root)
-    let clock = TestClock()
     let owner = try CoordinationStore(baseDirectory: root)
-    let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+    let store = AgentDispatchStore(coordination: owner, coalescingClock: YieldingClock())
     let manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: store, skipsSurfaceCreationForTesting: true)
     let bridge = LiveWorkflowActivationBridge(terminalManager: manager, resolveTarget: { _ in nil })
@@ -322,7 +326,8 @@ struct CoordinationStoreTests {
     try store.bind(dispatchID: next, binding: binding)
     try recover(owner)
     _ = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "second")
-    await clock.run()
+    // There is no suspension before recovery. Wait for the retry to commit, not a timer drain.
+    await waitUntil { store.snapshot(dispatchID: id)?.record.isTerminal == true }
     let result = try #require(try owner.dispatch(id: id))
     #expect(result.record.state == (delivered ? .completed : .abandoned))
     let replay = try store.complete(surfaceID: binding.surfaceID, outcome: .succeeded, summary: "second")
