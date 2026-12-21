@@ -1414,7 +1414,7 @@ Slices that no other slice needs. They can go into each release.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| A1c | `prowl worktree list` | S | — | In review |
+| A1c | `prowl worktree list` | S | — | [In review, #1267](013-worktree-list.md) |
 | A7 | Workflow run index in the store | M | A3 | Planned |
 | A8 | Bundled skills in Dedicated Homes | S | — | Planned |
 
