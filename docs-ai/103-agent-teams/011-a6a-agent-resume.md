@@ -107,7 +107,8 @@ Not in PR 1: `prowl agents resume`, the resume intent of the adapters, a dispatc
 rules, the close, the end of the agent, the restart, the order of `--gone`, and a second
 instance. `CoordinationStoreTests` checks the migration from version 1 and from version 2.
 `CLIAgentsCommandHandlerTests` checks `agent_id` and `--gone`. The CLI tests check the flag,
-the wire model, the text output, and the schema.
+the wire model, the text output, and the schema. The acceptance runner checks that each stub
+pane has a record and that a restart ends them all; its event order leaves out `agent.*`.
 
 ### Open items
 
