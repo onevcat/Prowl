@@ -14,6 +14,27 @@ enum TerminalCloseProtectionReason: Equatable, Hashable {
   case longRunningCommand
 }
 
+/// One pane whose close needs a confirmation, with the reasons.
+struct TerminalCloseProtectedPane: Equatable {
+  let surfaceID: UUID
+  let tabID: TerminalTabID
+  let reasons: Set<TerminalCloseProtectionReason>
+}
+
+/// What an archive without a person closes in a worktree (docs-ai 013.003).
+struct TerminalArchiveCloseCheck: Equatable {
+  struct Pane: Equatable {
+    let surfaceID: UUID
+    let tabID: TerminalTabID
+  }
+
+  /// The panes that the archive does not close without `--force`.
+  var protectedPanes: [TerminalCloseProtectedPane] = []
+  /// The panes with an agent result that nobody saw in Prowl. They do not stop the archive:
+  /// a caller reads a result with `prowl read`, which does not mark it as seen.
+  var unseenResultPanes: [Pane] = []
+}
+
 struct TerminalCloseConfirmationDecision: Equatable {
   let protectedPaneCount: Int
   let reasons: Set<TerminalCloseProtectionReason>
@@ -27,9 +48,12 @@ enum TerminalCloseConfirmationPolicy {
   static let recentEditingThreshold: TimeInterval = 10
   static let longRunningCommandThreshold: TimeInterval = 10
 
+  /// `protectsUnseenResult` false: an agent that is done with a result that nobody saw is
+  /// not protected. Only an archive from the CLI uses it, because nobody there views panes.
   static func decision(
     for candidates: [TerminalCloseProtectionCandidate],
-    threshold: TimeInterval = Self.longRunningCommandThreshold
+    threshold: TimeInterval = Self.longRunningCommandThreshold,
+    protectsUnseenResult: Bool = true
   ) -> TerminalCloseConfirmationDecision {
     var protectedPaneCount = 0
     var reasons: Set<TerminalCloseProtectionReason> = []
@@ -39,7 +63,9 @@ enum TerminalCloseConfirmationPolicy {
       if candidate.hasMarkedText || candidate.editingAge.map({ $0 <= recentEditingThreshold }) == true {
         paneReasons.insert(.recentInput)
       }
-      if let reason = protectionReason(for: candidate, threshold: threshold) {
+      if let reason = protectionReason(
+        for: candidate, threshold: threshold, protectsUnseenResult: protectsUnseenResult)
+      {
         paneReasons.insert(reason)
       }
       guard !paneReasons.isEmpty else { continue }
@@ -88,12 +114,15 @@ enum TerminalCloseConfirmationPolicy {
   }
   private static func protectionReason(
     for candidate: TerminalCloseProtectionCandidate,
-    threshold: TimeInterval
+    threshold: TimeInterval,
+    protectsUnseenResult: Bool
   ) -> TerminalCloseProtectionReason? {
     if candidate.hasAgent {
       switch candidate.agentDisplayState {
-      case .working, .blocked, .done:
+      case .working, .blocked:
         return .agentActive
+      case .done:
+        return protectsUnseenResult ? .agentActive : nil
       case .idle, .none:
         return nil
       }

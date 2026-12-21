@@ -9,7 +9,8 @@ struct WorktreeCommand: ParsableCommand {
     commandName: "worktree",
     abstract: "Manage the worktrees of a repository.",
     subcommands: [
-      WorktreeCreateCommand.self
+      WorktreeCreateCommand.self,
+      WorktreeArchiveCommand.self,
     ]
   )
 }
@@ -78,16 +79,68 @@ struct WorktreeCreateCommand: ParsableCommand {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "The repository must not be empty.")
     }
     return WorktreeCreateInput(
-      repository: Self.repositoryReference(repository, currentDirectory: currentDirectory),
+      repository: WorktreeCommand.reference(repository, currentDirectory: currentDirectory),
       branch: try required(branch, "--branch"),
       base: try required(base, "--base"),
       fetch: fetch
     )
   }
 
+}
+
+struct WorktreeArchiveCommand: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "archive",
+    abstract: "Archive a worktree in the background.",
+    discussion: """
+      The archive closes each terminal of the worktree and runs the archive script of the \
+      repository. No alert opens. Without --force, the command archives nothing when a pane \
+      of the worktree has an agent that works, a command that has reported progress for 10 \
+      seconds or more, or recent input: the error is WORKTREE_PROTECTED and names the panes. \
+      A command that reports no progress is not protected: the archive closes it. The \
+      command has no time limit for the archive script. When you stop it, the archive \
+      continues in the app.
+      """
+  )
+
+  @Argument(help: "The worktree: its id, path or name. A remote folder is 'alias:/path'.")
+  var worktree: String
+
+  @Flag(
+    name: .long,
+    help: """
+      Archive also when a pane of the worktree has work that Prowl protects. The panes \
+      close, also your own pane when it is in the worktree.
+      """
+  )
+  var force = false
+
+  @OptionGroup var options: GlobalOptions
+
+  mutating func run() throws {
+    try CLIExecution.run(
+      command: "worktree.archive", output: options.outputMode, colorEnabled: options.colorEnabled
+    ) {
+      let input = try makeInput()
+      try CLIRunner.execute(CommandEnvelope(output: options.outputMode, command: .worktreeArchive(input)))
+    }
+  }
+
+  func makeInput(
+    currentDirectory: String = FileManager.default.currentDirectoryPath
+  ) throws -> WorktreeArchiveInput {
+    guard !worktree.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "The worktree must not be empty.")
+    }
+    return WorktreeArchiveInput(
+      worktree: WorktreeCommand.reference(worktree, currentDirectory: currentDirectory), force: force)
+  }
+}
+
+extension WorktreeCommand {
   /// Only the CLI knows the current directory, so it resolves `.` and `..`, as `create tab`
   /// does. Any other spelling stays as typed: it can be a name, or a path on a remote host.
-  static func repositoryReference(_ value: String, currentDirectory: String) -> String {
+  static func reference(_ value: String, currentDirectory: String) -> String {
     guard value == "." || value == ".." || value.hasPrefix("./") || value.hasPrefix("../") else { return value }
     return PathArgument.normalized(value, currentDirectory: currentDirectory)
   }
