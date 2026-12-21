@@ -79,7 +79,7 @@ extension GhosttyRuntime {
 
     var overrideURLs: [URL] = []
     if !appKeybindOverrideContents.isEmpty {
-      let url = URL(fileURLWithPath: NSTemporaryDirectory())
+      let url = Self.overrideDirectory
         .appendingPathComponent("prowl-ghostty-keybind-overrides.conf")
       do {
         try appKeybindOverrideContents.write(to: url, atomically: true, encoding: .utf8)
@@ -91,7 +91,7 @@ extension GhosttyRuntime {
     }
 
     if !themeFallbackOverrideContents.isEmpty {
-      let url = URL(fileURLWithPath: NSTemporaryDirectory())
+      let url = Self.overrideDirectory
         .appendingPathComponent("prowl-ghostty-theme-overrides.conf")
       do {
         try themeFallbackOverrideContents.write(to: url, atomically: true, encoding: .utf8)
