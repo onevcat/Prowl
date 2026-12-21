@@ -39,7 +39,8 @@ medians, `--merge A.json B.json --output C.json` combines the samples of reports
 app, and `--summarize A.json ...` prints the Markdown table of each report.
 
 Run `make measure-interaction-counts` (it builds the Debug app first) or call this
-script with `--app <path to Prowl Debug.app>`.
+script with `--app <path to Prowl Debug.app>`. Ordinary products are measured
+on a private signed copy so they never share the developer's preferences.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ import ctypes
 import json
 import os
 import platform
+import plistlib
 import shutil
 import signal
 import statistics
@@ -60,6 +62,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from acceptance.run import private_bundle
 from prowl_instance import ProwlInstance
 
 
@@ -435,14 +438,22 @@ def main() -> int:
   app = args.app.resolve()
   if not (app / "Contents/Resources/prowl-cli/prowl").exists():
     parser.error(f"{app} has no bundled prowl CLI")
-  lldb = import_lldb() if args.mode == "counts" else None
-
+  domain = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
   # Unix socket paths are limited to 104 bytes, so the work directory stays short.
   workdir = Path(tempfile.mkdtemp(prefix="prowl-perf-", dir="/tmp")).resolve()
-  defaults_domain = run(["defaults", "read", str(app / "Contents/Info.plist"), "CFBundleIdentifier"]).stdout.strip()
-  defaults_backup = workdir / "defaults-backup.plist"
-  had_defaults = subprocess.run(["defaults", "export", defaults_domain, str(defaults_backup)], capture_output=True).returncode == 0
+  try:
+    if domain.startswith("com.onevcat.prowl.acceptance."):
+      return measure(app, workdir, args)
+    (workdir / "logs").mkdir()
+    with private_bundle(app, workdir) as copy:
+      return measure(copy, workdir, args)
+  finally:
+    if not args.keep_workdir:
+      shutil.rmtree(workdir, ignore_errors=True)
 
+
+def measure(app, workdir, args):
+  lldb = import_lldb() if args.mode == "counts" else None
   instance = ProwlInstance(app, workdir, args.language, args.app_env)
   counter: Counter | None = None
   samples: list[StepSample] = []
@@ -489,16 +500,11 @@ def main() -> int:
         samples.append(sample)
         print(f"round {round_index + 1} {step:<18} {sample.counts} {sample.seconds:.2f}s", file=sys.stderr)
   finally:
-    if counter is not None:
-      counter.detach()
-    instance.terminate()
-    if had_defaults:
-      subprocess.run(["defaults", "delete", defaults_domain], capture_output=True)
-      subprocess.run(["defaults", "import", defaults_domain, str(defaults_backup)], capture_output=True)
-    else:
-      subprocess.run(["defaults", "delete", defaults_domain], capture_output=True)
-    if not args.keep_workdir:
-      shutil.rmtree(workdir, ignore_errors=True)
+    try:
+      if counter is not None:
+        counter.detach()
+    finally:
+      instance.terminate()
 
   summary = summarize(samples)
   report = {
@@ -530,7 +536,7 @@ def main() -> int:
 
 
 def _exit_on_signal(signum, _frame) -> None:
-  # Raise instead of dying, so that `main` restores the defaults domain and stops the app.
+  # Raise instead of dying, so that the app stops before the private bundle is removed.
   raise SystemExit(128 + signum)
 
 

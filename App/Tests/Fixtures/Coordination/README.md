@@ -35,6 +35,14 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | `["state", "working"]` | Report working, idle, permission, background, done or error. |
 | `["draft", "keep this"]`, `["exit"]` | Fill the composer or leave the pane shell running without a stub. |
 
+## Running scenarios
+
+Every acceptance test that launches the real app must use `private_bundle` from
+`scripts/acceptance/run.py`. Keep both launches of each variant inside the same
+context. It gives the signed app copy a unique UserDefaults domain and removes
+it on exit. `ProwlInstance` and `PROWL_DEBUG_DATA_DIRECTORY` alone leave the
+original app's preferences domain in use.
+
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 Every full trace also runs once per nonempty event prefix. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
