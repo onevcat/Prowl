@@ -1273,6 +1273,50 @@ struct GitClient {
     )
   }
 
+  /// The branches that the worktrees of the repository have checked out, as full refs
+  /// (`refs/heads/<name>`), as `git worktree list --porcelain` lists them.
+  nonisolated func checkedOutBranchRefs(for repoRoot: URL) async throws -> Set<String> {
+    let output = try await runGit(
+      operation: .worktreeList,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "worktree", "list", "--porcelain"]
+    )
+    return Self.parseGitWorktreePorcelainBranchRefs(output)
+  }
+
+  /// Deletes the branch `branchName` only while it is at `commit`. Git compares the old value
+  /// and deletes the ref in one locked update, so a branch that moved stays, and the call
+  /// fails. Unlike `git branch -D`, the update does not remove the `branch.<name>` config.
+  nonisolated func deleteBranch(named branchName: String, ifAt commit: String, for repoRoot: URL) async throws {
+    _ = try await runGit(
+      operation: .branchDelete,
+      arguments: [
+        "-C", repoRoot.path(percentEncoded: false), "update-ref", "--no-deref", "-d", "refs/heads/\(branchName)",
+        commit,
+      ]
+    )
+  }
+
+  /// Removes the `branch.<name>` section of the repository config (the upstream that
+  /// `git branch` set). A config without the section is not an error.
+  nonisolated func removeBranchConfig(named branchName: String, for repoRoot: URL) async throws {
+    let arguments = [
+      "-C", repoRoot.path(percentEncoded: false), "config", "--remove-section", "branch.\(branchName)",
+    ]
+    let git = try await resolveGit(false)
+    do {
+      _ = try await git.run(arguments, shell: shell)
+    } catch let error as RemoteRepositoryHostError {
+      // A remote host that cannot be reached is not a git failure (docs-ai 084 B3b).
+      throw error
+    } catch let error as ShellClientError where error.stderr.contains("no such section") {
+      return
+    } catch {
+      let command = ([git.url.path(percentEncoded: false)] + arguments).joined(separator: " ")
+      throw wrapShellError(
+        error, operation: .branchConfigRemove, command: command, directory: gitWorkingDirectory(arguments))
+    }
+  }
+
   nonisolated func deleteLocalBranch(
     named branchName: String,
     for repoRoot: URL,
@@ -1292,7 +1336,9 @@ struct GitClient {
     return .deleted
   }
 
-  nonisolated private func protectedLocalBranchNames(for repoRoot: URL) async -> Set<String> {
+  /// `main`, `master`, and the default branch of `origin`, lowercased. A failed read of the
+  /// default branch leaves it out.
+  nonisolated func protectedLocalBranchNames(for repoRoot: URL) async -> Set<String> {
     var names: Set<String> = ["main", "master"]
     if let defaultRef = try? await defaultRemoteBranchRef(for: repoRoot),
       let defaultBranchName = Self.localBranchName(fromRef: defaultRef)
@@ -1621,6 +1667,22 @@ struct GitClient {
         .split(whereSeparator: \.isNewline)
         .compactMap { line -> String? in
           let prefix = "worktree "
+          guard line.hasPrefix(prefix) else {
+            return nil
+          }
+          return String(line.dropFirst(prefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .filter { !$0.isEmpty }
+    )
+  }
+
+  nonisolated static func parseGitWorktreePorcelainBranchRefs(_ output: String) -> Set<String> {
+    Set(
+      output
+        .split(whereSeparator: \.isNewline)
+        .compactMap { line -> String? in
+          let prefix = "branch "
           guard line.hasPrefix(prefix) else {
             return nil
           }

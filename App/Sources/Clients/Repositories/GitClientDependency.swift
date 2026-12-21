@@ -33,6 +33,14 @@ struct GitClientDependency: Sendable {
   var deleteLocalBranch:
     @Sendable (_ branchName: String, _ repoRoot: URL, _ force: Bool) async throws
       -> LocalBranchDeletionOutcome
+  /// `main`, `master`, and the default branch, lowercased.
+  var protectedBranchNames: @Sendable (_ repoRoot: URL) async -> Set<String>
+  /// The full refs (`refs/heads/<name>`) that the worktrees have checked out.
+  var checkedOutBranchRefs: @Sendable (_ repoRoot: URL) async throws -> Set<String>
+  /// Deletes the branch only while it is at `commit` (`git update-ref -d` with the old value).
+  var deleteBranchIfAt: @Sendable (_ branchName: String, _ commit: String, _ repoRoot: URL) async throws -> Void
+  /// Removes the `branch.<name>` config section; no section is not an error.
+  var removeBranchConfig: @Sendable (_ branchName: String, _ repoRoot: URL) async throws -> Void
   var isBareRepository: @Sendable (_ repoRoot: URL) async throws -> Bool
   var branchName: @Sendable (URL) async -> String?
   var lineChanges: @Sendable (URL) async -> GitLineChanges?
@@ -91,6 +99,18 @@ extension GitClientDependency: DependencyKey {
       try await localRemovalLimiter.run {
         try await GitClient.local.deleteLocalBranch(named: branchName, for: repoRoot, force: force)
       }
+    },
+    protectedBranchNames: { repoRoot in
+      await GitClient.local.protectedLocalBranchNames(for: repoRoot)
+    },
+    checkedOutBranchRefs: { repoRoot in
+      try await GitClient.local.checkedOutBranchRefs(for: repoRoot)
+    },
+    deleteBranchIfAt: { branchName, commit, repoRoot in
+      try await GitClient.local.deleteBranch(named: branchName, ifAt: commit, for: repoRoot)
+    },
+    removeBranchConfig: { branchName, repoRoot in
+      try await GitClient.local.removeBranchConfig(named: branchName, for: repoRoot)
     },
     isBareRepository: { repoRoot in
       try await GitClient.local.isBareRepository(for: repoRoot)

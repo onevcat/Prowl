@@ -329,6 +329,65 @@ struct RemoteRepositoryHostTests {
     }
   }
 
+  /// The cleanup of a failed creation runs one command on the host for each step: the
+  /// checked-out branches, the deletion with the old value, and the removal of the
+  /// `branch.<name>` config (docs-ai 013.003). The deletion refuses a branch that is not at
+  /// the commit, and the protected names fail when the default branch cannot be read.
+  @Test func theCleanupOfACreatedBranchRunsOneCommandForEachStep() async throws {
+    let fixture = try await GitFixture()
+    defer { fixture.remove() }
+    try await fixture.git(["branch", "topic"])
+    try await fixture.git(["config", "branch.topic.remote", "origin"])
+    _ = try await fixture.addWorktree("busy", branch: "busy")
+    let commands = LockIsolated<[RemoteShellCommand]>([])
+    let lane = GitFixture.localLane
+    let recording = RemoteCommandLane(
+      run: { command, limits in
+        commands.withValue { $0.append(command) }
+        return try await lane.run(command, limits)
+      },
+      runScript: { try await lane.runScript($0, $1) })
+    let host = RepositoryHost(local: .testValue, remote: fixture.remoteClient(lane: recording))
+    let location = fixture.remoteLocation
+    let commit = try #require(try await host.commitID(of: "refs/heads/topic", in: location))
+    let other = "0000000000000000000000000000000000000001"
+    func lastArguments(_ count: Int) -> [String]? {
+      commands.value.last.map { Array($0.arguments.suffix(count)) }
+    }
+    commands.setValue([])
+
+    #expect(try await host.checkedOutBranchRefs(in: location) == ["refs/heads/trunk", "refs/heads/busy"])
+    #expect(commands.value.count == 1)
+    #expect(lastArguments(3) == ["worktree", "list", "--porcelain"])
+
+    await #expect(throws: GitClientError.self) {
+      try await host.deleteBranch(named: "topic", ifAt: other, in: location)
+    }
+    #expect(lastArguments(5) == ["update-ref", "--no-deref", "-d", "refs/heads/topic", other])
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == commit)
+
+    commands.setValue([])
+    try await host.deleteBranch(named: "topic", ifAt: commit, in: location)
+    #expect(commands.value.count == 1)
+    #expect(lastArguments(5) == ["update-ref", "--no-deref", "-d", "refs/heads/topic", commit])
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == nil)
+
+    commands.setValue([])
+    try await host.removeBranchConfig(named: "topic", in: location)
+    #expect(commands.value.count == 1)
+    #expect(lastArguments(3) == ["config", "--remove-section", "branch.topic"])
+    // A config without the section is not an error.
+    try await host.removeBranchConfig(named: "topic", in: location)
+    let config = try String(contentsOf: fixture.main.appending(path: ".git/config"), encoding: .utf8)
+    #expect(!config.contains("[branch \"topic\"]"), "\(config)")
+
+    #expect(try await host.protectedBranchNames(in: location) == ["main", "master"])
+    let dropping = fixture.remoteClient(lane: lane.failing { $0.arguments.contains("symbolic-ref") })
+    await #expect(throws: RemoteRepositoryHostError.connection(.unreachable)) {
+      _ = try await RepositoryHost(local: .testValue, remote: dropping).protectedBranchNames(in: location)
+    }
+  }
+
   @Test func aDroppedConnectionKeepsItsTypeAndDoesNotReadAsAnInvalidName() async throws {
     let fixture = try await GitFixture()
     defer { fixture.remove() }
