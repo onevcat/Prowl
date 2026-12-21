@@ -12,7 +12,7 @@ WorktreeRef   ::= worktree id | name | path
 ```
 
 - A worktree path matches with or without its trailing slash. `create tab`,
-  `worktree create` and `worktree archive` also resolve `.`, `..`, `./…` and `../…` against
+  `worktree create`, `worktree archive` and `worktree list` also resolve `.`, `..`, `./…` and `../…` against
   the current directory.
 - UUIDs are the canonical JSON and cross-process automation identity.
 - `pN` / `tN` are current-process interaction handles. They are globally monotonic,
@@ -95,3 +95,7 @@ match before a name, `alias:/path` for a remote folder, no local preference). Th
 are not merged by repository: a name in two worktrees is `TARGET_NOT_UNIQUE` with the
 candidate ids. It has no focus fallback and no caller default either, so a caller never
 archives the worktree of its own pane without naming it.
+
+`worktree list [<repository>]` takes an optional `RepositoryRef` with the rules of
+`worktree create`. Without it, the command lists each loaded Git repository: it has no
+focus fallback and no caller default.

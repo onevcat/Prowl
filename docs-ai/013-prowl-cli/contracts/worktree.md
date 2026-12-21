@@ -5,17 +5,20 @@
 **Experimental.** This contract can change until acceptance of release 1 of
 [Agent Teams](../../103-agent-teams/slices.md).
 
-Current versions: `prowl.cli.worktree.create.v1`, `prowl.cli.worktree.archive.v1`.
+Current versions: `prowl.cli.worktree.create.v1`, `prowl.cli.worktree.archive.v1`,
+`prowl.cli.worktree.list.v1`.
 
 Added 2026-12-20 ([013.003](../003-worktree-command.md)). `worktree` is the command group for
 the worktrees of a repository. An orchestrating agent uses it when nobody is at the Mac:
 `create` makes a worktree, in which `create tab` then opens tabs, and `archive` archives a
-worktree that the agent has finished with. Both run in the background. `unarchive`, `remove`
-and `delete` are not in the CLI.
+worktree that the agent has finished with. Both run in the background. `list` (added
+2026-12-22) shows the worktrees of a repository, also those without a pane. `unarchive`,
+`remove` and `delete` are not in the CLI.
 
 ```bash
 prowl worktree create <repository> [--branch <name>] [--base <ref>] [--fetch] [--json]
 prowl worktree archive <worktree> [--force] [--json]
+prowl worktree list [<repository>] [--include-archived] [--json]
 ```
 
 # `worktree create`
@@ -142,13 +145,13 @@ it was, and the success payload has a `fetch_failed` warning.
 - **No time limit for the creation.** A copy of many files can take minutes. The client has
   no transport timeout either.
 - **Disconnect.** When the client disconnects, the command stops and the creation continues
-  in the app. `prowl list` does not show a worktree without a tab; the sidebar shows the
-  result. To try again safely after a stopped run, the caller passes the same `--branch`
-  as before and first looks in `prowl list --json` for a worktree with that branch as its
-  `name` in the repository. When it is there, the first run made it: use its `id`. When
-  it is not there, a new `worktree create` either makes it, or fails with
-  `BRANCH_ALREADY_EXISTS` while the first run still holds the name; then wait and look in
-  `prowl list` again. A request does not join a creation that runs: each request is one
+  in the app. `prowl list` does not show a worktree without a tab; `worktree list` and the
+  sidebar show the result. To try again safely after a stopped run, the caller passes the
+  same `--branch` as before and first looks in `prowl worktree list <repository> --json`
+  for a worktree with that branch as its `name`. When it is there, the first run made it:
+  use its `id`. When it is not there, a new `worktree create` either makes it, or fails
+  with `BRANCH_ALREADY_EXISTS` while the first run still holds the name; then wait and look
+  in `worktree list` again. A request does not join a creation that runs: each request is one
   attempt.
 
 ## Success
@@ -429,3 +432,118 @@ The app takes each code from the case of a structured failure, never from locali
 Text mode prints, under the error line: the protected panes with their reasons, the lines of
 `output_tail`, the candidates of an ambiguous reference, or the worktree of the `archived`
 details.
+
+# `worktree list`
+
+## Input
+
+Wire input: `worktreeList` with optional `repository`, and `include_archived` (sent only
+when `true`). An empty or blank `repository` fails with `INVALID_ARGUMENT`, in the CLI
+before transport and in the app.
+
+### `[<repository>]`
+
+Without it, the command lists each loaded Git repository. Plain folders and workspaces
+are not in the list: they have no worktrees.
+
+With it, the reference names one repository with the rules of `worktree create` (see
+`<repository>` above): an id or a path match wins over a name match, the matches are merged
+by repository, a remote folder is `alias:/path`, there is no local preference, and the CLI
+resolves `.`, `..`, `./…` and `../…`. None is `TARGET_NOT_FOUND`; more than one is
+`TARGET_NOT_UNIQUE` with `error.details.candidates[]`. A plain folder or a workspace
+resolves, and then fails with `NOT_GIT_REPOSITORY`.
+
+### `--include-archived`
+
+Without it, archived worktrees are not in the list, as in the sidebar. With it, they are
+in the list after the other worktrees of their repository.
+
+## Behavior
+
+- **Read only.** The command reads the repository list that the app has loaded. It sends
+  no action, changes no state, and starts no load or poll. It has no option for a refresh.
+- **Startup.** The command waits until the saved project list has loaded after launch (at
+  most 30 seconds), as `create` and `archive` do.
+- **Panes do not matter.** A worktree without a pane or a tab is in the list. `prowl list`
+  shows only worktrees with a pane.
+- **Pending creations.** A `worktree create` (or a creation in the app) that runs shows a
+  pending row in the sidebar. That row is not in the list. After git made the worktree and
+  a load listed it, it is in the list.
+- **Order.** The repositories are in the order of the sidebar. In a repository: the main
+  worktree, then the pinned worktrees, then the other worktrees, in the order of the
+  sidebar. Then, with `--include-archived`, the archived worktrees of the repository, the
+  oldest archive first.
+- **Changes outside Prowl.** The list is the list that the app has loaded, so a change that
+  git made outside Prowl (for example `git worktree add`) shows after the next load:
+  - A local repository: Prowl watches `<git common dir>/worktrees`, and reloads about 2
+    seconds after the change. Wait about 3 seconds before you list.
+  - A remote repository: a reload does not read it again. Prowl polls the host: every 10
+    seconds for the selected repository, every 45 seconds for the others, with a backoff up
+    to 300 seconds after failures. No poll runs while the app is inactive.
+  - Each activation of the app also reloads.
+
+  There is no refresh that a caller can wait for.
+
+## Success
+
+```json
+{
+  "ok": true,
+  "command": "worktree.list",
+  "schema_version": "prowl.cli.worktree.list.v1",
+  "data": {
+    "count": 2,
+    "items": [
+      {
+        "worktree": {
+          "id": "/Users/me/Projects/app/",
+          "name": "main",
+          "path": "/Users/me/Projects/app/",
+          "root_path": "/Users/me/Projects/app/",
+          "kind": "git"
+        },
+        "is_main": true,
+        "archived": false
+      },
+      {
+        "worktree": {
+          "id": "/Users/me/.prowl/repos/app/swift-otter/",
+          "name": "swift-otter",
+          "path": "/Users/me/.prowl/repos/app/swift-otter/",
+          "root_path": "/Users/me/Projects/app/",
+          "kind": "git"
+        },
+        "is_main": false,
+        "archived": true,
+        "archived_at": "2026-12-20T08:00:00Z"
+      }
+    ]
+  }
+}
+```
+
+- `count` is the number of items.
+- `worktree` is the worktree object of `list` (`#/$defs/worktree`), with `host` for a remote
+  folder. `kind` is always `git`. Give `worktree.id` to `create tab` or `worktree archive`;
+  `create tab` refuses an archived worktree.
+- `is_main` is true for the main worktree of the repository.
+- `archived` is always there. `archived_at` is there only for an archived worktree: the
+  time of the archive, as ISO 8601 in UTC (`2026-12-20T08:00:00Z`).
+- An empty list is a success with `count` 0. It occurs when no Git repository is loaded.
+
+Text mode prints one line per worktree: `<project>:<name>  <path>`, with `label:path` for a
+remote folder. The line ends with `main` for the main worktree, and with
+`archived <archived_at>` for an archived one. An empty list prints the sentence
+`No worktrees found: Prowl has no Git repository loaded.`
+
+## Errors
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENT` | `repository` is given and empty |
+| `TARGET_NOT_FOUND` | No loaded repository or worktree matches the reference |
+| `TARGET_NOT_UNIQUE` | The reference matches more than one repository. `details.candidates[]` has `id`, `name` and `path` |
+| `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
+| `WORKTREE_LIST_FAILED` | The project list did not load in 30 seconds, or the command was cancelled |
+
+Text mode prints the candidates of an ambiguous reference under the error line.

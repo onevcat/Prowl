@@ -164,6 +164,14 @@ after a two-second debounce, including while Prowl is in the background. When
 Prowl becomes the active app, it also reloads every repository once, to catch a
 change that a watcher missed.
 
+**From the CLI:** `prowl worktree list [<repository>]` lists the worktrees that Prowl
+has loaded, also those without a pane, in the order of the sidebar. Archived worktrees
+are in the list only with `--include-archived`. A worktree that `git worktree add` made
+outside Prowl is in the list after the refresh above: wait about 3 seconds. A remote
+repository has no watcher; Prowl polls its host, so a change there can take tens of
+seconds, and no poll runs while Prowl is inactive. See
+[cli](cli.md#prowl-worktree-list).
+
 ## Selecting & switching worktrees
 
 - **Click** a row to select it (focuses its terminal).
@@ -478,3 +486,5 @@ list. Highlights:
 - To create a worktree from an agent, use `prowl worktree create`, not
   `git worktree add`: a worktree that git makes by itself gets no copied files and
   no setup script.
+- To find each worktree of a repository from an agent, use `prowl worktree list`:
+  `prowl list` shows only worktrees with a pane.
