@@ -215,6 +215,91 @@ final class WorktreeSchemaTests: XCTestCase {
       expected: false)
   }
 
+  // MARK: - list
+
+  func testSchemaAcceptsTheListPayloads() throws {
+    let main = ListCommandWorktree(
+      id: "/Users/me/Projects/app/", name: "main", path: "/Users/me/Projects/app/", rootPath: "/Users/me/Projects/app/",
+      kind: .git)
+    let remote = ListCommandWorktree(
+      id: "ssh:1f0c7a52-0000-4000-8000-000000000001:/srv/app", name: "main", path: "/srv/app", rootPath: "/srv/app",
+      kind: .git, host: ListCommandHost(profileID: "1f0c7a52-0000-4000-8000-000000000001", label: "mini"))
+    try assertValidList(WorktreeListCommandPayload(items: []))
+    try assertValidList(
+      WorktreeListCommandPayload(items: [
+        WorktreeListItem(worktree: main, isMain: true),
+        WorktreeListItem(worktree: worktree, isMain: false),
+        WorktreeListItem(worktree: worktree, isMain: false, archivedAt: "2026-12-05T08:00:00Z"),
+        WorktreeListItem(worktree: remote, isMain: true),
+      ]))
+  }
+
+  func testListItemsUseSnakeCaseAndOmitAnAbsentArchiveDate() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let worktree = ListCommandWorktree(id: "/a/wt", name: "wt", path: "/a/wt", rootPath: "/a", kind: .git)
+    let payload = WorktreeListCommandPayload(items: [
+      WorktreeListItem(worktree: worktree, isMain: false),
+      WorktreeListItem(worktree: worktree, isMain: false, archivedAt: "2026-12-05T08:00:00Z"),
+    ])
+    let item = #""worktree":{"id":"/a/wt","kind":"git","name":"wt","path":"/a/wt","root_path":"/a"}"#
+    XCTAssertEqual(
+      String(data: try encoder.encode(payload), encoding: .utf8),
+      #"{"count":2,"items":[{"archived":false,"is_main":false,\#(item)},"#
+        + #"{"archived":true,"archived_at":"2026-12-05T08:00:00Z","is_main":false,\#(item)}]}"#)
+    XCTAssertEqual(try JSONDecoder().decode(WorktreeListCommandPayload.self, from: encoder.encode(payload)), payload)
+  }
+
+  func testSchemaRejectsUnknownListFieldsAndValues() throws {
+    let worktree = #"{"id":"/a/wt","name":"wt","path":"/a/wt","root_path":"/a","kind":"git"}"#
+    func response(_ data: String, version: String = "prowl.cli.worktree.list.v1") -> String {
+      #"{"ok":true,"command":"worktree.list","schema_version":"\#(version)","data":\#(data)}"#
+    }
+    func item(_ fields: String) -> String { #"{"count":1,"items":[{"worktree":\#(worktree),\#(fields)}]}"# }
+    let invalid = [
+      response(#"{"items":[]}"#),
+      response(#"{"count":0}"#),
+      response(#"{"count":0,"items":[],"repository":"app"}"#),
+      response(item(#""is_main":true"#)),
+      response(item(#""archived":false"#)),
+      response(item(#""is_main":true,"archived":false,"pinned":true"#)),
+      // An archived item has its archive date, and only an archived item has one.
+      response(item(#""is_main":false,"archived":true"#)),
+      response(item(#""is_main":false,"archived":false,"archived_at":"2026-12-05T08:00:00Z""#)),
+      response(#"{"count":1,"items":[{"worktree":{"id":"/a/wt","name":"wt","path":"/a/wt"},"is_main":true,"archived":false}]}"#),
+      response(item(#""is_main":true,"archived":false"#), version: "prowl.cli.worktree.create.v1"),
+    ]
+    for instance in invalid {
+      try assertValidity(instance, expected: false)
+    }
+    try assertValidity(response(item(#""is_main":true,"archived":false"#)), expected: true)
+    try assertValidity(
+      response(item(#""is_main":false,"archived":true,"archived_at":"2026-12-05T08:00:00Z""#)), expected: true)
+    for code in [
+      CLIErrorCode.targetNotFound, CLIErrorCode.targetNotUnique, CLIErrorCode.notGitRepository,
+      CLIErrorCode.invalidArgument, CLIErrorCode.worktreeListFailed,
+    ] {
+      let error = CommandResponse(
+        ok: false, command: "worktree.list", schemaVersion: "prowl.cli.worktree.list.v1",
+        error: CommandError(code: code, message: "No."))
+      try assertValidity(try encoded(error), expected: true)
+    }
+    let candidates = CommandResponse(
+      ok: false, command: "worktree.list", schemaVersion: "prowl.cli.worktree.list.v1",
+      error: CommandError(
+        code: CLIErrorCode.targetNotUnique, message: "Two.",
+        details: try RawJSON(
+          encoding: WorktreeCandidatesDetails(candidates: [.init(id: "/a/", name: "a", path: "/a/")]))))
+    try assertValidity(try encoded(candidates), expected: true)
+  }
+
+  private func assertValidList(_ payload: WorktreeListCommandPayload) throws {
+    let response = try CommandResponse(
+      ok: true, command: "worktree.list", schemaVersion: "prowl.cli.worktree.list.v1",
+      data: RawJSON(encoding: payload))
+    try assertValidity(try encoded(response), expected: true)
+  }
+
   private func assertValidArchive(_ payload: WorktreeArchiveCommandPayload) throws {
     let response = try CommandResponse(
       ok: true, command: "worktree.archive", schemaVersion: "prowl.cli.worktree.archive.v1",
