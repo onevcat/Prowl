@@ -66,8 +66,8 @@ final class WorktreeCommandHandler: CommandHandler {
 
     /// Whether an archive of the worktree can start now (`State.worktreeArchiveReadiness`).
     var archiveReadiness: @MainActor (Worktree.ID, Repository.ID) -> WorktreeArchiveReadiness = { _, _ in .ready }
-    /// The panes of the worktree that Prowl does not close without a confirmation.
-    var protectedPanes: @MainActor (Worktree.ID) -> [WorktreeProtectedPane] = { _ in [] }
+    /// The terminal work of the worktree that an archive closes.
+    var archiveTerminalWork: @MainActor (Worktree.ID) -> ArchiveTerminalWork = { _ in ArchiveTerminalWork() }
     /// Starts `archiveWorktreeInBackground` with the request.
     var startArchive: @MainActor (UUID, Worktree.ID, Repository.ID) -> Void = { _, _, _ in }
     var archiveOutcome: @MainActor (UUID) -> WorktreeArchiveOutcome? = { _ in nil }

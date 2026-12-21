@@ -17,9 +17,12 @@ the tab target before and after the archive. A new store loads the saved archive
 The worktree must still exist in the repository, and its ID must still fail as a tab target.
 The suite also checks a script failure, a retry during a save and removal of a repository.
 
-The protection rule is the one for `prowl close`. A plain command that sends no progress
-can still lose its terminal. See [013.003](../013-prowl-cli/003-worktree-command.md) for
-this limit and the decisions for a repository that leaves during an archive.
+The protection rule is the one for `prowl close`, with one difference: an agent result
+that nobody viewed in Prowl does not stop the archive. The success has an `unseen_result`
+warning for it, because `prowl read` and `prowl agents wait` do not mark a result as seen.
+A plain command that sends no progress can still lose its terminal. See
+[013.003](../013-prowl-cli/003-worktree-command.md) for this limit and the decisions for a
+repository that leaves during an archive.
 
 A worktree that a `worktree create` still sets up is refused with `WORKTREE_BUSY`
 (`creating`).

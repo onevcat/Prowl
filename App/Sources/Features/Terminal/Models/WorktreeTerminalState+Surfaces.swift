@@ -243,18 +243,24 @@ extension WorktreeTerminalState {
     }
   }
 
-  /// The panes of the worktree whose close needs a confirmation, over each tab and each
-  /// split, with the reasons of each pane. It asks the close policy for one pane at a time,
-  /// so it protects what the close confirmation protects.
-  func closeProtectedPanes() -> [TerminalCloseProtectedPane] {
-    tabManager.tabs.flatMap { tab in
-      (trees[tab.id]?.leaves() ?? []).compactMap { surface -> TerminalCloseProtectedPane? in
-        let decision = TerminalCloseConfirmationPolicy.decision(
-          for: closeProtectionCandidates(surfaceIDs: [surface.id]))
-        guard decision.requiresConfirmation else { return nil }
-        return TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tab.id, reasons: decision.reasons)
+  /// The check of an archive from the CLI, over each tab and each split. It asks the close
+  /// policy for one pane at a time, so it protects what the close confirmation protects,
+  /// except an agent result that nobody saw: that pane is a warning, not a refusal.
+  func archiveCloseCheck() -> TerminalArchiveCloseCheck {
+    var check = TerminalArchiveCloseCheck()
+    for tab in tabManager.tabs {
+      for surface in trees[tab.id]?.leaves() ?? [] {
+        let candidates = closeProtectionCandidates(surfaceIDs: [surface.id])
+        let decision = TerminalCloseConfirmationPolicy.decision(for: candidates, protectsUnseenResult: false)
+        if decision.requiresConfirmation {
+          check.protectedPanes.append(
+            TerminalCloseProtectedPane(surfaceID: surface.id, tabID: tab.id, reasons: decision.reasons))
+        } else if candidates.contains(where: { $0.hasAgent && $0.agentDisplayState == .done }) {
+          check.unseenResultPanes.append(.init(surfaceID: surface.id, tabID: tab.id))
+        }
       }
     }
+    return check
   }
 
   func closeConfirmationMessage(for decision: TerminalCloseConfirmationDecision) -> String {

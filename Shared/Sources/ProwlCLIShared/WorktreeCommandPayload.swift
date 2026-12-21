@@ -31,6 +31,9 @@ nonisolated public enum WorktreeCommandWarningCode: String, Codable, Sendable {
   /// `archive`: the repository has an archive script, and it did not run, because the
   /// worktree is on a remote host.
   case archiveScriptSkipped = "archive_script_skipped"
+  /// `archive`: the archive closed panes with an agent that was done, with a result that
+  /// nobody viewed in Prowl. The message names the panes.
+  case unseenResult = "unseen_result"
 }
 
 nonisolated public struct WorktreeCommandWarning: Codable, Sendable, Equatable {
@@ -135,7 +138,7 @@ public struct WorktreeProtectedPane: Codable, Sendable, Equatable {
   public enum Reason: String, Codable, Sendable {
     /// Text was typed in the pane in the last seconds, or an input method composes text.
     case recentInput = "recent_input"
-    /// An agent works, waits for an answer, or has a result that nobody saw.
+    /// An agent works or waits for an answer.
     case agentActive = "agent_active"
     /// A command has reported progress to the terminal for at least 10 seconds. A command
     /// that reports no progress never has this reason.

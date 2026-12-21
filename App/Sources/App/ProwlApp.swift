@@ -1476,8 +1476,11 @@ struct ProwlApp: App {
     environment.archiveReadiness = { worktreeID, repositoryID in
       appStore.state.repositories.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
     }
-    environment.protectedPanes = { worktreeID in
-      (terminalManager.stateIfExists(for: worktreeID)?.closeProtectedPanes() ?? []).map(Self.cliProtectedPane)
+    environment.archiveTerminalWork = { worktreeID in
+      let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()
+      return WorktreeCommandHandler.ArchiveTerminalWork(
+        protectedPanes: check.protectedPanes.map(Self.cliProtectedPane),
+        unseenResultPaneIDs: check.unseenResultPanes.map(\.surfaceID.uuidString))
     }
     environment.startArchive = { requestID, worktreeID, repositoryID in
       appStore.send(

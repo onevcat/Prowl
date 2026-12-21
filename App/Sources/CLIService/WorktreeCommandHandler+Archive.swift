@@ -15,6 +15,15 @@ extension WorktreeCommandHandler {
     let repository: RepositoryReference
   }
 
+  /// The terminal work of a worktree that an archive closes.
+  nonisolated struct ArchiveTerminalWork: Equatable, Sendable {
+    /// The panes that Prowl does not close without a confirmation, or `--force`.
+    var protectedPanes: [WorktreeProtectedPane] = []
+    /// The ids of the panes with an agent result that nobody saw in Prowl. They do not stop
+    /// the archive; the success has an `unseen_result` warning for them.
+    var unseenResultPaneIDs: [String] = []
+  }
+
   nonisolated enum WorktreeResolutionFailure: Error, Equatable {
     case notFound
     /// More than one worktree matches, with the matches.
@@ -67,14 +76,16 @@ extension WorktreeCommandHandler {
     // check and the archive, which closes each terminal of the worktree.
     let start = try startArchive(input, requestID: requestID)
     let target: ResolvedWorktree
+    let unseenResultPaneIDs: [String]
     switch start {
     case .alreadyArchived(let resolved):
       // Nothing starts. The archive that put the worktree in the list can be in flight, for
       // another caller or for the app: a success waits for its save and its terminals too.
       try await waitUntilArchiveSettles(resolved)
       return payload(for: resolved, archived: .init(alreadyArchived: true))
-    case .started(let resolved):
+    case .started(let resolved, let ids):
       target = resolved
+      unseenResultPaneIDs = ids
     }
     // The app keeps an outcome only while somebody waits for it, so each way out ends the
     // wait before the command answers.
@@ -85,12 +96,13 @@ extension WorktreeCommandHandler {
       result = .failure(error)
     }
     await MainActor.run { environment.consumeArchiveOutcome(requestID) }
-    return payload(for: target, archived: try result.get())
+    return payload(for: target, archived: try result.get(), unseenResultPaneIDs: unseenResultPaneIDs)
   }
 
   private enum ArchiveStart {
     case alreadyArchived(ResolvedWorktree)
-    case started(ResolvedWorktree)
+    /// With the ids of the panes with an agent result that nobody saw.
+    case started(ResolvedWorktree, unseenResultPaneIDs: [String])
   }
 
   /// Resolves the worktree, applies the refusals and the protection of terminal work, and
@@ -112,12 +124,12 @@ extension WorktreeCommandHandler {
     }
     // Nobody is there to confirm the close of terminal work, so the caller must say that it
     // may close: `--force`, as for `prowl close`.
-    if !input.force {
-      let panes = environment.protectedPanes(target.worktree.id)
-      guard panes.isEmpty else { throw Failure.protected(panes) }
+    let work = environment.archiveTerminalWork(target.worktree.id)
+    if !input.force, !work.protectedPanes.isEmpty {
+      throw Failure.protected(work.protectedPanes)
     }
     environment.startArchive(requestID, target.worktree.id, target.repository.id)
-    return .started(target)
+    return .started(target, unseenResultPaneIDs: work.unseenResultPaneIDs)
   }
 
   /// Waits for the archive with `requestID`, then for the saved list and for the terminals
@@ -163,7 +175,7 @@ extension WorktreeCommandHandler {
   }
 
   private func payload(
-    for target: ResolvedWorktree, archived: WorktreeArchiveOutcome.Archived
+    for target: ResolvedWorktree, archived: WorktreeArchiveOutcome.Archived, unseenResultPaneIDs: [String] = []
   ) -> WorktreeArchiveCommandPayload {
     var warnings: [WorktreeCommandWarning] = []
     if archived.alreadyArchived {
@@ -177,6 +189,16 @@ extension WorktreeCommandHandler {
         WorktreeCommandWarning(
           code: .archiveScriptSkipped,
           message: "The archive script of the repository did not run: Prowl does not run it on a remote host."))
+    }
+    if !unseenResultPaneIDs.isEmpty {
+      let noun = unseenResultPaneIDs.count == 1 ? "pane" : "panes"
+      warnings.append(
+        WorktreeCommandWarning(
+          code: .unseenResult,
+          message: """
+            The archive closed \(unseenResultPaneIDs.count) \(noun) with an agent result that nobody viewed in Prowl: \
+            \(unseenResultPaneIDs.joined(separator: ", "))
+            """))
     }
     return WorktreeArchiveCommandPayload(
       worktree: ListCommandWorktree(

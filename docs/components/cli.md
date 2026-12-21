@@ -717,7 +717,11 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   archives nothing when a pane of the worktree has an agent that works or waits, a command
   that has reported progress for 10 seconds or more, or recent input: the error is
   `WORKTREE_PROTECTED`, and `.error.details.panes[]` names each pane (`id`, `tab_id`) with
-  its `reasons`. This is the rule of `prowl close`.
+  its `reasons`. This is the rule of `prowl close`, with one difference: an agent that is
+  done does not stop the archive, also when nobody viewed its result in Prowl (`prowl read`
+  and `prowl agents wait` do not mark a result as seen). The archive closes that pane, and
+  the result has an `unseen_result` warning that names the pane ids. Read the result before
+  you archive.
 - **A plain command is not protected.** A command that does not report progress to the
   terminal (a build or a test run without a progress report, a development server, a plain
   `sleep`) does not stop the archive, for how long it has run. The archive closes it, with
@@ -1374,7 +1378,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `BASE_REF_NOT_FOUND` | `worktree create`: the base ref names no commit (after the fetch); without a base ref, `HEAD` names none (a repository without a commit). Nothing was created; pass an existing ref with `--base`, or `--fetch` for a ref that only the remote has. |
 | `WORKTREE_IS_MAIN` | `worktree archive`: the target is the main worktree. It cannot be archived, also with `--force`. |
 | `WORKTREE_BUSY` | `worktree archive`: another operation holds the worktree. `.error.details.reason` is `archiving` (an archive runs: wait, then check with `list`), `creating` (a `worktree create` for it has not returned yet), `deleting`, or `repository_removing`. |
-| `WORKTREE_PROTECTED` | `worktree archive` without `--force`: the archive would close terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`, `long_running_command`, `recent_input`). Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
+| `WORKTREE_PROTECTED` | `worktree archive` without `--force`: the archive would close terminal work. `.error.details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`). Nothing changed. Let the work end, or ask the user before you repeat with `--force`. |
 | `ARCHIVE_SCRIPT_FAILED` | `worktree archive`: the archive script of the repository failed. The worktree is not archived and its terminals stay. `.error.details.output_tail` has the last lines of the script, `.error.details.exit_code` its exit code. |
 | `WORKTREE_ARCHIVE_FAILED` | `worktree archive` failed for another reason. With `.error.details.archived`, Prowl archived the worktree, but did not save the list or close the terminals in 10 seconds: do not archive it again. Without details: the project list did not load, or the worktree was removed while its archive ran. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output. With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |

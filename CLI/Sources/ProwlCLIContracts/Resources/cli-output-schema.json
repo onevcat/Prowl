@@ -2218,7 +2218,8 @@
         "code": {
           "enum": [
             "already_archived",
-            "archive_script_skipped"
+            "archive_script_skipped",
+            "unseen_result"
           ]
         },
         "message": {

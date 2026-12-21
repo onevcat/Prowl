@@ -40,6 +40,7 @@ struct CLIWorktreeArchiveHandlerTests {
     var repositories = [CLIWorktreeArchiveHandlerTests.app]
     var readiness: [Worktree.ID: WorktreeArchiveReadiness] = [:]
     var protectedPanes: [Worktree.ID: [WorktreeProtectedPane]] = [:]
+    var unseenResultPaneIDs: [Worktree.ID: [String]] = [:]
     var started: [Start] = []
     var outcomes: [UUID: WorktreeArchiveOutcome] = [:]
     var consumed: [UUID] = []
@@ -81,9 +82,11 @@ struct CLIWorktreeArchiveHandlerTests {
       stub.calls.append(("readiness", stub.polls))
       return stub.readiness[worktreeID] ?? .ready
     }
-    environment.protectedPanes = { worktreeID in
+    environment.archiveTerminalWork = { worktreeID in
       stub.calls.append(("protected", stub.polls))
-      return stub.protectedPanes[worktreeID] ?? []
+      return .init(
+        protectedPanes: stub.protectedPanes[worktreeID] ?? [],
+        unseenResultPaneIDs: stub.unseenResultPaneIDs[worktreeID] ?? [])
     }
     environment.startArchive = { id, worktreeID, repositoryID in
       stub.calls.append(("start", stub.polls))
@@ -266,13 +269,47 @@ struct CLIWorktreeArchiveHandlerTests {
 
     _ = try payload(await send(handler, WorktreeArchiveInput(worktree: "topic", force: true)))
     #expect(stub.started.count == 1)
-    #expect(stub.calls.map(\.name) == ["readiness", "start"])
+    // The check still runs, for the warnings, but it refuses nothing.
+    #expect(stub.calls.map(\.name) == ["readiness", "protected", "start"])
 
     // `--force` does not skip a refusal.
     stub.readiness[Self.root] = .refused(.mainWorktree)
     let main = await send(handler, WorktreeArchiveInput(worktree: "main", force: true))
     #expect(main.error?.code == CLIErrorCode.worktreeIsMain)
     #expect(stub.started.count == 1)
+  }
+
+  /// An agent that is done, with a result that nobody viewed in Prowl, does not stop the
+  /// archive. The success names its panes in an `unseen_result` warning.
+  @Test func anUnseenResultArchivesWithAWarning() async throws {
+    let stub = AppStub()
+    stub.unseenResultPaneIDs[Self.topicID] = ["pane-1", "pane-2"]
+
+    let payload = try payload(await send(makeHandler(stub)))
+
+    #expect(stub.started.count == 1)
+    #expect(
+      payload.warnings == [
+        WorktreeCommandWarning(
+          code: .unseenResult,
+          message: "The archive closed 2 panes with an agent result that nobody viewed in Prowl: pane-1, pane-2")
+      ])
+  }
+
+  /// Work that runs or waits still refuses the archive, also next to an unseen result.
+  @Test func anUnseenResultDoesNotHideProtectedWork() async throws {
+    let stub = AppStub()
+    let agent = WorktreeProtectedPane(id: "pane-2", tabID: "tab-2", reasons: [.agentActive])
+    stub.protectedPanes[Self.topicID] = [agent]
+    stub.unseenResultPaneIDs[Self.topicID] = ["pane-1"]
+
+    let response = await send(makeHandler(stub))
+
+    #expect(response.error?.code == CLIErrorCode.worktreeProtected)
+    #expect(
+      try #require(response.error?.details).decode(as: WorktreeProtectedDetails.self)
+        == WorktreeProtectedDetails(panes: [agent]))
+    #expect(stub.started.isEmpty)
   }
 
   /// A refusal says more than the protection: it does not go away with `--force`.

@@ -121,6 +121,7 @@ final class WorktreeSchemaTests: XCTestCase {
         warnings: [
           WorktreeCommandWarning(code: .alreadyArchived, message: "The worktree was archived before."),
           WorktreeCommandWarning(code: .archiveScriptSkipped, message: "The archive script did not run."),
+          WorktreeCommandWarning(code: .unseenResult, message: "The archive closed 1 pane with an unseen result."),
         ]))
     XCTAssertNil(WorktreeArchiveCommandPayload(worktree: worktree, warnings: []).warnings)
   }

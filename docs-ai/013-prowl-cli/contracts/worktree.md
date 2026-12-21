@@ -261,12 +261,19 @@ worktree that is busy. The meaning is that of `prowl close --force`.
 - **Protected terminal work.** An archive closes each terminal of the worktree: each tab and
   each split, also tabs that are not selected. The app asks the person before it closes
   terminal work; the CLI has nobody to ask. So without `--force`, the command checks each
-  pane with the rule of the close confirmation: an agent that works, waits for an answer, or
-  has a result that nobody saw (`agent_active`); a command that has reported progress to the
+  pane with the rule of the close confirmation: an agent that works or waits for an answer
+  (`agent_active`); a command that has reported progress to the
   terminal (OSC 9;4) for 10 seconds or more (`long_running_command`); text typed in the last
   10 seconds, or an input method that composes text (`recent_input`). One protected pane
   refuses the archive with `WORKTREE_PROTECTED`; `details.panes[]` has `id`, `tab_id` and
   `reasons` for each protected pane. Nothing changed, and the archive script did not run.
+- **An unseen agent result.** The close confirmation of the app also protects an agent that
+  is done with a result that nobody viewed in Prowl. The archive does not: `prowl read` and
+  `prowl agents wait` do not mark a result as seen, so a caller without a person could
+  never archive the worktree of a finished agent without `--force`. The archive closes
+  that pane, and the success has an `unseen_result` warning whose message names the pane
+  ids. With recent input, the pane is protected (`recent_input`). The close confirmation of
+  the app and `prowl close` do not change.
 - **Work that is not protected.** The rule is that of `prowl close` and of the app, and the
   command adds nothing to it. A command that does not report progress is not protected, for
   how long it has run: a build or a test run without a progress report, a development
@@ -327,8 +334,9 @@ worktree that is busy. The meaning is that of `prowl close --force`.
 
 - `worktree` is the worktree object of `list` (`#/$defs/worktree`), with the values from
   before the archive, and with `host` for a remote folder.
-- `warnings` is absent when there is none. The codes are `already_archived` and
-  `archive_script_skipped`.
+- `warnings` is absent when there is none. The codes are `already_archived`,
+  `archive_script_skipped` and `unseen_result` (the archive closed panes with an agent
+  result that nobody viewed in Prowl; the message names the pane ids).
 
 JSON mode keeps `warnings` in stdout. Text mode prints the worktree on stdout, and each
 warning once on stderr.
@@ -345,7 +353,7 @@ The app takes each code from the case of a structured failure, never from locali
 | `NOT_GIT_REPOSITORY` | The target is a plain folder or a workspace |
 | `WORKTREE_IS_MAIN` | The target is the main worktree of its repository |
 | `WORKTREE_BUSY` | Another operation holds the worktree. `details.reason` is `archiving`, `creating`, `deleting` or `repository_removing` |
-| `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`, `long_running_command`, `recent_input`) |
+| `WORKTREE_PROTECTED` | Without `--force`: the archive would close terminal work that Prowl protects. `details.panes[]` has `id`, `tab_id` and `reasons` (`agent_active`: an agent works or waits; `long_running_command`; `recent_input`) |
 | `ARCHIVE_SCRIPT_FAILED` | The archive script failed. The worktree is not archived, and its terminals stay. `details.output_tail` has the last lines of the script (at most 20, oldest first) and `details.exit_code` its exit code; `details` is absent when the script gave neither |
 | `WORKTREE_ARCHIVE_FAILED` | The archive failed for another reason; see below |
 

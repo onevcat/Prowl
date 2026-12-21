@@ -4,9 +4,9 @@ import Testing
 
 @testable import Prowl
 
-/// `closeProtectedPanes` names each pane that the close confirmation protects, over each tab
-/// and each split, so that an archive from the CLI protects what a close protects
-/// (docs-ai 013.003).
+/// `archiveCloseCheck` names each pane that the close confirmation protects, over each tab
+/// and each split, so that an archive from the CLI protects what a close protects. The one
+/// exception is an agent result that nobody saw: it is a warning (docs-ai 013.003).
 @MainActor
 struct TerminalCloseProtectedPanesTests {
   @Test func aWorktreeWithoutTerminalWorkHasNoProtectedPane() throws {
@@ -14,8 +14,8 @@ struct TerminalCloseProtectedPanesTests {
     _ = try addTab(to: state, panes: 2)
     _ = try addTab(to: state, panes: 1)
 
-    #expect(state.closeProtectedPanes().isEmpty)
-    #expect(makeState().closeProtectedPanes().isEmpty)
+    #expect(state.archiveCloseCheck() == TerminalArchiveCloseCheck())
+    #expect(makeState().archiveCloseCheck() == TerminalArchiveCloseCheck())
   }
 
   /// The selected tab has no work. A tab that is not selected has a split with a command
@@ -35,7 +35,8 @@ struct TerminalCloseProtectedPanesTests {
     // An agent that is idle is not protected.
     state.surfaceAgentStates[agents.surfaces[1].id] = PaneAgentState(detectedAgent: .codex, state: .idle, seen: true)
 
-    let protected = state.closeProtectedPanes()
+    let check = state.archiveCloseCheck()
+    let protected = check.protectedPanes
 
     #expect(
       protected == [
@@ -47,6 +48,35 @@ struct TerminalCloseProtectedPanesTests {
     let decision = TerminalCloseConfirmationPolicy.decision(for: state.closeProtectionCandidates(surfaceIDs: all))
     #expect(decision.protectedPaneCount == protected.count)
     #expect(decision.reasons == Set(protected.flatMap(\.reasons)))
+    #expect(check.unseenResultPanes.isEmpty)
+  }
+
+  /// An agent that is done, with a result that nobody viewed, does not stop the archive:
+  /// `prowl read` and `prowl agents wait` do not mark a result as seen, so an orchestrator
+  /// could never archive without `--force`. The check names the pane for a warning. An agent
+  /// that works or waits still protects its pane, and the close confirmation is as before.
+  @Test func anUnseenResultIsAWarningAndNotAProtection() throws {
+    let state = makeState()
+    let tab = try addTab(to: state, panes: 4)
+    let (done, working, blocked, seenDone) = (tab.surfaces[0], tab.surfaces[1], tab.surfaces[2], tab.surfaces[3])
+    state.surfaceAgentStates[done.id] = PaneAgentState(detectedAgent: .claude, state: .idle, seen: false)
+    state.surfaceAgentStates[working.id] = PaneAgentState(detectedAgent: .codex, state: .working, seen: false)
+    state.surfaceAgentStates[blocked.id] = PaneAgentState(detectedAgent: .claude, state: .blocked, seen: false)
+    state.surfaceAgentStates[seenDone.id] = PaneAgentState(detectedAgent: .codex, state: .idle, seen: true)
+    #expect(state.surfaceAgentStates[done.id]?.displayState == .done)
+
+    let check = state.archiveCloseCheck()
+
+    #expect(
+      check.protectedPanes == [
+        TerminalCloseProtectedPane(surfaceID: working.id, tabID: tab.tabID, reasons: [.agentActive]),
+        TerminalCloseProtectedPane(surfaceID: blocked.id, tabID: tab.tabID, reasons: [.agentActive]),
+      ])
+    #expect(check.unseenResultPanes == [.init(surfaceID: done.id, tabID: tab.tabID)])
+    // The close confirmation of the app still asks for the unseen result.
+    let decision = TerminalCloseConfirmationPolicy.decision(
+      for: state.closeProtectionCandidates(surfaceIDs: [done.id]))
+    #expect(decision.reasons == [.agentActive])
   }
 
   private struct Tab {

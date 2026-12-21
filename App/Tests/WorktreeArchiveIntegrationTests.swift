@@ -112,7 +112,7 @@ struct WorktreeArchiveIntegrationTests {
     environment.archiveReadiness = { worktreeID, repositoryID in
       store.state.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
     }
-    environment.protectedPanes = { protectedPanes.value[$0] ?? [] }
+    environment.archiveTerminalWork = { .init(protectedPanes: protectedPanes.value[$0] ?? []) }
     environment.startArchive = { requestID, worktreeID, repositoryID in
       store.send(.worktreeLifecycle(.archiveWorktreeInBackground(requestID: requestID, worktreeID, repositoryID)))
     }
