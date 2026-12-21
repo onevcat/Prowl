@@ -281,11 +281,24 @@ struct CoordinationStoreTests {
     do {
       let clock = TestClock()
       let owner = try CoordinationStore(baseDirectory: root)
-      let store = AgentDispatchStore(coordination: owner, coalescingClock: clock)
+      var stampedClose = false
+      let store = AgentDispatchStore(
+        coordination: owner,
+        now: {
+          stampedClose = true
+          return Date()
+        },
+        coalescingClock: clock)
       let id = try store.issue().record.id
       try store.bind(dispatchID: id, binding: binding)
+      // The next timestamp and the first write attempt happen in one main-actor turn.
+      // A pending row alone cannot tell us whether the fault has fired yet.
+      stampedClose = false
       store.surfaceClosed(surfaceID: binding.surfaceID)
-      await clock.advance(by: .milliseconds(300))
+      await waitUntil(minimumPolls: 1) {
+        await clock.advance(by: .milliseconds(300))
+        return stampedClose
+      }
       #expect(try owner.dispatch(id: id)?.record.state == .pending)
       try recover(owner)
       if winner == "completed" {
@@ -293,7 +306,11 @@ struct CoordinationStoreTests {
       } else if winner == "abandoned" {
         _ = try store.abandon(dispatchID: id, reason: "stop")
       }
-      await clock.run()
+      // Give the retry its turn even when another write already won.
+      await waitUntil(minimumPolls: 1) {
+        await clock.advance(by: .milliseconds(300))
+        return store.snapshot(dispatchID: id)?.record.isTerminal == true
+      }
       #expect(try owner.dispatch(id: id)?.record.state.rawValue == winner)
     }
     let database = try CoordinationDatabase(directory: root.appending(path: "state"))
