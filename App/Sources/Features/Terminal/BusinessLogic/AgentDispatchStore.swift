@@ -474,7 +474,11 @@ final class AgentDispatchStore {
       entry.activeEvidence = nil
       entry.snapshot = change.snapshot
       entries[id] = entry
-      if change.snapshot.record.isTerminal { publishTerminal(change.snapshot, dispatchID: id) }
+      if change.snapshot.record.isTerminal {
+        publishTerminal(change.snapshot, dispatchID: id)
+      } else {
+        publish(.changed(change.snapshot), dispatchID: id)
+      }
     }
     return .init(snapshot: change.snapshot, replayed: false)
   }

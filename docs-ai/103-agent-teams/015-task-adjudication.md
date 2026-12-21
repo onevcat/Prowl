@@ -84,6 +84,11 @@ pending `task read` expose `status` (`delivered` or `queued`) and the same optio
 `queue_reason` as dispatch. A queue entry is an attempt to deliver the pointer.
 It is not an acknowledgement from the worker.
 
+A wait already subscribed to a pending task follows each committed move. At
+timeout it checks the current holder for the target, signals, screen and queue
+reason even if the move event is still buffered. A receipt already observed
+by the waiter stays with that submission.
+
 A dispatch or prompted create links its child to the caller's sole open task.
 With several, the caller must supply `--serves <id>`. The server resolves the
 link at issuance, before launch or delivery. Only tasks currently held by the

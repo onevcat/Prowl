@@ -238,6 +238,7 @@ struct TaskAdjudicationTests {
       return try #require(response.data).decode(as: TaskReadPayload.self)
     }
     let command = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    let observations = try store.observe(dispatchID: id)
     let moved = try await request(command)
     #expect(moved.assignment == 2 && moved.status == .queued && moved.queueReason == .unconfirmedInput)
     #expect(queue.messages(for: worker.surfaceID.uuidString).isEmpty)
@@ -255,6 +256,10 @@ struct TaskAdjudicationTests {
     let result = try store.answerTask(
       id: id, caller: backup.surfaceID, assignment: 2, outcome: .succeeded, summary: "ok")
     #expect(result.snapshot.binding?.task?.number == 1)
+    var snapshots: [AgentDispatchSnapshot] = []
+    for await event in observations { snapshots.append(event.snapshot) }
+    #expect(snapshots.map { $0.binding?.surfaceID } == [worker.surfaceID, backup.surfaceID, backup.surfaceID])
+    #expect(snapshots.map { $0.record.state } == [.pending, .pending, .completed])
     #expect(throws: TaskReviewFailure.stale) { try store.reviewTask(command, caller: giver) }
   }
 
