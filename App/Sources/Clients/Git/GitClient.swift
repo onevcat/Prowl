@@ -1263,6 +1263,16 @@ struct GitClient {
     return Set(Self.parseGitWorktreePorcelainPaths(output).map(Self.canonicalWorktreePath))
   }
 
+  /// Creates the branch `branchName` at `startPoint`. Git refuses a name that exists, and the
+  /// ref update is atomic, so a success proves that this call made the branch. A start
+  /// point that is a remote-tracking branch sets the upstream, as `git worktree add -b` does.
+  nonisolated func createBranch(named branchName: String, for repoRoot: URL, startPoint: String) async throws {
+    _ = try await runGit(
+      operation: .branchCreate,
+      arguments: ["-C", repoRoot.path(percentEncoded: false), "branch", branchName, startPoint]
+    )
+  }
+
   nonisolated func deleteLocalBranch(
     named branchName: String,
     for repoRoot: URL,

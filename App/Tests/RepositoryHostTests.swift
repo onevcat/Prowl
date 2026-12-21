@@ -71,6 +71,9 @@ struct RepositoryHostTests {
       _ = try await host.untrackedFileCount(in: location)
     }
     await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
+      try await host.createBranch(named: "next", in: location, startPoint: "main")
+    }
+    await #expect(throws: RepositoryHostError.remoteUnavailable(location)) {
       _ = try await host.deleteLocalBranch(named: "main", in: location, force: true)
     }
     await #expect(throws: RepositoryHostError.remoteUnavailable(worktree.location)) {
@@ -430,6 +433,9 @@ struct RepositoryHostTests {
       removeWorktree: { _, _ in
         recordLocalGitCall("removeWorktree")
         return URL(fileURLWithPath: "/")
+      },
+      createBranch: { _, _, _ in
+        recordLocalGitCall("createBranch")
       },
       deleteLocalBranch: { _, _, _ in
         recordLocalGitCall("deleteLocalBranch")

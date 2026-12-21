@@ -289,6 +289,46 @@ struct RemoteRepositoryHostTests {
     #expect(try await host.deleteLocalBranch(named: "topic", in: location, force: true) == .deleted)
   }
 
+  /// A creation makes its branch first, as one command on the host. Git refuses a name that
+  /// exists, which proves that a success made the branch. A dropped connection keeps its
+  /// type, so the creation can tell a refusal from a result that it does not know.
+  @Test func aBranchIsMadeOnTheHostWithOneCommand() async throws {
+    let fixture = try await GitFixture()
+    defer { fixture.remove() }
+    try await fixture.git(["branch", "side"])
+    let commands = LockIsolated<[RemoteShellCommand]>([])
+    let lane = GitFixture.localLane
+    let recording = RemoteCommandLane(
+      run: { command, limits in
+        commands.withValue { $0.append(command) }
+        return try await lane.run(command, limits)
+      },
+      runScript: { try await lane.runScript($0, $1) })
+    let host = RepositoryHost(local: .testValue, remote: fixture.remoteClient(lane: recording))
+    let location = fixture.remoteLocation
+    let sideCommit = try #require(try await host.commitID(of: "side", in: location))
+    commands.setValue([])
+
+    try await host.createBranch(named: "topic", in: location, startPoint: "side")
+
+    #expect(commands.value.count == 1)
+    #expect(commands.value.first.map { Array($0.arguments.suffix(3)) } == ["branch", "topic", "side"])
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == sideCommit)
+
+    // Git refuses a name that exists, and keeps the branch as it was.
+    try await fixture.git(["commit", "-q", "--allow-empty", "-m", "next"])
+    await #expect(throws: GitClientError.self) {
+      try await host.createBranch(named: "topic", in: location, startPoint: "HEAD")
+    }
+    #expect(try await host.commitID(of: "refs/heads/topic", in: location) == sideCommit)
+
+    let dropping = fixture.remoteClient(lane: lane.failing { $0.arguments.contains("branch") })
+    await #expect(throws: RemoteRepositoryHostError.connection(.unreachable)) {
+      try await RepositoryHost(local: .testValue, remote: dropping)
+        .createBranch(named: "other", in: location, startPoint: "side")
+    }
+  }
+
   @Test func aDroppedConnectionKeepsItsTypeAndDoesNotReadAsAnInvalidName() async throws {
     let fixture = try await GitFixture()
     defer { fixture.remove() }
