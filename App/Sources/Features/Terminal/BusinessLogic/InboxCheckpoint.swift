@@ -25,16 +25,10 @@
     }
 
     static func privateInstance() -> InboxCheckpoint? {
-      let environment = ProcessInfo.processInfo.environment
-      guard let value = environment["PROWL_ACCEPTANCE_INBOX"],
-        Bundle.main.bundleIdentifier?.hasPrefix("com.onevcat.prowl.acceptance.") == true,
-        let path = environment["PROWL_STUB_ROOT"], path.hasPrefix("/")
+      guard let value = ProcessInfo.processInfo.environment["PROWL_ACCEPTANCE_INBOX"], PrivateAcceptanceCopy.root != nil
       else { return nil }
-      let root = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
       let parts = value.split(separator: ":")
-      guard Bundle.main.bundleURL.resolvingSymlinksInPath().deletingLastPathComponent().path == root.path,
-        ProwlPaths.debugDataDirectory?.resolvingSymlinksInPath().path == root.appending(path: "data").path,
-        parts.count == 2, let stage = Stage(rawValue: String(parts[0])), let count = Int(parts[1]), count > 0
+      guard parts.count == 2, let stage = Stage(rawValue: String(parts[0])), let count = Int(parts[1]), count > 0
       else { return nil }
       return InboxCheckpoint(stage, count: count)
     }

@@ -146,6 +146,12 @@ enum OutputRenderer {
         print(inboxReadText(payload))
         return
       }
+      if response.command == "events.export", let data = response.data,
+         let payload = try? data.decode(as: EventsExportPayload.self)
+      {
+        print(eventsText(payload))
+        return
+      }
       if response.command == "message", let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
         print(questionText(receipt))
         return
@@ -637,6 +643,14 @@ enum OutputRenderer {
     }
     lines.append(payload.body)
     return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func eventsText(_ payload: EventsExportPayload) -> String {
+    var lines = payload.events.map { "\($0.sequence)  \($0.time)  \($0.kind)  \($0.recordID)  \($0.actor)" }
+    if lines.isEmpty { lines = ["No events."] }
+    if let commands = payload.commands { lines.append("Recorded commands: \(commands.count) (use --json)") }
+    if let next = payload.next { lines.append("More events: use --after \(next)") }
+    return lines.joined(separator: "\n")
   }
 
   static func messageText(_ payload: MessageCommandPayload) -> String {

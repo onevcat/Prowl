@@ -118,6 +118,9 @@ nonisolated public enum CLIErrorCode {
   public static let inboxNotFound = "INBOX_NOT_FOUND"
   public static let inboxFailed = "INBOX_FAILED"
 
+  // Events
+  public static let eventsFailed = "EVENTS_FAILED"
+
   // Message
   /// The target already holds the maximum number of messages that wait for it.
   public static let messageQueueFull = "MESSAGE_QUEUE_FULL"

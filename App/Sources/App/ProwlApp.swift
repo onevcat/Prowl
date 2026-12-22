@@ -1383,7 +1383,14 @@ struct ProwlApp: App {
       },
       runtime: workflowCoordinator
     )
-    return CLICommandRouter(
+    let coordination = terminalManager.agentDispatchStore.coordination
+    #if DEBUG
+      let recorder = CommandRecorder.privateInstance(store: coordination)
+      let eventsHandler = EventsCommandHandler(store: coordination) { try recorder?.commands() }
+    #else
+      let eventsHandler = EventsCommandHandler(store: coordination)
+    #endif
+    let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
       openHandler: openHandler,
       listHandler: listHandler,
@@ -1397,8 +1404,8 @@ struct ProwlApp: App {
       agentsWaitHandler: agentWaitHandler,
       agentsResumeHandler: makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager),
       taskHandler: taskHandler,
-      inboxHandler: InboxCommandHandler(
-        store: terminalManager.agentDispatchStore.coordination, resolveCaller: resolveAgentSignalCaller),
+      inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
+      eventsHandler: eventsHandler,
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
@@ -1416,6 +1423,10 @@ struct ProwlApp: App {
       workflowHandler: workflowHandler,
       canvasHandler: makeCanvasHandler(appStore: appStore, terminalManager: terminalManager)
     )
+    #if DEBUG
+      router.recorder = recorder
+    #endif
+    return router
   }
 
   /// Poll `condition` until it holds or `timeout` passes. Canvas takes a

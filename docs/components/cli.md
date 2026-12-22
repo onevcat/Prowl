@@ -745,6 +745,22 @@ Text output for `inbox`, `inbox read` and the shared task view (`task read`, `ta
 `task return`, `task cancel` and `task move`) preserves line feeds and tabs. It shows other
 control characters as visible escapes such as `\u{1B}`. JSON preserves the original text.
 
+### `prowl events export` (experimental)
+
+Exports the log of coordination changes: tasks, messages, inbox items, agents and workflow
+runs. It is a tool for tests and diagnosis. Agents do not need it to work together.
+
+```bash
+prowl events export --json
+prowl events export --after 1000 --limit 500 --json
+```
+
+Each `.data.events[]` entry has `sequence`, `time`, `actor` (`pane:<uuid>`, `cli:<pid>`,
+`app` or `app.<cause>`), `kind` and `record_id`. An event names a record and never contains the text of a
+message or a task. A page has at most `--limit` events (1–5000, default 1000). When `.data.next`
+is present, pass it as `--after` to get the next page. `.data.commands` appears only in the
+private Debug copies that record acceptance runs. Storage errors give `EVENTS_FAILED`.
+
 ### `prowl profiles list`
 
 Read-only snapshot of every configured Agent Profile, including disabled profiles, in
