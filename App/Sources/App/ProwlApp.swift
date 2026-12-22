@@ -1390,6 +1390,8 @@ struct ProwlApp: App {
       agentsWaitHandler: agentWaitHandler,
       agentsResumeHandler: makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager),
       taskHandler: taskHandler,
+      inboxHandler: InboxCommandHandler(
+        store: terminalManager.agentDispatchStore.coordination, resolveCaller: resolveAgentSignalCaller),
       messageHandler: makeMessageHandler(
         appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),

@@ -17,6 +17,8 @@ struct AgentRecordTests {
     let plainPane = try #require(fixture.state.focusedSurfaceId(in: plainTab))
 
     let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: surfaceID))
+    #expect(fixture.owner.inboxOwner(at: surfaceID) == agentID)
+    #expect(fixture.owner.inboxOwner(at: plainPane) == nil)
     #expect(fixture.manager.agentRecords.agentID(surfaceID: plainPane) == nil)
     #expect(fixture.manager.agentRecords.agentIDsBySurfaceID == [surfaceID: agentID])
     let record = try #require(try fixture.owner.agents(state: .live).first)
@@ -71,6 +73,8 @@ struct AgentRecordTests {
     fixture.state.surfaceAgentStates[ended] = PaneAgentState(detectedAgent: .claude)
     fixture.state.removeAgentEntryIfNeeded(surfaceID: ended)
     #expect(fixture.state.surfaceView(for: ended) != nil)
+    #expect(fixture.owner.inboxOwner(at: closed) == nil)
+    #expect(fixture.owner.inboxOwner(at: ended) == nil)
     // A later agent in the same pane is not the agent of the record.
     fixture.state.onAgentEntryChanged?(try fixture.entry(ended, agent: .claude, session: "later", .exact))
     fixture.state.surfaceAgentStates[ended] = PaneAgentState(detectedAgent: .claude)
@@ -493,6 +497,7 @@ struct AgentRecordTests {
     let fixture = try RecordFixture()
     let pane = try fixture.launch()
     let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    #expect(fixture.owner.inboxOwner(at: pane) == agentID)
     fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
     let handler = fixture.resumeHandler(profile: fixture.profile()) { newPane in
       fixture.reportExactSession("S1", in: newPane)
@@ -502,6 +507,7 @@ struct AgentRecordTests {
 
     #expect(response.ok)
     let newPane = try #require(fixture.launchedPanes.first)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
     #expect(fixture.manager.agentRecords.agentIDsBySurfaceID == [newPane: agentID])
     #expect(
       try fixture.events() == [
@@ -526,6 +532,7 @@ extension AgentRecordTests {
     let owned = try fixture.dispatch("review", to: launched)
     let unowned = try fixture.dispatch("check", to: plain)
 
+    #expect(fixture.owner.inboxOwner(at: launched) == agentID)
     #expect(try fixture.owner.dispatch(id: owned)?.binding?.agentID == agentID)
     #expect(try fixture.owner.dispatch(id: unowned)?.binding?.agentID == nil)
     #expect(fixture.dispatches.snapshot(dispatchID: owned)?.binding?.agentID == agentID)

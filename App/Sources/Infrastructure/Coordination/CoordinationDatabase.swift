@@ -78,10 +78,10 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2", "3", "4"].contains(version) else {
+    guard let version, ["0", "1", "2", "3", "4", "5"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "4" { return }
+    if version == "5" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -105,7 +105,7 @@ nonisolated final class CoordinationDatabase {
             id TEXT PRIMARY KEY, sender TEXT NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL)
           """)
       }
-      if version != "3" {
+      if ["0", "1", "2"].contains(version) {
         try run(
           """
           CREATE TABLE agents(
@@ -114,13 +114,21 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX agent_live ON agents(state) WHERE state = 'live'")
       }
+      if version != "4" {
+        try run(
+          """
+          CREATE TABLE workflow_runs(
+            id TEXT PRIMARY KEY, created TEXT NOT NULL, changed TEXT NOT NULL, state TEXT NOT NULL,
+            finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
+          """)
+      }
       try run(
         """
-        CREATE TABLE workflow_runs(
-          id TEXT PRIMARY KEY, created TEXT NOT NULL, changed TEXT NOT NULL, state TEXT NOT NULL,
-          finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
+        CREATE TABLE inbox_items(
+          id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, header TEXT NOT NULL, body TEXT NOT NULL)
         """)
-      try run("PRAGMA user_version = 4")
+      try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
+      try run("PRAGMA user_version = 5")
     }
   }
 }

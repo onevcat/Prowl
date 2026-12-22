@@ -27,6 +27,7 @@ public enum Command: Codable, Sendable {
   case agentsWait(AgentWaitInput)
   case agentsResume(AgentsResumeInput)
   case task(TaskInput)
+  case inbox(InboxInput)
   case message(MessageInput)
   case profiles(ProfilesInput)
   case profilesRuntimes(ProfilesRuntimesInput)
@@ -65,6 +66,8 @@ public enum Command: Codable, Sendable {
     case .agentsWait: "agents.wait"
     case .agentsResume: "agents.resume"
     case .task(let input): "task." + input.action.rawValue
+    case .inbox(.list): "inbox"
+    case .inbox(.read): "inbox.read"
     case .message: "message"
     case .profiles: "profiles"
     case .profilesRuntimes: "profiles.runtimes"

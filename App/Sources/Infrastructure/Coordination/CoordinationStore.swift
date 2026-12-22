@@ -96,6 +96,18 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   private let storage: WorkflowHistoryStorage
   private let bodies: URL
+  // Never reconstruct a live recipient from a pane saved by a previous process.
+  private var inboxOwners: [UUID: String] = [:]
+
+  func locateInbox(agentID: String, at pane: UUID?) {
+    inboxOwners = inboxOwners.filter { $0.value != agentID }
+    if let pane { inboxOwners[pane] = agentID }
+  }
+
+  func inboxOwner(at pane: UUID) -> String? {
+    inboxOwners[pane]
+  }
+
   /// The workflow runs that this launch marked as interrupted.
   private(set) var interruptedRuns: [UUID] = []
 
@@ -166,7 +178,7 @@ final class CoordinationStore {
       [String(time.timeIntervalSinceReferenceDate), actor, kind, id])
   }
 
-  private func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
+  func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
     let url = bodies.appending(path: name)
     try storage.validate(url, allowMissing: true)
     try Data(text.utf8).write(to: url, options: .withoutOverwriting)
@@ -225,7 +237,7 @@ final class CoordinationStore {
     }
   }
 
-  private func requireChange() throws {
+  func requireChange() throws {
     guard try database.run("SELECT changes()") == [["1"]] else { throw Failure.invalidRecord }
   }
 

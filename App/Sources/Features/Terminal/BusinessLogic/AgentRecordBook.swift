@@ -102,6 +102,7 @@ final class AgentRecordBook {
       agentRecordLogger.warning("Could not store the record of a launched agent.", error: error)
       return
     }
+    store.locateInbox(agentID: record.id, at: surfaceID)
     live[surfaceID] = Live(id: record.id, agent: plan.runtime.agent)
   }
 
@@ -198,9 +199,8 @@ final class AgentRecordBook {
   /// first saw it. The record ends as `agent-exit`.
   func endLiveRecordWithoutAgent(id: String) throws {
     guard let store else { return }
-    if let surfaceID = live.first(where: { $0.value.id == id })?.key, let record = live.removeValue(forKey: surfaceID) {
-      writePendingHookSession(of: record)
-      rememberProcesses(of: record)
+    if let surfaceID = live.first(where: { $0.value.id == id })?.key {
+      _ = removeLiveRecord(at: surfaceID)
     }
     try store.retireAgent(id: id, reason: .agentExit, at: now())
   }
@@ -295,10 +295,16 @@ final class AgentRecordBook {
     if !record.processes.isEmpty { lastProcesses[record.id] = record.processes }
   }
 
-  private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
-    guard let store, let record = live.removeValue(forKey: surfaceID) else { return }
+  private func removeLiveRecord(at surfaceID: UUID) -> Live? {
+    guard let record = live.removeValue(forKey: surfaceID) else { return nil }
+    store?.locateInbox(agentID: record.id, at: nil)
     writePendingHookSession(of: record)
     rememberProcesses(of: record)
+    return record
+  }
+
+  private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
+    guard let store, let record = removeLiveRecord(at: surfaceID) else { return }
     do {
       try store.retireAgent(id: record.id, reason: reason, at: now())
     } catch {

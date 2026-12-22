@@ -134,6 +134,18 @@ enum OutputRenderer {
         return
       }
 
+      if response.command == "inbox", let data = response.data,
+         let payload = try? data.decode(as: InboxListPayload.self)
+      {
+        print(inboxText(payload))
+        return
+      }
+      if response.command == "inbox.read", let data = response.data,
+         let payload = try? data.decode(as: InboxReadPayload.self)
+      {
+        print(inboxReadText(payload))
+        return
+      }
       if response.command == "message",
          let data = response.data,
          let payload = try? data.decode(as: MessageCommandPayload.self)
@@ -566,6 +578,23 @@ enum OutputRenderer {
       "  pane: \(payload.target.pane.id)",
       "  reason: \(payload.record.reason)",
     ].joined(separator: "\n")
+  }
+
+  static func inboxText(_ payload: InboxListPayload) -> String {
+    if payload.items.isEmpty { return "No unread items." }
+    return payload.items.map { item in
+      "\(item.id)  \(item.kind.rawValue) from \(item.sender) (\(item.state.rawValue))"
+    }.joined(separator: "\n")
+  }
+
+  static func inboxReadText(_ payload: InboxReadPayload) -> String {
+    let item = payload.item
+    var lines = ["\(item.id)  \(item.kind.rawValue) from \(item.sender)"]
+    if let task = item.task {
+      lines.append("Task \(task.id), assignment \(task.assignment), submission \(task.submission)")
+    }
+    lines.append(payload.body)
+    return lines.joined(separator: "\n")
   }
 
   static func messageText(_ payload: MessageCommandPayload) -> String {
