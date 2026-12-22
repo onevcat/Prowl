@@ -218,12 +218,23 @@ Mission member (B1a), and A6b. The retention of gone records stays open; a resum
 rows. The config root of the old Profile in the poll that sees a successor (PR 1 review) is
 existing behavior and stays: the record has already ended when that poll publishes.
 
-### Verification (planned)
+### Verification
 
 A `resume` scenario with `close` and `resume` operations and a `resumed` event, in the Swift
 harness and with real panes and the stub, with its quit variants. Unit tests for the arguments
 of the adapters, the state machine, each refusal, a Profile whose model changed, the owner of
 a dispatch (Profile A with X exits, B started by hand in the same pane gets Y, Prowl restarts:
 resuming A resumes X only), two concurrent resumes, and the hook retry with an injected write
-failure. On the final commit, one real resume each of Claude Code and Codex on the cheapest
+failure. On the final code, one real resume each of Claude Code and Codex on the cheapest
 models.
+
+The real resume ran on 2026-12-22 on the mini, in a private bundle with the login of the person:
+Claude Code 2.1.354 with `claude-haiku-5-5`, Codex 0.179.0 with `gpt-6-luna`. Each agent learned a
+word in its first turn. The script closed its pane, called `prowl agents resume` one second later,
+and asked for the word; then it restarted the app, resumed the agent again, and asked once more.
+Both runtimes gave the word both times, with the same agent ID and session ID and without a trust
+question. After the close, the resume took 5.2 s for Claude Code and 6.8 s for Codex; after the
+restart, 0.7 s and 2.3 s.
+
+The first run of this check found the wait for the old process: Codex still ran for four to five
+seconds after the close, and the new `codex resume` stopped at "This conversation is open in another app".
