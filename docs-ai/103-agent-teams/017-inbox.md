@@ -135,7 +135,7 @@ item read before the pointer arrives and a new arrival after the batch.
 Preserve recipient checks and a single read transition per item. Listing
 headers alone must leave the items unread.
 
-## Part 3. Task notices
+## Part 3. Task notices (#1289)
 
 A giver can add `--notify` to an ordinary dispatch or to a prompted Profile
 launch. Issuance requires a live inbox for the caller and saves that agent ID
@@ -161,3 +161,12 @@ older entries. Silent notices use no slots and never produce a reminder.
 
 A pointer can arrive late, so the giver must check the current task before
 acting. An inbox read alone never decides a task.
+
+### Follow-up. Notice visibility
+
+A draft can block automatic delivery indefinitely. The recipient can still
+list the queued item with `prowl inbox --json` and read it by ID. A task
+receipt confirms the transition. It has no field for the other party's
+notification. On move, `status` describes the new assignment pointer only.
+Consider how to show an outstanding notice to its sender without exposing
+the recipient's inbox or draft. Keep this separate from task completion.
