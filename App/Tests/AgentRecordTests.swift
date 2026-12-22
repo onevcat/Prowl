@@ -1,4 +1,5 @@
 import Clocks
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import SQLite3
@@ -167,6 +168,88 @@ struct AgentRecordTests {
   }
 
   // MARK: - Resume
+
+  /// The old process can outlive its closed pane for a few seconds (Codex shuts down gracefully):
+  /// the resume opens its pane only when that process exits, within the budget of `--timeout`.
+  @Test func aResumeWaitsForTheOldProcessOfTheAgentToExit() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    let checks = LockIsolated(0)
+    let checksAtLaunch = LockIsolated<Int?>(nil)
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(),
+      launched: { pane in
+        checksAtLaunch.setValue(checks.value)
+        fixture.reportExactSession("S1", in: pane)
+      },
+      agentProcessRuns: { id in
+        #expect(id == agentID)
+        checks.withValue { $0 += 1 }
+        return checks.value <= 3
+      })
+
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+
+    #expect(response.ok)
+    #expect(checksAtLaunch.value == 4 && fixture.launchedPanes.count == 1)
+
+    // The wait counts against the same budget as the confirmation: a process that exits just at
+    // the end of a 1 s budget leaves no time for the new pane.
+    let (lateID, _) = try fixture.goneRecord()
+    let sleeps = LockIsolated(0)
+    let lateChecks = LockIsolated(0)
+    let late = fixture.resumeHandler(
+      profile: fixture.profile(), clock: CountingClock(sleeps: sleeps),
+      agentProcessRuns: { _ in
+        lateChecks.withValue { $0 += 1 }
+        return lateChecks.value <= 5
+      })
+    let timedOut = await late.handle(envelope: RecordFixture.resume(lateID, timeout: 1))
+    #expect(timedOut.error?.code == CLIErrorCode.agentResumeFailed)
+    #expect(try timedOut.error?.details?.decode(as: AgentsResumeErrorDetails.self).cause == "timeout")
+    #expect(sleeps.value == 5 && fixture.launchedPanes.count == 2)
+  }
+
+  @Test func aResumeWhoseOldProcessDoesNotExitIsRefusedAsLiveAndOpensNoPane() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(), clock: YieldingClock(), agentProcessRuns: { _ in true })
+
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+
+    #expect(response.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(fixture.launchedPanes.isEmpty && !fixture.manager.agentRecords.isResuming(agentID))
+    #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
+  }
+
+  /// The record keeps the last local process of its agent, by pid and start time, after its pane closes.
+  @Test func aGoneRecordRemembersTheLastLocalProcessOfItsAgent() async throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    // This test process stands in for an agent that still runs after its pane closed.
+    fixture.state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude, launchProcess: .local(getpid()))
+    fixture.reportExactSession("S1", in: pane)
+    #expect(!fixture.manager.agentRecords.agentProcessRuns(agentID: agentID))
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    #expect(fixture.manager.agentRecords.agentProcessRuns(agentID: agentID))
+
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock())
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+    #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(fixture.launchedPanes.isEmpty)
+
+    // A pid whose start time differs from the one Prowl saw is another process: the pid was reused.
+    let book = AgentRecordBook(store: fixture.owner, processStartDate: { _ in Date(timeIntervalSince1970: 1) })
+    let surface = UUID()
+    book.launched(RecordFixture.plan(fixture.profileID), surfaceID: surface, in: RecordFixture.worktree)
+    let reusedID = try #require(book.agentID(surfaceID: surface))
+    book.noteProcesses([.local(getpid())], surfaceID: surface)
+    book.agentEnded(surface)
+    #expect(!book.agentProcessRuns(agentID: reusedID))
+  }
 
   @Test func aResumeReusesTheRecordWithTheCurrentProfileSettings() async throws {
     let fixture = try RecordFixture()
@@ -830,7 +913,8 @@ private final class RecordFixture {
     profile: AgentProfile?,
     worktree check: AgentResumeCommandHandler.WorktreeCheck = .ready(RecordFixture.worktree),
     clock: any Clock<Duration> = YieldingClock(),
-    launched: @escaping @MainActor (UUID) -> Void = { _ in }
+    launched: @escaping @MainActor (UUID) -> Void = { _ in },
+    agentProcessRuns: (@MainActor (String) -> Bool)? = nil
   ) -> AgentResumeCommandHandler {
     AgentResumeCommandHandler(
       records: manager.agentRecords,
@@ -859,6 +943,7 @@ private final class RecordFixture {
       resumeDispatches: { [self] agentID, pane, actor in
         manager.resumeAgentDispatches(agentID: agentID, target: target(pane), actor: actor)
       },
+      agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
       clock: clock)
   }
 
@@ -932,6 +1017,19 @@ private final class RecordFixture {
       rows.append((0..<3).map { String(cString: sqlite3_column_text(statement, $0)) })
     }
     return rows
+  }
+}
+
+/// Counts the polls of a handler; each one returns after a yield.
+private struct CountingClock: Clock {
+  let sleeps: LockIsolated<Int>
+  var now: ContinuousClock.Instant { .now }
+  var minimumResolution: Duration { .zero }
+
+  func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
+    try Task.checkCancellation()
+    sleeps.withValue { $0 += 1 }
+    await Task.yield()
   }
 }
 

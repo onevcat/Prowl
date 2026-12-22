@@ -43,6 +43,8 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let paneHandle: @MainActor (UUID) -> Int?
   /// Moves the interrupted dispatches of the agent to its new pane (agent ID, pane, actor).
   private let resumeDispatches: @MainActor (String, UUID, String) -> Void
+  /// True while a process of the gone agent (by ID) still runs: a closed pane does not end its agent at once.
+  private let agentProcessRuns: @MainActor (String) -> Bool
   private let clock: any Clock<Duration>
 
   init(
@@ -53,6 +55,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     launch: @escaping Launch,
     paneHandle: @escaping @MainActor (UUID) -> Int?,
     resumeDispatches: @escaping @MainActor (String, UUID, String) -> Void = { _, _, _ in },
+    agentProcessRuns: @escaping @MainActor (String) -> Bool = { _ in false },
     clock: any Clock<Duration> = ContinuousClock()
   ) {
     self.records = records
@@ -62,6 +65,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.launch = launch
     self.paneHandle = paneHandle
     self.resumeDispatches = resumeDispatches
+    self.agentProcessRuns = agentProcessRuns
     self.clock = clock
   }
 
@@ -136,14 +140,19 @@ final class AgentResumeCommandHandler: CommandHandler {
     }
     defer { records.endResume(agentID: record.id) }
 
+    let timeoutMilliseconds = input.timeoutSeconds * 1_000
+    var waitedMilliseconds: Int
+    switch await waitForOldProcess(of: record.id, timeoutMilliseconds: timeoutMilliseconds) {
+    case .exited(let waited): waitedMilliseconds = waited
+    case .ended(let response): return response
+    }
+
     let surfaceID: UUID
     switch await launch(profile, target, CLIProfileResume(agentID: record.id, sessionID: sessionID)) {
     case .success(let value): surfaceID = value
     case .failure(.invalidArgument(let message)), .failure(.createFailed(let message)):
       return failed(cause: "launch-failed", pane: nil, message: message)
     }
-    let timeoutMilliseconds = input.timeoutSeconds * 1_000
-    var waitedMilliseconds = 0
     while true {
       switch records.resumeProgress(agentID: record.id) {
       case .hosted(let pane):
@@ -162,12 +171,39 @@ final class AgentResumeCommandHandler: CommandHandler {
           cause: "timeout", pane: surfaceID,
           message: "The new pane did not host the agent of the record within \(input.timeoutSeconds) s.")
       }
-      do {
-        try await clock.sleep(for: .milliseconds(Self.pollMilliseconds))
-      } catch {
-        return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.")
+      guard await sleep() else { return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.") }
+      waitedMilliseconds += Self.pollMilliseconds
+    }
+  }
+
+  private enum ProcessWait {
+    case exited(waitedMilliseconds: Int)
+    case ended(CommandResponse)
+  }
+
+  /// The old process can outlive its pane for a few seconds (Codex shuts down gracefully). Two processes on
+  /// one session would conflict, so the new one starts only when the old one exits, within the same budget.
+  private func waitForOldProcess(of agentID: String, timeoutMilliseconds: Int) async -> ProcessWait {
+    var waitedMilliseconds = 0
+    while agentProcessRuns(agentID) {
+      guard waitedMilliseconds < timeoutMilliseconds else {
+        return .ended(refused(.live, "The agent of the record still runs."))
+      }
+      guard await sleep() else {
+        return .ended(failure(code: CLIErrorCode.timeout, message: "The resume was cancelled."))
       }
       waitedMilliseconds += Self.pollMilliseconds
+    }
+    return .exited(waitedMilliseconds: waitedMilliseconds)
+  }
+
+  /// One poll interval; false when the call was cancelled.
+  private func sleep() async -> Bool {
+    do {
+      try await clock.sleep(for: .milliseconds(Self.pollMilliseconds))
+      return true
+    } catch {
+      return false
     }
   }
 

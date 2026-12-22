@@ -84,7 +84,11 @@ call started, and a workflow step, stay as they are
 them: wait on their IDs as before.
 
 A record that is live while its pane has no agent (the agent ended before the detector first
-saw it) ends as `gone` (`agent-exit`) first, and the resume goes on. An app from before
+saw it) ends as `gone` (`agent-exit`) first, and the resume goes on. The old process of the
+agent can outlive its pane for a few seconds (Codex shuts down gracefully after a close). Before
+it opens the new tab, the resume waits until the last local process that Prowl saw for the record
+exits; this wait counts against `--timeout`, and a process that still runs at the end is `live`
+with no pane. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
 success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
 The response schema is `#/$defs/agentsResumeResponse` (errors may carry

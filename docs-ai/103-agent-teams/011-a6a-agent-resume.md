@@ -137,7 +137,11 @@ of existing rows and writes two new events.
   others) is `AGENT_RESUME_UNSUPPORTED`. Every other refusal is `AGENT_RESUME_REFUSED` with
   `details.reason`:
   - `session-unknown`: Prowl never had the session with `exact` confidence;
-  - `live`: the agent of the record still runs;
+  - `live`: the agent of the record still runs. The old process can outlive its pane for a
+    few seconds (Codex shuts down gracefully after a close, and a second `codex resume` on the
+    session waits for the first one to close). Prowl keeps, in memory, the last local processes
+    (pid and start time) of each retired record, and the resume waits for them to exit before it
+    opens the new tab, within the same `--timeout`; a process that still runs at the end is `live`;
   - `pane-live`: `last_pane` exists again (an undone close) **and hosts an agent**. A
     `last_pane` with only a shell does not refuse: the agent crashed or exited, which is the
     usual case for a resume, and the resume opens a new tab as always;

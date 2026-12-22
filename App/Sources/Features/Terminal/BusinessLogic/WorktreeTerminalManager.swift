@@ -1143,7 +1143,7 @@ final class WorktreeTerminalManager {
   }
 
   private func configureAgentObservationCallbacks(_ state: WorktreeTerminalState) {
-    state.onAgentEntryChanged = { [weak self] entry in
+    state.onAgentEntryChanged = { [weak self, weak state] entry in
       guard let self else { return }
       let beganWorking = agentObservationStore.publishAgentChanged(entry)
       refreshEvidenceEpoch(surfaceID: entry.surfaceID)
@@ -1154,6 +1154,9 @@ final class WorktreeTerminalManager {
       }
       heldMessages.targetChanged(entry.surfaceID.uuidString)
       agentRecords.detected(entry)
+      if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
+        agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
+      }
       emit(.agentEntryChanged(entry))
     }
     state.onAgentEntryRemoved = { [weak self, weak state] surfaceID in

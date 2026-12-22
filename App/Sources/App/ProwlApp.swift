@@ -783,7 +783,8 @@ struct ProwlApp: App {
         let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
         guard case .success(let target) = resolver.resolve(.pane(pane.uuidString)) else { return }
         terminalManager.resumeAgentDispatches(agentID: agentID, target: TabResolvedTarget(from: target), actor: actor)
-      }
+      },
+      agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) }
     )
   }
 

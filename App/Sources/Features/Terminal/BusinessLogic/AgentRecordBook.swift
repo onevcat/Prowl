@@ -40,6 +40,8 @@ final class AgentRecordBook {
     /// A hook session whose write failed. The next report and the retirement write it first,
     /// so a failed write does not leave the older session as the latest one.
     var pendingHookSession: String?
+    /// The local processes of the agent (launch and identified), as the detector last saw them.
+    var processes: [LocalProcessGeneration] = []
   }
 
   private struct Resume {
@@ -55,17 +57,22 @@ final class AgentRecordBook {
   private let store: CoordinationStore?
   private let now: @MainActor () -> Date
   private let makeID: @MainActor () -> String
+  private let processStartDate: @MainActor (pid_t) -> Date?
   private var live: [UUID: Live] = [:]
   private var resuming: [String: Resume] = [:]
+  /// The last local processes of each gone record, in memory only: a restart outlives none of them.
+  private var lastProcesses: [String: [LocalProcessGeneration]] = [:]
 
   init(
     store: CoordinationStore?,
     now: @escaping @MainActor () -> Date = Date.init,
-    makeID: @escaping @MainActor () -> String = { UUID().uuidString }
+    makeID: @escaping @MainActor () -> String = { UUID().uuidString },
+    processStartDate: @escaping @MainActor (pid_t) -> Date? = { ProcessDetection.processStartDate(pid: $0) }
   ) {
     self.store = store
     self.now = now
     self.makeID = makeID
+    self.processStartDate = processStartDate
   }
 
   /// False in a second instance: it keeps no records.
@@ -111,6 +118,30 @@ final class AgentRecordBook {
     }
     guard let exactSession, !record.hookOwnsSession else { return }
     saveSession(exactSession, surfaceID: entry.surfaceID, fromHook: false)
+  }
+
+  /// The local processes of the pane's agent (launch first). A known pid keeps its start time, so
+  /// only a new pid reads the system.
+  func noteProcesses(_ processes: [ProcessRef?], surfaceID: UUID) {
+    guard var record = live[surfaceID] else { return }
+    var pids: [pid_t] = []
+    for pid in processes.compactMap({ $0?.localPID }) where !pids.contains(pid) { pids.append(pid) }
+    let next = pids.compactMap { pid in
+      record.processes.first { $0.pid == pid }
+        ?? processStartDate(pid).map { LocalProcessGeneration(pid: pid, startedAt: $0) }
+    }
+    guard next != record.processes else { return }
+    record.processes = next
+    live[surfaceID] = record
+  }
+
+  /// True while a process of the gone record `agentID` still runs. A closed pane does not end its agent at
+  /// once (Codex shuts down for a few seconds), and a resume must not start a second process on the session.
+  func agentProcessRuns(agentID: String) -> Bool {
+    guard let processes = lastProcesses[agentID] else { return false }
+    let running = processes.filter(\.isRunning)
+    lastProcesses[agentID] = running.isEmpty ? nil : running
+    return !running.isEmpty
   }
 
   /// A managed hook of the launch reported its session; Prowl accepts these only as `exact`.
@@ -169,6 +200,7 @@ final class AgentRecordBook {
     guard let store else { return }
     if let surfaceID = live.first(where: { $0.value.id == id })?.key, let record = live.removeValue(forKey: surfaceID) {
       writePendingHookSession(of: record)
+      rememberProcesses(of: record)
     }
     try store.retireAgent(id: id, reason: .agentExit, at: now())
   }
@@ -213,6 +245,7 @@ final class AgentRecordBook {
       return
     }
     live[surfaceID] = Live(id: agentID, agent: resume.agent, sessionID: sessionID, hookOwnsSession: fromHook)
+    lastProcesses.removeValue(forKey: agentID)
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
   }
 
@@ -254,9 +287,14 @@ final class AgentRecordBook {
     }
   }
 
+  private func rememberProcesses(of record: Live) {
+    if !record.processes.isEmpty { lastProcesses[record.id] = record.processes }
+  }
+
   private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
     guard let store, let record = live.removeValue(forKey: surfaceID) else { return }
     writePendingHookSession(of: record)
+    rememberProcesses(of: record)
     do {
       try store.retireAgent(id: record.id, reason: reason, at: now())
     } catch {
