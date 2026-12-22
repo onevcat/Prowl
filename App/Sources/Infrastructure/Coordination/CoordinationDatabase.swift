@@ -2,8 +2,23 @@ import Foundation
 import ProwlCLIShared
 import SQLite3
 
+/// The result code of a failed SQLite call. The log shows it as the error code.
+nonisolated struct SQLiteFailure: Error, Equatable, CustomNSError {
+  static let errorDomain = "SQLite"
+  let code: Int32
+  var errorCode: Int { Int(code) }
+
+  /// Another connection still had the lock at the end of the wait.
+  var isLock: Bool { [SQLITE_BUSY, SQLITE_LOCKED].contains(code & 0xff) }
+}
+
 /// A single connection. The owner holds the folder lock through migration and recovery.
 nonisolated final class CoordinationDatabase {
+  /// A commit waits until every reader releases its lock. The wait is on the main thread, so it
+  /// is short. It is longer while the store opens: a failure there costs the whole session its store.
+  static let openWait: Duration = .seconds(1)
+  static let writeWait: Duration = .milliseconds(100)
+
   private let ownership: WorkflowHistoryLock
   private let handle: OpaquePointer
 
@@ -18,14 +33,22 @@ nonisolated final class CoordinationDatabase {
     try storage.validate(url, allowMissing: true)
     var connection: OpaquePointer?
     let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
-    guard sqlite3_open_v2(url.path, &connection, flags, nil) == SQLITE_OK, let connection else {
+    let result = sqlite3_open_v2(url.path, &connection, flags, nil)
+    guard result == SQLITE_OK, let connection else {
       sqlite3_close(connection)
-      throw CoordinationStore.Failure.database
+      throw SQLiteFailure(code: result)
     }
     handle = connection
+    waitForLocks(Self.openWait)
   }
 
   deinit { sqlite3_close(handle) }
+
+  func waitForLocks(_ limit: Duration) {
+    sqlite3_busy_timeout(handle, Int32(limit / .milliseconds(1)))
+  }
+
+  private var failure: SQLiteFailure { SQLiteFailure(code: sqlite3_extended_errcode(handle)) }
 
   func transaction(_ write: () throws -> Void) throws {
     try run("BEGIN IMMEDIATE")
@@ -43,7 +66,7 @@ nonisolated final class CoordinationDatabase {
   func run(_ sql: String, _ values: [String] = []) throws -> [[String]] {
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-      throw CoordinationStore.Failure.database
+      throw failure
     }
     defer { sqlite3_finalize(statement) }
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -52,7 +75,7 @@ nonisolated final class CoordinationDatabase {
         sqlite3_bind_text(statement, Int32(index + 1), value, Int32(value.utf8.count), transient)
           == SQLITE_OK
       else {
-        throw CoordinationStore.Failure.database
+        throw failure
       }
     }
     var rows: [[String]] = []
@@ -71,17 +94,17 @@ nonisolated final class CoordinationDatabase {
             return text
           })
       case SQLITE_DONE: return rows
-      default: throw CoordinationStore.Failure.database
+      default: throw failure
       }
     }
   }
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2", "3", "4", "5"].contains(version) else {
+    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "5" { return }
+    if version == "7" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -114,7 +137,7 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX agent_live ON agents(state) WHERE state = 'live'")
       }
-      if version != "4" {
+      if ["0", "1", "2", "3"].contains(version) {
         try run(
           """
           CREATE TABLE workflow_runs(
@@ -122,13 +145,29 @@ nonisolated final class CoordinationDatabase {
             finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
           """)
       }
-      try run(
-        """
-        CREATE TABLE inbox_items(
-          id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, header TEXT NOT NULL, body TEXT NOT NULL)
-        """)
-      try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
-      try run("PRAGMA user_version = 5")
+      if version != "5" && version != "6" {
+        try run(
+          """
+          CREATE TABLE inbox_items(
+            id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, header TEXT NOT NULL, body TEXT NOT NULL)
+          """)
+        try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
+      }
+      if version != "6" {
+        try run(
+          """
+          CREATE TABLE questions(
+            id TEXT PRIMARY KEY, asker TEXT NOT NULL, receiver TEXT NOT NULL,
+            task_id TEXT NOT NULL, state TEXT NOT NULL, reply_id TEXT NOT NULL)
+          """)
+        try run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
+      }
+      try run("ALTER TABLE questions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
+      try run("ALTER TABLE questions ADD COLUMN gate_id TEXT NOT NULL DEFAULT ''")
+      try run("ALTER TABLE questions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0")
+      try run("CREATE UNIQUE INDEX forwarded_question ON questions(parent_id) WHERE parent_id != ''")
+      try run("CREATE INDEX questions_due ON questions(receiver) WHERE state = 'open'")
+      try run("PRAGMA user_version = 7")
     }
   }
 }

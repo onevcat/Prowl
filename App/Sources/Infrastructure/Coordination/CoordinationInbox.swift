@@ -44,7 +44,13 @@ extension CoordinationStore {
     return try database.run(
       """
       SELECT header FROM inbox_items
-      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read' \(current) ORDER BY rowid
+      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
+        AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder') OR EXISTS (
+          SELECT 1 FROM questions q WHERE q.id = json_extract(inbox_items.header, '$.question.id')
+            AND q.state = 'open' AND COALESCE(NULLIF(q.gate_id, ''), q.id) = inbox_items.id
+            AND (inbox_items.id = q.id OR NOT EXISTS (
+              SELECT 1 FROM questions child WHERE child.parent_id = q.id AND child.state = 'open'))))
+        \(current) ORDER BY rowid
       """, [agentID]
     ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }
   }
@@ -52,8 +58,12 @@ extension CoordinationStore {
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
-    let body = try readBody(name)
-    let read = try advanceInbox(item, to: .read, actor: Self.actor)
+    let body = item.kind == .withdrawal || item.kind == .noAnswer ? "" : try readBody(name)
+    var current = item
+    if item.kind == .question || item.kind == .reminder, let receipt = item.question {
+      current.question = try question(id: receipt.id).receipt
+    }
+    let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)
   }
 
@@ -62,7 +72,7 @@ extension CoordinationStore {
     _ = try advanceInbox(item, to: .delivered, actor: "app")
   }
 
-  private func inboxEntry(id: String, for agentID: String) throws -> (InboxItem, String)? {
+  func inboxEntry(id: String, for agentID: String) throws -> (InboxItem, String)? {
     guard
       let row = try database.run(
         "SELECT header, body FROM inbox_items WHERE id = ? AND agent_id = ?", [id, agentID]
@@ -79,6 +89,10 @@ extension CoordinationStore {
       try database.run(
         "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
       try requireChange()
+      if item.kind == .reminder, let questionID = item.question?.id {
+        try database.run(
+          "UPDATE questions SET reminded = 1 WHERE id = ? AND gate_id = ? AND state = 'open'", [questionID, item.id])
+      }
       try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
     }
     return next

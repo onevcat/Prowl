@@ -1,5 +1,34 @@
 import Foundation
 
+/// A question can remain open after its inbox item has been read.
+public struct QuestionReceipt: Codable, Sendable, Equatable {
+  public enum State: String, Codable, Sendable {
+    case open
+    case answered
+    case withdrawn
+    case noAnswer = "no_answer"
+  }
+
+  public let id: String
+  public let state: State
+
+  public let parentID: String?
+  public let sentAsMessage: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case id, state
+    case parentID = "parent_id"
+    case sentAsMessage = "sent_as_message"
+  }
+
+  public init(id: String, state: State, parentID: String? = nil, sentAsMessage: Bool? = nil) {
+    self.sentAsMessage = sentAsMessage
+    self.parentID = parentID
+    self.id = id
+    self.state = state
+  }
+}
+
 public enum InboxInput: Codable, Sendable, Equatable {
   case list
   case read(String)
@@ -9,6 +38,11 @@ public enum InboxInput: Codable, Sendable, Equatable {
 public struct InboxItem: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
     case message
+    case question
+    case reply
+    case withdrawal
+    case reminder
+    case noAnswer = "no_answer"
     case submission
     case accepted
     case moved
@@ -38,6 +72,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   public let senderAgentID: String?
   public let wake: Bool
   public let task: TaskVersion?
+  public var question: QuestionReceipt?
   public var state: State
 
   public init(
@@ -53,7 +88,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, kind, sender, wake, task, state
+    case id, kind, sender, wake, task, state, question
     case senderAgentID = "sender_agent_id"
   }
 }

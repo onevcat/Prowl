@@ -3806,6 +3806,35 @@
         }
       ]
     },
+    "questionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sent_as_message": {
+          "const": true
+        },
+        "state": {
+          "enum": [
+            "open",
+            "answered",
+            "withdrawn",
+            "no_answer"
+          ]
+        }
+      }
+    },
     "inboxItem": {
       "type": "object",
       "additionalProperties": false,
@@ -3823,6 +3852,11 @@
         "kind": {
           "enum": [
             "message",
+            "question",
+            "reply",
+            "withdrawal",
+            "reminder",
+            "no_answer",
             "submission",
             "accepted",
             "moved"
@@ -3843,6 +3877,9 @@
         },
         "sender_agent_id": {
           "type": "string"
+        },
+        "question": {
+          "$ref": "#/$defs/questionReceipt"
         },
         "task": {
           "type": "object",
@@ -4174,7 +4211,14 @@
               "const": "prowl.cli.message.v1"
             },
             "data": {
-              "$ref": "#/$defs/messageData"
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/messageData"
+                },
+                {
+                  "$ref": "#/$defs/questionReceipt"
+                }
+              ]
             }
           }
         },
@@ -7967,6 +8011,7 @@
           ]
         },
         "facts": {
+          "description": "Best-effort Git sample at submission. An omitted field is unknown. Only an explicit changed_files of 0 means no changes were detected.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

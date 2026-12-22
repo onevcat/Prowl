@@ -153,7 +153,7 @@ struct CoordinationStoreTests {
       #expect(try store.heldMessages().isEmpty)
     }
     let database = try CoordinationDatabase(directory: directory)
-    #expect(try database.run("PRAGMA user_version") == [["5"]])
+    #expect(try database.run("PRAGMA user_version") == [["7"]])
     #expect(try database.run("SELECT count(*) FROM agents") == [["0"]])
     #expect(
       try database.run("SELECT kind, actor FROM events ORDER BY sequence") == [
@@ -188,7 +188,7 @@ struct CoordinationStoreTests {
       }
       #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
       #expect(try owner.dispatch(id: id)?.record.state == .pending)
-      #expect(throws: CoordinationStore.Failure.database) {
+      #expect(throws: SQLiteFailure.self) {
         try owner.hold(.init(id: "h", sender: "s", target: "t", text: "not saved"))
       }
       #expect(try owner.heldMessages().isEmpty)
@@ -538,7 +538,7 @@ extension CoordinationStoreTests {
       }
     }
     let database = try CoordinationDatabase(directory: directory)
-    #expect(try database.run("PRAGMA user_version") == [["5"]])
+    #expect(try database.run("PRAGMA user_version") == [["7"]])
     #expect(try database.run("SELECT state FROM dispatches WHERE id = 'old'") == [["completed"]])
     #expect(
       try database.run("SELECT kind, actor FROM events ORDER BY sequence") == [

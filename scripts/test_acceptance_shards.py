@@ -106,10 +106,11 @@ class TestManifest(unittest.TestCase):
             ran.append(label)
             if len(ran) == 2:
                 raise AssertionError("second run")
+            return {"complete": 1} if label == "adjudicate" else {}
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
              patch.object(run, "run_scenario", scenario), patch.object(run, "Path", lambda path: Path(tmp) / path), \
-             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2"}), \
+             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2", "GITHUB_STEP_SUMMARY": ""}), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(AssertionError, error):
                 run.run_pack(Path("Debug.app"), run.scenario_names(), **options)
@@ -122,22 +123,145 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(record, manifest(0, ran[:1], attempt=2, finished=False, failed=ran[1:]))
 
     def test_the_full_set_continues_after_a_failure_and_still_fails(self):
-        ran, record = self.run_pack("1 runs failed: ", shard=(0, 1), every=True)
+        ran, record = self.run_pack("Acceptance failed: ", shard=(0, 1), every=True)
         plan = run.plan(run.scenario_names(), every=True)
         self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
         self.assertEqual(record, manifest(0, [ran[0], *ran[2:]], count=1, attempt=2, failed=[ran[1]]))
 
+    def test_the_shards_of_the_full_set_run_everything_once(self):
+        plan = run.plan(run.scenario_names(), every=True)
+        for count in (1, 2, 3):
+            ran, manifests = [], []
+
+            def scenario(bundle, output, stub, case, label, prefix, export, tag):
+                ran.append(label)
+                return {"complete": 1}
+
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(run, "compile_stub"), patch.object(run, "run_scenario", scenario), \
+                 patch.object(run, "Path", lambda path: Path(tmp) / path), \
+                 patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": ""}), redirect_stdout(io.StringIO()):
+                for index in range(count):
+                    run.run_pack(None, run.scenario_names(), shard=(index, count), every=True)
+                    manifests.append(json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text()))
+                self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
+                self.assertEqual(report.summary(plan, manifests), f"{len(ran)} of {len(ran)} runs passed")
+                self.assertEqual(report.findings(plan, manifests), [])
+
+    def test_an_unrelated_failure_keeps_the_facts_summary(self):
+        for every in (False, True):
+            with self.subTest(every=every), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary"
+                names = ["adjudicate", "two-workers"]
+                labels = run.plan(names, every)["adjudicate"]
+
+                def scenario(bundle, output, stub, case, label, prefix, export, tag):
+                    if label == "two-workers":
+                        raise AssertionError("two-workers failed")
+                    return {"complete": 1} if label in labels else {}
+
+                with patch.object(run, "compile_stub"), patch.object(run, "run_scenario", scenario), \
+                     patch.object(run, "Path", lambda path: Path(tmp) / path), \
+                     patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                     redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()), \
+                     self.assertRaisesRegex(AssertionError, "two-workers"):
+                    run.run_pack(None, names, shard=(0, 1), every=every)
+                expected = f"checked={len(labels)} unknown=0 complete={len(labels)}"
+                self.assertIn(expected, output.getvalue())
+                self.assertEqual(summary.read_text().strip(), "Git facts: " + expected)
+                record = json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
+                self.assertEqual(record["failed"], ["two-workers"])
+                self.assertEqual(record["finished"], every)
+
+    def test_no_complete_sample_is_a_failed_check_in_a_finished_pack(self):
+        names = ["adjudicate"]
+        plan = run.plan(names, every=True)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
+             patch.object(run, "run_scenario", return_value={"unknown": 1}), \
+             patch.object(run, "Path", lambda path: Path(tmp) / path), \
+             patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}), \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(AssertionError, "No complete Git facts"):
+                run.run_pack(None, names, shard=(0, 1), every=True)
+            record = json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
+        self.assertEqual(record["passed"], plan["adjudicate"])
+        self.assertEqual(report.findings(plan, [record]),
+                         ["Shard 0 failed: No complete Git facts for any adjudicate submission"])
+        self.assertIn("No complete Git facts", str(shards.problems(plan, [record])))
+
 
 class TestReport(unittest.TestCase):
-    def test_the_text_names_the_failed_runs_the_commit_and_the_log(self):
-        text = report.body(manifest(0, ["a"], failed=["b", "c quit after d"]), "abc123", "https://example.com/1")
-        for part in ("- `b`\n- `c quit after d`", "abc123", "https://example.com/1"):
-            self.assertIn(part, text)
-        self.assertNotIn("stopped", text)
+    # Two shards: "a" and its restart in shard 0, "b" and "c" in shard 1.
+    plan = {"a": ["a", "a quit after 1"], "b": ["b"], "c": ["c"]}
+    first, second = manifest(0, ["a", "a quit after 1"], count=2), manifest(1, ["b", "c"], count=2)
 
-    def test_a_run_without_an_end_says_so(self):
-        self.assertIn("stopped before the end", report.body(manifest(0, ["a"], finished=False), "abc", "url"))
-        self.assertIn("No manifest was available", report.body(None, "abc", "url"))
+    def test_the_text_names_the_count_the_problems_the_commit_and_the_log(self):
+        text = report.body("3 of 4 runs passed", ["Shard 1 failed: c"], "abc123", "https://example.com/1")
+        for part in ("3 of 4 runs passed", "- Shard 1 failed: c", "abc123", "https://example.com/1"):
+            self.assertIn(part, text)
+
+    def test_failures_of_all_shards_are_in_one_list(self):
+        manifests = [manifest(1, ["b"], count=2, failed=["c"]),
+                     manifest(0, ["a"], count=2, failed=["a quit after 1"])]
+        self.assertEqual(report.findings(self.plan, manifests),
+                         ["Shard 0 failed: a quit after 1", "Shard 1 failed: c"])
+        self.assertEqual(report.summary(self.plan, manifests), "2 of 4 runs passed")
+
+    def test_a_shard_that_stopped_does_not_hide_a_failure(self):
+        stopped = manifest(1, [], count=2, finished=False, failed=["b"])
+        self.assertEqual(report.findings(self.plan, [self.first, stopped]), [
+            "Shard 1 failed: b", "Shard 1 did not finish: 0 of 2 runs passed"])
+
+    def test_a_shard_without_a_manifest_is_named(self):
+        self.assertEqual(report.findings(self.plan, [self.first]),
+                         ["Shard 1 left no manifest: 2 runs have no result"])
+        self.assertEqual(report.summary(self.plan, [self.first]), "2 of 4 runs passed")
+        self.assertEqual(report.findings(self.plan, []), ["No shard left a manifest"])
+        self.assertEqual(report.summary(self.plan, []), "0 of 4 runs passed")
+
+    def test_a_rerun_of_one_shard_replaces_only_its_earlier_result(self):
+        failed = manifest(1, ["b"], count=2, failed=["c"])
+        rerun = manifest(1, ["b", "c"], count=2, attempt=2)
+        self.assertEqual(report.findings(self.plan, [rerun, self.first, failed]), [])
+        self.assertEqual(report.summary(self.plan, [rerun, self.first, failed]), "4 of 4 runs passed")
+
+    def test_a_wrong_split_is_a_problem(self):
+        self.assertEqual(report.findings(self.plan, [self.first, manifest(1, ["b"], count=2)]),
+                         ["No shard ran: c"])
+
+    def main(self, manifests, *options):
+        """Run the command on downloaded artifacts. Return its exit code, the job summary and the issue text."""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "publish") as publish, \
+             patch.object(report.run, "plan", return_value=self.plan) as plan, \
+             patch.dict(report.os.environ, {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}), \
+             redirect_stdout(io.StringIO()):
+            for index, record in enumerate(manifests):
+                folder = Path(tmp) / "logs" / str(index)
+                folder.mkdir(parents=True)
+                (folder / "manifest.json").write_text(json.dumps(record))
+            code = report.main([str(Path(tmp) / "logs"), "abc123", "https://example.com/1", *options])
+            self.assertTrue(plan.call_args.kwargs["every"])
+            return code, (Path(tmp) / "summary").read_text(), publish.call_args and publish.call_args.args[0]
+
+    def test_a_run_that_passed_writes_only_the_count(self):
+        self.assertEqual(self.main([self.first, self.second], "--jobs", "success", "--issue"),
+                         (0, "4 of 4 runs passed\n", None))
+
+    def test_a_failed_run_is_published_only_with_the_issue_option(self):
+        manifests = [self.first, manifest(1, ["b"], count=2, failed=["c"])]
+        code, summary, issue = self.main(manifests, "--jobs", "failure", "--issue")
+        self.assertEqual(code, 1)
+        self.assertIn("- Shard 1 failed: c", issue)
+        self.assertEqual(summary.strip(), issue.strip())
+        self.assertEqual(self.main(manifests, "--jobs", "failure")[::2], (1, None))
+
+    def test_a_failed_job_without_a_recorded_failure_is_not_a_success(self):
+        # A rerun can fail in its build. Then the manifest of the earlier attempt is the newest.
+        for result in ("failure", "cancelled"):
+            with self.subTest(result=result):
+                code, _, issue = self.main([self.first, self.second], "--jobs", result, "--issue")
+                self.assertEqual(code, 1)
+                self.assertIn("Read the job logs", issue)
 
     def test_an_open_issue_gets_a_comment_and_no_second_issue(self):
         for issues, command in (([dict(number=7, title=report.TITLE)], ["gh", "issue", "comment", "7"]),

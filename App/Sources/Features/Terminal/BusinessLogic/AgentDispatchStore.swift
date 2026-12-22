@@ -528,14 +528,16 @@ final class AgentDispatchStore {
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
     }
-    let result = try applyTaskChange(change, from: current, caller: caller, prompt: prompt)
+    let result = try applyTaskChange(
+      change, from: current, caller: caller, agentID: liveAgentID(caller), prompt: prompt)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
   }
 
   private func applyTaskChange(
-    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, prompt: String? = nil
+    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, agentID: String?,
+    sender: String? = nil, prompt: String? = nil
   ) throws
     -> AgentDispatchMutationResult
   {
@@ -543,9 +545,11 @@ final class AgentDispatchStore {
     let actor = "pane:" + caller.uuidString
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
     let notice = current.binding.flatMap {
-      change.notice(previous: $0, actor: actor, senderAgentID: liveAgentID(caller))
+      change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
     }
-    try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor, notice: notice) }
+    try persist {
+      try $0.applyTaskChange(change, from: current.record.state, actor: actor, agentID: agentID, notice: notice)
+    }
     // A move can reactivate a detached receipt, including one evicted by a later answer.
     if change.snapshot.record.state == .pending {
       if entries[id] == nil { entries[id] = Entry(snapshot: change.snapshot, prompt: prompt) }
@@ -572,12 +576,32 @@ final class AgentDispatchStore {
     candidates[id] == nil && deferred[id] == nil
   }
 
+  struct TaskSubmitter {
+    let pane: UUID
+    let agentID: String?
+    let label: String?
+  }
+
+  func submitter(in pane: UUID, label: String? = nil) -> TaskSubmitter {
+    TaskSubmitter(pane: pane, agentID: liveAgentID(pane) ?? coordination?.inboxOwner(at: pane), label: label)
+  }
+
   func answerTask(
     id: String, caller: UUID, assignment: Int, outcome: DispatchCompletionOutcome, summary: String,
     facts: TaskFacts = .init()
   )
     throws -> AgentDispatchMutationResult
   {
+    try answerTask(
+      id: id, submitter: submitter(in: caller), assignment: assignment, outcome: outcome, summary: summary, facts: facts
+    )
+  }
+
+  func answerTask(
+    id: String, submitter: TaskSubmitter, assignment: Int, outcome: DispatchCompletionOutcome, summary: String,
+    facts: TaskFacts = .init()
+  ) throws -> AgentDispatchMutationResult {
+    let caller = submitter.pane
     guard deferred[id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     let item = try ownedTask(id: id, caller: caller)
     let effect = try CoordinationMachine(snapshot: item).apply(.answer(caller, assignment, outcome, summary), at: now())
@@ -591,7 +615,8 @@ final class AgentDispatchStore {
       ]
     binding.task = task
     let change = TaskChange(snapshot: .init(record: record, binding: binding), kind: "completed", body: (name, summary))
-    return try applyTaskChange(change, from: item, caller: caller)
+    return try applyTaskChange(
+      change, from: item, caller: caller, agentID: submitter.agentID, sender: submitter.label)
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.

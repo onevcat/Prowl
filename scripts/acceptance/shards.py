@@ -55,19 +55,29 @@ class Manifest:
         draft.replace(self.path)
 
 
-def problems(plan, manifests):
-    """Compare the newest manifest of each shard with the plan.
+def newest_manifests(manifests):
+    """Return the number of shards and the newest manifest of each one.
 
     "Re-run failed jobs" repeats only some shards. The others keep the manifest of an earlier
     attempt, so two attempts of one shard are not a duplicate.
     """
-    if not manifests:
-        return ["No shard left a manifest. Read the build jobs."]
     count = max(manifests, key=lambda manifest: manifest["attempt"])["count"]
     newest = {}
     for manifest in sorted(manifests, key=lambda manifest: manifest["attempt"]):
         if manifest["count"] == count:
             newest[manifest["shard"]] = manifest
+    return count, newest
+
+
+def read_manifests(root):
+    return [json.loads(path.read_text()) for path in Path(root).glob("**/manifest.json")]
+
+
+def problems(plan, manifests):
+    """Compare the newest manifest of each shard with the plan."""
+    if not manifests:
+        return ["No shard left a manifest. Read the build jobs."]
+    count, newest = newest_manifests(manifests)
     unfinished = []
     for shard in range(count):
         manifest = newest.get(shard)
@@ -78,6 +88,10 @@ def problems(plan, manifests):
                               f"{len(manifest['passed'])} runs passed. Read job build ({shard}).")
     if unfinished:
         return unfinished
+    failures = [f"Shard {index} failed: {label}" for index, manifest in newest.items()
+                for label in manifest["failed"]]
+    if failures:
+        return failures
     expected = {label for labels in plan.values() for label in labels}
     passed = Counter(label for manifest in newest.values() for label in manifest["passed"])
     return ([f"No shard ran: {label}" for label in sorted(expected - passed.keys())]
@@ -90,8 +104,7 @@ def main(root):
     from acceptance import run
 
     plan = run.plan(run.scenario_names())
-    manifests = [json.loads(path.read_text()) for path in Path(root).glob("**/manifest.json")]
-    found = problems(plan, manifests)
+    found = problems(plan, read_manifests(root))
     for problem in found:
         print(f"::error title=Coordination acceptance::{problem}")
     if not found:

@@ -152,6 +152,14 @@ extension WorktreeTerminalState {
       text, composer: composer, inputGeneration: surface.inputGeneration, adapter: adapter) == true
   }
 
+  /// Recent keystrokes delay delivery, but only an actual draft excuses a turn.
+  func isComposerClearForTurnEnd(surfaceID: UUID) -> Bool {
+    guard let surface = surfaces[surfaceID], !surface.hasMarkedText() else { return false }
+    guard let adapter = composerAdapter(for: surfaceID) else { return true }
+    if case .empty? = composerReading(of: surface, adapter: adapter) { return true }
+    return false
+  }
+
   /// Why `text` cannot go into the agent's input box now, or nil. Pass `text` so a box that
   /// already holds it (an earlier delivery left it without Enter) does not count as a draft.
   /// Under `replace`, a draft the agent can clear is not a refusal either: the delivery clears it.

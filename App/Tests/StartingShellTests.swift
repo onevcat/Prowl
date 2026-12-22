@@ -102,6 +102,78 @@ nonisolated struct StartingShellTests {
 
     #expect(!pane.hasEnded)
   }
+
+  @Test func aLoginThatDidNotStartItsShellEndsAfterTheLimit() throws {
+    let pane = try LoginPane.stoppedBeforeTheShell()
+    defer { pane.end() }
+
+    StartingShell.hangUp([pane.foregroundGroup], timeout: .milliseconds(50), killTimeout: .seconds(10))
+
+    #expect(pane.hasEnded)
+  }
+
+  @Test func aLoginWithAShellInItsOwnGroupIsNotKilled() throws {
+    // A shell makes its own group first and takes the terminal after that. Stay between the two.
+    let pane = try LoginPane(
+      waitingIn: "",
+      then: "exec /usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV' /bin/bash --norc -c ': > ready; read _ < gate'")
+    defer { pane.end() }
+    pane.openGate()
+    try #require(pane.waitUntil { pane.hasFile("ready") })
+    let shell = try #require(StartingShell.children(pane.login)?.first?.kp_proc.p_pid)
+    defer { kill(shell, SIGKILL) }
+    #expect(getpgid(shell) == shell)
+    #expect(pane.foregroundGroup() == pane.login)
+    #expect(StartingShell.processes(KERN_PROC_PGRP, pane.login).count == 1)
+    // This `login` ends at the hangup, so stop it to reach the limit.
+    try #require(pane.stopLogin())
+
+    StartingShell.hangUp([pane.foregroundGroup], timeout: .milliseconds(50))
+
+    #expect(!pane.hasEnded)
+    #expect(kill(shell, 0) == 0)
+  }
+
+  // The hidden terminal of a mirrored pane runs its program without `login`.
+  @Test func aProgramWithoutLoginIsNotKilled() throws {
+    let pane = try LoginPane(waitingIn: "trap '' HUP; ", usesLogin: false)
+    defer { pane.end() }
+    try #require(pane.waitUntilTheShellWaits())
+    #expect(StartingShell.processes(KERN_PROC_PGRP, pane.login).count == 1)
+
+    StartingShell.hangUp([pane.foregroundGroup], timeout: .milliseconds(50))
+
+    #expect(!pane.hasEnded)
+  }
+
+  @Test func onlyALoginThatThisProcessStartedCanBeKilled() throws {
+    let pane = try LoginPane(waitingIn: "")
+    defer { pane.end() }
+    try #require(pane.waitUntilTheShellWaits())
+    let login = try #require(StartingShell.processes(KERN_PROC_PID, pane.login).first)
+    let shell = try #require(StartingShell.children(pane.login)?.first)
+    let this = try #require(StartingShell.processes(KERN_PROC_PID, getpid()).first)
+
+    #expect(StartingShell.isOwnLogin(login))
+    #expect(!StartingShell.isOwnLogin(shell))
+    #expect(!StartingShell.isOwnLogin(this))
+    // A `login` of another app: each terminal app starts it as its own child.
+    #expect(!StartingShell.isOwnLogin(login, parent: getppid()))
+    // An earlier `login` with the same process ID.
+    var earlier = login
+    earlier.kp_proc.p_un.__p_starttime.tv_sec -= 1
+    #expect(!StartingShell.isOwnLogin(earlier))
+  }
+
+  @Test func aChildThatCannotBeDescribedIsNotReadAsNoChild() throws {
+    let pane = try LoginPane(waitingIn: "")
+    defer { pane.end() }
+    try #require(pane.waitUntilTheShellWaits())
+
+    #expect(StartingShell.children(pane.login)?.count == 1)
+    #expect(StartingShell.children(pane.login, describe: { _ in nil }) == nil)
+    #expect(StartingShell.children(getpid(), describe: { _ in nil }) == nil)
+  }
 }
 
 /// A `login` session on its own terminal, with its output read as Ghostty does.
@@ -113,13 +185,33 @@ private nonisolated final class LoginPane: @unchecked Sendable {
   private let readerEnded = DispatchSemaphore(value: 0)
   private var isTerminalOpen = true
 
-  init(waitingIn prefix: String, then command: String = "exec -l /bin/zsh -f") throws {
+  /// A `login` that a stop signal holds before it starts the shell, as on a slow computer.
+  static func stoppedBeforeTheShell() throws -> LoginPane {
+    // `login` can start the shell before the signal arrives, so try again with a new one.
+    for _ in 0..<20 {
+      let pane = try LoginPane(waitingIn: "")
+      let deadline = ContinuousClock.now + .seconds(5)
+      while !pane.loginIgnoresTheHangup, ContinuousClock.now < deadline {}
+      if pane.stopLogin(), StartingShell.processes(KERN_PROC_PGRP, pane.login).count == 1,
+        pane.foregroundGroup() == pane.login
+      {
+        return pane
+      }
+      pane.end()
+    }
+    throw CocoaError(.executableLoad)
+  }
+
+  init(
+    waitingIn prefix: String, then command: String = "exec -l /bin/zsh -f", usesLogin: Bool = true
+  ) throws {
     folder = FileManager.default.temporaryDirectory.appending(path: "prowl-login-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try #require(mkfifo(folder.appending(path: "gate").path, 0o600) == 0)
     // Only shell builtins, so that no other program is in the process group.
     let script = "\(prefix)cd '\(folder.path)'; : > waits; read _ < gate; \(command)"
-    let arguments = ["/usr/bin/login", "-flp", NSUserName(), "/bin/bash", "--noprofile", "--norc", "-c", script]
+    let shell = ["/bin/bash", "--noprofile", "--norc", "-c", script]
+    let arguments = usesLogin ? ["/usr/bin/login", "-flp", NSUserName()] + shell : shell
     var argv = arguments.map { strdup($0) } + [nil]
     defer { for argument in argv { free(argument) } }
     // The tests run on a dispatch thread, which blocks most signals. A child inherits the mask.
@@ -158,6 +250,18 @@ private nonisolated final class LoginPane: @unchecked Sendable {
     }
   }
 
+  func stopLogin() -> Bool {
+    kill(login, SIGSTOP)
+    return waitUntil {
+      StartingShell.processes(KERN_PROC_PID, login).first.map { Int32($0.kp_proc.p_stat) == SSTOP } ?? false
+    }
+  }
+
+  private var loginIgnoresTheHangup: Bool {
+    let ignored = StartingShell.processes(KERN_PROC_PID, login).first?.kp_proc.p_sigignore ?? 0
+    return ignored & (1 << (SIGHUP - 1)) != 0
+  }
+
   func foregroundGroup() -> pid_t? {
     let group = tcgetpgrp(primary)
     return group > 0 ? group : nil
@@ -173,8 +277,12 @@ private nonisolated final class LoginPane: @unchecked Sendable {
   }
 
   func waitUntilTheShellWaits() -> Bool {
-    waitUntil { FileManager.default.fileExists(atPath: folder.appending(path: "waits").path) }
+    waitUntil { hasFile("waits") }
       && foregroundGroup() == login
+  }
+
+  func hasFile(_ name: String) -> Bool {
+    FileManager.default.fileExists(atPath: folder.appending(path: name).path)
   }
 
   func openGate() {

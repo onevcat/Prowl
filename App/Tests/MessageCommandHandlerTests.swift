@@ -64,6 +64,32 @@ struct MessageCommandHandlerTests {
 
   // MARK: - Handler
 
+  @Test func aQuestionNeedsTwoInboxesAndNeverFallsBackToInline() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = UUID()
+    fixture.caller = CallerPane(worktreeID: "w1", surfaceID: pane)
+    #expect(await fixture.ask().error?.code == CLIErrorCode.inboxContextRequired)
+    store.locateInbox(agentID: "lead", at: pane)
+    let denied = await fixture.ask()
+    #expect(denied.error?.message.contains("ordinary prowl message") == true)
+    #expect(fixture.delivered.isEmpty)
+    try fixture.registerInbox(in: store)
+    store.offerQuestion = { [weak fixture] in fixture?.queue.offerNotice($0) }
+    fixture.readiness = .blocked(state: "permission")
+    let result = await fixture.ask()
+    let question = try #require(result.data).decode(as: QuestionReceipt.self)
+    #expect(question.state == .open)
+    #expect(try store.unreadInbox(for: "worker").first?.id == question.id)
+    _ = try store.withdrawQuestion(id: question.id, by: "lead")
+    fixture.readiness = .ready
+    await fixture.queue.flushAll()
+    #expect(fixture.delivered.isEmpty)
+    #expect(fixture.queue.messages(for: fixture.target.paneID).isEmpty)
+  }
+
   @Test func workingAgentGetsTheLineAtOnce() async throws {
     let fixture = Fixture()
     let response = await fixture.send("status: green")
@@ -902,6 +928,13 @@ private final class Fixture {
     try queue.enqueue(
       .init(id: id, sender: "driver", target: target.paneID, text: AgentDispatchPrompt.pointer(id: id), isTask: true))
     return id
+  }
+
+  func ask() async -> CommandResponse {
+    let input = MessageInput(question: .ask(pane: target.paneID, task: nil), text: "Which?")
+    return await handler.handle(
+      envelope: CommandEnvelope(output: .json, command: .message(input)),
+      context: CLICommandContext(callerProcessID: 42))
   }
 
   func send(_ text: String, context: CLICommandContext = CLICommandContext()) async -> CommandResponse {

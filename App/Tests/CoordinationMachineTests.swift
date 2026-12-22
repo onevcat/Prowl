@@ -92,6 +92,7 @@ struct CoordinationMachineTests {
 }
 
 private struct Scenario: Decodable {
+  let trace: String?
   let deliveryStops: [String]?
   let version: Int
   let roles: [String]
@@ -109,7 +110,7 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
-        "adjudicate", "inbox-states",
+        "adjudicate", "inbox-states", "questions",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -674,6 +675,13 @@ extension CoordinationMachineTests {
     for file in try Scenario.files() {
       let scenario = try JSONDecoder().decode(Scenario.self, from: Data(contentsOf: file))
       try #require(!scenario.events.isEmpty)
+      if scenario.trace == "questions" {
+        for count in 1...scenario.events.count {
+          let trace = QuestionTrace(worker: fixtureBinding("worker"))
+          try await trace.play(steps: scenario.steps, events: Array(scenario.events.prefix(count)))
+        }
+        continue
+      }
       #if DEBUG
         if let stops = scenario.deliveryStops {
           try await InboxTrace(scenario, binding: fixtureBinding("worker")).play(prefix: nil)

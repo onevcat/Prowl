@@ -99,14 +99,14 @@ final class MessageCommandHandler: CommandHandler {
       let empty = input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       return failure(code: empty ? CLIErrorCode.emptyInput : CLIErrorCode.invalidArgument, message: message)
     }
+    if let question = input.question {
+      return handleQuestion(question, text: input.text, context: context)
+    }
     let target: TabResolvedTarget
-    switch resolveTarget(input.pane) {
-    case .failure(.notFound(let message)):
-      return failure(code: CLIErrorCode.targetNotFound, message: message)
-    case .failure(.notUnique(let message)):
-      return failure(code: CLIErrorCode.targetNotUnique, message: message)
-    case .success(let resolved):
-      target = resolved
+    do {
+      target = try resolveTarget(input.pane).get()
+    } catch {
+      return targetFailure(error)
     }
     let caller = context.callerProcessID == nil ? nil : resolveCaller(context)
     if let caller, caller.surfaceID.uuidString == target.paneID {
@@ -117,15 +117,7 @@ final class MessageCommandHandler: CommandHandler {
     let owner = queue.inboxOwner(target.paneID)
     let line = owner == nil ? AgentMessageLine.render(sender: sender, body: input.text) : InboxPointer.line([id])
     let readiness = readiness(target, line)
-    switch readiness {
-    case .gone:
-      return failure(code: CLIErrorCode.agentGone, message: "The selected agent pane is gone.")
-    case .noAgent:
-      return failure(
-        code: CLIErrorCode.agentNotFound, message: "The selected pane hosts no detected agent to send the message to.")
-    case .blocked, .inputRefused, .ready:
-      break
-    }
+    if let error = unavailable(readiness) { return error }
     if let owner {
       let item = InboxItem(
         id: id, kind: .message, sender: sender,
@@ -154,6 +146,90 @@ final class MessageCommandHandler: CommandHandler {
         message:
           "The message delivery is unconfirmed. Its text may remain in the target pane; check it before retrying."
       )
+    }
+  }
+
+  private func targetFailure(_ error: TargetResolverError) -> CommandResponse {
+    switch error {
+    case .notFound(let message):
+      return failure(code: CLIErrorCode.targetNotFound, message: message)
+    case .notUnique(let message):
+      return failure(code: CLIErrorCode.targetNotUnique, message: message)
+    }
+  }
+
+  private func unavailable(_ readiness: AgentInputReadiness) -> CommandResponse? {
+    switch readiness {
+    case .gone:
+      return failure(code: CLIErrorCode.agentGone, message: "The selected agent pane is gone.")
+    case .noAgent:
+      return failure(
+        code: CLIErrorCode.agentNotFound, message: "The selected pane hosts no detected agent to send the message to.")
+    case .blocked, .inputRefused, .ready:
+      return nil
+    }
+  }
+
+  private func handleQuestion(
+    _ action: MessageInput.Question, text: String, context: CLICommandContext
+  ) -> CommandResponse {
+    guard let store = queue.store else {
+      return failure(code: CLIErrorCode.messageFailed, message: "Coordination storage is unavailable in this instance.")
+    }
+    let needsInbox =
+      "Tracking a reply requires two inboxes. Use ordinary prowl message without --ask for information."
+    guard context.callerProcessID != nil, let caller = resolveCaller(context),
+      let agent = store.inboxOwner(at: caller.surfaceID)
+    else { return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox) }
+    let sender = AgentMessageLine.sender(senderLabel(caller))
+    do {
+      let receipt: QuestionReceipt
+      switch action {
+      case .ask(let pane, let task):
+        let target = try resolveTarget(pane).get()
+        guard let receiver = queue.inboxOwner(target.paneID) else {
+          return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox)
+        }
+        guard agent != receiver else {
+          return failure(code: CLIErrorCode.invalidArgument, message: "An agent cannot ask itself.")
+        }
+        let id = makeID()
+        if let error = unavailable(readiness(target, InboxPointer.line([id]))) { return error }
+        guard queue.messages(for: target.paneID).count < HeldMessageQueue.capacityPerTarget else {
+          return enqueueFailure(HeldMessageQueue.EnqueueFailure.full)
+        }
+        receipt = try store.ask(
+          id: id, from: (caller.surfaceID, sender), to: receiver, taskID: task, text: text)
+      case .reply(let id):
+        receipt = try store.replyToQuestion(id: id, by: agent, sender: sender, text: text)
+      case .forward(let id):
+        receipt = try store.forwardQuestion(id: id, by: agent, sender: sender)
+      case .withdraw(let id):
+        receipt = try store.withdrawQuestion(id: id, by: agent)
+      }
+      return try CommandResponse(
+        ok: true, command: "message", schemaVersion: "prowl.cli.message.v1", data: RawJSON(encoding: receipt))
+    } catch let error as TargetResolverError {
+      return targetFailure(error)
+    } catch let error as QuestionFailure {
+      return questionFailure(error)
+    } catch {
+      return failure(code: CLIErrorCode.messageFailed, message: "Could not store the question or its result.")
+    }
+  }
+
+  private func questionFailure(_ error: QuestionFailure) -> CommandResponse {
+    switch error {
+    case .notFound:
+      return failure(code: CLIErrorCode.inboxNotFound, message: "No such question for this action in your inbox.")
+    case .noGiver:
+      return failure(
+        code: CLIErrorCode.invalidArgument,
+        message: "Forwarding needs a linked task with a live giver outside the question chain.")
+    case .invalidTask:
+      return failure(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
+    case .conflict:
+      return failure(code: CLIErrorCode.invalidArgument, message: "This question is already closed.")
     }
   }
 

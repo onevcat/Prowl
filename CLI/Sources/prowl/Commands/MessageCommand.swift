@@ -9,6 +9,12 @@ struct MessageCommand: ParsableCommand {
     commandName: "message",
     abstract: "Send information to a running agent.",
     discussion: """
+      Ask with message <pane> --ask [--task <id>] --text -. Both agents need inboxes.
+      End your turn if you have nothing else to do. A reply or no answer wakes you.
+      Forward a linked question to the task giver with message --forward <question-id>.
+      Answer with message --reply <question-id> --text - or withdraw your own question
+      with message --withdraw <question-id>. A reply wakes the original sender.
+
       For an agent with an inbox, Prowl stores the message and sends a line with the command \
       to read it. Without an inbox, the line contains the text with line breaks shown as ⏎. \
       The receipt names the mode (inbox or inline). Delivered means Enter was sent, not that \
@@ -19,10 +25,25 @@ struct MessageCommand: ParsableCommand {
   )
 
   @Argument(help: "Target agent pane handle (pN) or pane UUID from prowl agents.")
-  var pane: String
+  var pane: String?
 
   @Option(name: .long, help: "Message source; the only supported value is '-' for piped stdin.")
-  var text: String
+  var text: String?
+
+  @Flag(help: "Ask the target agent for an answer.")
+  var ask = false
+
+  @Option(help: "The task you hold or gave that this question concerns.")
+  var task: String?
+
+  @Option(help: "Answer a question by ID. The sender is resolved automatically.")
+  var reply: String?
+
+  @Option(help: "Withdraw your question by ID.")
+  var withdraw: String?
+
+  @Option(help: "Ask the task giver on behalf of the sender. You still owe the original reply.")
+  var forward: String?
 
   @OptionGroup var options: GlobalOptions
 
@@ -34,11 +55,21 @@ struct MessageCommand: ParsableCommand {
   }
 
   func validate() throws {
-    guard AgentsDispatchCommand.isExplicitPaneTarget(pane) else {
+    let actions = [ask, reply != nil, withdraw != nil, forward != nil].filter { $0 }.count
+    guard actions <= 1, task == nil || ask else {
+      throw ValidationError("Choose one action. Only --ask accepts --task.")
+    }
+    if let id = reply ?? withdraw ?? forward {
+      guard pane == nil, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw ValidationError("Use a question ID without a target pane.")
+      }
+    } else if !AgentsDispatchCommand.isExplicitPaneTarget(pane ?? "") {
       throw ValidationError("message requires a pane handle (pN) or pane UUID.")
     }
-    guard text == "-" else {
-      throw ValidationError("--text accepts only '-' to read the message from stdin.")
+    if withdraw != nil || forward != nil {
+      guard text == nil else { throw ValidationError("Withdrawal and forwarding take no text.") }
+    } else if text != "-" {
+      throw ValidationError("Use --text - to read the message from stdin.")
     }
   }
 
@@ -46,6 +77,8 @@ struct MessageCommand: ParsableCommand {
     stdinIsTerminal: Bool = isatty(fileno(stdin)) != 0,
     readStdin: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
   ) throws -> MessageInput {
+    if let forward { return MessageInput(question: .forward(id: forward)) }
+    if let withdraw { return MessageInput(question: .withdraw(id: withdraw)) }
     guard !stdinIsTerminal else {
       throw ExitError(
         code: CLIErrorCode.invalidArgument,
@@ -58,7 +91,15 @@ struct MessageCommand: ParsableCommand {
     // Heredocs end with a newline; it is not content.
     var body = raw
     while body.last?.isNewline == true { body.removeLast() }
-    let input = MessageInput(pane: pane, text: body)
+    let input: MessageInput
+    if let reply {
+      input = MessageInput(question: .reply(id: reply), text: body)
+    } else if let pane {
+      input =
+        ask ? MessageInput(question: .ask(pane: pane, task: task), text: body) : MessageInput(pane: pane, text: body)
+    } else {
+      throw ValidationError("Expected a target pane.")
+    }
     if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       throw ExitError(code: CLIErrorCode.emptyInput, message: "The message is empty.")
     }

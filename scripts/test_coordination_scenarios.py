@@ -1,8 +1,59 @@
 import copy
+import io
+from contextlib import redirect_stdout
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from acceptance import run
 from prowl_instance import ProwlInstance
+
+
+class TaskFactsTests(unittest.TestCase):
+    def setUp(self):
+        self.replay = run.Replay(None, {"receipts": {}})
+        self.replay.head = "abc"
+
+    def check(self, facts, version=1):
+        self.replay.check_facts({"id": "x", "submission": version, "facts": facts})
+
+    def test_only_missing_fields_are_unknown(self):
+        for version, facts in enumerate([{}, {"head": "abc"}, {"changed_files": 1},
+                                         {"head": "abc", "changed_files": 1}], 1):
+            self.check(facts, version)
+            self.check(dict(facts), version)
+        self.assertEqual(self.replay.fact_counts(), {"complete": 1, "unknown": 3})
+        with self.assertRaises(AssertionError):
+            self.check({"head": "abc"}, 1)
+
+    def test_rejects_malformed_or_incorrect_facts(self):
+        for facts in [None, [], {"head": None}, {"head": "wrong"}, {"changed_files": 0},
+                      {"changed_files": True}, {"changed_files": 1.0}, {"changed_files": None},
+                      {"head": "abc", "extra": 1}]:
+            with self.subTest(facts=facts), self.assertRaises(AssertionError):
+                self.check(facts)
+        with self.assertRaises(AssertionError):
+            self.replay.check_facts({"id": "x", "submission": 1})
+
+    def test_pack_requires_one_complete_answer_and_reports_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary"
+            with patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                 patch.object(run, "compile_stub"), patch.object(run, "run_scenario") as scenario, \
+                 redirect_stdout(io.StringIO()) as output:
+                scenario.return_value = {}
+                run.run_pack(None, ["two-workers"])
+                self.assertFalse(summary.exists())
+                for counts in [{}, {"unknown": 1}]:
+                    scenario.return_value = counts
+                    with self.assertRaisesRegex(AssertionError, "complete"):
+                        run.run_pack(None, ["adjudicate"])
+                scenario.side_effect = [{}, {"unknown": 2}, {"unknown": 1, "complete": 1}]
+                run.run_pack(None, ["adjudicate"])
+                for text in (output.getvalue(), summary.read_text()):
+                    self.assertIn("checked=4 unknown=3 complete=1", text)
+                    self.assertIn("checked=3 unknown=3 complete=0", text)
 
 
 class ScenarioTests(unittest.TestCase):
@@ -14,6 +65,23 @@ class ScenarioTests(unittest.TestCase):
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
+
+    def test_question_stops_are_transactions_and_the_reply_names_an_open_question(self):
+        case = run.load_scenario("questions")
+        self.assertEqual(run.variants(case), {None: None})
+        daily = run.variants(case, every=True)
+        self.assertEqual(len(daily), 14)
+        self.assertEqual(len(run.stops(case)), 28)
+        for key in ["question.forwarded up", "inbox.delivered nudge", "question.no_answer silence", "question.late late"]:
+            self.assertIn(key, daily)
+        for key in ["not a stop", "question.asked old"]:
+            broken = copy.deepcopy(case)
+            broken["coveredBy"]["inbox.delivered old"] = key
+            with self.assertRaises(AssertionError):
+                run.validate(broken)
+        next(step for step in case["steps"] if step[0] == "reply")[2] = "unknown"
+        with self.assertRaises(AssertionError):
+            run.validate(case)
 
     def test_inbox_quits_after_every_transition_and_around_enter(self):
         case = run.load_scenario("inbox-states")
