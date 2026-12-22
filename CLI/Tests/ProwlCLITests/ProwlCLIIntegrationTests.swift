@@ -3388,6 +3388,110 @@ final class ProwlCLIIntegrationTests: XCTestCase {
 
   // MARK: - Send command tests
 
+  /// How a test feeds the stdin of `prowl`.
+  enum StdinFeed {
+    /// `/dev/null`.
+    case null
+    /// A pipe with the data, closed before the start.
+    case data(Data)
+    /// A pipe that gets the data and closes after a delay, when the command runs.
+    case delayed(Data, TimeInterval)
+    /// A pipe that stays open with no data until the command exits.
+    case open
+  }
+
+  private func sendResponse(source: String, characters: Int) throws -> CommandResponse {
+    try CommandResponse(
+      ok: true,
+      command: "send",
+      schemaVersion: "prowl.cli.send.v1",
+      data: RawJSON(
+        encoding: SendResponseData(
+          target: SendResponseTarget(
+            worktree: ListWorktree(
+              id: "Prowl:/Projects/Prowl", name: "Prowl",
+              path: "/Projects/Prowl", rootPath: "/Projects/Prowl", kind: "git"
+            ),
+            tab: SendResponseTab(id: "2FC00CF0-3974-4E1B-BEF8-7A08A8E3B7C0", title: "Prowl 1", selected: true),
+            pane: SendResponsePane(
+              id: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764",
+              title: "zsh", cwd: "/Projects/Prowl", focused: true
+            )
+          ),
+          input: SendResponseInput(
+            source: source, characters: characters, bytes: characters, trailingEnterSent: true),
+          createdTab: false,
+          wait: nil
+        ))
+    )
+  }
+
+  func testSendReadsAStdinWriterThatIsSlowToTheEnd() throws {
+    let socketPath = temporarySocketPath(suffix: "send-slow")
+    let (requestData, result) = try runWithMockServer(
+      socketPath: socketPath,
+      response: try sendResponse(source: "stdin", characters: 7),
+      args: ["send", "--target", "p3", "--no-wait", "--json"],
+      stdin: .delayed(Data("echo hi".utf8), 0.5)
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr + result.stdout)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .send(let input) = envelope.command else { return XCTFail("Expected send command envelope") }
+    XCTAssertEqual(input.selector, .auto("p3"))
+    XCTAssertEqual(input.text, "echo hi")
+    XCTAssertEqual(input.source, .stdin)
+  }
+
+  func testSendWithTextDoesNotWaitForAnOpenStdinPipe() throws {
+    let socketPath = temporarySocketPath(suffix: "send-open")
+    let started = Date()
+    let (requestData, result) = try runWithMockServer(
+      socketPath: socketPath,
+      response: try sendResponse(source: "argv", characters: 2),
+      args: ["send", "ls", "--no-wait", "--json"],
+      stdin: .open
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr + result.stdout)
+    XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .send(let input) = envelope.command else { return XCTFail("Expected send command envelope") }
+    XCTAssertEqual(input.text, "ls")
+    XCTAssertEqual(input.source, .argv)
+  }
+
+  func testSendWithTextAndAClosedEmptyPipeUsesTheText() throws {
+    // A closed pipe is readable at its end, but it has no text.
+    let socketPath = temporarySocketPath(suffix: "send-eof")
+    let (requestData, result) = try runWithMockServer(
+      socketPath: socketPath,
+      response: try sendResponse(source: "argv", characters: 2),
+      args: ["send", "--target", "p3", "hi", "--no-wait", "--json"],
+      stdin: .data(Data())
+    )
+
+    XCTAssertEqual(result.exitCode, 0, result.stderr + result.stdout)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .send(let input) = envelope.command else { return XCTFail("Expected send command envelope") }
+    XCTAssertEqual(input.text, "hi")
+    XCTAssertEqual(input.source, .argv)
+  }
+
+  func testSendWithTextAndStdinThatHasTextIsRefused() throws {
+    let result = try runProwl(args: ["send", "--target", "p3", "hi", "--json"], stdin: .data(Data("pwd".utf8)))
+    XCTAssertNotEqual(result.exitCode, 0)
+    XCTAssertEqual(try jsonObject(from: result.stdout)["error"].flatMap { ($0 as? [String: Any])?["code"] as? String },
+                   CLIErrorCode.invalidArgument)
+  }
+
+  func testSendWithoutTextFromAnEmptyPipeIsEmptyInput() throws {
+    let result = try runProwl(args: ["send", "--json"], stdin: .data(Data()))
+    XCTAssertNotEqual(result.exitCode, 0)
+    XCTAssertEqual(try jsonObject(from: result.stdout)["error"].flatMap { ($0 as? [String: Any])?["code"] as? String },
+                   CLIErrorCode.emptyInput)
+  }
+
   func testSendCommandRoundTripsOverSocket() throws {
     let socketPath = temporarySocketPath(suffix: "send")
     let response = try CommandResponse(
@@ -4287,6 +4391,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     response: CommandResponse,
     args: [String],
     stdinData: Data? = nil,
+    stdin: StdinFeed? = nil,
     environment: [String: String] = [:]
   ) throws -> (Data, CommandResult) {
     let encoder = JSONEncoder()
@@ -4297,6 +4402,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       responseData: responseData,
       args: args,
       stdinData: stdinData,
+      stdin: stdin,
       environment: environment
     )
   }
@@ -4306,6 +4412,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     responseData: Data,
     args: [String],
     stdinData: Data? = nil,
+    stdin: StdinFeed? = nil,
     environment: [String: String] = [:]
   ) throws -> (Data, CommandResult) {
     try assertResponseMatchesSchema(responseData)
@@ -4315,7 +4422,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
 
     var requestEnvironment = environment
     requestEnvironment[ProwlSocket.environmentKey] = socketPath
-    let result = try runProwl(args: args, environment: requestEnvironment, stdinData: stdinData)
+    let result = try runProwl(
+      args: args, environment: requestEnvironment, stdin: stdin ?? stdinData.map { .data($0) } ?? .null)
 
     let requestData = try XCTUnwrap(server.waitForRequest(timeout: 2.0), "No request received by mock server")
     return (requestData, result)
@@ -4421,7 +4529,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
   private func runProwl(
     args: [String],
     environment: [String: String] = [:],
-    stdinData: Data? = nil
+    stdinData: Data? = nil,
+    stdin: StdinFeed? = nil
   ) throws -> CommandResult {
     let binaryPath = try ensureProwlBinary()
     var mergedEnvironment = ProcessInfo.processInfo.environment
@@ -4433,7 +4542,7 @@ final class ProwlCLIIntegrationTests: XCTestCase {
       arguments: args,
       currentDirectory: packageRoot.path,
       environment: mergedEnvironment,
-      stdinData: stdinData
+      stdin: stdin ?? stdinData.map { .data($0) } ?? .null
     )
   }
 
@@ -4481,8 +4590,10 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     arguments: [String],
     currentDirectory: String,
     environment: [String: String]? = nil,
-    stdinData: Data? = nil
+    stdinData: Data? = nil,
+    stdin: StdinFeed? = nil
   ) throws -> CommandResult {
+    let feed = stdin ?? stdinData.map { .data($0) } ?? .null
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
@@ -4496,21 +4607,40 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
 
-    if let stdinData {
-      let stdinPipe = Pipe()
-      process.standardInput = stdinPipe
-      stdinPipe.fileHandleForWriting.write(stdinData)
-      stdinPipe.fileHandleForWriting.closeFile()
-    } else {
+    let stdinPipe = Pipe()
+    switch feed {
+    case .null:
       // Use /dev/null so isatty(stdin) doesn't incorrectly report stdin data.
       process.standardInput = FileHandle.nullDevice
+    case .data(let data):
+      process.standardInput = stdinPipe
+      stdinPipe.fileHandleForWriting.write(data)
+      stdinPipe.fileHandleForWriting.closeFile()
+    case .delayed, .open:
+      process.standardInput = stdinPipe
     }
 
     // Process.waitUntilExit spins the run loop for each short-lived CLI invocation.
     let exited = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    exited.wait()
+    if case .delayed(let data, let delay) = feed {
+      let writer = stdinPipe.fileHandleForWriting
+      // prowl can exit before the write; then the write must fail, not end the test run.
+      _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+      DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+        try? writer.write(contentsOf: data)
+        try? writer.close()
+      }
+    }
+    if exited.wait(timeout: .now() + 20) == .timedOut {
+      process.terminate()
+      exited.wait()
+      XCTFail("prowl did not exit in 20 seconds")
+    }
+    if case .open = feed {
+      stdinPipe.fileHandleForWriting.closeFile()
+    }
 
     let stdout = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
     let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""

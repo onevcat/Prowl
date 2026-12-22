@@ -24,7 +24,11 @@ send requires `send p12 'text'`.
 ## Supported input forms
 
 - positional text argument
-- stdin text
+- stdin text, used only without a positional text argument. The CLI reads stdin to
+  its end, so a writer that is slow is not empty input. An interactive terminal is
+  `EMPTY_INPUT` at once. With a positional text argument, the CLI does not wait for
+  stdin: stdin that has data at the start is `INVALID_ARGUMENT`, and stdin that gets
+  data later is not read.
 - `--no-enter`, `--no-wait`, `--capture`, and `--timeout <1...300>`
 
 `--capture` is shipped behavior. It requires shell integration, sends Enter, and
