@@ -1,4 +1,5 @@
 import Clocks
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -730,6 +731,8 @@ struct TaskAdjudicationTests {
     var reader = TaskFactReader()
     let (responses, completion) = AsyncStream<TaskFacts>.makeStream()
     defer { completion.finish() }
+    let reports = LockIsolated<[TaskFactReader.Outcome]>([])
+    reader.report = { outcome, _ in reports.withValue { $0.append(outcome) } }
     reader.timeout = .zero
     reader.measure = { _ in
       for await result in responses { return result }
@@ -737,6 +740,26 @@ struct TaskAdjudicationTests {
     }
     let facts = await reader.read(FileManager.default.temporaryDirectory)
     #expect(facts == TaskFacts())
+    #expect(reports.value == [.timeout])
+  }
+
+  @Test func sampledFactsDistinguishUnknownFieldsFromTimeoutAndZeroChanges() async {
+    let cases: [(TaskFacts, TaskFactReader.Outcome)] = [
+      (.init(), .unavailable), (.init(head: "abc"), .missingStatus),
+      (.init(changedFiles: 0), .missingHead), (.init(head: "abc", changedFiles: 0), .complete),
+    ]
+    for (sample, expected) in cases {
+      let reports = LockIsolated<[TaskFactReader.Outcome]>([])
+      var reader = TaskFactReader()
+      reader.measure = { _ in sample }
+      reader.report = { outcome, elapsed in
+        #expect(elapsed >= .zero)
+        reports.withValue { $0.append(outcome) }
+      }
+      let facts = await reader.read(FileManager.default.temporaryDirectory)
+      #expect(facts == sample)
+      #expect(reports.value == [expected])
+    }
   }
 }
 

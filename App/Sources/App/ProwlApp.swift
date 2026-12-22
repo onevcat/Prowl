@@ -1181,7 +1181,10 @@ struct ProwlApp: App {
           let tree = resolveCLITerminalWorktree(
             id: target.worktree.id, repositories: Array(appStore.state.repositories.repositories)),
           tree.isGitCheckout, case .local(let url) = tree.location
-        else { return .init() }
+        else {
+          TaskFactReader.log(.noCheckout, elapsed: .zero)
+          return .init()
+        }
         return await factReader.read(url)
       })
     let dispatchHandler = AgentDispatchCommandHandler(

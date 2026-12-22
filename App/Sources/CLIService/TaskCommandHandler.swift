@@ -177,8 +177,14 @@ final class TaskCommandHandler: CommandHandler {
     else { throw TaskReviewFailure.stale }
     // A close during Git sampling can retire the caller before the answer commits.
     let submitter = store.submitter(in: caller)
-    let measured =
-      item.record.state == .pending && store.canMeasureFacts(for: input.id) ? await facts(binding.target) : TaskFacts()
+    var measured = TaskFacts()
+    if item.record.state == .pending {
+      if store.canMeasureFacts(for: input.id) {
+        measured = await facts(binding.target)
+      } else {
+        TaskFactReader.log(.closing, elapsed: .zero)
+      }
+    }
     let latest = try store.ownedTask(id: input.id, caller: caller)
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
