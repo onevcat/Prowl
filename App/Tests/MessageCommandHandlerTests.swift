@@ -358,8 +358,12 @@ struct MessageCommandHandlerTests {
 
     generation += 1
     composer = ""
-    await fixture.retryClock.advance(by: HeldMessageQueue.retryInterval)
-    await settle { !fixture.queue.holds(target: pane) }
+    // The retry loop may still be returning from the previous flush when we advance.
+    await waitUntil {
+      guard fixture.queue.holds(target: pane) else { return true }
+      await fixture.retryClock.advance(by: HeldMessageQueue.retryInterval)
+      return false
+    }
     #expect(submitted == ["[Prowl] outside Prowl: next"])
     #expect(inserted == [pointer] + submitted)
     #expect(!fixture.queue.holds(target: pane))

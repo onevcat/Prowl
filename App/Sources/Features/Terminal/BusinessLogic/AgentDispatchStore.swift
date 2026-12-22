@@ -66,6 +66,12 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var returnBody: String?
   }
 
+  struct Move: Codable, Equatable, Sendable {
+    let fromAssignment: Int
+    let submission: Int?
+    let destination: String
+  }
+
   struct Assignment: Codable, Equatable, Sendable {
     let giver: String
     let body: String
@@ -74,6 +80,8 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var giverAgentID: String?
     var submissions: [Submission]?
     var decision: TaskDecision?
+    var serves: String?
+    var lastMove: Move?
 
     var current: Submission? { submissions?.last.flatMap { $0.assignment == assignment ? $0 : nil } }
     var number: Int? { current == nil ? nil : submissions?.count }
@@ -168,6 +176,7 @@ nonisolated enum AgentDispatchObservation: Equatable, Sendable {
 
 nonisolated enum AgentDispatchStoreError: Error, Equatable, Sendable {
   case storageFailed
+  case parentRequired, invalidParent
   case capacityExceeded
   case notFound
   case bindingMissing
@@ -187,6 +196,7 @@ final class AgentDispatchStore {
   private struct Entry {
     var snapshot: AgentDispatchSnapshot
     var prompt: String?
+    var serves: String?
     var activeEvidence: AgentDispatchTerminalEvidence?
     var subscribers: [UUID: AgentDispatchObservationStream.Continuation] = [:]
   }
@@ -286,7 +296,23 @@ final class AgentDispatchStore {
     }
   }
 
-  func issue(taskBody: String? = nil) throws -> AgentDispatchSnapshot {
+  private func parentTask(_ requested: String?) throws -> String? {
+    let actor = CoordinationStore.actor
+    guard actor.hasPrefix("pane:"), let pane = UUID(uuidString: String(actor.dropFirst(5))) else {
+      if requested != nil { throw AgentDispatchStoreError.invalidParent }
+      return nil
+    }
+    let held = pendingDispatches(surfaceID: pane).filter { $0.binding?.task != nil }
+    if let requested {
+      guard held.contains(where: { $0.record.id == requested }) else { throw AgentDispatchStoreError.invalidParent }
+      return requested
+    }
+    guard held.count <= 1 else { throw AgentDispatchStoreError.parentRequired }
+    return held.first?.record.id
+  }
+
+  func issue(taskBody: String? = nil, serves: String? = nil) throws -> AgentDispatchSnapshot {
+    let parent = try taskBody == nil ? nil : parentTask(serves)
     if coordination == nil && entries.count >= capacity {
       guard let terminalID = issuanceOrder.first(where: { entries[$0]?.snapshot.record.isTerminal == true }) else {
         throw AgentDispatchStoreError.capacityExceeded
@@ -300,7 +326,7 @@ final class AgentDispatchStore {
       record: .pending(id: dispatchID, createdAt: now()),
       binding: nil
     )
-    entries[dispatchID] = Entry(snapshot: snapshot, prompt: taskBody, activeEvidence: nil)
+    entries[dispatchID] = Entry(snapshot: snapshot, prompt: taskBody, serves: parent, activeEvidence: nil)
     issuanceOrder.append(dispatchID)
     return snapshot
   }
@@ -329,7 +355,8 @@ final class AgentDispatchStore {
       let giver = CoordinationStore.actor
       let pane = giver.hasPrefix("pane:") ? UUID(uuidString: String(giver.dropFirst(5))) : nil
       binding.task = .init(
-        giver: giver, body: UUID().uuidString, assignment: 1, giverAgentID: pane.flatMap(giverAgentID))
+        giver: giver, body: UUID().uuidString, assignment: 1, giverAgentID: pane.flatMap(giverAgentID),
+        serves: entry.serves)
     }
     let occupied = binding.task == nil && pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
     guard case .bind(let binding) = try machine.apply(.bind(binding, occupied: occupied), at: now()) else { return }
@@ -406,26 +433,27 @@ final class AgentDispatchStore {
 
   func reviewTask(
     _ input: TaskInput, caller: UUID,
+    moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
   ) throws -> TaskReviewResult {
     guard deferred[input.id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
     let current = try ownedTask(id: input.id, caller: caller, allowGiver: true)
     let previousReason = try returnReason(current)
     let decision = try CoordinationMachine(snapshot: current).review(
-      input, caller: caller, previousReason: previousReason, at: now())
+      input, caller: caller, previousReason: previousReason, at: now(), moveTarget: moveTarget)
     // An evicted receipt may still have a readable summary but no readable prompt.
     // Resolve the response text before making any decision visible or queueing work.
     let prompt = try prompt(for: current)
     guard let change = decision else {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
     }
-    if input.action == .return, let binding = current.binding {
+    if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
     }
     let result = try applyTaskChange(change, from: current, actor: "pane:" + caller.uuidString, prompt: prompt)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
-      reason: input.action == .return ? input.reason : previousReason)
+      reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
   }
 
   private func applyTaskChange(
@@ -435,19 +463,22 @@ final class AgentDispatchStore {
   {
     let id = current.record.id
     try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor) }
-    // A newer completion can evict an older receipt on the same pane. Only a checked
-    // return to the original live holder makes such a receipt active again.
-    if change.snapshot.record.state == .pending, entries[id] == nil {
-      entries[id] = Entry(snapshot: change.snapshot, prompt: prompt)
-      issuanceOrder.append(id)
+    // A move can reactivate a detached receipt, including one evicted by a later answer.
+    if change.snapshot.record.state == .pending {
+      if entries[id] == nil { entries[id] = Entry(snapshot: change.snapshot, prompt: prompt) }
+      if !issuanceOrder.contains(id) { issuanceOrder.append(id) }
+      if coordination == nil, let body = change.body { fallbackReasons[id] = body.text }
     }
-    if coordination == nil, change.kind == "returned" { fallbackReasons[id] = change.body?.text }
     if var entry = entries[id] {
       cancelCandidate(dispatchID: id)
       entry.activeEvidence = nil
       entry.snapshot = change.snapshot
       entries[id] = entry
-      if change.snapshot.record.isTerminal { publishTerminal(change.snapshot, dispatchID: id) }
+      if change.snapshot.record.isTerminal {
+        publishTerminal(change.snapshot, dispatchID: id)
+      } else {
+        publish(.changed(change.snapshot), dispatchID: id)
+      }
     }
     return .init(snapshot: change.snapshot, replayed: false)
   }

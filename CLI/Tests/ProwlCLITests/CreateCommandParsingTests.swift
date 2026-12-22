@@ -77,6 +77,7 @@ final class CreateCommandParsingTests: XCTestCase {
     var options = CreateLaunchOptions()
     options.profile = "Reviewer"
     options.prompt = "-"
+    options.serves = nil
     var didRead = false
 
     XCTAssertThrowsError(
@@ -97,6 +98,7 @@ final class CreateCommandParsingTests: XCTestCase {
     var options = CreateLaunchOptions()
     options.profile = "Reviewer"
     options.prompt = "-"
+    options.serves = nil
 
     XCTAssertThrowsError(
       try options.resolve(

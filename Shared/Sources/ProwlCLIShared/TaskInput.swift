@@ -2,7 +2,7 @@ import Foundation
 
 public struct TaskInput: Codable, Sendable {
   public enum Action: String, Codable, Sendable {
-    case read, done, fail, accept, `return`, cancel
+    case read, done, fail, accept, `return`, cancel, move
   }
 
   public let action: Action
@@ -11,10 +11,11 @@ public struct TaskInput: Codable, Sendable {
   public let summary: String?
   public let submission: Int?
   public let reason: String?
+  public let destination: String?
 
   public init(
     action: Action, id: String, assignment: Int? = nil, summary: String? = nil, submission: Int? = nil,
-    reason: String? = nil
+    reason: String? = nil, destination: String? = nil
   ) {
     self.action = action
     self.id = id
@@ -22,10 +23,28 @@ public struct TaskInput: Codable, Sendable {
     self.summary = summary
     self.submission = submission
     self.reason = reason
+    self.destination = destination
+  }
+
+  public static func isPane(_ value: String) -> Bool {
+    if UUID(uuidString: value) != nil { return true }
+    let normalized = value.lowercased()
+    guard normalized.hasPrefix("p") else { return false }
+    let digits = normalized.dropFirst()
+    return !digits.isEmpty
+      && digits.allSatisfy { $0.isASCII && $0.isNumber }
+      && Int(digits).map({ $0 > 0 }) == true
   }
 
   public var validationErrorMessage: String? {
     guard !id.isEmpty, !id.contains("\0") else { return "A task ID is required." }
+    if action == .move {
+      guard let destination, Self.isPane(destination) else {
+        return "Supply --to with a pane handle (pN) or pane UUID."
+      }
+    } else if destination != nil {
+      return "Only move takes a destination."
+    }
     switch action {
     case .read:
       return assignment == nil && summary == nil && submission == nil && reason == nil
@@ -36,9 +55,11 @@ public struct TaskInput: Codable, Sendable {
       }
       return DispatchCompleteInput(dispatchID: nil, outcome: action == .done ? .succeeded : .failed, summary: summary)
         .validationErrorMessage
-    case .accept, .return, .cancel:
+    case .accept, .return, .cancel, .move:
       guard let assignment, assignment > 0, summary == nil else { return "Supply a positive --assignment." }
-      guard submission.map({ $0 > 0 }) ?? (action == .cancel) else { return "Supply a positive --submission." }
+      guard submission.map({ $0 > 0 }) ?? (action == .cancel || action == .move) else {
+        return "Supply a positive --submission."
+      }
       if action == .return {
         guard let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           reason.utf8.count <= 32768, !reason.contains("\0")
@@ -82,6 +103,15 @@ public struct TaskReadPayload: Codable, Sendable {
   public var decision: TaskDecision?
   public var reason: String?
   public var replayed: Bool?
+  public var serves: String?
+  public var status: MessageDeliveryStatus?
+  public var queueReason: DeliveryQueueReason?
+
+  enum CodingKeys: String, CodingKey {
+    case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts
+    case decision, reason, replayed, serves, status
+    case queueReason = "queue_reason"
+  }
 
   public init(
     id: String, assignment: Int, giver: String, target: TabTarget, prompt: String, state: DispatchRecordState

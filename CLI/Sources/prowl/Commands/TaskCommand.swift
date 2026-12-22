@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct TaskCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "task", abstract: "Read, answer or adjudicate a task.",
-    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self])
+    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self])
 
   struct Read: ParsableCommand {
     @Argument var id: String
@@ -59,6 +59,18 @@ struct TaskCommand: ParsableCommand {
     @OptionGroup var version: Version
     @Option(help: "Required when a submission exists.") var submission: Int?
     func run() throws { try version.send(.cancel, submission: submission) }
+  }
+
+  struct Move: ParsableCommand {
+    @OptionGroup var version: Version
+    @Option(help: "Required when a submission exists.") var submission: Int?
+    @Option(help: "A different live agent pane (pN or UUID).") var to: String
+
+    func run() throws {
+      try TaskCommand.execute(
+        TaskInput(action: .move, id: version.id, assignment: version.assignment, submission: submission, destination: to),
+        options: version.options)
+    }
   }
 
   struct Return: ParsableCommand {

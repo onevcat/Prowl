@@ -3,13 +3,22 @@ import ProwlCLIShared
 
 private let dispatchLogger = ProwlLogger("AgentDispatchCommandHandler")
 
+struct DispatchTaskRequest {
+  let prompt: String
+  let serves: String?
+
+  static let giverTarget = "The giver cannot hold its own task. Choose another agent's pane."
+  static let parentRequired = "This pane holds multiple tasks. Name one with --serves <id>."
+  static let invalidParent = "The calling pane must hold the open task named by --serves."
+}
+
 /// Dispatch binds an addressed task before typing or holding its pointer.
 @MainActor
 final class AgentDispatchCommandHandler: CommandHandler {
   typealias ResolveTarget = @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
   typealias ConditionSnapshotProvider = @MainActor (TabResolvedTarget) -> AgentConditionSnapshot
   typealias IssueDispatch =
-    @MainActor (TabResolvedTarget, String) -> Result<AgentDispatchSnapshot, AgentDispatchStoreError>
+    @MainActor (TabResolvedTarget, DispatchTaskRequest) -> Result<AgentDispatchSnapshot, AgentDispatchStoreError>
   /// Delivers the text under the caller's draft policy (docs-ai 090).
   typealias DeliverPrompt =
     @MainActor (TabResolvedTarget, String, AgentDraftPolicy, TerminalInputOrigin) async -> AgentLineOutcome
@@ -124,6 +133,9 @@ final class AgentDispatchCommandHandler: CommandHandler {
   private func dispatch(
     input: DispatchInput, target: TabResolvedTarget, policy: AgentDraftPolicy
   ) async -> CommandResponse {
+    if let pane = UUID(uuidString: target.paneID), CoordinationStore.actor == "pane:" + pane.uuidString {
+      return failure(code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.giverTarget)
+    }
     let snapshot = conditionSnapshot(target)
     if let refusal = remoteAgentRefusal(snapshot, target: target) { return refusal }
     let readiness = AgentInputReadiness.evaluate(snapshot) { nil }
@@ -137,9 +149,13 @@ final class AgentDispatchCommandHandler: CommandHandler {
       return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
     }
     let issued: AgentDispatchSnapshot
-    switch issueDispatch(target, input.prompt) {
+    switch issueDispatch(target, .init(prompt: input.prompt, serves: input.serves)) {
     case .success(let snapshot):
       issued = snapshot
+    case .failure(.parentRequired):
+      return failure(code: CLIErrorCode.taskIDRequired, message: DispatchTaskRequest.parentRequired)
+    case .failure(.invalidParent):
+      return failure(code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.invalidParent)
     case .failure(.capacityExceeded):
       return failure(
         code: CLIErrorCode.dispatchCapacityExceeded,
@@ -396,7 +412,7 @@ final class AgentDispatchCompleteCommandHandler: CommandHandler {
       failure(code: CLIErrorCode.dispatchAlreadyTerminal, message: "The dispatch is already terminal.")
     case .bindingMissing:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch has no bound pane.")
-    case .storageFailed, .capacityExceeded, .alreadyBound, .surfacePending:
+    case .storageFailed, .parentRequired, .invalidParent, .capacityExceeded, .alreadyBound, .surfacePending:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch receipt could not be updated.")
     }
   }

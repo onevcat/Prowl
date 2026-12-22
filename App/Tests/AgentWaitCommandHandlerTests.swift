@@ -68,6 +68,52 @@ struct AgentWaitCommandHandlerTests {
     #expect(reads == 3)
   }
 
+  @Test func dispatchTimeoutFollowsAMoveEvenBeforeTheChangeIsConsumed() async throws {
+    let clock = TestClock()
+    let store = AgentDispatchStore()
+    let giver = UUID()
+    let worker = AgentDispatchBinding(surfaceID: UUID(), target: target(), evidenceEpoch: UUID())
+    let backup = AgentDispatchBinding(surfaceID: UUID(), target: target(), evidenceEpoch: UUID())
+    let id = try store.issue(taskBody: "Review").record.id
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try store.bind(dispatchID: id, binding: worker)
+    }
+    let initial = try #require(store.snapshot(dispatchID: id))
+    let reads = ReadCounter()
+    let handler = AgentWaitCommandHandler(
+      // Hold back the move event so the timeout wins the race with the stream.
+      observeDispatch: { _ in .success(AgentDispatchObservationStream { $0.yield(.snapshot(initial)) }) },
+      revalidateDispatch: { event in
+        reads.count += 1
+        return store.revalidate(event)
+      },
+      queueReason: { key, target in key == id && target == backup.target ? .unconfirmedInput : nil },
+      signalsProvider: { $0 == backup.target ? Self.liveCodexSignals : Self.liveClaudeSignals },
+      screenProvider: { $0.pane.id },
+      clock: clock
+    )
+    let task = Task {
+      await handler.handle(
+        envelope: CommandEnvelope(
+          output: .json,
+          command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1, includeScreenLines: 5))))
+    }
+    await waitUntil { reads.count > 0 }
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "backup")
+    _ = try store.reviewTask(move, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    let response = await drive(task, clock)
+    #expect(response.error?.code == CLIErrorCode.waitTimeout)
+    let details = try #require(response.error?.details).decode(as: AgentDispatchWaitErrorDetails.self)
+    #expect(details.target == backup.target)
+    #expect(details.signals == Self.liveCodexSignals)
+    #expect(details.queueReason == .unconfirmedInput)
+    guard case .captured(let screen) = details.screen else {
+      Issue.record("Expected captured screen")
+      return
+    }
+    #expect(screen.text == backup.target.pane.id)
+  }
+
   @Test func diagnosticRefreshInvalidatesEvidenceBeforeExitDecision() async {
     let clock = TestClock()
     let pending = snapshot(.pending(id: "d1", createdAt: Self.start))

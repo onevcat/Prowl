@@ -141,22 +141,18 @@ final class AgentWaitCommandHandler: CommandHandler {
       group.cancelAll()
       return first
     }
-    let waited = max(0, Int(now().timeIntervalSince(startedAt) * 1_000))
 
     switch outcome {
     case .cancelled:
       return failure(code: CLIErrorCode.timeout, message: "The wait was cancelled.")
     case .timeout:
-      if let snapshot = latestSnapshot.value {
-        return await dispatchFailure(
-          code: CLIErrorCode.waitTimeout,
-          message: "Timed out waiting for dispatch completion.",
-          snapshot: snapshot,
-          waitedMilliseconds: waited,
-          includeScreenLines: includeScreenLines
-        )
+      guard let snapshot = latestSnapshot.value else {
+        return failure(code: CLIErrorCode.waitTimeout, message: "Timed out waiting for dispatch completion.")
       }
-      return failure(code: CLIErrorCode.waitTimeout, message: "Timed out waiting for dispatch completion.")
+      // A move or receipt may have committed before the stream consumer got its turn.
+      let (event, signals) = validatedDispatch(.snapshot(snapshot))
+      return await dispatchResponse(
+        event, signals: signals, startedAt: startedAt, includeScreenLines: includeScreenLines)
     case .ready(let event, let signals):
       return await dispatchResponse(
         event, signals: signals, startedAt: startedAt, includeScreenLines: includeScreenLines)
@@ -167,12 +163,7 @@ final class AgentWaitCommandHandler: CommandHandler {
     _ event: AgentDispatchObservation,
     latestSnapshot: LatestDispatchSnapshot
   ) -> (event: AgentDispatchObservation, signals: AgentSignalsPayload)? {
-    // Diagnostics can refresh the detector too. Capture them before the final
-    // validation so they cannot invalidate evidence after the exit decision.
-    let signals: AgentSignalsPayload =
-      event.snapshot.record.state == .interrupted
-      ? .empty : event.snapshot.binding.map { signalsProvider($0.target) } ?? .empty
-    let current = revalidateDispatch(event)
+    let (current, signals) = validatedDispatch(event)
     latestSnapshot.set(current.snapshot)
     switch current {
     case .snapshot(let snapshot), .changed(let snapshot):
@@ -181,6 +172,18 @@ final class AgentWaitCommandHandler: CommandHandler {
       break
     }
     return (current, signals)
+  }
+
+  private func validatedDispatch(_ event: AgentDispatchObservation) -> (AgentDispatchObservation, AgentSignalsPayload) {
+    // Resolve a movable task's holder before reading diagnostics. Revalidation preserves
+    // an observed terminal receipt even if the giver has since returned the task.
+    let snapshot = event.snapshot
+    let bound = snapshot.binding?.task != nil && !snapshot.record.endsWait ? revalidateDispatch(event) : event
+    // Diagnostics can refresh the detector, so validate evidence after reading them.
+    let signals: AgentSignalsPayload =
+      bound.snapshot.record.state == .interrupted
+      ? .empty : bound.snapshot.binding.map { signalsProvider($0.target) } ?? .empty
+    return (revalidateDispatch(bound), signals)
   }
 
   private func dispatchResponse(
@@ -283,8 +286,8 @@ final class AgentWaitCommandHandler: CommandHandler {
       )
     case .pending:
       return await dispatchFailure(
-        code: CLIErrorCode.dispatchIncomplete,
-        message: "The dispatch is still pending.",
+        code: CLIErrorCode.waitTimeout,
+        message: "Timed out waiting for dispatch completion.",
         snapshot: snapshot,
         waitedMilliseconds: waitedMilliseconds,
         includeScreenLines: includeScreenLines,
