@@ -119,7 +119,7 @@ extension GitConfigSyncBackend {
         enabled: request.enablesAutomaticSync,
         destination: request.enablesAutomaticSync ? try await origin().map(ConfigSyncGitRemote.redacted) : nil))
     try state.save(to: paths.state)
-    plan.warnings += paths.profileFileWarnings(apply: true)
+    plan.warnings += paths.profileFileWarnings(apply: true, ignoredSkillLinks: await ignoredSkillLinks())
     return payload(plan, dryRun: false)
   }
 
@@ -368,6 +368,7 @@ extension GitConfigSyncBackend {
   /// scan checked: a file that changed in between would enter history unchecked, so the index goes
   /// back to how it was and the run stops.
   func commitLocalChanges(expectedTree: String? = nil) async throws {
+    try await refuseUnignoredSkillLinks()
     let before = try await git(["write-tree"])
     try await require(git(["add", "-A"]), "Cannot stage the files of config/")
     if let expectedTree {
@@ -393,21 +394,7 @@ extension GitConfigSyncBackend {
 
   /// `.DS_Store` goes in `.git/info/exclude`, which stays on this Mac and needs no commit.
   private func addLocalExclude(in repository: URL) throws {
-    let info = repository.appending(path: ".git/info", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: info, withIntermediateDirectories: true)
-    let exclude = info.appending(path: "exclude")
-    // Bytes, not text: the file can hold comments in any encoding, and its rules must stay.
-    var current: Data
-    do {
-      current = try Data(contentsOf: exclude)
-    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      current = Data()
-    }
-    let lines = current.split(separator: UInt8(ascii: "\n")).map { Data($0) }
-    guard !lines.contains(Data(".DS_Store".utf8)) else { return }
-    if let last = current.last, last != UInt8(ascii: "\n") { current.append(UInt8(ascii: "\n")) }
-    current.append(Data(".DS_Store\n".utf8))
-    try current.write(to: exclude, options: [.atomic])
+    try ConfigSyncLocalExclude.add(".DS_Store", in: repository)
   }
 
   /// Clones into a temporary folder, checks the clone, and only then swaps it with `config/`. A

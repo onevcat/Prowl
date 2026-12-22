@@ -1416,7 +1416,7 @@ Slices that no other slice needs. They can go into each release.
 | --- | --- | --- | --- | --- |
 | A1c | `prowl worktree list` | S | — | [Merged, #1267](013-worktree-list.md) |
 | A7 | Workflow run index in the store | M | A3 | Planned |
-| A8 | Bundled skills in Dedicated Homes | S | — | Planned |
+| A8 | Bundled skills in Dedicated Homes | S | — | [In review, #1274](014-a8-profile-skills.md) |
 
 ### A1c — `prowl worktree list`
 
