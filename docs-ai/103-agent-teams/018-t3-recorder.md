@@ -47,3 +47,54 @@ restarts while the old file is there cannot export a recording.
 
 The CLI refuses a wrong flag or a missing argument before it talks to the app. The recording does not
 have these attempts. An agent that guesses the syntax of a command shows only its later, valid commands.
+
+## Part 2. Live run and reduced scenario
+
+`scripts/acceptance/live.py` runs the agents, and `scripts/acceptance/record.py` reduces and compares.
+How to use them is in the [acceptance manual](acceptance.md#live-run).
+
+### The lead gets goals, not commands
+
+The prompt says which agent gets which task, that both tasks go out before either is finished, and that
+the lead must end its turn and be told about the answers. It names no command. Thus the run also tests the
+`prowl-cli` skill of the build, which the script copies into the test repository. When a run fails because
+an agent did not follow the skill, change the skill or the product, not the prompt.
+
+The order of the answers does not depend on time: the check of the first worker waits for a file, and the
+script makes that file after the lead has read the other answer and ended its turn.
+
+### The reducer
+
+The reducer takes the steps from the commands and the events from the store. `run.validate` then derives the
+events again from the steps, so the two sources check each other. It fails, and does not guess, when an agent
+did something that a scenario cannot show, such as a wait while the task was open.
+
+Each prompt and answer becomes a fixed text. `check_clean` then fails on a path, an ID, a time, or a text
+that is in the recording. A worker must still have reported the real last line of its check.
+
+One step is not from an agent: at the end the driver waits for both receipts. The lead can finish without
+`agents wait`, and the check of the receipts must not depend on that.
+
+### What the live runs found
+
+| Run | Skill | Result |
+| --- | --- | --- |
+| 1 | Before | Stopped before an agent started: the pane did not find `prowl`. The script now puts a link in the `PATH` |
+| 2 | Before | 36 s. The lead gave both tasks without `--notify`, so the script stopped |
+| 3 | Before | 47 s. Pass |
+| 4 | After #1294 | 48 s. Pass |
+| 5 | After #1294 | 47 s. Pass. This is the recording in the repository |
+
+- **`--notify`** was missing in one of two runs with the old skill, and present in both runs with the new
+  example (#1294). The sample is small.
+- **The lead never decides.** In all three complete runs it read the notice and used the answer. It did not
+  run `task read`, `task accept` or `task return`, also with the example in the skill. Thus the recording has no
+  decision, and `adjudicate` stays the hand-written scenario for that. Amendment 020 changes the notice.
+- **Codex sends a second `turn-ended`** in the middle of its first turn, in each complete run. It has a
+  different session ID, probably from the session that names the thread. Prowl holds it back, because the
+  detected session is another one, so it does not count as an end of the turn. Only the reply to the hook
+  is misleading: it says `binding: current`.
+
+The three complete runs reduce to the same steps, events and receipts. They differ only in `recorded`: one lead
+also ran `prowl agents`, and the extra `turn-ended` of Codex came before or after its first `task read`.
+
