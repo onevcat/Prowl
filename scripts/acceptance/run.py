@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 import argparse
 import json
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -338,10 +340,20 @@ def load_scenario(name):
     return scenario
 
 
-def variants(scenario):
-    yield None
-    yield from range(1, len(scenario["events"]) + 1)
-    yield from scenario.get("deliveryStops", [])
+def stops(scenario):
+    """Name each point where the app can quit: a write, or a moment between two writes."""
+    result, seen = {}, Counter()
+    for prefix, event in enumerate(scenario["events"], 1):
+        name = " ".join(event)
+        seen[name] += 1
+        result[f"{name} {seen[name]}" if seen[name] > 1 else name] = prefix
+    return result | {name: name for name in scenario.get("deliveryStops", [])}
+
+
+def variants(scenario, every=False):
+    """The full trace, and the restarts that need a real app. `every` adds all the others."""
+    points = stops(scenario)
+    return {None: None} | {name: points[name] for name in (points if every else scenario.get("restarts", {}))}
 
 
 def message_line(text):
@@ -351,6 +363,9 @@ def message_line(text):
 def validate(case):
     roles = case["roles"]
     require(case["version"] == 2 and len(set(roles)) == len(roles) and "driver" not in roles, roles)
+    points = stops(case)
+    for name, reason in case.get("restarts", {}).items():
+        require(name in points and reason, f"No such restart, or no reason for it: {name}")
     if "deliveryStops" in case:
         return validate_inbox(case)
     scripts = case["scripts"]
@@ -1164,7 +1179,7 @@ class InboxReplay(Replay):
                 break
         prefix = 1 if isinstance(stop_after, str) else stop_after
         require([[k, a] for k, a, _ in self.expected] == self.case["events"][:prefix], self.expected)
-        old = self.pane
+        old, settled = self.pane, set(self.receipts)
         self.app.stop()
         self.app.env["PROWL_ACCEPTANCE_INBOX"] = "restore:1"
         self.app.start()
@@ -1187,22 +1202,24 @@ class InboxReplay(Replay):
             self.read(alias)
         require(self.command("empty", ["prowl", "inbox"]) == {"items": []}, self.inspect())
         self.check_inbox()
+        # `pointer` looks only for the line that it expects. An item read before the quit must not come back.
+        require(not any(self.ids[alias].encode() in self.raw for alias in settled), self.raw)
 
 
-def run_label(name, prefix):
-    return f"{name} quit after {prefix}" if prefix else name
+def run_label(name, stop):
+    return f"{name} quit after {stop}" if stop else name
 
 
 def scenario_names():
     return sorted(path.stem for path in FIXTURES.glob("*.json"))
 
 
-def plan(names):
+def plan(names, every=False):
     """The label of every run of each scenario."""
-    return {name: [run_label(name, prefix) for prefix in variants(load_scenario(name))] for name in names}
+    return {name: [run_label(name, stop) for stop in variants(load_scenario(name), every)] for name in names}
 
 
-def run_pack(bundle, names, export_window=None, shard=None):
+def run_pack(bundle, names, export_window=None, shard=None, every=False):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest, tag = None, ""
@@ -1210,41 +1227,52 @@ def run_pack(bundle, names, export_window=None, shard=None):
         index, count = shard
         manifest = shards.Manifest(output / "manifest.json", index, count)
         tag = f"[shard {index}/{count}] "
-        names = shards.assign(plan(names), count)[index]
+        names = shards.assign(plan(names, every), count)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
+    failed = []
     with tempfile.TemporaryDirectory(dir=output) as build:
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
         for name in names:
-            for label in run_scenario(bundle, output, stub, name, export_window == name, tag):
-                if manifest:
-                    manifest.add(label)
+            case = load_scenario(name)
+            for stop, prefix in variants(case, every).items():
+                label = run_label(name, stop)
+                try:
+                    run_scenario(bundle, output, stub, case, label, prefix, export_window == name and stop is None, tag)
+                except Exception:
+                    if manifest:
+                        manifest.add(label, "failed")
+                    # The full set looks for rare failures, so one of them must not hide the others.
+                    if not every:
+                        raise
+                    traceback.print_exc()
+                    print(f"{tag}FAIL {label}", flush=True)
+                    failed.append(label)
+                else:
+                    if manifest:
+                        manifest.add(label)
     if manifest:
         manifest.finish()
+    require(not failed, f"{len(failed)} runs failed: {', '.join(failed)}")
 
 
-def run_scenario(bundle, output, stub, name, export, tag=""):
-    """Yield the label of each run after it passes."""
-    case = load_scenario(name)
-    for prefix in variants(case):
-        started = time.monotonic()
-        root = Path(tempfile.mkdtemp(dir=output))
-        label = run_label(name, prefix)
-        print(f"{tag}{label}: {root}/logs", flush=True)
-        (root / "logs").mkdir()
-        (root / "logs/scenario").write_text(label)
-        with private_bundle(bundle, root) as copy:
-            instance = Instance(copy, root, stub, label)
-            if export and prefix is None:
-                (root / "windows").mkdir(mode=0o700)
-                instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
-            try:
-                runner = InboxReplay if "deliveryStops" in case else Replay
-                runner(instance, case).play(prefix)
-            finally:
-                instance.stop()
-        print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
-        yield label
+def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
+    started = time.monotonic()
+    root = Path(tempfile.mkdtemp(dir=output))
+    print(f"{tag}{label}: {root}/logs", flush=True)
+    (root / "logs").mkdir()
+    (root / "logs/scenario").write_text(label)
+    with private_bundle(bundle, root) as copy:
+        instance = Instance(copy, root, stub, label)
+        if export:
+            (root / "windows").mkdir(mode=0o700)
+            instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
+        try:
+            runner = InboxReplay if "deliveryStops" in case else Replay
+            runner(instance, case).play(prefix)
+        finally:
+            instance.stop()
+    print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
 
 
 def exit_on_signal(signum, frame):
@@ -1271,10 +1299,12 @@ if __name__ == "__main__":
     selection.add_argument("--scenario", choices=names)
     selection.add_argument("--shard", type=shards.parse_shard, metavar="INDEX/COUNT",
                            help="Run one part of the pack and write build/acceptance/manifest.json")
+    parser.add_argument("--all", action="store_true",
+                        help="Also quit after every other write, and continue after a failed run")
     parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
     args = parser.parse_args()
     if args.scenario and args.export_window and args.scenario != args.export_window:
         parser.error("The export must name a selected scenario")
     bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window, args.shard)
+    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window, args.shard, args.all)

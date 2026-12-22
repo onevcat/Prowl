@@ -26,6 +26,9 @@
       "edit": [["draft", "keep this"]]
     }
   },
+  "restarts": {
+    "bound check": "One task still waits in the queue and the other one is delivered without an answer."
+  },
   "steps": [
     ["other", "work"], ["other", "ask"], ["driver", "blocked"],
     ["driver", "start"], ["worker", "submit"], ["driver", "read"],

@@ -15,6 +15,9 @@
       "docs": [["legacy", "x"], ["complete", "x", "Docs checked"], ["state", "done"]]
     }
   },
+  "restarts": {
+    "bound y": "Two tasks and one workflow step are open in the same pane."
+  },
   "steps": [
     ["lead", "first"], ["worker", "start"], ["lead", "second"],
     ["worker", "examples"], ["worker", "brief"], ["worker", "docs"], ["lead", "check"]

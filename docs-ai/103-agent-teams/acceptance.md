@@ -1,22 +1,44 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states`, `inbox-states`, `two-workers`, `two-tasks`, `task-and-workflow`, `adjudicate` and `resume`, including a restart after every write.
+the full trace of each scenario, and the restarts that the scenario files list.
+Add `ACCEPTANCE_ARGS=--all` to quit after every write. Do this when you change what the app does at a quit or at a restart.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack has eight full traces
-and 51 restart variants. Each of the three Mac test slices runs one part of the pack
+and ten restarts. Each of the three Mac test slices runs one part of the pack
 (`run.py --shard <index>/3`) on the Debug app that it built for its tests.
 Look for **Run coordination acceptance** in **build (0–2)** and the
-**acceptance-logs-…-shard<index>** artifacts. A scenario and all of its restart variants stay in one
+**acceptance-logs-…-shard<index>** artifacts. A scenario and its restarts stay in one
 shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
-workflow. CI allows 12 minutes for each part.
+workflow. CI allows 8 minutes for each part.
 
 The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
 to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
 each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
 the failed part. "Shard N did not finish" means that the job **build (N)** has the failure.
+
+## Restarts in the real app
+
+`make test` replays each scenario file in process and opens the store again after every write. The app
+recovers when it opens the store, not when it quits, so those tests run the same recovery code. A
+new write gets this check with no other change. The real app takes 13 to 27 seconds for each
+restart, and most of them repeat that check.
+
+1. A restart does not run in the real app by default.
+2. To add one, name the point and the reason in `restarts` of the scenario file. The reason must be a
+   state that only the real app can show and that no listed restart covers.
+3. Extend a scenario before you add one. A new scenario has at most two restarts.
+4. Eight minutes for each part is the budget. When a part comes near it, remove runs. Do not raise
+   the limit or add a part.
+
+If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
+
+The **acceptance-daily** workflow quits after every write on `main`, each day at 04:07 in Japan. It
+looks for rare failures that need many quits. It continues after a failed run, does not block a pull
+request, and can be started by hand. When it fails, it opens the issue "Daily acceptance run failed on
+main", or adds a comment to the open one. Close the issue only when you know the cause.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -65,8 +87,9 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
-a draft and replay of reads. It stops before insertion (the first queued write), after paste,
-after Enter and after each other write. The second private launch locates the same
+a draft and replay of reads. Its restarts stop before insertion (the first queued write), after paste,
+after Enter and between the two deliveries of a batch. An item that was read before the quit must not
+appear in the input of the new pane. The second private launch locates the same
 stub only after its session resumes. This tests persistence and reuse of the original ID.
 Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
 
@@ -76,14 +99,14 @@ of each paste and Enter, the protected input, and the source of each event.
 
 `adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
 a decision by the worker, returns it with a reason, and checks the new pointer.
-A stale acceptance fails. Two identical acceptances produce one event. Each quit
-variant checks the receipt for its prefix, including the first answer before return.
+A stale acceptance fails. Two identical acceptances produce one event. Each restart
+checks the receipt for its prefix.
 The lead then gives another task to the worker. After its answer the driver closes
 the worker pane. Returning to the closed pane and moving to the giver both fail without
 an event. Moving to the backup keeps the
 ID, increments the assignment and delivers a new pointer. The lead waits for the
 backup's answer. The Swift harness also submits a late answer under the old pane ID.
-The scenario has nine writes and nine restart variants.
+The scenario has nine writes and two listed restarts: after the return and after the move.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 
@@ -91,11 +114,13 @@ To run one file against an existing Debug product, set `APP` to its full path an
 python3 scripts/acceptance/run.py "$APP" --scenario two-workers
 ```
 
+With `--all`, the command also quits after every other write of that file.
+
 ## Optional local window evidence
 
 Add `--export-window two-workers` to that command to save one PNG per launch of
 the full trace in its private `windows/` directory. The runner sets
-`PROWL_ACCEPTANCE_WINDOW=1` for that trace only. The default, quit variants and
+`PROWL_ACCEPTANCE_WINDOW=1` for that trace only. The default, restarts and
 CI leave it off. CI uploads only `logs/`. Never put images there.
 
 This Debug-only observer checks the acceptance bundle and data directory and

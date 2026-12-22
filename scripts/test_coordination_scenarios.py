@@ -13,11 +13,11 @@ class ScenarioTests(unittest.TestCase):
         for name, writes in [("adjudicate", 9), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3), ("resume", 8)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
-            self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])
+            self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
 
     def test_inbox_quits_after_every_transition_and_around_enter(self):
         case = run.load_scenario("inbox-states")
-        self.assertEqual(list(run.variants(case)), [None, *range(1, 11), "pasted", "submitted"])
+        self.assertEqual(list(run.variants(case, every=True).values()), [None, *range(1, 11), "pasted", "submitted"])
         for change in ("order", "alias", "stop"):
             broken = copy.deepcopy(case)
             if change == "order":
@@ -28,6 +28,22 @@ class ScenarioTests(unittest.TestCase):
                 broken["deliveryStops"].pop()
             with self.assertRaises(AssertionError):
                 run.validate(broken)
+
+    def test_only_listed_restarts_run_by_default(self):
+        self.assertEqual(run.variants(run.load_scenario("two-workers")), {None: None})
+        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None, "returned x": 3, "moved z": 8})
+        self.assertEqual(run.variants(run.load_scenario("inbox-states")), {
+            None: None, "inbox.queued ping": 1, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
+
+    def test_a_repeated_event_has_its_own_name(self):
+        points = run.stops(run.load_scenario("adjudicate"))
+        self.assertEqual([points["completed x"], points["completed x 2"]], [2, 4])
+
+    def test_a_listed_restart_needs_an_existing_point_and_a_reason(self):
+        for restarts in ({"moved x": "No such event"}, {"returned x": ""}):
+            case = run.load_scenario("adjudicate") | {"restarts": restarts}
+            with self.subTest(restarts=restarts), self.assertRaisesRegex(AssertionError, "No such restart"):
+                run.validate(case)
 
     def test_bad_script_or_receipt_fails_before_launch(self):
         fixture = run.load_scenario("two-workers")

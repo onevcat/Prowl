@@ -26,6 +26,10 @@
       "partial": [["complete", "z", "Partial report"]]
     }
   },
+  "restarts": {
+    "returned x": "The task goes back to the same worker, which must answer again.",
+    "moved z": "The task has a new holder, and the pane of the first one is closed."
+  },
   "steps": [
     ["lead", "start"], ["worker", "first"], ["worker", "check"],
     ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"],
