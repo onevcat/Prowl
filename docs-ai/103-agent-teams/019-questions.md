@@ -62,7 +62,7 @@ The default pack runs the whole trace. Daily runs also restart at each
 transaction. The existing inbox trace covers the interval between paste
 and Enter.
 
-## Part 2. Forwarding and no answer
+## Part 2. Forwarding and no answer (#1301)
 
 The receiver can use `message --forward <id>` once. The child shares the
 immutable question body. It names the original as its parent and the
