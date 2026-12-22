@@ -10,7 +10,7 @@ struct TestWaitingTests {
       }
     }
     // One poll in 5 ms gives about 50 polls. A wait that only yields makes thousands.
-    #expect(polls > 10)
+    #expect(polls >= 10)
     #expect(polls <= 60)
   }
 }

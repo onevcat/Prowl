@@ -35,7 +35,7 @@ struct ShellClientProbeTests {
       let pids = error.stdout.split(separator: "\n").compactMap { Int32($0) }
       #expect(pids.count == 2)
       // This is a real process-lifetime check, not a scheduling delay for app logic.
-      for pid in pids { await waitUntil { kill(pid, 0) == -1 } }
+      await waitUntil { pids.allSatisfy { kill($0, 0) == -1 } }
     }
   }
 
@@ -60,7 +60,7 @@ struct ShellClientProbeTests {
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(pids.count == 2)
-    for pid in pids { await waitUntil { kill(pid, 0) == -1 } }
+    await waitUntil { pids.allSatisfy { kill($0, 0) == -1 } }
   }
 
   @Test func successfulProbeKeepsOutputAndEnvironment() async throws {
