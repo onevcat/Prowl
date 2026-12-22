@@ -1356,6 +1356,20 @@ struct WorkflowRunsFeatureTests {
     #expect(ended.state == "cancelled" && ended.activeStep == nil && ended.waitingFor == nil)
   }
 
+  @Test func aRowOfARunThatNeedsAttentionHasOnlyTheReason() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let (session, _) = try fixture.session(Self.actionFirst)
+    var machine = session.machine(now: { Self.now }, makeToken: { "TOKEN-1" })
+    #expect(WorkflowHistoryIndex(run: machine.run).waitingFor == "the action to finish")
+    _ = machine.apply(
+      .actionFailed(stepID: "context", reason: "exit 1", executionID: machine.run.actionExecutionID ?? ""))
+    // The phase still says that the action runs.
+    #expect(machine.run.phase == .runningAction(stepID: "context"))
+    let row = WorkflowHistoryIndex(run: machine.run)
+    #expect(row.status.attention?.step == "context" && row.activeStep == "context" && row.waitingFor == nil)
+  }
+
   @Test(arguments: [2, 3])
   func theLastStateIsSavedAgainAfterAStoreFailure(failures: Int) async throws {
     let fixture = try Fixture()

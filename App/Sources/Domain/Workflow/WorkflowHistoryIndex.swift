@@ -24,7 +24,7 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   let worktreeID: String
   let root: String
   let status: WorkflowRunRecord.Status
-  /// The step in progress and what it waits for; nil when the run has ended.
+  /// The step in progress, and what it waits for while the run is `running`.
   var activeStep: String?
   var waitingFor: String?
   /// For the exported archive. The views do not use it, because the run no longer needs attention.
@@ -136,7 +136,9 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
 nonisolated extension WorkflowRun {
   /// For `status.json` in an exported archive, in English like `log.md`.
   fileprivate var waitingFor: String? {
-    switch phase {
+    // The phase does not change when a run needs attention. Then the attention has the reason.
+    guard status == .running else { return nil }
+    return switch phase {
     case .idle: nil
     case .waitingForRole(let role, _): "role '\(role)' to become idle"
     case .injecting: "Prowl to send the prompt"
