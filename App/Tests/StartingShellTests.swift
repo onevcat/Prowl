@@ -150,13 +150,29 @@ nonisolated struct StartingShellTests {
     let pane = try LoginPane(waitingIn: "")
     defer { pane.end() }
     try #require(pane.waitUntilTheShellWaits())
-    let shell = try #require(ProcessDetection.processGroupPIDs(pane.login).first { $0 != pane.login })
+    let login = try #require(StartingShell.processes(KERN_PROC_PID, pane.login).first)
+    let shell = try #require(StartingShell.children(pane.login)?.first)
+    let this = try #require(StartingShell.processes(KERN_PROC_PID, getpid()).first)
 
-    #expect(StartingShell.isOwnLogin(pane.login))
+    #expect(StartingShell.isOwnLogin(login))
     #expect(!StartingShell.isOwnLogin(shell))
-    #expect(!StartingShell.isOwnLogin(getpid()))
+    #expect(!StartingShell.isOwnLogin(this))
     // A `login` of another app: each terminal app starts it as its own child.
-    #expect(!StartingShell.isOwnLogin(pane.login, parent: getppid()))
+    #expect(!StartingShell.isOwnLogin(login, parent: getppid()))
+    // An earlier `login` with the same process ID.
+    var earlier = login
+    earlier.kp_proc.p_un.__p_starttime.tv_sec -= 1
+    #expect(!StartingShell.isOwnLogin(earlier))
+  }
+
+  @Test func aChildThatCannotBeDescribedIsNotReadAsNoChild() throws {
+    let pane = try LoginPane(waitingIn: "")
+    defer { pane.end() }
+    try #require(pane.waitUntilTheShellWaits())
+
+    #expect(StartingShell.children(pane.login)?.count == 1)
+    #expect(StartingShell.children(pane.login, describe: { _ in nil }) == nil)
+    #expect(StartingShell.children(getpid(), describe: { _ in nil }) == nil)
   }
 }
 
