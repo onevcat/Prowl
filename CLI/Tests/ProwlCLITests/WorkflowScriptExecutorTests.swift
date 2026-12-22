@@ -48,7 +48,7 @@ struct WorkflowScriptExecutorTests {
     var child: Int32?
     while child == nil, ContinuousClock.now < spawnDeadline {
       child = (try? String(contentsOf: marker, encoding: .utf8)).flatMap(Int32.init)
-      await Task.yield()
+      try await Task.sleep(for: .milliseconds(5))
     }
     let pid = try #require(child)
     #expect(kill(pid, 0) == 0)
@@ -58,7 +58,9 @@ struct WorkflowScriptExecutorTests {
       Issue.record("Cancelled script succeeded")
     } catch let error as WorkflowScriptExecutionError { #expect(error.code == "cancelled") }
     let exitDeadline = ContinuousClock.now.advanced(by: .seconds(30))
-    while kill(pid, 0) == 0, ContinuousClock.now < exitDeadline { await Task.yield() }
+    while kill(pid, 0) == 0, ContinuousClock.now < exitDeadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
     #expect(kill(pid, 0) == -1)
     #expect(errno == ESRCH)
   }

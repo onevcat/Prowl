@@ -71,8 +71,7 @@ struct WorktreeListIntegrationTests {
       outcome: { _ in nil },
       consumeOutcome: { _ in },
       hasTab: { _ in false },
-      sleep: { _ in await Task.yield() },
-      pollInterval: .zero
+      pollInterval: externalPollInterval
     )
     environment.archiveReadiness = { worktreeID, repositoryID in
       store.state.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)

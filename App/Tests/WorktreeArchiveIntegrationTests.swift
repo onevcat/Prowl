@@ -45,6 +45,8 @@ struct WorktreeArchiveIntegrationTests {
     let holdsSave: LockIsolated<Bool>
     /// While true, the terminals of an archived worktree stay.
     let holdsTerminals: LockIsolated<Bool>
+    /// How many times the handler looked for a result and found none.
+    let polls: LockIsolated<Int>
 
     func worktree(_ name: String) throws -> Worktree {
       try #require(store.state.repositories[id: repository.id]?.worktrees.first { $0.name == name })
@@ -68,6 +70,7 @@ struct WorktreeArchiveIntegrationTests {
     let protectedPanes = LockIsolated<[Worktree.ID: [WorktreeProtectedPane]]>([:])
     let holdsSave = LockIsolated(false)
     let holdsTerminals = LockIsolated(false)
+    let polls = LockIsolated(0)
     // The app runs the script through the login shell of the person. The test runs the
     // same command without that shell.
     var shell = ShellClient.live
@@ -85,7 +88,7 @@ struct WorktreeArchiveIntegrationTests {
       $0.repositoryPersistence.saveRepositoryEntries = { _ in }
       $0.repositoryPersistence.saveRepositorySnapshot = { _ in }
       $0.repositoryPersistence.saveArchivedWorktrees = { archived in
-        while holdsSave.value { await Task.yield() }
+        while holdsSave.value { try? await Task.sleep(for: externalPollInterval) }
         savedLists.withValue { $0.append(archived) }
       }
       $0.repositoryIconDetector.detect = { _ in nil }
@@ -106,8 +109,11 @@ struct WorktreeArchiveIntegrationTests {
       outcome: { _ in nil },
       consumeOutcome: { _ in },
       hasTab: { _ in false },
-      sleep: { _ in await Task.yield() },
-      pollInterval: .zero
+      sleep: {
+        polls.withValue { $0 += 1 }
+        try? await Task.sleep(for: $0)
+      },
+      pollInterval: externalPollInterval
     )
     environment.archiveReadiness = { worktreeID, repositoryID in
       store.state.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
@@ -129,7 +135,7 @@ struct WorktreeArchiveIntegrationTests {
     return Fixture(
       store: store, handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
       savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes,
-      holdsSave: holdsSave, holdsTerminals: holdsTerminals)
+      holdsSave: holdsSave, holdsTerminals: holdsTerminals, polls: polls)
   }
 
   private func send(_ fixture: Fixture, _ worktree: String, force: Bool = false) async -> CommandResponse {
@@ -247,12 +253,16 @@ struct WorktreeArchiveIntegrationTests {
       answered.setValue(true)
       return response
     }
-    for _ in 0..<500 { await Task.yield() }
+    func waitForMorePolls() async {
+      let polls = fixture.polls.value
+      await waitUntil { answered.value || fixture.polls.value >= polls + 10 }
+    }
+    await waitForMorePolls()
     #expect(!answered.value, "The retry answered before the list was saved")
 
     fixture.holdsSave.setValue(false)
     await waitUntil { fixture.savedLists.value.map { $0.map(\.id) } == [[topic.id]] }
-    for _ in 0..<500 { await Task.yield() }
+    await waitForMorePolls()
     #expect(!answered.value, "The retry answered while the terminals of the worktree stayed")
 
     fixture.holdsTerminals.setValue(false)

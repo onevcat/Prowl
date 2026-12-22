@@ -441,7 +441,7 @@ struct ConfigSyncWatchTests {
       while !Task.isCancelled {
         count += 1
         try? Data("\(count)".utf8).write(to: root.appending(path: "sync.json"), options: .atomic)
-        await Task.yield()
+        try? await Task.sleep(for: externalPollInterval)
       }
     }
     defer { writer.cancel() }
@@ -464,7 +464,7 @@ struct ConfigSyncWatchTests {
         try? FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: config)
         try? FileManager.default.moveItem(at: next, to: config)
-        await Task.yield()
+        try? await Task.sleep(for: externalPollInterval)
       }
     }
     defer { writer.cancel() }
@@ -484,7 +484,7 @@ struct ConfigSyncWatchTests {
       while !Task.isCancelled {
         count += 1
         try? Data("\(count)".utf8).write(to: config.appending(path: "commands.json"))
-        await Task.yield()
+        try? await Task.sleep(for: externalPollInterval)
       }
     }
     defer { writer.cancel() }
