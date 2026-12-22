@@ -27,7 +27,11 @@ nonisolated enum StartingShell {
         if let current, current != login { return nil }
         return processes(KERN_PROC_PGRP, login).isEmpty ? nil : (login, group)
       }
-      guard !panes.isEmpty, ContinuousClock.now < deadline else { return }
+      guard !panes.isEmpty else { return }
+      guard ContinuousClock.now < deadline else {
+        ghosttyLogger.warning("[Quit] \(panes.count) pane(s) still start after \(timeout)")
+        return
+      }
       // `login` ignores the signal until it starts the shell, so send it again.
       for login in panes.compactMap(\.login) { killpg(login, SIGHUP) }
       usleep(10_000)

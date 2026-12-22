@@ -105,7 +105,7 @@ private nonisolated final class LoginPane: @unchecked Sendable {
       + command
     let arguments = ["/usr/bin/login", "-flp", NSUserName(), "/bin/bash", "--noprofile", "--norc", "-c", script]
     var argv = arguments.map { strdup($0) } + [nil]
-    defer { argv.forEach { free($0) } }
+    defer { for argument in argv { free(argument) } }
     // The tests run on a dispatch thread, which blocks most signals. A child inherits the mask.
     var noSignals = sigset_t()
     sigemptyset(&noSignals)
