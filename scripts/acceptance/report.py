@@ -12,7 +12,7 @@ TITLE = "Daily acceptance run failed on main"
 def body(manifest, commit, url):
     lines = [f"The daily run of all acceptance restarts failed at {commit}.", ""]
     if manifest is None:
-        lines += ["The job failed early: no acceptance run started.", ""]
+        lines += ["No manifest was available. Check the job log.", ""]
     else:
         lines += [f"{len(manifest['passed'])} runs passed. Failed runs:", ""]
         lines += [f"- `{label}`" for label in manifest["failed"]] or ["- None recorded"]

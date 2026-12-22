@@ -137,7 +137,7 @@ class TestReport(unittest.TestCase):
 
     def test_a_run_without_an_end_says_so(self):
         self.assertIn("stopped before the end", report.body(manifest(0, ["a"], finished=False), "abc", "url"))
-        self.assertIn("no acceptance run started", report.body(None, "abc", "url"))
+        self.assertIn("No manifest was available", report.body(None, "abc", "url"))
 
     def test_an_open_issue_gets_a_comment_and_no_second_issue(self):
         for issues, command in (([dict(number=7, title=report.TITLE)], ["gh", "issue", "comment", "7"]),

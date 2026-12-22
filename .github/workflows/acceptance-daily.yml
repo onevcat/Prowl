@@ -54,6 +54,8 @@ jobs:
             COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO 2>&1 \
             | "$HOME/.local/bin/prowl-xcsift" -w --format toon
       - name: Run coordination acceptance with every restart
+        # Stop before the job limit, so that the logs and the manifest still upload.
+        timeout-minutes: 32
         run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --all --shard 0/1
       - name: Upload acceptance logs
         if: always()
