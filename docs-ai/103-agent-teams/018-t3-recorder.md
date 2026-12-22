@@ -47,3 +47,84 @@ restarts while the old file is there cannot export a recording.
 
 The CLI refuses a wrong flag or a missing argument before it talks to the app. The recording does not
 have these attempts. An agent that guesses the syntax of a command shows only its later, valid commands.
+
+## Part 2. Live run and reduced scenario
+
+`scripts/acceptance/live.py` runs the agents, and `scripts/acceptance/record.py` reduces and compares.
+How to use them is in the [acceptance manual](acceptance.md#live-run).
+
+### The lead gets goals, not commands
+
+The prompt says which agent gets which task, that both tasks go out before either is finished, and that
+the lead must end its turn and be told about the answers. It names no command. Thus the run also tests the
+`prowl-cli` skill of the build, which the script copies into the test repository. When a run fails because
+an agent did not follow the skill, change the skill or the product, not the prompt.
+
+The order of the answers does not depend on time: the check of the first worker waits for a file, and the
+script makes that file after the lead has read the other answer and ended its turn.
+
+### The reducer
+
+The reducer takes the steps from the commands and the events from the store. `run.validate` then derives the
+events again from the steps, so the two sources check each other. It fails, and does not guess, when an agent
+did something that a scenario cannot show, such as a wait while the task was open.
+
+Each prompt and answer becomes a fixed text. `check_clean` then fails on a path, an ID, a time, or a text
+that is in the recording. A worker must still have reported the real last line of its check.
+
+An answer, its notice, the pointer and the read must be about the same task and the same item. A wait counts
+from the moment when it started, so a wait that began before the answer is refused.
+
+One step is not from an agent: at the end the driver waits for both receipts. The lead can finish without
+`agents wait`, and the check of the receipts must not depend on that.
+
+### What the live runs found
+
+| Run | Skill | Result |
+| --- | --- | --- |
+| 1 | Before | Stopped before an agent started: the pane did not find `prowl`. The script now puts a link in the `PATH` |
+| 2 | Before | 36 s. The lead gave both tasks without `--notify`, so the script stopped |
+| 3 | Before | 47 s. Pass |
+| 4 | After #1294 | 48 s. Pass |
+| 5 | After #1294 | 47 s. Pass. This is the recording in the repository |
+
+- **`--notify`** was missing in one of two runs with the old skill, and present in both runs with the new
+  example (#1294). The sample is small.
+- **The lead never decides.** In all three complete runs it read the notice and used the answer. It did not
+  run `task read`, `task accept` or `task return`, also with the example in the skill. Thus the recording has no
+  decision, and `adjudicate` stays the hand-written scenario for that. Amendment 020 changes the notice.
+- **Codex sends a second `turn-ended`** in the middle of its first turn, in each complete run. It has a
+  different session ID, probably from the session that names the thread. Prowl holds it back, because the
+  detected session is another one, so it does not count as an end of the turn. Only the reply to the hook
+  is misleading: it says `binding: current`.
+
+The three complete runs reduce to the same steps, events and receipts. They differ only in `recorded`: one lead
+also ran `prowl agents`, and the extra `turn-ended` of Codex came before or after its first `task read`.
+
+### The recording replaces the hand-written file
+
+**The same in both files:** the roles, the two tasks with their notices, the eight events in the same order,
+both receipts, two wakes of the lead, and the restart after `completed docs`.
+
+**Different, on purpose:**
+
+- The hand-written lead waited for both receipts, and its workers ran `prowl list` first. The live agents did
+  neither. The driver now waits for the receipts. `two-tasks`, `task-and-workflow` and `adjudicate` still have
+  a lead that waits, and `delivery-states` still has a worker that runs `prowl list`.
+- The live lead ends its turn also after the last notice.
+- The names of the script entries come from the actions.
+
+**The same faults are found.** 13 faults were put into a temporary build, one at a time. Each file was played
+with each fault, in the Swift harness and with stubs in real panes. Without a fault both files pass.
+
+| Fault | Harness, both files | Panes, both files |
+| --- | --- | --- |
+| No notice, `--notify` dropped, wrong recipient, no wake, notice before the answer | Caught | Caught |
+| Changed body text, no `inbox.delivered`, no `inbox.read`, open tasks not interrupted by a restart | Caught | Caught |
+| No summary in the notice, wrong actor of an event, wrong pointer text | Not caught | Caught |
+| Notice stored in a second transaction after the answer | Not caught | Not caught |
+
+No fault was found by only one of the files. The last fault shows only when the app stops between two commits,
+and a scenario restarts the app after a complete step. The unit test
+`noticesCommitWithAnswersAndOnlyCurrentVersionsWake` holds that rule: when the notice cannot be stored, the task
+must still be pending.

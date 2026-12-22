@@ -121,12 +121,12 @@ notice and a late reply.
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.
 
-In `two-workers` the lead uses `--notify` and ends its turn. Each answer wakes it
-with a different pointer. It reads both notices and checks the sender, the exact
-review commands and the worker summary separately before checking the original
-receipts in dispatch order. See [020](020-submission-notices.md). A private launch stops
-after the first answer commits but before the lead receives a paste. The other
-worker still has a pending task.
+`two-workers` is a reduced recording of a live run. The lead uses `--notify` and ends its
+turn. Each answer wakes it with a different pointer. When it reads a notice, the runner checks
+the sender, the exact review commands and the worker summary separately. After both notices the
+driver checks the original receipts in dispatch order. See [020](020-submission-notices.md). A
+private launch stops after the first answer commits but before the lead receives a paste. The
+other worker still has a pending task.
 
 `adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
 a decision by the worker, returns it with a reason, and checks the new pointer.
@@ -155,6 +155,33 @@ python3 scripts/acceptance/run.py "$APP" --scenario two-workers
 ```
 
 With `--all`, the command also quits at the remaining distinct recovery points of that file.
+
+## Live run
+
+`make acceptance-live` runs `two-workers` with real agents and records it. Start it by hand on a
+Mac where Claude Code and Codex are signed in. It refuses to run in CI, and no test starts it.
+
+- **Cost.** It uses the sign-in of the person. The models are fixed in `live.py`: Claude Code with
+  `claude-haiku-5-5` for the lead and one worker, Codex with `gpt-6-luna` for the other worker.
+  There is no option to change them, and the run checks the command line of each agent process.
+  A run takes about 50 seconds and stops after 15 minutes at most.
+- **Isolation.** The app is a private copy with its own data, socket and preferences. Before an
+  agent starts, a pane must find the CLI and the socket of that copy. After the run, the script
+  fails if a process survives or if the data of the installed Prowl changed.
+- **What it leaves.** The agents run in the real home folder, because they need its sign-in. Their
+  session files stay, and so does one trust record for `~/.cache/prowl-acceptance-live/repo`.
+  `report.json` lists the files.
+- **Output.** `build/acceptance-live/<time>/` has the raw recording, the screens and the logs.
+  It contains prompts and paths. Do not commit it.
+
+Then reduce the recording, and compare it with the scenario in the repository:
+
+```bash
+python3 scripts/acceptance/record.py reduce build/acceptance-live/<time>/recording.json /tmp/two-workers.json
+python3 scripts/acceptance/record.py compare App/Tests/Fixtures/Coordination/two-workers.json /tmp/two-workers.json
+```
+
+An empty report means that the agents did the same. Explain each difference before you replace the file.
 
 ## Optional local window evidence
 

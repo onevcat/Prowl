@@ -9,10 +9,10 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 - `inbox-states` checks stored messages. See the dedicated trace below.
 - `message-states` closes and resumes a stub for inline delivery. It requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
   protects a draft, checks the size limit and drops undelivered messages at restart.
-- `two-workers` is hand-written. The lead dispatches twice, the second worker
-  finishes first, and each submission wakes the lead after it ends its turn.
-  The lead reads both notices before it waits in issue order. T3 will replace
-  this file with a reduced recording.
+- `two-workers` is a reduced recording of real agents. Do not edit it by hand: see the
+  [live run](../../../../docs-ai/103-agent-teams/acceptance.md#live-run). The lead dispatches twice,
+  the second worker finishes first, and each submission wakes the lead after it ends its turn.
+  The lead reads both notices. The driver then checks both receipts in issue order.
 - `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
 - `adjudicate` checks both versions of the same task across one return. The worker
   redraws its empty composer after attempting the unauthorized decision so the stub
@@ -34,6 +34,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `steps` | Ordered pairs of role and input line. Each line releases one turn. The runner waits for the preceding effect before sending the next line. |
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
+| `recorded` | Only in a recording: the commands that each agent sent, in order, and the ends of its turns. The runners ignore it. `record.py compare` shows how two recordings differ. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first

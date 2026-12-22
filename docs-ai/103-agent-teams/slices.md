@@ -206,7 +206,7 @@ command is useful alone.
 | A5c | The nudge and excused obligations | M | A5b | Planned |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
-| T3 | Recorder and live acceptance | M | T2, A5a | [Part 1 #1292 in review](018-t3-recorder.md) |
+| T3 | Recorder and live acceptance | M | T2, A5a | [#1292 and #1297 in review](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 
 [A1a-review]: 004-worktree-create.md
