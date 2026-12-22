@@ -90,6 +90,37 @@ struct QuestionTests {
     #expect(mail.last?.question?.id == "q")
   }
 
+  @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.ask(id: "other", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
+    _ = try store.readInbox(id: "other", for: "b")
+    try store.questionTurnEnded(for: "b")
+    let reminder = try #require(try store.unreadInbox(for: "b").first { $0.kind == .reminder })
+    try store.markInboxDelivered(id: reminder.id, for: "b")
+
+    // The first question is due for a reminder, the second for a final outcome.
+    try store.markInboxDelivered(id: "q", for: "b")
+    let (_, name) = try #require(try store.inboxEntry(id: "q", for: "b"))
+    let body = root.appending(path: "state/coordination-bodies").appending(path: name)
+    let saved = body.appendingPathExtension("saved")
+    try FileManager.default.moveItem(at: body, to: saved)
+    var notices: [TaskNotice] = []
+    store.offerQuestion = { notices.append($0) }
+    #expect(throws: (any Error).self) { try store.questionTurnEnded(for: "b") }
+    #expect(try store.question(id: "q").state == .open)
+    #expect(try store.unreadInbox(for: "b").map(\.id) == ["q"])
+    #expect(try store.question(id: "other").state == .noAnswer)
+    #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
+    #expect(notices.map { $0.item.kind } == [.noAnswer])
+
+    try FileManager.default.moveItem(at: saved, to: body)
+    try store.questionTurnEnded(for: "b")
+    #expect(notices.map { $0.item.kind } == [.noAnswer, .reminder])
+    #expect(
+      try store.database.run("SELECT kind FROM events WHERE record_id = 'q' AND kind = 'question.reminded'").count == 1)
+  }
+
   @Test func earlyReadCountsAndAFailedOutcomeRollsBack() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     do {

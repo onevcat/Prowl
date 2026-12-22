@@ -179,15 +179,23 @@ extension CoordinationStore {
       ORDER BY q.rowid
       """, [agent])
     guard !rows.isEmpty, canCount() else { return }
+    // Each obligation stands alone. A missing body must not block a different
+    // question, and a failed commit must never publish a pointer.
     var notices: [TaskNotice] = []
-    try database.transaction {
-      for row in rows {
-        let original = try question(id: row[0])
-        let notice = try advanceQuestion(original)
-        notices.append(notice)
+    var firstFailure: (any Error)?
+    for row in rows {
+      do {
+        var notice: TaskNotice?
+        try database.transaction {
+          notice = try advanceQuestion(question(id: row[0]))
+        }
+        if let notice { notices.append(notice) }
+      } catch {
+        if firstFailure == nil { firstFailure = error }
       }
     }
     notices.forEach(offerQuestion)
+    if let firstFailure { throw firstFailure }
   }
 
   private func advanceQuestion(_ original: CoordinationMachine.Question) throws -> TaskNotice {
