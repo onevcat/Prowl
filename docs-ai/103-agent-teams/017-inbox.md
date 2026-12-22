@@ -93,6 +93,19 @@ The text displays of `inbox`, `inbox read` and the shared task view (`task read`
 and tabs. Other control characters render as visible escapes (ESC becomes
 `\u{1B}`). The CLI leaves the stored body and JSON untouched.
 
+### Timing limits
+
+A message can reach the pane before the agent submits its answer and still
+be read afterwards. In the first of three live trials, Claude Code queued
+the pointer for its next turn. It read the request to sort the report in
+reverse order only after it had submitted the report. In the other two trials
+it read the message before submission and used the requested order.
+
+Put requirements that must apply before submission in the task itself.
+Check them when reviewing the answer and return it if a requirement changed.
+A `delivered` receipt confirms Enter. An `inbox.read` event confirms retrieval.
+Neither guarantees that the agent applied the message.
+
 ### Verification boundary
 
 The first queued event in `inbox-states` is the stop before insertion. The
