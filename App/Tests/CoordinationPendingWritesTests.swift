@@ -55,6 +55,20 @@ struct CoordinationPendingWritesTests {
     #expect(log.attempts == ["a", "after a", "b", "b", "after b"])
   }
 
+  @Test(arguments: [false, true]) func aRunningWriteIsNotSavedAgain(afterLock: Bool) {
+    if afterLock { log.failures["a"] = SQLiteFailure(code: SQLITE_BUSY) }
+    writes.save(id: "a", onFailure: "failed") {
+      try log.run("a")
+      save("a")
+    }
+    log.failures = [:]
+    writes.retry()
+    #expect(log.attempts == (afterLock ? ["a", "a"] : ["a"]))
+    #expect(writes.isEmpty)
+    save("a")
+    #expect(log.attempts.count == (afterLock ? 3 : 2))
+  }
+
   @Test func retryKeepsTheActorOfTheFirstAttempt() {
     log.failures["a"] = SQLiteFailure(code: SQLITE_BUSY)
     CoordinationStore.$actor.withValue("pane:1") { save("a") }

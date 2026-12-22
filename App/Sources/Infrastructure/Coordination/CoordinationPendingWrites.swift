@@ -30,6 +30,7 @@ final class CoordinationPendingWrites {
   }
 
   private var writes: [Write] = []
+  private var runningIDs: Set<String> = []
   private var isLocked = false
   private var isRetrying = false
 
@@ -39,11 +40,12 @@ final class CoordinationPendingWrites {
     writes.contains { $0.id == id }
   }
 
-  /// Runs `run` now, or after the writes that wait for a lock. Does nothing while `id` waits.
+  /// Runs `run` now, or after the writes that wait for a lock. Does nothing while `id` waits
+  /// or runs.
   func save(
     id: String, onFailure failure: String, retry rule: RetryRule = .afterLock, _ run: @escaping () throws -> Void
   ) {
-    guard !contains(id) else { return }
+    guard !contains(id), !runningIDs.contains(id) else { return }
     let write = Write(id: id, failure: failure, rule: rule, actor: CoordinationStore.actor, run: run)
     guard !isLocked else {
       writes.append(write)
@@ -76,6 +78,8 @@ final class CoordinationPendingWrites {
   }
 
   private func attempt(_ write: Write) -> Outcome {
+    runningIDs.insert(write.id)
+    defer { runningIDs.remove(write.id) }
     do {
       try CoordinationStore.$actor.withValue(write.actor) { try write.run() }
       return .finished
