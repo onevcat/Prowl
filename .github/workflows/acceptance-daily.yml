@@ -19,6 +19,12 @@ concurrency:
 
 jobs:
   acceptance:
+    strategy:
+      # A failure in one shard must not stop the others.
+      fail-fast: false
+      matrix:
+        # To change the number of shards, change only this list. Each shard builds the app again.
+        shard: [0, 1]
     runs-on: xcode-27
     timeout-minutes: 45
     permissions:
@@ -56,39 +62,64 @@ jobs:
       - name: Run coordination acceptance with every restart
         # Stop before the job limit, so that the logs and the manifest still upload.
         timeout-minutes: 32
-        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --all --shard 0/1
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --all --shard "$SHARD"
       - name: Upload acceptance logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: acceptance-daily-${{ github.run_id }}-${{ github.run_attempt }}
+          name: acceptance-daily-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.shard }}
           path: |
             build/acceptance/manifest.json
             build/acceptance/*/logs/
           if-no-files-found: ignore
           retention-days: 14
 
+  # "Re-run failed jobs" repeats only some shards, so take the newest attempt of each one from the
+  # artifacts of all attempts.
   report:
     needs: acceptance
-    if: ${{ !cancelled() && needs.acceptance.result != 'success' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env: &report-env
+      JOBS: ${{ needs.acceptance.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+    steps:
+      - &checkout-scripts
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            App/Tests/Fixtures/Coordination
+      # A shard has no artifact when its job fails before the first run.
+      - &download-manifests
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: acceptance-daily-*
+          path: build/acceptance-logs
+      - run: python3 scripts/acceptance/report.py build/acceptance-logs "$GITHUB_SHA" "$RUN_URL" --jobs "$JOBS"
+
+  # A run on another branch executes the scripts of that branch. So only this job can write to the
+  # issue, and only for a failure on main.
+  issue:
+    needs: [acceptance, report]
+    if: ${{ !cancelled() && needs.report.result != 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: write
+    env: *report-env
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/acceptance
-      # The artifact is absent when the job fails before the first run.
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: acceptance-daily-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/acceptance
+      - *checkout-scripts
+      - *download-manifests
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
-        run: python3 scripts/acceptance/report.py build/acceptance/manifest.json "$GITHUB_SHA" "$RUN_URL"
+        run: python3 scripts/acceptance/report.py build/acceptance-logs "$GITHUB_SHA" "$RUN_URL" --jobs "$JOBS" --issue

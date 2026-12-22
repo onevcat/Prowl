@@ -2,7 +2,7 @@
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
 the full trace of each scenario, and the restarts that the scenario files list.
-Add `ACCEPTANCE_ARGS=--all` to quit after every write. Do this when you change what the app does at a quit or at a restart.
+Add `ACCEPTANCE_ARGS=--all` to quit at every distinct recovery point. Do this when you change what the app does at a quit or at a restart.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
@@ -35,10 +35,16 @@ restart, and most of them repeat that check.
 
 If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
 
-The **acceptance-daily** workflow quits after every write on `main`, each day at 04:07 in Japan. It
+The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. It
 looks for rare failures that need many quits. It continues after a failed run, does not block a pull
-request, and can be started by hand. When it fails, it opens the issue "Daily acceptance run failed on
-main", or adds a comment to the open one. Close the issue only when you know the cause.
+request, and can be started by hand. Two shards run at the same time, each with its own build and a
+limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes near the limit,
+remove restarts first, and then add a shard to the `matrix` list of the workflow.
+
+The **report** job puts the results of all shards together. Its summary shows the total, such as
+"78 of 78 runs passed". When a run on `main` fails, the **issue** job opens the issue "Daily acceptance
+run failed on main", or adds a comment to the open one. The text lists the failed runs of all shards and each
+shard that did not finish. Close the issue only when you know the cause.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
@@ -101,7 +107,15 @@ until the reply pointer arrives. The worker also reads an old pointer after
 withdrawal. A task question waits behind a permission prompt. Cancelling the
 task removes the question before the worker can take it. Each restart checks
 the question rows, inbox headers and event sequence. The default pack runs
-the complete trace. The paste and Enter boundaries are covered by `inbox-states`.
+the complete trace. A peer forwards a question to the lead, gets a no-answer
+notice after one reminder and answers the worker. A late reply is a message.
+The paste and Enter boundaries are covered by `inbox-states`.
+
+For daily runs the `coveredBy` map names the representative restart for
+each repeated state. Both names must exist and the representative must
+itself run. The Swift trace still restarts after all 28 writes. The 13 real
+restarts include child creation, reminder delivery, a queued no-answer
+notice and a late reply.
 
 `message-states` uses a resumed stub without an inbox to cover inline delivery. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
@@ -140,7 +154,7 @@ To run one file against an existing Debug product, set `APP` to its full path an
 python3 scripts/acceptance/run.py "$APP" --scenario two-workers
 ```
 
-With `--all`, the command also quits after every other write of that file.
+With `--all`, the command also quits at the remaining distinct recovery points of that file.
 
 ## Optional local window evidence
 

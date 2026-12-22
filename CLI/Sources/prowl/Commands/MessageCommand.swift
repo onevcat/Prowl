@@ -10,6 +10,8 @@ struct MessageCommand: ParsableCommand {
     abstract: "Send information to a running agent.",
     discussion: """
       Ask with message <pane> --ask [--task <id>] --text -. Both agents need inboxes.
+      End your turn if you have nothing else to do. A reply or no answer wakes you.
+      Forward a linked question to the task giver with message --forward <question-id>.
       Answer with message --reply <question-id> --text - or withdraw your own question
       with message --withdraw <question-id>. A reply wakes the original sender.
 
@@ -40,6 +42,9 @@ struct MessageCommand: ParsableCommand {
   @Option(help: "Withdraw your question by ID.")
   var withdraw: String?
 
+  @Option(help: "Ask the task giver on behalf of the sender. You still owe the original reply.")
+  var forward: String?
+
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
@@ -50,19 +55,19 @@ struct MessageCommand: ParsableCommand {
   }
 
   func validate() throws {
-    let actions = [ask, reply != nil, withdraw != nil].filter { $0 }.count
+    let actions = [ask, reply != nil, withdraw != nil, forward != nil].filter { $0 }.count
     guard actions <= 1, task == nil || ask else {
       throw ValidationError("Choose one action. Only --ask accepts --task.")
     }
-    if let id = reply ?? withdraw {
+    if let id = reply ?? withdraw ?? forward {
       guard pane == nil, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         throw ValidationError("Use a question ID without a target pane.")
       }
     } else if !AgentsDispatchCommand.isExplicitPaneTarget(pane ?? "") {
       throw ValidationError("message requires a pane handle (pN) or pane UUID.")
     }
-    if withdraw != nil {
-      guard text == nil else { throw ValidationError("--withdraw takes no text.") }
+    if withdraw != nil || forward != nil {
+      guard text == nil else { throw ValidationError("Withdrawal and forwarding take no text.") }
     } else if text != "-" {
       throw ValidationError("Use --text - to read the message from stdin.")
     }
@@ -72,6 +77,7 @@ struct MessageCommand: ParsableCommand {
     stdinIsTerminal: Bool = isatty(fileno(stdin)) != 0,
     readStdin: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
   ) throws -> MessageInput {
+    if let forward { return MessageInput(question: .forward(id: forward)) }
     if let withdraw { return MessageInput(question: .withdraw(id: withdraw)) }
     guard !stdinIsTerminal else {
       throw ExitError(

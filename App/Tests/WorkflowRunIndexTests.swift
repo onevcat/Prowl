@@ -110,7 +110,7 @@ struct WorkflowRunIndexTests {
     #expect(try store.agents(state: .gone).map(\.id) == ["a1"])
     #expect(try store.workflowRuns().isEmpty)
     try store.saveWorkflowRun(row())
-    #expect(try store.database.run("PRAGMA user_version") == [["6"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["7"]])
   }
 
   // MARK: - Folders and rows

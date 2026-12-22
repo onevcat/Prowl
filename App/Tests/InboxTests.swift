@@ -17,7 +17,7 @@ struct InboxTests {
       try store.database.run("PRAGMA user_version = 5")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["6"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["7"]])
     #expect(try store.database.run("SELECT * FROM questions").isEmpty)
     #expect(try store.readInbox(id: item.id, for: "a")?.body == text)
   }
@@ -32,7 +32,7 @@ struct InboxTests {
       try store.event("dispatch.bound", id: "old", actor: "app")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["6"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["7"]])
     #expect(try store.hasIssued("old"))
     #expect(try store.database.run("SELECT * FROM inbox_items").isEmpty)
   }
@@ -86,7 +86,7 @@ struct InboxTests {
     let store = try CoordinationStore(baseDirectory: root)
     let directory = root.appending(path: "state/coordination-bodies")
     try store.database.run("CREATE TRIGGER reject BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test'); END")
-    #expect(throws: CoordinationStore.Failure.database) {
+    #expect(throws: SQLiteFailure.self) {
       try store.enqueueInbox(item, for: "a", body: text)
     }
     #expect(try store.unreadInbox(for: "a").isEmpty)
@@ -94,8 +94,8 @@ struct InboxTests {
     try store.database.run("DROP TRIGGER reject")
     try store.enqueueInbox(item, for: "a", body: text)
     try store.database.run("CREATE TRIGGER reject BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test'); END")
-    #expect(throws: CoordinationStore.Failure.database) { try store.markInboxDelivered(id: item.id, for: "a") }
-    #expect(throws: CoordinationStore.Failure.database) { _ = try store.readInbox(id: item.id, for: "a") }
+    #expect(throws: SQLiteFailure.self) { try store.markInboxDelivered(id: item.id, for: "a") }
+    #expect(throws: SQLiteFailure.self) { _ = try store.readInbox(id: item.id, for: "a") }
     #expect(try store.unreadInbox(for: "a") == [item])
     #expect(try events(store) == ["inbox.queued"])
   }

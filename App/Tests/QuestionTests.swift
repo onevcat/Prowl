@@ -17,6 +17,132 @@ struct QuestionTests {
     return store
   }
 
+  @Test func versionSixPreservesAnOpenQuestionAndItsDelivery() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+      let store = try open()
+      try store.markInboxDelivered(id: "q", for: "b")
+      try store.database.run("ALTER TABLE questions RENAME TO newer")
+      try store.database.run(
+        """
+        CREATE TABLE questions(id TEXT PRIMARY KEY, asker TEXT NOT NULL, receiver TEXT NOT NULL,
+          task_id TEXT NOT NULL, state TEXT NOT NULL, reply_id TEXT NOT NULL)
+        """)
+      try store.database.run("INSERT INTO questions SELECT id, asker, receiver, task_id, state, reply_id FROM newer")
+      try store.database.run("DROP TABLE newer")
+      try store.database.run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
+      try store.database.run("PRAGMA user_version = 6")
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    #expect(try store.database.run("PRAGMA user_version") == [["7"]])
+    #expect(try store.question(id: "q").state == .open)
+    #expect(try store.unreadInbox(for: "b").first?.state == .delivered)
+    #expect(try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue").state == .answered)
+  }
+
+  @Test func waitForBothDeliveriesAndTwoDistinctTurns() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let target = try #require(store.inboxPane(for: "b")).uuidString
+    let queue = HeldMessageQueue(store: store, collect: {})
+    var lines: [String] = []
+    queue.attempt = {
+      lines.append($0.text)
+      return .delivered
+    }
+    store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    func turn(clear: Bool = true) {
+      queue.targetChanged(target, state: .working)
+      queue.targetChanged(target, state: .done) { clear }
+      queue.targetChanged(target, state: .idle)
+    }
+    turn()
+    let item = try #require(try store.unreadInbox(for: "b").first)
+    #expect(item.kind == .question)
+    queue.offerNotice(.init(recipient: "b", item: item, body: "Which?"))
+    await queue.flushAll()
+    queue.targetChanged(target, state: .working)
+    queue.targetChanged(target, state: .blocked)
+    queue.targetChanged(target, state: .idle)
+    turn(clear: false)
+    #expect(try store.unreadInbox(for: "b").first?.id == "q")
+    turn()
+    let reminder = try #require(try store.unreadInbox(for: "b").first)
+    #expect(reminder.kind == .reminder && reminder.question?.id == "q")
+    turn()
+    #expect(try store.question(id: "q").state == .open)
+    await queue.flushAll()
+    #expect(lines == [InboxPointer.line(["q"]), InboxPointer.line([reminder.id])])
+    queue.targetChanged(target, state: .done)
+    #expect(try store.unreadInbox(for: "a").isEmpty)
+    turn()
+    turn()
+    let outcomes = try store.unreadInbox(for: "a")
+    #expect(outcomes.count == 1 && outcomes.first?.kind == .noAnswer)
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+    #expect(try store.readInbox(id: reminder.id, for: "b")?.item.question?.state == .noAnswer)
+    for _ in 0..<2 {
+      let late = try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue")
+      #expect(late.state == .noAnswer && late.sentAsMessage == true)
+    }
+    let mail = try store.unreadInbox(for: "a")
+    #expect(mail.map(\.kind) == [.noAnswer, .message])
+    #expect(mail.last?.question?.id == "q")
+  }
+
+  @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.ask(id: "other", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
+    _ = try store.readInbox(id: "other", for: "b")
+    try store.questionTurnEnded(for: "b")
+    let reminder = try #require(try store.unreadInbox(for: "b").first { $0.kind == .reminder })
+    try store.markInboxDelivered(id: reminder.id, for: "b")
+
+    // The first question is due for a reminder, the second for a final outcome.
+    try store.markInboxDelivered(id: "q", for: "b")
+    let (_, name) = try #require(try store.inboxEntry(id: "q", for: "b"))
+    let body = root.appending(path: "state/coordination-bodies").appending(path: name)
+    let saved = body.appendingPathExtension("saved")
+    try FileManager.default.moveItem(at: body, to: saved)
+    var notices: [TaskNotice] = []
+    store.offerQuestion = { notices.append($0) }
+    #expect(throws: (any Error).self) { try store.questionTurnEnded(for: "b") }
+    #expect(try store.question(id: "q").state == .open)
+    #expect(try store.unreadInbox(for: "b").map(\.id) == ["q"])
+    #expect(try store.question(id: "other").state == .noAnswer)
+    #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
+    #expect(notices.map { $0.item.kind } == [.noAnswer])
+
+    try FileManager.default.moveItem(at: saved, to: body)
+    try store.questionTurnEnded(for: "b")
+    #expect(notices.map { $0.item.kind } == [.noAnswer, .reminder])
+    #expect(
+      try store.database.run("SELECT kind FROM events WHERE record_id = 'q' AND kind = 'question.reminded'").count == 1)
+  }
+
+  @Test func earlyReadCountsAndAFailedOutcomeRollsBack() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+      let store = try open()
+      #expect(throws: QuestionFailure.noGiver) { try store.forwardQuestion(id: "q", by: "b", sender: "Bob") }
+      _ = try store.readInbox(id: "q", for: "b")
+      try store.questionTurnEnded(for: "b")
+      let reminder = try #require(try store.unreadInbox(for: "b").first)
+      #expect(try store.readInbox(id: reminder.id, for: "b")?.body == "Which?")
+      try store.markInboxDelivered(id: reminder.id, for: "b")
+      try store.database.run("CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'no'); END")
+      store.offerQuestion = { _ in Issue.record("Published failed outcome") }
+      #expect(throws: SQLiteFailure.self) { try store.questionTurnEnded(for: "b") }
+      #expect(try store.question(id: "q").state == .open)
+      try store.database.run("DROP TRIGGER refuse")
+    }
+    let reopened = try CoordinationStore(baseDirectory: root)
+    try reopened.questionTurnEnded(for: "b")
+    #expect(try reopened.question(id: "q").state == .noAnswer)
+    #expect(try reopened.unreadInbox(for: "a").count == 1)
+  }
+
   @Test func onlyReceiverCanAnswerAndRetryDoesNotWakeTwice() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try open()
@@ -69,7 +195,7 @@ struct QuestionTests {
     store.offerQuestion = { _ in Issue.record("Uncommitted pointer") }
     try store.database.run(
       "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'no'); END")
-    #expect(throws: CoordinationStore.Failure.database) {
+    #expect(throws: SQLiteFailure.self) {
       try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue")
     }
     #expect(try store.question(id: "q").state == .open)
@@ -84,6 +210,7 @@ struct QuestionTests {
 final class QuestionTrace {
   private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   private let lead = UUID()
+  private let peer = UUID()
   private var worker: AgentDispatchBinding
   private var ids: [String: String] = [:]
   private var notices: [String: TaskNotice] = [:]
@@ -103,14 +230,17 @@ final class QuestionTrace {
     }
     try check(storage)
     #expect(storage.inboxOwner(at: lead) == nil)
-    for (alias, notice) in notices {
+    for notice in notices.values {
       let result = try #require(try storage.readInbox(id: notice.item.id, for: notice.recipient))
       #expect(result.body == notice.body)
+      let id = try #require(notice.item.question?.id)
       let state: QuestionReceipt.State
-      if alias == "answer" || (alias == "color" && ids["answer"] != nil) {
+      if expected.contains(["question.answered", id]) {
         state = .answered
-      } else if expected.contains(["question.withdrawn", notice.item.id]) {
+      } else if expected.contains(["question.withdrawn", id]) {
         state = .withdrawn
+      } else if expected.contains(["question.no_answer", id]) {
+        state = .noAnswer
       } else {
         state = .open
       }
@@ -123,10 +253,45 @@ final class QuestionTrace {
     #expect(log == expected)
   }
 
+  private func send(_ step: [String], kind: String, storage: CoordinationStore) throws -> String {
+    if step[0] == "ask" {
+      try #require(kind == "question.asked")
+      let task = step.count >= 4 ? ids[step[3]] : nil
+      try #require(step.count < 4 || task != nil)
+      let sender = step.count == 6 ? (worker.surfaceID, step[4]) : (lead, "lead")
+      let receiver = step.count == 6 ? step[5] : "worker"
+      let receipt = try storage.ask(id: step[1], from: sender, to: receiver, taskID: task, text: step[2])
+      #expect(receipt.state == .open)
+      return receiver
+    }
+    let key = try #require(ids[step[2]])
+    let original = try storage.question(id: key)
+    switch step[0] {
+    case "forward":
+      try #require(kind == "question.forwarded")
+      let receipt = try storage.forwardQuestion(id: key, by: original.receiver, sender: "Peer")
+      #expect(receipt.parentID == key)
+      try storage.questionTurnEnded(for: original.receiver)
+      return "lead"
+    case "reply":
+      let receipt = try storage.replyToQuestion(
+        id: key, by: original.receiver, sender: original.receiver, text: step[3])
+      #expect(kind == (receipt.sentAsMessage == true ? "question.late" : "question.answered"))
+      #expect(receipt.id == key)
+      return original.asker
+    default:
+      let expires = step[0] == "expire"
+      try #require(kind == (expires ? "question.no_answer" : "question.reminded"))
+      try storage.questionTurnEnded(for: original.receiver)
+      return expires ? original.asker : original.receiver
+    }
+  }
+
   private func drive(steps: [[String]], events: [[String]]) async throws {
     let storage = try CoordinationStore(baseDirectory: root)
     let store = AgentDispatchStore(coordination: storage)
     storage.locateInbox(agentID: "lead", at: lead)
+    storage.locateInbox(agentID: "peer", at: peer)
     storage.locateInbox(agentID: "worker", at: worker.surfaceID)
     store.liveAgentID = { [weak storage] in storage?.inboxOwner(at: $0) }
     var offered: [TaskNotice] = []
@@ -140,26 +305,15 @@ final class QuestionTrace {
       try #require(event[1] == alias)
       let kind = event[0]
       switch step[0] {
-      case "ask", "reply":
-        if step[0] == "ask" {
-          try #require(kind == "question.asked")
-          let task = step.count == 4 ? try #require(ids[step[3]]) : nil
-          let receipt = try storage.ask(id: alias, from: (lead, "Lead"), to: "worker", taskID: task, text: step[2])
-          #expect(receipt.state == .open)
-          expected.append([kind, alias])
-        } else {
-          try #require(kind == "question.answered")
-          let key = try #require(ids[step[2]])
-          let receipt = try storage.replyToQuestion(id: key, by: "worker", sender: "Worker", text: step[3])
-          #expect(receipt.state == .answered && receipt.id == key)
-          expected.append([kind, key])
-        }
+      case "ask", "forward", "remind", "expire", "reply":
+        let recipient = try send(step, kind: kind, storage: storage)
         try #require(offered.count == 1)
         let notice = offered.removeFirst()
-        #expect(notice.recipient == (step[0] == "ask" ? "worker" : "lead") && notice.item.wake)
-        #expect(notice.body == (step[0] == "ask" ? step[2] : step[3]))
+        #expect(notice.recipient == recipient && notice.item.wake)
+        let id = try #require(notice.item.question?.id)
         ids[alias] = notice.item.id
         notices[alias] = notice
+        expected.append([kind, id])
         expected.append(["inbox.queued", notice.item.id])
       case "deliver", "read":
         let notice = try #require(notices[alias])

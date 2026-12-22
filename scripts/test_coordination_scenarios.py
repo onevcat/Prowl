@@ -69,7 +69,16 @@ class ScenarioTests(unittest.TestCase):
     def test_question_stops_are_transactions_and_the_reply_names_an_open_question(self):
         case = run.load_scenario("questions")
         self.assertEqual(run.variants(case), {None: None})
-        self.assertEqual(len(run.variants(case, every=True)), 14)
+        daily = run.variants(case, every=True)
+        self.assertEqual(len(daily), 14)
+        self.assertEqual(len(run.stops(case)), 28)
+        for key in ["question.forwarded up", "inbox.delivered nudge", "question.no_answer silence", "question.late late"]:
+            self.assertIn(key, daily)
+        for key in ["not a stop", "question.asked old"]:
+            broken = copy.deepcopy(case)
+            broken["coveredBy"]["inbox.delivered old"] = key
+            with self.assertRaises(AssertionError):
+                run.validate(broken)
         next(step for step in case["steps"] if step[0] == "reply")[2] = "unknown"
         with self.assertRaises(AssertionError):
             run.validate(case)

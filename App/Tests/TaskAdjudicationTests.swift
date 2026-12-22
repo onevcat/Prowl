@@ -8,6 +8,95 @@ import Testing
 
 @MainActor
 struct TaskAdjudicationTests {
+  @Test(arguments: ["withdraw", "answer", "resume", "no_answer", "unsent"])
+  func forwardingFollowsDelegationAndPreservesTheOriginalObligation(_ action: String) throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: storage)
+    store.liveAgentID = { [weak storage] in storage?.inboxOwner(at: $0) }
+    storage.locateInbox(agentID: "lead", at: giver)
+    storage.locateInbox(agentID: "peer", at: UUID())
+    func delegate(from pane: UUID, to name: String) throws -> AgentDispatchBinding {
+      var holder = Self.binding(name)
+      holder.agentID = name
+      storage.locateInbox(agentID: name, at: holder.surfaceID)
+      try CoordinationStore.$actor.withValue("pane:" + pane.uuidString) {
+        let id = try store.issue(taskBody: "Review").record.id
+        try store.bind(dispatchID: id, binding: holder)
+      }
+      return holder
+    }
+    let middle = try delegate(from: giver, to: "middle")
+    let bottom = try delegate(from: middle.surfaceID, to: "bottom")
+    let job = try #require(store.pendingDispatches(surfaceID: bottom.surfaceID).first).record.id
+    if action == "withdraw" {
+      _ = try storage.ask(id: "loop", from: (middle.surfaceID, "Middle"), to: "bottom", taskID: job, text: "Loop?")
+      #expect(throws: QuestionFailure.noGiver) {
+        try storage.forwardQuestion(id: "loop", by: "bottom", sender: "Bottom")
+      }
+      _ = try storage.withdrawQuestion(id: "loop", by: "middle")
+    }
+    _ = try storage.ask(id: "q", from: (bottom.surfaceID, "Bottom"), to: "peer", taskID: job, text: "Why?")
+    #expect(throws: QuestionFailure.notFound) {
+      try storage.forwardQuestion(id: "q", by: "bottom", sender: "Bottom")
+    }
+    _ = try storage.readInbox(id: "q", for: "peer")
+    try storage.questionTurnEnded(for: "peer")
+    let reminder = try #require(try storage.unreadInbox(for: "peer").first)
+    if action == "unsent" {
+      let child = try storage.forwardQuestion(id: "q", by: "peer", sender: "Peer")
+      #expect(try storage.unreadInbox(for: "peer", forDelivery: true).isEmpty)
+      _ = try storage.withdrawQuestion(id: child.id, by: "peer")
+      try storage.questionTurnEnded(for: "peer")
+      let replacement = try #require(try storage.unreadInbox(for: "peer").first)
+      #expect(replacement.id != reminder.id && replacement.kind == .reminder)
+      return
+    }
+    try storage.markInboxDelivered(id: reminder.id, for: "peer")
+    let child = try storage.forwardQuestion(id: "q", by: "peer", sender: "Peer")
+    #expect(try storage.forwardQuestion(id: "q", by: "peer", sender: "Peer") == child)
+    #expect(try storage.unreadInbox(for: "middle").count == 1)
+    #expect(try storage.readInbox(id: child.id, for: "middle")?.body == "Why?")
+    let top = try storage.forwardQuestion(id: child.id, by: "middle", sender: "Middle")
+    #expect(top.parentID == child.id && child.parentID == "q")
+    #expect(try storage.readInbox(id: top.id, for: "lead")?.body == "Why?")
+    #expect(throws: QuestionFailure.noGiver) {
+      try storage.forwardQuestion(id: top.id, by: "lead", sender: "Lead")
+    }
+    for _ in 0..<2 {
+      try storage.questionTurnEnded(for: "middle")
+      try storage.questionTurnEnded(for: "peer")
+    }
+    #expect(try storage.unreadInbox(for: "middle").isEmpty)
+    #expect(try storage.unreadInbox(for: "bottom").isEmpty)
+    if action == "withdraw" || action == "answer" {
+      if action == "withdraw" {
+        _ = try storage.withdrawQuestion(id: "q", by: "bottom")
+      } else {
+        _ = try storage.replyToQuestion(id: "q", by: "peer", sender: "Peer", text: "Done")
+      }
+      for id in [child.id, top.id] { #expect(try storage.question(id: id).state == .withdrawn) }
+      return
+    }
+    if action == "resume" {
+      _ = try storage.replyToQuestion(id: child.id, by: "middle", sender: "Middle", text: "Done")
+    } else {
+      _ = try storage.withdrawQuestion(id: top.id, by: "middle")
+      try storage.questionTurnEnded(for: "middle")
+      let nudge = try #require(try storage.unreadInbox(for: "middle").first)
+      try storage.markInboxDelivered(id: nudge.id, for: "middle")
+      try storage.questionTurnEnded(for: "middle")
+    }
+    try storage.questionTurnEnded(for: "peer")
+    #expect(try storage.question(id: "q").state == .open)
+    let outcome = try #require(try storage.unreadInbox(for: "peer").first)
+    #expect(outcome.kind == (action == "resume" ? .reply : .noAnswer))
+    try storage.markInboxDelivered(id: outcome.id, for: "peer")
+    try storage.questionTurnEnded(for: "peer")
+    #expect(try storage.question(id: "q").state == .noAnswer)
+  }
+
   @Test func returnedTaskGetsTheLastSlotBeforeTheWithdrawalNotice() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

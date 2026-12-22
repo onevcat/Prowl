@@ -60,6 +60,27 @@ cannot replace the new pane's receipt. Binding on that pane also retries exhaust
 writes. Quitting before a retry succeeds leaves the durable row pending, so recovery marks it
 interrupted. A prompted launch whose binding fails closes immediately with undo disabled.
 
+## Locks
+
+The app is the only writer, but another process can read the file, such as a diagnostic tool or the
+acceptance runner. The database keeps the default rollback journal, so a commit waits until every
+reader releases its lock. A write waits up to 100 ms. The wait is on the main thread, so it is
+short. Opening waits up to 1 second for each write, because a failure there leaves the whole
+session without a durable store. A failed SQLite call throws `SQLiteFailure`, and the log shows
+the SQLite result code.
+
+`CoordinationPendingWrites` keeps a write that records something that already happened: a message
+that left its queue, or a submitted inbox pointer. No caller can repeat such a write. If a lock
+stops it, it stays in memory in order and the queue's timer tries it again each second. The writes
+behind it do not wait for the lock themselves, so one long read costs one wait each second, not
+one for each write. Each write commits on its own, and work that needs the commit goes after the
+transaction. Quitting before the retry succeeds loses the write. For a held message, the next
+owner then records `message.dropped` with the actor `app.restart`.
+
+WAL would let a commit pass its readers. It changes the user's file, adds two companion files and,
+with the system defaults, can lose the last commits on power loss. The readers are rare and
+short, so the wait is enough.
+
 ## Scope and checks
 
 A2 connects the held-message API to delivery. Workflow step receipts, session resume, event

@@ -368,9 +368,12 @@ def stops(scenario):
 
 
 def variants(scenario, every=False):
-    """The full trace, and the restarts that need a real app. `every` adds all the others."""
+    """The daily pack also restarts at each distinct recovery point."""
     points = stops(scenario)
-    return {None: None} | {name: points[name] for name in (points if every else scenario.get("restarts", {}))}
+    selected = scenario.get("restarts", {})
+    if every:
+        selected = (name for name in points if name not in scenario.get("coveredBy", {}))
+    return {None: None} | {name: points[name] for name in selected}
 
 
 def message_line(text):
@@ -383,6 +386,10 @@ def validate(case):
     points = stops(case)
     for name, reason in case.get("restarts", {}).items():
         require(name in points and reason, f"No such restart, or no reason for it: {name}")
+    covered = case.get("coveredBy", {})
+    for name, other in covered.items():
+        require(name in points and name not in case.get("restarts", {}) and other in points and other not in covered,
+                f"Invalid restart coverage: {name} -> {other}")
     if case.get("trace") == "questions":
         return validate_questions(case)
     if "deliveryStops" in case:
@@ -1159,24 +1166,49 @@ steps:
         self.check_store()
 
 
+QUESTION_MAIL = {"question.asked", "question.forwarded", "question.answered", "question.reminded",
+                 "question.no_answer", "question.late"}
+
+
 def validate_questions(case):
-    require(case["roles"] == ["worker", "lead"] and not case["receipts"], case)
+    require(case["roles"] == ["worker", "peer", "lead"] and not case["receipts"], case)
     events, states, jobs = [], {}, set()
+    linked, reminded = set(), set()
     for op, *args in case["steps"]:
         if op == "permission":
             require(not args, args)
             continue
         key = args[0]
         if op == "ask":
-            require(len(args) in (2, 3) and key not in states and args[1], args)
-            if len(args) == 3:
+            require(len(args) in (2, 3, 5) and key not in states and args[1], args)
+            if len(args) >= 3:
                 require(args[2] in jobs, args)
+                linked.add(key)
+            if len(args) == 5:
+                require(args[3:] == ["worker", "peer"], args)
             states[key] = "open"
             events.append(["question.asked", key])
+        elif op in ("forward", "remind", "expire"):
+            require(len(args) == 2 and key not in states and states.get(args[1]) == "open", args)
+            original = args[1]
+            if op == "forward":
+                require(original in linked, args)
+                states[key] = "open"
+                events.append(["question.forwarded", key])
+            elif op == "remind":
+                require(original not in reminded, args)
+                reminded.add(original)
+                events.append(["question.reminded", key])
+            else:
+                require(original in reminded, args)
+                states[key] = states[original] = "no_answer"
+                events.append(["question.no_answer", key])
         elif op == "reply":
-            require(len(args) == 3 and key not in states and states.get(args[1]) == "open" and args[2], args)
-            states[key] = states[args[1]] = "answered"
-            events.append(["question.answered", key])
+            require(len(args) == 3 and key not in states and args[2], args)
+            require(states.get(args[1]) in ("open", "no_answer"), args)
+            late = states[args[1]] == "no_answer"
+            states[key] = states[args[1]] = "no_answer" if late else "answered"
+            events.append(["question.late" if late else "question.answered", key])
         elif op == "withdraw":
             require(states.get(key) == "open", args)
             states[key] = "withdrawn"
@@ -1191,7 +1223,7 @@ def validate_questions(case):
             states[args[1]] = "withdrawn"
             events.append(["cancelled", key])
         elif op == "deliver":
-            require(events and events[-1] in (["question.asked", key], ["question.answered", key]), args)
+            require(events and events[-1][1] == key and events[-1][0] in QUESTION_MAIL, args)
             events.append(["inbox.delivered", key])
         elif op == "read":
             require(states.get(key) == args[1], args)
@@ -1202,7 +1234,7 @@ def validate_questions(case):
 
 
 class QuestionReplay(Replay):
-    """Exercise both inbox identities through commands from their actual panes."""
+    """Exercise each inbox identity through commands from its actual pane."""
 
     def command(self, role, action, state="working"):
         pane = self.panes[role]
@@ -1224,48 +1256,99 @@ class QuestionReplay(Replay):
                              "ORDER BY sequence").fetchall()
             inbox = [(owner, json.loads(header)) for owner, header in db.execute(
                 "SELECT agent_id,header FROM inbox_items ORDER BY rowid")]
-            questions = db.execute("SELECT id, asker, receiver, state, task_id, reply_id FROM questions "
+            questions = db.execute("SELECT id, asker, receiver, state, task_id, reply_id, parent_id, gate_id, reminded FROM questions "
                                    "ORDER BY rowid").fetchall()
         return log, inbox, questions
 
     def send_question(self, op, alias, *args):
-        asking = op == "ask"
-        sender, receiver = ("lead", "worker") if asking else ("worker", "lead")
-        task = self.ids[args[1]] if asking and len(args) == 2 else ""
-        body = args[0] if asking else args[1]
-        if asking:
+        parent, task = "", ""
+        if op == "ask":
+            sender, receiver = args[2:] if len(args) == 4 else ("lead", "worker")
+            task = self.ids[args[1]] if len(args) >= 2 else ""
+            body = args[0]
             flags = [self.panes[receiver], "--ask"] + (["--task", task] if task else [])
+            result = self.command(sender, ["message", body, *flags], "idle")
+            kind, event = "question", "question.asked"
+        elif op == "forward":
+            sender, receiver = self.notices[args[0]][0], "lead"
+            parent, body = self.ids[args[0]], self.prompts[args[0]]
+            task = self.questions[parent][4]
+            # The middle agent ends its turn without answering the original.
+            result = self.command(sender, ["prowl", "message", "--forward", parent], "done")
+            kind, event = "question", "question.forwarded"
         else:
-            flags = ["--reply", self.ids[args[0]]]
-        result = self.command(sender, ["message", body, *flags], "idle" if asking else "working")
-        _, inbox, _ = self.inspect()
-        owner, item = inbox[-1]
+            original = self.ids[args[0]]
+            sender, receiver = self.parties[original]
+            body = args[1]
+            parent = self.questions[original][6]
+            late = self.questions[original][3] == "no_answer"
+            result = self.command(sender, ["message", body, "--reply", original])
+            kind, event = ("message", "question.late") if late else ("reply", "question.answered")
+        owner, item = self.inspect()[1][-1]
         key = item["id"]
-        original = key if asking else self.ids[args[0]]
-        receipt = dict(id=original, state="open" if asking else "answered")
+        if kind == "question":
+            original = key
+            self.parties[key] = (receiver, sender)
+            self.questions[key] = [key, self.agent_ids[sender], owner, "open", task, "", parent, "", 0]
+        else:
+            if not late:
+                self.questions[original][3] = "answered"
+            self.questions[original][5] = key
+        receipt = dict(id=original, state=self.questions[original][3])
+        if parent:
+            receipt["parent_id"] = parent
+        if kind == "message":
+            receipt["sent_as_message"] = True
         require(result == receipt and item["question"] == receipt and key not in self.ids.values(), result)
-        require(item["kind"] == ("question" if asking else "reply") and item["wake"]
-                and item["sender_agent_id"] == self.agent_ids[sender] and owner == self.agent_ids[receiver], item)
+        require(item["kind"] == kind and item["wake"] and item["sender_agent_id"] == self.agent_ids[sender]
+                and owner == self.agent_ids[receiver], item)
         if task:
             require(item["task"] == dict(id=task, assignment=1), item)
         self.notices[alias] = (receiver, item)
         self.ids[alias], self.prompts[alias] = key, body
         actor = "pane:" + self.panes[sender]
-        kind = "question.asked" if asking else "question.answered"
-        self.expect(kind, alias, actor)
-        self.log.extend([(kind, original, actor), ("inbox.queued", key, actor)])
-        if asking:
-            self.questions[key] = [key, self.agent_ids[sender], owner, "open", task, ""]
+        self.expect(event, alias, actor)
+        self.log.extend([(event, original, actor), ("inbox.queued", key, actor)])
+
+    def end_turn(self, op, alias, question):
+        original = self.ids[question]
+        role, asker = self.parties[original]
+        parent = self.questions[original][6]
+        self.write_script(role, "finish", [["state", "done"]])
+        self.app.send(self.panes[role], "finish")
+        # The reminder can start another turn before we see the done badge.
+        def next_item():
+            _, inbox, _ = self.inspect()
+            if len(inbox) > len(self.notices):
+                return inbox[-1]
+        owner, item = wait_for("Missing question outcome", next_item)
+        key = item["id"]
+        if op == "remind":
+            kind, recipient, body = "reminder", role, self.prompts[question]
+            self.questions[original][7] = key
         else:
-            self.questions[original][3] = "answered"
-            self.questions[original][5] = key
+            kind, recipient, body = "no_answer", asker, ""
+            self.questions[original][3] = "no_answer"
+            self.questions[parent][7] = key
+        require(item["kind"] == kind and item["wake"] and owner == self.agent_ids[recipient], item)
+        require(item["question"] == dict(id=original, state=self.questions[original][3], parent_id=parent), item)
+        self.notices[alias] = (recipient, item)
+        self.ids[alias], self.prompts[alias] = key, body
+        event = "question.reminded" if op == "remind" else "question.no_answer"
+        self.expect(event, alias, "app")
+        self.log.extend([(event, original, "app"), ("inbox.queued", key, "app")])
 
     def action(self, op, alias, *args):
         lead = "pane:" + self.panes["lead"]
-        if op in ("ask", "reply"):
+        if op in ("ask", "forward", "reply"):
             self.send_question(op, alias, *args)
+        elif op in ("remind", "expire"):
+            self.end_turn(op, alias, *args)
         elif op == "deliver":
             self.notice_arrives(alias)
+            item = self.notices[alias][1]
+            if item["kind"] == "reminder":
+                self.questions[item["question"]["id"]][8] = 1
             self.log.append(("inbox.delivered", self.ids[alias], "app"))
         elif op == "read":
             role, header = self.notices[alias]
@@ -1311,10 +1394,10 @@ class QuestionReplay(Replay):
         require(questions == list(map(tuple, self.questions.values())), questions)
 
     def play(self, stop):
-        self.log, self.questions = [], {}
+        self.log, self.questions, self.parties = [], {}, {}
         events = self.case["events"]
-        if stop and events[stop-1][0] in ("question.asked", "question.answered"):
-            count = sum(k in ("question.asked", "question.answered") for k, _ in events[:stop])
+        if stop and events[stop-1][0] in QUESTION_MAIL:
+            count = sum(k in QUESTION_MAIL for k, _ in events[:stop])
             self.app.env["PROWL_ACCEPTANCE_INBOX"] = f"queued:{count}"
         self.setup()
         for step in self.case["steps"]:
@@ -1327,7 +1410,7 @@ class QuestionReplay(Replay):
             if len(self.expected) == stop:
                 break
             # A fast Enter may already be committed. Check both transactions after delivery.
-            if step[0] not in ("ask", "reply"):
+            if self.expected[-1][0] not in QUESTION_MAIL:
                 self.check_questions()
         require(self.expected == events[:stop], self.expected)
         self.check_questions()
@@ -1653,7 +1736,7 @@ if __name__ == "__main__":
     selection.add_argument("--shard", type=shards.parse_shard, metavar="INDEX/COUNT",
                            help="Run one part of the pack and write build/acceptance/manifest.json")
     parser.add_argument("--all", action="store_true",
-                        help="Also quit after every other write, and continue after a failed run")
+                        help="Run all distinct restart points and continue after a failed run")
     parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
     args = parser.parse_args()
     if args.scenario and args.export_window and args.scenario != args.export_window:

@@ -272,17 +272,25 @@ concerns a task you hold or gave. Omit `--task` for an unrelated question.
 printf '%s\n' 'Which branch should I check?' | prowl message "$pane" --ask --task "$task" --text - --json
 ```
 
-Keep `.data.id`. End your turn if you have nothing else to do. A reply wakes
-you. Read it, match `.data.item.question.id` and continue the original task.
+Keep `.data.id`. End your turn if you have nothing else to do. A reply or
+`no_answer` wakes you. Read it and match `.data.item.question.id`. If no answer
+came, decide whether you can continue or must report the missing detail.
 Withdraw an open question you no longer need with `prowl message --withdraw "$id"`.
 
-When `inbox read` shows `.data.item.kind == "question"` and
-`.data.item.question.state == "open"`, answer the sender by ID. Reading alone
-leaves it open. Do not answer an old pointer marked withdrawn or answered.
+When you read a `question` or `reminder`, answer only if the question is open.
+Use `.data.item.question.id` for the reply, even when the reminder has a
+different inbox ID. Reading leaves it open. Ending another turn after the
+reminder without answering or forwarding closes it as `no_answer`. A late
+reply to a withdrawn or unanswered question becomes a plain message.
 
 ```bash
 printf '%s\n' 'Use main.' | prowl message --reply "$id" --text -
 ```
+
+If you need the giver's help on a linked task, run `prowl message --forward "$id"`.
+You still owe the original reply. When the child outcome arrives, read the
+original with `prowl inbox read "$parent_id"` using `.data.item.question.parent_id`
+from that outcome. Answer the original if it is still open.
 
 Run a workflow bundle instead of scripting the rounds yourself (`workflow list` shows what is
 visible to your worktree; `workflow validate <bundle.pwlworkflow>` checks a new one locally):
@@ -413,7 +421,7 @@ Key fields by command:
 - `agents read` → `.data.agent`, `.data.blocker.text`, `.data.result.{state,text}` — `pending`, `unavailable`, `missing`, `incomplete`, `too_large` carry no partial text; `pending` is returned whenever the agent is working or blocked, even if an earlier turn completed.
 - `agents signal` → `.data.pane.{id,worktree_id}`, `.data.signal.{event,source,confidence,binding,at,session_id,detail,claimed_origin}`, optional `.data.warnings[]` (`code=signal_unbound`); optional fields are omitted.
 - `agents dispatch` → `.data.target` and the pending `.data.dispatch.{id,state,created_at}`, plus `.data.status` and `.data.assignment`.
-- `message --ask`, `--reply` or `--withdraw` → `.data.{id,state}`.
+- `message --ask`, `--forward`, `--reply` or `--withdraw` → `.data.{id,state}`, optional `parent_id` and `sent_as_message`.
 - Plain `message` → `.data.{status,message_id,target,sender,delivery_mode}`; `status` is `delivered` or `queued`.
 - `agents wait --dispatch` → `.data.receipt`, the receipt's `.data.target`, `.data.signals`, optional `.data.screen`. On a nonzero exit, check `.error.details` for the record and evidence. A pending wait follows the task across moves. On timeout, check `target` and any `screen` or `queue_reason` for the current assignment. Storage errors can omit details.
 - `agents wait <pane> --until …` → `.data.observation.{status,raw_state,source,confidence,at,revision}`, `.data.signals`, and optional `.data.screen`. `source`/`confidence` are the evidence that satisfied the condition; `status`/`raw_state` are what the screen detector saw at that moment, so `idle` satisfied by a `turn-ended` signal may still show `status: working`.

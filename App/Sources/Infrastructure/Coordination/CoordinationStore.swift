@@ -86,6 +86,7 @@ final class CoordinationStore {
     /// Inbox entries carry a pointer only. Their bodies and delivery states live in inbox_items.
     var recipient: String?
     var isReminder = false
+    var hasQuestionReminder = false
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
@@ -131,6 +132,7 @@ final class CoordinationStore {
     try dropHeldMessages()
     try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
+    database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
   private func interruptPending() throws {
