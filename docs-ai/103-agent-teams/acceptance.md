@@ -112,7 +112,9 @@ must match the fixture. Replaying an acceptance must return the same facts.
 The log and GitHub job summary count each checked task submission once per run
 of the scenario. An answer missing either field counts as unknown. Restarts before
 the first inspection contribute nothing. At least one answer across the selected
-variants must have both fields, or the job fails.
+variants must have both fields, or the job fails. The daily report lists missing
+coverage as a failed check. A failure in another scenario leaves the counts from
+completed runs in the log and job summary.
 A stale acceptance fails. Two identical acceptances produce one decision
 and one silent inbox item. The idle worker reads it without receiving a pointer. Each restart
 checks the receipt for its prefix.

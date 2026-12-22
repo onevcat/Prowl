@@ -78,6 +78,10 @@ def problems(plan, manifests):
                               f"{len(manifest['passed'])} runs passed. Read job build ({shard}).")
     if unfinished:
         return unfinished
+    failures = [f"Shard {index} failed: {label}" for index, manifest in newest.items()
+                for label in manifest["failed"]]
+    if failures:
+        return failures
     expected = {label for labels in plan.values() for label in labels}
     passed = Counter(label for manifest in newest.values() for label in manifest["passed"])
     return ([f"No shard ran: {label}" for label in sorted(expected - passed.keys())]

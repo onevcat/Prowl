@@ -106,10 +106,11 @@ class TestManifest(unittest.TestCase):
             ran.append(label)
             if len(ran) == 2:
                 raise AssertionError("second run")
+            return {"complete": 1} if label == "adjudicate" else {}
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
              patch.object(run, "run_scenario", scenario), patch.object(run, "Path", lambda path: Path(tmp) / path), \
-             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2"}), \
+             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2", "GITHUB_STEP_SUMMARY": ""}), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(AssertionError, error):
                 run.run_pack(Path("Debug.app"), run.scenario_names(), **options)
@@ -122,10 +123,52 @@ class TestManifest(unittest.TestCase):
         self.assertEqual(record, manifest(0, ran[:1], attempt=2, finished=False, failed=ran[1:]))
 
     def test_the_full_set_continues_after_a_failure_and_still_fails(self):
-        ran, record = self.run_pack("1 runs failed: ", shard=(0, 1), every=True)
+        ran, record = self.run_pack("Acceptance failed: ", shard=(0, 1), every=True)
         plan = run.plan(run.scenario_names(), every=True)
         self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
         self.assertEqual(record, manifest(0, [ran[0], *ran[2:]], count=1, attempt=2, failed=[ran[1]]))
+
+    def test_an_unrelated_failure_keeps_the_facts_summary(self):
+        for every in (False, True):
+            with self.subTest(every=every), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary"
+                names = ["adjudicate", "two-workers"]
+                labels = run.plan(names, every)["adjudicate"]
+
+                def scenario(bundle, output, stub, case, label, prefix, export, tag):
+                    if label == "two-workers":
+                        raise AssertionError("two-workers failed")
+                    return {"complete": 1} if label in labels else {}
+
+                with patch.object(run, "compile_stub"), patch.object(run, "run_scenario", scenario), \
+                     patch.object(run, "Path", lambda path: Path(tmp) / path), \
+                     patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                     redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()), \
+                     self.assertRaisesRegex(AssertionError, "two-workers"):
+                    run.run_pack(None, names, shard=(0, 1), every=every)
+                expected = f"checked={len(labels)} unknown=0 complete={len(labels)}"
+                self.assertIn(expected, output.getvalue())
+                self.assertEqual(summary.read_text().strip(), "Git facts: " + expected)
+                record = json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
+                self.assertEqual(record["failed"], ["two-workers"])
+                self.assertEqual(record["finished"], every)
+
+    def test_no_complete_sample_is_a_failed_check_in_a_finished_pack(self):
+        names = ["adjudicate"]
+        plan = run.plan(names, every=True)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
+             patch.object(run, "run_scenario", return_value={"unknown": 1}), \
+             patch.object(run, "Path", lambda path: Path(tmp) / path), \
+             patch.dict(run.os.environ, {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}), \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(AssertionError, "No complete Git facts"):
+                run.run_pack(None, names, shard=(0, 1), every=True)
+            record = json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
+        self.assertEqual(record["passed"], plan["adjudicate"])
+        text = report.body(record, "abc123", "https://example.com/1")
+        self.assertIn("No complete Git facts", text)
+        self.assertNotIn("stopped", text)
+        self.assertIn("No complete Git facts", str(shards.problems(plan, [record])))
 
 
 class TestReport(unittest.TestCase):

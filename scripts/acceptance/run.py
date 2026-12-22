@@ -1349,6 +1349,15 @@ def plan(names, every=False):
     return {name: [run_label(name, stop) for stop in variants(load_scenario(name), every)] for name in names}
 
 
+def report_facts(facts, tag):
+    summary = (f"Git facts: checked={sum(facts.values())} unknown={facts['unknown']} "
+               f"complete={facts['complete']}")
+    print(tag + summary, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as log:
+            print(summary, file=log)
+
+
 def run_pack(bundle, names, export_window=None, shard=None, every=False):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -1376,6 +1385,8 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
                         manifest.add(label, "failed")
                     # The full set looks for rare failures, so one of them must not hide the others.
                     if not every:
+                        if "adjudicate" in names:
+                            report_facts(facts, tag)
                         raise
                     traceback.print_exc()
                     print(f"{tag}FAIL {label}", flush=True)
@@ -1383,17 +1394,16 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
                 else:
                     if manifest:
                         manifest.add(label)
-    if not failed and "adjudicate" in names:
-        summary = (f"Git facts: checked={sum(facts.values())} unknown={facts['unknown']} "
-                   f"complete={facts['complete']}")
-        print(tag + summary, flush=True)
-        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with open(path, "a") as log:
-                print(summary, file=log)
-        require(facts["complete"], "No complete Git facts for any adjudicate submission")
+    if "adjudicate" in names:
+        report_facts(facts, tag)
+        if not facts["complete"]:
+            problem = "No complete Git facts for any adjudicate submission"
+            if manifest:
+                manifest.add(problem, "failed")
+            failed.append(problem)
     if manifest:
         manifest.finish()
-    require(not failed, f"{len(failed)} runs failed: {', '.join(failed)}")
+    require(not failed, f"Acceptance failed: {', '.join(failed)}")
 
 
 def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):

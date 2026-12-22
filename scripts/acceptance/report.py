@@ -14,7 +14,7 @@ def body(manifest, commit, url):
     if manifest is None:
         lines += ["No manifest was available. Check the job log.", ""]
     else:
-        lines += [f"{len(manifest['passed'])} runs passed. Failed runs:", ""]
+        lines += [f"{len(manifest['passed'])} runs passed. Failed runs or checks:", ""]
         lines += [f"- `{label}`" for label in manifest["failed"]] or ["- None recorded"]
         lines += [""]
         if not manifest["finished"]:
