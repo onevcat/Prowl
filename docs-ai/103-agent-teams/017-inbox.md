@@ -49,7 +49,7 @@ This first part has no producer. The commands stay out of general help and
 the bundled skill until messages use them. A2 message delivery, the held queue,
 task commands and workflow steps keep their existing behavior.
 
-## Part 2. Messages and pointers
+## Part 2. Messages and pointers (#1287)
 
 For an agent with a live inbox location, `message` first commits the original body
 and an `inbox.queued` event. The header names the sender Prowl resolved and, when
