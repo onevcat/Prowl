@@ -7,6 +7,78 @@ import Testing
 
 @MainActor
 struct TaskAdjudicationTests {
+  @Test func questionsFollowTheirAssignmentAndRollBackWithTheTask() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: database)
+    let peer = UUID()
+    database.locateInbox(agentID: "lead", at: giver)
+    database.locateInbox(agentID: "worker", at: worker.surfaceID)
+    database.locateInbox(agentID: "peer", at: peer)
+    store.liveAgentID = { [weak database] in database?.inboxOwner(at: $0) }
+    var holder = worker
+    holder.agentID = "worker"
+    let id = try store.issue(taskBody: "Review").record.id
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try store.bind(dispatchID: id, binding: holder)
+    }
+    #expect(throws: QuestionFailure.invalidTask) {
+      try database.ask(id: "bad", from: (peer, "peer"), to: "lead", taskID: id, text: "What?")
+    }
+    _ = try database.ask(id: "w", from: (worker.surfaceID, "worker"), to: "peer", taskID: id, text: "Why?")
+    _ = try database.ask(id: "g", from: (giver, "lead"), to: "peer", taskID: id, text: "When?")
+    try database.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'question.withdrawn'
+      BEGIN SELECT RAISE(ABORT, 'refuse'); END
+      """)
+    #expect(throws: AgentDispatchStoreError.storageFailed) { try answer(store, id, 1) }
+    #expect(try database.dispatch(id: id)?.record.state == .pending)
+    #expect(try database.unreadInbox(for: "peer").map(\.id) == ["w", "g"])
+    try database.database.run("DROP TRIGGER refuse")
+    try answer(store, id, 1)
+    #expect(try database.unreadInbox(for: "peer").map(\.id) == ["g"])
+    #expect(try database.unreadInbox(for: "worker").isEmpty)
+    _ = try database.ask(id: "another", from: (worker.surfaceID, "worker"), to: "peer", taskID: id, text: "OK?")
+    _ = try store.reviewTask(TaskInput(action: .cancel, id: id, assignment: 1, submission: 1), caller: giver)
+    #expect(try database.unreadInbox(for: "peer").isEmpty)
+    #expect(try database.unreadInbox(for: "lead").isEmpty)
+    let notifications = try database.unreadInbox(for: "worker")
+    #expect(notifications.count == 1 && notifications.first?.kind == .withdrawal)
+    let item = try #require(notifications.first)
+    #expect(try database.readInbox(id: item.id, for: "worker")?.item.question?.id == "another")
+  }
+
+  @Test func aResumedHolderSubmittingWithoutALiveInboxWithdrawsItsQuestion() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let id: String
+    do {
+      let storage = try CoordinationStore(baseDirectory: root)
+      let store = AgentDispatchStore(coordination: storage)
+      var holder = worker
+      holder.agentID = "worker"
+      storage.locateInbox(agentID: "worker", at: holder.surfaceID)
+      storage.locateInbox(agentID: "peer", at: UUID())
+      id = try store.issue(taskBody: "Review").record.id
+      try store.bind(dispatchID: id, binding: holder)
+      _ = try storage.ask(id: "q", from: (holder.surfaceID, "Worker"), to: "peer", taskID: id, text: "Why?")
+    }
+    let storage = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: storage)
+    var resumed = Self.binding("new")
+    resumed.agentID = "worker"
+    let pane = resumed.surfaceID
+    store.liveAgentID = { $0 == pane ? "worker" : nil }
+    #expect(store.resumeDispatches(to: resumed, actor: "cli:1").moved == [id])
+    #expect(storage.inboxOwner(at: pane) == nil)
+    #expect(try storage.question(id: "q").state == .open)
+    _ = try store.answerTask(id: id, caller: pane, assignment: 2, outcome: .succeeded, summary: "done")
+    #expect(try storage.question(id: "q").state == .withdrawn)
+    #expect(try storage.unreadInbox(for: "worker").isEmpty)
+  }
+
   @Test func noticesCommitWithAnswersAndOnlyCurrentVersionsWake() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

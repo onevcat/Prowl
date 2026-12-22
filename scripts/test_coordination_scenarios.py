@@ -15,6 +15,14 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
 
+    def test_question_stops_are_transactions_and_the_reply_names_an_open_question(self):
+        case = run.load_scenario("questions")
+        self.assertEqual(run.variants(case), {None: None})
+        self.assertEqual(len(run.variants(case, every=True)), 14)
+        next(step for step in case["steps"] if step[0] == "reply")[2] = "unknown"
+        with self.assertRaises(AssertionError):
+            run.validate(case)
+
     def test_inbox_quits_after_every_transition_and_around_enter(self):
         case = run.load_scenario("inbox-states")
         self.assertEqual(list(run.variants(case, every=True).values()), [None, *range(1, 11), "pasted", "submitted"])

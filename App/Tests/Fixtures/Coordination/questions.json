@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "trace": "questions",
+  "roles": ["worker", "lead"],
+  "scripts": {
+    "lead": {},
+    "worker": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["ask", "color", "Which color?"],
+    ["deliver", "color"],
+    ["read", "color", "open"],
+    ["reply", "answer", "color", "Blue"],
+    ["deliver", "answer"],
+    ["read", "answer", "answered"],
+    ["ask", "old", "Which size?"],
+    ["deliver", "old"],
+    ["withdraw", "old"],
+    ["read", "old", "withdrawn"],
+    ["dispatch", "job", "Review"],
+    ["permission"],
+    ["ask", "blocked", "Which branch?", "job"],
+    ["cancel", "job", "blocked"]
+  ],
+  "events": [
+    ["question.asked", "color"], ["inbox.delivered", "color"], ["inbox.read", "color"],
+    ["question.answered", "answer"], ["inbox.delivered", "answer"], ["inbox.read", "answer"],
+    ["question.asked", "old"], ["inbox.delivered", "old"], ["question.withdrawn", "old"], ["inbox.read", "old"],
+    ["bound", "job"], ["question.asked", "blocked"], ["cancelled", "job"]
+  ],
+  "receipts": {}
+}

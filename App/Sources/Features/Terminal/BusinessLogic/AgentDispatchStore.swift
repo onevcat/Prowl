@@ -542,10 +542,13 @@ final class AgentDispatchStore {
     let id = current.record.id
     let actor = "pane:" + caller.uuidString
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
+    let agentID = liveAgentID(caller)
     let notice = current.binding.flatMap {
-      change.notice(previous: $0, actor: actor, senderAgentID: liveAgentID(caller))
+      change.notice(previous: $0, actor: actor, senderAgentID: agentID)
     }
-    try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor, notice: notice) }
+    try persist {
+      try $0.applyTaskChange(change, from: current.record.state, actor: actor, agentID: agentID, notice: notice)
+    }
     // A move can reactivate a detached receipt, including one evicted by a later answer.
     if change.snapshot.record.state == .pending {
       if entries[id] == nil { entries[id] = Entry(snapshot: change.snapshot, prompt: prompt) }

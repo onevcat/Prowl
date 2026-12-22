@@ -67,7 +67,7 @@ final class HeldMessageQueue {
   var delivering: Set<String> = []
   var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
 
-  private let store: CoordinationStore?
+  let store: CoordinationStore?
   private let clock: any Clock<Duration>
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
@@ -207,7 +207,7 @@ final class HeldMessageQueue {
     return store?.inboxOwner(at: surface)
   }
 
-  /// Task notices are already durable. Overflow waits behind older pointers, just like a reminder.
+  /// Inbox notices are already durable. Overflow waits behind older pointers, just like a reminder.
   func offerNotice(_ notice: TaskNotice) {
     #if DEBUG
       checkpoint?.reached(.queued)

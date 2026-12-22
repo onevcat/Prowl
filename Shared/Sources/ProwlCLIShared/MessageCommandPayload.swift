@@ -6,17 +6,41 @@ public struct MessageInput: Codable, Sendable, Equatable {
   /// Counted in characters before Prowl renders the line, independently of delivery mode.
   public static let maximumCharacterCount = 4_000
 
+  public enum Question: Codable, Sendable, Equatable {
+    case ask(pane: String, task: String?)
+    case reply(id: String)
+    case withdraw(id: String)
+  }
+
+  public let question: Question?
   public let pane: String
   public let text: String
 
   public init(pane: String, text: String) {
+    question = nil
     self.pane = pane
     self.text = text
   }
 
+  public init(question: Question, text: String = "") {
+    // An older app that ignores question must reject the missing target, never send plain text.
+    self.pane = ""
+    self.question = question
+    self.text = text
+  }
+
   public var validationErrorMessage: String? {
-    guard !pane.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      return "message requires a pane handle (pN) or pane UUID."
+    func missing(_ value: String) -> Bool { value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    if question != nil && !pane.isEmpty { return "A question cannot include a separate message target." }
+    switch question {
+    case .ask(let target, let task):
+      if missing(target) || task.map(missing) == true { return "Expected a pane and a nonempty task ID if supplied." }
+    case .reply(let id):
+      if missing(id) { return "Expected a question ID." }
+    case .withdraw(let id):
+      return !missing(id) && text.isEmpty ? nil : "Withdrawal requires only a question ID."
+    case nil:
+      if missing(pane) { return "message requires a pane handle (pN) or pane UUID." }
     }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return "The message is empty."

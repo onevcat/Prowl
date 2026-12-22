@@ -146,6 +146,10 @@ enum OutputRenderer {
         print(inboxReadText(payload))
         return
       }
+      if response.command == "message", let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
+        print(readableText("Question \(receipt.id) (\(receipt.state.rawValue))"))
+        return
+      }
       if response.command == "message",
          let data = response.data,
          let payload = try? data.decode(as: MessageCommandPayload.self)
@@ -607,6 +611,12 @@ enum OutputRenderer {
     if let task = item.task {
       let version = task.submission.map { ", submission \($0)" } ?? ""
       lines.append("Task \(task.id), assignment \(task.assignment)\(version)")
+    }
+    if let question = item.question {
+      lines.append("Question \(question.id) (\(question.state.rawValue))")
+      if item.kind == .question, question.state == .open {
+        lines.append("Reply with prowl message --reply \(question.id) --text -")
+      }
     }
     lines.append(payload.body)
     return readableText(lines.joined(separator: "\n"))
