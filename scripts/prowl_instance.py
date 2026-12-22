@@ -8,6 +8,8 @@ import time
 
 
 class ProwlInstance:
+    START_TIMEOUT = 60
+
     def __init__(self, app: Path, workdir: Path, language="en", app_env=None, *, environment=None):
         self.app = app
         self.workdir = workdir
@@ -43,14 +45,14 @@ class ProwlInstance:
             [self.executable, "-AppleLanguages", f"({self.language})"], env=self.env,
             cwd=self.workdir, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + self.START_TIMEOUT
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError("Prowl exited during startup")
             if self.socket.exists():
                 return self.pid
             time.sleep(0.1)
-        raise TimeoutError("Prowl did not open its CLI socket within 60 s")
+        raise TimeoutError(f"Prowl did not open its CLI socket within {self.START_TIMEOUT} s")
 
     def cli_json(self, *args, timeout=60):
         result = subprocess.run([self.cli, *args, "--json"], capture_output=True, text=True,

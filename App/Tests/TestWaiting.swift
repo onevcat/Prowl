@@ -9,6 +9,11 @@ import Testing
 /// alone gives up while the awaited work still waits for its turn. Work outside the process
 /// (a child process, a kernel event) needs wall-clock time instead, however fast the turns are.
 /// A met condition ends the wait at once, so the bounds only delay a failure.
+///
+/// The first `minimumPolls` polls only yield, which is fastest for work inside the process. A
+/// longer wait is for a child process or the kernel, so it sleeps `externalPollInterval`
+/// between polls. Without the sleep, two test processes that wait can fill the cores of a small CI
+/// runner, at a higher priority than the children they wait for (docs-ai 016.014).
 nonisolated func waitUntil(
   minimumPolls: Int = 10_000,
   timeout: Duration = .seconds(30),
@@ -24,9 +29,16 @@ nonisolated func waitUntil(
         "The condition did not hold within \(polls) polls and \(timeout)", sourceLocation: sourceLocation)
       return
     }
-    await Task.yield()
+    if polls < minimumPolls {
+      await Task.yield()
+    } else {
+      try? await Task.sleep(for: externalPollInterval)
+    }
   }
 }
+
+/// The time between two polls for work outside the test process, such as Git or a file event.
+nonisolated let externalPollInterval: Duration = .milliseconds(5)
 
 /// Advances `clock` a tick at a time until `task` returns, and returns its value, or nil after
 /// recording an issue when it does not return within the bounds of `waitUntil`.

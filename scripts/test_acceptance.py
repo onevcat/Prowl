@@ -153,6 +153,41 @@ class TestInstance(unittest.TestCase):
         sampled = [c.args[0][1] for c in command.call_args_list if c.args[0][0] == "sample"]
         self.assertEqual(sampled, ["2001"])
 
+    def launch_for_list(self, log):
+        (self.app.data / "prowl-ghostty-term-program.conf").touch()
+        self.app.process = Mock()
+        self.app.process.poll.return_value = None
+
+    def unavailable(self, reason="ECONNREFUSED"):
+        error = {"code": "APP_NOT_RUNNING", "message": f"Cannot connect ({reason}: not ready)"}
+        return subprocess.CompletedProcess([], 1, json.dumps({"ok": False, "error": error}))
+
+    def test_only_the_initial_list_retries_a_refused_connection(self):
+        listing = subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {"items": ["restored"]}}))
+        with patch.object(run.ProwlInstance, "launch", side_effect=self.launch_for_list), \
+             patch.object(run.time, "sleep"), patch.object(run.subprocess, "run",
+                 side_effect=[self.unavailable(), listing, self.unavailable()]) as cli:
+            self.assertEqual(self.app.start(), ["restored"])
+            with self.assertRaisesRegex(AssertionError, "ECONNREFUSED"):
+                self.app.run("list")
+            self.assertEqual(cli.call_count, 3)
+
+    def test_startup_does_not_retry_other_errors(self):
+        with patch.object(run.ProwlInstance, "launch", side_effect=self.launch_for_list), \
+             patch.object(run.subprocess, "run", side_effect=[self.unavailable("ENOENT")]), \
+             self.assertRaisesRegex(AssertionError, "ENOENT"):
+            self.app.start()
+
+    def test_refused_connections_share_the_launch_deadline(self):
+        with patch.object(run.ProwlInstance, "launch", side_effect=self.launch_for_list), \
+             patch.object(run.time, "monotonic", side_effect=[0, 59, 60]), patch.object(run.time, "sleep"), \
+             patch.object(run.subprocess, "run", return_value=self.unavailable()) as cli, \
+             patch.object(self.app, "sample") as sample, self.assertRaises(TimeoutError):
+            self.app.start()
+        self.assertEqual(cli.call_count, 1)
+        self.assertEqual(cli.call_args.kwargs["timeout"], 1)
+        sample.assert_called_once_with("start")
+
     def test_restart_cannot_reuse_the_first_override_file(self):
         overrides = self.app.root / "data/prowl-ghostty-term-program.conf"
         overrides.write_text("first launch")

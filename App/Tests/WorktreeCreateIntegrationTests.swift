@@ -148,8 +148,7 @@ struct WorktreeCreateIntegrationTests {
         outcome: { store.state.backgroundWorktreeCreationOutcomes[$0] },
         consumeOutcome: { store.send(.worktreeCreation(.backgroundCreationOutcomeConsumed($0))) },
         hasTab: { _ in true },
-        sleep: { _ in await Task.yield() },
-        pollInterval: .zero,
+        pollInterval: externalPollInterval,
         loadTimeout: .seconds(60)
       )
     )
