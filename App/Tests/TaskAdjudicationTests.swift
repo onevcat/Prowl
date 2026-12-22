@@ -15,6 +15,7 @@ struct TaskAdjudicationTests {
     #expect(throws: AgentDispatchStoreError.inboxRequired) { try store.issue(taskBody: "Review", notify: true) }
     database.locateInbox(agentID: "lead", at: giver)
     database.locateInbox(agentID: "worker", at: worker.surfaceID)
+    store.liveAgentID = { [weak database] in database?.inboxOwner(at: $0) }
     let queue = HeldMessageQueue(store: database, clock: TestClock(), collect: {})
     var offered: [TaskNotice] = []
     store.offerNotice = { notice in
@@ -67,6 +68,45 @@ struct TaskAdjudicationTests {
     await queue.flushAll()
     #expect(lines == [InboxPointer.line([next.id, silent.id])])
     #expect(try database.unreadInbox(for: "worker").allSatisfy { $0.state == .delivered })
+  }
+
+  @Test(arguments: [TaskInput.Action.accept, .move], [nil, "replacement"] as [String?])
+  func decisionNoticeUsesTheCurrentCaller(action: TaskInput.Action, replacement: String?) throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: database)
+    database.locateInbox(agentID: "original", at: giver)
+    store.liveAgentID = { _ in "original" }
+    var holder = worker
+    holder.agentID = "holder"
+    let actor = "pane:" + giver.uuidString
+    let id = try CoordinationStore.$actor.withValue(actor) {
+      let key = try store.issue(taskBody: "Review", notify: true).record.id
+      try store.bind(dispatchID: key, binding: holder)
+      return key
+    }
+    // Pane authority survives the original giver's exit. A new caller may have no inbox.
+    database.locateInbox(agentID: "original", at: nil)
+    store.liveAgentID = { pane in pane == giver ? replacement : "holder" }
+    try answer(store, id, 1)
+    let answers = try database.unreadInbox(for: "original")
+    #expect(answers.map(\.senderAgentID) == ["holder"])
+    let request = TaskInput(
+      action: action, id: id, assignment: 1, submission: 1, destination: action == .move ? "p2" : nil)
+    for replay in [false, true] {
+      let result = try store.reviewTask(
+        request, caller: giver, moveTarget: { _ in Self.binding("backup") }, checkReturn: { _ in })
+      #expect(result.replayed == replay)
+      #expect(result.snapshot.binding?.task?.giverAgentID == "original")
+      store.liveAgentID = { _ in "later" }
+    }
+    let notices = try database.unreadInbox(for: "holder")
+    #expect(notices.count == 1)
+    let notice = try #require(notices.first)
+    #expect(notice.sender == actor)
+    #expect(notice.senderAgentID == replacement)
+    #expect(notice.kind == (action == .move ? .moved : .accepted))
   }
 
   @Test func movingBeforeAnAnswerNotifiesOnlyTheFormerHolderOnce() throws {
@@ -222,7 +262,7 @@ struct TaskAdjudicationTests {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
-    store.giverAgentID = { _ in "lead" }
+    store.liveAgentID = { _ in "lead" }
     let firstID = try bind(store)
     let otherID = try bind(store)
     let first = try answer(store, firstID, 1).snapshot

@@ -148,6 +148,12 @@ bindings and requests without the flag keep the default of no submission notice.
 | Acceptance | Holder | Stay silent until another message or task brings a pointer. |
 | Move | Former holder | Wake with a request to stop the old assignment. Include its submission only if it had an answer. |
 
+The binding identifies the recipient. Prowl resolves the sender from the live
+record of the calling pane at the time of the change. If the original giver
+exits and a shell accepts an answer, the notice has no sender agent ID.
+A new agent in that pane signs its own decisions. This does not change who
+receives submissions or which pane may decide.
+
 Holder notices require a recorded holder ID. A missing location leaves the item
 on disk. A6b owns delivery after reconnection. Return and move preserve the
 giver's choice for the next answer. When the current answer changes or the giver

@@ -164,7 +164,9 @@ private final class CoordinationHarness {
     let database = try #require(store?.coordination)
     messages = ScenarioMessages(store: database, bindings: bindings)
     guard !recovered else { return }
-    store?.giverAgentID = { [weak database] in database?.inboxOwner(at: $0) }
+    store?.liveAgentID = { [unowned self] pane in
+      bindings.first { states[$0.key] != nil && $0.value.surfaceID == pane }?.value.agentID
+    }
     store?.offerNotice = { [unowned self] notice in
       if let alias = ids.first(where: { $0.value == notice.item.task?.id })?.key {
         notices[alias] = notice

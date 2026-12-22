@@ -891,7 +891,7 @@ extension AgentRecordTests {
   @Test func aReturnedTaskKeepsItsHistoryAcrossAResumeAndItsGiverStillDecides() async throws {
     let clock = TestClock()
     let fixture = try RecordFixture(clock: clock)
-    fixture.dispatches.giverAgentID = { fixture.manager.agentRecords.agentIDsBySurfaceID[$0] }
+    fixture.dispatches.liveAgentID = { fixture.manager.agentRecords.agentID(surfaceID: $0) }
     let giver = try fixture.launch()
     let worker = try fixture.launch()
     let giverAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: giver))

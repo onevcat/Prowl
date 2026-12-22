@@ -297,7 +297,7 @@ final class AgentDispatchStore {
   }
 
   var offerNotice: (TaskNotice) -> Void = { _ in }
-  var giverAgentID: (UUID) -> String? = { _ in nil }
+  var liveAgentID: (UUID) -> String? = { _ in nil }
   private var fallbackReasons: [String: String] = [:]
   let coordination: CoordinationStore?
   /// Another app process owns the store of this data folder.
@@ -432,7 +432,7 @@ final class AgentDispatchStore {
       let pane = giver.hasPrefix("pane:") ? UUID(uuidString: String(giver.dropFirst(5))) : nil
       binding.task = .init(
         giver: giver, body: UUID().uuidString, assignment: 1,
-        giverAgentID: entry.noticeRecipient ?? pane.flatMap(giverAgentID),
+        giverAgentID: entry.noticeRecipient ?? pane.flatMap(liveAgentID),
         notify: entry.noticeRecipient == nil ? nil : true,
         serves: entry.serves)
     }
@@ -528,19 +528,23 @@ final class AgentDispatchStore {
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
     }
-    let result = try applyTaskChange(change, from: current, actor: "pane:" + caller.uuidString, prompt: prompt)
+    let result = try applyTaskChange(change, from: current, caller: caller, prompt: prompt)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
   }
 
   private func applyTaskChange(
-    _ change: TaskChange, from current: AgentDispatchSnapshot, actor: String, prompt: String? = nil
+    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, prompt: String? = nil
   ) throws
     -> AgentDispatchMutationResult
   {
     let id = current.record.id
-    let notice = current.binding.flatMap { change.notice(previous: $0, actor: actor) }
+    let actor = "pane:" + caller.uuidString
+    // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
+    let notice = current.binding.flatMap {
+      change.notice(previous: $0, actor: actor, senderAgentID: liveAgentID(caller))
+    }
     try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor, notice: notice) }
     // A move can reactivate a detached receipt, including one evicted by a later answer.
     if change.snapshot.record.state == .pending {
@@ -587,7 +591,7 @@ final class AgentDispatchStore {
       ]
     binding.task = task
     let change = TaskChange(snapshot: .init(record: record, binding: binding), kind: "completed", body: (name, summary))
-    return try applyTaskChange(change, from: item, actor: "pane:" + caller.uuidString)
+    return try applyTaskChange(change, from: item, caller: caller)
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.

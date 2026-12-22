@@ -1157,8 +1157,8 @@ struct ProwlApp: App {
       }
     )
     let factReader = TaskFactReader()
-    terminalManager.agentDispatchStore.giverAgentID = { [weak terminalManager] id in
-      terminalManager?.agentRecords.agentIDsBySurfaceID[id]
+    terminalManager.agentDispatchStore.liveAgentID = { [weak terminalManager] id in
+      terminalManager?.agentRecords.agentID(surfaceID: id)
     }
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
