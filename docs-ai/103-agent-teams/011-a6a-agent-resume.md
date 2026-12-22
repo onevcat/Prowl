@@ -223,6 +223,13 @@ resume brings the agent back without the task; the giver sees `gone` and can dis
 stays: an `interrupted` result would need the resume to deliver the undelivered return pointer
 again, which is new behavior (`AgentRecordTests`, the test of a held return pointer).
 
+Follow-up for A6b: a resume moves the open dispatches to the new pane with a new assignment, but
+Prowl sends the agent no new pointer. The agent still holds the old assignment number, learns the
+new one only from `TASK_STALE_ASSIGNMENT` or `task read`, and does not continue until someone
+prompts it. A6b delivers this with the items and the digest. The answer of `agents resume` should
+then also name the dispatches that came back (IDs or a count), so that the caller needs no second
+query.
+
 Not in PR 2: an automatic resume after a restart (the Resume of a Mission), the resume of a
 workflow step, starting agents again when a layout is restored, refusing a resume for a
 Mission member (B1a), and A6b. The retention of gone records stays open; a resume adds no

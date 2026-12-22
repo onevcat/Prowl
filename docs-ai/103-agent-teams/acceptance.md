@@ -11,7 +11,7 @@ and 51 restart variants. Each of the three Mac test slices runs one part of the 
 Look for **Run coordination acceptance** in **build (0–2)** and the
 **acceptance-logs-…-shard<index>** artifacts. A scenario and all of its restart variants stay in one
 shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
-workflow. CI allows eight minutes for each part.
+workflow. CI allows 12 minutes for each part.
 
 The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
 to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
