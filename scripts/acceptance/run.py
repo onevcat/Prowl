@@ -162,9 +162,21 @@ class Instance(ProwlInstance):
         overrides = self.root / "data/prowl-ghostty-term-program.conf"
         overrides.unlink(missing_ok=True)
         try:
+            deadline = time.monotonic() + self.START_TIMEOUT
             with (self.logs / "app.log").open("a") as log:
                 super().launch(log)
-            listing = self.run("list")
+            # bind creates the socket before listen can accept our first connection.
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Prowl did not answer the initial list within the launch deadline")
+                try:
+                    listing = self.run("list", startup_timeout=remaining)
+                    break
+                except ConnectionRefusedError:
+                    if self.process.poll() is not None:
+                        raise RuntimeError("Prowl exited during startup")
+                    time.sleep(min(0.1, remaining))
         except (TimeoutError, subprocess.TimeoutExpired):
             self.sample("start")
             raise
@@ -245,7 +257,7 @@ class Instance(ProwlInstance):
             self.record_survivors(survivors)
             raise TimeoutError(f"{error}: {survivors} of {sorted(children)}") from None
 
-    def run(self, *args, text=None, error=None):
+    def run(self, *args, text=None, error=None, startup_timeout=None):
         # send polls stdin without waiting. A child can run before communicate() writes
         # a pipe, so finish writing and rewind before starting the CLI.
         with tempfile.TemporaryFile(dir=self.root) if text is not None else nullcontext() as source:
@@ -254,11 +266,16 @@ class Instance(ProwlInstance):
                 source.seek(0)
             result = subprocess.run(
                 [self.cli, *args, "--json"], stdin=source if source is not None else subprocess.DEVNULL,
-                capture_output=True, text=True, env=self.env, cwd=self.root, timeout=35,
+                capture_output=True, text=True, env=self.env, cwd=self.root,
+                timeout=min(35, startup_timeout) if startup_timeout is not None else 35,
             )
         with (self.logs / "cli.jsonl").open("a") as log:
             log.write(json.dumps(dict(args=args, output=result.stdout, stderr=result.stderr)) + "\n")
         payload = json.loads(result.stdout)
+        if startup_timeout is not None and result.returncode and not payload["ok"]:
+            failure = payload["error"]
+            if failure["code"] == "APP_NOT_RUNNING" and "(ECONNREFUSED:" in failure["message"]:
+                raise ConnectionRefusedError(failure["message"])
         if error:
             require(result.returncode != 0 and not payload["ok"] and payload["error"]["code"] == error, payload)
             return payload["error"]

@@ -47,6 +47,9 @@ with an ad hoc signature and a unique bundle ID. The signature keeps the entitle
 the code signing flags of the build. It starts the executable directly and
 requests a normal quit by process ID. If the quit fails, the runner kills the process group
 of the app and the processes that the app started. The two launches use one preferences domain.
+Each launch has 60 seconds to open the socket and answer the first `list`. The socket
+can appear before the app starts listening. Only this first request retries a refused
+connection. Later connection failures fail the scenario immediately.
 The runner removes the copy, temporary preferences and the Metal cache for this bundle ID
 on success, failure, `SIGTERM` or `SIGHUP`. It tries each removal before it reports one error
 for all of them. LaunchServices can keep a temporary registration of the app copy.
