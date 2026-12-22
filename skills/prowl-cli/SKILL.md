@@ -154,6 +154,36 @@ dispatch="$(printf '%s\n' "$round" | jq -r '.data.dispatch.id')"
 prowl agents wait --dispatch "$dispatch" --json | jq -r '.data.receipt.summary'
 ```
 
+The recipes above wait in the foreground. Use that for one task when you have nothing else to do
+until its answer. When you give several tasks, or want to end your turn while they run, add
+`--notify` to each dispatch and do not wait:
+
+```bash
+prowl agents dispatch "$tests_pane" --notify --prompt - --json <<'EOF'
+Run the unit tests and report each failure.
+EOF
+prowl agents dispatch "$docs_pane" --notify --prompt - --json <<'EOF'
+Check the links in docs/ and report the broken ones.
+EOF
+```
+
+Then end your turn. Prowl types a `[Prowl]` pointer into your pane for each success or failure.
+Read the notice, then the task, and check the result:
+
+```bash
+task="$(prowl inbox read "$item" --json | jq -r '.data.item.task.id')"
+prowl task read "$task" --json | jq '.data | {state, summary, assignment, submission, facts}'
+```
+
+Last, decide. When the result is good, accept the version that you checked:
+
+```bash
+prowl task accept "$task" --assignment "$assignment" --submission "$submission" --json
+```
+
+When it needs more work, use `prowl task return` with a reason instead. A notice is not a
+decision: an answer that you only read still waits for you.
+
 Keep each ID separately. A pane can work on several tasks at once. Check
 `.data.status` for `delivered` or `queued`. A permission prompt or draft holds the line.
 Do not resend a queued task. From the assigned pane run `prowl task read <id> --json`.
