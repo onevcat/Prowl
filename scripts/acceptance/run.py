@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import shutil
 import signal
@@ -19,6 +20,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from acceptance import shards
 from prowl_instance import ProwlInstance
 
 FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
@@ -133,8 +135,9 @@ def compile_stub(path):
 
 
 class Instance(ProwlInstance):
-    def __init__(self, app: Path, root: Path, stub=None):
+    def __init__(self, app: Path, root: Path, stub=None, label="scenario"):
         self.root = root
+        self.label = label
         self.logs = root / "logs"
         home = root / "home"
         self.stub = root / "prowl-stub"
@@ -156,9 +159,13 @@ class Instance(ProwlInstance):
         # Each launch must write its own override. A file from the first launch proves nothing.
         overrides = self.root / "data/prowl-ghostty-term-program.conf"
         overrides.unlink(missing_ok=True)
-        with (self.logs / "app.log").open("a") as log:
-            super().launch(log)
-        listing = self.run("list")
+        try:
+            with (self.logs / "app.log").open("a") as log:
+                super().launch(log)
+            listing = self.run("list")
+        except (TimeoutError, subprocess.TimeoutExpired):
+            self.sample("start")
+            raise
         require(overrides.is_file(), "The app did not isolate its Ghostty overrides")
         require("caller" not in listing, "The controller must be outside all panes")
         if self.env.get("PROWL_ACCEPTANCE_WINDOW") == "1":
@@ -166,6 +173,20 @@ class Instance(ProwlInstance):
             wait_for("Missing private window export", lambda: image.exists() and image.stat().st_size > 8)
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
+
+    def sample(self, moment):
+        # Show where the app hangs. The caller raises its own error, so a failure here only prints.
+        process = self.process
+        if process is None or process.poll() is not None:
+            return
+        name = re.sub(r"[^A-Za-z0-9.-]+", "-", f"sample-{self.label}-{moment}-{process.pid}.txt")
+        try:
+            result = subprocess.run(["sample", str(process.pid), "3", "-file", self.logs / name],
+                                    capture_output=True, text=True, timeout=30)
+            if result.returncode:
+                print(f"Could not sample the app: {result.stderr.strip()}", flush=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Could not sample the app: {error}", flush=True)
 
     def stop(self):
         if self.process is None:
@@ -181,6 +202,9 @@ class Instance(ProwlInstance):
             subprocess.run([self.stub, "--quit", str(process.pid)], check=True, timeout=10, env=self.env)
             require(process.wait(15) == 0, "The app did not quit normally")
             require(not self.socket.exists(), "Quit left a socket")
+        except Exception:
+            self.sample("quit")
+            raise
         finally:
             if process.poll() is None:
                 # The normal quit failed. The app has its own process group, and the pane
@@ -793,27 +817,52 @@ steps:
         self.check_store()
 
 
-def run_pack(bundle, names, export_window=None):
+def run_label(name, prefix):
+    return f"{name} quit after {prefix}" if prefix else name
+
+
+def scenario_names():
+    return sorted(path.stem for path in FIXTURES.glob("*.json"))
+
+
+def plan(names):
+    """The label of every run of each scenario."""
+    return {name: [run_label(name, prefix) for prefix in variants(load_scenario(name))] for name in names}
+
+
+def run_pack(bundle, names, export_window=None, shard=None):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
+    manifest, tag = None, ""
+    if shard:
+        index, count = shard
+        manifest = shards.Manifest(output / "manifest.json", index, count)
+        tag = f"[shard {index}/{count}] "
+        names = shards.assign(plan(names), count)[index]
+        print(f"{tag}{', '.join(names)}", flush=True)
     with tempfile.TemporaryDirectory(dir=output) as build:
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
         for name in names:
-            run_scenario(bundle, output, stub, name, export_window == name)
+            for label in run_scenario(bundle, output, stub, name, export_window == name, tag):
+                if manifest:
+                    manifest.add(label)
+    if manifest:
+        manifest.finish()
 
 
-def run_scenario(bundle, output, stub, name, export):
+def run_scenario(bundle, output, stub, name, export, tag=""):
+    """Yield the label of each run after it passes."""
     case = load_scenario(name)
     for prefix in variants(case):
         started = time.monotonic()
         root = Path(tempfile.mkdtemp(dir=output))
-        label = f"{name} quit after {prefix}" if prefix else name
-        print(f"{label}: {root}/logs", flush=True)
+        label = run_label(name, prefix)
+        print(f"{tag}{label}: {root}/logs", flush=True)
         (root / "logs").mkdir()
         (root / "logs/scenario").write_text(label)
         with private_bundle(bundle, root) as copy:
-            instance = Instance(copy, root, stub)
+            instance = Instance(copy, root, stub, label)
             if export and prefix is None:
                 (root / "windows").mkdir(mode=0o700)
                 instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
@@ -821,7 +870,8 @@ def run_scenario(bundle, output, stub, name, export):
                 Replay(instance, case).play(prefix)
             finally:
                 instance.stop()
-        print(f"PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
+        print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
+        yield label
 
 
 def exit_on_signal(signum, frame):
@@ -839,15 +889,18 @@ def install_signal_handlers():
 
 if __name__ == "__main__":
     install_signal_handlers()
-    names = sorted(path.stem for path in FIXTURES.glob("*.json"))
+    names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
-    parser.add_argument("--scenario", choices=names)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--scenario", choices=names)
+    selection.add_argument("--shard", type=shards.parse_shard, metavar="INDEX/COUNT",
+                           help="Run one part of the pack and write build/acceptance/manifest.json")
     parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
     args = parser.parse_args()
     if args.scenario and args.export_window and args.scenario != args.export_window:
         parser.error("The export must name a selected scenario")
     bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window)
+    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window, args.shard)
