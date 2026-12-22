@@ -98,3 +98,30 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
 The three complete runs reduce to the same steps, events and receipts. They differ only in `recorded`: one lead
 also ran `prowl agents`, and the extra `turn-ended` of Codex came before or after its first `task read`.
 
+### The recording replaces the hand-written file
+
+**The same in both files:** the roles, the two tasks with their notices, the eight events in the same order,
+both receipts, two wakes of the lead, and the restart after `completed docs`.
+
+**Different, on purpose:**
+
+- The hand-written lead waited for both receipts, and its workers ran `prowl list` first. The live agents did
+  neither. The driver now waits for the receipts. `two-tasks`, `task-and-workflow` and `adjudicate` still have
+  a lead that waits, and `delivery-states` still has a worker that runs `prowl list`.
+- The live lead ends its turn also after the last notice.
+- The names of the script entries come from the actions.
+
+**The same faults are found.** 13 faults were put into a temporary build, one at a time. Each file was played
+with each fault, in the Swift harness and with stubs in real panes. Without a fault both files pass.
+
+| Fault | Harness, both files | Panes, both files |
+| --- | --- | --- |
+| No notice, `--notify` dropped, wrong recipient, no wake, notice before the answer | Caught | Caught |
+| Changed body text, no `inbox.delivered`, no `inbox.read`, open tasks not interrupted by a restart | Caught | Caught |
+| No summary in the notice, wrong actor of an event, wrong pointer text | Not caught | Caught |
+| Notice stored in a second transaction after the answer | Not caught | Not caught |
+
+No fault was found by only one of the files. The last fault shows only when the app stops between two commits,
+and a scenario restarts the app after a complete step. The unit test
+`noticesCommitWithAnswersAndOnlyCurrentVersionsWake` holds that rule: when the notice cannot be stored, the task
+must still be pending.
