@@ -131,7 +131,6 @@ struct EventsExportTests {
     #expect(await recording.route(export()).ok)
 
     try FileManager.default.moveItem(at: file, to: away)
-    #expect(await recording.route(export()).error?.code == CLIErrorCode.eventsFailed)
     // The command itself still gets its answer.
     #expect(await recording.route(inbox(.list)).error?.code == CLIErrorCode.inboxContextRequired)
     try FileManager.default.moveItem(at: away, to: file)
@@ -143,6 +142,19 @@ struct EventsExportTests {
     _ = await reopened.route(inbox(.list))
     #expect(await reopened.route(export()).error?.code == CLIErrorCode.eventsFailed)
     #expect(try Data(contentsOf: file) == saved)
+  }
+
+  @Test func aFailedReadAlsoEndsTheRecording() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let file = root.appending(path: "commands.jsonl")
+    let away = root.appending(path: "away.jsonl")
+    let recording = router(store, recorder: .init(store: store, directory: root), pane: UUID())
+    _ = await recording.route(inbox(.list))
+    try FileManager.default.moveItem(at: file, to: away)
+    #expect(await recording.route(export()).error?.code == CLIErrorCode.eventsFailed)
+    try FileManager.default.moveItem(at: away, to: file)
+    #expect(await recording.route(export()).error?.code == CLIErrorCode.eventsFailed)
   }
 
   @Test func onlyAPrivateCopyCanRecord() throws {

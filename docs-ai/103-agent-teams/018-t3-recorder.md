@@ -38,10 +38,10 @@ its command, so a wait comes after the commands that ran during it. A command th
 export. Pages follow `through`, which has the same order as the file: each command is in one page, also when it
 ends between two pages, and the joined pages are equal to one large page.
 
-A recording with a gap looks complete, so it cannot be exported. If one entry cannot be written, or the file
-disappears, each later export fails. A recording belongs to one process: the app makes a new file when it starts
+A recording with a gap looks complete, so it cannot be exported. If one entry cannot be written, or one
+export cannot read the file, each later export fails. A recording belongs to one process: the app makes a new file when it starts
 and does not continue an old one, because a new process cannot know if the old file has a gap. Thus an app that
-restarts in the same directory cannot export a recording.
+restarts while the old file is there cannot export a recording.
 
 ### Limit
 

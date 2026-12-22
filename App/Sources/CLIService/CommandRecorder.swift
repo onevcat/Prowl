@@ -9,7 +9,7 @@
   final class CommandRecorder {
     private let store: CoordinationStore
     private let file: URL
-    /// A recording with a gap is worse than none: after a failed write nothing is added and every read fails.
+    /// A recording with a gap is worse than none: after one failure nothing is added and every read fails.
     private var failure: (any Error)?
 
     init(store: CoordinationStore, directory: URL) {
@@ -50,8 +50,13 @@
 
     func commands() throws -> [RecordedCommand] {
       if let failure { throw failure }
-      return try Data(contentsOf: file).split(separator: UInt8(ascii: "\n"))
-        .map { try JSONDecoder().decode(RecordedCommand.self, from: $0) }
+      do {
+        return try Data(contentsOf: file).split(separator: UInt8(ascii: "\n"))
+          .map { try JSONDecoder().decode(RecordedCommand.self, from: $0) }
+      } catch {
+        failure = error
+        throw error
+      }
     }
 
     private func append(_ command: RecordedCommand) throws {
