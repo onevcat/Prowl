@@ -127,8 +127,11 @@ class LiveInstance(run.Instance):
     def __init__(self, app, root):
         super().__init__(app, root, label="live")
         home = str(Path.home())
+        # The Install Command Line Tool action makes the same link in a folder of the PATH.
+        (root / "bin").mkdir()
+        (root / "bin/prowl").symlink_to(self.cli)
         self.env.update(HOME=home, PROWL_ACCEPTANCE_RECORD="1",
-                        PATH=f"{home}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+                        PATH=f"{root}/bin:{home}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
         for name in ("ZDOTDIR", "CFFIXED_USER_HOME"):
             self.env.pop(name, None)
 
