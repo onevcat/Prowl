@@ -352,6 +352,9 @@ struct AgentRecordTests {
           runtime: "claude", sessionID: "S1",
           profile: .init(id: fixture.profileID.uuidString, name: "Reviewer", settings: "current")))
     #expect(fixture.manager.agentRecords.agentIDsBySurfaceID == [pane: agentID])
+    // A6a restores the sender identity. Receiving inbox items waits for A6b.
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: pane) == agentID)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
     #expect(!fixture.manager.agentRecords.isResuming(agentID))
     let record = try #require(try fixture.owner.agents(state: .live).first)
     #expect(record.id == agentID && record.lastPane == pane.uuidString && record.sessionID == "S1")

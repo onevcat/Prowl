@@ -842,6 +842,7 @@ struct ProwlApp: App {
         let pane = handle.map { "p\($0)" } ?? caller.surfaceID.uuidString
         return name.map { "\($0) (\(pane))" } ?? pane
       },
+      senderAgentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
       readiness: { target, line in
         AgentInputReadiness.evaluate(conditionSnapshot(target)) {
           guard let surfaceID = UUID(uuidString: target.paneID),

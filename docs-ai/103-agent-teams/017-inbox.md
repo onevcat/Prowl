@@ -53,7 +53,8 @@ task commands and workflow steps keep their existing behavior.
 
 For an agent with a live inbox location, `message` first commits the original body
 and an `inbox.queued` event. The header names the sender Prowl resolved and, when
-available, its agent ID. The receipt's `message_id` is the item ID. A storage
+available, its live agent ID. A resumed agent can identify itself as a sender
+even though its pane has no inbox location yet. The receipt's `message_id` is the item ID. A storage
 failure returns `MESSAGE_FAILED` before any paste. We never downgrade a failed
 write to an inline message.
 
@@ -65,11 +66,16 @@ survives restart on disk but the resumed agent cannot read it yet.
 ### Delivery
 
 The pane queue retains the order of tasks, inline lines and inbox pointers.
-A ready sender allows 150 ms for other arrivals. Adjacent pointers to the same
+When a ready pane gets its first pointer, the queue reserves the next flush
+for 150 ms. Roster updates and retry ticks cannot release it early. The first
+sender receives the result of that submission. Adjacent pointers to the same
 recipient can share one paste. The line contains only read commands and item
 IDs. A sender waiting behind another entry gets a queued receipt. The usual
 50-entry limit and protection of permissions, drafts, marked text, local edits
 and unconfirmed input apply. Pending tasks keep their assignment checks.
+At capacity, read and revoked pointers free space even behind a blocked task.
+An in-flight batch keeps its slots until submission finishes. Reminders wait
+for room behind older entries without displacing them.
 
 - Before insertion, verify the location and skip items the recipient has read.
   Retry if the input box cannot take the line.
