@@ -147,7 +147,7 @@ enum OutputRenderer {
         return
       }
       if response.command == "message", let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
-        print(readableText("Question \(receipt.id) (\(receipt.state.rawValue))"))
+        print(questionText(receipt))
         return
       }
       if response.command == "message",
@@ -598,6 +598,20 @@ enum OutputRenderer {
     return result
   }
 
+  static func questionText(_ receipt: QuestionReceipt) -> String {
+    var text = "Question \(receipt.id) (\(receipt.state.rawValue))"
+    switch receipt.state {
+    case .open:
+      if let parent = receipt.parentID { text += "\nYou still owe the answer to \(parent)." }
+      text += "\nEnd your turn if you have nothing else to do. A reply or no answer will wake you."
+    case .withdrawn, .noAnswer:
+      if receipt.sentAsMessage == true { text += "\nYour reply was stored as a plain message. The question stays closed." }
+    case .answered:
+      break
+    }
+    return readableText(text)
+  }
+
   static func inboxText(_ payload: InboxListPayload) -> String {
     if payload.items.isEmpty { return "No unread items." }
     return payload.items.map { item in
@@ -614,7 +628,10 @@ enum OutputRenderer {
     }
     if let question = item.question {
       lines.append("Question \(question.id) (\(question.state.rawValue))")
-      if item.kind == .question, question.state == .open {
+      if let parent = question.parentID, item.kind == .reply || item.kind == .noAnswer {
+        lines.append("Check the original question with prowl inbox read \(parent) before replying.")
+      }
+      if item.kind == .question || item.kind == .reminder, question.state == .open {
         lines.append("Reply with prowl message --reply \(question.id) --text -")
       }
     }

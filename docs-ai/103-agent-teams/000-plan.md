@@ -860,6 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [A5b, part 2](019-questions.md). Forward a question along the delegation chain.
+  Pause the original until the child outcome arrives. Require a reminder before no answer.
+
 - 2026-12-22 — [A5b, part 1](019-questions.md) (#1293). Track questions separately from inbox
   reads. Route answers by agent ID and withdraw questions with their task.
 

@@ -53,15 +53,6 @@ the asker gets a system notice with the question ID. It needs no body file.
 On return or move, the task pointer takes the queue slot checked before
 the transaction. Notices from that transaction wait for the next free slot.
 
-### Following slices
-
-Part 2 will add forwarding and the no-answer outcome. It will count a turn
-only after delivery or an early read and require one delivered reminder
-before declaring no answer. A5c will replace the question-specific reminder
-decision and turn deduplication in CoordinationMachine with the common
-session and turn rules. Keep a single obligation and send at most one
-reminder across both paths. A5b introduces no separate timer.
-
 ### Coverage
 
 Both harnesses use `questions.json`. The database trace reopens at each commit.
@@ -70,3 +61,47 @@ a stale read after withdrawal and cancellation behind a permission prompt.
 The default pack runs the whole trace. Daily runs also restart at each
 transaction. The existing inbox trace covers the interval between paste
 and Enter.
+
+## Part 2. Forwarding and no answer
+
+The receiver can use `message --forward <id>` once. The child shares the
+immutable question body. It names the original as its parent and the
+forwarding agent as its asker. The first destination is the named task's
+giver. Subsequent hops follow `serves` only if the current receiver still
+holds the upstream task. Require a live inbox and reject anyone already
+in the chain. A retry returns the same child. A reply or withdrawal on
+an ancestor withdraws every open descendant in the same transaction.
+
+Version 7 adds three columns to `questions` in the migration transaction.
+A blank `parent_id` denotes a root. A blank `gate_id` means that the
+question itself must arrive before a turn can count. A zero `reminded`
+means that no reminder has arrived. These defaults preserve open v6
+questions and their delivery state. Older builds refuse v7 and lose durable
+coordination until a compatible build opens the data folder again.
+
+| Event | Effect on the receiver's obligation |
+| --- | --- |
+| Question delivered or read early | Start counting eligible turns |
+| Turn ends without an answer | Queue one reminder and wait for its delivery or read |
+| Reminder arrives | Set `reminded`. The next eligible end closes the question and wakes the asker |
+| Forward | Pause until the child closes |
+| Child replies or ends without an answer | Wait for that outcome to arrive, then resume with the previous reminder count |
+| First late reply | Keep the closed state and deliver one ordinary message that identifies the question |
+
+An active gate replaces older pointers in delivery queries. Any old ID
+still reads back with the current state. Each transition writes its event
+and outgoing mail before offering a pointer. Questions and reminders use
+this single reminder path in place of the generic unread retry.
+
+A5c will replace `CoordinationMachine.Question.nextAction` and
+`CoordinationMachine.QuestionTurns` with common obligation rules and
+deduplication by session and turn. Today each pane must show renewed work
+before another end counts. A permission prompt interrupts this observation.
+Drafts, OSC errors and resets do not count. There is no new timer. A6b
+will restore inbox routing when an agent resumes.
+
+Both traces forward a worker's question through a peer to the lead. The
+peer ends its turn without losing the original question. The lead gets a
+reminder and then misses the answer. The peer gets the outcome and answers
+the worker. A late answer reaches the peer as a plain message. Store tests
+also exercise the three-level chain, retries, early reads and rollback.

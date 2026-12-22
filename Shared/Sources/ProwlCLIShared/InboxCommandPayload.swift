@@ -6,12 +6,24 @@ public struct QuestionReceipt: Codable, Sendable, Equatable {
     case open
     case answered
     case withdrawn
+    case noAnswer = "no_answer"
   }
 
   public let id: String
   public let state: State
 
-  public init(id: String, state: State) {
+  public let parentID: String?
+  public let sentAsMessage: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case id, state
+    case parentID = "parent_id"
+    case sentAsMessage = "sent_as_message"
+  }
+
+  public init(id: String, state: State, parentID: String? = nil, sentAsMessage: Bool? = nil) {
+    self.sentAsMessage = sentAsMessage
+    self.parentID = parentID
     self.id = id
     self.state = state
   }
@@ -29,6 +41,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case question
     case reply
     case withdrawal
+    case reminder
+    case noAnswer = "no_answer"
     case submission
     case accepted
     case moved

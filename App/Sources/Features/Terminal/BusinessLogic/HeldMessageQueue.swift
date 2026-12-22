@@ -71,6 +71,7 @@ final class HeldMessageQueue {
   private let clock: any Clock<Duration>
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
+  private var questionTurns = CoordinationMachine.QuestionTurns()
   private var working: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
@@ -273,7 +274,16 @@ final class HeldMessageQueue {
   }
 
   /// The target's agent changed: try its messages now rather than at the next tick.
-  func targetChanged(_ target: String, state: AgentDisplayState) {
+  func targetChanged(
+    _ target: String, state: AgentDisplayState, canCountQuestionTurn: () -> Bool = { true }
+  ) {
+    if questionTurns.ended(target, state: state), let owner = inboxOwner(target) {
+      do {
+        try store?.questionTurnEnded(for: owner, canCount: canCountQuestionTurn)
+      } catch {
+        heldMessageLogger.warning("Could not advance questions at turn end.", error: error)
+      }
+    }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -444,6 +454,11 @@ final class HeldMessageQueue {
 
   private func recordSubmission(_ pointer: Message) {
     guard !pointer.isReminder else { return }
+    // An open question has its own durable reminder, even after an early read.
+    if pointer.hasQuestionReminder {
+      commitSubmission(pointer)
+      return
+    }
     var reminder = pointer
     reminder.isReminder = true
     awaitingTurnEnd[pointer.target, default: []].append(reminder)
@@ -480,6 +495,7 @@ final class HeldMessageQueue {
 
   private func drop(_ target: String, cause: String) {
     working.remove(target)
+    questionTurns.clear(target)
     awaitingTurnEnd[target] = nil
     dueReminders[target] = nil
     collectingNotices.remove(target)
@@ -536,6 +552,8 @@ enum InboxPointer {
   }
 
   static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
-    .init(id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient)
+    .init(
+      id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient,
+      hasQuestionReminder: item.kind == .question || item.kind == .reminder)
   }
 }
