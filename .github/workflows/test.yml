@@ -241,18 +241,23 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
-      # All slices build the same Debug app. Run the scenario pack once on private copies.
+      # All slices build the same Debug app. Each one runs a part of the scenario pack on private
+      # copies. The `acceptance` job checks that the parts cover the pack.
       - name: Run coordination acceptance
         id: acceptance
-        if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
-        timeout-minutes: 13
-        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app"
+        if: needs.scope.outputs.acceptance == 'true'
+        timeout-minutes: 8
+        env:
+          SHARD: ${{ matrix.slice }}/${{ strategy.job-total }}
+        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --shard "$SHARD"
       - name: Upload acceptance logs
-        if: always() && steps.acceptance.outcome != 'skipped' && matrix.slice == 0
+        if: always() && steps.acceptance.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
-          name: acceptance-logs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: build/acceptance/*/logs/
+          name: acceptance-logs-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.slice }}
+          path: |
+            build/acceptance/manifest.json
+            build/acceptance/*/logs/
           if-no-files-found: warn
           retention-days: 7
       - name: Collect mirror diagnostics
@@ -289,3 +294,31 @@ jobs:
           path: build/test-results/**/*.xcresult
           if-no-files-found: ignore
           retention-days: 7
+
+  # Compare what the shards ran with the scenario files. "Re-run failed jobs" repeats only some
+  # shards, so take the newest attempt of each one from the artifacts of all attempts.
+  acceptance:
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.scope.outputs.acceptance == 'true' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            App/Tests/Fixtures/Coordination
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: acceptance-logs-*
+          path: build/acceptance-logs
+      - run: python3 scripts/acceptance/shards.py build/acceptance-logs
+      # A build job can fail before it repeats its shard. Then the newest manifest of that shard
+      # is from an earlier attempt and does not count.
+      - if: needs.build.result != 'success'
+        run: |
+          echo "::error title=Coordination acceptance::A build job failed. Its acceptance result can be from an earlier attempt."
+          exit 1
