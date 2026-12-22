@@ -77,8 +77,9 @@ final class HeldMessageQueue {
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
   private var submitting: [String: Set<String>] = [:]
-  // Once Enter has been sent, a failed commit retries only the write in this process.
-  private var uncommitted: [String: Message] = [:]
+  // Once Enter has been sent or a message has left its queue, a failed commit retries only the
+  // write in this process.
+  private let pendingWrites = CoordinationPendingWrites()
   private var flushing: Set<String> = []
   private var retry: Task<Void, Never>?
 
@@ -435,7 +436,9 @@ final class HeldMessageQueue {
     guard let recipient = inboxOwner(target), let store else { return [] }
     do {
       return try store.unreadInbox(for: recipient)
-        .filter { !$0.wake && $0.state == .queued && uncommitted[$0.id] == nil && !unconfirmedSilent.contains($0.id) }
+        .filter {
+          !$0.wake && $0.state == .queued && !pendingWrites.contains($0.id) && !unconfirmedSilent.contains($0.id)
+        }
         .prefix(Self.capacityPerTarget)
         .map { InboxPointer.message($0, recipient: recipient, target: target) }
     } catch {
@@ -467,21 +470,24 @@ final class HeldMessageQueue {
 
   private func commitSubmission(_ pointer: Message) {
     guard let recipient = pointer.recipient, let store else { return }
-    do {
+    save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) { [weak self] in
       try store.markInboxDelivered(id: pointer.id, for: recipient)
       #if DEBUG
-        checkpoint?.reached(.delivered)
+        self?.checkpoint?.reached(.delivered)
       #endif
-      uncommitted.removeValue(forKey: pointer.id)
-    } catch {
-      uncommitted[pointer.id] = pointer
-      startRetrying()
-      heldMessageLogger.warning("Could not record inbox delivery.", error: error)
     }
   }
 
+  private func save(
+    id: String, onFailure failure: String, retry rule: CoordinationPendingWrites.RetryRule = .afterLock,
+    _ write: @escaping () throws -> Void
+  ) {
+    pendingWrites.save(id: id, onFailure: failure, retry: rule, write)
+    if !pendingWrites.isEmpty { startRetrying() }
+  }
+
   func flushAll() async {
-    for pointer in uncommitted.values { commitSubmission(pointer) }
+    pendingWrites.retry()
     for target in queues.keys.sorted() {
       await flush(target)
     }
@@ -508,18 +514,16 @@ final class HeldMessageQueue {
   }
 
   private func remove(_ message: Message, exit: CoordinationStore.HeldMessageExit) {
-    do {
-      if message.isTask {
-        if case .dropped(let cause) = exit, tasks?.isPendingTask(message.id, assignment: message.assignment) == true {
-          tasks?.dropPointer(id: message.id, cause: cause)
-        }
-        return
+    if message.isTask {
+      if case .dropped(let cause) = exit, tasks?.isPendingTask(message.id, assignment: message.assignment) == true {
+        tasks?.dropPointer(id: message.id, cause: cause)
       }
-      guard message.recipient == nil else { return }
-      try store?.removeHeldMessage(id: message.id, exit: exit)
-    } catch {
-      // The row cannot be delivered again: the next owner drops every held row when it opens.
-      heldMessageLogger.warning("Could not remove a held message from the store.", error: error)
+      return
+    }
+    guard message.recipient == nil, let store else { return }
+    // Until this commits, the row looks held, and the next owner would record it as dropped by a restart.
+    save(id: message.id, onFailure: "Could not remove a held message from the store.") {
+      try store.removeHeldMessage(id: message.id, exit: exit)
     }
   }
 
@@ -535,7 +539,7 @@ final class HeldMessageQueue {
   }
 
   private func stopRetryingIfEmpty() {
-    guard queues.isEmpty && uncommitted.isEmpty else { return }
+    guard queues.isEmpty && pendingWrites.isEmpty else { return }
     retry?.cancel()
     retry = nil
   }

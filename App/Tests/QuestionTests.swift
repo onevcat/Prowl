@@ -195,7 +195,7 @@ struct QuestionTests {
     store.offerQuestion = { _ in Issue.record("Uncommitted pointer") }
     try store.database.run(
       "CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'no'); END")
-    #expect(throws: CoordinationStore.Failure.database) {
+    #expect(throws: SQLiteFailure.self) {
       try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue")
     }
     #expect(try store.question(id: "q").state == .open)
