@@ -7,6 +7,32 @@ import XCTest
 @testable import prowl
 
 final class MessageCommandTests: XCTestCase {
+  func testQuestionsUseOneActionAndOnlyReadTextWhenNeeded() throws {
+    _ = try MessageCommand.parse(["p3", "--ask", "--task", "job", "--text", "-"])
+    _ = try MessageCommand.parse(["--reply", "q", "--text", "-"])
+    let forward = try MessageCommand.parse(["--forward", "q"])
+    let input = try forward.makeInput(stdinIsTerminal: true) {
+      XCTFail("Forward must not read stdin")
+      return nil
+    }
+    XCTAssertEqual(input, MessageInput(question: .forward(id: "q")))
+    let withdrawal = try MessageCommand.parse(["--withdraw", "q"])
+    _ = try withdrawal.makeInput(
+      stdinIsTerminal: true,
+      readStdin: {
+        XCTFail("Unexpected stdin")
+        return nil
+      })
+    for args in [
+      ["--forward", "q", "--text", "-"], ["--forward", "q", "--reply", "q"],
+      ["--forward", ""], ["p1", "--forward", "q"], ["--forward", "q", "--task", "j"],
+      ["--ask", "--text", "-"], ["p1", "--reply", "q", "--text", "-"], ["--reply", "q", "--withdraw", "q"],
+      ["p1", "--task", "job", "--text", "-"], ["--withdraw", "q", "--text", "-"],
+    ] {
+      XCTAssertThrowsError(try MessageCommand.parse(args))
+    }
+  }
+
   func testMessageReadsStdinAndKeepsInnerLineBreaks() throws {
     let command = try MessageCommand.parse(["p3", "--text", "-", "--json"])
     let input = try command.makeInput(stdinIsTerminal: false, readStdin: { Data("CI is green.\nMerge when ready.\n\n".utf8) })
@@ -37,6 +63,26 @@ final class MessageCommandTests: XCTestCase {
     XCTAssertEqual(code(Data([0xFF, 0xFE])), CLIErrorCode.emptyInput)
     let long = String(repeating: "x", count: MessageInput.maximumCharacterCount + 1)
     XCTAssertEqual(code(Data(long.utf8)), CLIErrorCode.invalidArgument)
+  }
+
+  func testQuestionReceiptsAndReplyHint() throws {
+    let input = MessageInput(question: .ask(pane: "p2", task: "job"), text: "Which?")
+    XCTAssertEqual(try JSONDecoder().decode(MessageInput.self, from: JSONEncoder().encode(input)), input)
+    let receipt =
+      #"{"ok":true,"command":"message","schema_version":"prowl.cli.message.v1","data":{"id":"q","state":"open"}}"#
+    try assert(receipt, valid: true)
+    try assert(receipt.replacingOccurrences(of: "open", with: "read"), valid: false)
+    try assert(receipt.replacingOccurrences(of: #""open""#, with: #""no_answer","sent_as_message":true"#), valid: true)
+    XCTAssertTrue(OutputRenderer.questionText(.init(id: "q", state: .open)).contains("End your turn"))
+    XCTAssertTrue(OutputRenderer.questionText(.init(id: "q", state: .withdrawn, sentAsMessage: true)).contains("plain message"))
+    XCTAssertFalse(OutputRenderer.questionText(.init(id: "q", state: .withdrawn)).contains("plain message"))
+    var item = InboxItem(id: "q", kind: .question, sender: "Sender", wake: true)
+    item.question = QuestionReceipt(id: "q", state: .open)
+    XCTAssertTrue(OutputRenderer.inboxReadText(.init(item: item, body: "Which?")).contains("--reply q --text -"))
+    item.question = QuestionReceipt(id: "q", state: .withdrawn)
+    let text = OutputRenderer.inboxReadText(.init(item: item, body: "Which?"))
+    XCTAssertTrue(text.contains("Question q (withdrawn)"))
+    XCTAssertFalse(text.contains("--reply"))
   }
 
   func testMessageWireModelRoundTrips() throws {

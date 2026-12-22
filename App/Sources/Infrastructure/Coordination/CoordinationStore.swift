@@ -86,6 +86,7 @@ final class CoordinationStore {
     /// Inbox entries carry a pointer only. Their bodies and delivery states live in inbox_items.
     var recipient: String?
     var isReminder = false
+    var hasQuestionReminder = false
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
@@ -99,6 +100,7 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   private let storage: WorkflowHistoryStorage
   private let bodies: URL
+  var offerQuestion: (TaskNotice) -> Void = { _ in }
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
 
@@ -130,6 +132,7 @@ final class CoordinationStore {
     try dropHeldMessages()
     try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
+    database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
   private func interruptPending() throws {
@@ -259,12 +262,15 @@ final class CoordinationStore {
   }
 
   func cancel(id: String) throws {
+    var withdrawals: [TaskNotice] = []
     let body = try dispatch(id: id)?.binding?.task?.body
     try database.transaction {
       try database.run("DELETE FROM dispatches WHERE id = ? AND state = 'pending'", [id])
       try requireChange()
       try event("dispatch.cancelled", id: id, actor: Self.actor)
+      withdrawals = try withdrawQuestions(taskID: id, actor: Self.actor)
     }
+    withdrawals.forEach(offerQuestion)
     if let body, UUID(uuidString: body) != nil {
       let url = bodies.appending(path: body)
       try storage.validate(url, allowMissing: true)
@@ -277,6 +283,7 @@ final class CoordinationStore {
   }
 
   func settle(_ record: AgentDispatchRecord, actor: String) throws {
+    var withdrawals: [TaskNotice] = []
     func update(time: Date, detail: String = "", body: String = "") throws {
       let state = record.state.rawValue
       try database.run(
@@ -287,6 +294,9 @@ final class CoordinationStore {
         [state, String(time.timeIntervalSinceReferenceDate), detail, body, record.id, state])
       try requireChange()
       try event("dispatch." + state, id: record.id, actor: actor, at: time)
+      if record.state != .interrupted {
+        withdrawals = try withdrawQuestions(taskID: record.id, actor: actor, submitting: record.state == .completed)
+      }
     }
     switch record {
     case .completed(_, let outcome, let summary, _, let completedAt):
@@ -302,6 +312,7 @@ final class CoordinationStore {
     case .pending:
       throw Failure.invalidRecord
     }
+    withdrawals.forEach(offerQuestion)
   }
 
   /// Moves a dispatch to another pane: `binding` replaces the old binding and the row is pending again
@@ -333,7 +344,9 @@ final class CoordinationStore {
     ).map { $0[0] }
   }
 
-  func applyTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String, notice: TaskNotice?)
+  func applyTaskChange(
+    _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?
+  )
     throws
   {
     let record = change.snapshot.record
@@ -341,6 +354,7 @@ final class CoordinationStore {
     guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
+    var withdrawals: [TaskNotice] = []
     let noticeFile = UUID().uuidString
     func commit() throws {
       let detail: String
@@ -368,6 +382,8 @@ final class CoordinationStore {
         ])
       try requireChange()
       try event("dispatch." + change.kind, id: record.id, actor: actor)
+      withdrawals = try withdrawQuestions(
+        taskID: record.id, actor: actor, agentID: agentID, submitting: change.kind == "completed")
       if let notice {
         try insertInbox(notice.item, for: notice.recipient, name: noticeFile, actor: actor)
       }
@@ -384,6 +400,7 @@ final class CoordinationStore {
     } else {
       try save()
     }
+    withdrawals.forEach(offerQuestion)
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {

@@ -1,15 +1,23 @@
 # `prowl message` Contract
 
-Current version: `prowl.cli.message.v1`. **Experimental**: docs-ai 103 A5a replaces the body in
-the line with a pointer to an inbox, and this contract can change until then.
+Current version: `prowl.cli.message.v1`. **Experimental**. Ordinary messages can use an
+inbox or an inline line. A tracked question always uses an inbox.
 
 ```bash
 prowl message <pN|pane-uuid> --text - [--json|--no-color]
+prowl message <pane> --ask [--task <id>] --text -
+prowl message --reply <question-id> --text -
+prowl message --withdraw <question-id>
 ```
 
 ## Semantics
 
-The command gives an agent that already runs one line of information:
+For a question, both agents need live inboxes. The question's ID is the inbox
+item ID. The receiver replies and the sender withdraws. The states and task rules
+are in [103.019](../../103-agent-teams/019-questions.md).
+
+An ordinary message to an agent with an inbox sends a pointer to
+`prowl inbox read <id>`. Only a target without an inbox gets the inline form:
 
 ```text
 [Prowl] <sender>: <text>
@@ -37,7 +45,7 @@ Queued lines wait in order for each target. A newer line never passes an older o
 again when the target's agent changes state and once a second while any line waits. The timer
 stops when nothing waits. Each pane holds at most 50 lines; one more is `MESSAGE_QUEUE_FULL`.
 
-`queued` does not promise delivery, and there is no receipt. A queued line is dropped when its
+`queued` does not promise delivery, and there is no receipt. An inline queued line is dropped when its
 pane closes, when its agent exits, and when Prowl quits: a restored pane is a new surface. The
 owner of the data folder records each change in the coordination store
 (`message.held`, `message.delivered`, `message.dropped` with the cause as the actor:
@@ -62,6 +70,11 @@ tab becomes a space. The sender name gets the same treatment and at most 80 char
 
 ## Success payload
 
+Question operations return `data` with `id` and `state` (`open`, `answered` or
+`withdrawn`). A reply to a withdrawn question leaves that state intact and sends
+an ordinary message with the original question ID. The ordinary message receipt
+uses the following shape.
+
 ```json
 {
   "ok": true,
@@ -69,6 +82,7 @@ tab becomes a space. The sender name gets the same treatment and at most 80 char
   "schema_version": "prowl.cli.message.v1",
   "data": {
     "status": "queued",
+    "delivery_mode": "inbox",
     "message_id": "7C1F…",
     "target": { "worktree": { "...": "..." }, "tab": { "...": "..." }, "pane": { "...": "..." } },
     "sender": "Reviewer (p3)"
@@ -83,6 +97,8 @@ tab becomes a space. The sender name gets the same treatment and at most 80 char
 | Code | Meaning |
 | --- | --- |
 | `INVALID_ARGUMENT` | Bad target form, stdin is a terminal, body too long or with control characters, or the caller's own pane |
+| `INBOX_CONTEXT_REQUIRED` | A question needs registered inboxes on both ends |
+| `INBOX_NOT_FOUND` | Unknown question or wrong party for the action |
 | `EMPTY_INPUT` | Empty body, or stdin is not UTF-8 |
 | `TARGET_NOT_FOUND` / `TARGET_NOT_UNIQUE` | The pane does not resolve to exactly one pane |
 | `AGENT_GONE` | The pane closed |

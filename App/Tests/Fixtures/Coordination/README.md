@@ -103,3 +103,17 @@ a pending dispatch produces one interruption. A task that was already interrupte
 cause and writes no event. Each inline message still held at quit
 produces one drop event. Recovery ends that variant.
 See the [acceptance manual](../../../../docs-ai/103-agent-teams/acceptance.md).
+
+### Questions
+
+The `questions` trace uses two agents. The lead asks and goes idle. The worker
+reads the question and replies. The lead reads the reply, then withdraws a
+second question before the worker reads its pointer. Finally the lead gives
+a task and cancels it with an associated question behind a permission prompt.
+A queued question and its event share one commit, as do cancellation and
+withdrawal. In `events`, the answer alias names the reply inbox item.
+
+Run the whole trace on each PR. It adds no default restart. The Swift trace
+reopens after each transaction, and `inbox-states` already covers real quits
+during paste. Use `--scenario questions --all` to restart the private app after
+each transaction as well.

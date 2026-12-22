@@ -825,7 +825,7 @@ struct ProwlApp: App {
   /// `prowl message` (docs-ai 103 A2): the line goes in under the `agents.input` readiness rule
   /// and never over a draft.
   static func makeMessageHandler(
-    appStore: StoreOf<AppFeature>,
+    senderLabel: @escaping MessageCommandHandler.SenderLabel,
     terminalManager: WorktreeTerminalManager,
     resolveCaller: @escaping MessageCommandHandler.ResolveCaller,
     resolveTarget: @escaping MessageCommandHandler.ResolveTarget,
@@ -835,13 +835,7 @@ struct ProwlApp: App {
       queue: terminalManager.heldMessages,
       resolveTarget: resolveTarget,
       resolveCaller: resolveCaller,
-      senderLabel: { caller in
-        let handle = terminalManager.stateIfExists(for: caller.worktreeID)?.paneHandle(for: caller.surfaceID)
-        let name = appStore.state.repositories.activeAgents.entries.first { $0.surfaceID == caller.surfaceID }?
-          .displayName
-        let pane = handle.map { "p\($0)" } ?? caller.surfaceID.uuidString
-        return name.map { "\($0) (\(pane))" } ?? pane
-      },
+      senderLabel: senderLabel,
       senderAgentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
       readiness: { target, line in
         AgentInputReadiness.evaluate(conditionSnapshot(target)) {
@@ -1160,9 +1154,16 @@ struct ProwlApp: App {
     terminalManager.agentDispatchStore.liveAgentID = { [weak terminalManager] id in
       terminalManager?.agentRecords.agentID(surfaceID: id)
     }
+    let senderLabel: MessageCommandHandler.SenderLabel = { caller in
+      let handle = terminalManager.stateIfExists(for: caller.worktreeID)?.paneHandle(for: caller.surfaceID)
+      let name = appStore.state.repositories.activeAgents.entries.first { $0.surfaceID == caller.surfaceID }?
+        .displayName
+      let pane = handle.map { "p\($0)" } ?? caller.surfaceID.uuidString
+      return name.map { "\($0) (\(pane))" } ?? pane
+    }
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
-      queue: terminalManager.heldMessages,
+      senderLabel: senderLabel, queue: terminalManager.heldMessages,
       moveTarget: { pane in
         guard case .success(let target) = resolveTabTarget(.pane(pane)),
           let binding = try? terminalManager.currentTaskBinding(target)
@@ -1181,7 +1182,10 @@ struct ProwlApp: App {
           let tree = resolveCLITerminalWorktree(
             id: target.worktree.id, repositories: Array(appStore.state.repositories.repositories)),
           tree.isGitCheckout, case .local(let url) = tree.location
-        else { return .init() }
+        else {
+          TaskFactReader.log(.noCheckout, elapsed: .zero)
+          return .init()
+        }
         return await factReader.read(url)
       })
     let dispatchHandler = AgentDispatchCommandHandler(
@@ -1403,7 +1407,7 @@ struct ProwlApp: App {
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
       messageHandler: makeMessageHandler(
-        appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
+        senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
       profilesHandler: profilesHandler,
       projectsHandler: projectsHandler,

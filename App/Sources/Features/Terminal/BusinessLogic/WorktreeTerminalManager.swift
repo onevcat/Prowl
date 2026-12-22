@@ -96,6 +96,7 @@ final class WorktreeTerminalManager {
     self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
     agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
+    agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery
@@ -1163,7 +1164,11 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
-      heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState)
+      heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState) {
+        if case .programStatus(let status) = entry.stateDecision?.reason, status != .done { return false }
+        guard let state, entry.remote == nil else { return false }
+        return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID)
+      }
       agentRecords.detected(entry)
       #if DEBUG
         // A hook can confirm a resume before the agent appears in the roster.
