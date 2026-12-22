@@ -162,9 +162,21 @@ class Instance(ProwlInstance):
         overrides = self.root / "data/prowl-ghostty-term-program.conf"
         overrides.unlink(missing_ok=True)
         try:
+            deadline = time.monotonic() + self.START_TIMEOUT
             with (self.logs / "app.log").open("a") as log:
                 super().launch(log)
-            listing = self.run("list")
+            # bind creates the socket before listen can accept our first connection.
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Prowl did not answer the initial list within the launch deadline")
+                try:
+                    listing = self.run("list", startup_timeout=remaining)
+                    break
+                except ConnectionRefusedError:
+                    if self.process.poll() is not None:
+                        raise RuntimeError("Prowl exited during startup")
+                    time.sleep(min(0.1, remaining))
         except (TimeoutError, subprocess.TimeoutExpired):
             self.sample("start")
             raise
@@ -245,7 +257,7 @@ class Instance(ProwlInstance):
             self.record_survivors(survivors)
             raise TimeoutError(f"{error}: {survivors} of {sorted(children)}") from None
 
-    def run(self, *args, text=None, error=None):
+    def run(self, *args, text=None, error=None, startup_timeout=None):
         # send polls stdin without waiting. A child can run before communicate() writes
         # a pipe, so finish writing and rewind before starting the CLI.
         with tempfile.TemporaryFile(dir=self.root) if text is not None else nullcontext() as source:
@@ -254,11 +266,16 @@ class Instance(ProwlInstance):
                 source.seek(0)
             result = subprocess.run(
                 [self.cli, *args, "--json"], stdin=source if source is not None else subprocess.DEVNULL,
-                capture_output=True, text=True, env=self.env, cwd=self.root, timeout=35,
+                capture_output=True, text=True, env=self.env, cwd=self.root,
+                timeout=min(35, startup_timeout) if startup_timeout is not None else 35,
             )
         with (self.logs / "cli.jsonl").open("a") as log:
             log.write(json.dumps(dict(args=args, output=result.stdout, stderr=result.stderr)) + "\n")
         payload = json.loads(result.stdout)
+        if startup_timeout is not None and result.returncode and not payload["ok"]:
+            failure = payload["error"]
+            if failure["code"] == "APP_NOT_RUNNING" and "(ECONNREFUSED:" in failure["message"]:
+                raise ConnectionRefusedError(failure["message"])
         if error:
             require(result.returncode != 0 and not payload["ok"] and payload["error"]["code"] == error, payload)
             return payload["error"]
@@ -537,6 +554,7 @@ class Replay:
         # A4c: the current assignment and the number of answers of each task, and its last return reason.
         self.versions = {}
         self.submissions = {}
+        self.observed_facts = {}
         self.reasons = {}
         self.expected = []
         self.jobs = {}
@@ -689,6 +707,20 @@ steps:
         states = {self.ids[alias]: state.get(kind, kind)
                   for kind, alias in self.expected if not kind.startswith(("message.", "inbox."))}
         require(rows == states, (rows, states))
+
+    def check_facts(self, result):
+        # Git sampling is bounded. Missing fields mean unknown, never zero.
+        facts = result.get("facts")
+        require(isinstance(facts, dict) and facts.keys() <= {"head", "changed_files"}, result)
+        if "head" in facts:
+            require(facts["head"] == self.head, result)
+        if "changed_files" in facts:
+            require(type(facts["changed_files"]) is int and facts["changed_files"] == 1, result)
+        key = result["id"], result["submission"]
+        require(self.observed_facts.setdefault(key, facts) == facts, f"Facts changed on replay: {result}")
+
+    def fact_counts(self):
+        return Counter("complete" if len(facts) == 2 else "unknown" for facts in self.observed_facts.values())
 
     def check_receipt(self, alias, result):
         receipt = result["receipt"]
@@ -1008,8 +1040,8 @@ steps:
                 alias, = args
                 require(result["id"] == self.ids[alias] and result["summary"] == self.summaries[alias]
                         and result["submission"] == self.submissions[alias]
-                        and result["assignment"] == self.versions[alias]
-                        and result["facts"] == {"head": self.head, "changed_files": 1}, result)
+                        and result["assignment"] == self.versions[alias], result)
+                self.check_facts(result)
                 if op != "inspect":
                     require(result["decision"] == "accepted" and result["replayed"] == (op == "repeat-accept"), result)
                     if op == "accept":
@@ -1317,6 +1349,15 @@ def plan(names, every=False):
     return {name: [run_label(name, stop) for stop in variants(load_scenario(name), every)] for name in names}
 
 
+def report_facts(facts, tag):
+    summary = (f"Git facts: checked={sum(facts.values())} unknown={facts['unknown']} "
+               f"complete={facts['complete']}")
+    print(tag + summary, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as log:
+            print(summary, file=log)
+
+
 def run_pack(bundle, names, export_window=None, shard=None, every=False):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -1328,6 +1369,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         names = shards.assign(plan(names, every), count)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
     failed = []
+    facts = Counter()
     with tempfile.TemporaryDirectory(dir=output) as build:
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
@@ -1336,12 +1378,15 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
             for stop, prefix in variants(case, every).items():
                 label = run_label(name, stop)
                 try:
-                    run_scenario(bundle, output, stub, case, label, prefix, export_window == name and stop is None, tag)
+                    export = export_window == name and stop is None
+                    facts.update(run_scenario(bundle, output, stub, case, label, prefix, export, tag))
                 except Exception:
                     if manifest:
                         manifest.add(label, "failed")
                     # The full set looks for rare failures, so one of them must not hide the others.
                     if not every:
+                        if "adjudicate" in names:
+                            report_facts(facts, tag)
                         raise
                     traceback.print_exc()
                     print(f"{tag}FAIL {label}", flush=True)
@@ -1349,9 +1394,16 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
                 else:
                     if manifest:
                         manifest.add(label)
+    if "adjudicate" in names:
+        report_facts(facts, tag)
+        if not facts["complete"]:
+            problem = "No complete Git facts for any adjudicate submission"
+            if manifest:
+                manifest.add(problem, "failed")
+            failed.append(problem)
     if manifest:
         manifest.finish()
-    require(not failed, f"{len(failed)} runs failed: {', '.join(failed)}")
+    require(not failed, f"Acceptance failed: {', '.join(failed)}")
 
 
 def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
@@ -1367,10 +1419,12 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            runner(instance, case).play(prefix)
+            replay = runner(instance, case)
+            replay.play(prefix)
         finally:
             instance.stop()
     print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
+    return replay.fact_counts()
 
 
 def exit_on_signal(signum, frame):

@@ -47,6 +47,9 @@ with an ad hoc signature and a unique bundle ID. The signature keeps the entitle
 the code signing flags of the build. It starts the executable directly and
 requests a normal quit by process ID. If the quit fails, the runner kills the process group
 of the app and the processes that the app started. The two launches use one preferences domain.
+Each launch has 60 seconds to open the socket and answer the first `list`. The socket
+can appear before the app starts listening. Only this first request retries a refused
+connection. Later connection failures fail the scenario immediately.
 The runner removes the copy, temporary preferences and the Metal cache for this bundle ID
 on success, failure, `SIGTERM` or `SIGHUP`. It tries each removal before it reports one error
 for all of them. LaunchServices can keep a temporary registration of the app copy.
@@ -104,6 +107,14 @@ but before the lead receives a paste. The other worker still has a pending task.
 
 `adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
 a decision by the worker, returns it with a reason, and checks the new pointer.
+Git sampling has a deadline. Either field may be absent, but every reported value
+must match the fixture. Replaying an acceptance must return the same facts.
+The log and GitHub job summary count each checked task submission once per run
+of the scenario. An answer missing either field counts as unknown. Restarts before
+the first inspection contribute nothing. At least one answer across the selected
+variants must have both fields, or the job fails. The daily report lists missing
+coverage as a failed check. A failure in another scenario leaves the counts from
+completed runs in the log and job summary.
 A stale acceptance fails. Two identical acceptances produce one decision
 and one silent inbox item. The idle worker reads it without receiving a pointer. Each restart
 checks the receipt for its prefix.
