@@ -1313,6 +1313,8 @@ struct ProwlApp: App {
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
       taskHandler: taskHandler,
+      inboxHandler: InboxCommandHandler(
+        store: terminalManager.agentDispatchStore.coordination, resolveCaller: resolveAgentSignalCaller),
       messageHandler: makeMessageHandler(
         appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),

@@ -1,0 +1,76 @@
+import Foundation
+
+public enum InboxInput: Codable, Sendable, Equatable {
+  case list
+  case read(String)
+}
+
+/// A list entry never includes a message body.
+public struct InboxItem: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    case message
+    case submission
+    case accepted
+  }
+
+  public enum State: String, Codable, Sendable {
+    case queued
+    case delivered
+    case read
+  }
+
+  public struct TaskVersion: Codable, Sendable, Equatable {
+    public let id: String
+    public let assignment: Int
+    public let submission: Int
+
+    public init(id: String, assignment: Int, submission: Int) {
+      self.id = id
+      self.assignment = assignment
+      self.submission = submission
+    }
+  }
+
+  public let id: String
+  public let kind: Kind
+  public let sender: String
+  public let senderAgentID: String?
+  public let wake: Bool
+  public let task: TaskVersion?
+  public var state: State
+
+  public init(
+    id: String, kind: Kind, sender: String, senderAgentID: String? = nil, wake: Bool, task: TaskVersion? = nil
+  ) {
+    self.id = id
+    self.kind = kind
+    self.sender = sender
+    self.senderAgentID = senderAgentID
+    self.wake = wake
+    self.task = task
+    self.state = .queued
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id, kind, sender, wake, task, state
+    case senderAgentID = "sender_agent_id"
+  }
+}
+
+public struct InboxListPayload: Codable, Sendable, Equatable {
+  public let items: [InboxItem]
+
+  public init(items: [InboxItem]) {
+    self.items = items
+  }
+}
+
+public struct InboxReadPayload: Codable, Sendable, Equatable {
+  public let item: InboxItem
+  public let body: String
+
+  public init(item: InboxItem, body: String) {
+    self.item = item
+    self.body = body
+  }
+}

@@ -32,6 +32,12 @@
       "$ref": "#/$defs/agentsWaitResponse"
     },
     {
+      "$ref": "#/$defs/inboxResponse"
+    },
+    {
+      "$ref": "#/$defs/inboxReadResponse"
+    },
+    {
       "$ref": "#/$defs/messageResponse"
     },
     {
@@ -3560,6 +3566,208 @@
             },
             "error": {
               "$ref": "#/$defs/agentsWaitError"
+            }
+          }
+        }
+      ]
+    },
+    "inboxItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "sender",
+        "wake",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "message",
+            "submission",
+            "accepted"
+          ]
+        },
+        "sender": {
+          "type": "string"
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "delivered",
+            "read"
+          ]
+        },
+        "sender_agent_id": {
+          "type": "string"
+        },
+        "task": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "assignment",
+            "submission"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "assignment": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "submission": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "inboxListData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/inboxItem",
+            "properties": {
+              "state": { "enum": ["queued", "delivered"] }
+            }
+          }
+        }
+      }
+    },
+    "inboxReadData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "body"
+      ],
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/inboxItem",
+          "properties": {
+            "state": { "const": "read" }
+          }
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    },
+    "inboxResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "inbox"
+            },
+            "schema_version": {
+              "const": "prowl.cli.inbox.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/inboxListData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "inbox"
+            },
+            "schema_version": {
+              "const": "prowl.cli.inbox.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "inboxReadResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "inbox.read"
+            },
+            "schema_version": {
+              "const": "prowl.cli.inbox.read.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/inboxReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "inbox.read"
+            },
+            "schema_version": {
+              "const": "prowl.cli.inbox.read.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
             }
           }
         }

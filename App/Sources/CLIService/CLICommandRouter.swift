@@ -18,6 +18,7 @@ final class CLICommandRouter {
   private let agentsDispatchAbandonHandler: any CommandHandler
   private let agentsWaitHandler: any CommandHandler
   private let taskHandler: any CommandHandler
+  private let inboxHandler: any CommandHandler
   private let messageHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
   private let projectsHandler: any CommandHandler
@@ -46,6 +47,7 @@ final class CLICommandRouter {
     agentsDispatchAbandonHandler: any CommandHandler = StubCommandHandler(command: "agents.dispatch-abandon"),
     agentsWaitHandler: any CommandHandler = StubCommandHandler(command: "agents.wait"),
     taskHandler: any CommandHandler = StubCommandHandler(command: "task"),
+    inboxHandler: any CommandHandler = StubCommandHandler(command: "inbox"),
     messageHandler: any CommandHandler = StubCommandHandler(command: "message"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
     projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
@@ -73,6 +75,7 @@ final class CLICommandRouter {
     self.agentsDispatchAbandonHandler = agentsDispatchAbandonHandler
     self.agentsWaitHandler = agentsWaitHandler
     self.taskHandler = taskHandler
+    self.inboxHandler = inboxHandler
     self.messageHandler = messageHandler
     self.profilesHandler = profilesHandler
     self.projectsHandler = projectsHandler
@@ -108,6 +111,7 @@ final class CLICommandRouter {
     case .agentsDispatchAbandon: handler = agentsDispatchAbandonHandler
     case .agentsWait: handler = agentsWaitHandler
     case .task: handler = taskHandler
+    case .inbox: handler = inboxHandler
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
@@ -124,7 +128,7 @@ final class CLICommandRouter {
     case .canvas: handler = canvasHandler
     }
     switch envelope.command {
-    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .workflow, .message, .task:
+    case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .workflow, .message, .inbox, .task:
       let actor =
         resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
         ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"

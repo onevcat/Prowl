@@ -106,6 +106,11 @@ nonisolated public enum CLIErrorCode {
   public static let installConflict = "INSTALL_CONFLICT"
   public static let bundleNotFound = "BUNDLE_NOT_FOUND"
 
+  // Inbox
+  public static let inboxContextRequired = "INBOX_CONTEXT_REQUIRED"
+  public static let inboxNotFound = "INBOX_NOT_FOUND"
+  public static let inboxFailed = "INBOX_FAILED"
+
   // Message
   /// The target already holds the maximum number of messages that wait for it.
   public static let messageQueueFull = "MESSAGE_QUEUE_FULL"

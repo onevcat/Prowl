@@ -860,6 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [A5a, part 1](017-inbox.md). Store inbox items by agent ID and read them
+  from the receiving pane.
+
 - 2026-12-22 — [A7, workflow run index](016-workflow-run-index.md) (#1277). The store owns the
   index and the state of workflow runs; `run.json` keeps only the content. Runs of an earlier
   version are not in Workflow History and expire on the disk.

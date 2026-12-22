@@ -63,6 +63,7 @@ final class AgentRecordBook {
       agentRecordLogger.warning("Could not store the record of a launched agent.", error: error)
       return
     }
+    store.locateInbox(agentID: record.id, at: surfaceID)
     live[surfaceID] = Live(id: record.id, agent: plan.runtime.agent)
   }
 
@@ -113,6 +114,7 @@ final class AgentRecordBook {
 
   private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
     guard let store, let record = live.removeValue(forKey: surfaceID) else { return }
+    store.locateInbox(agentID: record.id, at: nil)
     do {
       try store.retireAgent(id: record.id, reason: reason, at: now())
     } catch {
