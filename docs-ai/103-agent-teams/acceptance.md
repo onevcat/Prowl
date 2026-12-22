@@ -104,6 +104,12 @@ but before the lead receives a paste. The other worker still has a pending task.
 
 `adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
 a decision by the worker, returns it with a reason, and checks the new pointer.
+Git sampling has a deadline. Either field may be absent, but every reported value
+must match the fixture. Replaying an acceptance must return the same facts.
+The log and GitHub job summary count each checked task submission once per run
+of the scenario. An answer missing either field counts as unknown. Restarts before
+the first inspection contribute nothing. At least one answer across the selected
+variants must have both fields, or the job fails.
 A stale acceptance fails. Two identical acceptances produce one decision
 and one silent inbox item. The idle worker reads it without receiving a pointer. Each restart
 checks the receipt for its prefix.

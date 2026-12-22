@@ -537,6 +537,7 @@ class Replay:
         # A4c: the current assignment and the number of answers of each task, and its last return reason.
         self.versions = {}
         self.submissions = {}
+        self.observed_facts = {}
         self.reasons = {}
         self.expected = []
         self.jobs = {}
@@ -689,6 +690,20 @@ steps:
         states = {self.ids[alias]: state.get(kind, kind)
                   for kind, alias in self.expected if not kind.startswith(("message.", "inbox."))}
         require(rows == states, (rows, states))
+
+    def check_facts(self, result):
+        # Git sampling is bounded. Missing fields mean unknown, never zero.
+        facts = result.get("facts")
+        require(isinstance(facts, dict) and facts.keys() <= {"head", "changed_files"}, result)
+        if "head" in facts:
+            require(facts["head"] == self.head, result)
+        if "changed_files" in facts:
+            require(type(facts["changed_files"]) is int and facts["changed_files"] == 1, result)
+        key = result["id"], result["submission"]
+        require(self.observed_facts.setdefault(key, facts) == facts, f"Facts changed on replay: {result}")
+
+    def fact_counts(self):
+        return Counter("complete" if len(facts) == 2 else "unknown" for facts in self.observed_facts.values())
 
     def check_receipt(self, alias, result):
         receipt = result["receipt"]
@@ -1008,8 +1023,8 @@ steps:
                 alias, = args
                 require(result["id"] == self.ids[alias] and result["summary"] == self.summaries[alias]
                         and result["submission"] == self.submissions[alias]
-                        and result["assignment"] == self.versions[alias]
-                        and result["facts"] == {"head": self.head, "changed_files": 1}, result)
+                        and result["assignment"] == self.versions[alias], result)
+                self.check_facts(result)
                 if op != "inspect":
                     require(result["decision"] == "accepted" and result["replayed"] == (op == "repeat-accept"), result)
                     if op == "accept":
@@ -1328,6 +1343,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         names = shards.assign(plan(names, every), count)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
     failed = []
+    facts = Counter()
     with tempfile.TemporaryDirectory(dir=output) as build:
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
@@ -1336,7 +1352,8 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
             for stop, prefix in variants(case, every).items():
                 label = run_label(name, stop)
                 try:
-                    run_scenario(bundle, output, stub, case, label, prefix, export_window == name and stop is None, tag)
+                    export = export_window == name and stop is None
+                    facts.update(run_scenario(bundle, output, stub, case, label, prefix, export, tag))
                 except Exception:
                     if manifest:
                         manifest.add(label, "failed")
@@ -1349,6 +1366,14 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
                 else:
                     if manifest:
                         manifest.add(label)
+    if not failed and "adjudicate" in names:
+        summary = (f"Git facts: checked={sum(facts.values())} unknown={facts['unknown']} "
+                   f"complete={facts['complete']}")
+        print(tag + summary, flush=True)
+        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(path, "a") as log:
+                print(summary, file=log)
+        require(facts["complete"], "No complete Git facts for any adjudicate submission")
     if manifest:
         manifest.finish()
     require(not failed, f"{len(failed)} runs failed: {', '.join(failed)}")
@@ -1367,10 +1392,12 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            runner(instance, case).play(prefix)
+            replay = runner(instance, case)
+            replay.play(prefix)
         finally:
             instance.stop()
     print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
+    return replay.fact_counts()
 
 
 def exit_on_signal(signum, frame):
