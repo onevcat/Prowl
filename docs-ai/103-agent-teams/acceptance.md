@@ -37,8 +37,14 @@ If recovery work moves to the quit, these rules are no longer safe: add restarts
 
 The **acceptance-daily** workflow runs all distinct recovery points on `main`, each day at 04:07 in Japan. It
 looks for rare failures that need many quits. It continues after a failed run, does not block a pull
-request, and can be started by hand. When it fails, it opens the issue "Daily acceptance run failed on
-main", or adds a comment to the open one. Close the issue only when you know the cause.
+request, and can be started by hand. Two shards run at the same time, each with its own build and a
+limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard comes near the limit,
+remove restarts first, and then add a shard to the `matrix` list of the workflow.
+
+The **report** job puts the results of all shards together. Its summary shows the total, such as
+"78 of 78 runs passed". When a run on `main` fails, the **issue** job opens the issue "Daily acceptance
+run failed on main", or adds a comment to the open one. The text lists the failed runs of all shards and each
+shard that did not finish. Close the issue only when you know the cause.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,
 a Git repository, the home directory, app data, socket and logs. Use a short checkout path
