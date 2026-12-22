@@ -168,21 +168,30 @@ EOF
 ```
 
 Then end your turn. Prowl types a `[Prowl]` pointer into your pane for each success or failure.
-Read the notice, then the task, and check the result:
+Read the notice of that pointer, then the task, and check the result:
 
 ```bash
 task="$(prowl inbox read "$item" --json | jq -r '.data.item.task.id')"
-prowl task read "$task" --json | jq '.data | {state, summary, assignment, submission, facts}'
+answer="$(prowl task read "$task" --json)"
+printf '%s\n' "$answer" | jq '.data | {state, outcome, decision, summary, assignment, submission, facts}'
+assignment="$(printf '%s\n' "$answer" | jq -r '.data.assignment')"
+submission="$(printf '%s\n' "$answer" | jq -r '.data.submission')"
 ```
 
-Last, decide. When the result is good, accept the version that you checked:
+Last, decide. A `completed` task can have the outcome `failed`, so accept only an answer with
+`outcome == "succeeded"` and no `decision`, after you checked it:
 
 ```bash
 prowl task accept "$task" --assignment "$assignment" --submission "$submission" --json
 ```
 
-When it needs more work, use `prowl task return` with a reason instead. A notice is not a
-decision: an answer that you only read still waits for you.
+When it needs more work, give it back with a reason instead:
+
+```bash
+printf '%s' 'Add a regression test' | prowl task return "$task" --assignment "$assignment" --submission "$submission" --reason - --json
+```
+
+A notice is not a decision: an answer that you only read still waits for you.
 
 Keep each ID separately. A pane can work on several tasks at once. Check
 `.data.status` for `delivered` or `queued`. A permission prompt or draft holds the line.
