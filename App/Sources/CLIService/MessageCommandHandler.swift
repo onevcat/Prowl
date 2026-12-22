@@ -202,6 +202,8 @@ final class MessageCommandHandler: CommandHandler {
           id: id, from: (caller.surfaceID, sender), to: receiver, taskID: task, text: text)
       case .reply(let id):
         receipt = try store.replyToQuestion(id: id, by: agent, sender: sender, text: text)
+      case .forward(let id):
+        receipt = try store.forwardQuestion(id: id, by: agent, sender: sender)
       case .withdraw(let id):
         receipt = try store.withdrawQuestion(id: id, by: agent)
       }
@@ -209,14 +211,25 @@ final class MessageCommandHandler: CommandHandler {
         ok: true, command: "message", schemaVersion: "prowl.cli.message.v1", data: RawJSON(encoding: receipt))
     } catch let error as TargetResolverError {
       return targetFailure(error)
-    } catch QuestionFailure.notFound {
-      return failure(code: CLIErrorCode.inboxNotFound, message: "No such question for this action in your inbox.")
-    } catch QuestionFailure.invalidTask {
-      return failure(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
-    } catch QuestionFailure.conflict {
-      return failure(code: CLIErrorCode.invalidArgument, message: "This question already has a reply.")
+    } catch let error as QuestionFailure {
+      return questionFailure(error)
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Could not store the question or its result.")
+    }
+  }
+
+  private func questionFailure(_ error: QuestionFailure) -> CommandResponse {
+    switch error {
+    case .notFound:
+      return failure(code: CLIErrorCode.inboxNotFound, message: "No such question for this action in your inbox.")
+    case .noGiver:
+      return failure(
+        code: CLIErrorCode.invalidArgument,
+        message: "Forwarding needs a linked task with a live giver outside the question chain.")
+    case .invalidTask:
+      return failure(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
+    case .conflict:
+      return failure(code: CLIErrorCode.invalidArgument, message: "This question is already closed.")
     }
   }
 

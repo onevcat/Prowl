@@ -1,9 +1,10 @@
 {
   "version": 2,
   "trace": "questions",
-  "roles": ["worker", "lead"],
+  "roles": ["worker", "peer", "lead"],
   "scripts": {
     "lead": {},
+    "peer": {},
     "worker": {"[Prowl] Task": [["state", "working"]]}
   },
   "steps": [
@@ -18,6 +19,21 @@
     ["withdraw", "old"],
     ["read", "old", "withdrawn"],
     ["dispatch", "job", "Review"],
+    ["ask", "why", "Why?", "job", "worker", "peer"],
+    ["deliver", "why"],
+    ["forward", "up", "why"],
+    ["deliver", "up"],
+    ["remind", "nudge", "up"],
+    ["deliver", "nudge"],
+    ["expire", "silence", "up"],
+    ["deliver", "silence"],
+    ["read", "silence", "no_answer"],
+    ["reply", "down", "why", "Unknown"],
+    ["deliver", "down"],
+    ["read", "down", "answered"],
+    ["reply", "late", "up", "Context"],
+    ["deliver", "late"],
+    ["read", "late", "no_answer"],
     ["permission"],
     ["ask", "blocked", "Which branch?", "job"],
     ["cancel", "job", "blocked"]
@@ -26,7 +42,31 @@
     ["question.asked", "color"], ["inbox.delivered", "color"], ["inbox.read", "color"],
     ["question.answered", "answer"], ["inbox.delivered", "answer"], ["inbox.read", "answer"],
     ["question.asked", "old"], ["inbox.delivered", "old"], ["question.withdrawn", "old"], ["inbox.read", "old"],
-    ["bound", "job"], ["question.asked", "blocked"], ["cancelled", "job"]
+    ["bound", "job"],
+    ["question.asked", "why"], ["inbox.delivered", "why"],
+    ["question.forwarded", "up"], ["inbox.delivered", "up"],
+    ["question.reminded", "nudge"], ["inbox.delivered", "nudge"],
+    ["question.no_answer", "silence"], ["inbox.delivered", "silence"], ["inbox.read", "silence"],
+    ["question.answered", "down"], ["inbox.delivered", "down"], ["inbox.read", "down"],
+    ["question.late", "late"], ["inbox.delivered", "late"], ["inbox.read", "late"],
+    ["question.asked", "blocked"], ["cancelled", "job"]
   ],
+  "coveredBy": {
+    "question.asked old": "question.asked color",
+    "inbox.delivered old": "inbox.delivered color",
+    "inbox.read old": "question.withdrawn old",
+    "bound job": "question.asked blocked",
+    "question.asked why": "question.asked blocked",
+    "inbox.delivered why": "inbox.delivered color",
+    "inbox.delivered up": "question.forwarded up",
+    "question.reminded nudge": "inbox.delivered nudge",
+    "inbox.delivered silence": "question.no_answer silence",
+    "inbox.read silence": "question.no_answer silence",
+    "question.answered down": "question.answered answer",
+    "inbox.delivered down": "inbox.delivered answer",
+    "inbox.read down": "inbox.read answer",
+    "inbox.delivered late": "question.late late",
+    "inbox.read late": "question.late late"
+  },
   "receipts": {}
 }

@@ -101,10 +101,10 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2", "3", "4", "5", "6"].contains(version) else {
+    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "6" { return }
+    if version == "7" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -145,7 +145,7 @@ nonisolated final class CoordinationDatabase {
             finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
           """)
       }
-      if version != "5" {
+      if version != "5" && version != "6" {
         try run(
           """
           CREATE TABLE inbox_items(
@@ -153,14 +153,21 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
       }
-      try run(
-        """
-        CREATE TABLE questions(
-          id TEXT PRIMARY KEY, asker TEXT NOT NULL, receiver TEXT NOT NULL,
-          task_id TEXT NOT NULL, state TEXT NOT NULL, reply_id TEXT NOT NULL)
-        """)
-      try run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
-      try run("PRAGMA user_version = 6")
+      if version != "6" {
+        try run(
+          """
+          CREATE TABLE questions(
+            id TEXT PRIMARY KEY, asker TEXT NOT NULL, receiver TEXT NOT NULL,
+            task_id TEXT NOT NULL, state TEXT NOT NULL, reply_id TEXT NOT NULL)
+          """)
+        try run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
+      }
+      try run("ALTER TABLE questions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
+      try run("ALTER TABLE questions ADD COLUMN gate_id TEXT NOT NULL DEFAULT ''")
+      try run("ALTER TABLE questions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0")
+      try run("CREATE UNIQUE INDEX forwarded_question ON questions(parent_id) WHERE parent_id != ''")
+      try run("CREATE INDEX questions_due ON questions(receiver) WHERE state = 'open'")
+      try run("PRAGMA user_version = 7")
     }
   }
 }

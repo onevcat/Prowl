@@ -3815,11 +3815,19 @@
           "type": "string",
           "minLength": 1
         },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sent_as_message": {
+          "const": true
+        },
         "state": {
           "enum": [
             "open",
             "answered",
-            "withdrawn"
+            "withdrawn",
+            "no_answer"
           ]
         }
       }
@@ -3844,6 +3852,8 @@
             "question",
             "reply",
             "withdrawal",
+            "reminder",
+            "no_answer",
             "submission",
             "accepted",
             "moved"

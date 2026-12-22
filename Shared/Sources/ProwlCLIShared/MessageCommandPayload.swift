@@ -10,6 +10,7 @@ public struct MessageInput: Codable, Sendable, Equatable {
     case ask(pane: String, task: String?)
     case reply(id: String)
     case withdraw(id: String)
+    case forward(id: String)
   }
 
   public let question: Question?
@@ -37,6 +38,8 @@ public struct MessageInput: Codable, Sendable, Equatable {
       if missing(target) || task.map(missing) == true { return "Expected a pane and a nonempty task ID if supplied." }
     case .reply(let id):
       if missing(id) { return "Expected a question ID." }
+    case .forward(let id):
+      return !missing(id) && text.isEmpty ? nil : "Forwarding requires only a question ID."
     case .withdraw(let id):
       return !missing(id) && text.isEmpty ? nil : "Withdrawal requires only a question ID."
     case nil:
