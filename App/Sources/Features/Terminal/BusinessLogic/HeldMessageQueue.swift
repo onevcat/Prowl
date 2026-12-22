@@ -8,7 +8,7 @@ private let heldMessageLogger = ProwlLogger("HeldMessageQueue")
 /// coordination store, so each change has an event. A second instance keeps them in memory only.
 ///
 /// A message leaves the queue when it is delivered or when its target cannot take it any more.
-/// Nothing tells the sender: `queued` is not a promise of delivery.
+/// Inbox pointers are transient too, but dropping one never deletes its durable item.
 @MainActor
 final class HeldMessageQueue {
   typealias Message = CoordinationStore.HeldMessage
@@ -44,12 +44,36 @@ final class HeldMessageQueue {
   // Task pointers share FIFO and capacity with messages. The bound task is already
   // durable; restart interrupts it, so no second held-message row is needed.
   weak var tasks: AgentDispatchStore?
+  #if DEBUG
+    var checkpoint = InboxCheckpoint.privateInstance()
+
+    /// The fixture supplies only the authenticated, resumed stub's location.
+    /// Backlog delivery then uses the same queue and input protection as a new item.
+    func restoreStubInbox(_ agentID: String, at pane: UUID) {
+      guard checkpoint?.stage == .restore, let store, store.inboxOwner(at: pane) == nil else { return }
+      store.locateInbox(agentID: agentID, at: pane)
+      do {
+        for item in try store.unreadInbox(for: agentID) where item.wake {
+          var pointer = InboxPointer.message(item, recipient: agentID, target: pane.uuidString)
+          pointer.isReminder = item.state == .delivered
+          try enqueue(pointer)
+        }
+      } catch {
+        heldMessageLogger.warning("Could not queue the stub inbox.", error: error)
+      }
+    }
+  #endif
+
   var delivering: Set<String> = []
   var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
 
   private let store: CoordinationStore?
   private let clock: any Clock<Duration>
   private var queues: [String: [Message]] = [:]
+  private var working: Set<String> = []
+  private var awaitingTurnEnd: [String: [Message]] = [:]
+  // Once Enter has been sent, a failed commit retries only the write in this process.
+  private var uncommitted: [String: Message] = [:]
   private var flushing: Set<String> = []
   private var retry: Task<Void, Never>?
 
@@ -57,6 +81,11 @@ final class HeldMessageQueue {
   private var afterPaste: [String: [@MainActor () -> Void]] = [:]
 
   func paste(for message: Message) -> AgentPromptDelivery.Paste {
+    #if DEBUG
+      if message.recipient != nil, let checkpoint {
+        return .init(didInsert: { checkpoint.reached(.pasted) })
+      }
+    #endif
     guard message.isTask else { return .init() }
     return .init(
       didInsert: { self.afterPaste[message.id] = [] },
@@ -92,7 +121,7 @@ final class HeldMessageQueue {
     self.clock = clock
   }
 
-  /// True while a message waits, and only then.
+  /// A message or a delivery acknowledgement is still outstanding.
   var isRetrying: Bool { retry != nil }
 
   func messages(for target: String) -> [Message] {
@@ -120,14 +149,40 @@ final class HeldMessageQueue {
   }
 
   func isCurrent(_ message: Message) -> Bool {
-    queues[message.target]?.first == message
+    if let owner = message.recipient {
+      #if DEBUG
+        if checkpoint?.paused == true { return false }
+      #endif
+      return inboxOwner(message.target) == owner && queues[message.target]?.first?.id == message.id
+    }
+    return queues[message.target]?.first == message
       && (!message.isTask || tasks?.isPendingTask(message.id, assignment: message.assignment) == true)
+  }
+
+  func inboxOwner(_ pane: String) -> String? {
+    guard let surface = UUID(uuidString: pane) else { return nil }
+    return store?.inboxOwner(at: surface)
+  }
+
+  func enqueueInbox(_ item: InboxItem, body: String, target: String, recipient: String) throws -> Message {
+    guard let store, inboxOwner(target) == recipient else {
+      throw EnqueueFailure.storage
+    }
+    guard messages(for: target).count < Self.capacityPerTarget else { throw EnqueueFailure.full }
+    try store.enqueueInbox(item, for: recipient, body: body)
+    #if DEBUG
+      checkpoint?.reached(.queued)
+    #endif
+    let pointer = InboxPointer.message(item, recipient: recipient, target: target)
+    queues[target, default: []].append(pointer)
+    startRetrying()
+    return pointer
   }
 
   func enqueue(_ message: Message) throws {
     guard messages(for: message.target).count < Self.capacityPerTarget else { throw EnqueueFailure.full }
     do {
-      if !message.isTask { try store?.hold(message) }
+      if !message.isTask && message.recipient == nil { try store?.hold(message) }
     } catch {
       heldMessageLogger.warning("Could not store a held message.", error: error)
       throw EnqueueFailure.storage
@@ -137,9 +192,18 @@ final class HeldMessageQueue {
   }
 
   /// The target's agent changed: try its messages now rather than at the next tick.
-  func targetChanged(_ target: String) {
+  func targetChanged(_ target: String, state: AgentDisplayState) {
+    switch state {
+    case .working: working.insert(target)
+    case .blocked: break
+    case .idle, .done:
+      if working.remove(target) != nil, let pending = awaitingTurnEnd.removeValue(forKey: target) {
+        queues[target, default: []].append(contentsOf: pending)
+        startRetrying()
+      }
+    }
     guard holds(target: target) else { return }
-    Task { await flush(target) }
+    Task { [weak self] in await self?.flush(target) }
   }
 
   func targetClosed(_ target: String) {
@@ -152,7 +216,15 @@ final class HeldMessageQueue {
   }
 
   func flush(_ target: String) async {
-    guard flushing.insert(target).inserted else { return }
+    _ = await flushReporting(target)
+  }
+
+  func flushReporting(_ target: String) async -> Set<String> {
+    #if DEBUG
+      if checkpoint?.paused == true { return [] }
+    #endif
+    guard flushing.insert(target).inserted else { return [] }
+    var submitted: Set<String> = []
     defer {
       flushing.remove(target)
       stopRetryingIfEmpty()
@@ -162,6 +234,13 @@ final class HeldMessageQueue {
         removeFirst(of: target)
         continue
       }
+      if let recipient = message.recipient {
+        guard let batch = pendingBatch(target, recipient: recipient) else { break }
+        if batch.isEmpty { continue }
+        guard let delivered = await submitBatch(batch) else { break }
+        submitted.formUnion(delivered)
+        continue
+      }
       // On failure settle the queue exit (including app.unconfirmed) before waking callers.
       defer { if message.isTask { finishPaste(message.id) } }
       let result = await attempt(message)
@@ -169,7 +248,7 @@ final class HeldMessageQueue {
       guard queues[target]?.first == message else { continue }
       switch result {
       case .hold:
-        return
+        return submitted
       case .delivered:
         removeFirst(of: target)
         remove(message, exit: .delivered)
@@ -179,15 +258,90 @@ final class HeldMessageQueue {
         remove(message, exit: .dropped(cause: cause))
       case .drop(let cause):
         drop(target, cause: cause)
-        return
+        return submitted
       }
+    }
+    return submitted
+  }
+
+  /// nil means the target is still busy. A discarded paste stays unread and is
+  /// never typed twice in this pane, even if the user empties the composer.
+  private func submitBatch(_ batch: [Message]) async -> [String]? {
+    guard let first = batch.first else { return [] }
+    let target = first.target
+    let ids = batch.map(\.id)
+    let pointer = Message(
+      id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids), recipient: first.recipient)
+    let result = await attempt(pointer)
+    guard queues[target]?.starts(with: batch) == true else { return [] }
+    switch result {
+    case .hold: return nil
+    case .drop(let cause):
+      drop(target, cause: cause)
+      return []
+    case .discard, .delivered:
+      for _ in batch { removeFirst(of: target) }
+      guard result == .delivered else { return [] }
+      #if DEBUG
+        checkpoint?.reached(.submitted)
+      #endif
+      for entry in batch {
+        #if DEBUG
+          if checkpoint?.paused == true { break }
+        #endif
+        recordSubmission(entry)
+      }
+      return ids
+    }
+  }
+
+  /// Only adjacent pointers can share a line. A task or inline message is a FIFO boundary.
+  /// Recheck reads at the last opportunity before insertion, including for reminders.
+  private func pendingBatch(_ target: String, recipient: String) -> [Message]? {
+    guard let store else { return nil }
+    do {
+      let unread = try store.unreadInbox(for: recipient)
+      let ids = Set(unread.map(\.id))
+      queues[target]?.removeAll { $0.recipient == recipient && !ids.contains($0.id) }
+      guard let messages = queues[target], !messages.isEmpty else {
+        queues[target] = nil
+        return []
+      }
+      return Array(messages.prefix { $0.recipient == recipient })
+    } catch {
+      heldMessageLogger.warning("Could not check unread items.", error: error)
+      return nil
+    }
+  }
+
+  private func recordSubmission(_ pointer: Message) {
+    guard !pointer.isReminder else { return }
+    var reminder = pointer
+    reminder.isReminder = true
+    awaitingTurnEnd[pointer.target, default: []].append(reminder)
+    commitSubmission(pointer)
+  }
+
+  private func commitSubmission(_ pointer: Message) {
+    guard let recipient = pointer.recipient, let store else { return }
+    do {
+      try store.markInboxDelivered(id: pointer.id, for: recipient)
+      #if DEBUG
+        checkpoint?.reached(.delivered)
+      #endif
+      uncommitted.removeValue(forKey: pointer.id)
+    } catch {
+      uncommitted[pointer.id] = pointer
+      heldMessageLogger.warning("Could not record inbox delivery.", error: error)
     }
   }
 
   func flushAll() async {
+    for pointer in uncommitted.values { commitSubmission(pointer) }
     for target in queues.keys.sorted() {
       await flush(target)
     }
+    stopRetryingIfEmpty()
   }
 
   private func removeFirst(of target: String) {
@@ -196,6 +350,8 @@ final class HeldMessageQueue {
   }
 
   private func drop(_ target: String, cause: String) {
+    working.remove(target)
+    awaitingTurnEnd[target] = nil
     guard let dropped = queues.removeValue(forKey: target) else { return }
     heldMessageLogger.info("Dropped \(dropped.count) held message(s) for pane \(target): \(cause)")
     for message in dropped {
@@ -212,6 +368,7 @@ final class HeldMessageQueue {
         }
         return
       }
+      guard message.recipient == nil else { return }
       try store?.removeHeldMessage(id: message.id, exit: exit)
     } catch {
       // The row cannot be delivered again: the next owner drops every held row when it opens.
@@ -231,8 +388,19 @@ final class HeldMessageQueue {
   }
 
   private func stopRetryingIfEmpty() {
-    guard queues.isEmpty else { return }
+    guard queues.isEmpty && uncommitted.isEmpty else { return }
     retry?.cancel()
     retry = nil
+  }
+}
+
+@MainActor
+enum InboxPointer {
+  static func line(_ ids: [String]) -> String {
+    "[Prowl] Run " + ids.map { "prowl inbox read \($0)" }.joined(separator: " and ")
+  }
+
+  static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
+    .init(id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient)
   }
 }

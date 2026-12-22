@@ -468,6 +468,133 @@ struct MessageCommandHandlerTests {
     #expect(await fixture.send("third").error?.code == CLIErrorCode.agentNotFound)
   }
 
+  // MARK: - Inbox
+
+  @Test func registeredReceiverGetsOnlyThePointerAndReadsTheOriginalBody() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = try #require(UUID(uuidString: fixture.target.paneID))
+    store.locateInbox(agentID: "worker", at: pane)
+    let caller = CallerPane(worktreeID: "w1", surfaceID: UUID())
+    store.locateInbox(agentID: "lead", at: caller.surfaceID)
+    fixture.caller = caller
+    let body = "first\n猫\tsecond"
+    let response = await fixture.send(body, context: CLICommandContext(callerProcessID: 42))
+    let payload = try #require(response.data).decode(as: MessageCommandPayload.self)
+    #expect(payload.deliveryMode == .inbox)
+    #expect(payload.status == .delivered)
+    #expect(fixture.delivered == ["[Prowl] Run prowl inbox read \(payload.messageID)"])
+    let item = try #require(try store.unreadInbox(for: "worker").first)
+    #expect(item.id == payload.messageID && item.state == .delivered)
+    #expect(item.senderAgentID == "lead" && item.sender == "Coordinator (p1)")
+    #expect(try store.readInbox(id: item.id, for: "worker")?.body == body)
+  }
+
+  @Test func failedInboxWriteNeverFallsBackToInline() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    store.locateInbox(agentID: "worker", at: try #require(UUID(uuidString: fixture.target.paneID)))
+    try store.database.run("CREATE TRIGGER refuse BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'fail'); END")
+    #expect(await fixture.send("secret").error?.code == CLIErrorCode.messageFailed)
+    #expect(fixture.attempts.isEmpty)
+    #expect(!fixture.queue.holds(target: fixture.target.paneID))
+    #expect(try store.unreadInbox(for: "worker").isEmpty)
+  }
+
+  @Test func inboxBatchesUnreadItemsOnlyAndRevocationStopsDelivery() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = try #require(UUID(uuidString: fixture.target.paneID))
+    store.locateInbox(agentID: "worker", at: pane)
+    fixture.readiness = .blocked(state: "blocked")
+    for text in ["first", "second", "third"] {
+      let response = await fixture.send(text)
+      #expect(try #require(response.data).decode(as: MessageCommandPayload.self).status == .queued)
+    }
+    let ids = try store.unreadInbox(for: "worker").map(\.id)
+    try #require(ids.count == 3)
+    _ = try store.readInbox(id: ids[1], for: "worker")
+    fixture.readiness = .ready
+    await fixture.queue.flush(pane.uuidString)
+    #expect(fixture.delivered == ["[Prowl] Run prowl inbox read \(ids[0]) and prowl inbox read \(ids[2])"])
+    fixture.readiness = .blocked(state: "blocked")
+    _ = await fixture.send("for original agent")
+    store.locateInbox(agentID: "new", at: pane)
+    fixture.readiness = .ready
+    await fixture.queue.flush(pane.uuidString)
+    #expect(fixture.delivered.count == 1)
+    #expect(try store.unreadInbox(for: "worker").last?.state == .queued)
+    #expect(try store.unreadInbox(for: "new").isEmpty)
+  }
+
+  @Test func turnEndRemindsOnceAndSkipsItemsAlreadyRead() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = fixture.target.paneID
+    store.locateInbox(agentID: "worker", at: try #require(UUID(uuidString: pane)))
+    fixture.queue.targetChanged(pane, state: .working)
+    _ = await fixture.send("one")
+    _ = await fixture.send("two")
+    let ids = try store.unreadInbox(for: "worker").map(\.id)
+    try #require(ids.count == 2)
+    _ = try store.readInbox(id: ids[0], for: "worker")
+    fixture.queue.targetChanged(pane, state: .done)
+    await settle { !fixture.queue.holds(target: pane) }
+    fixture.queue.targetChanged(pane, state: .working)
+    fixture.queue.targetChanged(pane, state: .idle)
+    await fixture.queue.flushAll()
+    #expect(fixture.delivered == [ids[0], ids[1], ids[1]].map { InboxPointer.line([$0]) })
+    #expect(try store.database.run("SELECT id FROM inbox_items").count == 2)
+  }
+
+  @Test func failedDeliveryCommitRetriesOnlyTheWrite() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    store.locateInbox(agentID: "worker", at: try #require(UUID(uuidString: fixture.target.paneID)))
+    try store.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind='inbox.delivered'
+      BEGIN SELECT RAISE(ABORT, 'fail'); END
+      """
+    )
+    let response = await fixture.send("message")
+    #expect(try #require(response.data).decode(as: MessageCommandPayload.self).status == .delivered)
+    #expect(try store.unreadInbox(for: "worker").first?.state == .queued)
+    #expect(fixture.queue.isRetrying)
+    try store.database.run("DROP TRIGGER refuse")
+    await fixture.queue.flushAll()
+    #expect(!fixture.queue.isRetrying)
+    #expect(try store.unreadInbox(for: "worker").first?.state == .delivered)
+    #expect(fixture.attempts.count == 1)
+  }
+
+  @Test func aPasteWithoutEnterStaysUnreadWithoutTypingTwice() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = fixture.target.paneID
+    store.locateInbox(agentID: "worker", at: try #require(UUID(uuidString: pane)))
+    fixture.outcomes = [.notSubmitted]
+    let response = await fixture.send("message")
+    let receipt = try #require(response.data).decode(as: MessageCommandPayload.self)
+    #expect(receipt.status == .queued)
+    await fixture.queue.flushAll()
+    #expect(fixture.attempts == [InboxPointer.line([receipt.messageID])])
+    #expect(fixture.delivered.isEmpty)
+    #expect(try store.unreadInbox(for: "worker").first?.state == .queued)
+  }
+
   // MARK: - Queue
 
   @Test func retryTimerRunsOnlyWhileAMessageWaits() async throws {

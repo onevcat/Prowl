@@ -92,6 +92,7 @@ struct CoordinationMachineTests {
 }
 
 private struct Scenario: Decodable {
+  let deliveryStops: [String]?
   let version: Int
   let roles: [String]
   let scripts: [String: [String: [[String]]]]
@@ -108,7 +109,7 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
-        "adjudicate",
+        "adjudicate", "inbox-states",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -295,6 +296,7 @@ private final class CoordinationHarness {
       events.append(["resumed", alias])
     }
     states[role] = "idle"
+    messages = ScenarioMessages(store: try #require(store.coordination), bindings: bindings)
   }
 
   private func performTask(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
@@ -502,6 +504,7 @@ private final class CoordinationHarness {
       let payload = try #require(response.data).decode(as: MessageCommandPayload.self)
       #expect(payload.status.rawValue == action[4])
       #expect(payload.sender == "outside Prowl")
+      #expect(payload.deliveryMode == .inline)
       #expect(payload.target.pane.id == messages.targets[target]?.paneID)
       try #require(!messageIDs.values.contains(payload.messageID))
       messageIDs[alias] = payload.messageID
@@ -609,6 +612,19 @@ extension CoordinationMachineTests {
     for file in try Scenario.files() {
       let scenario = try JSONDecoder().decode(Scenario.self, from: Data(contentsOf: file))
       try #require(!scenario.events.isEmpty)
+      #if DEBUG
+        if let stops = scenario.deliveryStops {
+          try await InboxTrace(scenario, binding: fixtureBinding("worker")).play(prefix: nil)
+          for prefix in 1...scenario.events.count {
+            try await InboxTrace(scenario, binding: fixtureBinding("worker")).play(prefix: prefix)
+          }
+          for name in stops {
+            let stage = try #require(InboxCheckpoint.Stage(rawValue: name))
+            try await InboxTrace(scenario, binding: fixtureBinding("worker")).play(prefix: 1, stop: stage)
+          }
+          continue
+        }
+      #endif
       try await CoordinationHarness(scenario, launch: fixtureBinding).play(quitAfter: nil)
       for prefix in 1...scenario.events.count {
         try await CoordinationHarness(scenario, launch: fixtureBinding).play(quitAfter: prefix)
@@ -657,7 +673,8 @@ private final class ScenarioMessages {
       default: return .noAgent
       }
     },
-    deliver: { [unowned self] target, text, _, isLive in
+    deliver: { [unowned self] target, text, paste, isLive in
+      paste.didInsert()
       guard isLive() else { return .notSubmitted }
       lines.append((role(target) ?? "", text))
       return .submitted(replacedDraft: nil)
@@ -678,3 +695,104 @@ private final class ScenarioMessages {
     return await handler.handle(envelope: .init(output: .json, command: .message(.init(pane: pane, text: text))))
   }
 }
+
+#if DEBUG
+  /// Reopen a real store at each write. The keyboard and the pane location on
+  /// the second launch stand in for the stub and its confirmed session.
+  @MainActor
+  private final class InboxTrace {
+    let scenario: Scenario
+    let binding: AgentDispatchBinding
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    var ids: [String: String] = [:]
+    var bodies: [String: String] = [:]
+    let worker = "worker"
+
+    init(_ scenario: Scenario, binding: AgentDispatchBinding) {
+      self.scenario = scenario
+      self.binding = binding
+    }
+
+    func play(prefix: Int?, stop: InboxCheckpoint.Stage? = nil) async throws {
+      defer { try? FileManager.default.removeItem(at: root) }
+      let events = Array(scenario.events.prefix(prefix ?? scenario.events.count))
+      let stage = stop ?? events.last.flatMap { InboxCheckpoint.Stage(rawValue: String($0[0].dropFirst(6))) }
+      let count = events.filter { $0.first == events.last?.first }.count
+      let checkpoint = prefix == nil ? nil : stage.map { InboxCheckpoint($0, count: count) }
+      try await drive(events, checkpoint: checkpoint)
+      let store = try CoordinationStore(baseDirectory: root)
+      #expect(store.inboxOwner(at: binding.surfaceID) == nil)
+      let unread = try store.unreadInbox(for: worker)
+      let pane = UUID()
+      let queue = HeldMessageQueue(store: store, clock: TestClock())
+      queue.checkpoint = InboxCheckpoint(.restore)
+      var lines: [String] = []
+      queue.attempt = { message in
+        lines.append(message.text)
+        return .delivered
+      }
+      queue.restoreStubInbox(worker, at: pane)
+      #expect(store.inboxOwner(at: pane) == worker)
+      await queue.flushAll()
+      #expect(lines == (unread.isEmpty ? [] : [InboxPointer.line(unread.map(\.id))]))
+      for (alias, id) in ids {
+        for _ in 0..<2 {
+          let result = try #require(try store.readInbox(id: id, for: worker))
+          #expect(result.body == bodies[alias])
+          #expect(result.item.id == id && result.item.state == .read)
+        }
+        #expect(
+          try store.database.run("SELECT record_id FROM events WHERE kind='inbox.read' AND record_id=?", [id]) == [[id]]
+        )
+      }
+      #expect(try store.unreadInbox(for: worker).isEmpty)
+    }
+
+    func drive(_ events: [[String]], checkpoint: InboxCheckpoint?) async throws {
+      let store = try CoordinationStore(baseDirectory: root)
+      let messages = ScenarioMessages(store: store, bindings: [worker: binding])
+      let pane = binding.surfaceID.uuidString
+      store.locateInbox(agentID: worker, at: binding.surfaceID)
+      messages.queue.checkpoint = checkpoint
+      var state = "working"
+      for step in scenario.steps {
+        switch step[0] {
+        case "forge":
+          #expect(try store.readInbox(id: step[1], for: worker) == nil)
+          messages.queue.targetChanged(pane, state: .working)
+        case "message":
+          let response = try await messages.send(step[2], to: worker, states: [worker: state])
+          let receipt = try #require(response.data).decode(as: MessageCommandPayload.self)
+          let alias = step[1]
+          ids[alias] = receipt.messageID
+          bodies[alias] = step[2]
+          #expect(receipt.deliveryMode == .inbox)
+          if checkpoint?.paused != true { #expect(receipt.status.rawValue == step[3]) }
+          if receipt.status == .delivered {
+            #expect(messages.lines.map(\.1) == [InboxPointer.line([receipt.messageID])])
+          } else {
+            #expect(messages.lines.isEmpty)
+          }
+        case "permission", "draft": state = step[0]
+        case "read":
+          let id = try #require(ids[step[1]])
+          #expect(try store.readInbox(id: id, for: worker)?.body == bodies[step[1]])
+        case "end", "release":
+          state = "idle"
+          messages.states = [worker: state]
+          if step[0] == "end" { messages.queue.targetChanged(pane, state: .done) }
+          await messages.queue.flushAll()
+          let keys = try step.dropFirst().map { try #require(ids[$0]) }
+          #expect(messages.lines.map(\.1) == [InboxPointer.line(keys)])
+        default: throw CoordinationHarness.Failure.malformed(step)
+        }
+        messages.lines.removeAll()
+        let rows = try store.database.run("SELECT kind, record_id FROM events ORDER BY sequence")
+        let expected = try events.prefix(rows.count).map { pair in [pair[0], try #require(ids[pair[1]])] }
+        try #require(rows == expected)
+        if rows.count == events.count { return }
+      }
+      Issue.record("Missing inbox transition")
+    }
+  }
+#endif

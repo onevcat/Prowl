@@ -341,6 +341,7 @@ def load_scenario(name):
 def variants(scenario):
     yield None
     yield from range(1, len(scenario["events"]) + 1)
+    yield from scenario.get("deliveryStops", [])
 
 
 def message_line(text):
@@ -350,6 +351,8 @@ def message_line(text):
 def validate(case):
     roles = case["roles"]
     require(case["version"] == 2 and len(set(roles)) == len(roles) and "driver" not in roles, roles)
+    if "deliveryStops" in case:
+        return validate_inbox(case)
     scripts = case["scripts"]
     require(set(scripts) - {"driver"} == set(roles), scripts.keys())
     events, owners, receipts, read = [], {}, {}, set()
@@ -679,7 +682,7 @@ steps:
         if status == "delivered":
             self.after_local_edit(role)
         result = app.run("message", pane, "--text", "-", text=text)
-        require(result["status"] == status and result["sender"] == "outside Prowl"
+        require(result["delivery_mode"] == "inline" and result["status"] == status and result["sender"] == "outside Prowl"
                 and result["target"]["pane"]["id"] == pane, result)
         key = result["message_id"]
         require(key and all(key != entry[0] for entry in self.messages.values()), result)
@@ -992,6 +995,200 @@ steps:
         self.check_store()
 
 
+def validate_inbox(case):
+    """The inbox trace uses a single role. Each action lists its aliases in FIFO order."""
+    require(case["roles"] == ["worker"] and case["deliveryStops"] == ["pasted", "submitted"], case)
+    events, held, states = [], [], {}
+    protected = False
+    for op, *args in case["steps"]:
+        if op == "message":
+            alias, body, status = args
+            require(alias and alias not in states and body and status == ("queued" if protected else "delivered"), args)
+            events.append(["inbox.queued", alias])
+            states[alias] = status
+            if protected:
+                held.append(alias)
+            else:
+                events.append(["inbox.delivered", alias])
+        elif op == "release":
+            require(held and held == args, args)
+            for alias in held:
+                events.append(["inbox.delivered", alias])
+                states[alias] = "delivered"
+            held = []
+            protected = False
+        elif op in ("end", "read"):
+            alias, = args
+            require(states.get(alias) == "delivered", args)
+            if op == "read":
+                states[alias] = "read"
+                events.append(["inbox.read", alias])
+        elif op in ("permission", "draft"):
+            require(not protected and len(args) == int(op == "draft"), args)
+            protected = True
+        else:
+            require(op == "forge" and len(args) == 1, op)
+    require(events == case["events"] and not case["receipts"], events)
+
+
+class InboxReplay(Replay):
+    """Check the actual paste, Enter, transitions and resumed stub independently."""
+    @property
+    def pane(self):
+        return self.panes["worker"]
+
+    @property
+    def raw(self):
+        return (self.app.logs / self.pane / "input").read_bytes()
+
+    def inspect(self):
+        path = self.app.data / "state/coordination.sqlite"
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            events = db.execute("SELECT kind,record_id,actor FROM events WHERE kind LIKE 'inbox.%' "
+                                "ORDER BY sequence").fetchall()
+            items = db.execute("SELECT agent_id,header FROM inbox_items ORDER BY rowid").fetchall()
+        finally:
+            db.close()
+        return events, [(owner, json.loads(header)) for owner, header in items]
+
+    def check_inbox(self):
+        events, items = self.inspect()
+        require(len(events) == len(self.expected), (events, self.expected))
+        states = {}
+        for (kind, key, actor), (expected, alias, source) in zip(events, self.expected):
+            require(kind == expected and key == self.ids[alias], events)
+            require(actor.startswith("cli:") if source == "cli:" else source == actor, events)
+            states[key] = kind.split(".")[1]
+        require(len(items) == len(self.ids) == len(states), items)
+        for owner, item in items:
+            require(owner == self.agent_ids["worker"] and item == dict(
+                id=item["id"], state=states[item["id"]], kind="message", sender="outside Prowl", wake=True), item)
+
+    def command(self, trigger, command):
+        log = self.app.logs / self.pane / "commands.jsonl"
+        start = len(command_results(log)) if log.exists() else 0
+        self.write_script("worker", trigger, [command, ["state", "working"]])
+        self.app.send(self.pane, trigger)
+        self.last_send["worker"] = time.monotonic()
+        return wait_for(trigger, lambda: log.exists() and command_results(log)[start:])[0]
+
+    def read(self, alias):
+        key = self.ids[alias]
+        for trigger in ("read", "again"):
+            result = self.command(trigger, ["prowl", "inbox", "read", key])
+            require(result["body"] == self.prompts[alias] and result["item"]["id"] == key
+                    and result["item"]["state"] == "read" and result["item"]["sender"] == "outside Prowl", result)
+        if alias not in self.receipts:
+            self.expected.append(("inbox.read", alias, "pane:" + self.pane))
+            self.receipts[alias] = key
+        self.check_inbox()
+
+    def pointer(self, aliases, offset, pasted=False):
+        line = "[Prowl] Run " + " and ".join("prowl inbox read " + self.ids[a] for a in aliases)
+        data = ("\x1b[200~" + line + "\x1b[201~" + ("" if pasted else "\r")).encode()
+        wait_for(f"Missing pointer {line}", lambda: data in self.raw[offset:])
+        require(self.raw[offset:].count(data) == 1, self.raw[offset:])
+        if pasted:
+            require(self.raw.endswith(data), self.raw[offset:])
+
+    def delivered(self, aliases):
+        for alias in aliases:
+            if len(self.expected) == self.stop:
+                break
+            self.expected.append(("inbox.delivered", alias, "app"))
+        wait_for("Delivery commit", lambda: len(self.inspect()[0]) >= len(self.expected))
+
+    def send_item(self, alias, body, status):
+        self.after_local_edit("worker")
+        offset = len(self.raw)
+        result = self.app.run("message", self.pane, "--text", "-", text=body)
+        key = result["message_id"]
+        require(key and key not in self.ids.values() and result["delivery_mode"] == "inbox"
+                and result["target"]["pane"]["id"] == self.pane, result)
+        self.ids[alias], self.prompts[alias] = key, body
+        self.expected.append(("inbox.queued", alias, "cli:"))
+        if self.stop == len(self.expected) or self.stop == "pasted":
+            status = "queued"
+        require(result["status"] == status, result)
+        if status == "delivered" or self.stop == "pasted":
+            self.pointer([alias], offset, self.stop == "pasted")
+            if self.stop not in ("pasted", "submitted"):
+                self.delivered([alias])
+        else:
+            require(len(self.raw) == offset, self.raw[offset:])
+            if self.drafts:
+                require(self.app.screen(self.pane).rstrip().endswith("Stub> " + self.drafts["worker"]), self.drafts)
+        require(body.encode() not in self.raw[offset:], "The terminal received the body")
+
+    def action(self, op, *args):
+        if op == "forge":
+            result = self.command("[Prowl] Run prowl inbox read " + args[0], ["refusal", "inbox", "read", args[0]])
+            require(result["error"]["code"] == "INBOX_NOT_FOUND", result)
+            self.state("worker", "working")
+        elif op == "message":
+            self.send_item(*args)
+        elif op == "read":
+            self.read(*args)
+        else:
+            command = [op, *args] if op == "draft" else ["state", dict(
+                end="done", permission="permission", release="idle").get(op)]
+            self.write_script("worker", op, [command])
+            offset = len(self.raw)
+            self.app.send(self.pane, op)
+            self.last_send["worker"] = time.monotonic()
+            if op == "draft":
+                self.drafts["worker"] = args[0]
+                wait_for("Draft", lambda: self.app.screen(self.pane).rstrip().endswith("Stub> " + args[0]))
+            elif op == "permission":
+                self.state("worker", "permission")
+            else:
+                self.pointer(args, offset)
+                if op == "release":
+                    self.delivered(args)
+
+    def play(self, stop_after):
+        self.stop = stop_after
+        if isinstance(stop_after, str):
+            self.app.env["PROWL_ACCEPTANCE_INBOX"] = f"{stop_after}:1"
+        elif stop_after:
+            events = self.case["events"][:stop_after]
+            kind = events[-1][0]
+            count = sum(k == kind for k, _ in events)
+            self.app.env["PROWL_ACCEPTANCE_INBOX"] = f"{kind.split('.')[1]}:{count}"
+        self.setup()
+        for action in self.case["steps"]:
+            self.action(*action)
+            self.check_inbox()
+            if len(self.expected) == stop_after or (isinstance(stop_after, str) and self.expected):
+                break
+        prefix = 1 if isinstance(stop_after, str) else stop_after
+        require([[k, a] for k, a, _ in self.expected] == self.case["events"][:prefix], self.expected)
+        old = self.pane
+        self.app.stop()
+        self.app.env["PROWL_ACCEPTANCE_INBOX"] = "restore:1"
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        self.check_inbox()
+        self.resume("worker")
+        require(self.pane != old, self.pane)
+        # Switch to working only after session confirmation and registration in the roster.
+        self.write_script("worker", "ready", [["state", "working"]])
+        self.app.send(self.pane, "ready")
+        self.state("worker", "working")
+        unread = [a for a in self.ids if a not in self.receipts]
+        if unread:
+            self.pointer(unread, 0)
+            self.stop = None
+            self.delivered([a for a in unread if ("inbox.delivered", a, "app") not in self.expected])
+        self.check_inbox()
+        for alias in self.ids:
+            self.read(alias)
+        require(self.command("empty", ["prowl", "inbox"]) == {"items": []}, self.inspect())
+        self.check_inbox()
+
+
 def run_label(name, prefix):
     return f"{name} quit after {prefix}" if prefix else name
 
@@ -1042,7 +1239,8 @@ def run_scenario(bundle, output, stub, name, export, tag=""):
                 (root / "windows").mkdir(mode=0o700)
                 instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
             try:
-                Replay(instance, case).play(prefix)
+                runner = InboxReplay if "deliveryStops" in case else Replay
+                runner(instance, case).play(prefix)
             finally:
                 instance.stop()
         print(f"{tag}PASS {label} ({time.monotonic() - started:.1f}s)", flush=True)
@@ -1066,7 +1264,7 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

@@ -15,6 +15,20 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])
 
+    def test_inbox_quits_after_every_transition_and_around_enter(self):
+        case = run.load_scenario("inbox-states")
+        self.assertEqual(list(run.variants(case)), [None, *range(1, 11), "pasted", "submitted"])
+        for change in ("order", "alias", "stop"):
+            broken = copy.deepcopy(case)
+            if change == "order":
+                broken["events"].reverse()
+            elif change == "alias":
+                next(step for step in broken["steps"] if step[0] == "release").reverse()
+            else:
+                broken["deliveryStops"].pop()
+            with self.assertRaises(AssertionError):
+                run.validate(broken)
+
     def test_bad_script_or_receipt_fails_before_launch(self):
         fixture = run.load_scenario("two-workers")
         for change in ("unknown", "order", "duplicate", "summary"):

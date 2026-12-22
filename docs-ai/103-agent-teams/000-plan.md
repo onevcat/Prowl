@@ -860,6 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [A5a, part 2](017-inbox.md). Send message pointers to agents with inboxes,
+  retain inline delivery for other agents and quote terminal controls on text reads.
+
 - 2026-12-22 — [A5a, part 1](017-inbox.md) (#1281). Store inbox items by agent ID and read them
   from the receiving pane.
 

@@ -201,7 +201,7 @@ command is useful alone.
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [Merged, #1264](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | L | A4a, T2 | [Merged, #1272](012-addressed-tasks.md) |
 | A4c | Adjudication, facts, and versions | M | A4b | [Merged, #1275 and #1278](015-task-adjudication.md) |
-| A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Part 1 #1281 in review](017-inbox.md) |
+| A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Part 1 #1281, part 2 in review](017-inbox.md) |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
@@ -465,7 +465,9 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
 ### A6b — Items follow the agent; the digest
 
 - **Scope.** Open tasks and inbox items follow the agent to its new pane, and items that need
-  an action and are not read are delivered again. The digest of the plan: after each resume and
+  an action and are not read are delivered again. Wait for the resumed agent to appear
+  in the roster before retrying delivery. Its session hook can arrive first (see [017](017-inbox.md)).
+  The digest of the plan: after each resume and
   each new session, one item that lists what the agent must adjudicate, what it must answer, and
   what it holds, with no line for an excused obligation; a read item stays read. Prowl checks
   the state before it delivers. (B1a makes `agents resume` refuse a member of a Mission.)

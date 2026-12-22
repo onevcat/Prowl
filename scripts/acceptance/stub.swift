@@ -119,6 +119,12 @@ final class Stub {
   func play(_ text: String) throws -> Bool {
     let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
     var trigger = String(text.prefix { !$0.isNewline })
+    // The runner controls when to read. An explicit script can try a forged ID.
+    if trigger.hasPrefix("[Prowl] Run prowl inbox read "), commands[trigger] == nil {
+      composer = ""
+      render("working")
+      return true
+    }
     if trigger.hasPrefix("[Prowl] Task "), let id = trigger.split(separator: " ").dropFirst(2).first?.dropLast() {
       guard !text.contains("\n"), trigger.contains("prowl task read \(id)."),
         let number = trigger.components(separatedBy: "--assignment ").dropFirst().first?.split(separator: " ").first,
