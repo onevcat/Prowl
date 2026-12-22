@@ -10,8 +10,9 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 - `message-states` closes and resumes a stub for inline delivery. It requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
   protects a draft, checks the size limit and drops undelivered messages at restart.
 - `two-workers` is hand-written. The lead dispatches twice, the second worker
-  finishes first, and the lead waits in issue order. T3 will replace this file
-  with a reduced recording. Automatic wake-up belongs to A5a.
+  finishes first, and each submission wakes the lead after it ends its turn.
+  The lead reads both notices before it waits in issue order. T3 will replace
+  this file with a reduced recording.
 - `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
 - `adjudicate` checks both versions of the same task across one return. The worker
   redraws its empty composer after attempting the unauthorized decision so the stub
@@ -43,6 +44,9 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | Action | Effect |
 | --- | --- |
 | `["dispatch", "tests", "one", "inspect tests"]` | Deliver the task pointer to an idle or working pane and save its ID as `tests`. |
+| `["notify", "tests", "one", "inspect tests"]` | Dispatch with `--notify`. A task and its new inbox item share a transaction and a quit point. |
+| `["notice", "tests"]` | The driver verifies the pointer and its delivery event. |
+| `["read-notice", "tests"]` | Read the item as its recipient. A silent acceptance can go straight from queued to read. |
 | `["close", "worker"]` | Close the worker pane from the driver. |
 | `["move-to-giver", "z"]` | Try to move a submission to its giver and verify refusal without a write. |
 | `["holder-gone", "z"]` | Try to return a submission to a closed pane and verify refusal. |

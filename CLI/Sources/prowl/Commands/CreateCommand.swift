@@ -46,6 +46,7 @@ struct CreateLaunchOptions: ParsableArguments {
   var prompt: String?
 
   @Option(help: "The task this prompted launch serves.") var serves: String?
+  @Flag(help: "Send success or failure to the calling agent's inbox.") var notify = false
 
   @Flag(name: .long, help: "Create without changing selection or focus; split panes require a Profile.")
   var background = false
@@ -55,6 +56,9 @@ struct CreateLaunchOptions: ParsableArguments {
     stdinIsTerminal: Bool = isatty(fileno(stdin)) != 0,
     readStdin: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
   ) throws -> (launch: CreateLaunchInput?, background: Bool) {
+    if notify && prompt == nil {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "--notify requires --prompt -.")
+    }
     if let serves, prompt == nil || serves.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "--serves requires a task ID and --prompt -.")
     }
@@ -100,7 +104,7 @@ struct CreateLaunchOptions: ParsableArguments {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw ExitError(code: CLIErrorCode.emptyInput, message: "The kickoff prompt is empty.")
     }
-    return (CreateLaunchInput(profile: profile, prompt: text, serves: serves), background)
+    return (CreateLaunchInput(profile: profile, prompt: text, serves: serves, notify: notify), background)
   }
 }
 

@@ -6,6 +6,20 @@ import XCTest
 @testable import prowl
 
 final class AgentsCommandParsingTests: XCTestCase {
+  func testNotifyRequiresAPromptAndTravelsWithBothRequests() throws {
+    let args = ["--notify", "--prompt", "-"]
+    let dispatch = try AgentsDispatchCommand.parse(["p3"] + args)
+    let input = try dispatch.makeInput(stdinIsTerminal: false) { Data("go".utf8) }
+    let create = try CreateLaunchOptions.parse(["--profile", "worker"] + args)
+    let launch = try create.resolve(stdinIsTerminal: false) { Data("go".utf8) }.launch
+    for data in try [JSONEncoder().encode(input), JSONEncoder().encode(launch)] {
+      let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      XCTAssertEqual(object["notify"] as? Bool, true)
+    }
+    XCTAssertThrowsError(
+      try CreateLaunchOptions.parse(["--profile", "worker", "--notify"]).resolve())
+  }
+
   func testMoveVersionsAndParentTask() throws {
     let args = ["j123", "--assignment", "3", "--to", "p2"]
     XCTAssertNil(try TaskCommand.Move.parse(args).submission)

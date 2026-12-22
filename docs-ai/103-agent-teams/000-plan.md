@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [A5a, part 3](017-inbox.md). A giver can request a notice for each submission.
+  A move tells the former holder to stop. Acceptance waits for the next pointer.
 - 2026-12-22 — [A5a, part 2](017-inbox.md) (#1287). Send message pointers to agents with inboxes,
   retain inline delivery for other agents and quote terminal controls on text reads.
 

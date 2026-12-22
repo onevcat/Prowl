@@ -605,7 +605,8 @@ enum OutputRenderer {
     let item = payload.item
     var lines = ["\(item.id)  \(item.kind.rawValue) from \(item.sender)"]
     if let task = item.task {
-      lines.append("Task \(task.id), assignment \(task.assignment), submission \(task.submission)")
+      let version = task.submission.map { ", submission \($0)" } ?? ""
+      lines.append("Task \(task.id), assignment \(task.assignment)\(version)")
     }
     lines.append(payload.body)
     return readableText(lines.joined(separator: "\n"))

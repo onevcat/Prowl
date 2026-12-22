@@ -237,6 +237,10 @@ final class LifecycleCommandHandler: CommandHandler {
   }
 
   private func handleCreate(_ input: CreateInput, context: CLICommandContext) async -> CommandResponse {
+    if let launch = input.launch, launch.notify == true, launch.interactive || launch.prompt == nil {
+      return errorResponse(
+        command: "create", code: CLIErrorCode.invalidArgument, message: "--notify requires a prompted dispatch.")
+    }
     if let launch = input.launch, launch.serves != nil, launch.interactive || launch.prompt == nil {
       return errorResponse(
         command: "create", code: CLIErrorCode.invalidArgument, message: "--serves requires a prompted dispatch.")
@@ -521,7 +525,13 @@ final class LifecycleCommandHandler: CommandHandler {
     _ launch: CreateLaunchInput
   ) -> (record: DispatchPendingRecord?, response: CommandResponse?) {
     guard let prompt = launch.prompt else { return (nil, nil) }
-    switch issueDispatch(.init(prompt: prompt, serves: launch.serves)) {
+    switch issueDispatch(.init(prompt: prompt, serves: launch.serves, notify: launch.notify == true)) {
+    case .failure(.inboxRequired):
+      return (
+        nil,
+        errorResponse(
+          command: "create", code: CLIErrorCode.inboxContextRequired, message: DispatchTaskRequest.inboxRequired)
+      )
     case .failure(.parentRequired):
       return (
         nil,

@@ -17,23 +17,34 @@ extension CoordinationMachine {
 
 extension CoordinationStore {
   func enqueueInbox(_ item: InboxItem, for agentID: String, body: String) throws {
+    try writeBody(body) { name in try insertInbox(item, for: agentID, name: name, actor: Self.actor) }
+  }
+
+  func insertInbox(_ item: InboxItem, for agentID: String, name: String, actor: String) throws {
     guard item.state == .queued, !agentID.isEmpty, !item.id.isEmpty else { throw Failure.invalidRecord }
     guard let header = String(data: try JSONEncoder().encode(item), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
-    try writeBody(body) { name in
-      try database.run(
-        "INSERT INTO inbox_items(id, agent_id, header, body) VALUES (?, ?, ?, ?)",
-        [item.id, agentID, header, name])
-      try event("inbox.queued", id: item.id, actor: Self.actor)
-    }
+    try database.run(
+      "INSERT INTO inbox_items(id, agent_id, header, body) VALUES (?, ?, ?, ?)",
+      [item.id, agentID, header, name])
+    try event("inbox.queued", id: item.id, actor: actor)
   }
 
-  func unreadInbox(for agentID: String) throws -> [InboxItem] {
-    try database.run(
+  /// Obsolete submissions stay readable, but must never wake the giver for a decision.
+  func unreadInbox(for agentID: String, forDelivery: Bool = false) throws -> [InboxItem] {
+    let current =
+      forDelivery
+      ? """
+      AND (json_extract(header, '$.kind') != 'submission' OR EXISTS (
+        SELECT 1 FROM dispatches WHERE id = json_extract(header, '$.task.id') AND state = 'completed'
+          AND json_extract(binding, '$.task.assignment') = json_extract(header, '$.task.assignment')
+          AND json_extract(binding, '$.task.decision') IS NULL))
+      """ : ""
+    return try database.run(
       """
       SELECT header FROM inbox_items
-      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read' ORDER BY rowid
+      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read' \(current) ORDER BY rowid
       """, [agentID]
     ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }
   }

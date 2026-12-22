@@ -136,6 +136,7 @@ private final class CoordinationHarness {
   var held: [String] = []
   var receipts: [String: AgentDispatchSnapshot] = [:]
   var events: [[String]] = []
+  var notices: [String: TaskNotice] = [:]
   var waits: Set<String> = []
   /// Interrupted dispatches and the cause that a wait reports.
   var interrupted: [String: DispatchInterruptionCause] = [:]
@@ -160,7 +161,15 @@ private final class CoordinationHarness {
       now: { [unowned self] in Date(timeIntervalSinceReferenceDate: Double(tick)) },
       coalescingClock: YieldingClock())
     store?.canResumeAgent = { $0.hasPrefix("agent-") }
-    messages = ScenarioMessages(store: try #require(store?.coordination), bindings: bindings)
+    let database = try #require(store?.coordination)
+    messages = ScenarioMessages(store: database, bindings: bindings)
+    guard !recovered else { return }
+    store?.giverAgentID = { [weak database] in database?.inboxOwner(at: $0) }
+    store?.offerNotice = { [unowned self] notice in
+      if let alias = ids.first(where: { $0.value == notice.item.task?.id })?.key {
+        notices[alias] = notice
+      }
+    }
   }
 
   func check() throws {
@@ -197,11 +206,23 @@ private final class CoordinationHarness {
     store = nil
     let database = try CoordinationDatabase(directory: root.appending(path: "state"))
     let rows = try database.run("SELECT kind, record_id FROM events ORDER BY sequence")
-    let expected = try events.map { pair in
-      if pair[0].hasPrefix("message.") {
-        return [pair[0], try #require(messageIDs[pair[1]])]
+    var expected: [[String]] = []
+    for pair in events {
+      let alias = pair[1]
+      if pair[0].hasPrefix("inbox.") {
+        expected.append([pair[0], try #require(notices[alias]?.item.id)])
+        continue
       }
-      return ["dispatch." + pair[0], try #require(ids[pair[1]])]
+      if pair[0].hasPrefix("message.") {
+        expected.append([pair[0], try #require(messageIDs[alias])])
+        continue
+      }
+      expected.append(["dispatch." + pair[0], try #require(ids[alias])])
+      if let notice = notices[alias],
+        pair[0] == (notice.item.kind == .submission ? "completed" : notice.item.kind.rawValue)
+      {
+        expected.append(["inbox.queued", notice.item.id])
+      }
     }
     #expect(rows == expected)
   }
@@ -301,16 +322,23 @@ private final class CoordinationHarness {
 
   private func performTask(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
     switch (action.first, action.count) {
-    case ("dispatch", 4), ("hold", 4), ("workflow", 2):
+    case ("notify", 4), ("dispatch", 4), ("hold", 4), ("workflow", 2):
       let alias = action[1]
       let workflow = action[0] == "workflow"
       let target = workflow ? role : action[2]
       var binding = try #require(bindings[target])
       try #require(ids[alias] == nil)
       if workflow { binding.purpose = .workflowStep }
-      let id = try store.issue(taskBody: workflow ? nil : action[3]).record.id
+      let notify = action[0] == "notify"
+      if notify, let lead = bindings[role], let agentID = lead.agentID {
+        store.coordination?.locateInbox(agentID: agentID, at: lead.surfaceID)
+      }
       let actor = bindings[role].map { "pane:" + $0.surfaceID.uuidString } ?? role
-      try CoordinationStore.$actor.withValue(actor) { try store.bind(dispatchID: id, binding: binding) }
+      let id = try CoordinationStore.$actor.withValue(actor) {
+        let id = try store.issue(taskBody: workflow ? nil : action[3], notify: notify).record.id
+        try store.bind(dispatchID: id, binding: binding)
+        return id
+      }
       ids[alias] = id
       owners[alias] = target
       assignments[alias] = store.snapshot(dispatchID: id)?.binding
@@ -473,6 +501,36 @@ private final class CoordinationHarness {
     }
   }
 
+  private func performNotice(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
+    switch (action.first, action.count) {
+    case ("notice", 2) where role == "driver":
+      let notice = try #require(notices[action[1]])
+      let queue = try #require(messages?.queue)
+      var lines: [String] = []
+      queue.attempt = {
+        lines.append($0.text)
+        return .delivered
+      }
+      queue.offerNotice(notice)
+      await queue.flushAll()
+      #expect(lines == [InboxPointer.line([notice.item.id])])
+      events.append(["inbox.delivered", action[1]])
+    case ("read-notice", 2):
+      let alias = action[1]
+      let notice = try #require(notices[alias])
+      let database = try #require(store.coordination)
+      let agent = try #require(bindings[role]?.agentID)
+      #expect(notice.recipient == agent)
+      let item = try #require(try database.unreadInbox(for: agent).first)
+      #expect(item.id == notice.item.id && item.task?.id == ids[alias])
+      #expect(item.state == (item.wake ? .delivered : .queued))
+      let receipt = try #require(try database.readInbox(id: item.id, for: agent))
+      #expect(receipt.body == notice.body)
+      events.append(["inbox.read", alias])
+    default: throw Failure.malformed(action)
+    }
+  }
+
   func perform(_ action: [String], as role: String) async throws {
     tick += 1
     let store = try #require(store)
@@ -526,6 +584,8 @@ private final class CoordinationHarness {
       try checkDelivery(alias, to: role, messages: messages)
       held.removeFirst()
       events.append(["message.delivered", alias])
+    case ("notice", 2), ("read-notice", 2):
+      try await performNotice(action, as: role, store: store)
     case ("oversize", 2):
       let messages = try #require(messages)
       let response = try await messages.send(String(repeating: "x", count: 4001), to: action[1], states: states)
@@ -643,7 +703,7 @@ private final class ScenarioMessages {
   var lines: [(String, String)] = []
 
   init(store: CoordinationStore, bindings: [String: AgentDispatchBinding]) {
-    queue = HeldMessageQueue(store: store, clock: TestClock())
+    queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
     targets = bindings.mapValues { binding in
       TabResolvedTarget(
         worktreeID: "wt", worktreeName: "main", worktreePath: "/repo", worktreeRootPath: "/repo",
@@ -724,7 +784,7 @@ private final class ScenarioMessages {
       #expect(store.inboxOwner(at: binding.surfaceID) == nil)
       let unread = try store.unreadInbox(for: worker)
       let pane = UUID()
-      let queue = HeldMessageQueue(store: store, clock: TestClock())
+      let queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
       queue.checkpoint = InboxCheckpoint(.restore)
       var lines: [String] = []
       queue.attempt = { message in

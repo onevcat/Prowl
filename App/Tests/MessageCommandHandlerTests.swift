@@ -578,6 +578,34 @@ struct MessageCommandHandlerTests {
     #expect(fixture.attempts.isEmpty)
   }
 
+  @Test func movedNoticeWaitsBehindAFullPaneAndCarriesSilentAcceptance() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    try fixture.registerInbox(in: store)
+    let pane = fixture.target.paneID
+    fixture.readiness = .blocked(state: "blocked")
+    for _ in 0..<HeldMessageQueue.capacityPerTarget { try #require(await fixture.send("held").ok) }
+    let ids = try store.unreadInbox(for: "worker").map(\.id)
+    let move = InboxItem(
+      id: "move", kind: .moved, sender: "lead", wake: true,
+      task: .init(id: "x", assignment: 1, submission: nil))
+    let accepted = InboxItem(
+      id: "accepted", kind: .accepted, sender: "lead", wake: false,
+      task: .init(id: "y", assignment: 1, submission: 1))
+    for item in [accepted, move] {
+      try store.enqueueInbox(item, for: "worker", body: item.id)
+      fixture.queue.offerNotice(.init(recipient: "worker", item: item, body: item.id))
+    }
+    #expect(fixture.queue.messages(for: pane).count == HeldMessageQueue.capacityPerTarget)
+    fixture.readiness = .ready
+    await fixture.queue.flushAll()
+    #expect(fixture.delivered == [InboxPointer.line(ids + [accepted.id]), InboxPointer.line([move.id])])
+    #expect(try store.unreadInbox(for: "worker").allSatisfy { $0.state == .delivered })
+    #expect(!fixture.queue.isRetrying)
+  }
+
   @Test func remindersWaitForCapacityWithoutLosingUnreadItems() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

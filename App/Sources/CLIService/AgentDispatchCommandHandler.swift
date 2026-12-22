@@ -6,6 +6,9 @@ private let dispatchLogger = ProwlLogger("AgentDispatchCommandHandler")
 struct DispatchTaskRequest {
   let prompt: String
   let serves: String?
+  var notify = false
+
+  static let inboxRequired = "--notify requires a calling agent with a live inbox."
 
   static let giverTarget = "The giver cannot hold its own task. Choose another agent's pane."
   static let parentRequired = "This pane holds multiple tasks. Name one with --serves <id>."
@@ -76,6 +79,9 @@ final class AgentDispatchCommandHandler: CommandHandler {
   }
 
   private func handle(input: DispatchInput, interactive: Bool) async -> CommandResponse {
+    if interactive && input.notify == true {
+      return failure(code: CLIErrorCode.invalidArgument, message: "--notify requires a task dispatch.")
+    }
     if let message = input.validationErrorMessage {
       return failure(code: CLIErrorCode.invalidArgument, message: message)
     }
@@ -149,9 +155,11 @@ final class AgentDispatchCommandHandler: CommandHandler {
       return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
     }
     let issued: AgentDispatchSnapshot
-    switch issueDispatch(target, .init(prompt: input.prompt, serves: input.serves)) {
+    switch issueDispatch(target, .init(prompt: input.prompt, serves: input.serves, notify: input.notify == true)) {
     case .success(let snapshot):
       issued = snapshot
+    case .failure(.inboxRequired):
+      return failure(code: CLIErrorCode.inboxContextRequired, message: DispatchTaskRequest.inboxRequired)
     case .failure(.parentRequired):
       return failure(code: CLIErrorCode.taskIDRequired, message: DispatchTaskRequest.parentRequired)
     case .failure(.invalidParent):
@@ -177,7 +185,9 @@ final class AgentDispatchCommandHandler: CommandHandler {
     _ issued: AgentDispatchSnapshot, target: TabResolvedTarget, readiness: AgentInputReadiness, policy: AgentDraftPolicy
   ) async -> CommandResponse {
     let id = issued.record.id
-    let line = AgentDispatchPrompt.pointer(id: id)
+    let silent = queue.silentNotices(for: target.paneID)
+    let pointer = AgentDispatchPrompt.pointer(id: id)
+    let line = InboxPointer.attaching(silent, to: pointer)
     var replaced: AgentReplacedDraftPayload?
     var status = MessageDeliveryStatus.queued
     let destination = TabTarget(from: target)
@@ -186,11 +196,13 @@ final class AgentDispatchCommandHandler: CommandHandler {
     {
       switch await deliverPrompt(target, line, policy, .automated) {
       case .submitted(let draft):
+        queue.finishSilent(silent, submitted: true)
         replaced = draft
         status = .delivered
       case .refused, .notInserted:
         break
       case .notSubmitted:
+        queue.finishSilent(silent, submitted: false)
         cancelDispatch(id)
         return failure(
           code: CLIErrorCode.dispatchFailed,
@@ -205,7 +217,7 @@ final class AgentDispatchCommandHandler: CommandHandler {
       }
       do {
         try queue.enqueue(
-          .init(id: id, sender: CoordinationStore.actor, target: target.paneID, text: line, isTask: true))
+          .init(id: id, sender: CoordinationStore.actor, target: target.paneID, text: pointer, isTask: true))
       } catch {
         cancelDispatch(id)
         return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
@@ -412,7 +424,8 @@ final class AgentDispatchCompleteCommandHandler: CommandHandler {
       failure(code: CLIErrorCode.dispatchAlreadyTerminal, message: "The dispatch is already terminal.")
     case .bindingMissing:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch has no bound pane.")
-    case .storageFailed, .parentRequired, .invalidParent, .capacityExceeded, .alreadyBound, .surfacePending:
+    case .storageFailed, .inboxRequired, .parentRequired, .invalidParent, .capacityExceeded, .alreadyBound,
+      .surfacePending:
       failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch receipt could not be updated.")
     }
   }

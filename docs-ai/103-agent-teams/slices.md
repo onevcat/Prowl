@@ -409,10 +409,11 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   workers with `--notify`, ends its turn, and gets one line for each submission with no
   `agents wait`. Scenario `inbox-states`: a
   line that `prowl send` types with a made-up ID has no item, and `inbox read` fails; a notice
-  for an agent on a prompt waits; an "accepted" notice for an idle agent starts no turn; an item
+  for an agent on a prompt waits; an item
   that arrives in a working turn and is not read is typed one more time after that turn, with
   the same ID. Variants: a quit at each of the three delivery points gives one read item.
-  `agents wait --dispatch` still works.
+  In `adjudicate`, an "accepted" notice for an idle worker starts no turn and the old holder
+  gets a notice when a task moves. `agents wait --dispatch` still works.
 
 ### A5b — Questions
 

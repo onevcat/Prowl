@@ -7,7 +7,7 @@ It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack has eight full traces
-and ten restarts. Each of the three Mac test slices runs one part of the pack
+and eleven restarts. Each of the three Mac test slices runs one part of the pack
 (`run.py --shard <index>/3`) on the Debug app that it built for its tests.
 Look for **Run coordination acceptance** in **build (0–2)** and the
 **acceptance-logs-…-shard<index>** artifacts. A scenario and its restarts stay in one
@@ -97,9 +97,15 @@ Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.
 
+In `two-workers` the lead uses `--notify` and ends its turn. Each answer wakes it
+with a different pointer. It reads both notices before checking the original
+receipts in dispatch order. A private launch stops after the first answer commits
+but before the lead receives a paste. The other worker still has a pending task.
+
 `adjudicate` checks a submitted answer against HEAD and one untracked file, rejects
 a decision by the worker, returns it with a reason, and checks the new pointer.
-A stale acceptance fails. Two identical acceptances produce one event. Each restart
+A stale acceptance fails. Two identical acceptances produce one decision
+and one silent inbox item. The idle worker reads it without receiving a pointer. Each restart
 checks the receipt for its prefix.
 The lead then gives another task to the worker. After its answer the driver closes
 the worker pane. Returning to the closed pane and moving to the giver both fail without

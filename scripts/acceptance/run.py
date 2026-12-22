@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 import argparse
 import json
 import os
@@ -372,6 +372,7 @@ def validate(case):
     require(set(scripts) - {"driver"} == set(roles), scripts.keys())
     events, owners, receipts, read = [], {}, {}, set()
     messages, givers, versions, accepted = {}, {}, {}, set()
+    notified, notices = set(), {}
     used = set()
     # A6a: the state of each task, and the workflow steps, which a resume never moves.
     states, steps = {}, set()
@@ -390,7 +391,7 @@ def validate(case):
         used.add((role, trigger))
         actions = scripts[role][trigger]
         require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
-        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize", "close", "resume")
+        require(role != "driver" or all(a[0] in ("hold", "dispatch", "notice", "wait", "message", "oversize", "close", "resume")
                                         for a in actions), actions)
         for action in actions:
             op, *args = action
@@ -407,8 +408,10 @@ def validate(case):
                     if op == "resume" and owner == target and states[alias] == "interrupted":
                         states[alias] = "pending"
                         events.append(["resumed", alias])
-            elif op in ("dispatch", "hold"):
+            elif op in ("dispatch", "notify", "hold"):
                 alias, target, text = args
+                if op == "notify":
+                    notified.add(alias)
                 if op == "hold":
                     require(role == "driver" and text in ("permission", "draft"), action)
                 require(alias and alias not in owners and target in roles and text, action)
@@ -427,6 +430,8 @@ def validate(case):
                 states[alias] = "completed"
                 receipts[alias] = summary
                 events.append(["completed", alias])
+                if alias in notified:
+                    notices[alias] = (givers[alias], "queued")
             elif op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
                 alias = args[0]
                 require(alias in receipts and len(args) == (2 if op in ("return", "move") else 1), action)
@@ -450,10 +455,23 @@ def validate(case):
                     read.discard(alias)
                     events.append(["moved" if op == "move" else "returned", alias])
                 elif op == "accept":
+                    notices[alias] = (owners[alias], "silent")
                     accepted.add(alias)
                     events.append(["accepted", alias])
                 elif op == "stale":
                     require(versions[alias] > 1, action)
+            elif op in ("notice", "read-notice"):
+                alias, = args
+                require(alias in notices, action)
+                recipient, status = notices[alias]
+                if op == "notice":
+                    require(role == "driver" and status == "queued", action)
+                    notices[alias] = (recipient, "delivered")
+                    events.append(["inbox.delivered", alias])
+                else:
+                    require(role == recipient and status in ("silent", "delivered"), action)
+                    del notices[alias]
+                    events.append(["inbox.read", alias])
             elif op == "message":
                 alias, target, text, status = args
                 require(role == "driver" and alias and alias not in messages and target in roles and text, action)
@@ -503,6 +521,7 @@ def validate(case):
                 require(action in (["list"],), action)
         # A step may create at most one write, so every prefix is interruptible.
         require(len(events) - before <= 1, actions)
+    require(not notices, notices)
     require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
     require(events == case["events"] and receipts == case["receipts"] and read == set(receipts), case)
 
@@ -538,6 +557,9 @@ class Replay:
         self.interrupted = {}
         self.actors = {}
         self.losing = {}
+        self.notified = set()
+        self.notices = {}
+        self.queued = {}
 
     def setup(self):
         app = self.app
@@ -587,6 +609,35 @@ steps:
         path.with_suffix(".tmp").write_text(json.dumps(script))
         path.with_suffix(".tmp").replace(path)
 
+    def record_notice(self, alias, kind, recipient, sender):
+        path = self.app.data / "state/coordination.sqlite"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            owner, header = db.execute("SELECT agent_id,header FROM inbox_items ORDER BY rowid DESC LIMIT 1").fetchone()
+        item = json.loads(header)
+        key = item["id"]
+        require(owner == self.agent_ids[recipient] and key and alias not in self.notices, item)
+        expected = dict(id=key, kind=kind, sender="pane:" + self.panes[sender], sender_agent_id=self.agent_ids[sender],
+                        task=dict(id=self.ids[alias], assignment=self.versions[alias], submission=self.submissions[alias]),
+                        wake=kind != "accepted", state="queued")
+        self.notices[alias] = (recipient, expected)
+        self.queued[len(self.expected) + len(self.queued) + 1] = ("inbox.queued", key, expected["sender"])
+
+    def notice_arrives(self, alias):
+        recipient, item = self.notices[alias]
+        path = self.app.logs / self.panes[recipient] / "input"
+        line = ("\x1b[200~[Prowl] Run prowl inbox read " + item["id"] + "\x1b[201~\r").encode()
+        wait_for("Missing notification", lambda: line in path.read_bytes())
+        require(path.read_bytes().count(line) == 1, item)
+        self.state(recipient, "working")
+        def committed():
+            path = self.app.data / "state/coordination.sqlite"
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                return db.execute("SELECT 1 FROM events WHERE kind='inbox.delivered' AND record_id=?",
+                                  (item["id"],)).fetchone()
+        wait_for("Missing delivery confirmation", committed)
+        item["state"] = "delivered"
+        self.expect("inbox.delivered", alias, "app")
+
     def check_store(self):
         path = self.app.data / "state/coordination.sqlite"
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
@@ -595,6 +646,7 @@ steps:
             # dispatches and messages.
             log = db.execute("SELECT kind, record_id, actor FROM events WHERE kind NOT LIKE 'agent.%' "
                              "AND kind NOT LIKE 'run.%' ORDER BY sequence").fetchall()
+            items = db.execute("SELECT agent_id,header FROM inbox_items ORDER BY rowid").fetchall()
             rows = dict(db.execute("SELECT id, state FROM dispatches"))
             held = {row[0] for row in db.execute("SELECT id FROM held_messages")}
             records = {json.loads(body)["last_pane"].upper(): (state, detail)
@@ -607,6 +659,12 @@ steps:
         require({pane.upper() for pane in self.panes.values()} <= records.keys(), (records, self.panes))
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
         require(not self.restarted or not runs & {"running", "needs_attention"}, runs)
+        require([(owner, json.loads(body)) for owner, body in items] ==
+                [(self.agent_ids[role], header) for role, header in self.notices.values()], (items, self.notices))
+        # One write has two events. Check adjacency and actor before comparing the single-write trace.
+        for index, queued in reversed(self.queued.items()):
+            require(log[index] == queued, (log, queued))
+            log.pop(index)
         require(len(log) == len(self.expected), (log, self.expected))
         for index, ((kind, key, actor), (event, alias)) in enumerate(zip(log, self.expected)):
             if event.startswith("message."):
@@ -618,7 +676,10 @@ steps:
                 else:
                     require(actor in ("app.pane-closed", "app.restart"), log)
                 continue
-            require(kind == "dispatch." + event and key == self.ids[alias], log)
+            if event.startswith("inbox."):
+                require(kind == event and key == self.notices[alias][1]["id"], log)
+            else:
+                require(kind == "dispatch." + event and key == self.ids[alias], log)
             # A pane, the CLI outside all panes (`cli:` and the process), or the cause of a loss.
             expected = self.actors[index]
             require(actor.startswith("cli:") if expected == "cli:" else actor == expected, (index, log))
@@ -626,7 +687,7 @@ steps:
         state = {"bound": "pending", "resumed": "pending", "returned": "pending", "moved": "pending",
                  "accepted": "completed"}
         states = {self.ids[alias]: state.get(kind, kind)
-                  for kind, alias in self.expected if not kind.startswith("message.")}
+                  for kind, alias in self.expected if not kind.startswith(("message.", "inbox."))}
         require(rows == states, (rows, states))
 
     def check_receipt(self, alias, result):
@@ -743,6 +804,9 @@ steps:
         if value == "permission":
             app.state(pane, "blocked", "blocked.permission", "needs-input")
             require("Allow access?" in app.screen(pane), "Missing permission prompt")
+        elif value == "done" and role in (self.senders[key] for key in self.notified):
+            # The focused coordinator acknowledges done immediately. Check the hook for this turn.
+            app.state(pane, "idle", "done", "turn-ended")
         elif value in ("done", "background", "error"):
             app.state(pane, "done", "error" if value == "error" else "done", "turn-ended")
             if value == "background":
@@ -782,10 +846,16 @@ steps:
         if pane:
             commands = []
             for op, *args in actions:
-                if op == "dispatch":
+                if op in ("dispatch", "notify"):
                     _, target, prompt = args
                     self.after_local_edit(target)
-                    commands.append(["dispatch", self.panes[target], prompt])
+                    commands.append([op, self.panes[target], prompt])
+                elif op == "read-notice":
+                    item = self.notices[args[0]][1]
+                    if not item["wake"]:
+                        self.state(role, "idle")
+                        require(item["id"].encode() not in (app.logs / pane / "input").read_bytes(), item)
+                    commands.append(["prowl", "inbox", "read", item["id"]])
                 elif op == "wait":
                     commands.append(["prowl", "agents", "wait", "--dispatch", self.ids[args[0]], "--timeout", "15"])
                 elif op in ("complete", "replay"):
@@ -848,11 +918,11 @@ steps:
                 self.resume(args[0])
                 continue
             if pane and op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept",
-                               "dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
+                               "dispatch", "notify", "read-notice", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
                 index += 1
-            if op in ("dispatch", "hold"):
+            if op in ("dispatch", "notify", "hold"):
                 alias, target, prompt = args
                 worker = self.panes[target]
                 if not pane:
@@ -873,7 +943,9 @@ steps:
                 self.versions[alias] = 1
                 self.submissions[alias] = 0
                 self.expect("bound", alias, "pane:" + pane if pane else "cli:")
-                if op == "dispatch":
+                if op == "notify":
+                    self.notified.add(alias)
+                if op in ("dispatch", "notify"):
                     self.task_arrives(alias)
                 else:
                     if prompt == "permission":
@@ -919,6 +991,7 @@ steps:
             elif op in ("return", "move"):
                 alias, reason = args
                 if op == "move":
+                    self.record_notice(alias, "moved", self.owners[alias], role)
                     self.owners[alias] = args[1]
                     reason = "Reassigned by the giver."
                 require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
@@ -940,6 +1013,7 @@ steps:
                 if op != "inspect":
                     require(result["decision"] == "accepted" and result["replayed"] == (op == "repeat-accept"), result)
                     if op == "accept":
+                        self.record_notice(alias, "accepted", self.owners[alias], role)
                         self.expect("accepted", alias, "pane:" + pane)
             elif op == "complete":
                 self.summaries[args[0]] = args[1]
@@ -948,7 +1022,18 @@ steps:
                 self.check_receipt(args[0], result)
                 require(not result["replayed"], result)
                 require(result["target"]["pane"]["id"] == pane == self.targets[args[0]], result)
+                if args[0] in self.notified:
+                    self.record_notice(args[0], "submission", self.senders[args[0]], role)
                 self.expect("completed", args[0], "pane:" + pane)
+            elif op == "notice":
+                self.notice_arrives(args[0])
+            elif op == "read-notice":
+                alias, = args
+                recipient, item = self.notices[alias]
+                item["state"] = "read"
+                expected = self.summaries[alias] if item["kind"] == "submission" else "accepted"
+                require(role == recipient and result["item"] == item and expected in result["body"], result)
+                self.expect("inbox.read", alias, "pane:" + pane)
             elif op == "message":
                 self.message(*args)
             elif op == "arrives":
@@ -975,10 +1060,23 @@ steps:
                 raise AssertionError(op)
         # The stub may already have submitted its receipt when we read the preceding
         # list response. A trigger contains at most one write, so check at its boundary.
+        # Delivery can commit before we see the answer. Verify both at the next driver barrier.
+        following = self.case["events"][len(self.expected):len(self.expected)+1]
+        if following and following[0][0] == "inbox.delivered":
+            if len(self.expected) != self.stop:
+                return
+            recipient, item = self.notices[following[0][1]]
+            raw = (app.logs / self.panes[recipient] / "input").read_bytes()
+            require(item["id"].encode() not in raw, "Queued notification already pasted")
         self.check_store()
 
     def play(self, stop_after):
         app = self.app
+        self.stop = stop_after
+        events = self.case["events"]
+        if stop_after and stop_after < len(events) and events[stop_after][0] == "inbox.delivered":
+            number = 1 + sum(kind == "inbox.delivered" for kind, _ in events[:stop_after])
+            app.env["PROWL_ACCEPTANCE_INBOX"] = f"queued:{number}"
         self.setup()
         for role, trigger in self.case["steps"]:
             self.step(role, trigger)

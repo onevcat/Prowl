@@ -1,3 +1,4 @@
+import Clocks
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -6,6 +7,95 @@ import Testing
 
 @MainActor
 struct TaskAdjudicationTests {
+  @Test func noticesCommitWithAnswersAndOnlyCurrentVersionsWake() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: database)
+    #expect(throws: AgentDispatchStoreError.inboxRequired) { try store.issue(taskBody: "Review", notify: true) }
+    database.locateInbox(agentID: "lead", at: giver)
+    database.locateInbox(agentID: "worker", at: worker.surfaceID)
+    let queue = HeldMessageQueue(store: database, clock: TestClock(), collect: {})
+    var offered: [TaskNotice] = []
+    store.offerNotice = { notice in
+      offered.append(notice)
+      queue.offerNotice(notice)
+    }
+    var holder = worker
+    holder.agentID = "worker"
+    let id = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      let key = try store.issue(taskBody: "Review", notify: true).record.id
+      try store.bind(dispatchID: key, binding: holder)
+      return key
+    }
+    try database.database.run(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'inbox.queued'
+      BEGIN SELECT RAISE(ABORT, 'refuse'); END
+      """)
+    #expect(throws: AgentDispatchStoreError.storageFailed) { try answer(store, id, 1) }
+    #expect(try database.dispatch(id: id)?.record.state == .pending)
+    #expect(try database.unreadInbox(for: "lead").isEmpty)
+    #expect(offered.isEmpty)
+    try database.database.run("DROP TRIGGER refuse")
+    for replay in [false, true] {
+      let result = try answer(store, id, 1, failed: true)
+      #expect(result.replayed == replay)
+    }
+    #expect(offered.count == 1)
+    let first = try #require(offered.first)
+    #expect(first.item.senderAgentID == "worker" && first.body.contains("failed"))
+    #expect(try database.unreadInbox(for: "lead", forDelivery: true) == [first.item])
+    let redo = TaskInput(action: .return, id: id, assignment: 1, submission: 1, reason: "redo")
+    _ = try store.reviewTask(redo, caller: giver, checkReturn: { _ in })
+    try answer(store, id, 2)
+    #expect(try database.unreadInbox(for: "lead").count == 2)
+    #expect(try database.unreadInbox(for: "lead", forDelivery: true).map { $0.task?.submission } == [2])
+    let accept = TaskInput(action: .accept, id: id, assignment: 2, submission: 2)
+    _ = try store.reviewTask(accept, caller: giver)
+    var lines: [String] = []
+    queue.attempt = {
+      lines.append($0.text)
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(lines.isEmpty)
+    let silent = try #require(try database.unreadInbox(for: "worker").first)
+    #expect(silent.kind == .accepted && !silent.wake && silent.task?.submission == 2)
+    let next = InboxItem(id: "ping", kind: .message, sender: "lead", wake: true)
+    _ = try queue.enqueueInbox(next, body: "hello", target: worker.surfaceID.uuidString, recipient: "worker")
+    await queue.flushAll()
+    #expect(lines == [InboxPointer.line([next.id, silent.id])])
+    #expect(try database.unreadInbox(for: "worker").allSatisfy { $0.state == .delivered })
+  }
+
+  @Test func movingBeforeAnAnswerNotifiesOnlyTheFormerHolderOnce() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let database = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: database)
+    var old = worker
+    old.agentID = "former"
+    let id = try store.issue(taskBody: "Review").record.id
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try store.bind(dispatchID: id, binding: old)
+    }
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    var next = Self.binding("backup")
+    next.agentID = "new"
+    for replay in [false, true] {
+      let result = try store.reviewTask(
+        move, caller: giver, moveTarget: { _ in next }, checkReturn: { _ in })
+      #expect(result.replayed == replay)
+    }
+    let notices = try database.unreadInbox(for: "former")
+    #expect(notices.count == 1)
+    let item = try #require(notices.first)
+    #expect(item.kind.rawValue == "moved")
+    #expect(item.wake && item.task?.assignment == 1)
+    #expect(try database.unreadInbox(for: "new").isEmpty)
+  }
+
   @Test func giverCanReadTheSubmissionButCannotAnswerForTheWorker() async throws {
     let store = AgentDispatchStore()
     let id = try bind(store)

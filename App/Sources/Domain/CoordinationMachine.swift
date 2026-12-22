@@ -110,12 +110,56 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   case failedAnswer
 }
 
+nonisolated struct TaskNotice {
+  let recipient: String
+  let item: InboxItem
+  let body: String
+}
+
 /// A nil change replays the original operation. Text lives in immutable files, including
 /// earlier summaries after a return replaces the current dispatch receipt.
 nonisolated struct TaskChange {
   var snapshot: AgentDispatchSnapshot
   var kind: String
   var body: (name: String, text: String)?
+
+  /// Only a new transition reaches this point. A retry returns the original receipt instead.
+  func notice(previous: AgentDispatchBinding, actor: String) -> TaskNotice? {
+    guard let old = previous.task, let task = snapshot.binding?.task else { return nil }
+    let id = snapshot.record.id
+    let recipient: String
+    let sender: String?
+    let type: InboxItem.Kind
+    let submission: Int?
+    let text: String
+    switch kind {
+    case "completed":
+      guard task.notify == true, let giver = task.giverAgentID, let number = task.number,
+        case .completed(_, let outcome, let summary, _, _) = snapshot.record
+      else { return nil }
+      recipient = giver
+      sender = previous.agentID
+      type = .submission
+      submission = number
+      text = "Task \(id) \(outcome.rawValue). Check the current version with prowl task read \(id).\n\(summary)"
+    case "accepted", "moved":
+      guard let worker = previous.agentID else { return nil }
+      recipient = worker
+      sender = old.giverAgentID
+      type = kind == "accepted" ? .accepted : .moved
+      submission = old.number
+      text =
+        type == .accepted
+        ? "Task \(id) was accepted. No action needed."
+        : "Task \(id) was reassigned. Stop work on assignment \(old.assignment)."
+    default:
+      return nil
+    }
+    let version = InboxItem.TaskVersion(id: id, assignment: old.assignment, submission: submission)
+    let item = InboxItem(
+      id: UUID().uuidString, kind: type, sender: actor, senderAgentID: sender, wake: type != .accepted, task: version)
+    return TaskNotice(recipient: recipient, item: item, body: text)
+  }
 }
 
 extension CoordinationMachine {
