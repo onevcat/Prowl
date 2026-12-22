@@ -37,9 +37,9 @@ struct MirrorDevicePairingTests {
   {
     let vault = Vault()
     let source = Source()
-    let suite = "MirrorDevicePairingTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true,
       loadIdentity: { vault.identity }, saveIdentity: { vault.identity = $0 })
@@ -121,9 +121,9 @@ struct MirrorDevicePairingTests {
     let vault = Vault()
     var rejectSave = false
     let source = Source()
-    let suite = "MirrorRevokeAllTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true,
       loadIdentity: { vault.identity },
@@ -219,9 +219,9 @@ struct MirrorDevicePairingTests {
     let clock = TestClock()
     let vault = Vault()
     let source = Source()
-    let suite = "MirrorDevicePairingTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, clock: clock,
       loadIdentity: { vault.identity }, saveIdentity: { vault.identity = $0 })
@@ -258,9 +258,9 @@ struct MirrorDevicePairingTests {
 
   @Test(.timeLimit(.minutes(1))) func cancelPairingClosesWindowWithoutStoppingHost() async throws {
     let vault = Vault()
-    let suite = "MirrorCancelPairingTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true,
       loadIdentity: { vault.identity }, saveIdentity: { vault.identity = $0 })
@@ -279,9 +279,9 @@ struct MirrorDevicePairingTests {
   }
 
   @Test func knownHostStoreImportsLegacyRecordsOnceAfterExplicitRequest() throws {
-    let suite = "MirrorKnownHostStoreTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     var reads = 0
     let credential = MirrorDeviceCredential(hostID: UUID(), deviceID: UUID(), key: Data(repeating: 1, count: 32))
     let legacy = MirrorSavedConnection(address: "192.0.2.1", port: 7880, pairingKey: "", credential: credential)
@@ -311,9 +311,9 @@ struct MirrorDevicePairingTests {
   }
 
   @Test func knownHostStoreRetriesFailedImportAndMergesEnrollment() throws {
-    let suite = "MirrorKnownHostStoreTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     var reads = 0
     let credential = MirrorDeviceCredential(hostID: UUID(), deviceID: UUID(), key: Data(repeating: 1, count: 32))
     let enrolled = MirrorSavedConnection(address: "mini.local", port: 7880, pairingKey: "", credential: credential)
@@ -343,9 +343,9 @@ struct MirrorDevicePairingTests {
   }
 
   @Test func knownHostStoreRenamesAndForgetsWithCredentialRemoval() throws {
-    let suite = "MirrorKnownHostStoreTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     var removed: [String] = []
     var removalFails = true
     let store = MirrorKnownHostStore(

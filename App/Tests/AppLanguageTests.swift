@@ -126,18 +126,20 @@ struct AppLanguageTests {
   // Prowl keeps no copy of the choice. The per-app `AppleLanguages` default is the only
   // source, and macOS writes the same key from System Settings.
   @Test func absentKeyMeansFollowSystem() {
-    let (defaults, suite) = makeIsolatedDefaults()
-    defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let store = AppLanguageStore(defaults: defaults, domainName: suite)
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
+    let store = AppLanguageStore(defaults: defaults, domainName: suite.name)
 
     #expect(store.appleLanguages == nil)
     #expect(store.language == .system)
   }
 
   @Test func explicitChoiceWritesOneLanguageAndSystemRemovesTheKey() {
-    let (defaults, suite) = makeIsolatedDefaults()
-    defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let store = AppLanguageStore(defaults: defaults, domainName: suite)
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
+    let store = AppLanguageStore(defaults: defaults, domainName: suite.name)
 
     store.setLanguage(.zhHans)
     #expect(store.appleLanguages == ["zh-Hans"])
@@ -153,9 +155,10 @@ struct AppLanguageTests {
   }
 
   @Test func choiceMadeInSystemSettingsIsReadBack() {
-    let (defaults, suite) = makeIsolatedDefaults()
-    defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let store = AppLanguageStore(defaults: defaults, domainName: suite)
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
+    let store = AppLanguageStore(defaults: defaults, domainName: suite.name)
 
     // System Settings writes regional identifiers and a fallback list.
     defaults.set(["zh-Hans-CN", "en-CN"], forKey: AppLanguageStore.appleLanguagesKey)
@@ -166,9 +169,10 @@ struct AppLanguageTests {
   }
 
   @Test func languageWithoutLocalizationReadsAsEnglish() {
-    let (defaults, suite) = makeIsolatedDefaults()
-    defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let store = AppLanguageStore(defaults: defaults, domainName: suite)
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
+    let store = AppLanguageStore(defaults: defaults, domainName: suite.name)
 
     // The picker shows the language the app displays, and that is the English fallback.
     defaults.set(["ja-JP"], forKey: AppLanguageStore.appleLanguagesKey)
@@ -179,9 +183,10 @@ struct AppLanguageTests {
   }
 
   @Test func followSystemRemovesAValueThatSystemSettingsWrote() {
-    let (defaults, suite) = makeIsolatedDefaults()
-    defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let store = AppLanguageStore(defaults: defaults, domainName: suite)
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
+    let store = AppLanguageStore(defaults: defaults, domainName: suite.name)
     defaults.set(["zh-Hans-CN"], forKey: AppLanguageStore.appleLanguagesKey)
 
     store.setLanguage(.system)
@@ -217,14 +222,5 @@ struct AppLanguageTests {
     let path = try #require(Bundle.main.path(forResource: "zh-Hans", ofType: "lproj"))
     let bundle = try #require(Bundle(path: path))
     return bundle.localizedString(forKey: key, value: nil, table: nil)
-  }
-
-  private func makeIsolatedDefaults(
-    function: String = #function
-  ) -> (UserDefaults, String) {
-    let suite = "prowl-app-language-tests.\(function).\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defaults.removePersistentDomain(forName: suite)
-    return (defaults, suite)
   }
 }

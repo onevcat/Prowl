@@ -56,9 +56,9 @@ struct MirrorHostTests {
   }
 
   @Test func endpointEditedWhileStoppedIsRestoredWithoutAStart() throws {
-    let suite = "MirrorEndpointTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let first = MirrorHost(source: Source(), defaults: defaults, enabled: true)
     #expect(first.address == "0.0.0.0")
     first.address = "127.0.0.1"
@@ -139,9 +139,9 @@ struct MirrorHostTests {
   func hostDisconnectPreservesOtherMirrorsAndRejectsStaleConfirmation() async throws {
     let source = Source()
     source.includesOtherPane = true
-    let suite = "MirrorDisconnectTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -193,9 +193,9 @@ struct MirrorHostTests {
   @Test(.timeLimit(.minutes(1)))
   func fullSilentHandshakePoolStillAllowsAuthenticatedSubscription() async throws {
     let source = Source()
-    let suite = "MirrorHandshakeTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -234,9 +234,9 @@ struct MirrorHostTests {
   @Test(.timeLimit(.minutes(1)))
   func explicitTakeoverRevokesOldOwnerAndTextReplacesRatherThanAppends() async throws {
     let source = Source()
-    let suite = "MirrorTakeoverTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -293,9 +293,9 @@ struct MirrorHostTests {
   @Test(.timeLimit(.minutes(1))) func failedTakeoverCaptureKeepsExistingOwner() async throws {
     let source = Source()
     source.textUnavailable = true
-    let suite = "MirrorFailedTakeoverTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -331,9 +331,9 @@ struct MirrorHostTests {
     async throws
   {
     let source = Source()
-    let suite = "MirrorHostTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -383,9 +383,9 @@ struct MirrorHostTests {
       "revoke", "revoke-all", "stop", "disconnect-revoke", "disconnect-revoke-all", "disconnect-stop", "disconnect",
     ])
   func authorityRemovalCancelsPreparedProfile(mode: String) async throws {
-    let suite = "MirrorCreateCancellation-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { Self.identity },
       saveIdentity: { _ in })
@@ -472,9 +472,9 @@ struct MirrorHostTests {
   @Test(.timeLimit(.minutes(1)), arguments: ["takeover", "disconnect", "host-disconnect", "revoke", "stop"])
   func authorityLossCancelsDispatchBeforeInput(mode: String) async throws {
     let source = Source()
-    let suite = "MirrorDispatchCancellation-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: source, defaults: defaults, enabled: true, loadIdentity: { Self.identity }, saveIdentity: { _ in })
     let target = TabResolvedTarget(
@@ -943,9 +943,9 @@ struct MirrorHostTests {
   }
 
   @Test func pushSwitchIsOffByDefaultAndPersists() throws {
-    let suite = "MirrorPushSwitchTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let first = MirrorHost(source: Source(), defaults: defaults, enabled: false)
     #expect(!first.pushEnabled)
     first.pushEnabled = true
@@ -954,9 +954,9 @@ struct MirrorHostTests {
 
   @Test(.timeLimit(.minutes(1)))
   func pushRegistrationPersistsAndTheMacChoiceSurvivesANewRegistration() async throws {
-    let suite = "MirrorPushTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     var saved = Self.identity
     var saves = 0
     let deviceID = Self.identity.devices[0].id
@@ -1228,9 +1228,9 @@ struct MirrorHostTests {
     if gate != .notRegistered { identity.devices[0].push = MirrorPushRegistration(token: token, kinds: [.blocked]) }
     if gate == .disallowed { identity.devices[0].pushAllowedByMac = false }
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1280,9 +1280,9 @@ struct MirrorHostTests {
     var identity = Self.identity
     identity.devices[0].push = MirrorPushRegistration(token: token, kinds: [.blocked])
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1344,9 +1344,9 @@ struct MirrorHostTests {
     identity.devices[0].push = MirrorPushRegistration(
       token: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE", kinds: [.blocked])
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1400,9 +1400,9 @@ struct MirrorHostTests {
       push: MirrorPushRegistration(token: other, kinds: [.blocked]), pushAllowedByMac: false)
     identity.devices.append(second)
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1434,9 +1434,9 @@ struct MirrorHostTests {
     var identity = Self.identity
     identity.devices[0].push = MirrorPushRegistration(token: token, kinds: [.blocked])
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1482,9 +1482,9 @@ struct MirrorHostTests {
     identity.devices[0].push = MirrorPushRegistration(
       token: "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE", kinds: [.blocked])
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1526,9 +1526,9 @@ struct MirrorHostTests {
         id: UUID(), name: "Second", key: Data(repeating: 9, count: 32), pairedAt: Date(),
         push: MirrorPushRegistration(token: other, kinds: [.blocked]), pushAllowedByMac: false))
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1563,9 +1563,9 @@ struct MirrorHostTests {
     var identity = Self.identity
     identity.devices[0].push = MirrorPushRegistration(token: old, kinds: [.blocked])
     var saved = identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"
@@ -1615,9 +1615,9 @@ struct MirrorHostTests {
   @Test(.timeLimit(.minutes(1))) func aPromptHeldWhileThePhoneIsConnectedIsSentOnceItDisconnects() async throws {
     let token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"
     var saved = Self.identity
-    let suite = "MirrorPushSenderTests-\(UUID())"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let host = MirrorHost(
       source: Source(), defaults: defaults, enabled: true, loadIdentity: { saved }, saveIdentity: { saved = $0 })
     host.address = "127.0.0.1"

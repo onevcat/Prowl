@@ -14,8 +14,9 @@ struct CanvasLayoutStoreTests {
         MainActor.assumeIsolated {
           #expect(Thread.isMainThread)
           withUnsafeCurrentTask { #expect($0 == nil) }
-          let defaults = makeDefaults()
-          defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+          let suite = TestDefaultsSuite()
+          let defaults = suite.defaults
+          defer { suite.remove() }
           let layouts = ["tab-a": CanvasCardLayout(position: CGPoint(x: 10, y: 20))]
 
           CanvasLayoutStoreTestLocal.$marker.withValue(1) {
@@ -36,8 +37,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func loadsLegacyCardLayoutDictionary() throws {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let legacyLayouts = [
       "tab-a": CanvasCardLayout(position: CGPoint(x: 10, y: 20), size: CGSize(width: 300, height: 200)),
       "tab-b": CanvasCardLayout(position: CGPoint(x: 30, y: 40), size: CGSize(width: 500, height: 400)),
@@ -54,8 +56,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func layoutsStoredBeforeModesExistedLoadAsFreeform() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts([
       "tab-a": CanvasCardLayout(position: CGPoint(x: 10, y: 20)),
@@ -70,8 +73,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func freshCanvasStartsInTheDefaultLayout() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
 
     #expect(store.mode == nil)
@@ -82,8 +86,9 @@ struct CanvasLayoutStoreTests {
 
   @Test func rememberedAutomaticLayoutSurvivesUnknownCards() {
     // Without terminal layout restore, every launch brings new tab IDs.
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts(["tab-a": CanvasCardLayout(position: .zero)])
     store.mode = .automatic(.organize)
@@ -95,8 +100,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func freeformCanvasWhoseCardsAreAllUnknownStartsInTheDefaultLayout() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts(["tab-a": CanvasCardLayout(position: .zero)])
     store.mode = .freeform
@@ -108,8 +114,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func rememberedAutomaticLayoutAppliesOnEntry() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts(["tab-a": CanvasCardLayout(position: .zero)])
     store.mode = .automatic(.organize)
@@ -121,8 +128,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func unknownStoredModeKeepsTheCardLayouts() throws {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let json = """
       {"cardLayouts":{"tab-a":{"positionX":1,"positionY":2,"width":300,"height":200}},\
       "zOrder":["tab-a"],"mode":"spiral"}
@@ -136,8 +144,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func applyLayoutsKeepsUncoveredCardsBelowTheLaidOutOnes() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     let hidden = CanvasCardLayout(position: CGPoint(x: 5, y: 5))
     store.setCardLayouts(
@@ -162,8 +171,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func moveToFrontPersistsZOrder() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts(
       [
@@ -181,8 +191,9 @@ struct CanvasLayoutStoreTests {
   }
 
   @Test func pruneRemovesStaleLayoutsAndZOrder() {
-    let defaults = makeDefaults()
-    defer { defaults.removePersistentDomain(forName: defaultsSuiteName(defaults)) }
+    let suite = TestDefaultsSuite()
+    let defaults = suite.defaults
+    defer { suite.remove() }
     let store = CanvasLayoutStore(defaults: defaults)
     store.setCardLayouts(
       [
@@ -201,15 +212,4 @@ struct CanvasLayoutStoreTests {
 
 private enum CanvasLayoutStoreTestLocal {
   @TaskLocal static var marker = 0
-}
-
-private func makeDefaults() -> UserDefaults {
-  let suiteName = "CanvasLayoutStoreTests-\(UUID().uuidString)"
-  let defaults = UserDefaults(suiteName: suiteName)!
-  defaults.set(suiteName, forKey: "__suiteName")
-  return defaults
-}
-
-private func defaultsSuiteName(_ defaults: UserDefaults) -> String {
-  defaults.string(forKey: "__suiteName")!
 }
