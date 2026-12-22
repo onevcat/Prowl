@@ -59,6 +59,7 @@ final class MessageCommandHandler: CommandHandler {
   private let resolveTarget: ResolveTarget
   private let resolveCaller: ResolveCaller
   private let senderLabel: SenderLabel
+  private let senderAgentID: @MainActor (UUID) -> String?
   private let readiness: Readiness
   private let deliver: Deliver
   private let makeID: @MainActor () -> String
@@ -68,6 +69,7 @@ final class MessageCommandHandler: CommandHandler {
     resolveTarget: @escaping ResolveTarget,
     resolveCaller: @escaping ResolveCaller = { _ in nil },
     senderLabel: @escaping SenderLabel = { _ in AgentMessageLine.outsideProwl },
+    senderAgentID: @escaping @MainActor (UUID) -> String? = { _ in nil },
     readiness: @escaping Readiness,
     deliver: @escaping Deliver,
     makeID: @escaping @MainActor () -> String = { UUID().uuidString }
@@ -76,6 +78,7 @@ final class MessageCommandHandler: CommandHandler {
     self.resolveTarget = resolveTarget
     self.resolveCaller = resolveCaller
     self.senderLabel = senderLabel
+    self.senderAgentID = senderAgentID
     self.readiness = readiness
     self.deliver = deliver
     self.makeID = makeID
@@ -126,7 +129,7 @@ final class MessageCommandHandler: CommandHandler {
     if let owner {
       let item = InboxItem(
         id: id, kind: .message, sender: sender,
-        senderAgentID: caller.flatMap { queue.inboxOwner($0.surfaceID.uuidString) }, wake: true)
+        senderAgentID: caller.flatMap { senderAgentID($0.surfaceID) }, wake: true)
       return await sendInbox(item, owner: owner, body: input.text, target: target, ready: readiness == .ready)
     }
     let message = CoordinationStore.HeldMessage(id: id, sender: sender, target: target.paneID, text: input.text)
@@ -166,12 +169,7 @@ final class MessageCommandHandler: CommandHandler {
     } catch {
       return enqueueFailure(error)
     }
-    var submitted = false
-    if canSend {
-      // Let concurrent senders join this line. A cancelled caller leaves a durable item.
-      try? await Task.sleep(for: .milliseconds(150))
-      submitted = await queue.flushReporting(target.paneID).contains(item.id)
-    }
+    let submitted = canSend ? await queue.collectAndFlush(pointer) : false
     return success(submitted ? .delivered : .queued, message: pointer, target: target)
   }
 

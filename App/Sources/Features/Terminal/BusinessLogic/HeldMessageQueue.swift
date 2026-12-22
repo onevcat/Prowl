@@ -69,9 +69,13 @@ final class HeldMessageQueue {
 
   private let store: CoordinationStore?
   private let clock: any Clock<Duration>
+  private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
   private var working: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
+  // A full queue defers reminders until older entries leave. Never displace a task.
+  private var dueReminders: [String: [Message]] = [:]
+  private var submitting: [String: Set<String>] = [:]
   // Once Enter has been sent, a failed commit retries only the write in this process.
   private var uncommitted: [String: Message] = [:]
   private var flushing: Set<String> = []
@@ -116,9 +120,13 @@ final class HeldMessageQueue {
     for settle in afterPaste.removeValue(forKey: id) ?? [] { settle() }
   }
 
-  init(store: CoordinationStore?, clock: any Clock<Duration> = ContinuousClock()) {
+  init(
+    store: CoordinationStore?, clock: any Clock<Duration> = ContinuousClock(),
+    collect: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(150)) }
+  ) {
     self.store = store
     self.clock = clock
+    self.collect = collect
   }
 
   /// A message or a delivery acknowledgement is still outstanding.
@@ -128,11 +136,46 @@ final class HeldMessageQueue {
     // A draft can hold the first line indefinitely. Reclaim settled pointers behind
     // it before checking order or capacity, without touching durable messages.
     queues[target]?.removeAll { [tasks] in $0.isTask && tasks?.isPendingTask($0.id, assignment: $0.assignment) != true }
+    if queues[target]?.count == Self.capacityPerTarget || dueReminders[target] != nil {
+      reclaimSpace(target)
+    }
     if queues[target]?.isEmpty == true {
       queues[target] = nil
       stopRetryingIfEmpty()
     }
     return queues[target] ?? []
+  }
+
+  /// A blocked task can hide already-read pointers behind it. Keep an active
+  /// paste intact until submitBatch reconciles the result of Enter.
+  private func reclaimSpace(_ target: String) {
+    guard let store, dueReminders[target] != nil || queues[target]?.contains(where: { $0.recipient != nil }) == true
+    else { return }
+    let owner = inboxOwner(target)
+    let active = submitting[target] ?? []
+    do {
+      let unread = try owner.map { Set(try store.unreadInbox(for: $0).map(\.id)) } ?? []
+      func obsolete(_ entry: Message) -> Bool {
+        guard let recipient = entry.recipient else { return false }
+        return recipient != owner || !unread.contains(entry.id)
+      }
+      queues[target]?.removeAll { !active.contains($0.id) && obsolete($0) }
+      dueReminders[target]?.removeAll { obsolete($0) }
+    } catch {
+      heldMessageLogger.warning("Could not check inbox capacity.", error: error)
+    }
+    admitReminders(target)
+  }
+
+  private func admitReminders(_ target: String) {
+    guard let due = dueReminders[target] else { return }
+    let space = Self.capacityPerTarget - (queues[target]?.count ?? 0)
+    queues[target, default: []].append(contentsOf: due.prefix(space))
+    if due.count <= space {
+      dueReminders[target] = nil
+    } else {
+      dueReminders[target]?.removeFirst(space)
+    }
   }
 
   func reason(for target: TabTarget) -> DeliveryQueueReason? {
@@ -198,7 +241,7 @@ final class HeldMessageQueue {
     case .blocked: break
     case .idle, .done:
       if working.remove(target) != nil, let pending = awaitingTurnEnd.removeValue(forKey: target) {
-        queues[target, default: []].append(contentsOf: pending)
+        dueReminders[target, default: []].append(contentsOf: pending)
         startRetrying()
       }
     }
@@ -216,20 +259,33 @@ final class HeldMessageQueue {
   }
 
   func flush(_ target: String) async {
-    _ = await flushReporting(target)
+    _ = await flush(target, collecting: nil)
   }
 
-  func flushReporting(_ target: String) async -> Set<String> {
+  func collectAndFlush(_ pointer: Message) async -> Bool {
+    await flush(pointer.target, collecting: pointer.id)
+  }
+
+  private func flush(_ target: String, collecting firstID: String?) async -> Bool {
     #if DEBUG
-      if checkpoint?.paused == true { return [] }
+      if checkpoint?.paused == true { return false }
     #endif
-    guard flushing.insert(target).inserted else { return [] }
-    var submitted: Set<String> = []
+    guard flushing.insert(target).inserted else { return false }
     defer {
       flushing.remove(target)
       stopRetryingIfEmpty()
     }
-    while let message = queues[target]?.first {
+    // Reserve the pane before waiting. Roster callbacks and retry ticks must
+    // neither split this batch nor consume the first sender's delivery result.
+    if firstID != nil { await collect() }
+    return await drain(target, reporting: firstID)
+  }
+
+  private func drain(_ target: String, reporting firstID: String?) async -> Bool {
+    var submitted = false
+    while true {
+      admitReminders(target)
+      guard let message = queues[target]?.first else { break }
       if !isCurrent(message) {
         removeFirst(of: target)
         continue
@@ -238,7 +294,7 @@ final class HeldMessageQueue {
         guard let batch = pendingBatch(target, recipient: recipient) else { break }
         if batch.isEmpty { continue }
         guard let delivered = await submitBatch(batch) else { break }
-        submitted.formUnion(delivered)
+        if let firstID, delivered.contains(firstID) { submitted = true }
         continue
       }
       // On failure settle the queue exit (including app.unconfirmed) before waking callers.
@@ -272,6 +328,8 @@ final class HeldMessageQueue {
     let ids = batch.map(\.id)
     let pointer = Message(
       id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids), recipient: first.recipient)
+    submitting[target] = Set(ids)
+    defer { submitting[target] = nil }
     let result = await attempt(pointer)
     guard queues[target]?.starts(with: batch) == true else { return [] }
     switch result {
@@ -352,6 +410,7 @@ final class HeldMessageQueue {
   private func drop(_ target: String, cause: String) {
     working.remove(target)
     awaitingTurnEnd[target] = nil
+    dueReminders[target] = nil
     guard let dropped = queues.removeValue(forKey: target) else { return }
     heldMessageLogger.info("Dropped \(dropped.count) held message(s) for pane \(target): \(cause)")
     for message in dropped {
