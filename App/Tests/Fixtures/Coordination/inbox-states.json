@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "roles": ["worker"],
+  "scripts": {"worker": {}},
+  "deliveryStops": ["pasted", "submitted"],
+  "steps": [
+    ["forge", "missing"],
+    ["message", "ping", "ping while working", "delivered"],
+    ["end", "ping"],
+    ["read", "ping"],
+    ["permission"],
+    ["message", "one", "one\nnext line", "queued"],
+    ["message", "two", "two\tdetails", "queued"],
+    ["release", "one", "two"],
+    ["read", "two"],
+    ["read", "one"],
+    ["draft", "keep this"],
+    ["message", "held", "behind the draft", "queued"]
+  ],
+  "events": [
+    ["inbox.queued", "ping"], ["inbox.delivered", "ping"], ["inbox.read", "ping"],
+    ["inbox.queued", "one"], ["inbox.queued", "two"],
+    ["inbox.delivered", "one"], ["inbox.delivered", "two"],
+    ["inbox.read", "two"], ["inbox.read", "one"], ["inbox.queued", "held"]
+  ],
+  "receipts": {}
+}

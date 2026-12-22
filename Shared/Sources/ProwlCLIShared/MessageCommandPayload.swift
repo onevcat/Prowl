@@ -1,9 +1,9 @@
 import Foundation
 
 /// `prowl message <pane> --text -` (docs-ai 103 A2): one line of information for an agent that
-/// is already running. Experimental until A5a replaces the body with a pointer.
+/// is already running. A5a sends a pointer to agents with inboxes.
 public struct MessageInput: Codable, Sendable, Equatable {
-  /// Counted in characters before Prowl renders the line, so one message cannot fill a screen.
+  /// Counted in characters before Prowl renders the line, independently of delivery mode.
   public static let maximumCharacterCount = 4_000
 
   public let pane: String
@@ -31,7 +31,7 @@ public struct MessageInput: Codable, Sendable, Equatable {
   }
 
   /// Escape sequences start with a C0 or C1 control character, so refusing those keeps them out
-  /// of the target terminal. Line breaks are allowed here and rendered as one line by the app.
+  /// of the target terminal. Line breaks are allowed here and flattened only for inline delivery.
   private static func isDisallowedScalar(_ scalar: Unicode.Scalar) -> Bool {
     guard scalar.properties.generalCategory == .control else { return false }
     return scalar != "\n" && scalar != "\r" && scalar != "\t"
@@ -41,7 +41,7 @@ public struct MessageInput: Codable, Sendable, Equatable {
 public enum MessageDeliveryStatus: String, Codable, Sendable, Equatable {
   /// Typed into the agent's input box and submitted.
   case delivered
-  /// Held until the agent can take it. Not a guarantee: a closed pane or a restart drops it.
+  /// Held until the agent can take it. Only inbox items survive a restart.
   case queued
 }
 
@@ -51,15 +51,23 @@ public enum DeliveryQueueReason: String, Codable, Sendable, Equatable {
 }
 
 public struct MessageCommandPayload: Codable, Sendable, Equatable {
+  public enum DeliveryMode: String, Codable, Sendable {
+    case inline
+    case inbox
+  }
+
+  /// Missing in receipts from older apps, which only delivered inline.
+  public let deliveryMode: DeliveryMode?
   public let status: MessageDeliveryStatus
   public let messageID: String
   public let queueReason: DeliveryQueueReason?
   public let target: TabTarget
-  /// The sender as the line names it.
+  /// The sender as Prowl identified it.
   public let sender: String
 
   enum CodingKeys: String, CodingKey {
     case status
+    case deliveryMode = "delivery_mode"
     case messageID = "message_id"
     case queueReason = "queue_reason"
     case target
@@ -68,8 +76,9 @@ public struct MessageCommandPayload: Codable, Sendable, Equatable {
 
   public init(
     status: MessageDeliveryStatus, messageID: String, target: TabTarget, sender: String,
-    queueReason: DeliveryQueueReason? = nil
+    deliveryMode: DeliveryMode = .inline, queueReason: DeliveryQueueReason? = nil
   ) {
+    self.deliveryMode = deliveryMode
     self.queueReason = queueReason
     self.status = status
     self.messageID = messageID

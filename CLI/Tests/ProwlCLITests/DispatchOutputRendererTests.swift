@@ -5,6 +5,12 @@ import XCTest
 @testable import prowl
 
 final class DispatchOutputRendererTests: XCTestCase {
+  func testTaskTextEscapesControlCharacters() {
+    let task = TaskReadPayload(
+      id: "j2", assignment: 2, giver: "lead", target: Self.target, prompt: "a\u{1b}[31m\n\tb", state: .pending)
+    XCTAssertTrue(OutputRenderer.taskReadText(task).hasSuffix("a\\u{1B}[31m\n\tb"))
+  }
+
   func testQueuedPointerAndParent() {
     var task = TaskReadPayload(
       id: "j2", assignment: 2, giver: "lead", target: Self.target, prompt: "Check.", state: .pending)

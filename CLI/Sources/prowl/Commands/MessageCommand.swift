@@ -7,15 +7,14 @@ import ProwlCLIShared
 struct MessageCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "message",
-    abstract: "Send one line of information to a running agent (experimental).",
+    abstract: "Send information to a running agent.",
     discussion: """
-      Prowl types `[Prowl] <sender>: <text>` into the agent's input box and presses Enter. The \
-      sender is the agent or Profile name and the handle of the calling pane, or `outside Prowl`. \
-      An idle or working agent gets the line at once (`delivered`). An agent on a question or a \
-      permission, or a pane with a draft, local typing, or an input method, gets it later \
-      (`queued`): Prowl never types into a draft. A queued line is dropped when its pane closes, \
-      its agent exits, or Prowl quits. Line breaks in the text become ` ⏎ `; other control \
-      characters are refused. The limit is \(MessageInput.maximumCharacterCount) characters.
+      For an agent with an inbox, Prowl stores the message and sends a line with the command \
+      to read it. Without an inbox, the line contains the text with line breaks shown as ⏎. \
+      The receipt names the mode (inbox or inline). Delivered means Enter was sent, not that \
+      the agent read it. A blocked agent or a protected input box queues the line. Inline \
+      messages expire when the agent exits or the app quits. Stored items survive, but a \
+      resumed agent cannot access its former inbox yet. Limit: \(MessageInput.maximumCharacterCount) characters.
       """
   )
 

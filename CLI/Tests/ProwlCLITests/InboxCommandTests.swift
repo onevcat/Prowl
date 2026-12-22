@@ -7,8 +7,8 @@ import XCTest
 @testable import prowl
 
 final class InboxCommandTests: XCTestCase {
-  func testListAndReadParseWithoutAdvertisingTheCommand() throws {
-    XCTAssertFalse(ProwlCommand.helpMessage().contains("inbox"))
+  func testListAndReadAreDiscoverable() throws {
+    XCTAssertTrue(ProwlCommand.helpMessage().contains("inbox"))
     let list = try XCTUnwrap(ProwlCommand.parseAsRoot(["inbox", "--json"]) as? InboxCommand)
     XCTAssertTrue(list.options.json)
     let read = try XCTUnwrap(ProwlCommand.parseAsRoot(["inbox", "read", "i1", "--json"]) as? InboxCommand.Read)
@@ -33,6 +33,13 @@ final class InboxCommandTests: XCTestCase {
     item.state = .read
     XCTAssertEqual(
       OutputRenderer.inboxReadText(.init(item: item, body: "one\ntwo")), "i1  message from Reviewer\none\ntwo")
+  }
+
+  func testTextEscapesTerminalControlsButJSONPreservesThem() throws {
+    let body = "hi\n\t猫\u{1b}[2J\r\u{7}\u{9b}x"
+    let value = InboxReadPayload(item: .init(id: "i", kind: .message, sender: "s", wake: true), body: body)
+    XCTAssertEqual(OutputRenderer.inboxReadText(value), "i  message from s\nhi\n\t猫\\u{1B}[2J\\u{D}\\u{7}\\u{9B}x")
+    XCTAssertEqual(try JSONDecoder().decode(InboxReadPayload.self, from: JSONEncoder().encode(value)).body, body)
   }
 
   func testSchemaSeparatesBodiesFromListEntries() throws {

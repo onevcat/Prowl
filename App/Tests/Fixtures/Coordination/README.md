@@ -6,7 +6,8 @@ Keep text short, deterministic and free of personal data. Name panes by role and
 The runners resolve each alias to the ID returned at runtime. Do not put dates, paths, delays or credentials in a scenario.
 
 - `delivery-states` covers the terminal states and caller checks introduced in T1.
-- `message-states` requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
+- `inbox-states` checks stored messages. See the dedicated trace below.
+- `message-states` closes and resumes a stub for inline delivery. It requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
   protects a draft, checks the size limit and drops undelivered messages at restart.
 - `two-workers` is hand-written. The lead dispatches twice, the second worker
   finishes first, and the lead waits in issue order. T3 will replace this file
@@ -70,6 +71,16 @@ each pending task of the role first. Each wait must return `DISPATCH_INTERRUPTED
 the cause (`app.pane-closed` or `app.agent-gone`) and the agent ID of the role. A workflow step
 cannot be lost in a scenario: it would be gone.
 
+## Inbox trace
+
+`deliveryStops` selects a single worker and direct steps. `forge` tries a made-up ID.
+`message` names an alias, the original body and the expected status. `end` waits for
+one reminder. `permission` blocks delivery until `release` and its ordered aliases.
+`read` reads twice. `draft` leaves the final message queued.
+The trace can stop inside a batch after each event. The first queued event precedes
+insertion. Two additional stops cover a paste without Enter and Enter before commit.
+Each restart restores the same stub's inbox in the fixture and checks one read per ID.
+
 ## Running scenarios
 
 Every acceptance test that launches the real app must use `private_bundle` from
@@ -82,6 +93,6 @@ Run `make test` for the in-process harness and `make acceptance` for real panes.
 Every full trace also runs once per nonempty event prefix. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
-cause and writes no event. Each message still held at quit
+cause and writes no event. Each inline message still held at quit
 produces one drop event. Recovery ends that variant.
 See the [acceptance manual](../../../../docs-ai/103-agent-teams/acceptance.md).

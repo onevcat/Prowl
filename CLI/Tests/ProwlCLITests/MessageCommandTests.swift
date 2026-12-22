@@ -51,7 +51,7 @@ final class MessageCommandTests: XCTestCase {
   func testTextOutputNamesTheStatusAndTheSender() {
     let payload = MessageCommandPayload(status: .queued, messageID: "m1", target: target, sender: "Reviewer (p2)")
     XCTAssertEqual(
-      OutputRenderer.messageText(payload), "Queued message m1\n  pane: pane\n  sender: Reviewer (p2)")
+      OutputRenderer.messageText(payload), "Queued message m1\n  delivery mode: inline\n  pane: pane\n  sender: Reviewer (p2)")
   }
 
   func testSchemaAcceptsMessageReceiptsAndRejectsUnknownStatus() throws {
@@ -60,6 +60,7 @@ final class MessageCommandTests: XCTestCase {
         data: JSONEncoder().encode(
           MessageCommandPayload(status: .delivered, messageID: "m1", target: target, sender: "outside Prowl")),
         encoding: .utf8))
+    XCTAssertTrue(encoded.contains(#""delivery_mode":"inline""#))
     let success = #"{"ok":true,"command":"message","schema_version":"prowl.cli.message.v1","data":"# + encoded + "}"
     try assert(success, valid: true)
     try assert(success.replacingOccurrences(of: #""delivered""#, with: #""queued""#), valid: true)

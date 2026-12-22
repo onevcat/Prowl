@@ -1162,8 +1162,16 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
-      heldMessages.targetChanged(entry.surfaceID.uuidString)
+      heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState)
       agentRecords.detected(entry)
+      #if DEBUG
+        // A hook can confirm a resume before the agent appears in the roster.
+        if entry.agent == .stub, entry.displayState == .working,
+          let id = agentRecords.agentID(surfaceID: entry.surfaceID)
+        {
+          heldMessages.restoreStubInbox(id, at: entry.surfaceID)
+        }
+      #endif
       if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
         agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
       }
