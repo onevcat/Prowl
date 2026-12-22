@@ -96,6 +96,13 @@ appear in the input of the new pane. The second private launch locates the same
 stub only after its session resumes. This tests persistence and reuse of the original ID.
 Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
 
+In `questions` the worker reads and answers an open question. The lead is idle
+until the reply pointer arrives. The worker also reads an old pointer after
+withdrawal. A task question waits behind a permission prompt. Cancelling the
+task removes the question before the worker can take it. Each restart checks
+the question rows, inbox headers and event sequence. The default pack runs
+the complete trace. The paste and Enter boundaries are covered by `inbox-states`.
+
 `message-states` uses a resumed stub without an inbox to cover inline delivery. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.

@@ -128,7 +128,7 @@ final class TaskCommandHandler: CommandHandler {
       return try await answer(input, caller: caller)
     case .accept, .return, .cancel, .move:
       let result = try await queue.afterSubmission(input.id) { [self] in
-        try decide(input, caller: caller)
+        try queue.deferringNotices { try decide(input, caller: caller) }
       }
       if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
         let pane = binding.surfaceID.uuidString
@@ -175,12 +175,14 @@ final class TaskCommandHandler: CommandHandler {
     guard let binding = item.binding, let version = input.assignment, let summary = input.summary,
       version == binding.task?.assignment
     else { throw TaskReviewFailure.stale }
+    // A close during Git sampling can retire the caller before the answer commits.
+    let submitter = store.submitter(in: caller)
     let measured =
       item.record.state == .pending && store.canMeasureFacts(for: input.id) ? await facts(binding.target) : TaskFacts()
     let latest = try store.ownedTask(id: input.id, caller: caller)
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
-      id: input.id, caller: caller, assignment: version,
+      id: input.id, submitter: submitter, assignment: version,
       outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured)
     guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
       throw AgentDispatchStoreError.storageFailed

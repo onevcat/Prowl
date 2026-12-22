@@ -96,6 +96,7 @@ final class WorktreeTerminalManager {
     self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
     agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
+    agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery

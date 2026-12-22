@@ -383,6 +383,8 @@ def validate(case):
     points = stops(case)
     for name, reason in case.get("restarts", {}).items():
         require(name in points and reason, f"No such restart, or no reason for it: {name}")
+    if case.get("trace") == "questions":
+        return validate_questions(case)
     if "deliveryStops" in case:
         return validate_inbox(case)
     scripts = case["scripts"]
@@ -1140,6 +1142,186 @@ steps:
         self.check_store()
 
 
+def validate_questions(case):
+    require(case["roles"] == ["worker", "lead"] and not case["receipts"], case)
+    events, states, jobs = [], {}, set()
+    for op, *args in case["steps"]:
+        if op == "permission":
+            require(not args, args)
+            continue
+        key = args[0]
+        if op == "ask":
+            require(len(args) in (2, 3) and key not in states and args[1], args)
+            if len(args) == 3:
+                require(args[2] in jobs, args)
+            states[key] = "open"
+            events.append(["question.asked", key])
+        elif op == "reply":
+            require(len(args) == 3 and key not in states and states.get(args[1]) == "open" and args[2], args)
+            states[key] = states[args[1]] = "answered"
+            events.append(["question.answered", key])
+        elif op == "withdraw":
+            require(states.get(key) == "open", args)
+            states[key] = "withdrawn"
+            events.append(["question.withdrawn", key])
+        elif op == "dispatch":
+            require(key not in jobs and key not in states and len(args) == 2, args)
+            jobs.add(key)
+            events.append(["bound", key])
+        elif op == "cancel":
+            require(key in jobs and states.get(args[1]) == "open", args)
+            jobs.remove(key)
+            states[args[1]] = "withdrawn"
+            events.append(["cancelled", key])
+        elif op == "deliver":
+            require(events and events[-1] in (["question.asked", key], ["question.answered", key]), args)
+            events.append(["inbox.delivered", key])
+        elif op == "read":
+            require(states.get(key) == args[1], args)
+            events.append(["inbox.read", key])
+        else:
+            raise AssertionError(op)
+    require(events == case["events"], events)
+
+
+class QuestionReplay(Replay):
+    """Exercise both inbox identities through commands from their actual panes."""
+
+    def command(self, role, action, state="working"):
+        pane = self.panes[role]
+        path = self.app.logs / pane / "commands.jsonl"
+        start = len(command_results(path)) if path.exists() else 0
+        self.write_script(role, "next", [action, ["state", state]])
+        self.app.send(pane, "next")
+        self.last_send[role] = time.monotonic()
+        result = wait_for(str(action), lambda: path.exists() and command_results(path)[start:])[0]
+        require("error" not in result, result)
+        self.state(role, state)
+        return result
+
+    def inspect(self):
+        path = self.app.data / "state/coordination.sqlite"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            log = db.execute("SELECT kind,record_id,actor FROM events WHERE kind LIKE 'question.%' "
+                             "OR kind LIKE 'inbox.%' OR kind IN ('dispatch.bound','dispatch.cancelled') "
+                             "ORDER BY sequence").fetchall()
+            inbox = [(owner, json.loads(header)) for owner, header in db.execute(
+                "SELECT agent_id,header FROM inbox_items ORDER BY rowid")]
+            questions = db.execute("SELECT id, asker, receiver, state, task_id, reply_id FROM questions "
+                                   "ORDER BY rowid").fetchall()
+        return log, inbox, questions
+
+    def send_question(self, op, alias, *args):
+        asking = op == "ask"
+        sender, receiver = ("lead", "worker") if asking else ("worker", "lead")
+        task = self.ids[args[1]] if asking and len(args) == 2 else ""
+        body = args[0] if asking else args[1]
+        if asking:
+            flags = [self.panes[receiver], "--ask"] + (["--task", task] if task else [])
+        else:
+            flags = ["--reply", self.ids[args[0]]]
+        result = self.command(sender, ["message", body, *flags], "idle" if asking else "working")
+        _, inbox, _ = self.inspect()
+        owner, item = inbox[-1]
+        key = item["id"]
+        original = key if asking else self.ids[args[0]]
+        receipt = dict(id=original, state="open" if asking else "answered")
+        require(result == receipt and item["question"] == receipt and key not in self.ids.values(), result)
+        require(item["kind"] == ("question" if asking else "reply") and item["wake"]
+                and item["sender_agent_id"] == self.agent_ids[sender] and owner == self.agent_ids[receiver], item)
+        if task:
+            require(item["task"] == dict(id=task, assignment=1), item)
+        self.notices[alias] = (receiver, item)
+        self.ids[alias], self.prompts[alias] = key, body
+        actor = "pane:" + self.panes[sender]
+        kind = "question.asked" if asking else "question.answered"
+        self.expect(kind, alias, actor)
+        self.log.extend([(kind, original, actor), ("inbox.queued", key, actor)])
+        if asking:
+            self.questions[key] = [key, self.agent_ids[sender], owner, "open", task, ""]
+        else:
+            self.questions[original][3] = "answered"
+            self.questions[original][5] = key
+
+    def action(self, op, alias, *args):
+        lead = "pane:" + self.panes["lead"]
+        if op in ("ask", "reply"):
+            self.send_question(op, alias, *args)
+        elif op == "deliver":
+            self.notice_arrives(alias)
+            self.log.append(("inbox.delivered", self.ids[alias], "app"))
+        elif op == "read":
+            role, header = self.notices[alias]
+            key = self.ids[alias]
+            result = self.command(role, ["prowl", "inbox", "read", key])
+            require(result["item"]["id"] == key and result["item"]["question"] == dict(
+                header["question"], state=args[0]) and result["body"] == self.prompts[alias], result)
+            actor = "pane:" + self.panes[role]
+            self.expect("inbox.read", alias, actor)
+            self.log.append(("inbox.read", key, actor))
+        elif op == "withdraw":
+            key = self.ids[alias]
+            result = self.command("lead", ["prowl", "message", "--withdraw", key])
+            require(result == dict(id=key, state="withdrawn"), result)
+            self.questions[key][3] = "withdrawn"
+            self.expect("question.withdrawn", alias, lead)
+            self.log.append(("question.withdrawn", key, lead))
+        elif op == "dispatch":
+            self.after_local_edit("worker")
+            result = self.command("lead", ["dispatch", self.panes["worker"], args[0]])
+            self.ids[alias] = result["dispatch"]["id"]
+            self.owners[alias], self.senders[alias] = "worker", "lead"
+            self.versions[alias], self.prompts[alias] = 1, args[0]
+            self.task_arrives(alias)
+            self.expect("bound", alias, lead)
+            self.log.append(("dispatch.bound", self.ids[alias], lead))
+        elif op == "cancel":
+            task, key = self.ids[alias], self.ids[args[0]]
+            self.command("lead", ["prowl", "task", "cancel", task, "--assignment", "1"])
+            self.expect("cancelled", alias, lead)
+            self.log.extend([("dispatch.cancelled", task, lead), ("question.withdrawn", key, lead)])
+            self.questions[key][3] = "withdrawn"
+            self.state("worker", "permission")
+            self.write_script("worker", "release", [["state", "working"]])
+            self.app.send(self.panes["worker"], "release")
+            self.state("worker", "working")
+            require(self.command("worker", ["prowl", "inbox"]) == {"items": []}, key)
+            require(key.encode() not in (self.app.logs / self.panes["worker"] / "input").read_bytes(), key)
+
+    def check_questions(self):
+        log, _, questions = self.inspect()
+        require(log == self.log, (log, self.log))
+        require(questions == list(map(tuple, self.questions.values())), questions)
+
+    def play(self, stop):
+        self.log, self.questions = [], {}
+        events = self.case["events"]
+        if stop and events[stop-1][0] in ("question.asked", "question.answered"):
+            count = sum(k in ("question.asked", "question.answered") for k, _ in events[:stop])
+            self.app.env["PROWL_ACCEPTANCE_INBOX"] = f"queued:{count}"
+        self.setup()
+        for step in self.case["steps"]:
+            if step == ["permission"]:
+                self.write_script("worker", "permission", [["state", "permission"]])
+                self.app.send(self.panes["worker"], "permission")
+                self.state("worker", "permission")
+                continue
+            self.action(*step)
+            if len(self.expected) == stop:
+                break
+            # A fast Enter may already be committed. Check both transactions after delivery.
+            if step[0] not in ("ask", "reply"):
+                self.check_questions()
+        require(self.expected == events[:stop], self.expected)
+        self.check_questions()
+        before = self.inspect()
+        self.app.stop()
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        require(before == self.inspect(), "Questions or inbox headers changed during recovery")
+
+
 def validate_inbox(case):
     """The inbox trace uses a single role. Each action lists its aliases in FIFO order."""
     require(case["roles"] == ["worker"] and case["deliveryStops"] == ["pasted", "submitted"], case)
@@ -1419,6 +1601,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
+            if case.get("trace") == "questions":
+                runner = QuestionReplay
             replay = runner(instance, case)
             replay.play(prefix)
         finally:
@@ -1444,7 +1628,7 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume", "inbox-states"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states", "questions"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

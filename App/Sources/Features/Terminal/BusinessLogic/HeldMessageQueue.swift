@@ -67,7 +67,7 @@ final class HeldMessageQueue {
   var delivering: Set<String> = []
   var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
 
-  private let store: CoordinationStore?
+  let store: CoordinationStore?
   private let clock: any Clock<Duration>
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
@@ -207,8 +207,27 @@ final class HeldMessageQueue {
     return store?.inboxOwner(at: surface)
   }
 
-  /// Task notices are already durable. Overflow waits behind older pointers, just like a reminder.
+  // A return can commit withdrawals for its own destination. Let the task take
+  // the slot it checked before admitting any notices from that same transaction.
+  private var deferredNotices: [TaskNotice]?
+
+  func deferringNotices<T>(_ operation: () throws -> T) rethrows -> T {
+    guard deferredNotices == nil else { return try operation() }
+    deferredNotices = []
+    defer {
+      let notices = deferredNotices ?? []
+      deferredNotices = nil
+      for notice in notices { offerNotice(notice) }
+    }
+    return try operation()
+  }
+
+  /// Inbox notices are already durable. Overflow waits behind older pointers, just like a reminder.
   func offerNotice(_ notice: TaskNotice) {
+    if deferredNotices != nil {
+      deferredNotices?.append(notice)
+      return
+    }
     #if DEBUG
       checkpoint?.reached(.queued)
     #endif

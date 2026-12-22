@@ -678,6 +678,31 @@ The queue holds 50 entries per pane (`MESSAGE_QUEUE_FULL`). A pane cannot messag
 Pipe up to 4,000 characters on stdin. Only line breaks and tabs are allowed as control
 characters. The line format is experimental.
 
+### Ask, reply or withdraw (experimental)
+
+Ask a specific agent when you need an answer. Both agents need live inboxes.
+If the question concerns a task you hold or gave, add `--task <id>`.
+
+```bash
+printf '%s\n' 'Which branch should I review?' | prowl message p7 --ask --task "$task" --text - --json
+printf '%s\n' 'Use main.' | prowl message --reply "$question" --text -
+prowl message --withdraw "$question"
+```
+
+The last two commands are alternatives. Only the receiver can reply and only
+the asker can withdraw. Each command returns the same question ID in `data.id`
+and the resulting `data.state` (`open`, `answered` or `withdrawn`). This confirms
+storage. Read a pointer with `prowl inbox read <id>` and check the current
+`item.question.state` before answering. Reading alone leaves the question open.
+A reply sends a new pointer to the asker. An identical retry sends nothing extra.
+
+Submitting your task withdraws your own linked questions. Settling, returning
+or moving the task withdraws all its open questions. A withdrawal
+removes the question from the unread list. An old pointer still reads back as
+withdrawn. A first reply after withdrawal arrives as an ordinary message with
+the question ID. If a pane lacks an inbox, use plain `message` for information
+that requires no tracked reply.
+
 ### `prowl inbox` and `prowl inbox read <id>` (experimental)
 
 From the receiving agent's pane, run `prowl inbox --json` to list unread headers in order.

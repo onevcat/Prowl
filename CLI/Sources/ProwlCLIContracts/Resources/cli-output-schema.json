@@ -3803,6 +3803,27 @@
         }
       ]
     },
+    "questionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "open",
+            "answered",
+            "withdrawn"
+          ]
+        }
+      }
+    },
     "inboxItem": {
       "type": "object",
       "additionalProperties": false,
@@ -3820,6 +3841,9 @@
         "kind": {
           "enum": [
             "message",
+            "question",
+            "reply",
+            "withdrawal",
             "submission",
             "accepted",
             "moved"
@@ -3840,6 +3864,9 @@
         },
         "sender_agent_id": {
           "type": "string"
+        },
+        "question": {
+          "$ref": "#/$defs/questionReceipt"
         },
         "task": {
           "type": "object",
@@ -4036,7 +4063,14 @@
               "const": "prowl.cli.message.v1"
             },
             "data": {
-              "$ref": "#/$defs/messageData"
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/messageData"
+                },
+                {
+                  "$ref": "#/$defs/questionReceipt"
+                }
+              ]
             }
           }
         },

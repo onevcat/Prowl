@@ -44,7 +44,10 @@ extension CoordinationStore {
     return try database.run(
       """
       SELECT header FROM inbox_items
-      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read' \(current) ORDER BY rowid
+      WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
+        AND (json_extract(header, '$.kind') != 'question' OR EXISTS (
+          SELECT 1 FROM questions WHERE id = inbox_items.id AND state = 'open'))
+        \(current) ORDER BY rowid
       """, [agentID]
     ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }
   }
@@ -52,8 +55,12 @@ extension CoordinationStore {
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
-    let body = try readBody(name)
-    let read = try advanceInbox(item, to: .read, actor: Self.actor)
+    let body = item.kind == .withdrawal ? "" : try readBody(name)
+    var current = item
+    if item.kind == .question {
+      current.question = try QuestionReceipt(id: id, state: question(id: id).state)
+    }
+    let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)
   }
 
@@ -62,7 +69,7 @@ extension CoordinationStore {
     _ = try advanceInbox(item, to: .delivered, actor: "app")
   }
 
-  private func inboxEntry(id: String, for agentID: String) throws -> (InboxItem, String)? {
+  func inboxEntry(id: String, for agentID: String) throws -> (InboxItem, String)? {
     guard
       let row = try database.run(
         "SELECT header, body FROM inbox_items WHERE id = ? AND agent_id = ?", [id, agentID]
