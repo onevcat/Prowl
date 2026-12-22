@@ -43,6 +43,8 @@ a new `signals.last.at` value. OSC status alone can change before the hook arriv
 `tasks.jsonl`.
 When the app does not start or quit in time, `sample-<run>-start-<pid>.txt` or
 `sample-<run>-quit-<pid>.txt` shows where its threads wait.
+When the app quits but a pane process stays, `survivors-<run>.txt` lists each such process and
+`sample-<run>-survivor-<pid>.txt` shows where it waits.
 Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Replay a scenario
