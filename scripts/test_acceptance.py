@@ -135,6 +135,24 @@ class TestInstance(unittest.TestCase):
         killpg.assert_not_called()
         self.assertIsNone(self.app.process)
 
+    def test_a_pane_process_that_survives_quit_is_named_and_recorded(self):
+        process = Mock(pid=1234)
+        process.poll.side_effect = [None, 0]
+        process.wait.return_value = 0
+        self.app.process = process
+        self.app.label = "two-workers quit after 1"
+        with patch.object(run, "descendants", return_value={2000, 2001}), \
+             patch.object(run, "alive", side_effect=lambda pid: pid == 2001), \
+             patch.object(run.time, "monotonic", side_effect=[0, 0, 21]), \
+             patch.object(run.time, "sleep"), \
+             patch.object(run.subprocess, "run", return_value=Mock(returncode=0, stdout="2001 1 Es zsh\n")) as command, \
+             self.assertRaisesRegex(TimeoutError, r"survived quit: \[2001\]"):
+            self.app.stop()
+        table = self.app.logs / "survivors-two-workers-quit-after-1.txt"
+        self.assertEqual(table.read_text(), "2001 1 Es zsh\n")
+        sampled = [c.args[0][1] for c in command.call_args_list if c.args[0][0] == "sample"]
+        self.assertEqual(sampled, ["2001"])
+
     def test_restart_cannot_reuse_the_first_override_file(self):
         overrides = self.app.root / "data/prowl-ghostty-term-program.conf"
         overrides.write_text("first launch")

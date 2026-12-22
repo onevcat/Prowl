@@ -174,19 +174,36 @@ class Instance(ProwlInstance):
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
 
+    def log_name(self, *parts):
+        return re.sub(r"[^A-Za-z0-9.-]+", "-", "-".join(map(str, parts)) + ".txt")
+
     def sample(self, moment):
         # Show where the app hangs. The caller raises its own error, so a failure here only prints.
         process = self.process
-        if process is None or process.poll() is not None:
-            return
-        name = re.sub(r"[^A-Za-z0-9.-]+", "-", f"sample-{self.label}-{moment}-{process.pid}.txt")
+        if process is not None and process.poll() is None:
+            self.sample_process(process.pid, moment)
+
+    def sample_process(self, pid, moment):
+        name = self.log_name("sample", self.label, moment, pid)
         try:
-            result = subprocess.run(["sample", str(process.pid), "3", "-file", self.logs / name],
+            result = subprocess.run(["sample", str(pid), "3", "-file", self.logs / name],
                                     capture_output=True, text=True, timeout=30)
             if result.returncode:
-                print(f"Could not sample the app: {result.stderr.strip()}", flush=True)
+                print(f"Could not sample process {pid}: {result.stderr.strip()}", flush=True)
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"Could not sample the app: {error}", flush=True)
+            print(f"Could not sample process {pid}: {error}", flush=True)
+
+    def record_survivors(self, pids):
+        # The app is gone, so only the process table and the samples can show what a pane process waits for.
+        try:
+            table = subprocess.run(["ps", "-ww", "-o", "pid,ppid,pgid,tty,stat,wchan,etime,user,command",
+                                    "-p", ",".join(map(str, pids))], capture_output=True, text=True, timeout=10).stdout
+            (self.logs / self.log_name("survivors", self.label)).write_text(table)
+            print(table, flush=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Could not list the processes that survived quit: {error}", flush=True)
+        for pid in pids:
+            self.sample_process(pid, "survivor")
 
     def stop(self):
         if self.process is None:
@@ -219,7 +236,12 @@ class Instance(ProwlInstance):
         for name in ("pid", "job"):
             for path in self.logs.glob(f"*/{name}"):
                 children.add(int(path.read_text()))
-        wait_for(f"Processes survived quit among {children}", lambda: not any(map(alive, children)))
+        try:
+            wait_for("Processes survived quit", lambda: not any(map(alive, children)))
+        except TimeoutError as error:
+            survivors = sorted(filter(alive, children))
+            self.record_survivors(survivors)
+            raise TimeoutError(f"{error}: {survivors} of {sorted(children)}") from None
 
     def run(self, *args, text=None, error=None):
         # send polls stdin without waiting. A child can run before communicate() writes
