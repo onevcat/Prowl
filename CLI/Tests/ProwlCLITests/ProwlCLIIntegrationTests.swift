@@ -2469,6 +2469,84 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     }
   }
 
+  func testSkillsCoverDedicatedHomesOfProfilesInJSONAndText() throws {
+    try withSkillsFixture { fixture in
+      let paths = ConfigSyncPaths(root: fixture.dataRoot)
+      let ready = UUID()
+      let missing = UUID()
+      for (id, name) in [(ready, "Work"), (missing, "Later")] {
+        let folder = paths.config.appending(path: "profiles/\(id.uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"id":"\#(id.uuidString)","name":"\#(name)","runtime":"codex","bindsDedicatedHome":true}"#.utf8)
+          .write(to: folder.appending(path: "profile.json"))
+      }
+      try FileManager.default.createDirectory(at: paths.dedicatedHome(for: ready), withIntermediateDirectories: true)
+      let slot = paths.dedicatedHome(for: ready).appending(path: "skills/prowl-cli").path(percentEncoded: false)
+
+      let list = try runProwl(args: ["skills", "list", "--json"], environment: fixture.environment)
+      XCTAssertEqual(list.exitCode, 0, list.stderr)
+      try assertResponseMatchesSchema(Data(list.stdout.utf8))
+      let listData = try XCTUnwrap(try jsonObject(from: list.stdout)["data"] as? [String: Any])
+      let profiles = try XCTUnwrap((listData["skills"] as? [[String: Any]])?.first?["profiles"] as? [[String: Any]])
+      XCTAssertEqual(Set(profiles.map { $0["name"] as? String }), ["Work", "Later"])
+      let work = try XCTUnwrap(profiles.first { $0["name"] as? String == "Work" })
+      XCTAssertEqual(work["status"] as? String, "not_installed")
+      XCTAssertEqual(work["runtime"] as? String, "codex")
+      XCTAssertEqual(work["synced"] as? Bool, false)
+      XCTAssertEqual(work["path"] as? String, slot)
+      let later = try XCTUnwrap(profiles.first { $0["name"] as? String == "Later" })
+      XCTAssertEqual(later["status"] as? String, "skipped")
+      XCTAssertEqual(later["reason"] as? String, "home_missing")
+
+      let install = try runProwl(args: ["skills", "install", "prowl-cli", "--json"], environment: fixture.environment)
+      XCTAssertEqual(install.exitCode, 0, install.stderr)
+      try assertResponseMatchesSchema(Data(install.stdout.utf8))
+      XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: slot), fixture.skillPath("prowl-cli"))
+      XCTAssertEqual(
+        try FileManager.default.destinationOfSymbolicLink(
+          atPath: fixture.home.appending(path: ".claude/skills/prowl-cli").path(percentEncoded: false)),
+        fixture.skillPath("prowl-cli"), "The user home is still installed")
+
+      let text = try runProwl(args: ["skills", "install", "prowl-cli", "--no-color"], environment: fixture.environment)
+      XCTAssertEqual(text.exitCode, 0, text.stderr)
+      XCTAssertTrue(text.stdout.contains("profile Work (codex)"), text.stdout)
+      XCTAssertTrue(text.stdout.contains("! profile Later (codex) skipped"), text.stdout)
+      XCTAssertTrue(text.stdout.contains("! 1 profile(s) skipped."), text.stdout)
+
+      let listText = try runProwl(args: ["skills", "list", "--no-color"], environment: fixture.environment)
+      XCTAssertTrue(listText.stdout.contains("(Work, codex)"), listText.stdout)
+
+      let named = try runProwl(
+        args: ["skills", "uninstall", "--profile", "Work", "--json"], environment: fixture.environment)
+      XCTAssertEqual(named.exitCode, 0, named.stderr)
+      try assertResponseMatchesSchema(Data(named.stdout.utf8))
+      XCTAssertNil(try? FileManager.default.attributesOfItem(atPath: slot))
+      XCTAssertNotNil(
+        try? FileManager.default.attributesOfItem(
+          atPath: fixture.home.appending(path: ".claude/skills/prowl-cli").path(percentEncoded: false)),
+        "--profile does not touch the user home")
+
+      try FileManager.default.createDirectory(atPath: slot, withIntermediateDirectories: true)
+      let kept = try runProwl(
+        args: ["skills", "uninstall", "--profile", "Work", "--json"], environment: fixture.environment)
+      XCTAssertEqual(kept.exitCode, 0, kept.stderr)
+      try assertResponseMatchesSchema(Data(kept.stdout.utf8))
+      let keptData = try XCTUnwrap(try jsonObject(from: kept.stdout)["data"] as? [String: Any])
+      let keptProfile = try XCTUnwrap((keptData["profiles"] as? [[String: Any]])?.first)
+      XCTAssertEqual(keptProfile["status"] as? String, "ok")
+      XCTAssertEqual((keptProfile["results"] as? [[String: Any]])?.first?["reason"] as? String, "occupied")
+      XCTAssertTrue(FileManager.default.fileExists(atPath: slot))
+
+      let project = try runProwl(
+        args: ["skills", "install", "--scope", "project", "--profile", "Work", "--json"],
+        environment: fixture.environment)
+      XCTAssertNotEqual(project.exitCode, 0)
+      try assertResponseMatchesSchema(Data(project.stdout.utf8))
+      let error = try XCTUnwrap(try jsonObject(from: project.stdout)["error"] as? [String: Any])
+      XCTAssertEqual(error["code"] as? String, "INVALID_ARGUMENT")
+    }
+  }
+
   func testSkillsPathPrintsBundledDirectoryAndFailsClosedWithoutBundle() throws {
     try withSkillsFixture { fixture in
       let path = try runProwl(args: ["skills", "path", "reviewer"], environment: fixture.environment)
@@ -2505,11 +2583,15 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let skillsRoot: URL
     let socketPath: String
 
+    /// The data root of Dedicated Homes; never the real `~/.prowl`.
+    var dataRoot: URL { root.appending(path: "data", directoryHint: .isDirectory) }
+
     var environment: [String: String] {
       [
         ProwlSocket.environmentKey: socketPath,
         "PROWL_SKILLS_DIR": skillsRoot.path(percentEncoded: false),
         "HOME": home.path(percentEncoded: false),
+        ConfigSyncPaths.debugDataDirectoryVariable: dataRoot.path(percentEncoded: false),
       ]
     }
 

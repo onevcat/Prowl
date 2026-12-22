@@ -121,10 +121,14 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
       throw ConfigSyncError(ConfigSyncErrorCode.failed, "Cannot read \(configPath): \(error.localizedDescription)")
     }
     let userEntries = entries.filter { $0 != ".git" && $0 != ".DS_Store" }
-    let (links, embedded) = specialEntries()
+    let (found, embedded) = specialEntries()
     guard isRepository else {
-      return ConfigFolderDiscovery(kind: .folder, userEntryCount: userEntries.count, links: links, embedded: embedded)
+      return ConfigFolderDiscovery(kind: .folder, userEntryCount: userEntries.count, links: found, embedded: embedded)
     }
+    // An excluded bundled skill link (`prowl skills install`) that Git really ignores is not in the
+    // backup, so it is not a warning.
+    let ignored = found.contains { $0.hasPrefix("profiles/") } ? await ignoredSkillLinks() : []
+    let links = found.filter { !paths.isExcludedSkillLink($0, ignored: ignored) }
     let head = try await git(["rev-parse", "--verify", "--quiet", "HEAD"])
     // A cloned gitlink has an empty folder, so the index is the record of it.
     let staged = try await git(["ls-files", "--stage", "-z"])
@@ -165,10 +169,10 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
 
   // MARK: - Git state
 
-  func git(_ arguments: [String], timeout: TimeInterval = ConfigSyncShell.localTimeout) async throws
-    -> ConfigSyncProcessOutput
+  func git(_ arguments: [String], timeout: TimeInterval = ConfigSyncShell.localTimeout, input: Data = Data())
+    async throws -> ConfigSyncProcessOutput
   {
-    try await shell.git(arguments, repository: config, timeout: timeout)
+    try await shell.git(arguments, repository: config, timeout: timeout, input: input)
   }
 
   /// `MERGE_HEAD` of the merge in progress.
@@ -327,7 +331,9 @@ nonisolated public struct GitConfigSyncBackend: ConfigSyncBackend {
         lastRun: state?.lastRun, warnings: warnings)
     }
 
-    if operation == nil, unmerged.isEmpty { warnings += paths.profileFileWarnings(apply: false) }
+    if operation == nil, unmerged.isEmpty {
+      warnings += paths.profileFileWarnings(apply: false, ignoredSkillLinks: await ignoredSkillLinks())
+    }
     let remote: SyncRemoteStatus
     var pending: SyncPendingWork?
     if let origin {

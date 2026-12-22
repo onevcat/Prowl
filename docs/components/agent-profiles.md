@@ -249,7 +249,11 @@ separate login and usage, but also separate skills, global instructions
 (`CLAUDE.md` / `AGENTS.md`), and session history. The first launch is the
 sign-in moment — the agent's own TUI walks through login and the credentials
 land inside the profile home. Prowl never reads or copies them; use **Reveal
-Profile Files** to manage skills and instruction files there yourself. After
+Profile Files** to manage skills and instruction files there yourself. For Codex
+and Claude Code profiles, `prowl skills install` also links Prowl's bundled skills
+into the home (`--profile <name>` for one profile), so they stay current after an
+app update; launch the profile once first so that the home exists
+([`prowl skills`](cli.md#prowl-skills)). After
 the launched agent exits, a manually started agent in the same pane uses your
 default home and account — re-enter the profile's account by launching from
 the Agents menu again.

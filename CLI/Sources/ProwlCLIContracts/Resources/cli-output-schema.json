@@ -4315,6 +4315,158 @@
         }
       ]
     },
+    "skillsProfileReason": {
+      "enum": [
+        "home_missing",
+        "home_unsafe",
+        "skills_unsafe",
+        "sync_unavailable",
+        "tracked",
+        "source_not_app",
+        "not_ignored",
+        "occupied"
+      ]
+    },
+    "skillProfileStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "runtime",
+            "path",
+            "status",
+            "synced"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "not_installed",
+                "installed"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "runtime",
+            "path",
+            "status",
+            "synced",
+            "destination"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "installed_different_source",
+                "broken"
+              ]
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "runtime",
+            "path",
+            "status",
+            "synced",
+            "reason"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "skipped",
+                "conflict"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/skillsProfileReason"
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
     "skillsListSkill": {
       "type": "object",
       "additionalProperties": false,
@@ -4350,6 +4502,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/skillTargetStatus"
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillProfileStatus"
           }
         }
       }
@@ -4410,6 +4568,161 @@
         }
       }
     },
+    "skillsProfileChangeResult": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/skillsChangeResult"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "skill",
+            "target",
+            "path",
+            "before",
+            "after",
+            "reason"
+          ],
+          "properties": {
+            "skill": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "before": {
+              "const": "installed_different_source"
+            },
+            "after": {
+              "const": "installed_different_source"
+            },
+            "reason": {
+              "enum": [
+                "occupied",
+                "tracked"
+              ]
+            },
+            "destination": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "skillsProfileChange": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "runtime",
+            "path",
+            "synced",
+            "status",
+            "results"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "status": {
+              "const": "ok"
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/skillsProfileChangeResult"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "runtime",
+            "path",
+            "synced",
+            "status",
+            "results",
+            "reason",
+            "message"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "runtime": {
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "status": {
+              "enum": [
+                "skipped",
+                "conflict"
+              ]
+            },
+            "results": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "reason": {
+              "$ref": "#/$defs/skillsProfileReason"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
     "skillsChangeData": {
       "type": "object",
       "additionalProperties": false,
@@ -4440,6 +4753,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/skillsChangeResult"
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/skillsProfileChange"
           }
         },
         "note": {

@@ -104,7 +104,9 @@ extension GitConfigSyncBackend {
         result = SyncPullResult(result: .mergeCompleted, incomingCommits: 0, incomingPaths: [])
       }
       pullResult = result
-      if !dryRun { run.warnings += paths.profileFileWarnings(apply: true) }
+      if !dryRun {
+        run.warnings += paths.profileFileWarnings(apply: true, ignoredSkillLinks: await ignoredSkillLinks())
+      }
     }
     var pushResult: SyncPushResult?
     if action != .pull {
@@ -340,8 +342,26 @@ extension GitConfigSyncBackend {
       throw ConfigSyncError(
         ConfigSyncErrorCode.ignoredFileInTheWay,
         "The remote has files at the place of files that Git ignores on this Mac: "
-          + "\(collisions.joined(separator: ", ")). Move them away, or stop ignoring them, then pull again.")
+          + "\(collisions.joined(separator: ", ")). Move them away, or stop ignoring them, then pull again."
+          + skillLinkHint(collisions))
     }
+  }
+
+  /// A collision with a bundled skill link of `prowl skills install` (a link with its exact exclude
+  /// line) names the command that removes it.
+  private func skillLinkHint(_ collisions: [String]) -> String {
+    let links = Set(paths.excludedSkillLinkCandidates())
+    let profiles = paths.savedProfiles()
+    let hints = collisions.filter(links.contains).map { path in
+      // The command names the UUID: a name can repeat, and the shell would read quotes or `$` in it.
+      let directory = path.split(separator: "/").map(String.init)[1]
+      let profile = profiles.first { $0.directory == directory }
+      let id = profile?.id.uuidString ?? directory
+      let owner = profile.map { " of profile \"\($0.name)\"" } ?? ""
+      return " \(path) is a bundled skill link\(owner) from `prowl skills install`; "
+        + "`prowl skills uninstall --profile \(id)` removes it."
+    }
+    return hints.joined()
   }
 
   // MARK: - Continuation

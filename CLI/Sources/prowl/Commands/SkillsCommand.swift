@@ -13,6 +13,8 @@ struct SkillsCommand: ParsableCommand {
       Runs locally against the skills bundled with this Prowl app; it never contacts or launches \
       the app. Targets: claude (~/.claude/skills), codex (~/.codex/skills), agents (~/.agents/skills),
       devin (~/.config/devin/skills), antigravity (~/.gemini/antigravity-cli/skills), trae (~/.trae/skills).
+      User scope also covers the Dedicated Homes of Claude Code and Codex profiles \
+      (~/.prowl/agent-profiles/<id>/skills); --profile <id|name> selects only those homes.
       """,
     subcommands: [
       SkillsListCommand.self,
@@ -28,6 +30,8 @@ struct SkillsChangeRequest: Equatable {
   var targetIDs: [String] = []
   var scope: ProwlSkillScope = .user
   var projectPath: String?
+  /// `--profile` references (UUID or name). When set, only these Dedicated Homes are changed.
+  var profiles: [String] = []
 }
 
 struct SkillsChangeOptions: ParsableArguments {
@@ -59,11 +63,22 @@ struct SkillsChangeOptions: ParsableArguments {
   @Option(name: .long, help: "Project root for --scope project. Defaults to the Git root of the current directory.")
   var path: String?
 
+  @Option(
+    name: .long,
+    parsing: .singleValue,
+    help: "Profile id or name (repeatable): change only the Dedicated Home of that Claude Code or Codex profile."
+  )
+  var profile: [String] = []
+
   func makeRequest() throws -> SkillsChangeRequest {
     if path != nil, scope != .project {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: "--path requires --scope project.")
     }
-    return SkillsChangeRequest(skillIDs: skills, targetIDs: target, scope: scope.value, projectPath: path)
+    if !profile.isEmpty, scope == .project {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "--profile works only with user scope.")
+    }
+    return SkillsChangeRequest(
+      skillIDs: skills, targetIDs: target, scope: scope.value, projectPath: path, profiles: profile)
   }
 }
 

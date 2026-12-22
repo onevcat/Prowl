@@ -104,14 +104,16 @@ nonisolated public struct ConfigSyncShell: Sendable {
   /// Git never finds a different repository.
   /// `extra` sets variables after the inherited `GIT_*` ones are removed (for example a temporary
   /// `GIT_INDEX_FILE` of a dry run).
+  /// `input` is the standard input of the process (for example the paths of `check-ignore --stdin`).
   public func git(
-    _ arguments: [String], repository: URL, timeout: TimeInterval = Self.localTimeout, extra: [String: String] = [:]
+    _ arguments: [String], repository: URL, timeout: TimeInterval = Self.localTimeout, extra: [String: String] = [:],
+    input: Data = Data()
   ) async throws -> ConfigSyncProcessOutput {
     let path = repository.path(percentEncoded: false).trimmingSuffix("/")
     return try await run(
       gitPath, ["--git-dir=\(path)/.git", "--work-tree=\(path)"] + Self.repositoryConfig + arguments,
       directory: repository,
-      ceiling: repository.deletingLastPathComponent(), timeout: timeout, extra: extra)
+      ceiling: repository.deletingLastPathComponent(), timeout: timeout, extra: extra, input: input)
   }
 
   /// `git` outside a repository (`ls-remote`, `clone`, `init`), from a folder that is not in one.
@@ -141,14 +143,14 @@ nonisolated public struct ConfigSyncShell: Sendable {
 
   private func run(
     _ executable: String, _ arguments: [String], directory: URL, ceiling: URL?, timeout: TimeInterval,
-    extra: [String: String] = [:]
+    extra: [String: String] = [:], input: Data = Data()
   ) async throws -> ConfigSyncProcessOutput {
     let configuration = WorkflowScriptExecutor.Configuration(
       executable: executable, arguments: arguments, directory: directory,
       environment: environment(ceiling: ceiling).merging(extra) { $1 }
     ).limits(timeout: timeout)
     do {
-      let result = try await WorkflowScriptExecutor.run(configuration, request: Data())
+      let result = try await WorkflowScriptExecutor.run(configuration, request: input)
       return ConfigSyncProcessOutput(
         succeeded: true, stdout: Self.text(result.stdout),
         stderr: Self.text(result.stderr))

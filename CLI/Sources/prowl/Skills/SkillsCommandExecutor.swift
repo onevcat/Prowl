@@ -8,6 +8,10 @@ struct SkillsCommandExecutor {
   let skills: [BundledSkill]
   let userRoot: URL
   let currentDirectory: URL
+  /// The data root of Dedicated Homes (`~/.prowl`); `nil` leaves profile homes out.
+  var dataPaths: ConfigSyncPaths?
+  /// `git` for the tracked check of a synced skills folder.
+  var configGit: ProfileSkillHomes.Git = ProfileSkillHomes.liveGit
 
   static let projectScopeNote =
     "Project-scope skill links are absolute paths specific to this Mac. Prowl never edits Git state; "
@@ -30,7 +34,8 @@ struct SkillsCommandExecutor {
     return Self(
       skills: skills,
       userRoot: home.standardizedFileURL,
-      currentDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+      currentDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory),
+      dataPaths: ConfigSyncPaths.current(environment: environment)
     )
   }
 
@@ -43,6 +48,7 @@ struct SkillsCommandExecutor {
   // MARK: - Commands
 
   func list() throws -> SkillsCommandPayload {
+    let homes = profileHomes.map { homes in homes.eligibleProfiles().map { homes.inspect($0, skills: [], for: .list) } } ?? []
     let listed = skills.map { skill in
       SkillsCommandSkill(
         id: skill.id,
@@ -59,17 +65,24 @@ struct SkillsCommandExecutor {
             status: SkillsCommandStatus(status.status),
             destination: status.status.destination
           )
-        }
+        },
+        profiles: homes.map { profileStatus($0, skill: skill) }
       )
     }
     return .list(SkillsListPayload(skills: listed))
   }
 
   func install(_ request: SkillsChangeRequest) throws -> SkillsCommandPayload {
+    if !request.profiles.isEmpty {
+      return .install(try changeNamedProfiles(request, removing: false))
+    }
     let root = try resolveRoot(request)
     let selectedSkills = try resolveSkills(request.skillIDs, installing: true)
-    let targets = try resolveTargets(request.targetIDs, scope: request.scope, root: root, requireDetected: true)
+    let profiles = request.scope == .user ? profilesInScope(request.targetIDs) : []
+    let targets = try resolveTargets(
+      request.targetIDs, scope: request.scope, root: root, requireDetected: profiles.isEmpty)
     let pairs = try prepare(skills: selectedSkills, targets: targets, scope: request.scope, root: root)
+    let homes = inspect(profiles, skills: selectedSkills, for: .install)
 
     let results = try pairs.map { pair in
       // Re-read the slot right before acting: targets whose skills directories alias the same
@@ -98,14 +111,20 @@ struct SkillsCommandExecutor {
         after: SkillsCommandStatus(after.status)
       )
     }
-    return .install(changePayload(scope: request.scope, root: root, results: results))
+    let changes = try apply(homes, skills: selectedSkills, removing: false)
+    return .install(changePayload(scope: request.scope, root: root, results: results, profiles: changes))
   }
 
   func uninstall(_ request: SkillsChangeRequest) throws -> SkillsCommandPayload {
+    if !request.profiles.isEmpty {
+      return .uninstall(try changeNamedProfiles(request, removing: true))
+    }
     let root = try resolveRoot(request)
     let selectedSkills = try resolveSkills(request.skillIDs, installing: false)
+    let profiles = request.scope == .user ? profilesInScope(request.targetIDs) : []
     let targets = try resolveTargets(request.targetIDs, scope: request.scope, root: root, requireDetected: false)
     let pairs = try prepare(skills: selectedSkills, targets: targets, scope: request.scope, root: root)
+    let homes = inspect(profiles, skills: selectedSkills, for: .uninstall)
 
     let results = try pairs.map { pair in
       // Re-read the slot right before acting; an aliased target may already be empty.
@@ -130,7 +149,8 @@ struct SkillsCommandExecutor {
         after: SkillsCommandStatus(after.status)
       )
     }
-    return .uninstall(changePayload(scope: request.scope, root: root, results: results))
+    let changes = try apply(homes, skills: selectedSkills, removing: true)
+    return .uninstall(changePayload(scope: request.scope, root: root, results: results, profiles: changes))
   }
 
   func path(skillID: String) throws -> SkillsCommandPayload {
@@ -284,17 +304,203 @@ struct SkillsCommandExecutor {
     }
   }
 
-  private func changePayload(scope: ProwlSkillScope, root: URL, results: [SkillsCommandResult]) -> SkillsChangePayload {
+  private func changePayload(
+    scope: ProwlSkillScope,
+    root: URL,
+    results: [SkillsCommandResult],
+    profiles: [SkillsCommandProfileChange]
+  ) -> SkillsChangePayload {
     SkillsChangePayload(
       scope: scope,
       root: displayPath(root),
       results: results,
+      profiles: scope == .user ? profiles : nil,
       note: scope == .project ? Self.projectScopeNote : nil
     )
   }
 
   private func displayPath(_ url: URL) -> String {
     url.path(percentEncoded: false).trimmingTrailingPathSeparator()
+  }
+}
+
+// MARK: - Dedicated Homes
+
+extension SkillsCommandExecutor {
+  private var profileHomes: ProfileSkillHomes? {
+    dataPaths.map { ProfileSkillHomes(paths: $0, git: configGit) }
+  }
+
+  /// Without `--target`, every eligible profile; with it, the profiles whose runtime target is
+  /// selected. Profile homes do not depend on the detection of user targets.
+  private func profilesInScope(_ targetIDs: [String]) -> [ProfileSkillHomes.Profile] {
+    let profiles = profileHomes?.eligibleProfiles() ?? []
+    guard !targetIDs.isEmpty else { return profiles }
+    return profiles.filter { targetIDs.contains($0.target.id) }
+  }
+
+  private func inspect(
+    _ profiles: [ProfileSkillHomes.Profile],
+    skills: [BundledSkill],
+    for operation: ProfileSkillHomes.Operation
+  ) -> [ProfileSkillHomes.Home] {
+    guard let homes = profileHomes else { return [] }
+    return profiles.map { homes.inspect($0, skills: skills, for: operation) }
+  }
+
+  /// Each home stands alone: a home with a problem is reported and left as it is.
+  private func apply(
+    _ homes: [ProfileSkillHomes.Home],
+    skills: [BundledSkill],
+    removing: Bool
+  ) throws -> [SkillsCommandProfileChange] {
+    guard let profileHomes else { return [] }
+    return try homes.map { home in
+      guard home.problem == nil else { return profileChange(home) }
+      do {
+        let results =
+          removing ? try profileHomes.uninstall(home, skills: skills) : try profileHomes.install(home, skills: skills)
+        return profileChange(home, results: results)
+      } catch let error as ExitError {
+        throw error
+      } catch {
+        throw ExitError(
+          code: CLIErrorCode.skillsFailed,
+          message: "Failed to change the skills of profile '\(home.profile.name)' in "
+            + "\(ProfileSkillHomes.display(home.skillsDirectory)): \(error.localizedDescription)"
+        )
+      }
+    }
+  }
+
+  /// `--profile`: only the named homes, all or nothing; the user home is not touched.
+  private func changeNamedProfiles(_ request: SkillsChangeRequest, removing: Bool) throws -> SkillsChangePayload {
+    guard request.scope == .user, request.projectPath == nil else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "--profile works only with user scope.")
+    }
+    let skills = try resolveSkills(request.skillIDs, installing: !removing)
+    if let unknown = request.targetIDs.first(where: { SkillInstallTarget.target(id: $0) == nil }) {
+      throw ExitError(
+        code: CLIErrorCode.targetNotFound,
+        message: "Unknown target '\(unknown)'. Supported targets: "
+          + SkillInstallTarget.all.map(\.id).joined(separator: ", ") + "."
+      )
+    }
+    let profiles = try resolveProfiles(request.profiles)
+    if !request.targetIDs.isEmpty,
+      let excluded = profiles.first(where: { !request.targetIDs.contains($0.target.id) })
+    {
+      throw ExitError(
+        code: CLIErrorCode.invalidArgument,
+        message: "Profile '\(excluded.summary.name)' runs \(excluded.target.id), but --target does not select "
+          + "\(excluded.target.id). Add --target \(excluded.target.id) or leave out --target."
+      )
+    }
+    let homes = inspect(profiles, skills: skills, for: removing ? .uninstall : .install)
+    let problems = homes.compactMap { home in home.problem.map { (home, $0) } }
+    if !problems.isEmpty {
+      let onlyMissing = problems.allSatisfy { $0.1.reason == .homeMissing }
+      throw ExitError(
+        code: onlyMissing ? CLIErrorCode.pathNotFound : CLIErrorCode.installConflict,
+        message: problems.map { "Profile '\($0.0.profile.name)': \($0.1.message)" }.joined(separator: " ")
+          + " Nothing was changed."
+      )
+    }
+    let changes = try apply(homes, skills: skills, removing: removing)
+    return changePayload(scope: .user, root: userRoot, results: [], profiles: changes)
+  }
+
+  /// An exact UUID (any case), else an exact name. The profile must have a Dedicated Home with
+  /// bundled skill links.
+  private func resolveProfiles(_ references: [String]) throws -> [ProfileSkillHomes.Profile] {
+    let saved = dataPaths?.savedProfiles() ?? []
+    var selected: Set<UUID> = []
+    for reference in references {
+      let matches: [SavedProfileSummary]
+      if let id = UUID(uuidString: reference), let profile = saved.first(where: { $0.id == id }) {
+        matches = [profile]
+      } else {
+        matches = saved.filter { $0.name == reference }
+      }
+      guard let profile = matches.first else {
+        throw ExitError(
+          code: CLIErrorCode.targetNotFound,
+          message: "No profile matches '\(reference)'. Run 'prowl profiles list' to see the profiles."
+        )
+      }
+      guard matches.count == 1 else {
+        throw ExitError(
+          code: CLIErrorCode.targetNotUnique,
+          message: "'\(reference)' matches \(matches.count) profiles. Use one of these ids: "
+            + matches.map(\.id.uuidString).joined(separator: ", "),
+          details: try? RawJSON(
+            encoding: SkillsProfileCandidatesDetails(
+              candidates: matches.map { .init(id: $0.id.uuidString, name: $0.name, runtime: $0.runtime) }))
+        )
+      }
+      guard ProfileSkillHomes.eligible(profile) != nil else {
+        throw ExitError(code: CLIErrorCode.invalidArgument, message: Self.ineligibleMessage(profile))
+      }
+      selected.insert(profile.id)
+    }
+    return saved.filter { selected.contains($0.id) }.compactMap(ProfileSkillHomes.eligible)
+  }
+
+  private static func ineligibleMessage(_ profile: SavedProfileSummary) -> String {
+    if !profile.bindsDedicatedHome {
+      return "Profile '\(profile.name)' has no Dedicated Home, so its agent reads the skills of your home folder. "
+        + "Install there with --target instead of --profile."
+    }
+    if ProfileSkillHomes.target(for: profile) == nil {
+      return "Profile '\(profile.name)' runs \(profile.runtime). Prowl links bundled skills into the Dedicated Homes "
+        + "of Claude Code and Codex profiles only."
+    }
+    return "Profile \(profile.id.uuidString) has no name. Give it a name in Settings, then try again."
+  }
+
+  private func profileStatus(_ home: ProfileSkillHomes.Home, skill: BundledSkill) -> SkillsCommandProfileStatus {
+    func entry(
+      path: String, _ status: SkillsProfileStatus, reason: SkillsProfileReason? = nil, destination: String? = nil
+    ) -> SkillsCommandProfileStatus {
+      SkillsCommandProfileStatus(
+        id: home.profile.id.uuidString, name: home.profile.name, runtime: home.target.id, path: path,
+        status: status, synced: home.synced, reason: reason, destination: destination)
+    }
+    let slotPath = ProfileSkillHomes.display(home.skillsDirectory.appending(path: skill.id))
+    if let problem = home.problem {
+      return entry(path: slotPath, problem.status == .skipped ? .skipped : .conflict, reason: problem.reason)
+    }
+    guard let profileHomes else { return entry(path: slotPath, .notInstalled) }
+    if home.synced, !profileHomes.hasAppSource(skill) {
+      return entry(path: slotPath, .conflict, reason: .sourceNotApp)
+    }
+    let (path, slot) = profileHomes.slot(home, skill: skill)
+    switch slot {
+    case .absent: return entry(path: path, .notInstalled)
+    case .installed: return entry(path: path, .installed)
+    case .otherApp(let destination), .otherSpelling(let destination):
+      return entry(path: path, .installedDifferentSource, destination: destination)
+    case .broken(let destination): return entry(path: path, .broken, destination: destination)
+    case .foreignLink, .realItem, .tracked:
+      return entry(path: path, .conflict, reason: slot.kept?.reason, destination: slot.kept?.destination)
+    }
+  }
+
+  private func profileChange(
+    _ home: ProfileSkillHomes.Home,
+    results: [SkillsCommandResult] = []
+  ) -> SkillsCommandProfileChange {
+    SkillsCommandProfileChange(
+      id: home.profile.id.uuidString,
+      name: home.profile.name,
+      runtime: home.target.id,
+      path: ProfileSkillHomes.display(home.skillsDirectory),
+      synced: home.synced,
+      status: home.problem?.status ?? .done,
+      reason: home.problem?.reason,
+      message: home.problem?.message,
+      results: results
+    )
   }
 }
 
