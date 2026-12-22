@@ -619,16 +619,13 @@ struct MirrorHostConversationTests {
     let port: UInt16
     let peer: Peer
     let transcript: URL
-    private let suite: String
-    private let defaults: UserDefaults
+    private let suite = TestDefaultsSuite()
 
     init(transcript lines: [String], agent: DetectedAgent? = .claude) async throws {
       transcript = try Self.temporaryTranscript(lines)
       source.setAgent(agent, transcript: transcript)
-      suite = "MirrorHostConversationTests-\(UUID())"
-      defaults = try #require(UserDefaults(suiteName: suite))
       host = MirrorHost(
-        source: source, defaults: defaults, enabled: true, loadIdentity: { MirrorHostConversationTests.identity },
+        source: source, defaults: suite.defaults, enabled: true, loadIdentity: { MirrorHostConversationTests.identity },
         saveIdentity: { _ in })
       host.address = "127.0.0.1"
       host.port = String(try MirrorTestPort.unusedPort())
@@ -640,7 +637,7 @@ struct MirrorHostConversationTests {
     func tearDown() {
       peer.connection.close()
       host.stop()
-      defaults.removePersistentDomain(forName: suite)
+      suite.remove()
       try? FileManager.default.removeItem(at: transcript)
     }
 

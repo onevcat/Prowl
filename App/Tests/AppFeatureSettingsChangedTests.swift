@@ -269,7 +269,5 @@ struct AppFeatureSettingsChangedTests {
 }
 
 extension UserDefaults {
-  fileprivate nonisolated(unsafe) static let appFeatureSettingsChangedTests = UserDefaults(
-    suiteName: "com.onevcat.Prowl.AppFeatureSettingsChangedTests"
-  )!
+  fileprivate nonisolated(unsafe) static let appFeatureSettingsChangedTests = TestDefaultsSuite().defaults
 }

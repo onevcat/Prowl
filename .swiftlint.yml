@@ -56,3 +56,10 @@ custom_rules:
     message: "Do not interpolate an error into a log message. ProwlLogger writes the message as public data. Use warning(_:error:) or warning(_:privateDetail:)."
     severity: error
     included: "App/Sources/.*\\.swift"
+  test_defaults_suite:
+    name: "Test Defaults Suite"
+    regex: 'UserDefaults(?:\.init)?\(\s*suiteName\s*:'
+    message: "Use TestDefaultsSuite. A named suite leaves a file in ~/Library/Preferences after each test run."
+    severity: error
+    included: "App/Tests/.*\\.swift"
+    excluded: "App/Tests/TestDefaultsSuite\\.swift"
