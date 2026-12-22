@@ -573,19 +573,22 @@ steps:
         path = self.app.data / "state/coordination.sqlite"
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
         try:
-            # Agent records (A6a) have their own unit tests; the scenario covers dispatches and messages.
+            # Agent records (A6a) and workflow runs (A7) have their own unit tests; the scenario covers
+            # dispatches and messages.
             log = db.execute("SELECT kind, record_id, actor FROM events WHERE kind NOT LIKE 'agent.%' "
-                             "ORDER BY sequence").fetchall()
+                             "AND kind NOT LIKE 'run.%' ORDER BY sequence").fetchall()
             rows = dict(db.execute("SELECT id, state FROM dispatches"))
             held = {row[0] for row in db.execute("SELECT id FROM held_messages")}
             records = {json.loads(body)["last_pane"].upper(): (state, detail)
                        for body, state, detail in db.execute("SELECT body, state, detail FROM agents")}
+            runs = {row[0] for row in db.execute("SELECT state FROM workflow_runs")}
         finally:
             db.close()
         require(held == set(self.held.values()), (held, self.held))
         # Each stub starts from the Profile, so each pane has a record; a restart ends them all.
         require({pane.upper() for pane in self.panes.values()} <= records.keys(), (records, self.panes))
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
+        require(not self.restarted or not runs & {"running", "needs_attention"}, runs)
         require(len(log) == len(self.expected), (log, self.expected))
         for index, ((kind, key, actor), (event, alias)) in enumerate(zip(log, self.expected)):
             if event.startswith("message."):

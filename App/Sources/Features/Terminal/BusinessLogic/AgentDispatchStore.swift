@@ -297,6 +297,8 @@ final class AgentDispatchStore {
   var giverAgentID: (UUID) -> String? = { _ in nil }
   private var fallbackReasons: [String: String] = [:]
   let coordination: CoordinationStore?
+  /// Another app process owns the store of this data folder.
+  private(set) var isStoreOccupied = false
   private let capacity: Int
   private let now: @MainActor () -> Date
   private let makeID: @MainActor () -> String
@@ -327,6 +329,9 @@ final class AgentDispatchStore {
       return AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: baseDirectory))
     } catch CoordinationStore.Failure.occupied {
       appLogger.warning("Another Prowl instance owns coordination. Dispatch receipts are in memory only.")
+      let store = AgentDispatchStore()
+      store.isStoreOccupied = true
+      return store
     } catch {
       appLogger.warning("Cannot open coordination storage. Dispatch receipts are in memory only.", error: error)
     }

@@ -6,6 +6,5 @@ nonisolated public enum WorkflowSizeLimits {
   public static let launchPrompt = 128 * 1024
   public static let bundle = 64 * 1024 * 1024
   public static let bundleEntries = 8192
-  public static let historyMetadata = 64 * 1024
   public static let transportFrame = payload * 6 + 64 * 1024
 }

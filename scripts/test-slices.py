@@ -15,7 +15,8 @@ SUPPORT = {
     "GitExecutable+Testing.swift", "HeldLookup.swift", "MirrorTestDefaults.swift",
     "MirrorTestPort.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
     "SkillInstallFixture.swift", "TemporaryProfileFolder.swift", "TemporaryProjectDirectory.swift",
-    "TestDefaultsSuite.swift", "TestStoreRealWork.swift", "TestWaiting.swift", "WritableKeyPath+Sendable.swift",
+    "TestDefaultsSuite.swift", "TestStoreRealWork.swift", "TestWaiting.swift",
+    "WorkflowRunStore+TestSupport.swift", "WritableKeyPath+Sendable.swift",
 }
 
 # Keep files that share internal fixtures together. Spread the slow suites across

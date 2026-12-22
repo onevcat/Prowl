@@ -7,6 +7,7 @@ struct WorkflowStepHistoryDetailView: View {
   let directory: URL?
   let livePaneIDs: Set<UUID>
   let liveRun: WorkflowRun?
+  var canDelete = true
   let onIntent: (WorkflowRunPanelIntent) -> Void
   let onOutput: (WorkflowHistoryOutputIntent) -> Void
   var onDelete: () -> Void = {}
@@ -197,7 +198,7 @@ struct WorkflowStepHistoryDetailView: View {
             onInteraction()
             confirmsDelete = true
           }
-          .disabled(!record.run.status.isTerminal)
+          .disabled(!record.run.status.isTerminal || !canDelete)
           .help("Remove this finished run from Workflow History")
         } label: {
           Image(systemName: "ellipsis").accessibilityLabel("More run actions")

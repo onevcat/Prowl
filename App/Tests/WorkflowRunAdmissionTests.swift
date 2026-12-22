@@ -316,7 +316,7 @@ struct WorkflowRunAdmissionTests {
     #expect(
       run.phase == .injecting(ordinal: 1), "self-initiated: the activation opens without typing")
     #expect(fixture.plannedProfiles == ["Codex"])
-    let record = try admitted.session.store.readRecord(runID: run.id)
+    let record = try admitted.session.store.read(run)
     #expect(record.run.status.state == "running")
     #expect(record.bindings["reviewer"]?.profile?.name == "Codex")
   }
@@ -563,6 +563,24 @@ struct WorkflowRunAdmissionTests {
     }
     withDependencies {
       $0[WorkflowHistoryStorageKey.self] = storage
+    } operation: {
+      #expect(
+        code(
+          admit(
+            fixture, workflow: "review", pane: fixture.authorPane, roles: ["partner=p2"]))
+          == CLIErrorCode.workflowFailed)
+    }
+    #expect(try storage.directories().isEmpty)
+  }
+
+  @Test func failedRowLeavesNoHistory() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    try fixture.write(Self.review, to: "review")
+    let storage = WorkflowHistoryStorage(baseURL: fixture.root.appending(path: "history"))
+    withDependencies {
+      $0[WorkflowHistoryStorageKey.self] = storage
+      $0[WorkflowRunIndexClient.self].save = { _ in throw CoordinationStore.Failure.database }
     } operation: {
       #expect(
         code(

@@ -342,7 +342,7 @@ struct WorkflowRunHarnessTests {
     #expect(
       try String(contentsOf: runDirectory.appending(path: "deliveries/round_findings.md"), encoding: .utf8)
         == "# Findings\nnone\n")
-    let record = try harness.store.readRecord(runID: harness.run.id)
+    let record = try harness.store.read(harness.run)
     #expect(record.run.status.state == "completed")
     #expect(record.invocations.map(\.ordinal) == [1, 2, 3, 4])
     #expect(
@@ -380,7 +380,7 @@ struct WorkflowRunHarnessTests {
     try await harness.user(.retry)
     #expect(harness.bridge.completed.map(\.dispatchID) == ["dispatch-1"])
     #expect(harness.launches.count == 1)
-    #expect(try harness.store.readRecord(runID: harness.run.id).deliveries["brief"]?.ordinal == 1)
+    #expect(try harness.store.read(harness.run).deliveries["brief"]?.ordinal == 1)
   }
 
   @Test func aProvisionalDeliveryIsKeptOnDiskUntilTheUserAcceptsIt() async throws {
@@ -394,11 +394,11 @@ struct WorkflowRunHarnessTests {
     #expect(harness.launches.isEmpty)
     let brief = harness.store.directory(for: harness.run.id).appending(path: "deliveries/brief.md")
     #expect(try String(contentsOf: brief, encoding: .utf8) == "## Scope\nonly\n")
-    #expect(try harness.store.readRecord(runID: harness.run.id).run.status.attention?.issues == ["missing_sections"])
+    #expect(try harness.store.read(harness.run).run.status.attention?.issues == ["missing_sections"])
     try await harness.user(.acceptDelivery(verdict: nil))
     #expect(harness.bridge.completed.map(\.dispatchID) == ["dispatch-1"])
     #expect(harness.launches.count == 1)
-    #expect(try harness.store.readRecord(runID: harness.run.id).deliveries["brief"]?.ordinal == 1)
+    #expect(try harness.store.read(harness.run).deliveries["brief"]?.ordinal == 1)
   }
 
   @Test func cancelAbandonsThePendingActivationAndKeepsDeliveries() async throws {
@@ -411,7 +411,7 @@ struct WorkflowRunHarnessTests {
     #expect(harness.bridge.abandoned.map(\.dispatchID) == ["dispatch-2"])
     #expect(
       harness.bridge.abandoned[0].reason == "Workflow run \(harness.run.id.uuidString) cancelled at step 'launch'.")
-    #expect(try harness.store.readRecord(runID: harness.run.id).run.status.state == "cancelled")
+    #expect(try harness.store.read(harness.run).run.status.state == "cancelled")
     #expect(
       FileManager.default.fileExists(
         atPath: harness.store.directory(for: harness.run.id).appending(path: "deliveries/brief.md").path(
@@ -445,7 +445,7 @@ struct WorkflowRunHarnessTests {
       harness.typedLines.last?.line.hasPrefix(
         "[Prowl] When your work for this step is fully complete, finish with: PROWL_WORKFLOW_TOKEN=TOKEN-1") == true)
     try await harness.watchdog(.attention(.idleWithoutDelivery))
-    #expect(try harness.store.readRecord(runID: harness.run.id).run.status.state == "needs_attention")
+    #expect(try harness.store.read(harness.run).run.status.state == "needs_attention")
     try await harness.user(.keepWaiting)
     #expect(harness.watchdogs.last?.nudgedAlready == true)
     _ = try await harness.deliver(token: "TOKEN-1", body: "## Scope\nx\n## Claims\ny")
@@ -463,7 +463,7 @@ struct WorkflowRunHarnessTests {
     #expect(try #require(harness.launches.first).prompt.hasPrefix("Take over.\n"))
     #expect(!harness.launches[0].expectsDelivery)
     #expect(harness.notifications == ["Handed off to Pi Reviewer"])
-    let record = try harness.store.readRecord(runID: harness.run.id)
+    let record = try harness.store.read(harness.run)
     #expect(record.skippedDeliveries == ["brief": "brief"])
     #expect(record.actions["transition"]?["output"] != nil)
   }
