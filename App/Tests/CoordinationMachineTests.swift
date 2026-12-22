@@ -292,8 +292,8 @@ private final class CoordinationHarness {
     let command: TaskInput
     switch action[0] {
     case "inspect": command = .init(action: .read, id: id)
-    case "move":
-      let target = try #require(bindings[action[2]])
+    case "move", "move-to-giver":
+      let target = try #require(bindings[action[0] == "move" ? action[2] : role])
       command = .init(
         action: .move, id: id, assignment: task.assignment, submission: task.number,
         destination: target.surfaceID.uuidString)
@@ -307,6 +307,10 @@ private final class CoordinationHarness {
     let response = await handler.handle(
       envelope: .init(output: .json, command: .task(command)), context: .init(callerProcessID: 1))
     switch action[0] {
+    case "move-to-giver":
+      #expect(response.error?.code == CLIErrorCode.invalidArgument)
+      #expect(store.snapshot(dispatchID: id)?.binding?.task == task)
+      #expect(lines.isEmpty)
     case "holder-gone": #expect(response.error?.code == CLIErrorCode.taskHolderGone)
     case "unauthorized": #expect(response.error?.code == CLIErrorCode.dispatchSourceMismatch)
     case "stale": #expect(response.error?.code == CLIErrorCode.taskStaleAssignment)
@@ -404,7 +408,7 @@ private final class CoordinationHarness {
       store.surfaceClosed(surfaceID: target.surfaceID)
       states[action[1]] = nil
     case ("move", 3), ("holder-gone", 2), ("inspect", 2), ("return", 3), ("accept", 2), ("repeat-accept", 2),
-      ("unauthorized", 2), ("stale", 2):
+      ("unauthorized", 2), ("stale", 2), ("move-to-giver", 2):
       try await review(action, as: role, store: store)
     case ("wait", 2):
       try #require(receipts[action[1]] != nil)

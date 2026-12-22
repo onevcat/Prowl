@@ -64,7 +64,10 @@ await the store checks ownership and version again before applying the answer.
 
 A giver uses `task move <id> --to <pane> --assignment <n>`, including
 `--submission <s>` exactly when the task has a current submission. The target
-must be a different live local agent pane. No process starts. The giver and
+must be a different live local agent pane. Neither initial dispatch nor move
+can assign work to the giver's own pane. Both compare the resolved pane UUID.
+Interactive input and workflow steps keep their existing targeting rules.
+No process starts. The giver and
 original prompt stay with the task. A move writes one `dispatch.moved` event,
 changes the binding and increments the assignment once. A pending, interrupted
 or gone task keeps its last return reason. Accepted, cancelled and abandoned

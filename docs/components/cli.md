@@ -439,6 +439,7 @@ answer exists. Cancellation does not terminate a process. A submitted receipt
 remains readable. Outside Prowl there is no verified giver pane. Use
 `agents dispatch-abandon` for an open dispatch.
 
+The dispatching pane cannot assign a task to itself, either initially or on a move.
 If the holder leaves, move the same task to a live local agent with
 `prowl task move <id> --to p7 --assignment <n>`. Include `--submission <s>` for
 an existing answer. Moving a submission counts as one return. The former holder

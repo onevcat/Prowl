@@ -293,6 +293,31 @@ struct AgentDispatchCommandHandlerTests {
         == CLIErrorCode.targetNotUnique)
   }
 
+  @Test func dispatchCannotTargetItsGiverEvenThroughAnAlias() async {
+    let target = resolvedTarget()
+    var issued = false
+    var delivered: [String] = []
+    let handler = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(target) },
+      conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
+      issueDispatch: { _, _ in
+        issued = true
+        return .failure(.bindingMissing)
+      },
+      deliverPrompt: { _, text, _, _ in
+        delivered.append(text)
+        return .submitted(replacedDraft: nil)
+      })
+    await CoordinationStore.$actor.withValue("pane:" + surfaceID(of: target).uuidString) {
+      let refused = await handler.handle(envelope: dispatch(pane: "p1"))
+      #expect(refused.error?.code == CLIErrorCode.invalidArgument)
+      #expect(refused.error?.message.contains("another agent") == true)
+      #expect(!issued && delivered.isEmpty)
+      let input = await handler.handle(envelope: envelope(.agentsInput(.init(pane: "p1", prompt: "continue"))))
+      #expect(input.ok && delivered == ["continue"])
+    }
+  }
+
   @Test func dispatchNeedsADetectedAgentAndALiveSurface() async throws {
     let target = resolvedTarget()
     let absent = AgentDispatchCommandHandler(

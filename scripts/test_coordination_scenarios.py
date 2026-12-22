@@ -43,7 +43,8 @@ class ScenarioTests(unittest.TestCase):
 
     def test_review_needs_the_giver_and_the_current_answer(self):
         for trigger, action in [("revise", ["return", "x", ""]), ("approve", ["unauthorized", "x"]),
-                                ("again", ["accept", "x"]), ("transfer", ["move", "z", "worker"])]:
+                                ("again", ["accept", "x"]), ("transfer", ["move", "z", "worker"]),
+                                ("transfer", ["move", "z", "lead"])]:
             case = run.load_scenario("adjudicate")
             case["scripts"]["lead"][trigger][0] = action
             with self.subTest(trigger=trigger), self.assertRaises(AssertionError):

@@ -39,6 +39,7 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | --- | --- |
 | `["dispatch", "tests", "one", "inspect tests"]` | Deliver the task pointer to an idle or working pane and save its ID as `tests`. |
 | `["close", "worker"]` | Close the worker pane from the driver. |
+| `["move-to-giver", "z"]` | Try to move a submission to its giver and verify refusal without a write. |
 | `["holder-gone", "z"]` | Try to return a submission to a closed pane and verify refusal. |
 | `["move", "z", "backup"]` | Move the submission to another live agent and verify its pointer. |
 | `["list"]` | Read the caller identity from the process tree in the stub run. |

@@ -76,7 +76,7 @@ nonisolated struct CoordinationMachine {
 }
 
 nonisolated enum TaskReviewFailure: Error, Equatable {
-  case stale, invalid, limit, holderGone, full, invalidTarget
+  case stale, invalid, limit, holderGone, full, invalidTarget, giverTarget
   case alreadyDecided(TaskDecision)
   case failedAnswer
 }
@@ -167,6 +167,7 @@ extension CoordinationMachine {
     if input.action == .move {
       guard let destination = input.destination else { throw TaskReviewFailure.invalidTarget }
       let target = try moveTarget(destination)
+      guard task.giver != "pane:" + target.surfaceID.uuidString else { throw TaskReviewFailure.giverTarget }
       guard target.surfaceID != binding.surfaceID else { throw TaskReviewFailure.invalidTarget }
       binding = target
       task.lastMove = .init(fromAssignment: task.assignment, submission: input.submission, destination: destination)

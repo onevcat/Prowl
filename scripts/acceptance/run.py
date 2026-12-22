@@ -334,7 +334,7 @@ def validate(case):
                 target, = args
                 require(role == "driver" and target in roles and target not in closed, action)
                 closed.add(target)
-            elif op in ("inspect", "return", "move", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
+            elif op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
                 alias = args[0]
                 require(alias in receipts and len(args) == (2 if op in ("return", "move") else 1), action)
                 require(role == (owners[alias] if op == "unauthorized" else givers[alias]), action)
@@ -345,7 +345,7 @@ def validate(case):
                     require(args[1] and versions[alias] <= 2, action)
                     if op == "move":
                         target, key = args[1], "[Prowl] Task"
-                        require(target in roles and target not in closed and target != owners[alias], action)
+                        require(target in roles and target not in closed and target not in (owners[alias], role), action)
                         require(scripts[target][key] == [["state", "working"]], action)
                         used.add((target, key))
                         owners[alias] = target
@@ -638,12 +638,14 @@ steps:
                                      "--summary", args[1] if op == "complete" else self.summaries[alias]])
                 elif op == "inspect":
                     commands.append(["prowl", "task", "read", self.ids[args[0]]])
-                elif op in ("return", "move", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept"):
+                elif op in ("return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept"):
                     alias = args[0]
                     number = "1" if op == "stale" else str(self.versions[alias])
                     version = [self.ids[alias], "--assignment", number, "--submission", number]
                     if op == "holder-gone":
                         commands.append(["refuse-return", "revise", *version])
+                    elif op == "move-to-giver":
+                        commands.append(["refusal", "task", "move", *version, "--to", pane])
                     elif op == "move":
                         self.after_local_edit(args[1])
                         commands.append(["prowl", "task", "move", *version, "--to", self.panes[args[1]]])
@@ -673,7 +675,7 @@ steps:
             self.last_send[role] = time.monotonic()
 
         for op, *args in actions:
-            if pane and op in ("inspect", "return", "move", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept",
+            if pane and op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept",
                                "dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
@@ -738,6 +740,9 @@ steps:
                 app.run("close", target, "--force")
                 wait_for("The holder did not close", lambda: all(
                     item["pane"]["id"] != target for item in app.run("list")["items"]))
+            elif op == "move-to-giver":
+                require(result["error"]["code"] == "INVALID_ARGUMENT"
+                        and "another agent" in result["error"]["message"], result)
             elif op == "holder-gone":
                 require(result["error"]["code"] == "TASK_HOLDER_GONE", result)
             elif op in ("return", "move"):

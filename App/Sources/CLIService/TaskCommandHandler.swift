@@ -63,6 +63,11 @@ final class TaskCommandHandler: CommandHandler {
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
+      if input.action == .done || input.action == .fail {
+        return failure(
+          CLIErrorCode.dispatchSourceMismatch,
+          "This pane does not hold the task. It may have moved to another agent. Stop working on it.")
+      }
       return failure(CLIErrorCode.dispatchSourceMismatch, callerHint)
     } catch AgentDispatchStoreError.alreadyCompleted {
       return failure(CLIErrorCode.dispatchAlreadyCompleted, "The task was already answered differently.")
@@ -101,6 +106,8 @@ final class TaskCommandHandler: CommandHandler {
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "The task does not allow this decision.")
     case .limit:
       return CommandError(code: CLIErrorCode.taskReturnLimit, message: "The task has already been returned twice.")
+    case .giverTarget:
+      return CommandError(code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.giverTarget)
     case .invalidTarget:
       return CommandError(
         code: CLIErrorCode.invalidArgument, message: "Choose a different pane with a live local agent.")

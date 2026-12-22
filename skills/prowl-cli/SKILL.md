@@ -163,6 +163,9 @@ or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact
 if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
 Never guess from `PROWL_DISPATCH_ID`.
 
+Choose another agent's pane for dispatch or move. The giver cannot hold its own task.
+If a submission returns `DISPATCH_SOURCE_MISMATCH`, stop working on that task.
+
 In the dispatching pane, inspect `prowl task read <id> --json` before deciding.
 Check `.data.facts.head` and `.data.facts.changed_files` when present, then
 verify the result. The numbers apply to the entire checkout. Missing facts are

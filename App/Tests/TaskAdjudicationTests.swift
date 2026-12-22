@@ -221,6 +221,40 @@ struct TaskAdjudicationTests {
     #expect(try child() == nil)
   }
 
+  @Test func movingToTheGiverIsRefusedBeforeReassignmentOrDelivery() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let original = try #require(store.snapshot(dispatchID: id))
+    let target = AgentDispatchBinding(surfaceID: giver, target: Self.binding("lead").target, evidenceEpoch: UUID())
+    let queue = HeldMessageQueue(store: nil)
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) },
+      queue: queue, moveTarget: { _ in target }, available: { _ in true })
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p1")
+    let refusal = await handler.handle(
+      envelope: .init(output: .json, command: .task(move)), context: .init(callerProcessID: 1))
+    #expect(refusal.error?.code == CLIErrorCode.invalidArgument)
+    #expect(refusal.error?.message.contains("another agent") == true)
+    #expect(store.snapshot(dispatchID: id) == original)
+    #expect(!queue.holds(target: giver.uuidString))
+  }
+
+  @Test func aFormerHolderIsToldToStopAfterAMove() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    let backup = Self.binding("backup")
+    _ = try store.reviewTask(move, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) })
+    let done = TaskInput(action: .done, id: id, assignment: 1, summary: "late")
+    let refusal = await handler.handle(
+      envelope: .init(output: .json, command: .task(done)), context: .init(callerProcessID: 1))
+    #expect(refusal.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(refusal.error?.message.contains("Stop working") == true)
+    #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
+  }
+
   @Test func moveInvalidatesQueuedPointerAndReportsDelivery() async throws {
     let store = AgentDispatchStore()
     let id = try bind(store)

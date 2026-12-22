@@ -64,6 +64,7 @@ The optional `serves` field names the parent task. Dispatch and prompted create
 infer the only pending task held by the caller. With several, omitting `--serves`
 fails with `TASK_ID_REQUIRED`. An explicit ID outside that set is `INVALID_ARGUMENT`.
 
+Dispatch and move reject the giver's own pane with `INVALID_ARGUMENT`.
 Move takes a different live local agent pane and the same versions as cancel.
 It keeps the task ID and increments the assignment. A submitted move consumes
 one return. A pending, gone or interrupted move keeps the prior reason. Repeating

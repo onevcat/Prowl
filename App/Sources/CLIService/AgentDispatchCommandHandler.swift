@@ -7,6 +7,7 @@ struct DispatchTaskRequest {
   let prompt: String
   let serves: String?
 
+  static let giverTarget = "The giver cannot hold its own task. Choose another agent's pane."
   static let parentRequired = "This pane holds multiple tasks. Name one with --serves <id>."
   static let invalidParent = "The calling pane must hold the open task named by --serves."
 }
@@ -132,6 +133,9 @@ final class AgentDispatchCommandHandler: CommandHandler {
   private func dispatch(
     input: DispatchInput, target: TabResolvedTarget, policy: AgentDraftPolicy
   ) async -> CommandResponse {
+    if let pane = UUID(uuidString: target.paneID), CoordinationStore.actor == "pane:" + pane.uuidString {
+      return failure(code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.giverTarget)
+    }
     let snapshot = conditionSnapshot(target)
     if let refusal = remoteAgentRefusal(snapshot, target: target) { return refusal }
     let readiness = AgentInputReadiness.evaluate(snapshot) { nil }
