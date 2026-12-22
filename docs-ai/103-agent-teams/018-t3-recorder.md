@@ -3,7 +3,7 @@
 T3 records a run of real agents and turns it into a scenario file. It has two PRs: the export and
 the recording of commands, then the live run.
 
-## Part 1. Export and recording
+## Part 1. Export and recording (#1292)
 
 `prowl events export` returns the event rows of the coordination store in pages. It is experimental,
 it is not in the bundled skills, and it works in each build. An event names a record and holds no text.
