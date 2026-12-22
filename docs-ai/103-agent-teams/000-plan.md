@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-22 — [Submission notices](020-submission-notices.md). Give the sender of a task
+  versioned review commands and log the outcome of each Git sample.
 - 2026-12-22 — [A5b, part 1](019-questions.md) (#1293). Track questions separately from inbox
   reads. Route answers by agent ID and withdraw questions with their task.
 

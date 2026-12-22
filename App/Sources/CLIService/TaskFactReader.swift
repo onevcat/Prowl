@@ -19,9 +19,8 @@ nonisolated struct TaskFactReader: Sendable {
   }
 
   static func log(_ outcome: Outcome, elapsed: Duration) {
-    let parts = elapsed.components
-    let ms = parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000
-    ProwlLogger("TaskFacts").debug("result=\(outcome.rawValue) elapsed_ms=\(ms)")
+    let milliseconds = Int(elapsed / .milliseconds(1))
+    ProwlLogger("TaskFacts").debug("result=\(outcome.rawValue) elapsed_ms=\(milliseconds)")
   }
 
   var report: @Sendable (Outcome, Duration) -> Void = TaskFactReader.log
