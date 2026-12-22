@@ -133,7 +133,7 @@ struct QuestionTests {
       try store.markInboxDelivered(id: reminder.id, for: "b")
       try store.database.run("CREATE TRIGGER refuse BEFORE INSERT ON inbox_items BEGIN SELECT RAISE(ABORT, 'no'); END")
       store.offerQuestion = { _ in Issue.record("Published failed outcome") }
-      #expect(throws: CoordinationStore.Failure.database) { try store.questionTurnEnded(for: "b") }
+      #expect(throws: SQLiteFailure.self) { try store.questionTurnEnded(for: "b") }
       #expect(try store.question(id: "q").state == .open)
       try store.database.run("DROP TRIGGER refuse")
     }

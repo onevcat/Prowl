@@ -279,11 +279,7 @@ final class HeldMessageQueue {
     _ target: String, state: AgentDisplayState, canCountQuestionTurn: () -> Bool = { true }
   ) {
     if questionTurns.ended(target, state: state), let owner = inboxOwner(target) {
-      do {
-        try store?.questionTurnEnded(for: owner, canCount: canCountQuestionTurn)
-      } catch {
-        heldMessageLogger.warning("Could not advance questions at turn end.", error: error)
-      }
+      advanceQuestions(for: owner, canCount: canCountQuestionTurn)
     }
     switch state {
     case .working: working.insert(target)
@@ -475,6 +471,19 @@ final class HeldMessageQueue {
       #if DEBUG
         self?.checkpoint?.reached(.delivered)
       #endif
+    }
+  }
+
+  /// A turn ends once, so a lock must not lose it. The write waits behind a delivery that the
+  /// same lock stopped, because the turn counts only after that delivery.
+  private func advanceQuestions(for owner: String, canCount: () -> Bool) {
+    let failure = "Could not advance questions at turn end."
+    do {
+      try store?.questionTurnEnded(for: owner, canCount: canCount, isSubmitted: pendingWrites.contains) { gate, write in
+        save(id: "turn:" + gate, onFailure: failure, write)
+      }
+    } catch {
+      heldMessageLogger.warning(failure, error: error)
     }
   }
 

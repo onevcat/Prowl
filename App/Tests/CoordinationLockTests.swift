@@ -12,6 +12,7 @@ import Testing
 struct CoordinationLockTests {
   private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   private let pane = UUID()
+  private let asker = UUID()
 
   @Test func writeWaitsForAShortRead() throws {
     defer { try? FileManager.default.removeItem(at: root) }
@@ -94,6 +95,63 @@ struct CoordinationLockTests {
     #expect(try store.unreadInbox(for: "worker").allSatisfy { $0.state == .delivered })
   }
 
+  /// Both the delivery and the turn that ends after it wait for the lock. They must commit in order.
+  @Test func questionTurnCountsOnceTheReadEnds() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let queue = try questionQueue(store)
+    let reader = try Reader(root)
+    await queue.flushAll()
+    endTurn(queue)
+    endTurn(queue)
+    #expect(try store.unreadInbox(for: "b").map(\.state) == [.queued])
+    #expect(queue.isRetrying)
+    reader.release()
+    await queue.flushAll()
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+    #expect(try questionEvents(store) == ["question.asked", "question.reminded"])
+
+    // The delivered reminder now waits for its own turn, which a second lock stops.
+    let second = try Reader(root)
+    endTurn(queue)
+    #expect(try store.question(id: "q").state == .open)
+    second.release()
+    await queue.flushAll()
+    #expect(try store.question(id: "q").state == .noAnswer)
+    #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
+  }
+
+  @Test func heldQuestionTurnDoesNotOutliveAnAnswer() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let queue = try questionQueue(store)
+    await queue.flushAll()
+    let reader = try Reader(root)
+    endTurn(queue)
+    #expect(queue.isRetrying)
+    reader.release()
+    _ = try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue")
+    await queue.flushAll()
+    #expect(try questionEvents(store) == ["question.asked", "question.answered"])
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+  }
+
+  /// A read after the turn cannot make that turn count.
+  @Test func heldQuestionTurnIgnoresALaterRead() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let queue = try questionQueue(store)
+    await queue.flushAll()
+    let reader = try Reader(root)
+    endTurn(queue)
+    reader.release()
+    _ = try store.ask(id: "new", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
+    _ = try store.readInbox(id: "new", for: "b")
+    await queue.flushAll()
+    #expect(
+      try store.database.run("SELECT record_id FROM events WHERE kind = 'question.reminded'") == [["q"]])
+  }
+
   @Test func lockedWriteReportsTheSQLiteCode() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try CoordinationStore(baseDirectory: root)
@@ -102,6 +160,26 @@ struct CoordinationLockTests {
     let error = #expect(throws: SQLiteFailure.self) { try store.hold(message("a")) }
     #expect(error?.isLock == true)
     #expect(ProwlLogger.errorIdentity(try #require(error)) == "error_domain=SQLite error_code=5")
+  }
+
+  /// One question for the agent in `pane`, ready to deliver.
+  private func questionQueue(_ store: CoordinationStore) throws -> HeldMessageQueue {
+    store.locateInbox(agentID: "a", at: asker)
+    store.locateInbox(agentID: "b", at: pane)
+    let queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
+    queue.attempt = { _ in .delivered }
+    store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    _ = try store.ask(id: "q", from: (asker, "Alice"), to: "b", taskID: nil, text: "Which?")
+    return queue
+  }
+
+  private func endTurn(_ queue: HeldMessageQueue) {
+    queue.targetChanged(pane.uuidString, state: .working)
+    queue.targetChanged(pane.uuidString, state: .done)
+  }
+
+  private func questionEvents(_ store: CoordinationStore) throws -> [String] {
+    try store.database.run("SELECT kind FROM events WHERE kind LIKE 'question.%' ORDER BY sequence").map { $0[0] }
   }
 
   private func message(_ id: String) -> CoordinationStore.HeldMessage {

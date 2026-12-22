@@ -168,34 +168,60 @@ extension CoordinationStore {
     try database.run("UPDATE questions SET gate_id = ? WHERE id = ? AND state = 'open'", [item.id, parent])
   }
 
-  func questionTurnEnded(for agent: String, canCount: () -> Bool = { true }) throws {
-    let rows = try database.run(
-      """
-      SELECT q.id FROM questions q JOIN inbox_items i ON i.id = COALESCE(NULLIF(q.gate_id, ''), q.id)
-      WHERE q.receiver = ? AND q.state = 'open' AND json_extract(i.header, '$.state') IN ('delivered', 'read')
-        AND NOT EXISTS (
-          SELECT 1 FROM questions child
-          WHERE child.parent_id != '' AND child.parent_id = q.id AND child.state = 'open')
-      ORDER BY q.rowid
-      """, [agent])
-    guard !rows.isEmpty, canCount() else { return }
-    // Each obligation stands alone. A missing body must not block a different
-    // question, and a failed commit must never publish a pointer.
-    var notices: [TaskNotice] = []
+  /// The receiver ended a turn. Each obligation whose gate had arrived by then moves one step.
+  /// `isSubmitted` names items that the agent has, although their delivery is not committed yet.
+  /// `save` runs one obligation, now or after a lock. Each one stands alone: a missing body must
+  /// not block a different question.
+  func questionTurnEnded(
+    for agent: String, canCount: () -> Bool = { true }, isSubmitted: (String) -> Bool = { _ in false },
+    save: (_ gate: String, _ write: @escaping () throws -> Void) throws -> Void = { try $1() }
+  ) throws {
+    let due = try obligations(of: agent).filter { $0.hasArrived || isSubmitted($0.gate) }
+    guard !due.isEmpty, canCount() else { return }
     var firstFailure: (any Error)?
-    for row in rows {
+    for obligation in due {
       do {
-        var notice: TaskNotice?
-        try database.transaction {
-          notice = try advanceQuestion(question(id: row[0]))
-        }
-        if let notice { notices.append(notice) }
+        try save(obligation.gate) { try self.advanceQuestion(obligation, of: agent) }
       } catch {
         if firstFailure == nil { firstFailure = error }
       }
     }
-    notices.forEach(offerQuestion)
     if let firstFailure { throw firstFailure }
+  }
+
+  private struct Obligation {
+    let question: String
+    /// The item that must reach the receiver before a turn can count.
+    let gate: String
+    let hasArrived: Bool
+  }
+
+  /// Open questions that `agent` must answer. A question with an open child is paused.
+  private func obligations(of agent: String) throws -> [Obligation] {
+    try database.run(
+      """
+      SELECT q.id, i.id, json_extract(i.header, '$.state') IN ('delivered', 'read')
+      FROM questions q JOIN inbox_items i ON i.id = COALESCE(NULLIF(q.gate_id, ''), q.id)
+      WHERE q.receiver = ? AND q.state = 'open'
+        AND NOT EXISTS (
+          SELECT 1 FROM questions child
+          WHERE child.parent_id != '' AND child.parent_id = q.id AND child.state = 'open')
+      ORDER BY q.rowid
+      """, [agent]
+    ).map { Obligation(question: $0[0], gate: $0[1], hasArrived: $0[2] == "1") }
+  }
+
+  private func advanceQuestion(_ obligation: Obligation, of agent: String) throws {
+    // An answer, a withdrawal or a forward can commit while this write waits for a lock.
+    guard
+      try obligations(of: agent).contains(where: {
+        $0.question == obligation.question && $0.gate == obligation.gate && $0.hasArrived
+      })
+    else { return }
+    var notice: TaskNotice?
+    try database.transaction { notice = try advanceQuestion(question(id: obligation.question)) }
+    // A failed commit must never publish a pointer.
+    if let notice { offerQuestion(notice) }
   }
 
   private func advanceQuestion(_ original: CoordinationMachine.Question) throws -> TaskNotice {

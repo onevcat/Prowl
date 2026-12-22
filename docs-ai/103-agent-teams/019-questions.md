@@ -93,6 +93,12 @@ still reads back with the current state. Each transition writes its event
 and outgoing mail before offering a pointer. Questions and reminders use
 this single reminder path in place of the generic unread retry.
 
+The end of a turn is not repeated, so its write uses `CoordinationPendingWrites`
+(see [Locks](006-coordination-store.md)). It keeps the gate that had arrived
+when the turn ended, and it runs after a delivery that the same lock stopped.
+When it runs, it does nothing if the question closed, has an open child, or
+has a different gate.
+
 A5c will replace `CoordinationMachine.Question.nextAction` and
 `CoordinationMachine.QuestionTurns` with common obligation rules and
 deduplication by session and turn. Today each pane must show renewed work
