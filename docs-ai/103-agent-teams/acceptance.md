@@ -42,8 +42,8 @@ limit of 32 minutes. On CI a run takes 18 to 22 seconds on average. When a shard
 remove restarts first, and then add a shard to the `matrix` list of the workflow.
 
 The **report** job puts the results of all shards together. Its summary shows the total, such as
-"78 of 78 runs passed". When a run on `main` fails, the job opens the issue "Daily acceptance run failed
-on main", or adds a comment to the open one. The text lists the failed runs of all shards and each
+"78 of 78 runs passed". When a run on `main` fails, the **issue** job opens the issue "Daily acceptance
+run failed on main", or adds a comment to the open one. The text lists the failed runs of all shards and each
 shard that did not finish. Close the issue only when you know the cause.
 
 Each run creates a private directory in `build/acceptance/`. It contains the executable,

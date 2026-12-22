@@ -85,26 +85,41 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+    env: &report-env
+      JOBS: ${{ needs.acceptance.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v6
+      - &checkout-scripts
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts
             App/Tests/Fixtures/Coordination
       # A shard has no artifact when its job fails before the first run.
-      - uses: actions/download-artifact@v4
+      - &download-manifests
+        uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: acceptance-daily-*
           path: build/acceptance-logs
+      - run: python3 scripts/acceptance/report.py build/acceptance-logs "$GITHUB_SHA" "$RUN_URL" --jobs "$JOBS"
+
+  # A run on another branch executes the scripts of that branch. So only this job can write to the
+  # issue, and only for a failure on main.
+  issue:
+    needs: [acceptance, report]
+    if: ${{ !cancelled() && needs.report.result != 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env: *report-env
+    steps:
+      - *checkout-scripts
+      - *download-manifests
       - env:
-          # Only a run on main can write to the issue.
-          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
-          JOBS: ${{ needs.acceptance.result }}
-        run: >-
-          python3 scripts/acceptance/report.py build/acceptance-logs "$GITHUB_SHA" "$RUN_URL" --jobs "$JOBS"
-          ${{ github.ref == 'refs/heads/main' && '--issue' || '' }}
+        run: python3 scripts/acceptance/report.py build/acceptance-logs "$GITHUB_SHA" "$RUN_URL" --jobs "$JOBS" --issue
