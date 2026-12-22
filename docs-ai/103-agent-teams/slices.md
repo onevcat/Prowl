@@ -204,7 +204,7 @@ command is useful alone.
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | Planned |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |
-| A6a | Durable agent identity and resume | M | A3 | [In review, #1273](011-a6a-agent-resume.md#pr-1-durable-agent-records) |
+| A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | Planned |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
@@ -468,7 +468,9 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   an action and are not read are delivered again. The digest of the plan: after each resume and
   each new session, one item that lists what the agent must adjudicate, what it must answer, and
   what it holds, with no line for an excused obligation; a read item stays read. Prowl checks
-  the state before it delivers. (B1a makes `agents resume` refuse a member of a Mission.)
+  the state before it delivers. After a resume, the agent gets a new pointer with the new
+  assignment of each task that came back, and the answer of `agents resume` names those
+  dispatches (011). (B1a makes `agents resume` refuse a member of a Mission.)
 - **Verify.** Scenario `resume`, more variants: a queued item is delivered to the new pane; an
   item that was delivered and not read before the quit is delivered again; a coordinator that
   read a submission and quit before it adjudicated gets a digest that names the submission; an
