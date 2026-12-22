@@ -20,8 +20,8 @@ returns `INBOX_FAILED`. These rules assume the same local trust model as A6a.
 
 A5a does not reconnect an inbox after an app restart. Neither the last pane on
 disk nor a restored pane establishes a location. The test fixture can register
-the same recipient through the internal location method. There is no CLI or
-environment switch for this. The restart cases can prove persistence, reuse of
+the same recipient through the internal location method. No Release command or
+environment switch can restore that location in A5a. The restart cases can prove persistence, reuse of
 one ID and one read transition. Delivery to a resumed agent and the digest
 belong to A6b.
 
@@ -48,3 +48,79 @@ failed event write leaves the previous state intact.
 This first part has no producer. The commands stay out of general help and
 the bundled skill until messages use them. A2 message delivery, the held queue,
 task commands and workflow steps keep their existing behavior.
+
+## Part 2. Messages and pointers (#1287)
+
+For an agent with a live inbox location, `message` first commits the original body
+and an `inbox.queued` event. The header names the sender Prowl resolved and, when
+available, its live agent ID. A resumed agent can identify itself as a sender
+even though its pane has no inbox location yet. The receipt's `message_id` is the item ID. A storage
+failure returns `MESSAGE_FAILED` before any paste. We never downgrade a failed
+write to an inline message.
+
+The receipt adds `delivery_mode`. A registered recipient gets `inbox`. Other
+agents get `inline` and keep A2 behavior. This includes a second instance without
+the store and a resumed agent until A6b connects the new pane. The old inbox
+survives restart on disk but the resumed agent cannot read it yet.
+
+### Delivery
+
+The pane queue retains the order of tasks, inline lines and inbox pointers.
+When a ready pane gets its first pointer, the queue reserves the next flush
+for 150 ms. Roster updates and retry ticks cannot release it early. The first
+sender receives the result of that submission. Adjacent pointers to the same
+recipient can share one paste. The line contains only read commands and item
+IDs. A sender waiting behind another entry gets a queued receipt. The usual
+50-entry limit and protection of permissions, drafts, marked text, local edits
+and unconfirmed input apply. Pending tasks keep their assignment checks.
+At capacity, read and revoked pointers free space even behind a blocked task.
+An in-flight batch keeps its slots until submission finishes. Reminders wait
+for room behind older entries without displacing them.
+
+- Before insertion, verify the location and skip items the recipient has read.
+  Retry if the input box cannot take the line.
+- Between insertion and Enter, keep checking the location, input generation
+  and editing revision. Leave a changed composer untouched. An unconfirmed
+  paste remains unread and queued on disk. Never paste it again in that pane.
+- After Enter, record each delivery once. Retry a failed acknowledgement as
+  a database write alone. The sender can see `delivered` before a read.
+- On the transition from working to idle or done, offer still-unread IDs
+  once more. Read items cannot wake an agent. A reminder creates no new
+  inbox row or delivery event.
+
+The text displays of `inbox`, `inbox read` and the shared task view (`task read`,
+`task accept`, `task return`, `task cancel` and `task move`) preserve line feeds
+and tabs. Other control characters render as visible escapes (ESC becomes
+`\u{1B}`). The CLI leaves the stored body and JSON untouched.
+
+### Timing limits
+
+A message can reach the pane before the agent submits its answer and still
+be read afterwards. In the first of three live trials, Claude Code queued
+the pointer for its next turn. It read the request to sort the report in
+reverse order only after it had submitted the report. In the other two trials
+it read the message before submission and used the requested order.
+
+Put requirements that must apply before submission in the task itself.
+Check them when reviewing the answer and return it if a requirement changed.
+A `delivered` receipt confirms Enter. An `inbox.read` event confirms retrieval.
+Neither guarantees that the agent applied the message.
+
+### Verification boundary
+
+The first queued event in `inbox-states` is the stop before insertion. The
+two additional stops are after paste before Enter, and after Enter before
+saving delivery. Both layers also stop after each event in a batch. On restart
+the private Debug fixture resumes the same stub session, waits for its ready
+signal, and uses `locateInbox` and the ordinary delivery queue to retry unread
+IDs. It verifies one item and one read per ID, including replays. The fixture
+requires a signed private acceptance copy with matching bundle and data paths
+and is absent from Release. Product reconnection remains part of A6b.
+
+A session hook can confirm the stub before it appears in the agent roster.
+Enqueuing at the hook dropped an unread pointer with `app.agent-gone` during
+a restart test. The fixture waits for the resumed session, checks the idle
+roster entry and asks the stub to report working. Only that observed working
+entry with the confirmed agent ID restores the location. A6b must also wait
+for roster readiness before redelivery. It cannot depend on a new turn starting
+by itself.

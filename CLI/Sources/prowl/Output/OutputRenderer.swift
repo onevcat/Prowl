@@ -524,7 +524,7 @@ enum OutputRenderer {
     if task.replayed == true { lines.append("Replayed") }
     if let reason = task.reason { lines.append("Return reason: \(reason)") }
     lines.append(task.prompt)
-    return lines.joined(separator: "\n")
+    return readableText(lines.joined(separator: "\n"))
   }
 
   static func dispatchText(_ payload: AgentDispatchCommandPayload) -> String {
@@ -580,10 +580,24 @@ enum OutputRenderer {
     ].joined(separator: "\n")
   }
 
+  /// The text may come from another pane. Leave line feeds and tabs readable without
+  /// letting other control characters act on the reader's terminal.
+  private static func readableText(_ text: String) -> String {
+    var result = ""
+    for scalar in text.unicodeScalars {
+      if scalar.properties.generalCategory == .control && scalar != "\n" && scalar != "\t" {
+        result += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+      } else {
+        result.unicodeScalars.append(scalar)
+      }
+    }
+    return result
+  }
+
   static func inboxText(_ payload: InboxListPayload) -> String {
     if payload.items.isEmpty { return "No unread items." }
     return payload.items.map { item in
-      "\(item.id)  \(item.kind.rawValue) from \(item.sender) (\(item.state.rawValue))"
+      readableText("\(item.id)  \(item.kind.rawValue) from \(item.sender) (\(item.state.rawValue))")
     }.joined(separator: "\n")
   }
 
@@ -594,13 +608,14 @@ enum OutputRenderer {
       lines.append("Task \(task.id), assignment \(task.assignment), submission \(task.submission)")
     }
     lines.append(payload.body)
-    return lines.joined(separator: "\n")
+    return readableText(lines.joined(separator: "\n"))
   }
 
   static func messageText(_ payload: MessageCommandPayload) -> String {
     let verb = payload.status == .delivered ? "Delivered" : "Queued"
     var lines = [
       "\(verb) message \(payload.messageID)",
+      "  delivery mode: \((payload.deliveryMode ?? .inline).rawValue)",
       "  pane: \(payload.target.pane.id)",
       "  sender: \(payload.sender)",
     ]

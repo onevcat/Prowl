@@ -2,9 +2,8 @@ import ArgumentParser
 import ProwlCLIShared
 
 struct InboxCommand: ParsableCommand {
-  // Keep this out of general help until the first producer ships.
   static let configuration = CommandConfiguration(
-    commandName: "inbox", shouldDisplay: false, subcommands: [Read.self])
+    commandName: "inbox", abstract: "List unread items for the calling agent.", subcommands: [Read.self])
 
   @OptionGroup var options: GlobalOptions
 
@@ -13,7 +12,8 @@ struct InboxCommand: ParsableCommand {
   }
 
   struct Read: ParsableCommand {
-    @Argument var id: String
+    static let configuration = CommandConfiguration(abstract: "Read an inbox item and mark it read.")
+    @Argument(help: "Item ID in this agent's inbox.") var id: String
     @OptionGroup var options: GlobalOptions
 
     func run() throws {

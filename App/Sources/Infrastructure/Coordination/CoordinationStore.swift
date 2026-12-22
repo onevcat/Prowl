@@ -83,6 +83,9 @@ final class CoordinationStore {
     let text: String
     var isTask = false
     var assignment: Int = 1
+    /// Inbox entries carry a pointer only. Their bodies and delivery states live in inbox_items.
+    var recipient: String?
+    var isReminder = false
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's

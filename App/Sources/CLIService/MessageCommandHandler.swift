@@ -59,6 +59,7 @@ final class MessageCommandHandler: CommandHandler {
   private let resolveTarget: ResolveTarget
   private let resolveCaller: ResolveCaller
   private let senderLabel: SenderLabel
+  private let senderAgentID: @MainActor (UUID) -> String?
   private let readiness: Readiness
   private let deliver: Deliver
   private let makeID: @MainActor () -> String
@@ -68,6 +69,7 @@ final class MessageCommandHandler: CommandHandler {
     resolveTarget: @escaping ResolveTarget,
     resolveCaller: @escaping ResolveCaller = { _ in nil },
     senderLabel: @escaping SenderLabel = { _ in AgentMessageLine.outsideProwl },
+    senderAgentID: @escaping @MainActor (UUID) -> String? = { _ in nil },
     readiness: @escaping Readiness,
     deliver: @escaping Deliver,
     makeID: @escaping @MainActor () -> String = { UUID().uuidString }
@@ -76,6 +78,7 @@ final class MessageCommandHandler: CommandHandler {
     self.resolveTarget = resolveTarget
     self.resolveCaller = resolveCaller
     self.senderLabel = senderLabel
+    self.senderAgentID = senderAgentID
     self.readiness = readiness
     self.deliver = deliver
     self.makeID = makeID
@@ -110,10 +113,9 @@ final class MessageCommandHandler: CommandHandler {
       return failure(code: CLIErrorCode.invalidArgument, message: "An agent cannot send a message to its own pane.")
     }
     let sender = AgentMessageLine.sender(caller.map(senderLabel) ?? AgentMessageLine.outsideProwl)
-    let message = CoordinationStore.HeldMessage(
-      id: makeID(), sender: sender, target: target.paneID, text: input.text)
-    let line = AgentMessageLine.render(sender: sender, body: input.text)
-
+    let id = makeID()
+    let owner = queue.inboxOwner(target.paneID)
+    let line = owner == nil ? AgentMessageLine.render(sender: sender, body: input.text) : InboxPointer.line([id])
     let readiness = readiness(target, line)
     switch readiness {
     case .gone:
@@ -124,6 +126,13 @@ final class MessageCommandHandler: CommandHandler {
     case .blocked, .inputRefused, .ready:
       break
     }
+    if let owner {
+      let item = InboxItem(
+        id: id, kind: .message, sender: sender,
+        senderAgentID: caller.flatMap { senderAgentID($0.surfaceID) }, wake: true)
+      return await sendInbox(item, owner: owner, body: input.text, target: target, ready: readiness == .ready)
+    }
+    let message = CoordinationStore.HeldMessage(id: id, sender: sender, target: target.paneID, text: input.text)
     // A newer message never passes an older one for the same pane.
     guard readiness == .ready, !queue.holds(target: target.paneID), !queue.delivering.contains(target.paneID),
       queue.reason(for: TabTarget(from: target)) == nil
@@ -148,18 +157,39 @@ final class MessageCommandHandler: CommandHandler {
     }
   }
 
+  private func sendInbox(
+    _ item: InboxItem, owner: String, body: String, target: TabResolvedTarget, ready: Bool
+  ) async -> CommandResponse {
+    let pointer: CoordinationStore.HeldMessage
+    let canSend =
+      ready && !queue.holds(target: target.paneID)
+      && !queue.delivering.contains(target.paneID) && queue.reason(for: TabTarget(from: target)) == nil
+    do {
+      pointer = try queue.enqueueInbox(item, body: body, target: target.paneID, recipient: owner)
+    } catch {
+      return enqueueFailure(error)
+    }
+    let submitted = canSend ? await queue.collectAndFlush(pointer) : false
+    return success(submitted ? .delivered : .queued, message: pointer, target: target)
+  }
+
   private func hold(_ message: CoordinationStore.HeldMessage, target: TabResolvedTarget) -> CommandResponse {
     do {
       try queue.enqueue(message)
-    } catch HeldMessageQueue.EnqueueFailure.full {
+    } catch {
+      return enqueueFailure(error)
+    }
+    return success(.queued, message: message, target: target)
+  }
+
+  private func enqueueFailure(_ error: Error) -> CommandResponse {
+    if case HeldMessageQueue.EnqueueFailure.full = error {
       return failure(
         code: CLIErrorCode.messageQueueFull,
         message: "\(HeldMessageQueue.capacityPerTarget) messages already wait for this pane. "
           + "Wait for its agent to take them before sending more.")
-    } catch {
-      return failure(code: CLIErrorCode.messageFailed, message: "The message could not be held for the pane.")
     }
-    return success(.queued, message: message, target: target)
+    return failure(code: CLIErrorCode.messageFailed, message: "The message could not be stored for the pane.")
   }
 
   /// One retry of a held message, for `HeldMessageQueue`.
@@ -167,7 +197,9 @@ final class MessageCommandHandler: CommandHandler {
     guard case .success(let target) = resolveTarget(message.target) else {
       return .drop(cause: HeldMessageQueue.paneClosedCause)
     }
-    let line = message.isTask ? message.text : AgentMessageLine.render(sender: message.sender, body: message.text)
+    let line =
+      message.isTask || message.recipient != nil
+      ? message.text : AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
     case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
@@ -194,6 +226,7 @@ final class MessageCommandHandler: CommandHandler {
         data: RawJSON(
           encoding: MessageCommandPayload(
             status: status, messageID: message.id, target: TabTarget(from: target), sender: message.sender,
+            deliveryMode: message.recipient == nil ? .inline : .inbox,
             queueReason: status == .queued ? queue.reason(for: TabTarget(from: target)) : nil)))
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Failed to encode the message receipt.")

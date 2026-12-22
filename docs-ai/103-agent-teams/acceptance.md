@@ -1,12 +1,12 @@
 # Acceptance tests with a stub agent
 
 Run `make acceptance` in a macOS window session. The target builds Prowl Debug and runs
-`delivery-states`, `message-states`, `two-workers`, `two-tasks`, `task-and-workflow`, `adjudicate` and `resume`, including a restart after every write.
+`delivery-states`, `message-states`, `inbox-states`, `two-workers`, `two-tasks`, `task-and-workflow`, `adjudicate` and `resume`, including a restart after every write.
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
-In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack has six full traces
-and 31 restart variants. Each of the three Mac test slices runs one part of the pack
+In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack has eight full traces
+and 51 restart variants. Each of the three Mac test slices runs one part of the pack
 (`run.py --shard <index>/3`) on the Debug app that it built for its tests.
 Look for **Run coordination acceptance** in **build (0–2)** and the
 **acceptance-logs-…-shard<index>** artifacts. A scenario and all of its restart variants stay in one
@@ -64,7 +64,13 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `agents wait --dispatch` on each pending task of the role, and requires
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
-`message-states` has its own private app. Swift exercises the message handler and persistent
+`inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
+a draft and replay of reads. It stops before insertion (the first queued write), after paste,
+after Enter and after each other write. The second private launch locates the same
+stub only after its session resumes. This tests persistence and reuse of the original ID.
+Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
+
+`message-states` uses a resumed stub without an inbox to cover inline delivery. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.
 
