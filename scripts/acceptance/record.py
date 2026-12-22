@@ -38,7 +38,7 @@ class Reducer:
         self.roles = {"pane:" + pane: role for role, pane in recording["panes"].items()}
         self.commands = recording["commands"]
         self.log = [e for e in recording["events"] if not e["kind"].startswith("agent.")]
-        self.tasks, self.items = {}, {}
+        self.tasks, self.items, self.notified = {}, {}, set()
         self.name_records()
 
     def name_records(self):
@@ -52,6 +52,8 @@ class Reducer:
                 alias = TASKS[worker][0]
                 require(alias not in self.tasks.values(), f"{worker} got a second task")
                 self.tasks[data["dispatch"]["id"]] = alias
+                if payload(command["input"]).get("notify"):
+                    self.notified.add(alias)
             elif command["command"] == "inbox.read" and command["response"]["ok"]:
                 item = data["item"]
                 require("task" in item, f"A notice without a task: {item['kind']}")
@@ -59,21 +61,34 @@ class Reducer:
 
     def events(self):
         """The store's own order. `inbox.queued` shares the transaction of the event before it."""
-        result = []
+        result, queued = [], {}
         for index, event in enumerate(self.log):
             kind, record = event["kind"], event["record_id"]
             if kind == "inbox.queued":
-                before = self.log[index - 1]["kind"] if index else None
-                require(before in ("dispatch.completed", "dispatch.accepted"), f"{kind} after {before}")
+                before = self.log[index - 1] if index else {"kind": None}
+                require(before["kind"] in ("dispatch.completed", "dispatch.accepted"), f"{kind} after {before['kind']}")
+                require(record not in queued, f"{kind} {event['sequence']} has an old notice")
+                queued[record] = self.tasks[before["record_id"]]
             elif kind.startswith("dispatch."):
-                result.append([kind.removeprefix("dispatch."), self.tasks[record]])
+                alias = self.tasks[record]
+                if kind == "dispatch.completed" and alias in self.notified:
+                    after = self.log[index + 1]["kind"] if index + 1 < len(self.log) else None
+                    require(after == "inbox.queued", f"The answer to {alias} has no notice")
+                result.append([kind.removeprefix("dispatch."), alias])
             else:
                 require(kind in ("inbox.delivered", "inbox.read"), f"A scenario cannot show this event: {kind}")
                 require(record in self.items, f"Nobody read the notice of {kind} {event['sequence']}")
+                require(queued.get(record) == self.items[record],
+                        f"{kind} {event['sequence']} is not the notice of {self.items[record]}")
                 result.append([kind, self.items[record]])
         return result
 
-    def action(self, role, command, settled):
+    def answered(self, alias, command):
+        """Whether the store had the answer before this command started. A long wait ends after the answer."""
+        return any(e["kind"] == "dispatch.completed" and self.tasks[e["record_id"]] == alias
+                   and e["sequence"] <= command["after"] for e in self.log)
+
+    def action(self, role, command):
         """The scenario action of a command, or None when it is only part of the trace."""
         name, response = command["command"], command["response"]
         if not response["ok"]:
@@ -90,7 +105,7 @@ class Reducer:
         if name == "agents.wait":
             receipt = response["data"].get("receipt")
             alias = receipt and self.tasks[receipt["id"]]
-            require(not alias or alias in settled, f"{role} waited for {alias} while it was open")
+            require(not alias or self.answered(alias, command), f"{role} waited for {alias} while it was open")
             return ["wait", alias] if alias else None
         if not name.startswith("task."):
             return None
@@ -103,7 +118,7 @@ class Reducer:
             return None if response["data"]["replayed"] else ["complete", alias, text]
         if name == "task.read":
             # The worker's read is part of a delivery. The giver can inspect only an answer.
-            return ["inspect", alias] if role not in TASKS and alias in settled else None
+            return ["inspect", alias] if role not in TASKS and self.answered(alias, command) else None
         if name == "task.accept":
             return None if response["data"]["replayed"] else ["accept", alias]
         raise AssertionError(f"A scenario cannot show {name} by {role}")
@@ -124,7 +139,6 @@ class Reducer:
     def reduce(self):
         lines = []  # (position in the log, order, role, action)
         trace = {role: [] for role in self.roles.values()}
-        settled = set()
         for index, command in enumerate(self.commands):
             role = self.roles.get(command["caller"])
             if role is None:
@@ -134,11 +148,9 @@ class Reducer:
                     trace[role].append("turn ended")
                     lines.append((command["through"], index, role, None))
                 continue
-            action = self.action(role, command, settled)
+            action = self.action(role, command)
             trace[role].append(self.trace(command, action and action[1]))
             if action:
-                if action[0] == "complete":
-                    settled.add(action[1])
                 lines.append((command["through"], index, role, action))
         # A pointer is typed by the app, so the driver checks it.
         lines += [(e["sequence"], -1, "driver", ["notice", self.items[e["record_id"]]])

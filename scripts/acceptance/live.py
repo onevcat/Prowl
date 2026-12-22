@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import json
 import os
@@ -78,12 +79,46 @@ def snapshot(folder):
     return result
 
 
-def owned_processes(root):
-    """Processes that inherited the private socket, also when they left the process tree of the app."""
-    marker = f"PROWL_CLI_SOCKET={root}/cli.sock"
-    table = subprocess.check_output(["ps", "-axEww", "-o", "pid=,command="], text=True, errors="replace")
-    return {int(line.split(None, 1)[0]): line.split(None, 1)[1][:200]
-            for line in table.splitlines() if marker in line and int(line.split(None, 1)[0]) != os.getpid()}
+def process_environment(pid):
+    """The executable and the environment entries of a process, or None when the system does not show them.
+
+    `ps -E` prints the arguments and the environment as one text, so it cannot tell them apart."""
+    buffer = ctypes.create_string_buffer(1 << 20)
+    size = ctypes.c_size_t(len(buffer))
+    name = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+    if ctypes.CDLL(None).sysctl(name, 3, buffer, ctypes.byref(size), None, ctypes.c_size_t(0)) or size.value < 4:
+        return None
+    count = int.from_bytes(buffer.raw[:4], sys.byteorder)
+    program, _, rest = buffer.raw[4:size.value].partition(b"\0")
+    # The arguments follow the padding of the path, and the environment follows the arguments.
+    return os.fsdecode(program), rest.lstrip(b"\0").split(b"\0")[count:]
+
+
+def owner_check(root):
+    entry = os.fsencode(f"PROWL_CLI_SOCKET={root}/cli.sock")
+
+    def name(pid):
+        """The name of a process that has the private socket in its environment, or None for another process."""
+        found = process_environment(pid)
+        return Path(found[0]).name if found and entry in found[1] else None
+    return name
+
+
+def end_survivors(root):
+    """End the processes that inherited the private socket, also when they left the process tree of the app.
+
+    The result has only IDs and names, because arguments and environments can hold secrets. The system hides
+    the environment of its own programs, such as `/bin/sh`. The quit check finds those in the process tree."""
+    owned, ended = owner_check(root), {}
+    for pid in map(int, subprocess.check_output(["ps", "-axo", "pid="], text=True).split()):
+        # `root` is a new random folder, so its entry also proves that the ID was not used again.
+        if pid != os.getpid() and (name := owned(pid)):
+            ended[pid] = name
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return ended
 
 
 @contextmanager
@@ -111,7 +146,11 @@ def workspace(bundle):
         subprocess.run(["git", "-C", repo, "add", "."], check=True)
         subprocess.run(["git", "-C", repo, "-c", "user.name=Live", "-c", "user.email=live@example.invalid",
                         "commit", "-qm", "Seed"], check=True)
-        yield repo
+        try:
+            yield repo
+        finally:
+            # A check that still waits after a failed run ends by itself.
+            (repo / ".release").touch()
 
 
 def refuse_other_skills(home):
@@ -242,6 +281,7 @@ def main(bundle, output):
     root = Path(tempfile.mkdtemp(dir="/tmp", prefix="prowl-live-")).resolve()
     (root / "logs").mkdir()
     report = {"passed": False, "models": MODELS, "roles": ROLES}
+    completed = False
     print(f"Live run: {root}", flush=True)
     app = None
     try:
@@ -250,7 +290,6 @@ def main(bundle, output):
             panes = {}
             try:
                 panes = play(app, repo, clock + LIMIT)
-                report["passed"] = True
             finally:
                 try:
                     if app.process:
@@ -261,16 +300,12 @@ def main(bundle, output):
                             dict(panes=panes, events=events, commands=commands), indent=1))
                 finally:
                     app.stop()
+        completed = True
     finally:
-        left = owned_processes(root)
-        for pid in left:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        left = end_survivors(root)
         changed = [path for folder in personal for path in
                    set(snapshot(folder).items()) ^ set(before[str(folder)].items())]
-        report |= {"seconds": round(time.monotonic() - clock), "killed": left,
+        report |= {"passed": completed and not left and not changed, "seconds": round(time.monotonic() - clock), "killed": left,
                    "personal_data_changed": sorted({path for path, _ in changed}),
                    "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
         for name in ("cli.jsonl", "app.log"):

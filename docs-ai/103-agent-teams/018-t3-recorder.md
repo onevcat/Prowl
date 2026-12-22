@@ -72,6 +72,9 @@ did something that a scenario cannot show, such as a wait while the task was ope
 Each prompt and answer becomes a fixed text. `check_clean` then fails on a path, an ID, a time, or a text
 that is in the recording. A worker must still have reported the real last line of its check.
 
+An answer, its notice, the pointer and the read must be about the same task and the same item. A wait counts
+from the moment when it started, so a wait that began before the answer is refused.
+
 One step is not from an agent: at the end the driver waits for both receipts. The lead can finish without
 `agents wait`, and the check of the receipts must not depend on that.
 

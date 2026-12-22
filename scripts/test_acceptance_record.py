@@ -1,11 +1,17 @@
 """The reducer and the guards of a live run. No test here starts an agent, an app or a model."""
 
 import copy
+from contextlib import nullcontext
+import io
 import json
+import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from acceptance import live, record, run
 
@@ -131,7 +137,22 @@ class TestReducer(unittest.TestCase):
             value["commands"] = [c for c in value["commands"]
                                  if not (c["command"] == "task.done" and c["caller"].endswith(PANES["one"]))]
 
-        for change in (no_notice, wrong_answer, other_event, lost_command):
+        def queued(value):
+            return [e for e in value["events"] if e["kind"] == "inbox.queued"]
+
+        def other_notices(value):
+            for number, event in enumerate(queued(value)):
+                event["record_id"] = f"other {number}"
+
+        def swapped_notices(value):
+            first, second = queued(value)
+            first["record_id"], second["record_id"] = second["record_id"], first["record_id"]
+
+        def answer_without_notice(value):
+            value["events"].remove(queued(value)[-1])
+
+        for change in (no_notice, wrong_answer, other_event, lost_command, other_notices, swapped_notices,
+                       answer_without_notice):
             value = two_workers().value()
             change(value)
             with self.subTest(change.__name__), self.assertRaises(AssertionError):
@@ -144,6 +165,23 @@ class TestReducer(unittest.TestCase):
                           dict(receipt=dict(id=IDS["tests"])))
         with self.assertRaisesRegex(AssertionError, "while it was open"):
             record.reduce(recording.value())
+
+    def test_a_wait_that_started_before_the_answer_is_refused(self):
+        def recording(early):
+            value = two_workers().value()
+            answer = next(e["sequence"] for e in value["events"]
+                          if e["kind"] == "dispatch.completed" and e["record_id"] == IDS["docs"])
+            done = next(i for i, c in enumerate(value["commands"]) if c["command"] == "task.done")
+            value["commands"].insert(done + 1, dict(
+                caller="pane:" + PANES["lead"], command="agents.wait",
+                input=dict(agentsWait=dict(_0=dict(dispatch_id=IDS["docs"]))),
+                response=dict(ok=True, data=dict(receipt=dict(id=IDS["docs"]))),
+                after=answer - 1 if early else answer + 1, through=answer + 1))
+            return value
+
+        with self.assertRaisesRegex(AssertionError, "while it was open"):
+            record.reduce(recording(early=True))
+        self.assertIn(["lead", "wait docs"], record.reduce(recording(early=False))["steps"])
 
     def test_raw_data_fails(self):
         value = two_workers().value()
@@ -199,8 +237,63 @@ class TestLiveGuards(unittest.TestCase):
                 for _ in range(2):
                     with live.workspace(bundle) as repo:
                         self.assertTrue((repo / ".agents/skills/prowl-cli/SKILL.md").exists())
+                        self.assertFalse((repo / ".release").exists())
                         with self.assertRaisesRegex(RuntimeError, "in progress"), live.workspace(bundle):
                             pass
+
+    def test_only_processes_with_the_private_socket_are_ended(self):
+        root = Path("/tmp/prowl-live-test-" + os.urandom(8).hex())
+        entry = f"PROWL_CLI_SOCKET={root}/cli.sock"
+        code = "import time; print(1, flush=True); time.sleep(60)"
+
+        def start(argument, **extra):
+            process = subprocess.Popen([sys.executable, "-c", code, argument], stdout=subprocess.PIPE,
+                                       env=dict(os.environ, **extra))
+            self.addCleanup(process.stdout.close)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            process.stdout.readline()
+            return process
+
+        owned = start("secret-argument", PROWL_CLI_SOCKET=f"{root}/cli.sock", TOKEN="secret-value")
+        others = [start(entry), start("x", NOTE=entry), start("x", PROWL_CLI_SOCKET=f"{root}/cli.sock2")]
+        ended = live.end_survivors(root)
+        self.assertEqual(list(ended), [owned.pid])
+        self.assertNotIn("secret", json.dumps(ended))
+        self.assertEqual(owned.wait(5), -signal.SIGKILL)
+        self.assertEqual([process.poll() for process in others], [None] * 3)
+
+    def test_a_report_passes_only_after_the_export_and_the_checks(self):
+        def report(export=((), ()), stop=None, left=None, change=False):
+            with tempfile.TemporaryDirectory() as folder:
+                app = MagicMock()
+                app.run.return_value = {"agents": []}
+                app.export.side_effect = [export]
+                app.stop.side_effect = stop
+                snapshots = [{}, {}, {"x": 1} if change else {}, {}]
+                with patch.object(live, "refuse_ci"), patch.object(live, "refuse_other_skills"), \
+                        patch.object(live, "snapshot", side_effect=snapshots), \
+                        patch.object(live, "session_records", return_value=[]), \
+                        patch.object(live, "workspace", return_value=nullcontext(Path(folder))), \
+                        patch.object(live.run, "private_bundle", return_value=nullcontext(Path(folder))), \
+                        patch.object(live, "LiveInstance", return_value=app), \
+                        patch.object(live, "play", return_value={}), \
+                        patch.object(live, "end_survivors", return_value=left or {}), \
+                        patch("sys.stdout", io.StringIO()):
+                    try:
+                        live.main(Path(folder), Path(folder) / "out")
+                        failed = False
+                    except (AssertionError, RuntimeError):
+                        failed = True
+                passed = json.loads((Path(folder) / "out/report.json").read_text())["passed"]
+                self.assertNotEqual(passed, failed)
+                return passed
+
+        self.assertTrue(report())
+        self.assertFalse(report(export=RuntimeError("export")))
+        self.assertFalse(report(stop=RuntimeError("quit")))
+        self.assertFalse(report(left={1: "claude"}))
+        self.assertFalse(report(change=True))
 
     def test_a_personal_skill_stops_the_run(self):
         with tempfile.TemporaryDirectory() as folder:
