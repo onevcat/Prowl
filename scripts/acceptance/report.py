@@ -1,26 +1,51 @@
 #!/usr/bin/env python3
-"""Report a failed daily acceptance run in one GitHub issue. A person closes it."""
+"""Report the result of all shards of the daily acceptance run.
 
+The job summary shows how many runs passed. A failure goes to one GitHub issue. A person closes it.
+"""
+
+import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from acceptance import run, shards
+
 TITLE = "Daily acceptance run failed on main"
 
 
-def body(manifest, commit, url):
-    lines = [f"The daily run of all acceptance restarts failed at {commit}.", ""]
-    if manifest is None:
-        lines += ["No manifest was available. Check the job log.", ""]
-    else:
-        lines += [f"{len(manifest['passed'])} runs passed. Failed runs or checks:", ""]
-        lines += [f"- `{label}`" for label in manifest["failed"]] or ["- None recorded"]
-        lines += [""]
-        if not manifest["finished"]:
-            lines += ["The job stopped before the end, so some runs did not start.", ""]
-    return "\n".join(lines + [f"Log: {url}", "", "Find the cause before you close this issue. A later run that "
-                              "passes does not show that a rare failure is gone."])
+def summary(plan, manifests):
+    newest = shards.newest_manifests(manifests)[1] if manifests else {}
+    expected = {label for labels in plan.values() for label in labels}
+    passed = {label for manifest in newest.values() for label in manifest["passed"]}
+    return f"{len(expected & passed)} of {len(expected)} runs passed"
+
+
+def findings(plan, manifests):
+    """Return the failed runs of all shards, then the shards that stopped. One does not hide the other."""
+    if not manifests:
+        return ["No shard left a manifest"]
+    count, newest = shards.newest_manifests(manifests)
+    failed = [f"Shard {shard} failed: {label}" for shard in sorted(newest) for label in newest[shard]["failed"]]
+    stopped = []
+    for shard, names in enumerate(shards.assign(plan, count)):
+        total = sum(len(plan[name]) for name in names)
+        manifest = newest.get(shard)
+        if manifest is None:
+            stopped.append(f"Shard {shard} left no manifest: {total} runs have no result")
+        elif not manifest["finished"]:
+            stopped.append(f"Shard {shard} did not finish: {len(manifest['passed'])} of {total} runs passed")
+    return failed + stopped or shards.problems(plan, manifests)
+
+
+def body(count, problems, commit, url):
+    return "\n".join([f"The daily run of all acceptance restarts failed at {commit}.", "", f"{count}. Problems:", "",
+                      *(f"- {problem}" for problem in problems), "", f"Log: {url}", "",
+                      "Find the cause before you close this issue. A later run that passes does not show that a "
+                      "rare failure is gone."])
 
 
 def publish(text):
@@ -31,6 +56,30 @@ def publish(text):
     subprocess.run(["gh", "issue", *command, "--body-file", "-"], input=text, text=True, check=True)
 
 
+def main(arguments):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="Directory with the artifacts of all shards")
+    parser.add_argument("commit")
+    parser.add_argument("url")
+    parser.add_argument("--jobs", required=True, help="The result of the shard jobs together")
+    parser.add_argument("--issue", action="store_true", help="Open an issue for a failure, or add a comment to it")
+    args = parser.parse_args(arguments)
+    plan = run.plan(run.scenario_names(), every=True)
+    manifests = shards.read_manifests(args.root)
+    count = summary(plan, manifests)
+    found = findings(plan, manifests)
+    if args.jobs != "success" and not found:
+        # A job can fail before or after its runs. Its newest manifest can be from an earlier attempt.
+        found = [f"The result of the shard jobs is {args.jobs}, but no manifest shows why. Read the job logs"]
+    text = body(count, found, args.commit, args.url) if found else count
+    print(text)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as log:
+            print(text, file=log)
+    if found and args.issue:
+        publish(text)
+    return 1 if found else 0
+
+
 if __name__ == "__main__":
-    path, commit, url = sys.argv[1:]
-    publish(body(json.loads(Path(path).read_text()) if Path(path).exists() else None, commit, url))
+    sys.exit(main(sys.argv[1:]))
