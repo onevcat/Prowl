@@ -19,6 +19,9 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 - `task-and-workflow` starts a current-role workflow with X open, receives Y,
   and settles Y, the step and X independently. The Swift harness drives the
   receipt bridge directly. Real panes run a local workflow and validate its token.
+- `resume` (A6a) closes the worker pane with a task open, resumes the worker and lets
+  it answer from its new pane. Then the worker exits without a session end with a second
+  task open, and a second resume brings it back again.
 
 ## Format, version 2
 
@@ -58,7 +61,14 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | `["legacy", "y"]` | Try an ID-less completion and verify the refusal lists Y. |
 | `["workflow", "step"]`, `["deliver", "step"]` | Start the local workflow and deliver its brief. |
 | `["state", "working"]` | Report working, idle, permission, background, done or error. |
-| `["draft", "keep this"]`, `["exit"]` | Fill the composer or leave the pane shell running without a stub. |
+| `["draft", "keep this"]`, `["exit"]` | Fill the composer or leave the pane shell running without a stub. The stub exits without a session end, so the end of its launch interrupts each pending task of the role (`interrupted`). |
+| `["close", "worker"]` | The driver closes the pane of the role. Each pending task of the role becomes `interrupted`. |
+| `["resume", "worker"]` | The driver runs `prowl agents resume` with the agent ID of the role. The new pane becomes the pane of the role, and each interrupted task of the role is `resumed` there at the next assignment. A `resume` action of a pane role keeps its A4b meaning. |
+
+Each role is a Profile launch whose agent can resume. A loss (`close`, `exit`) starts a wait on
+each pending task of the role first. Each wait must return `DISPATCH_INTERRUPTED` at once, with
+the cause (`app.pane-closed` or `app.agent-gone`) and the agent ID of the role. A workflow step
+cannot be lost in a scenario: it would be gone.
 
 ## Running scenarios
 
@@ -71,6 +81,7 @@ original app's preferences domain in use.
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 Every full trace also runs once per nonempty event prefix. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
-a pending dispatch produces one interruption. Each message still held at quit
+a pending dispatch produces one interruption. A task that was already interrupted keeps its
+cause and writes no event. Each message still held at quit
 produces one drop event. Recovery ends that variant.
 See the [acceptance manual](../../../../docs-ai/103-agent-teams/acceptance.md).

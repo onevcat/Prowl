@@ -210,6 +210,102 @@ public struct AgentsGoneWorktree: Codable, Equatable {
   }
 }
 
+/// `prowl agents resume` (docs-ai 103 A6a): the record is live again in a new pane.
+public struct AgentsResumePayload: Codable, Equatable {
+  public let agentID: String
+  public let pane: AgentsResumePane
+  public let runtime: String
+  public let sessionID: String
+  public let profile: AgentsResumeProfile
+
+  enum CodingKeys: String, CodingKey {
+    case agentID = "agent_id"
+    case pane
+    case runtime
+    case sessionID = "session_id"
+    case profile
+  }
+
+  public init(
+    agentID: String,
+    pane: AgentsResumePane,
+    runtime: String,
+    sessionID: String,
+    profile: AgentsResumeProfile
+  ) {
+    self.agentID = agentID
+    self.pane = pane
+    self.runtime = runtime
+    self.sessionID = sessionID
+    self.profile = profile
+  }
+}
+
+public struct AgentsResumePane: Codable, Equatable {
+  public let id: String
+  /// The `pN` number; `null` when the pane has none.
+  public let handle: Int?
+
+  public init(id: String, handle: Int?) {
+    self.id = id
+    self.handle = handle
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case handle
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(handle, forKey: .handle)
+  }
+}
+
+public struct AgentsResumeProfile: Codable, Equatable {
+  /// A resume starts the Profile with the settings that it has now, not those of the first launch.
+  public static let currentSettings = "current"
+
+  public let id: String
+  public let name: String
+  /// Always `current`.
+  public let settings: String
+
+  public init(id: String, name: String, settings: String = Self.currentSettings) {
+    self.id = id
+    self.name = name
+    self.settings = settings
+  }
+}
+
+/// The `details` of `AGENT_RESUME_REFUSED` (`reason`) and `AGENT_RESUME_FAILED` (`cause`, and the
+/// new `pane` when the launch opened one).
+public struct AgentsResumeErrorDetails: Codable, Equatable {
+  public let reason: String?
+  public let pane: AgentsResumePane?
+  public let cause: String?
+  /// With the cause `dispatches-not-moved`: the dispatches that did not move to the new pane; absent when
+  /// Prowl could not list them.
+  public let dispatchIDs: [String]?
+
+  enum CodingKeys: String, CodingKey {
+    case reason
+    case pane
+    case cause
+    case dispatchIDs = "dispatch_ids"
+  }
+
+  public init(
+    reason: String? = nil, pane: AgentsResumePane? = nil, cause: String? = nil, dispatchIDs: [String]? = nil
+  ) {
+    self.reason = reason
+    self.pane = pane
+    self.cause = cause
+    self.dispatchIDs = dispatchIDs
+  }
+}
+
 /// The host of a remote agent and what its observation rests on (docs-ai 082, L0 item 10).
 public struct AgentsCommandRemote: Codable, Equatable {
   /// `user@hostname`; absent while the connection is not resolved.

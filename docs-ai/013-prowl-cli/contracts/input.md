@@ -9,7 +9,7 @@ and the executable [schema bundle](schema.md).
 ```text
 prowl [path]
 prowl open [path]
-prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait] | task read|done|fail | message | profiles | projects | folders | worktree | skills | focus | canvas | read | send | key | handoff | create | close
+prowl list | agents [read|signal|dispatch|dispatch-complete|dispatch-abandon|wait|resume] | task read|done|fail | message | profiles | projects | folders | worktree | skills | focus | canvas | read | send | key | handoff | create | close
 ```
 
 Bare path forms (`/`, `./`, `../`, `~/`, `file://`, `.`, `..`) enter `open`.
@@ -125,6 +125,7 @@ prowl agents dispatch-abandon --dispatch <id> --reason <text>
 prowl agents wait --dispatch <id> [--timeout <1...600>] [--include-screen <1...200>]
 prowl agents wait <pN|pane-uuid> --until <idle|blocked|changed|exit> [--timeout <1...600>]
                   [--min-confidence <auto|exact|high|heuristic>] [--include-screen <1...200>]
+prowl agents resume <agent-id> [--timeout <1...300>]
 ```
 
 `agents dispatch` requires a pane-only target and `--prompt -`: the prompt is piped UTF-8
@@ -132,6 +133,8 @@ stdin up to 256 KiB, CRLF-normalized, trailing newlines dropped, non-empty, and 
 control characters other than newline and tab. `--on-draft` defaults to `refuse`; only
 `replace` or `discard` is sent on the wire (`on_draft`). `dispatch-complete` takes no id; it forwards
 a launch-scoped `PROWL_DISPATCH_ID` only when present. See [agents-wait.md](agents-wait.md).
+`agents resume` takes the `agent_id` of a record (`agent_id`, `timeout_seconds` on the wire;
+the timeout defaults to 30). See [agents.md](agents.md#resume).
 
 ## Message grammar (experimental)
 

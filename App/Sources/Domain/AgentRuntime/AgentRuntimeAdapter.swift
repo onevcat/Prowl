@@ -139,10 +139,13 @@ nonisolated enum AgentStartIntent: Equatable, Sendable {
   case interactive
   case prompt(String)
   case headless(String)
+  /// Starts the native session again, with no prompt (docs-ai 103 A6a). Only runtimes with a
+  /// verified resume form render it; the others throw `unsupportedStartIntent`.
+  case resume(sessionID: String)
 
   var promptText: String? {
     switch self {
-    case .interactive: nil
+    case .interactive, .resume: nil
     case .prompt(let prompt), .headless(let prompt): prompt
     }
   }
@@ -350,6 +353,12 @@ nonisolated enum AgentRuntimeAdapterRegistry {
     return try adapter.makeStartInvocation(request)
   }
 
+  /// Whether the runtime has a resume form (docs-ai 103 A6a). Probes the adapter, which throws
+  /// `unsupportedStartIntent` for a runtime without one.
+  static func canResume(_ runtime: AgentProfileRuntime) -> Bool {
+    (try? makeStartInvocation(AgentStartRequest(runtime: runtime, intent: .resume(sessionID: "probe")))) != nil
+  }
+
 }
 
 // MARK: - Launch adapters
@@ -401,6 +410,8 @@ nonisolated private struct CodexRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "codex", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "codex", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "codex", arguments: ["exec"] + options + [prompt])
+    // The options of `codex resume` follow the subcommand (docs-ai 103.011, Spike 2).
+    case .resume(let sessionID): AgentInvocation(executable: "codex", arguments: ["resume"] + options + [sessionID])
     }
   }
 }
@@ -453,6 +464,7 @@ nonisolated private struct TraeRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "traecli", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "traecli", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "traecli", arguments: ["exec"] + options + [prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -503,6 +515,7 @@ nonisolated private struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "claude", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "claude", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "claude", arguments: ["-p"] + options + [prompt])
+    case .resume(let sessionID): AgentInvocation(executable: "claude", arguments: options + ["--resume", sessionID])
     }
   }
 }
@@ -538,6 +551,7 @@ nonisolated private struct GeminiRuntimeAdapter: AgentRuntimeAdapter {
       AgentInvocation(executable: "gemini", arguments: options + ["--prompt-interactive", prompt])
     case .headless(let prompt):
       AgentInvocation(executable: "gemini", arguments: options + ["--prompt", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -568,6 +582,7 @@ nonisolated private struct CursorRuntimeAdapter: AgentRuntimeAdapter {
     case .prompt(let prompt): AgentInvocation(executable: "cursor-agent", arguments: options + [prompt])
     case .headless(let prompt):
       AgentInvocation(executable: "cursor-agent", arguments: options + ["--print", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -616,6 +631,7 @@ nonisolated private struct ClineRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "cline", arguments: options + ["--tui"])
     case .prompt(let prompt): AgentInvocation(executable: "cline", arguments: options + ["--tui", prompt])
     case .headless(let prompt): AgentInvocation(executable: "cline", arguments: options + [prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -652,6 +668,7 @@ nonisolated private struct OpenCodeRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "opencode", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "opencode", arguments: options + ["--prompt", prompt])
     case .headless(let prompt): AgentInvocation(executable: "opencode", arguments: ["run"] + options + [prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -692,6 +709,7 @@ nonisolated private struct CopilotRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "copilot", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "copilot", arguments: options + ["--interactive", prompt])
     case .headless(let prompt): AgentInvocation(executable: "copilot", arguments: options + ["--prompt", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -719,6 +737,7 @@ nonisolated private struct KimiRuntimeAdapter: AgentRuntimeAdapter {
     case .prompt(let prompt): AgentInvocation(executable: "kimi", arguments: options + ["--prompt", prompt])
     case .headless(let prompt):
       AgentInvocation(executable: "kimi", arguments: options + ["--print", "--prompt", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -740,6 +759,7 @@ nonisolated private struct DroidRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "droid", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "droid", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "droid", arguments: ["exec"] + options + [prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -762,6 +782,7 @@ nonisolated private struct AmpRuntimeAdapter: AgentRuntimeAdapter {
       throw AgentRuntimeError.unsupportedStartIntent(.amp, request.intent)
     case .headless(let prompt):
       AgentInvocation(executable: "amp", arguments: options + ["--execute", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -807,6 +828,7 @@ nonisolated private struct QoderRuntimeAdapter: AgentRuntimeAdapter {
     case .prompt(let prompt):
       AgentInvocation(executable: "qodercli", arguments: options + ["--prompt-interactive", prompt])
     case .headless(let prompt): AgentInvocation(executable: "qodercli", arguments: options + ["--print", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -841,6 +863,7 @@ nonisolated private struct QwenRuntimeAdapter: AgentRuntimeAdapter {
     case .prompt(let prompt):
       AgentInvocation(executable: "qwen", arguments: options + ["--prompt-interactive", prompt])
     case .headless(let prompt): AgentInvocation(executable: "qwen", arguments: options + ["--prompt", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -881,6 +904,7 @@ nonisolated private struct GrokRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "grok", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "grok", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "grok", arguments: options + ["--single", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -1033,6 +1057,7 @@ nonisolated private struct AntigravityRuntimeAdapter: AgentRuntimeAdapter {
       AgentInvocation(executable: "agy", arguments: options + ["--prompt-interactive", prompt])
     case .headless(let prompt):
       AgentInvocation(executable: "agy", arguments: options + ["--print", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }
@@ -1070,6 +1095,7 @@ nonisolated private struct PiRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "pi", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "pi", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "pi", arguments: options + ["--print", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 
@@ -1121,6 +1147,7 @@ nonisolated private struct OMPRuntimeAdapter: AgentRuntimeAdapter {
     case .interactive: AgentInvocation(executable: "omp", arguments: options)
     case .prompt(let prompt): AgentInvocation(executable: "omp", arguments: options + [prompt])
     case .headless(let prompt): AgentInvocation(executable: "omp", arguments: options + ["--print", prompt])
+    case .resume: throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
     }
   }
 }

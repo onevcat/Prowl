@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "roles": ["worker", "other"],
+  "scripts": {
+    "driver": {
+      "start": [["dispatch", "fix", "worker", "Review the fix"]],
+      "close": [["close", "worker"]],
+      "resume": [["resume", "worker"]],
+      "read": [["wait", "fix"]],
+      "next": [["dispatch", "docs", "worker", "Check the docs"]],
+      "again": [["resume", "worker"]],
+      "check": [["wait", "docs"]]
+    },
+    "worker": {
+      "[Prowl] Task": [["state", "working"]],
+      "finish": [["state", "working"], ["complete", "fix", "Fix reviewed"]],
+      "quit": [["exit"]],
+      "docs": [["state", "working"], ["complete", "docs", "Docs checked"]],
+      "rest": [["state", "done"]]
+    },
+    "other": {}
+  },
+  "steps": [
+    ["driver", "start"], ["driver", "close"], ["driver", "resume"], ["worker", "finish"], ["driver", "read"],
+    ["driver", "next"], ["worker", "quit"], ["driver", "again"], ["worker", "docs"], ["driver", "check"], ["worker", "rest"]
+  ],
+  "events": [
+    ["bound", "fix"], ["interrupted", "fix"], ["resumed", "fix"], ["completed", "fix"],
+    ["bound", "docs"], ["interrupted", "docs"], ["resumed", "docs"], ["completed", "docs"]
+  ],
+  "receipts": {"fix": "Fix reviewed", "docs": "Docs checked"}
+}

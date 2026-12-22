@@ -6,6 +6,12 @@ struct LifecycleResolvedTarget: Sendable, Equatable {
   let target: TabResolvedTarget
 }
 
+/// The gone record that a Profile launch resumes (`prowl agents resume`, docs-ai 103 A6a).
+struct CLIProfileResume: Sendable, Equatable {
+  let agentID: String
+  let sessionID: String
+}
+
 struct CLIProfileLaunchRequest: Sendable, Equatable {
   let resource: LifecycleResource
   let target: TabResolvedTarget
@@ -19,6 +25,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   let dispatchID: String?
   /// Frozen async preflight result. Nil before preparation and in legacy unit seams.
   let preparedLaunch: PreparedAgentProfileLaunch?
+  /// Present only for `prowl agents resume`; the launch has no prompt then.
+  let resume: CLIProfileResume?
 
   init(
     resource: LifecycleResource,
@@ -29,7 +37,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
     direction: CreatePaneDirection?,
     background: Bool,
     dispatchID: String?,
-    preparedLaunch: PreparedAgentProfileLaunch? = nil
+    preparedLaunch: PreparedAgentProfileLaunch? = nil,
+    resume: CLIProfileResume? = nil
   ) {
     self.resource = resource
     self.target = target
@@ -40,6 +49,7 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
     self.background = background
     self.dispatchID = dispatchID
     self.preparedLaunch = preparedLaunch
+    self.resume = resume
   }
 }
 
@@ -73,6 +83,8 @@ enum CLIProfileLaunchFailure: Error, Equatable, Sendable {
         return .createFailed("Agent Profile “\(profile.name)” produced an invalid prompted invocation.")
       case .dispatchRequiresPrompt:
         return .createFailed("Agent Profile “\(profile.name)” produced an invalid dispatch launch.")
+      case .resumeSessionInvalid:
+        return .createFailed("Agent Profile “\(profile.name)” cannot resume a session with this ID.")
       case .homeEscapesBase:
         return .createFailed("Agent Profile “\(profile.name)” resolved outside the managed home directory.")
       case .homeIsSymbolicLink:

@@ -10,7 +10,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("adjudicate", 9), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3)]:
+        for name, writes in [("adjudicate", 9), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3), ("resume", 8)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario)), [None, *range(1, writes+1)])
@@ -40,6 +40,19 @@ class ScenarioTests(unittest.TestCase):
             case["scripts"][role][trigger][index][1] = alias
             with self.subTest(role=role, trigger=trigger), self.assertRaises(AssertionError):
                 run.validate(case)
+
+    def test_a_lost_task_completes_only_after_its_resume(self):
+        case = run.load_scenario("resume")
+        self.assertEqual([event for event, _ in case["events"][:3]], ["bound", "interrupted", "resumed"])
+        for change in ("skip-resume", "resume-other"):
+            broken = copy.deepcopy(case)
+            if change == "skip-resume":
+                broken["steps"].remove(["driver", "resume"])
+                del broken["scripts"]["driver"]["resume"]
+            else:
+                broken["scripts"]["driver"]["resume"] = [["resume", "other"]]
+            with self.subTest(change=change), self.assertRaises((AssertionError, KeyError)):
+                run.validate(broken)
 
     def test_review_needs_the_giver_and_the_current_answer(self):
         for trigger, action in [("revise", ["return", "x", ""]), ("approve", ["unauthorized", "x"]),

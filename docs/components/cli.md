@@ -4,7 +4,7 @@
 > an agent) can list panes, read their screens, run commands and capture output,
 > send keystrokes, focus, and open/close tabs and panes programmatically.
 
-**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents --gone, agent records, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, prowl worktree list, create worktree, archive worktree, list worktrees, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
+**Keywords:** prowl cli, command line, prowl sync, sync setup, backup settings, prowl list, prowl agents, prowl agents --gone, agent records, prowl agents resume, resume agent, prowl agents read, prowl agents signal, prowl agents dispatch, prowl agents wait, prowl message, prowl profiles list, prowl worktree create, prowl worktree archive, prowl worktree list, create worktree, archive worktree, list worktrees, prowl skills, skills install, agent skills, prowl workflow, workflow status center, workflow run panel, workflow attention, prowl read, prowl send, prowl key, prowl focus, prowl canvas, canvas layout, tile, prowl create, prowl close, prowl open, pane id, agent, profile, automation, json, capture, socket
 
 **Related:** [terminal](terminal.md) · [concepts](../concepts.md) · [active-agents](active-agents.md) · [agent-detection](agent-detection.md) · the bundled **`prowl-cli`** (`skills/prowl-cli/SKILL.md`) and **`prowl-workflow`** (`skills/prowl-workflow/SKILL.md`) skills
 
@@ -301,6 +301,41 @@ prowl agents --gone --json
 that owns the data folder keeps records; a second instance returns `AGENTS_FAILED`.
 Prowl does not delete gone records yet.
 
+### `prowl agents resume <agent-id>`
+Starts the agent of a gone record again in its native session. Prowl opens a background
+tab in the worktree of the record and starts the Profile with its **current** settings: a
+model or an argument that you changed since the first launch applies. Claude Code gets
+`--resume <session>`, Codex gets `codex resume … <session>`; other runtimes have no resume
+form and return `AGENT_RESUME_UNSUPPORTED`. The record keeps its `agent_id` and becomes live
+in the new pane.
+
+```bash
+prowl agents --gone --json | jq -r '.data.gone[] | select(.session_id != null) | .agent_id'
+prowl agents resume "$agent_id"
+prowl agents resume "$agent_id" --timeout 60 --json
+```
+The command returns when the new pane reports the session of the record (from the
+detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
+default 30) bounds that wait. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
+`session_id`, and `profile` (`id`, `name`, and `settings: "current"`).
+
+`AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
+`live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),
+`resuming` (another call resumes it now), `profile-deleted`, `runtime-changed`,
+`worktree-missing`, or `worktree-changed`. `AGENT_RESUME_FAILED` means that the new pane did
+not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
+`pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
+when one opened. The record stays gone and the pane stays open: read it with `prowl read`
+to see why (for example a missing session file, or a runtime that updated itself and quit).
+Prowl does not try again. The cause `dispatches-not-moved` is different: the agent **does** run in
+the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay
+`interrupted`. Do not resume it again; abandon those dispatches and give the work again. A second
+Prowl instance returns `AGENTS_FAILED`.
+
+A successful resume also makes the `interrupted` dispatches of the agent pending again in the
+new pane (see [Dispatch completion and waiting](#dispatch-completion-and-waiting)), except a workflow step and a dispatch that
+someone abandoned while the resume waited.
+
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
 **Claude Code**, or **TraeCode CLI** pane. It requires an explicit `pN` handle or UUID from `agents`;
@@ -479,7 +514,8 @@ the pane for unsent text. Prowl never retries that pointer. A pointer lost to
 pane closure or agent exit gives `AGENT_GONE`.
 If Enter cannot be confirmed on a queued pointer, wait returns
 `DISPATCH_ABANDONED`. Check the pane before retrying. After restart, pending
-tasks give `DISPATCH_INTERRUPTED`.
+tasks give `DISPATCH_INTERRUPTED`; so can a delivered task whose agent can resume, when its
+pane closes or its agent exits (see below).
 
 When a previous paste is unconfirmed, subsequent queued messages and tasks
 include `data.queue_reason` set to `unconfirmed_input`. A failed dispatch wait
@@ -531,6 +567,26 @@ Use `workflow cancel <run-id>` to stop the run.
 
 A closed worker pane turns its pending record into `gone` a moment after the close.
 If a wait at that instant reports `DISPATCH_INCOMPLETE`, repeat the wait.
+
+When the worker is an agent that Prowl started from a Profile and can resume (Claude Code or
+Codex, with a known session), a close of its pane or the exit of that agent makes the dispatch
+`interrupted` instead, a moment later; a completion in that moment still wins. Waits return
+`DISPATCH_INTERRUPTED` at once. `.error.details.cause` is `app.pane-closed` or `app.agent-gone`
+(`app.restart` after a restart), and `.error.details.agent_id` names the agent of the
+dispatch. Continue the work with the same agent:
+
+```bash
+new_pane=$(prowl agents resume "$agent_id" --json | jq -r '.data.pane.id')
+printf 'Continue task %s. Read it again with prowl task read %s.\n' "$dispatch_id" "$dispatch_id" \
+  | prowl message "$new_pane" --text -
+prowl agents wait --dispatch "$dispatch_id" --timeout 600 --json
+```
+
+The resume makes the interrupted dispatches of that agent pending again in the new pane, and a
+task gets the next assignment: the agent reads it again with `prowl task read`. Ask the person
+before you resume after `app.pane-closed`: someone closed that pane. Prowl never resumes by
+itself. A workflow step is not resumed, and an agent that you typed into a shell has no record:
+when it exits without ending its session, its dispatch stays pending until its pane closes.
 
 Managed Codex turn-end hooks must match the independently detected pane session before
 resolving a dispatch wait. Hooks awaiting that confirmation remain pending in a bounded
@@ -1606,8 +1662,9 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKTREE_LIST_FAILED` | `worktree list`: the project list did not load in 30 seconds after the launch of Prowl, or the command was cancelled. Try again. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
+| `AGENT_RESUME_UNSUPPORTED` / `AGENT_RESUME_REFUSED` / `AGENT_RESUME_FAILED` | `agents resume`: the runtime of the record has no resume form; the resume was refused before it opened a pane (`.error.details.reason`); or the new pane did not host the agent of the record (`.error.details.cause`, `.error.details.pane`). The record stays gone, except with the cause `dispatches-not-moved`; see `agents resume`. |
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
-| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending. Inspect the work and abandon the old dispatch if it is no longer needed. |
+| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); then continue the agent with `prowl message`. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
 | `TASK_ID_REQUIRED` | For `agents dispatch-complete`, find the task you worked on in `.error.details.tasks` and use `task done` or `task fail` with its assignment. For `agents dispatch` or a prompted `create`, pass `--serves <id>` to name the parent task. These commands omit the list. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |

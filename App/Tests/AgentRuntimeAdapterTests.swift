@@ -4,6 +4,61 @@ import Testing
 @testable import Prowl
 
 struct AgentRuntimeAdapterTests {
+  /// docs-ai 103 A6a: Claude Code takes `--resume <id>` after its options; Codex takes the
+  /// `resume` subcommand first, then the options, then the ID; the stub takes `--resume <id>`.
+  @Test func resumeFormsPlaceTheProfileOptionsPerRuntime() throws {
+    let configuration = AgentLaunchConfiguration(
+      model: "m1", executionMode: .unrestricted, reasoningEffort: "high", extraArguments: ["--extra"])
+    func resume(_ runtime: AgentProfileRuntime) throws -> AgentInvocation {
+      try AgentRuntimeAdapterRegistry.makeStartInvocation(
+        AgentStartRequest(
+          runtime: runtime, intent: .resume(sessionID: "S1"), configuration: configuration,
+          dedicatedHome: URL(fileURLWithPath: "/tmp/homes/P1", isDirectory: true)))
+    }
+    #expect(
+      try resume(.claude)
+        == AgentInvocation(
+          executable: "claude",
+          arguments: [
+            "--model", "m1", "--effort", "high", "--dangerously-skip-permissions", "--extra", "--resume", "S1",
+          ]))
+    #expect(
+      try resume(.codex)
+        == AgentInvocation(
+          executable: "codex",
+          arguments: [
+            "resume", "--model", "m1", "-c", "model_reasoning_effort=high",
+            "--dangerously-bypass-approvals-and-sandbox", "--extra", "S1",
+          ]))
+    var resumable: Set<AgentProfileRuntime> = [.claude, .codex]
+    #if DEBUG
+      resumable.insert(.stub)
+      #expect(try resume(.stub) == AgentInvocation(executable: "prowl-stub", arguments: ["--extra", "--resume", "S1"]))
+    #endif
+    for runtime in AgentProfileRuntime.allCases {
+      #expect(AgentRuntimeAdapterRegistry.canResume(runtime) == resumable.contains(runtime))
+      guard !resumable.contains(runtime) else { continue }
+      #expect(throws: AgentRuntimeError.unsupportedStartIntent(runtime, .resume(sessionID: "S1"))) {
+        try resume(runtime)
+      }
+    }
+  }
+
+  @Test func aResumePlanHasNoPromptAndRefusesAnIDThatReadsAsAnOption() throws {
+    let profile = AgentProfile(name: "Coder", runtime: .codex, model: "m2")
+    let base = URL(fileURLWithPath: "/base", isDirectory: true)
+    let plan = try AgentProfileLaunchPlanner.plan(
+      for: profile, intent: .resume(sessionID: "019f4e9e"), homeBaseDirectory: base)
+    #expect(plan.invocation.arguments == ["resume", "--model", "m2", "019f4e9e"])
+    #expect(plan.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName] == nil)
+    #expect(plan.terminalInput == "'codex' 'resume' '--model' 'm2' '019f4e9e'")
+    for invalid in ["", "--yolo", "a\0b"] {
+      #expect(throws: AgentProfileLaunchPlanError.resumeSessionInvalid) {
+        try AgentProfileLaunchPlanner.plan(for: profile, intent: .resume(sessionID: invalid), homeBaseDirectory: base)
+      }
+    }
+  }
+
   private struct CatalogExpectation {
     let runtime: AgentProfileRuntime
     let agent: DetectedAgent

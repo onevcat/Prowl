@@ -332,14 +332,21 @@ final class WorktreeTerminalManager {
     codexForwardingRecordStore?.discardUnexposed(record)
   }
 
+  /// `resuming` names the gone record of `prowl agents resume` (docs-ai 103 A6a): the launch
+  /// reuses that record and starts no new one.
   func launchPreparedAgentProfile(
     _ preparation: PreparedAgentProfileLaunch,
-    in worktree: Worktree
+    in worktree: Worktree,
+    resuming agentID: String? = nil
   ) -> Result<LaunchedSurface, AgentProfileLaunchError> {
     let result = state(for: worktree).launchAgentProfile(preparation.context.request)
     switch result {
     case .success(let surface):
-      agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
+      if let agentID {
+        agentRecords.resumeLaunched(agentID: agentID, surfaceID: surface.surfaceID)
+      } else {
+        agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
+      }
     case .failure:
       if let record = preparation.context.request.plan.hookRegistration?.forwardingRecord {
         codexForwardingRecordStore?.discardUnexposed(record)
@@ -690,6 +697,9 @@ final class WorktreeTerminalManager {
     agentDispatchStore.refreshEvidence = { [weak self] surfaceID in
       _ = self?.refreshEvidenceEpoch(surfaceID: surfaceID)
     }
+    agentDispatchStore.canResumeAgent = { [weak self] agentID in
+      self?.agentRecords.canResume(agentID) ?? false
+    }
   }
 
   private func retireForwardingRecord(_ record: CodexForwardingRecord) {
@@ -853,11 +863,31 @@ final class WorktreeTerminalManager {
       binding: AgentDispatchBinding(
         surfaceID: surfaceID,
         target: target,
-        evidenceEpoch: evidenceEpoch, purpose: purpose
+        evidenceEpoch: evidenceEpoch, purpose: purpose, agentID: agentRecords.agentID(surfaceID: surfaceID)
       )
     )
   }
 
+  /// `agents resume` confirmed that `target` hosts the agent `agentID` again (docs-ai 103 A6a): its
+  /// interrupted plain dispatches move to that pane and its current evidence.
+  @discardableResult
+  func resumeAgentDispatches(agentID: String, target: TabResolvedTarget, actor: String)
+    -> AgentDispatchResumption
+  {
+    guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID),
+      agentRecords.agentID(surfaceID: surfaceID) == agentID
+    else { return AgentDispatchResumption(isListComplete: false) }
+    refreshEvidenceEpoch(surfaceID: surfaceID)
+    let evidenceEpoch =
+      agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID)
+      ?? agentObservationStore.beginDispatchEpoch(surfaceID: surfaceID)
+    return agentDispatchStore.resumeDispatches(
+      to: AgentDispatchBinding(
+        surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, agentID: agentID),
+      actor: actor)
+  }
+
+  /// The pane, its current evidence epoch, and its agent record: an interrupted task goes back to that agent.
   func currentTaskBinding(
     _ target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
   ) throws -> AgentDispatchBinding {
@@ -869,7 +899,9 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
-    return .init(surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, purpose: purpose)
+    return .init(
+      surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, purpose: purpose,
+      agentID: agentRecords.agentID(surfaceID: surfaceID))
   }
 
   /// Issues a record for an agent already running in `target` and binds it to the pane's
@@ -1121,7 +1153,7 @@ final class WorktreeTerminalManager {
   }
 
   private func configureAgentObservationCallbacks(_ state: WorktreeTerminalState) {
-    state.onAgentEntryChanged = { [weak self] entry in
+    state.onAgentEntryChanged = { [weak self, weak state] entry in
       guard let self else { return }
       let beganWorking = agentObservationStore.publishAgentChanged(entry)
       refreshEvidenceEpoch(surfaceID: entry.surfaceID)
@@ -1132,6 +1164,9 @@ final class WorktreeTerminalManager {
       }
       heldMessages.targetChanged(entry.surfaceID.uuidString)
       agentRecords.detected(entry)
+      if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
+        agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
+      }
       emit(.agentEntryChanged(entry))
     }
     state.onAgentEntryRemoved = { [weak self, weak state] surfaceID in
@@ -1152,7 +1187,14 @@ final class WorktreeTerminalManager {
       agentRecords.surfaceClosed(surfaceID)
     }
     state.onLaunchedAgentEnded = { [weak self] surfaceID in
-      self?.agentRecords.agentEnded(surfaceID)
+      guard let self else { return }
+      // A pointer that the agent never got is gone (A4b), not interrupted, as at a close.
+      heldMessages.targetAgentGone(surfaceID.uuidString)
+      // Before the record ends: the settlement reads it after the completion window.
+      if let agentID = agentRecords.agentID(surfaceID: surfaceID) {
+        agentDispatchStore.agentEnded(agentID: agentID)
+      }
+      agentRecords.agentEnded(surfaceID)
     }
     state.onAgentProfileSurfacePrepared = { [weak self] surfaceID, plan in
       guard let self, containsSurface(surfaceID) else { return false }
@@ -1421,6 +1463,12 @@ final class WorktreeTerminalManager {
 
   private func containsSurface(_ surfaceID: UUID) -> Bool {
     states.values.contains { $0.surfaceView(for: surfaceID) != nil }
+  }
+
+  /// Whether the pane hosts a detected agent now; nil when no worktree has the pane.
+  func paneHostsAgent(_ surfaceID: UUID) -> Bool? {
+    guard let state = states.values.first(where: { $0.surfaceView(for: surfaceID) != nil }) else { return nil }
+    return state.surfaceAgentStates[surfaceID]?.detectedAgent != nil
   }
 
   @discardableResult

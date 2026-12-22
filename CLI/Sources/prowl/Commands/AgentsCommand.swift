@@ -15,6 +15,7 @@ struct AgentsCommand: ParsableCommand {
       AgentsDispatchCompleteCommand.self,
       AgentsDispatchAbandonCommand.self,
       AgentsWaitCommand.self,
+      AgentsResumeCommand.self,
     ]
   )
 

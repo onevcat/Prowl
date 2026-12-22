@@ -624,6 +624,8 @@ nonisolated enum AgentProfileLaunchPlanError: Error, Equatable, Sendable {
   case promptContainsNUL
   case promptArgumentUnavailable(AgentProfileRuntime)
   case dispatchRequiresPrompt
+  /// A resume needs a session ID that the runtime cannot read as an option.
+  case resumeSessionInvalid
   case homeEscapesBase(URL)
   case homeIsSymbolicLink(URL)
 }
@@ -697,6 +699,11 @@ nonisolated enum AgentProfileLaunchPlanner {
       effectiveIntent = .prompt(AgentDispatchPrompt.render(userPrompt: prompt, id: dispatchID))
     } else {
       effectiveIntent = intent
+    }
+    if case .resume(let sessionID) = effectiveIntent,
+      sessionID.isEmpty || sessionID.contains("\0") || sessionID.hasPrefix("-")
+    {
+      throw AgentProfileLaunchPlanError.resumeSessionInvalid
     }
     let invocation = try AgentRuntimeAdapterRegistry.makeStartInvocation(
       AgentStartRequest(

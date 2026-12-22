@@ -37,6 +37,49 @@ struct CoordinationMachineTests {
     }
   }
 
+  /// A6a: a lost dispatch of a resumable agent is interrupted, and `agents resume` makes it pending in the new
+  /// pane of the same agent at the next assignment.
+  @Test func interruptAndResumeMoveOnlyAPlainDispatchOfTheSameAgent() throws {
+    let now = Date(timeIntervalSinceReferenceDate: 1)
+    var old = fixtureBinding("old")
+    old.agentID = "A"
+    old.task = .init(giver: "cli:1", body: "body", assignment: 1)
+    var pane = fixtureBinding("new")
+    pane.agentID = "A"
+    let pending = AgentDispatchSnapshot(record: .pending(id: "d", createdAt: now), binding: old)
+    guard case .settle(let record) = try CoordinationMachine(snapshot: pending).apply(.interrupt(.paneClosed), at: now)
+    else {
+      Issue.record("Expected an interruption")
+      return
+    }
+    #expect(record == .interrupted(id: "d", createdAt: now, interruptedAt: now, cause: .paneClosed))
+    #expect(throws: AgentDispatchStoreError.alreadyTerminal) {
+      try CoordinationMachine(snapshot: pending).apply(.resume(pane), at: now)
+    }
+    let interrupted = CoordinationMachine(snapshot: .init(record: record, binding: old))
+    #expect(throws: AgentDispatchStoreError.alreadyTerminal) { try interrupted.apply(.interrupt(.agentGone), at: now) }
+    let moved = try interrupted.apply(.resume(pane), at: now)
+    let expected = AgentDispatchBinding(
+      surfaceID: pane.surfaceID, target: pane.target, evidenceEpoch: pane.evidenceEpoch,
+      task: .init(giver: "cli:1", body: "body", assignment: 2, assignedAt: now), agentID: "A")
+    #expect(moved == .rebind(.pending(id: "d", createdAt: now), expected, kind: "dispatch.resumed"))
+
+    // Another agent, no agent, and a workflow step are not resumed.
+    var other = pane
+    other.agentID = "B"
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) { try interrupted.apply(.resume(other), at: now) }
+    var unowned = old
+    unowned.agentID = nil
+    var step = old
+    step.purpose = .workflowStep
+    step.task = nil
+    for binding in [unowned, step] {
+      #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+        try CoordinationMachine(snapshot: .init(record: record, binding: binding)).apply(.resume(pane), at: now)
+      }
+    }
+  }
+
   func fixtureBinding(_ name: String) -> AgentDispatchBinding {
     AgentDispatchBinding(
       surfaceID: UUID(),
@@ -64,7 +107,8 @@ private struct Scenario: Decodable {
     let names = Set(files.map { $0.deletingPathExtension().lastPathComponent })
     try #require(
       names.isSuperset(of: [
-        "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "adjudicate",
+        "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
+        "adjudicate",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -78,7 +122,8 @@ private final class CoordinationHarness {
 
   let scenario: Scenario
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-  let bindings: [String: AgentDispatchBinding]
+  /// The current pane of each role. Each role is a Profile launch with an agent record that can resume (A6a).
+  var bindings: [String: AgentDispatchBinding]
   var store: AgentDispatchStore?
   var states: [String: String] = [:]
   var ids: [String: String] = [:]
@@ -91,12 +136,20 @@ private final class CoordinationHarness {
   var receipts: [String: AgentDispatchSnapshot] = [:]
   var events: [[String]] = []
   var waits: Set<String> = []
+  /// Interrupted dispatches and the cause that a wait reports.
+  var interrupted: [String: DispatchInterruptionCause] = [:]
+  var launch: (String) -> AgentDispatchBinding
   var tick = 0
   var recovered = false
 
-  init(_ scenario: Scenario, launch: (String) -> AgentDispatchBinding) {
+  init(_ scenario: Scenario, launch: @escaping (String) -> AgentDispatchBinding) {
     self.scenario = scenario
-    bindings = scenario.roles.reduce(into: [:]) { $0[$1] = launch($1) }
+    self.launch = launch
+    bindings = scenario.roles.reduce(into: [:]) { roles, role in
+      var binding = launch(role)
+      binding.agentID = "agent-" + role
+      roles[role] = binding
+    }
     for role in scenario.roles { states[role] = "idle" }
   }
 
@@ -105,6 +158,7 @@ private final class CoordinationHarness {
       coordination: try CoordinationStore(baseDirectory: root),
       now: { [unowned self] in Date(timeIntervalSinceReferenceDate: Double(tick)) },
       coalescingClock: YieldingClock())
+    store?.canResumeAgent = { $0.hasPrefix("agent-") }
     messages = ScenarioMessages(store: try #require(store?.coordination), bindings: bindings)
   }
 
@@ -115,9 +169,8 @@ private final class CoordinationHarness {
     if !recovered { #expect(events == Array(scenario.events.prefix(events.count))) }
     #expect(try database.heldMessages().map(\.id) == held.compactMap { messageIDs[$0] })
     for (alias, id) in ids {
-      let role = try #require(owners[alias])
       let row = try #require(try database.dispatch(id: id))
-      let binding = try #require(bindings[role])
+      let binding = try #require(assignments[alias])
       #expect(row.binding == assignments[alias])
       #expect(store.snapshot(dispatchID: id) == row)
       let pending =
@@ -127,8 +180,8 @@ private final class CoordinationHarness {
       if let receipt = receipts[alias] {
         #expect(receipt == row)
         #expect(pending == nil)
-      } else if recovered {
-        #expect(row.record.state == .interrupted)
+      } else if recovered || interrupted[alias] != nil {
+        #expect(row.interruptionCause == interrupted[alias] ?? .restart)
         #expect(pending == nil)
         #expect(row.record.endsWait)
       } else {
@@ -153,32 +206,95 @@ private final class CoordinationHarness {
   }
 
   func wait(_ alias: String) async throws {
+    let response = try await waitTask(alias).value
+    try checkWait(alias, response)
+    waits.insert(alias)
+  }
+
+  /// A wait that a loss must end at once, long before its timeout.
+  func waitTask(_ alias: String, timeout: Int = 1) throws -> Task<CommandResponse, Never> {
     let store = try #require(store)
-    let role = try #require(owners[alias])
     let id = try #require(ids[alias])
-    let handler = AgentWaitCommandHandler(
-      observeDispatch: { key in
-        do { return .success(try store.observe(dispatchID: key)) } catch { return .failure(.notFound) }
-      },
-      revalidateDispatch: { store.revalidate($0) })
-    let response = await handler.handle(
-      envelope: .init(output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+    return Task {
+      let handler = AgentWaitCommandHandler(
+        observeDispatch: { key in
+          do { return .success(try store.observe(dispatchID: key)) } catch { return .failure(.notFound) }
+        },
+        revalidateDispatch: { store.revalidate($0) })
+      return await handler.handle(
+        envelope: .init(
+          output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: timeout))))
+    }
+  }
+
+  func checkWait(_ alias: String, _ response: CommandResponse) throws {
+    let id = try #require(ids[alias])
+    let binding = try #require(assignments[alias])
     if receipts[alias] == nil {
       #expect(response.error?.code == CLIErrorCode.dispatchInterrupted)
       let details = try #require(response.error?.details).decode(as: AgentWaitErrorDetails.self)
       guard case .dispatch(let value) = details else { throw Failure.malformed([alias]) }
       #expect(value.record.id == id)
       #expect(value.record.state == .interrupted)
-      #expect(value.target == bindings[role]?.target)
+      #expect(value.cause == interrupted[alias] ?? .restart)
+      #expect(value.agentID == binding.agentID)
+      #expect(value.target == binding.target)
     } else {
       let result = try #require(response.data).decode(as: AgentWaitCommandPayload.self)
       guard case .dispatch(let value) = result else { throw Failure.malformed([alias]) }
       #expect(value.receipt.id == id)
       guard case .completed(_, _, let summary, _, _) = receipts[alias]?.record else { throw Failure.malformed([alias]) }
       #expect(value.receipt.summary == summary)
-      #expect(value.target == bindings[role]?.target)
+      #expect(value.target == binding.target)
     }
-    waits.insert(alias)
+  }
+
+  /// The pane of `role` closes, or its agent exits while the pane stays. Its pending plain dispatches become
+  /// interrupted, and a wait on each returns at once.
+  func lose(_ role: String, closing: Bool) async throws {
+    let store = try #require(store)
+    let binding = try #require(bindings[role])
+    let lost = ids.keys.sorted().filter { alias in
+      owners[alias] == role && receipts[alias] == nil && interrupted[alias] == nil
+    }
+    let waiting = try lost.map { try waitTask($0, timeout: 600) }
+    await waitUntil { lost.allSatisfy { store.subscriberCount(dispatchID: ids[$0] ?? "") == 1 } }
+    if closing {
+      store.surfaceClosed(surfaceID: binding.surfaceID)
+    } else {
+      store.agentEnded(agentID: try #require(binding.agentID))
+    }
+    for (alias, task) in zip(lost, waiting) {
+      interrupted[alias] = closing ? .paneClosed : .agentGone
+      events.append(["interrupted", alias])
+      try checkWait(alias, await task.value)
+    }
+  }
+
+  /// `agents resume` of the agent of `role`: a new pane hosts it, and its interrupted dispatches move there.
+  func resume(_ role: String) throws {
+    let store = try #require(store)
+    let old = try #require(bindings[role])
+    var pane = launch(role)
+    pane.agentID = old.agentID
+    bindings[role] = pane
+    let resumption = store.resumeDispatches(to: pane, actor: "driver")
+    let moved = resumption.moved
+    let expected = ids.keys.filter { owners[$0] == role && interrupted[$0] != nil }
+    #expect(resumption.isComplete && Set(moved) == Set(expected.compactMap { ids[$0] }))
+    for alias in expected.sorted(by: { (ids[$0] ?? "") < (ids[$1] ?? "") }) {
+      let id = try #require(ids[alias])
+      let snapshot = try #require(store.snapshot(dispatchID: id))
+      let movedAt = Date(timeIntervalSinceReferenceDate: Double(tick))
+      #expect(snapshot.binding == assignments[alias]?.moved(to: pane, at: movedAt))
+      assignments[alias] = snapshot.binding
+      interrupted[alias] = nil
+    }
+    for id in moved {
+      guard let alias = ids.first(where: { $0.value == id })?.key else { continue }
+      events.append(["resumed", alias])
+    }
+    states[role] = "idle"
   }
 
   private func performTask(_ action: [String], as role: String, store: AgentDispatchStore) async throws {
@@ -247,11 +363,15 @@ private final class CoordinationHarness {
       try #require(states[role] == "working")
       let binding = try #require(bindings[role])
       let summary = action.count == 3 ? action[2] : try #require(scenario.receipts[alias])
+      // A resume moved the task to the current pane of the role, at the next assignment.
+      try #require(assignments[alias]?.surfaceID == binding.surfaceID)
       let version = try #require(assignments[alias]?.task?.assignment)
+      // Submissions count answers, not assignments: a resume adds an assignment and no submission.
+      let submitted = assignments[alias]?.task?.submissions?.count ?? 0
       let result = try store.answerTask(
         id: id, caller: binding.surfaceID, assignment: version,
         outcome: .succeeded, summary: summary, facts: .init(head: "fixture", changedFiles: 1))
-      #expect(result.snapshot.binding?.task?.number == version)
+      #expect(result.snapshot.binding?.task?.number == (action[0] == "replay" ? submitted : submitted + 1))
       assignments[alias]?.task = result.snapshot.binding?.task
       #expect(result.snapshot.record.id == id)
       if action[0] == "replay" {
@@ -363,9 +483,14 @@ private final class CoordinationHarness {
     case ("draft", 2):
       states[role] = "draft"
     case ("exit", 1):
-      let binding = try #require(bindings[role])
-      store.surfaceClosed(surfaceID: binding.surfaceID)
+      // The stub exits without a session end; its pane stays with a shell.
+      try await lose(role, closing: false)
       states[role] = nil
+    case ("close", 2) where role == "driver":
+      try await lose(action[1], closing: true)
+      states[action[1]] = nil
+    case ("resume", 2) where role == "driver":
+      try resume(action[1])
     case ("list", 1):
       #expect(bindings[role] != nil)
     case ("message", 5):
@@ -403,10 +528,6 @@ private final class CoordinationHarness {
       let response = try await messages.send(String(repeating: "x", count: 4001), to: action[1], states: states)
       #expect(response.error?.code == CLIErrorCode.invalidArgument)
       #expect(messages.lines.isEmpty)
-    case ("close", 2):
-      let target = try #require(bindings[action[1]])
-      store.surfaceClosed(surfaceID: target.surfaceID)
-      states[action[1]] = nil
     case ("move", 3), ("holder-gone", 2), ("inspect", 2), ("return", 3), ("accept", 2), ("repeat-accept", 2),
       ("unauthorized", 2), ("stale", 2), ("move-to-giver", 2):
       try await review(action, as: role, store: store)
@@ -468,7 +589,8 @@ private final class CoordinationHarness {
     for event in prefix where event.first == "bound" {
       try #require(event.count == 2)
       let alias = event[1]
-      if receipts[alias] == nil {
+      if receipts[alias] == nil, interrupted[alias] == nil {
+        interrupted[alias] = .restart
         events.append(["interrupted", alias])
         let id = try #require(ids[alias])
         #expect(store?.snapshot(dispatchID: id)?.record.state == .interrupted)
