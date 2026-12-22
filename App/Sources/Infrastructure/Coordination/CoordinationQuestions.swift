@@ -111,12 +111,14 @@ extension CoordinationStore {
     try event("question.withdrawn", id: id, actor: actor)
   }
 
+  func withdrawQuestions(taskID: String, actor: String, submitting: Bool = false) throws -> [TaskNotice] {
+    try withdrawQuestions(taskID: taskID, actor: actor, agentID: inboxOwner(for: actor), submitting: submitting)
+  }
+
   /// Runs in the task transaction. A submission ends only the submitter's own questions.
   func withdrawQuestions(
-    taskID: String, actor: String, agentID: String? = nil, submitting: Bool = false
+    taskID: String, actor: String, agentID caller: String?, submitting: Bool
   ) throws -> [TaskNotice] {
-    // A resumed agent has an identity even before its inbox is reachable again.
-    let caller = agentID ?? inboxOwner(for: actor)
     let rows = try database.run(
       "SELECT id, asker FROM questions WHERE task_id = ? AND state = 'open' ORDER BY rowid", [taskID])
     var notices: [TaskNotice] = []

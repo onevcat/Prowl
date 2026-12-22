@@ -42,10 +42,16 @@ The holder or giver can attach an unsettled task with `--task`. Both the pane
 and the agent must match the binding. At submission, only the submitter's own
 open questions close. Cancellation, acceptance, return, move or final loss
 of the task closes the remaining questions. Interruption and resuming the
-same agent preserve them. A resumed holder can still submit and withdraw
-its own questions even while its inbox has no live route. Withdrawal participates in the dispatch transaction, so an event write
+same agent preserve them. The submitter's identity comes from the start
+of the request. A pane can close during Git sampling, and a resumed agent
+can submit without a live inbox. Prowl checks the assignment again after
+sampling.
+
+Withdrawal participates in the dispatch transaction, so an event write
 failure rolls back both changes. When someone else causes the withdrawal,
 the asker gets a system notice with the question ID. It needs no body file.
+On return or move, the task pointer takes the queue slot checked before
+the transaction. Notices from that transaction wait for the next free slot.
 
 ### Following slices
 

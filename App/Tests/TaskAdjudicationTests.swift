@@ -7,6 +7,96 @@ import Testing
 
 @MainActor
 struct TaskAdjudicationTests {
+  @Test func returnedTaskGetsTheLastSlotBeforeTheWithdrawalNotice() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: storage)
+    let queue = HeldMessageQueue(store: storage, clock: TestClock(), collect: {})
+    let pane = worker.surfaceID.uuidString
+    storage.locateInbox(agentID: "worker", at: worker.surfaceID)
+    storage.locateInbox(agentID: "peer", at: UUID())
+    var holder = worker
+    holder.agentID = "worker"
+    let id = try store.issue(taskBody: "Review").record.id
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try store.bind(dispatchID: id, binding: holder)
+    }
+    try answer(store, id, 1)
+    _ = try storage.ask(id: "q", from: (worker.surfaceID, "Worker"), to: "peer", taskID: id, text: "Why?")
+    storage.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) },
+      queue: queue, available: { _ in true })
+    let ids = (1..<HeldMessageQueue.capacityPerTarget).map { "m\($0)" }
+    for key in ids {
+      let item = InboxItem(id: key, kind: .message, sender: "lead", wake: true)
+      _ = try queue.enqueueInbox(item, body: "hello", target: pane, recipient: "worker")
+    }
+    await queue.flushAll()
+    let input = TaskInput(action: .return, id: id, assignment: 1, submission: 1, reason: "redo")
+    for replay in [false, true] {
+      let response = await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+      let value = try #require(response.data).decode(as: TaskReadPayload.self)
+      #expect(value.assignment == 2 && value.status == .queued && value.replayed == replay)
+      #expect(queue.messages(for: pane).count == HeldMessageQueue.capacityPerTarget)
+    }
+    let notice = try #require(try storage.unreadInbox(for: "worker").last)
+    #expect(notice.kind == .withdrawal && notice.question?.id == "q")
+    var lines: [String] = []
+    queue.attempt = {
+      lines.append($0.text)
+      return .delivered
+    }
+    await queue.flushAll()
+    await queue.flushAll()
+    #expect(
+      lines == [
+        InboxPointer.line(ids), AgentDispatchPrompt.pointer(id: id, assignment: 2),
+        InboxPointer.line([notice.id]),
+      ])
+    #expect(queue.messages(for: pane).isEmpty)
+  }
+
+  @Test func closingDuringMeasurementKeepsTheSubmittersIdentity() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let storage = try CoordinationStore(baseDirectory: root)
+    let store = AgentDispatchStore(coordination: storage, coalescingClock: TestClock())
+    storage.locateInbox(agentID: "lead", at: giver)
+    storage.locateInbox(agentID: "worker", at: worker.surfaceID)
+    storage.locateInbox(agentID: "peer", at: UUID())
+    store.liveAgentID = { [weak storage] in storage?.inboxOwner(at: $0) }
+    var holder = worker
+    holder.agentID = "worker"
+    let id = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      let id = try store.issue(taskBody: "Review", notify: true).record.id
+      try store.bind(dispatchID: id, binding: holder)
+      return id
+    }
+    _ = try storage.ask(id: "w", from: (worker.surfaceID, "Worker"), to: "peer", taskID: id, text: "Why?")
+    _ = try storage.ask(id: "g", from: (giver, "Lead"), to: "peer", taskID: id, text: "When?")
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) },
+      facts: { _ in
+        store.surfaceClosed(surfaceID: worker.surfaceID)
+        storage.locateInbox(agentID: "worker", at: nil)
+        await Task.yield()
+        return TaskFacts()
+      })
+    let response = await handler.handle(
+      envelope: .init(output: .json, command: .task(.init(action: .done, id: id, assignment: 1, summary: "answer"))),
+      context: .init(callerProcessID: 1))
+    #expect(response.ok)
+    #expect(store.liveAgentID(worker.surfaceID) == nil)
+    #expect(try storage.dispatch(id: id)?.record.state == .completed)
+    #expect(try storage.question(id: "w").state == .withdrawn)
+    #expect(try storage.question(id: "g").state == .open)
+    #expect(try storage.unreadInbox(for: "lead").first?.senderAgentID == "worker")
+    #expect(try storage.unreadInbox(for: "worker").isEmpty)
+  }
+
   @Test func questionsFollowTheirAssignmentAndRollBackWithTheTask() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
