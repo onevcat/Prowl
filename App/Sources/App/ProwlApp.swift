@@ -113,6 +113,11 @@ final class ProwlAppDelegate: NSObject, NSApplicationDelegate {
       cliSocketServer?.stop()
       remoteMirror?.stop()
     }
+    saveTerminalLayout()
+    terminalManager?.hangUpStartingShells()
+  }
+
+  private func saveTerminalLayout() {
     guard appStore?.state.settings.restoreTerminalLayoutOnLaunch == true else { return }
     guard appStore?.state.suppressLayoutSaveUntilRelaunch != true else { return }
     terminalManager?.persistLayoutSnapshotSync()

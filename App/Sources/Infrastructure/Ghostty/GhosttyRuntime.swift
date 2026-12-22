@@ -276,6 +276,17 @@ final class GhosttyRuntime {
     surfaceRefs = surfaceRefs.filter { $0.isValid }
   }
 
+  /// Call this only when the app quits. A pane that closes on its own ends its shell in libghostty.
+  func hangUpStartingShells() {
+    StartingShell.hangUp(
+      surfaceRefs.filter { $0.isValid && !ghostty_surface_process_exited($0.surface) }.map { ref in
+        {
+          let group = ghostty_surface_foreground_pid(ref.surface)
+          return group > 0 ? pid_t(exactly: group) : nil
+        }
+      })
+  }
+
   func reloadConfig(soft: Bool, target: ghostty_target_s) {
     guard let app else { return }
     if soft, let config {

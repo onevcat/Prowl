@@ -1639,6 +1639,11 @@ final class WorktreeTerminalManager {
     terminalLogger.info("[LayoutRestore] persistSync: save result=\(saved)")
   }
 
+  /// Call this after the layout is saved, as the last step before the app quits.
+  func hangUpStartingShells() {
+    runtime?.hangUpStartingShells()
+  }
+
   /// The saved layout as read from disk, shared by the provisional and the final restore.
   private var layoutSnapshotLoad: Task<TerminalLayoutSnapshotPayload?, Never>?
   /// Set when the launch restore emitted its result. Later restore requests do nothing.
