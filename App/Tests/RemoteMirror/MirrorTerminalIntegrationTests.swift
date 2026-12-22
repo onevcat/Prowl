@@ -918,8 +918,7 @@ struct MirrorTerminalIntegrationTests {
     let source: GhosttyMirrorPaneSource
     let host: MirrorHost
     let credential: MirrorDeviceCredential
-    let suite: String
-    let defaults: UserDefaults
+    let suite: TestDefaultsSuite
     let previousRuntime: GhosttyRuntime?
     var clients: [MirrorClient] = []
     var windows: [NSWindow] = []
@@ -962,15 +961,14 @@ struct MirrorTerminalIntegrationTests {
       state.trees[tab] = SplitTree<GhosttySurfaceView>(view: hostView)
       state.focusedSurfaceIdByTab[tab] = hostView.id
       source = GhosttyMirrorPaneSource(manager: manager)
-      suite = "MirrorTerminalIntegration-\(UUID())"
-      defaults = try #require(UserDefaults(suiteName: suite))
+      suite = TestDefaultsSuite()
       let device = MirrorPairedDevice(
         id: UUID(), name: "Terminal test", key: try MirrorAuthentication.randomKey(),
         pairedAt: Date())
       var identity = MirrorHostIdentity(id: UUID(), devices: [device])
       credential = .init(hostID: identity.id, deviceID: device.id, key: device.key)
       host = MirrorHost(
-        source: source, defaults: defaults, enabled: true,
+        source: source, defaults: suite.defaults, enabled: true,
         loadIdentity: { identity }, saveIdentity: { identity = $0 })
       host.address = "127.0.0.1"
       host.port = String(try MirrorTestPort.unusedPort())
@@ -1128,7 +1126,7 @@ struct MirrorTerminalIntegrationTests {
       host.stop()
       for state in manager.activeWorktreeStates { state.closeAllSurfaces() }
       for window in windows { window.close() }
-      defaults.removePersistentDomain(forName: suite)
+      suite.remove()
       try? FileManager.default.removeItem(at: directory)
       GhosttyRuntime.shared = previousRuntime
     }
