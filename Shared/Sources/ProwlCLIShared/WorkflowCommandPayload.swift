@@ -182,7 +182,7 @@ nonisolated public struct WorkflowListEntry: Codable, Equatable, Sendable {
 // MARK: - run / status / cancel
 
 /// One workflow run as the CLI sees it (docs-ai 063 B3). `source` says whether the run is live in
-/// the app (`live`) or was read back from its `run.json` after a restart (`record`); a record
+/// the app (`live`) or was read back from the saved history after a restart (`record`); a record
 /// carries no `activation` and no `self_initiated` block.
 nonisolated public struct WorkflowRunPayload: Codable, Equatable, Sendable {
   public let id: String

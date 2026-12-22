@@ -268,6 +268,8 @@ struct ProwlApp: App {
     let shortcuts = GhosttyShortcutManager(runtime: runtime)
     _ghosttyShortcuts = State(initialValue: shortcuts)
     let dispatchStore = AgentDispatchStore.live(baseDirectory: ProwlPaths.baseDirectory)
+    // The history views and the CLI coordinator read this outside of the app store.
+    prepareDependencies { $0[WorkflowRunIndexClient.self] = .live(dispatchStore) }
     let terminalManager = WorktreeTerminalManager(
       runtime: runtime,
       preferredFontSize: initialSettings.terminalFontSize,

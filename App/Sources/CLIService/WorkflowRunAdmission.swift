@@ -5,6 +5,7 @@
 // its initial record. Nothing here touches a pane: a request that fails admission has no side
 // effect beyond the run directory it may have created for a run that then started.
 
+import ComposableArchitecture
 import Foundation
 import ProwlCLIShared
 
@@ -306,18 +307,24 @@ enum WorkflowRunAdmission {
       bindingMemoryKeys: binder.memoryKeys,
       skills: skills,
       limits: environment.limits)
-    // Layout and the initial record are part of the reply (decision W1).
     do {
-      try session.store.ensureLayout(runID: runID)
-      try session.store.writeRecord(WorkflowRunRecord(run: session.run))
+      try record(session)
     } catch {
-      let message = "The run directory could not be created at \(directory.path): \(error)"
+      let message = "The run could not be recorded at \(directory.path): \(error)"
       return .failure(.init(code: CLIErrorCode.workflowFailed, message: message))
     }
     published = true
     let effects = binder.startLog.map(WorkflowRunEffect.log) + started.effects
     return .success(
       WorkflowAdmittedRun(session: session, effects: effects, callerRole: binder.callerRole))
+  }
+
+  /// Layout, the initial record, and the store row are part of the reply (decision W1).
+  private static func record(_ session: WorkflowRunSession) throws {
+    @Dependency(WorkflowRunIndexClient.self) var index
+    try session.store.ensureLayout(runID: session.run.id)
+    try session.store.writeRecord(WorkflowRunRecord(run: session.run))
+    try index.save(WorkflowHistoryIndex(run: session.run))
   }
 
   private static func approvalFailure(_ file: WorkflowSourceFile) -> WorkflowAdmissionFailure? {

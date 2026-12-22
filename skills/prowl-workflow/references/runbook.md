@@ -87,7 +87,7 @@ delivery is rejected instead and the participant can correct it while the step i
   `verdict`); `.data.bindings` and `.data.run_directory` are frozen at start.
 - `.data.started_at` / `.data.finished_at` carry milliseconds; `log.md` and `run.json` round
   to seconds.
-- `.data.source` is `live`, or `record` after an app restart (read back from `run.json`: no
+- `.data.source` is `live`, or `record` after an app restart (read back from saved history: no
   activation, no tokens). Without a run id the command answers for the calling pane only and
   is `RUN_NOT_FOUND` when that pane is not in an active run.
 
@@ -98,7 +98,7 @@ Runtime data lives in personal history, outside the execution root:
 ```
 ~/.prowl/logs/workflow-runs/<root-name>-<root-hash>/YYYY-MM/<run-id>/
 ├── log.md                       # timestamped timeline (start here)
-├── run.json                     # machine record: bindings, invocations, step states, deliveries
+├── run.json                     # what the run did: bindings, invocations, step states, deliveries
 ├── deliveries/
 │   ├── <name>.<ordinal>.md      # output for an invocation; corrected submissions can replace it
 │   └── <name>.md                # "latest" view, replaced atomically on each delivery
@@ -110,6 +110,8 @@ Runtime data lives in personal history, outside the execution root:
     └── <id>/SKILL.md            # bundled skills named by `launch … skill:` (empty otherwise)
 ```
 
+- `run.json` has no run status. Use `prowl workflow status <run-id>`, or the last line of
+  `log.md` when the app is not available.
 - `log.md` records every launch (with the frozen profile and pane id), wait, nudge,
   delivery, loop round, skip, and the final state — it answers "what happened" without
   asking any agent.

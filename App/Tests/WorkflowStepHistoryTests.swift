@@ -10,8 +10,9 @@ struct WorkflowStepHistoryTests {
     let source = UUID()
     let participant = UUID()
     let index = WorkflowHistoryIndex(
-      id: UUID(), name: "Review", worktreeID: "worktree", root: "/tmp", state: "completed",
-      startedAt: .distantPast, finishedAt: .distantPast, sourcePaneID: source,
+      id: UUID(), name: "Review", worktreeID: "worktree", root: "/tmp",
+      status: .init(state: "completed", step: nil, dependent: nil, attention: nil),
+      startedAt: .distantPast, updatedAt: .distantPast, finishedAt: .distantPast, directory: "", sourcePaneID: source,
       participants: ["reviewer": [participant]], sessions: [:])
     #expect(index.matches(paneID: source, session: nil))
     #expect(index.matches(paneID: participant, session: nil))
@@ -21,8 +22,9 @@ struct WorkflowStepHistoryTests {
 
   @Test func sessionHistoryRequiresExactNamespacedIdentity() {
     let index = WorkflowHistoryIndex(
-      id: UUID(), name: "Review", worktreeID: "worktree", root: "/tmp", state: "completed",
-      startedAt: .distantPast, finishedAt: .distantPast, sourcePaneID: nil,
+      id: UUID(), name: "Review", worktreeID: "worktree", root: "/tmp",
+      status: .init(state: "completed", step: nil, dependent: nil, attention: nil),
+      startedAt: .distantPast, updatedAt: .distantPast, finishedAt: .distantPast, directory: "", sourcePaneID: nil,
       participants: [:], sessions: ["reviewer": ["pi:session-1"]])
     #expect(index.matches(paneID: UUID(), session: "pi:session-1"))
     #expect(!index.matches(paneID: UUID(), session: "codex:session-1"))
@@ -43,36 +45,13 @@ struct WorkflowStepHistoryTests {
     let store = TestStore(initialState: initial) { WorkflowStepHistoryFeature() }
     await store.send(.liveRuns([run])) {
       $0.liveRuns = [run.id: run]
-      $0.entries = [WorkflowHistoryIndex(record: WorkflowRunRecord(run: run))]
+      $0.entries = [WorkflowHistoryIndex(run: run)]
       $0.directories = [run.id: run.runDirectory]
       $0.detail = WorkflowRunRecord(run: run)
     }
     #expect(store.state.isPresented)
     #expect(store.state.selectedID == run.id)
     #expect(store.state.detail?.run.status.state == "completed")
-  }
-
-  @MainActor @Test func refreshKeepsRunsCompletedAfterTheScanStarted() async throws {
-    let definition = WorkflowDefinition(id: "fast", name: "Fast", steps: [.init(id: "end", action: .notify("done"))])
-    let started = try WorkflowRunMachine.start(
-      .init(
-        definition: definition, runID: UUID(),
-        context: .init(
-          scope: .user, definitionPath: nil,
-          worktree: .init(id: "wt", name: "test", branch: "main", path: "/tmp/history-tests")), bindings: [:]),
-      now: { Date(timeIntervalSince1970: 1) })
-    let run = started.machine.run
-    // A scan is in flight and took its snapshot before the run existed, which
-    // is what `.refresh` records; the empty disk result must not remove it.
-    var initial = WorkflowStepHistoryFeature.State()
-    initial.isLoading = true
-    initial.scanTerminalIDs = []
-    let store = TestStore(initialState: initial) { WorkflowStepHistoryFeature() }
-    store.exhaustivity = .off
-    await store.send(.liveRuns([run]))
-    await store.send(.loaded([], [:]))
-    #expect(store.state.entries.contains { $0.id == run.id })
-    #expect(!store.state.removedIDs.contains(run.id))
   }
 
   @MainActor @Test func lateDiskDetailsDoNotReplaceLiveCompletion() async throws {
@@ -113,12 +92,12 @@ struct WorkflowStepHistoryTests {
     let run = started.machine.run
     var initial = WorkflowStepHistoryFeature.State()
     initial.liveRuns = [run.id: run]
-    initial.entries = [WorkflowHistoryIndex(record: WorkflowRunRecord(run: run))]
+    initial.entries = [WorkflowHistoryIndex(run: run)]
     initial.selectedID = run.id
     initial.detail = WorkflowRunRecord(run: run)
     let store = TestStore(initialState: initial) { WorkflowStepHistoryFeature() }
     store.exhaustivity = .off
-    await store.send(.loaded([], [:]))
+    await store.send(.refresh)
     #expect(store.state.entries.isEmpty)
     #expect(store.state.detail == nil)
     await store.send(.liveRuns([run]))
@@ -148,7 +127,7 @@ extension WorkflowStepHistoryTests {
     initial.selectedID = deleted.id
     initial.detail = WorkflowRunRecord(run: deleted)
     initial.liveRuns = [deleted.id: deleted, remaining.id: remaining]
-    initial.entries = [deleted, remaining].map { WorkflowHistoryIndex(record: WorkflowRunRecord(run: $0)) }
+    initial.entries = [deleted, remaining].map { WorkflowHistoryIndex(run: $0) }
     initial.directories = [deleted.id: deleted.runDirectory, remaining.id: remaining.runDirectory]
     let removed = LockIsolated<[URL]>([])
     let store = TestStore(initialState: initial) {
@@ -203,5 +182,66 @@ extension WorkflowStepHistoryTests {
       $0[WorkflowHistoryOperations.self].delete = { _ in Issue.record("must not delete a live run") }
     }
     await store.send(.deleteRun(active.id))
+  }
+
+  @MainActor @Test func theListShowsStoreRowsAndReadsTheirRecords() async throws {
+    let storage = WorkflowHistoryStorage(
+      baseURL: FileManager.default.temporaryDirectory.appending(path: "step-history-\(UUID().uuidString)"))
+    defer { try? FileManager.default.removeItem(at: storage.baseURL) }
+    let definition = WorkflowDefinition(id: "test", name: "Test", steps: [.init(id: "end", action: .notify("done"))])
+    let worktree = WorkflowRunWorktree(id: "wt", name: "test", branch: "main", path: "/tmp/history-tests")
+    var context = WorkflowRunContext(scope: .user, definitionPath: nil, worktree: worktree)
+    let date = Date(timeIntervalSince1970: 1)
+    context.historyDirectory = storage.directory(root: worktree.rootURL, createdAt: date, runID: UUID(1))
+    let run = try WorkflowRunMachine.start(
+      .init(definition: definition, runID: UUID(1), context: context, bindings: [:]), now: { date }
+    ).machine.run
+    let files = WorkflowRunStore(rootURL: worktree.rootURL, directory: run.runDirectory, storage: storage)
+    try files.ensureLayout(runID: run.id)
+    try files.writeRecord(WorkflowRunRecord(run: run))
+    // A folder that an earlier version wrote has no row, so it is not in the list.
+    try storage.prepare(storage.directory(root: worktree.rootURL, createdAt: date, runID: UUID(2)))
+    let index = WorkflowRunIndexClient.memory()
+    try index.save(WorkflowHistoryIndex(run: run))
+
+    var initial = WorkflowStepHistoryFeature.State()
+    initial.isPresented = true
+    initial.selectedScope = .all
+    let store = TestStore(initialState: initial) {
+      WorkflowStepHistoryFeature()
+    } withDependencies: {
+      $0[WorkflowHistoryStorageKey.self] = storage
+      $0[WorkflowRunIndexClient.self] = index
+    }
+    store.exhaustivity = .off
+    await store.send(.refresh)
+    #expect(store.state.entries.map(\.id) == [run.id])
+    await store.receive(\.detailLoaded)
+    #expect(store.state.detail == WorkflowRunRecord(run: run))
+  }
+
+  @MainActor @Test func anAppWithoutTheStoreCannotDeleteRuns() async throws {
+    let definition = WorkflowDefinition(id: "test", name: "Test", steps: [.init(id: "end", action: .notify("done"))])
+    let run = try WorkflowRunMachine.start(
+      .init(
+        definition: definition, runID: UUID(1),
+        context: .init(
+          scope: .user, definitionPath: nil,
+          worktree: .init(id: "wt", name: "test", branch: "main", path: "/tmp/history-tests")), bindings: [:]),
+      now: { Date(timeIntervalSince1970: 1) }
+    ).machine.run
+    let index = WorkflowRunIndexClient.memory(limit: .anotherInstance)
+    try index.save(WorkflowHistoryIndex(run: run))
+    let store = TestStore(initialState: WorkflowStepHistoryFeature.State()) {
+      WorkflowStepHistoryFeature()
+    } withDependencies: {
+      $0[WorkflowRunIndexClient.self] = index
+      $0[WorkflowHistoryOperations.self].delete = { _ in Issue.record("must not delete without the store") }
+    }
+    store.exhaustivity = .off
+    await store.send(.refresh)
+    #expect(store.state.entries.map(\.id) == [run.id])
+    #expect(store.state.storeLimit == .anotherInstance)
+    await store.send(.deleteRun(run.id))
   }
 }

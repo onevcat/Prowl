@@ -11,7 +11,6 @@ struct WorkflowStepHistoryView: View {
       HStack {
         Text("Workflow History").font(.headline)
         Spacer()
-        if store.isLoading { ProgressView().controlSize(.small) }
         Picker("History Scope", selection: $store.selectedScope.sending(\.setScope)) {
           ForEach(WorkflowHistoryScope.allCases, id: \.self) { scope in
             Text(scope.title).tag(scope)
@@ -29,7 +28,7 @@ struct WorkflowStepHistoryView: View {
         if let detail = store.detail {
           WorkflowStepHistoryDetailView(
             record: detail, directory: store.selectedDirectory, livePaneIDs: store.context.livePaneIDs,
-            liveRun: store.selectedLiveRun,
+            liveRun: store.selectedLiveRun, canDelete: store.storeLimit == nil,
             onIntent: {
               onInteraction()
               onIntent($0)
@@ -52,6 +51,13 @@ struct WorkflowStepHistoryView: View {
           )
           .frame(maxWidth: .infinity)
         }
+      }
+      if let limit = store.storeLimit {
+        Divider()
+        Label(limit.message, systemImage: "info.circle")
+          .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(10)
       }
       if let error = store.error {
         Divider()

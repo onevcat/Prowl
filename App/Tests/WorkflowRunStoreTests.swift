@@ -56,11 +56,12 @@ struct WorkflowRunStoreTests {
     let store = WorkflowRunStore(rootURL: root, directory: directory, storage: storage)
     try store.ensureLayout(runID: run.id)
     try store.writeRecord(WorkflowRunRecord(run: run))
-    let history = WorkflowHistory(storage: storage)
+    let row = WorkflowHistoryIndex(record: WorkflowRunRecord(run: run), directory: directory)
+    let history = WorkflowHistory(storage: storage, runs: [row.historyRun])
     let later = Self.now.addingTimeInterval(31 * 86400)
     #expect(try history.preview(now: later).candidates.map(\.id) == [run.id])
     let zip = root.appending(path: "export.zip")
-    try history.export(directory, to: zip)
+    try history.export(directory, to: zip, status: WorkflowRunRecord.makeEncoder().encode(row))
     #expect(try history.cleanup(candidates: [run.id], now: later).removed == [run.id])
     #expect(FileManager.default.fileExists(atPath: zip.path))
   }
@@ -105,14 +106,15 @@ struct WorkflowRunStoreTests {
     #expect(!json.contains("\"output\""))
     #expect(!json.contains("SECRET-TOKEN"))
     #expect(json.contains("\"dispatch_id\" : \"dispatch-1\""))
-    #expect(json.contains("\"version\" : 1"))
+    #expect(json.contains("\"version\" : 2"))
     #expect(json.contains("\"scope\" : \"repo:repo-1\""))
-    #expect(json.contains("\"state\" : \"needs_attention\""))
-    #expect(json.contains("\"reason\" : \"idle_without_delivery\""))
+    // The store row owns the state of the run.
+    #expect(!json.contains("needs_attention") && !json.contains("idle_without_delivery"))
+    #expect(!json.contains("\"updated_at\"") && !json.contains("\"finished_at\""))
     #expect(json.contains("\"agent\" : \"pi\""))
     #expect(!json.contains("PROWL_"))
 
-    let decoded = try store.readRecord(runID: run.id)
+    let decoded = try store.read(run)
     #expect(decoded == record)
     #expect(decoded.inputs == [])
     #expect(decoded.bindings["receiver"]?.profile == WorkflowRunMachineTests.reviewerProfile)
@@ -137,7 +139,7 @@ struct WorkflowRunStoreTests {
     let store = WorkflowRunStore(rootURL: root)
     try store.ensureLayout(runID: run.id)
     try store.writeRecord(record)
-    #expect(try store.readRecord(runID: run.id) == record)
+    #expect(try store.read(run) == record)
   }
 
   @Test func recordKeepsInputNamesButNeverInputValues() throws {
@@ -163,7 +165,7 @@ struct WorkflowRunStoreTests {
     let json = try String(
       contentsOf: store.directory(for: started.machine.run.id).appending(path: "run.json"), encoding: .utf8)
     #expect(!json.contains("hunter2-secret"))
-    #expect(try store.readRecord(runID: started.machine.run.id).inputs == ["focus", "max_rounds", "mode"])
+    #expect(try store.read(started.machine.run).inputs == ["focus", "max_rounds", "mode"])
   }
 
   @Test func symlinkedLogAndRecordLeavesAreRefused() throws {
@@ -178,13 +180,11 @@ struct WorkflowRunStoreTests {
     try FileManager.default.createSymbolicLink(at: log, withDestinationURL: victim)
     #expect(throws: WorkflowRunStoreError.self) { try store.appendLog(runID: runID, line: "hi", now: Self.now) }
     #expect(try String(contentsOf: victim, encoding: .utf8) == "original\n")
-    let record = store.directory(for: runID).appending(path: "run.json")
-    try FileManager.default.createSymbolicLink(at: record, withDestinationURL: victim)
-    #expect(throws: WorkflowRunStoreError.self) { try store.readRecord(runID: runID) }
     let run = try makeRun(root: root)
     try store.ensureLayout(runID: run.id)
     try FileManager.default.createSymbolicLink(
       at: store.directory(for: run.id).appending(path: "run.json"), withDestinationURL: victim)
+    #expect(throws: WorkflowRunStoreError.self) { try store.read(run) }
     #expect(throws: WorkflowRunStoreError.self) { try store.writeRecord(WorkflowRunRecord(run: run)) }
     #expect(try String(contentsOf: victim, encoding: .utf8) == "original\n")
   }
@@ -211,9 +211,9 @@ struct WorkflowRunStoreTests {
     try store.writeRecord(WorkflowRunRecord(run: run))
     let url = store.directory(for: run.id).appending(path: "run.json")
     var json = try String(contentsOf: url, encoding: .utf8)
-    json = json.replacing("\"version\" : 1", with: "\"version\" : 1,\n  \"future_key\" : { \"nested\" : true }")
+    json = json.replacing("\"version\" : 2", with: "\"version\" : 2,\n  \"future_key\" : { \"nested\" : true }")
     try json.write(to: url, atomically: true, encoding: .utf8)
-    #expect(try store.readRecord(runID: run.id).run.id == run.id)
+    #expect(try store.read(run).run.id == run.id)
   }
 
   @Test func deliveriesAreVersionedAndTheLatestViewIsReplacedAtomically() throws {
@@ -307,27 +307,6 @@ struct WorkflowRunStoreTests {
     #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
   }
 
-  @Test func restartScanSkipsForeignVersionsWithoutDecodingThem() throws {
-    let clean = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: clean) }
-    let store = WorkflowRunStore(rootURL: clean)
-    let foreignID = UUID()
-    try store.ensureLayout(runID: foreignID)
-    try "{\"version\": 2, \"run\": {\"status\": {\"state\": \"running\"}}, \"future\": true}".write(
-      to: store.directory(for: foreignID).appending(path: "run.json"), atomically: true, encoding: .utf8)
-    let headerlessID = UUID()
-    try store.ensureLayout(runID: headerlessID)
-    try "{\"version\": 1}".write(
-      to: store.directory(for: headerlessID).appending(path: "run.json"), atomically: true, encoding: .utf8)
-    let result = try store.markInterruptedRuns(now: { Self.now })
-    #expect(result.interrupted.isEmpty)
-    #expect(
-      result.unreadable == [store.directory(for: headerlessID).appending(path: "run.json").path(percentEncoded: false)])
-    #expect(
-      try String(contentsOf: store.directory(for: foreignID).appending(path: "run.json"), encoding: .utf8).contains(
-        "\"future\": true"))
-  }
-
   @Test func aLinkedRunDirectoryIsNeverReadEither() throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -339,10 +318,10 @@ struct WorkflowRunStoreTests {
     try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
     try FileManager.default.copyItem(
       at: store.directory(for: genuine.id).appending(path: "run.json"), to: external.appending(path: "run.json"))
-    let linkedID = UUID()
-    try FileManager.default.createSymbolicLink(at: store.directory(for: linkedID), withDestinationURL: external)
-    #expect(throws: (any Error).self) { try store.readRecord(runID: linkedID) }
-    #expect(try store.markInterruptedRuns(now: { Self.now }).unreadable.count == 1)
+    let directory = store.directory(for: genuine.id)
+    try FileManager.default.removeItem(at: directory)
+    try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: external)
+    #expect(throws: (any Error).self) { try store.read(genuine) }
   }
 
   @Test func symlinkedDeliveriesDirectoryIsRejected() throws {
@@ -390,42 +369,6 @@ struct WorkflowRunStoreTests {
     #expect(throws: WorkflowRunStoreError.skillMissing("prowl.nope")) {
       try store.materializeSkill(runID: runID, skill: missing)
     }
-  }
-
-  @Test func interruptedScanFlipsOnlyNonTerminalRunsAndReportsUnreadableOnes() throws {
-    let root = try makeRoot()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let store = WorkflowRunStore(rootURL: root)
-    #expect(
-      try store.markInterruptedRuns(now: { Self.now }) == WorkflowInterruptedRuns(interrupted: [], unreadable: []))
-
-    let running = try makeRun(root: root)
-    let attention = try makeRun(
-      root: root,
-      status: .needsAttention(
-        WorkflowAttention(reason: .blocked, stepID: "brief", role: nil, ordinal: nil, actions: [], message: "")))
-    let cancelled = try makeRun(root: root, status: .cancelled)
-    for run in [running, attention, cancelled] {
-      try store.ensureLayout(runID: run.id)
-      try store.writeRecord(WorkflowRunRecord(run: run))
-    }
-    let brokenID = UUID()
-    try store.ensureLayout(runID: brokenID)
-    try "{ not json".write(
-      to: store.directory(for: brokenID).appending(path: "run.json"), atomically: true, encoding: .utf8)
-    let later = Self.now.addingTimeInterval(60)
-    let result = try store.markInterruptedRuns(now: { later })
-    #expect(Set(result.interrupted) == [running.id, attention.id])
-    #expect(
-      result.unreadable == [store.directory(for: brokenID).appending(path: "run.json").path(percentEncoded: false)])
-    let flipped = try store.readRecord(runID: running.id)
-    #expect(flipped.run.status.state == "interrupted")
-    #expect(flipped.run.finishedAt == later)
-    #expect(flipped.invocations.count == 1)
-    #expect(try store.readRecord(runID: cancelled.id).run.status.state == "cancelled")
-    let log = try String(contentsOf: store.directory(for: running.id).appending(path: "log.md"), encoding: .utf8)
-    #expect(log.contains("marked interrupted"))
-    #expect(try store.markInterruptedRuns(now: { later }).interrupted.isEmpty)
   }
 }
 

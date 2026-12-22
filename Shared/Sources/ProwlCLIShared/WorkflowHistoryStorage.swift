@@ -92,6 +92,11 @@ nonisolated public struct WorkflowHistoryStorage: Equatable, Sendable {
     return baseURL.appending(path: rootKey(root)).appending(path: month).appending(path: runID.uuidString)
   }
 
+  /// `<root-key>/YYYY-MM/<UUID>`: the location of a run folder below any base folder.
+  public static func relativePath(of directory: URL) -> String {
+    directory.pathComponents.suffix(3).joined(separator: "/")
+  }
+
   public func prepare(_ directory: URL) throws {
     try validate(directory, allowMissing: true)
     try FileManager.default.createDirectory(
@@ -106,7 +111,14 @@ nonisolated public struct WorkflowHistoryStorage: Equatable, Sendable {
 
   public func occupy(_ directory: URL) throws -> WorkflowHistoryLock {
     try validate(directory)
-    return try WorkflowHistoryLock(directory.appending(path: ".occupancy.lock"))
+    let url = directory.appending(path: ".occupancy.lock")
+    // The cleanup can use the date of the folder as its age. A new lock file must not change it.
+    let date =
+      FileManager.default.fileExists(atPath: url.path)
+      ? nil : try FileManager.default.attributesOfItem(atPath: directory.path)[.modificationDate]
+    let lock = try WorkflowHistoryLock(url)
+    if let date { try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: directory.path) }
+    return lock
   }
 
   public func validate(_ url: URL, allowMissing: Bool = false) throws {

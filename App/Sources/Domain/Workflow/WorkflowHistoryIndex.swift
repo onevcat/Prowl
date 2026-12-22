@@ -1,19 +1,69 @@
 import Foundation
 import ProwlCLIShared
 
-/// Small navigation data, separate from step outputs and state payloads.
+/// Where an interrupted run was, and what it waited for.
+nonisolated struct WorkflowInterruption: Codable, Equatable, Sendable {
+  let state: String
+  let step: String?
+  let waitingFor: String?
+  let attention: WorkflowRunRecord.Attention?
+
+  enum CodingKeys: String, CodingKey {
+    case state
+    case step
+    case waitingFor = "waiting_for"
+    case attention
+  }
+}
+
+/// The store row of a run (docs-ai 103.016): what the history lists show, and the only copy of the
+/// run's state on disk. `run.json` holds what the run did.
 nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifiable {
-  static let fileName = "navigation.json"
   let id: UUID
   let name: String
   let worktreeID: String
   let root: String
-  let state: String
+  let status: WorkflowRunRecord.Status
+  /// The step in progress, and what it waits for while the run is `running`.
+  var activeStep: String?
+  var waitingFor: String?
+  /// For the exported archive. The views do not use it, because the run no longer needs attention.
+  var beforeInterruption: WorkflowInterruption?
   let startedAt: Date
+  let updatedAt: Date
   let finishedAt: Date?
+  /// The run folder, relative to the history folder.
+  let directory: String
   let sourcePaneID: UUID?
   let participants: [String: [UUID]]
   let sessions: [String: [String]]
+
+  enum CodingKeys: String, CodingKey {
+    case id
+    case name
+    case worktreeID = "worktree_id"
+    case root
+    case status
+    case activeStep = "active_step"
+    case waitingFor = "waiting_for"
+    case beforeInterruption = "before_interruption"
+    case startedAt = "started_at"
+    case updatedAt = "updated_at"
+    case finishedAt = "finished_at"
+    case directory
+    case sourcePaneID = "source_pane_id"
+    case participants
+    case sessions
+  }
+
+  var state: String { status.state }
+
+  /// The view of the row that the shared history rules use.
+  var historyRun: WorkflowHistoryRun {
+    WorkflowHistoryRun(
+      id: id, directory: directory, name: name, root: root, state: state, startedAt: startedAt,
+      finishedAt: finishedAt)
+  }
 
   func matches(paneID: UUID?, session: String?) -> Bool {
     if let paneID, sourcePaneID == paneID || participants.values.contains(where: { $0.contains(paneID) }) {
@@ -31,14 +81,23 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     return roles.isEmpty ? nil : String(localized: "Role: \(roles.joined(separator: ", "))")
   }
 
-  init(record: WorkflowRunRecord) {
+  init(run: WorkflowRun) {
+    self.init(record: WorkflowRunRecord(run: run), directory: run.runDirectory)
+    guard !run.status.isTerminal else { return }
+    activeStep = run.currentStep?.id
+    waitingFor = run.waitingFor
+  }
+
+  init(record: WorkflowRunRecord, directory: URL) {
     id = record.run.id
     name = record.run.workflowName
     worktreeID = record.worktree.id
     root = record.worktree.path
-    state = record.run.status.state
+    status = record.run.status
     startedAt = record.run.startedAt
+    updatedAt = record.run.updatedAt
     finishedAt = record.run.finishedAt
+    self.directory = WorkflowHistoryStorage.relativePath(of: directory)
     sourcePaneID = record.sourcePaneID
     var panes = record.participants ?? [:]
     for (role, binding) in record.bindings {
@@ -51,19 +110,43 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   }
 
   init(
-    id: UUID, name: String, worktreeID: String, root: String, state: String, startedAt: Date,
-    finishedAt: Date?, sourcePaneID: UUID?, participants: [String: [UUID]], sessions: [String: [String]]
+    id: UUID, name: String, worktreeID: String, root: String, status: WorkflowRunRecord.Status,
+    activeStep: String? = nil, waitingFor: String? = nil, beforeInterruption: WorkflowInterruption? = nil,
+    startedAt: Date, updatedAt: Date, finishedAt: Date?,
+    directory: String, sourcePaneID: UUID?, participants: [String: [UUID]], sessions: [String: [String]]
   ) {
     self.id = id
     self.name = name
     self.worktreeID = worktreeID
     self.root = root
-    self.state = state
+    self.status = status
+    self.activeStep = activeStep
+    self.waitingFor = waitingFor
+    self.beforeInterruption = beforeInterruption
     self.startedAt = startedAt
+    self.updatedAt = updatedAt
     self.finishedAt = finishedAt
+    self.directory = directory
     self.sourcePaneID = sourcePaneID
     self.participants = participants
     self.sessions = sessions
+  }
+}
+
+nonisolated extension WorkflowRun {
+  /// For `status.json` in an exported archive, in English like `log.md`.
+  fileprivate var waitingFor: String? {
+    // The phase does not change when a run needs attention. Then the attention has the reason.
+    guard status == .running else { return nil }
+    return switch phase {
+    case .idle: nil
+    case .waitingForRole(let role, _): "role '\(role)' to become idle"
+    case .injecting: "Prowl to send the prompt"
+    case .launching: "Prowl to launch the agent"
+    case .waitingForDelivery:
+      activeActivation.map { "delivery '\($0.deliveryName)' from role '\($0.role)'" }
+    case .runningAction: "the action to finish"
+    }
   }
 }
 

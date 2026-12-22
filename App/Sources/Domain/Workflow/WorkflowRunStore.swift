@@ -1,5 +1,5 @@
 // App/Sources/Domain/Workflow/WorkflowRunStore.swift
-// Personal run directories contain `run.json`,
+// Personal run directories contain `run.json` (what the run did; its state is in the store),
 // an append-only `log.md`, saved prompts and skills, and versioned deliveries with an
 // atomically replaced latest view. Every path is built from validated slugs and the run UUID
 // under the same physical containment gate as profile homes.
@@ -58,10 +58,12 @@ nonisolated struct WorkflowRunRecordInfo: Codable, Equatable, Sendable {
   let workflowName: String
   let scope: WorkflowRunScope
   let definitionPath: String?
-  let status: WorkflowRunRecord.Status
   let startedAt: Date
-  let updatedAt: Date
-  let finishedAt: Date?
+  // The store row owns these three (docs-ai 103.016), so `run.json` does not contain them.
+  // `WorkflowRunStore.readRecord` fills them in from the row.
+  fileprivate(set) var status = WorkflowRunRecord.Status(state: "unknown", step: nil, dependent: nil, attention: nil)
+  fileprivate(set) var updatedAt = Date.distantPast
+  fileprivate(set) var finishedAt: Date?
 
   enum CodingKeys: String, CodingKey {
     case id
@@ -69,18 +71,16 @@ nonisolated struct WorkflowRunRecordInfo: Codable, Equatable, Sendable {
     case workflowName = "workflow_name"
     case scope
     case definitionPath = "definition_path"
-    case status
     case startedAt = "started_at"
-    case updatedAt = "updated_at"
-    case finishedAt = "finished_at"
   }
 }
 
 /// The persisted snapshot of a run (decision H5 of docs-ai 063.007). Carries profile UUID/name
 /// and agent tokens, pane ids, dispatch ids, and paths — never delivery tokens, environment
 /// values, extra arguments, home paths, or credentials. Readers tolerate unknown keys.
+/// Version 2 has no run state: the state is in the store row only.
 nonisolated struct WorkflowRunRecord: Codable, Equatable, Sendable {
-  static let currentVersion = 1
+  static let currentVersion = 2
   static let fileName = "run.json"
 
   struct Attention: Codable, Equatable, Sendable {
@@ -129,7 +129,7 @@ nonisolated struct WorkflowRunRecord: Codable, Equatable, Sendable {
   var participants: [String: [WorkflowPaneIdentity]]?
   var stepDefinitions: [WorkflowHistoryStepDefinition]
   let version: Int
-  let run: WorkflowRunRecordInfo
+  fileprivate(set) var run: WorkflowRunRecordInfo
   let worktree: WorkflowRunWorktree
   /// Input names only: values are workflow-defined text and may be anything the user typed.
   let inputs: [String]
@@ -175,8 +175,8 @@ nonisolated struct WorkflowRunRecord: Codable, Equatable, Sendable {
       workflowName: run.definition.name,
       scope: run.context.scope,
       definitionPath: run.context.definitionPath,
-      status: Status(run.status),
       startedAt: run.startedAt,
+      status: Status(run.status),
       updatedAt: run.updatedAt,
       finishedAt: run.finishedAt
     )
@@ -214,40 +214,6 @@ nonisolated struct WorkflowRunRecord: Codable, Equatable, Sendable {
         actionExecutionID: $0.actionExecutionID, summary: $0.summary
       )
     }
-  }
-
-  private init(interrupting record: WorkflowRunRecord, at date: Date) {
-    historyIsPartial = record.historyIsPartial
-    sourceSessionIdentity = record.sourceSessionIdentity
-    participants = record.participants
-    stepDefinitions = record.stepDefinitions
-    sourcePaneID = record.sourcePaneID
-    version = record.version
-    run = WorkflowRunRecordInfo(
-      id: record.run.id,
-      workflowID: record.run.workflowID,
-      workflowName: record.run.workflowName,
-      scope: record.run.scope,
-      definitionPath: record.run.definitionPath,
-      status: Status(.interrupted),
-      startedAt: record.run.startedAt,
-      updatedAt: date,
-      finishedAt: date
-    )
-    worktree = record.worktree
-    inputs = record.inputs
-    bindings = record.bindings
-    invocations = record.invocations
-    deliveries = record.deliveries
-    actions = record.actions
-    state = record.state
-    actionAttempts = record.actionAttempts
-    skippedDeliveries = record.skippedDeliveries
-    steps = record.steps
-  }
-
-  func interrupted(at date: Date) -> WorkflowRunRecord {
-    WorkflowRunRecord(interrupting: self, at: date)
   }
 
   static func makeEncoder() -> JSONEncoder {
@@ -325,22 +291,6 @@ extension WorkflowAttentionReason {
   }
 }
 
-/// The restart scan's view of a record: enough to tell version and state, nothing else.
-nonisolated private struct WorkflowRunRecordHeaderStatus: Decodable {
-  let state: String
-}
-
-nonisolated private struct WorkflowRunRecordHeader: Decodable {
-  struct Run: Decodable {
-    let status: WorkflowRunRecordHeaderStatus
-  }
-
-  let version: Int
-  let run: Run
-
-  var isTerminal: Bool { run.status.state != "running" && run.status.state != "needs_attention" }
-}
-
 // MARK: - Store
 
 nonisolated enum WorkflowRunStoreError: Error, Equatable, Sendable {
@@ -350,13 +300,6 @@ nonisolated enum WorkflowRunStoreError: Error, Equatable, Sendable {
   case symbolicLink(String)
   case unreadableRecord(String)
   case skillMissing(String)
-}
-
-/// Result of the launch-time scan for runs a previous app instance left behind.
-nonisolated struct WorkflowInterruptedRuns: Equatable, Sendable {
-  let interrupted: [UUID]
-  /// Run directories whose `run.json` could not be read or decoded; left untouched.
-  let unreadable: [String]
 }
 
 nonisolated struct WorkflowRunStore: Sendable {
@@ -402,43 +345,29 @@ nonisolated struct WorkflowRunStore: Sendable {
 
   // MARK: run.json
 
+  /// The content of the run. The caller saves the row after this file, so a crash between the two
+  /// leaves an older state, never a state without its content.
   func writeRecord(_ record: WorkflowRunRecord) throws {
     let runDirectory = try containedRunDirectory(runID: record.run.id)
-    let data = try WorkflowRunRecord.makeEncoder().encode(record)
-    try requireNotSymbolicLink(runDirectory.appending(path: WorkflowRunRecord.fileName, directoryHint: .notDirectory))
-    let metadata = WorkflowHistoryMetadata(
-      id: record.run.id, name: record.run.workflowName, root: record.worktree.path,
-      state: record.run.status.state, startedAt: record.run.startedAt, finishedAt: record.run.finishedAt)
-    try metadata.write(record: data, directory: runDirectory, storage: storage)
-    // Navigation is a rebuildable projection, not part of the execution commit.
-    try? writeNavigation(record, directory: runDirectory)
-  }
-
-  private func writeNavigation(_ record: WorkflowRunRecord, directory: URL) throws {
-    let url = directory.appending(path: WorkflowHistoryIndex.fileName)
-    try storage.validate(url, allowMissing: true)
-    try JSONEncoder().encode(WorkflowHistoryIndex(record: record)).write(to: url, options: .atomic)
-  }
-
-  func readRecord(runID: UUID) throws -> WorkflowRunRecord {
-    let runDirectory = try containedRunDirectory(runID: runID)
     let url = runDirectory.appending(path: WorkflowRunRecord.fileName, directoryHint: .notDirectory)
     try requireNotSymbolicLink(url)
-    return try Self.decodeRecord(at: url)
+    try storage.validate(url, allowMissing: true)
+    try WorkflowRunRecord.makeEncoder().encode(record).write(to: url, options: .atomic)
   }
 
-  private static func decodeRecord(at url: URL) throws -> WorkflowRunRecord {
-    let data: Data
-    do {
-      data = try Data(contentsOf: url)
-    } catch {
-      throw WorkflowRunStoreError.unreadableRecord(url.path(percentEncoded: false))
-    }
-    do {
-      return try WorkflowRunRecord.makeDecoder().decode(WorkflowRunRecord.self, from: data)
-    } catch {
-      throw WorkflowRunStoreError.unreadableRecord(url.path(percentEncoded: false))
-    }
+  /// `run.json` with the state from the row of the run.
+  static func readRecord(
+    _ row: WorkflowHistoryIndex, storage: WorkflowHistoryStorage, limit: Int = 1 << 30
+  ) throws -> WorkflowRunRecord {
+    let url = storage.baseURL.appending(path: row.directory).appending(path: WorkflowRunRecord.fileName)
+    guard let data = try? storage.read(url, limit: limit),
+      var record = try? WorkflowRunRecord.makeDecoder().decode(WorkflowRunRecord.self, from: data),
+      record.run.id == row.id
+    else { throw WorkflowRunStoreError.unreadableRecord(url.path(percentEncoded: false)) }
+    record.run.status = row.status
+    record.run.updatedAt = row.updatedAt
+    record.run.finishedAt = row.finishedAt
+    return record
   }
 
   // MARK: log.md
@@ -532,71 +461,6 @@ nonisolated struct WorkflowRunStore: Sendable {
     }
     try fileManager.copyItem(at: skill.directoryURL, to: destination)
     return destination
-  }
-
-  // MARK: Restart
-
-  /// V1 has no resume: every run left `running` / `needs_attention` on disk becomes
-  /// `interrupted`. Only a small header (`version`, `run.status.state`) is read before a run is
-  /// selected, so a record of another version is left alone; a v1 record that cannot be decoded
-  /// or a run directory that fails the containment gate is reported and left untouched.
-  func markInterruptedRuns(now: () -> Date, allRoots: Bool = false) throws -> WorkflowInterruptedRuns {
-    let coordination = try storage.coordinate()
-    defer { coordination.close() }
-    let entries = try storage.directories().filter {
-      allRoots
-        || $0.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == storage.rootKey(rootURL)
-    }
-    var interrupted: [UUID] = []
-    var unreadable: [String] = []
-    for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-      let occupancy: WorkflowHistoryLock
-      do { occupancy = try storage.occupy(entry) } catch WorkflowHistoryError.occupied { continue } catch {
-        unreadable.append(entry.path)
-        continue
-      }
-      defer { occupancy.close() }
-      guard let runID = UUID(uuidString: entry.lastPathComponent) else { continue }
-      let runDirectory: URL
-      do {
-        runDirectory = try containedRunDirectory(runID: runID)
-      } catch {
-        unreadable.append(AgentProfileLaunchPlanner.pathString(directory(for: runID)))
-        continue
-      }
-      let recordURL = runDirectory.appending(path: WorkflowRunRecord.fileName, directoryHint: .notDirectory)
-      guard FileManager.default.fileExists(atPath: recordURL.path(percentEncoded: false)) else { continue }
-      let recordPath = recordURL.path(percentEncoded: false)
-      guard let header = try? Self.decodeHeader(at: recordURL) else {
-        unreadable.append(recordPath)
-        continue
-      }
-      guard header.version == WorkflowRunRecord.currentVersion,
-        ["running", "needs_attention"].contains(header.run.status.state)
-      else { continue }
-      let record: WorkflowRunRecord
-      do {
-        record = try Self.decodeRecord(at: recordURL)
-      } catch {
-        unreadable.append(recordPath)
-        continue
-      }
-      guard record.run.id == runID else {
-        unreadable.append(recordPath)
-        continue
-      }
-      let timestamp = now()
-      try writeRecord(record.interrupted(at: timestamp))
-      try appendLog(runID: runID, line: "Run marked interrupted at app launch (no resume in V1).", now: timestamp)
-      interrupted.append(runID)
-    }
-    return WorkflowInterruptedRuns(interrupted: interrupted, unreadable: unreadable)
-  }
-
-  private static func decodeHeader(at url: URL) throws -> WorkflowRunRecordHeader {
-    try requireNotSymbolicLinkStatic(url)
-    let data = try Data(contentsOf: url)
-    return try JSONDecoder().decode(WorkflowRunRecordHeader.self, from: data)
   }
 
   // MARK: Helpers
