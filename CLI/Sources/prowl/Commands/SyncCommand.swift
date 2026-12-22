@@ -235,7 +235,7 @@ enum SyncCommandRunner {
       do {
         let value = try input()
         let sync = ConfigSync(paths: .current(environment: environment), shell: try .current(environment: environment))
-        payload = try blockingAwait { try await body(sync, value) }
+        payload = try CLIExecution.blockingAwait { try await body(sync, value) }
       } catch let error as ExitError {
         throw error
       } catch let error as ConfigSyncError {
@@ -260,21 +260,4 @@ enum SyncCommandRunner {
   ) throws {
     try run(options: options, input: {}, body)
   }
-
-  /// The commands are synchronous; the shared backend is async so that Settings can run it off the
-  /// main actor.
-  private static func blockingAwait<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
-    let box = SyncResultBox<T>()
-    let semaphore = DispatchSemaphore(value: 0)
-    Task.detached {
-      do { box.result = .success(try await operation()) } catch { box.result = .failure(error) }
-      semaphore.signal()
-    }
-    semaphore.wait()
-    return try box.result!.get()
-  }
-}
-
-private final class SyncResultBox<T: Sendable>: @unchecked Sendable {
-  var result: Result<T, Error>?
 }

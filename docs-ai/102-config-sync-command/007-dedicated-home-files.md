@@ -77,3 +77,13 @@ in Git and linked locally. Its row stays visible but cannot start a move or
 install a link on another Mac. Both runtimes use the same skills folder.
 A Claude Code to Codex switch exposed generated system skills to Git. New
 skills folders now exclude `.system/` for either starting runtime.
+
+## Bundled skill links (2026-12-22)
+
+[103.014](../103-agent-teams/014-a8-profile-skills.md) lets `prowl skills install` put a
+bundled skill link into a synced skills folder, with the exact line
+`/profiles/<UUID>/skills/<id>` in `.git/info/exclude`. A pull and the link warnings accept such a
+link only as a direct child of the skills folder with an absolute destination in a real Prowl app
+outside the data root (bundle id `com.onevcat.prowl` or `com.onevcat.prowl.*`), with its exact
+line, and that Git really ignores. A commit stops with `SKILL_LINK_NOT_IGNORED` when Git would
+store such a link. A move into sync still rejects every link.

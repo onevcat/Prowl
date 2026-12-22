@@ -889,17 +889,31 @@ enum OutputRenderer {
             + "\(target.path.dim)\(destination)\(detected)"
         )
       }
+      for profile in skill.profiles {
+        let destination = profile.destination.map { "  \("→ \($0)".dim)" } ?? ""
+        let synced = profile.synced ? ", synced" : ""
+        lines.append(
+          "  \("profile".padding(toLength: 7, withPad: " ", startingAt: 0))  "
+            + "\(skillsProfileStatusLabel(profile))  "
+            + "\(profile.path.dim)\(destination)  \("(\(profile.name), \(profile.runtime)\(synced))".dim)"
+        )
+      }
       return lines.joined(separator: "\n")
     }.joined(separator: "\n\n")
   }
 
   static func skillsChangeText(_ payload: SkillsChangePayload, removing: Bool) -> String {
-    guard !payload.results.isEmpty else {
+    let profiles = payload.profiles ?? []
+    guard !payload.results.isEmpty || !profiles.isEmpty else {
       return removing ? "Nothing to remove." : "Nothing to install."
     }
-    return payload.results.map { result in
+    func line(_ result: SkillsCommandResult, destination: String) -> String {
       let verb: String
       switch (removing, result.before) {
+      case (true, _) where result.reason == .tracked: verb = skillsColumn("unchanged (tracked in sync)").yellow
+      case (true, _) where result.reason != nil && result.destination != nil:
+        verb = skillsColumn("unchanged (linked elsewhere)").yellow
+      case (true, _) where result.reason != nil: verb = skillsColumn("unchanged (real file or dir)").yellow
       case (true, .notInstalled): verb = skillsColumn("not installed").dim
       case (true, _): verb = skillsColumn("removed").green
       case (false, .installed): verb = skillsColumn("unchanged").dim
@@ -907,8 +921,40 @@ enum OutputRenderer {
       case (false, .installedDifferentSource): verb = skillsColumn("replaced").green
       case (false, .notInstalled): verb = skillsColumn("installed").green
       }
-      return "\(verb)  \(result.skill.bold) → \(result.target)  \(result.path.dim)"
-    }.joined(separator: "\n")
+      return "\(verb)  \(result.skill.bold) → \(destination)  \(result.path.dim)"
+    }
+    var lines = payload.results.map { line($0, destination: $0.target) }
+    for profile in profiles {
+      lines += profile.results.map { line($0, destination: "profile \(profile.name) (\(profile.runtime))") }
+    }
+    let problems = profiles.filter { $0.status != .done }
+    for profile in problems {
+      let status = profile.status == .skipped ? "skipped" : "conflict"
+      lines.append(
+        "! profile \(profile.name) (\(profile.runtime)) \(status): \(profile.message ?? profile.path)".yellow)
+    }
+    if !problems.isEmpty {
+      lines.append("! \(problems.count) profile(s) skipped.".yellow)
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  private static func skillsProfileStatusLabel(_ profile: SkillsCommandProfileStatus) -> String {
+    switch (profile.status, profile.reason) {
+    case (.installed, _): skillsColumn("installed").green
+    case (.notInstalled, _): skillsColumn("not installed").dim
+    case (.installedDifferentSource, _): skillsColumn("different link path").yellow
+    case (.broken, _): skillsColumn("broken link").red
+    case (.skipped, _): skillsColumn("skipped (no home yet)").yellow
+    case (.conflict, .tracked?): skillsColumn("conflict (tracked in sync)").red
+    case (.conflict, .syncUnavailable?): skillsColumn("conflict (sync repository)").red
+    case (.conflict, .sourceNotApp?): skillsColumn("conflict (not an app bundle)").red
+    case (.conflict, .notIgnored?): skillsColumn("conflict (not ignored by Git)").red
+    case (.conflict, .homeUnsafe?): skillsColumn("conflict (home folder)").red
+    case (.conflict, .skillsUnsafe?): skillsColumn("conflict (skills folder)").red
+    case (.conflict, _) where profile.destination != nil: skillsColumn("conflict (linked elsewhere)").red
+    case (.conflict, _): skillsColumn("conflict (real file or dir)").red
+    }
   }
 
   private static func renderSkillsNote(_ payload: SkillsChangePayload) {
