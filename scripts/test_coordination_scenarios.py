@@ -49,12 +49,12 @@ class ScenarioTests(unittest.TestCase):
         for change in ("no notify", "wrong recipient", "wrong delivery"):
             case = run.load_scenario("two-workers")
             if change == "no notify":
-                case["scripts"]["lead"]["next"][0][0] = "dispatch"
+                case["scripts"]["lead"]["notify docs"][0][0] = "dispatch"
             elif change == "wrong recipient":
-                case["scripts"]["two"]["docs notice"] = case["scripts"]["lead"].pop("docs notice")
+                case["scripts"]["two"]["read-notice docs"] = case["scripts"]["lead"].pop("read-notice docs")
                 case["steps"][4][0] = "two"
             else:
-                case["scripts"]["driver"]["docs"][0][1] = "tests"
+                case["scripts"]["driver"]["notice docs"][0][1] = "tests"
             with self.subTest(change=change), self.assertRaises(AssertionError):
                 run.validate(case)
 
@@ -63,7 +63,7 @@ class ScenarioTests(unittest.TestCase):
         for change in ("unknown", "order", "duplicate", "summary"):
             case = copy.deepcopy(fixture)
             if change == "unknown":
-                case["scripts"]["lead"]["start"][0][0] = "unknown"
+                case["scripts"]["lead"]["notify tests"][0][0] = "unknown"
             elif change == "order":
                 case["events"].reverse()
             elif change == "duplicate":
@@ -75,9 +75,9 @@ class ScenarioTests(unittest.TestCase):
 
     def test_task_aliases_are_unique_and_owned_by_the_right_role(self):
         for role, trigger, index, alias in [
-            ("lead", "next", 0, "tests"),
-            ("two", "submit", 1, "tests"),
-            ("lead", "read one", 0, "one"),
+            ("lead", "notify docs", 0, "tests"),
+            ("two", "complete docs", 0, "tests"),
+            ("driver", "receipts", 0, "one"),
         ]:
             case = run.load_scenario("two-workers")
             case["scripts"][role][trigger][index][1] = alias

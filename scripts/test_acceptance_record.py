@@ -100,12 +100,14 @@ class TestReducer(unittest.TestCase):
         for raw in ("Please", "/Users", "last line", *PANES.values(), *IDS.values(), *ITEMS.values(), "2026"):
             self.assertNotIn(raw, text)
 
-    def test_the_events_match_the_handwritten_scenario(self):
-        old = json.loads((run.FIXTURES / "two-workers.json").read_text())
+    def test_the_scenario_of_the_repository_has_the_form_of_the_reducer(self):
+        # The recording is not in the repository. Its commands can differ from this one, but not the coordination.
+        path = run.FIXTURES / "two-workers.json"
+        saved = json.loads(path.read_text())
+        self.assertEqual(path.read_text(), record.render(saved))
         new = record.reduce(two_workers().value())
-        for key in ("roles", "events", "receipts"):
-            self.assertEqual(old[key], new[key])
-        self.assertEqual(old["restarts"].keys(), new["restarts"].keys())
+        for key in ("roles", "events", "receipts", "restarts"):
+            self.assertEqual(saved[key], new[key])
 
     def test_a_refused_command_is_only_in_the_trace(self):
         recording = two_workers()

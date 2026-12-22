@@ -2,37 +2,85 @@
   "version": 2,
   "roles": ["one", "two", "lead"],
   "scripts": {
-    "lead": {
-      "start": [["notify", "tests", "one", "inspect tests"]],
-      "next": [["notify", "docs", "two", "inspect docs"], ["state", "done"]],
-      "docs notice": [["read-notice", "docs"], ["state", "done"]],
-      "tests notice": [["read-notice", "tests"]],
-      "read one": [["wait", "tests"]],
-      "read two": [["wait", "docs"]]
-    },
-    "driver": {"docs": [["notice", "docs"]], "tests": [["notice", "tests"]]},
     "one": {
-      "[Prowl] Task": [["state", "working"]],
-      "submit": [["list"], ["complete", "tests", "Tests checked"], ["state", "done"]]
+      "[Prowl] Task": [
+        ["state", "working"]
+      ],
+      "complete tests": [
+        ["complete", "tests", "Tests checked"],
+        ["state", "done"]
+      ]
     },
     "two": {
-      "[Prowl] Task": [["state", "working"]],
-      "submit": [["list"], ["complete", "docs", "Docs checked"], ["state", "done"]]
+      "[Prowl] Task": [
+        ["state", "working"]
+      ],
+      "complete docs": [
+        ["complete", "docs", "Docs checked"],
+        ["state", "done"]
+      ]
+    },
+    "lead": {
+      "notify tests": [
+        ["notify", "tests", "one", "inspect tests"]
+      ],
+      "notify docs": [
+        ["notify", "docs", "two", "inspect docs"],
+        ["state", "done"]
+      ],
+      "read-notice docs": [
+        ["read-notice", "docs"],
+        ["state", "done"]
+      ],
+      "read-notice tests": [
+        ["read-notice", "tests"],
+        ["state", "done"]
+      ]
+    },
+    "driver": {
+      "notice docs": [
+        ["notice", "docs"]
+      ],
+      "notice tests": [
+        ["notice", "tests"]
+      ],
+      "receipts": [
+        ["wait", "tests"],
+        ["wait", "docs"]
+      ]
     }
   },
   "steps": [
-    ["lead", "start"], ["lead", "next"],
-    ["two", "submit"], ["driver", "docs"], ["lead", "docs notice"],
-    ["one", "submit"], ["driver", "tests"], ["lead", "tests notice"],
-    ["lead", "read one"], ["lead", "read two"]
+    ["lead", "notify tests"],
+    ["lead", "notify docs"],
+    ["two", "complete docs"],
+    ["driver", "notice docs"],
+    ["lead", "read-notice docs"],
+    ["one", "complete tests"],
+    ["driver", "notice tests"],
+    ["lead", "read-notice tests"],
+    ["driver", "receipts"]
   ],
   "restarts": {
     "completed docs": "The answer and notification commit together before the pointer is typed, while the other task is pending."
   },
   "events": [
-    ["bound", "tests"], ["bound", "docs"],
-    ["completed", "docs"], ["inbox.delivered", "docs"], ["inbox.read", "docs"],
-    ["completed", "tests"], ["inbox.delivered", "tests"], ["inbox.read", "tests"]
+    ["bound", "tests"],
+    ["bound", "docs"],
+    ["completed", "docs"],
+    ["inbox.delivered", "docs"],
+    ["inbox.read", "docs"],
+    ["completed", "tests"],
+    ["inbox.delivered", "tests"],
+    ["inbox.read", "tests"]
   ],
-  "receipts": {"tests": "Tests checked", "docs": "Docs checked"}
+  "receipts": {
+    "tests": "Tests checked",
+    "docs": "Docs checked"
+  },
+  "recorded": {
+    "one": ["task.read tests", "task.done tests", "turn ended"],
+    "two": ["task.read docs", "turn ended", "task.done docs", "turn ended"],
+    "lead": ["agents.dispatch tests", "agents.dispatch docs", "turn ended", "inbox.read docs", "turn ended", "inbox.read tests", "turn ended"]
+  }
 }
