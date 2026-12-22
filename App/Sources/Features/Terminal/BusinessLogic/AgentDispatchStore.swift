@@ -536,7 +536,8 @@ final class AgentDispatchStore {
   }
 
   private func applyTaskChange(
-    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, agentID: String?, prompt: String? = nil
+    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, agentID: String?,
+    sender: String? = nil, prompt: String? = nil
   ) throws
     -> AgentDispatchMutationResult
   {
@@ -544,7 +545,7 @@ final class AgentDispatchStore {
     let actor = "pane:" + caller.uuidString
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
     let notice = current.binding.flatMap {
-      change.notice(previous: $0, actor: actor, senderAgentID: agentID)
+      change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
     }
     try persist {
       try $0.applyTaskChange(change, from: current.record.state, actor: actor, agentID: agentID, notice: notice)
@@ -578,10 +579,11 @@ final class AgentDispatchStore {
   struct TaskSubmitter {
     let pane: UUID
     let agentID: String?
+    let label: String?
   }
 
-  func submitter(in pane: UUID) -> TaskSubmitter {
-    TaskSubmitter(pane: pane, agentID: liveAgentID(pane) ?? coordination?.inboxOwner(at: pane))
+  func submitter(in pane: UUID, label: String? = nil) -> TaskSubmitter {
+    TaskSubmitter(pane: pane, agentID: liveAgentID(pane) ?? coordination?.inboxOwner(at: pane), label: label)
   }
 
   func answerTask(
@@ -613,7 +615,8 @@ final class AgentDispatchStore {
       ]
     binding.task = task
     let change = TaskChange(snapshot: .init(record: record, binding: binding), kind: "completed", body: (name, summary))
-    return try applyTaskChange(change, from: item, caller: caller, agentID: submitter.agentID)
+    return try applyTaskChange(
+      change, from: item, caller: caller, agentID: submitter.agentID, sender: submitter.label)
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.

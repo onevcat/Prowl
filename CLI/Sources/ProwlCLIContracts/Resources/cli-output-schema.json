@@ -7873,6 +7873,7 @@
           ]
         },
         "facts": {
+          "description": "Best-effort Git sample at submission. An omitted field is unknown. Only an explicit changed_files of 0 means no changes were detected.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

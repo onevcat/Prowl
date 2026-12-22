@@ -7,6 +7,7 @@ final class TaskCommandHandler: CommandHandler {
   private let resolveCaller: AgentDispatchCompleteCommandHandler.ResolveCaller
   private let formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
 
+  private let senderLabel: MessageCommandHandler.SenderLabel
   private let queue: HeldMessageQueue
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
@@ -14,6 +15,7 @@ final class TaskCommandHandler: CommandHandler {
 
   init(
     store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
+    senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString },
     queue: HeldMessageQueue = HeldMessageQueue(store: nil),
     moveTarget: @escaping @MainActor (String) throws -> AgentDispatchBinding = { _ in
       throw TaskReviewFailure.invalidTarget
@@ -21,6 +23,7 @@ final class TaskCommandHandler: CommandHandler {
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() }
   ) {
+    self.senderLabel = senderLabel
     self.queue = queue
     queue.tasks = store
     self.moveTarget = moveTarget
@@ -52,7 +55,7 @@ final class TaskCommandHandler: CommandHandler {
       case .done, .fail: "Run this command in the task pane."
       case .accept, .return, .cancel, .move: "Run this command in the pane that dispatched this task."
       }
-    guard context.callerProcessID != nil, let caller = resolveCaller(context)?.surfaceID else {
+    guard context.callerProcessID != nil, let caller = resolveCaller(context) else {
       return failure(CLIErrorCode.dispatchContextRequired, callerHint)
     }
     do {
@@ -119,13 +122,14 @@ final class TaskCommandHandler: CommandHandler {
     }
   }
 
-  private func execute(_ input: TaskInput, caller: UUID) async throws -> RawJSON {
+  private func execute(_ input: TaskInput, caller pane: CallerPane) async throws -> RawJSON {
+    let caller = pane.surfaceID
     switch input.action {
     case .read:
       let item = try store.ownedTask(id: input.id, caller: caller, allowGiver: true)
       return try read(item, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
     case .done, .fail:
-      return try await answer(input, caller: caller)
+      return try await answer(input, pane: pane)
     case .accept, .return, .cancel, .move:
       let result = try await queue.afterSubmission(input.id) { [self] in
         try queue.deferringNotices { try decide(input, caller: caller) }
@@ -170,15 +174,23 @@ final class TaskCommandHandler: CommandHandler {
     return try RawJSON(encoding: payload)
   }
 
-  private func answer(_ input: TaskInput, caller: UUID) async throws -> RawJSON {
+  private func answer(_ input: TaskInput, pane: CallerPane) async throws -> RawJSON {
+    let caller = pane.surfaceID
     let item = try store.ownedTask(id: input.id, caller: caller)
     guard let binding = item.binding, let version = input.assignment, let summary = input.summary,
       version == binding.task?.assignment
     else { throw TaskReviewFailure.stale }
     // A close during Git sampling can retire the caller before the answer commits.
-    let submitter = store.submitter(in: caller)
-    let measured =
-      item.record.state == .pending && store.canMeasureFacts(for: input.id) ? await facts(binding.target) : TaskFacts()
+    let label = binding.task?.notify == true ? AgentMessageLine.sender(senderLabel(pane)) : nil
+    let submitter = store.submitter(in: caller, label: label)
+    var measured = TaskFacts()
+    if item.record.state == .pending {
+      if store.canMeasureFacts(for: input.id) {
+        measured = await facts(binding.target)
+      } else {
+        TaskFactReader.log(.closing, elapsed: .zero)
+      }
+    }
     let latest = try store.ownedTask(id: input.id, caller: caller)
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
