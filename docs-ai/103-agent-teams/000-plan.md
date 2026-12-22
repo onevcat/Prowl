@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -860,7 +860,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-22 — [A5a, part 1](017-inbox.md). Store inbox items by agent ID and read them
+- 2026-12-22 — [A5a, part 1](017-inbox.md) (#1281). Store inbox items by agent ID and read them
   from the receiving pane.
 
 - 2026-12-22 — [A7, workflow run index](016-workflow-run-index.md) (#1277). The store owns the
