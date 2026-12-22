@@ -85,25 +85,64 @@ struct EventsExportTests {
     let refusal = try commands[2].response.decode(as: CommandResponse.self)
     #expect(refusal.error?.code == CLIErrorCode.inboxContextRequired)
 
-    // Each command is in one page: the one with the event before it.
-    let first = try await #require(router.route(export(limit: 1)).data).decode(as: EventsExportPayload.self)
-    #expect(first.next == 1)
-    #expect(first.commands?.isEmpty == true)
-    let second = try await #require(router.route(export(after: 1)).data).decode(as: EventsExportPayload.self)
-    #expect(second.commands?.count == 3)
+  }
+
+  @Test func pagesHaveALongWaitOnceAndInTheOrderOfTheRecording() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let recorder = CommandRecorder(store: store, directory: root)
+    let router = router(store, recorder: recorder, pane: UUID())
+    func page(after: Int = 0, limit: Int = 1) async throws -> EventsExportPayload {
+      try await #require(router.route(export(after: after, limit: limit)).data).decode(as: EventsExportPayload.self)
+    }
+    func perform(_ caller: String, _ body: () async throws -> Void) async {
+      _ = await recorder.record(inbox(.list), caller: caller) {
+        do { try await body() } catch { Issue.record(error) }
+        return CommandResponse(ok: true, command: "inbox", schemaVersion: "test")
+      }
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    var pages: [EventsExportPayload] = []
+    // The wait starts first, ends last, and is still open when the first page is read.
+    await perform("wait") {
+      try store.event("one", id: "1", actor: "app")
+      await perform("short") { try store.event("two", id: "2", actor: "app") }
+      pages.append(try await page())
+      try store.event("three", id: "3", actor: "app")
+    }
+    while let next = pages.last?.next { pages.append(try await page(after: next)) }
+
+    #expect(pages.flatMap(\.events).map(\.sequence) == [1, 2, 3])
+    let paged = pages.flatMap { $0.commands ?? [] }
+    #expect(paged.map(\.caller) == ["short", "wait"])
+    #expect(paged.map { [$0.after, $0.through] } == [[1, 2], [0, 3]])
+    let whole = try await page(limit: 10)
+    #expect(try encoder.encode(whole.commands) == encoder.encode(paged))
   }
 
   @Test func aRecordingWithAGapCannotBeExported() async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try CoordinationStore(baseDirectory: root)
-    let folder = root.appending(path: "missing")
-    let recorder = CommandRecorder(store: store, directory: folder)
-    let router = router(store, recorder: recorder, pane: UUID())
+    let file = root.appending(path: "commands.jsonl")
+    let away = root.appending(path: "away.jsonl")
+    let recording = router(store, recorder: .init(store: store, directory: root), pane: UUID())
+    _ = await recording.route(inbox(.list))
+    #expect(await recording.route(export()).ok)
+
+    try FileManager.default.moveItem(at: file, to: away)
+    #expect(await recording.route(export()).error?.code == CLIErrorCode.eventsFailed)
     // The command itself still gets its answer.
-    #expect(await router.route(inbox(.list)).error?.code == CLIErrorCode.inboxContextRequired)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    _ = await router.route(inbox(.list))
-    #expect(await router.route(export()).error?.code == CLIErrorCode.eventsFailed)
+    #expect(await recording.route(inbox(.list)).error?.code == CLIErrorCode.inboxContextRequired)
+    try FileManager.default.moveItem(at: away, to: file)
+    #expect(await recording.route(export()).error?.code == CLIErrorCode.eventsFailed)
+
+    // A new process cannot know that the file has a gap, so it does not continue it.
+    let saved = try Data(contentsOf: file)
+    let reopened = router(store, recorder: .init(store: store, directory: root), pane: UUID())
+    _ = await reopened.route(inbox(.list))
+    #expect(await reopened.route(export()).error?.code == CLIErrorCode.eventsFailed)
+    #expect(try Data(contentsOf: file) == saved)
   }
 
   @Test func onlyAPrivateCopyCanRecord() throws {

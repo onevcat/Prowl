@@ -46,8 +46,9 @@ final class EventsCommandHandler: CommandHandler {
       events.removeLast()
       next = events.last?.sequence
     }
-    // A command belongs to the page that contains the event before it, so each command is in one page.
-    let commands = try recordedCommands()?.filter { $0.after >= input.after && $0.after < next ?? .max }
+    // Pages follow the end of a command, which is the order of the recording. `next` exists only when a later
+    // event does, so a command that ends after this page was read belongs to a later page.
+    let commands = try recordedCommands()?.filter { $0.through >= input.after && $0.through < next ?? .max }
     return EventsExportPayload(events: events, commands: commands, next: next)
   }
 }
