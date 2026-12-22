@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split the acceptance runs over the CI jobs, and check that together they ran everything.
 
-A scenario and all of its restart variants stay in one shard. The weight of a scenario is its
+A scenario and its restarts stay in one shard. The weight of a scenario is its
 number of runs, so a new scenario joins a shard without a change to the workflow.
 """
 
@@ -32,16 +32,16 @@ def assign(plan, count):
 
 
 class Manifest:
-    """The runs that passed in one shard. `finished` is set only after the last one."""
+    """The runs of one shard and their results. `finished` is set only after the last one."""
 
     def __init__(self, path, shard, count):
         self.path = path
         self.record = dict(shard=shard, count=count, attempt=int(os.environ.get("GITHUB_RUN_ATTEMPT", 1)),
-                           finished=False, passed=[])
+                           finished=False, passed=[], failed=[])
         self.write()
 
-    def add(self, label):
-        self.record["passed"].append(label)
+    def add(self, label, result="passed"):
+        self.record[result].append(label)
         self.write()
 
     def finish(self):

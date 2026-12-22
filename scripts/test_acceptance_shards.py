@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -8,11 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import run, shards
+from acceptance import report, run, shards
 
 
-def manifest(shard, passed, *, count=3, attempt=1, finished=True):
-    return dict(shard=shard, count=count, attempt=attempt, finished=finished, passed=passed)
+def manifest(shard, passed, *, count=3, attempt=1, finished=True, failed=()):
+    return dict(shard=shard, count=count, attempt=attempt, finished=finished, passed=passed, failed=list(failed))
 
 
 class TestAssign(unittest.TestCase):
@@ -33,8 +33,10 @@ class TestAssign(unittest.TestCase):
         self.assertEqual(shards.assign(plan, 3), shards.assign(dict(reversed(plan.items())), 3))
 
     def test_a_plan_includes_the_quit_variants(self):
-        labels = run.plan(["two-workers"])["two-workers"]
-        self.assertEqual(labels[:2], ["two-workers", "two-workers quit after 1"])
+        self.assertEqual(run.plan(["resume"])["resume"], [
+            "resume", "resume quit after interrupted fix", "resume quit after resumed fix"])
+        labels = run.plan(["two-workers"], every=True)["two-workers"]
+        self.assertEqual(labels[:2], ["two-workers", "two-workers quit after bound tests"])
         self.assertEqual(len(labels), len(run.load_scenario("two-workers")["events"]) + 1)
 
     def test_the_index_starts_at_zero_and_is_below_the_count(self):
@@ -96,19 +98,57 @@ class TestProblems(unittest.TestCase):
 
 
 class TestManifest(unittest.TestCase):
-    def test_only_passed_runs_are_recorded_and_a_failure_leaves_it_unfinished(self):
-        def scenario(bundle, output, stub, name, export, tag):
-            yield name
-            raise AssertionError("second run")
+    def run_pack(self, error, **options):
+        """Fail the second run of the pack, and return the manifest."""
+        ran = []
+
+        def scenario(bundle, output, stub, case, label, prefix, export, tag):
+            ran.append(label)
+            if len(ran) == 2:
+                raise AssertionError("second run")
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "compile_stub"), \
              patch.object(run, "run_scenario", scenario), patch.object(run, "Path", lambda path: Path(tmp) / path), \
-             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2"}):
-            with self.assertRaisesRegex(AssertionError, "second run"):
-                run.run_pack(Path("Debug.app"), run.scenario_names(), shard=(0, 3))
-            record = json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
-        first = shards.assign(run.plan(run.scenario_names()), 3)[0][0]
-        self.assertEqual(record, manifest(0, [first], attempt=2, finished=False))
+             patch.dict(run.os.environ, {"GITHUB_RUN_ATTEMPT": "2"}), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(AssertionError, error):
+                run.run_pack(Path("Debug.app"), run.scenario_names(), **options)
+            return ran, json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text())
+
+    def test_a_failure_stops_the_shard_and_leaves_it_unfinished(self):
+        ran, record = self.run_pack("second run", shard=(0, 3))
+        name = shards.assign(run.plan(run.scenario_names()), 3)[0][0]
+        self.assertEqual(ran, run.plan([name])[name][:2])
+        self.assertEqual(record, manifest(0, ran[:1], attempt=2, finished=False, failed=ran[1:]))
+
+    def test_the_full_set_continues_after_a_failure_and_still_fails(self):
+        ran, record = self.run_pack("1 runs failed: ", shard=(0, 1), every=True)
+        plan = run.plan(run.scenario_names(), every=True)
+        self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
+        self.assertEqual(record, manifest(0, [ran[0], *ran[2:]], count=1, attempt=2, failed=[ran[1]]))
+
+
+class TestReport(unittest.TestCase):
+    def test_the_text_names_the_failed_runs_the_commit_and_the_log(self):
+        text = report.body(manifest(0, ["a"], failed=["b", "c quit after d"]), "abc123", "https://example.com/1")
+        for part in ("- `b`\n- `c quit after d`", "abc123", "https://example.com/1"):
+            self.assertIn(part, text)
+        self.assertNotIn("stopped", text)
+
+    def test_a_run_without_an_end_says_so(self):
+        self.assertIn("stopped before the end", report.body(manifest(0, ["a"], finished=False), "abc", "url"))
+        self.assertIn("No manifest was available", report.body(None, "abc", "url"))
+
+    def test_an_open_issue_gets_a_comment_and_no_second_issue(self):
+        for issues, command in (([dict(number=7, title=report.TITLE)], ["gh", "issue", "comment", "7"]),
+                                ([dict(number=8, title=report.TITLE + " again")], ["gh", "issue", "create", "--title"]),
+                                ([], ["gh", "issue", "create", "--title"])):
+            with self.subTest(issues=issues), \
+                 patch.object(report.subprocess, "check_output", return_value=json.dumps(issues)), \
+                 patch.object(report.subprocess, "run") as send:
+                report.publish("text")
+                self.assertEqual(send.call_args.args[0][:4], command)
+                self.assertEqual(send.call_args.kwargs["input"], "text")
 
 
 class TestSample(unittest.TestCase):

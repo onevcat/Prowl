@@ -1,0 +1,94 @@
+name: acceptance-daily
+
+# Quits the app after every write of every scenario. Pull requests run only the restarts that
+# the scenario files list, so this run looks for the rare failures that need many quits.
+# See docs-ai/103-agent-teams/acceptance.md.
+on:
+  schedule:
+    # 04:07 in Japan. GitHub delays the jobs that start on the hour.
+    - cron: '7 19 * * *'
+  workflow_dispatch:
+  # Try a change of this file before it merges.
+  pull_request:
+    paths:
+      - .github/workflows/acceptance-daily.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  acceptance:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      PROWL_DERIVED_DATA_PATH: ${{ github.workspace }}/build/ci-derived-data
+      MISE_HTTP_TIMEOUT: 120
+      MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      # Restore the build state of this test slice. This job saves no build state.
+      PROWL_CI_TEST_SLICE: 0
+    steps:
+      - uses: actions/checkout@v6
+      - run: git submodule update --init ThirdParty/git-wt
+      - uses: ./.github/actions/setup-macos
+        with:
+          stage-tools: 'true'
+      - run: make sync-cli-version embed-docs embed-skills
+      - name: Generate workspace on a miss
+        run: |
+          if [[ "$PROWL_WORKSPACE_CACHE_HIT" == true ]]; then
+            touch .tuist_generated_stamp
+          fi
+          make ensure-project
+      - name: Build app
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci-swift-env.sh xcodebuild build -workspace Prowl.xcworkspace -scheme Prowl -configuration Debug \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$PROWL_DERIVED_DATA_PATH" \
+            -skipMacroValidation -clonedSourcePackagesDirPath ~/Library/Caches/prowl-spm-cache/SourcePackages \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SWIFT_COMPILATION_MODE=incremental \
+            COMPILATION_CACHE_ENABLE_CACHING=NO COMPILER_INDEX_STORE_ENABLE=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO 2>&1 \
+            | "$HOME/.local/bin/prowl-xcsift" -w --format toon
+      - name: Run coordination acceptance with every restart
+        # Stop before the job limit, so that the logs and the manifest still upload.
+        timeout-minutes: 32
+        run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --all --shard 0/1
+      - name: Upload acceptance logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-daily-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/acceptance/manifest.json
+            build/acceptance/*/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report:
+    needs: acceptance
+    if: ${{ !cancelled() && needs.acceptance.result != 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/acceptance
+      # The artifact is absent when the job fails before the first run.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: acceptance-daily-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/acceptance
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: python3 scripts/acceptance/report.py build/acceptance/manifest.json "$GITHUB_SHA" "$RUN_URL"

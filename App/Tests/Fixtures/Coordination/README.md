@@ -32,6 +32,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `scripts` | A map from role to input line to ordered actions. A delivery triggers its worker's `[Prowl] Task` line. |
 | `steps` | Ordered pairs of role and input line. Each line releases one turn. The runner waits for the preceding effect before sending the next line. |
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
+| `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first
@@ -90,7 +91,8 @@ it on exit. `ProwlInstance` and `PROWL_DEBUG_DATA_DIRECTORY` alone leave the
 original app's preferences domain in use.
 
 Run `make test` for the in-process harness and `make acceptance` for real panes.
-Every full trace also runs once per nonempty event prefix. Restart reads the
+The in-process harness also runs once per nonempty event prefix. The real app runs only the prefixes in
+`restarts`, or all of them with `--all`. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
 cause and writes no event. Each inline message still held at quit

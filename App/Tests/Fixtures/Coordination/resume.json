@@ -20,6 +20,10 @@
     },
     "other": {}
   },
+  "restarts": {
+    "interrupted fix": "The task is already interrupted, and its cause must stay the same.",
+    "resumed fix": "The restart interrupts a task that a resumed agent holds."
+  },
   "steps": [
     ["driver", "start"], ["driver", "close"], ["driver", "resume"], ["worker", "finish"], ["driver", "read"],
     ["driver", "next"], ["worker", "quit"], ["driver", "again"], ["worker", "docs"], ["driver", "check"], ["worker", "rest"]

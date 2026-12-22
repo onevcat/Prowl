@@ -3,6 +3,12 @@
   "roles": ["worker"],
   "scripts": {"worker": {}},
   "deliveryStops": ["pasted", "submitted"],
+  "restarts": {
+    "inbox.queued ping": "Nothing is in the terminal yet.",
+    "pasted": "The pointer is in the composer without Enter.",
+    "submitted": "The agent has the pointer, but the store does not know it.",
+    "inbox.delivered one": "The store knows about one of the two items of a batch."
+  },
   "steps": [
     ["forge", "missing"],
     ["message", "ping", "ping while working", "delivered"],

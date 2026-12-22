@@ -246,7 +246,7 @@ jobs:
       - name: Run coordination acceptance
         id: acceptance
         if: needs.scope.outputs.acceptance == 'true'
-        timeout-minutes: 12
+        timeout-minutes: 8
         env:
           SHARD: ${{ matrix.slice }}/${{ strategy.job-total }}
         run: python3 scripts/acceptance/run.py "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug/Prowl Debug.app" --shard "$SHARD"
