@@ -1,0 +1,320 @@
+import Foundation
+import ProwlCLIShared
+
+/// `prowl agents resume <agent-id>` (docs-ai 103 A6a): starts the Profile of a gone record again,
+/// in its native session, in a new background tab of the record's worktree.
+@MainActor
+final class AgentResumeCommandHandler: CommandHandler {
+  /// Why a resume is refused before it opens a pane: `details.reason` of `AGENT_RESUME_REFUSED`.
+  nonisolated enum Refusal: String, Sendable {
+    case sessionUnknown = "session-unknown"
+    case live
+    case paneLive = "pane-live"
+    case resuming
+    case profileDeleted = "profile-deleted"
+    case runtimeChanged = "runtime-changed"
+    case worktreeMissing = "worktree-missing"
+    case worktreeChanged = "worktree-changed"
+  }
+
+  /// The worktree at the path of the record, as Prowl knows it now.
+  enum WorktreeCheck {
+    case ready(Worktree)
+    /// Gone, archiving, or deleting.
+    case missing
+    /// The path holds a worktree with another ID, root, or branch.
+    case changed
+  }
+
+  /// Opens the background tab with the resume form of the Profile's runtime; the new pane on
+  /// success. The launch reuses the record and starts none.
+  typealias Launch =
+    @MainActor (AgentProfile, Worktree, CLIProfileResume) async -> Result<UUID, CLIProfileLaunchFailure>
+
+  private static let command = "agents.resume"
+  private static let schemaVersion = "prowl.cli.agents.resume.v1"
+  private static let pollMilliseconds = 200
+  /// More attempts to move the dispatches that a store failure kept `interrupted`.
+  private static let dispatchRetries = 2
+
+  private let records: AgentRecordBook
+  private let paneHostsAgent: @MainActor (UUID) -> Bool?
+  private let profile: @MainActor (String) -> AgentProfile?
+  private let worktree: @MainActor (AgentRecord.Worktree) -> WorktreeCheck
+  private let launch: Launch
+  private let paneHandle: @MainActor (UUID) -> Int?
+  /// Moves the interrupted dispatches of the agent to its new pane (agent ID, pane, actor). A second call
+  /// moves only those that are still interrupted.
+  private let resumeDispatches: @MainActor (String, UUID, String) -> AgentDispatchResumption
+  /// The agent of a record that was live without an agent ended: its dispatches settle as at any exit.
+  private let settleDispatches: @MainActor (String) -> Void
+  /// True while the loss of a dispatch of the agent is not settled yet (the completion window, a store retry).
+  private let dispatchesSettle: @MainActor (String) -> Bool
+  /// True while a process of the gone agent (by ID) still runs: a closed pane does not end its agent at once.
+  private let agentProcessRuns: @MainActor (String) -> Bool
+  private let clock: any Clock<Duration>
+
+  init(
+    records: AgentRecordBook,
+    paneHostsAgent: @escaping @MainActor (UUID) -> Bool?,
+    profile: @escaping @MainActor (String) -> AgentProfile?,
+    worktree: @escaping @MainActor (AgentRecord.Worktree) -> WorktreeCheck,
+    launch: @escaping Launch,
+    paneHandle: @escaping @MainActor (UUID) -> Int?,
+    resumeDispatches: @escaping @MainActor (String, UUID, String) -> AgentDispatchResumption = { _, _, _ in .init() },
+    settleDispatches: @escaping @MainActor (String) -> Void = { _ in },
+    dispatchesSettle: @escaping @MainActor (String) -> Bool = { _ in false },
+    agentProcessRuns: @escaping @MainActor (String) -> Bool = { _ in false },
+    clock: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.records = records
+    self.paneHostsAgent = paneHostsAgent
+    self.profile = profile
+    self.worktree = worktree
+    self.launch = launch
+    self.paneHandle = paneHandle
+    self.resumeDispatches = resumeDispatches
+    self.settleDispatches = settleDispatches
+    self.dispatchesSettle = dispatchesSettle
+    self.agentProcessRuns = agentProcessRuns
+    self.clock = clock
+  }
+
+  // swiftlint:disable:next cyclomatic_complexity
+  func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    guard case .agentsResume(let input) = envelope.command else {
+      return failure(code: CLIErrorCode.invalidArgument, message: "Invalid command.")
+    }
+    guard (1...AgentsResumeInput.maximumTimeoutSeconds).contains(input.timeoutSeconds) else {
+      return failure(
+        code: CLIErrorCode.invalidArgument,
+        message: "--timeout must be between 1 and \(AgentsResumeInput.maximumTimeoutSeconds) seconds.")
+    }
+    guard records.isDurable else {
+      return failure(
+        code: CLIErrorCode.agentsFailed,
+        message: "Another Prowl instance owns the coordination store, so this instance has no agent records.")
+    }
+    let record: AgentRecord
+    do {
+      guard let found = try records.record(id: input.agentID) else {
+        return failure(code: CLIErrorCode.agentNotFound, message: "No agent record has the ID '\(input.agentID)'.")
+      }
+      record = found
+    } catch {
+      return failure(code: CLIErrorCode.agentsFailed, message: "Failed to read the agent record.")
+    }
+    guard let runtime = AgentProfileRuntime(rawValue: record.runtime), AgentRuntimeAdapterRegistry.canResume(runtime)
+    else {
+      return failure(
+        code: CLIErrorCode.agentResumeUnsupported,
+        message: "The runtime '\(record.runtime)' of the agent has no resume form.")
+    }
+    guard let sessionID = record.sessionID else {
+      return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
+    }
+    let lastPane = UUID(uuidString: record.lastPane)
+    if record.state == .live {
+      if let lastPane, paneHostsAgent(lastPane) == true {
+        return refused(.live, "The agent of the record still runs.")
+      }
+      // The agent ended before the detector first saw it.
+      do {
+        try records.endLiveRecordWithoutAgent(id: record.id)
+      } catch {
+        return failure(code: CLIErrorCode.agentsFailed, message: "Failed to end the record of the ended agent.")
+      }
+      settleDispatches(record.id)
+    } else if let response = lastPaneRefusal(of: record) {
+      return response
+    }
+    guard !records.isResuming(record.id) else {
+      return refused(.resuming, "Another call resumes this agent now.")
+    }
+    let found: Worktree
+    switch launchTarget(of: record, runtime: runtime) {
+    case .ready(_, let worktree): found = worktree
+    case .refused(let response): return response
+    }
+    let current = AgentRecord.Worktree(
+      id: found.id, path: found.location.path, root: found.repositoryLocation.path, branch: found.name)
+    guard records.beginResume(record, agent: runtime.agent, worktree: current, actor: CoordinationStore.actor) else {
+      return refused(.resuming, "Another call resumes this agent now.")
+    }
+    defer { records.endResume(agentID: record.id) }
+
+    let timeoutMilliseconds = input.timeoutSeconds * 1_000
+    let waitedMilliseconds: Int
+    switch await waitForOldAgent(record.id, timeoutMilliseconds: timeoutMilliseconds) {
+    case .ended(let waited): waitedMilliseconds = waited
+    case .stopped(let response): return response
+    }
+    // The wait can take seconds, so check again what the user can change meanwhile.
+    if let response = lastPaneRefusal(of: record) { return response }
+    let profile: AgentProfile
+    let target: Worktree
+    switch launchTarget(of: record, runtime: runtime) {
+    case .ready(let currentProfile, let worktree): (profile, target) = (currentProfile, worktree)
+    case .refused(let response): return response
+    }
+
+    let surfaceID: UUID
+    switch await launch(profile, target, CLIProfileResume(agentID: record.id, sessionID: sessionID)) {
+    case .success(let value): surfaceID = value
+    case .failure(.invalidArgument(let message)), .failure(.createFailed(let message)):
+      return failed(cause: "launch-failed", pane: nil, message: message)
+    }
+    return await confirm(
+      record, profile: profile, sessionID: sessionID, surfaceID: surfaceID,
+      timeoutMilliseconds: timeoutMilliseconds - waitedMilliseconds)
+  }
+
+  /// Waits for the rest of the budget until the new pane hosts the agent, then moves its dispatches there.
+  private func confirm(
+    _ record: AgentRecord, profile: AgentProfile, sessionID: String, surfaceID: UUID, timeoutMilliseconds: Int
+  ) async -> CommandResponse {
+    var waitedMilliseconds = 0
+    var dispatchRetries = Self.dispatchRetries
+    while true {
+      switch records.resumeProgress(agentID: record.id) {
+      case .hosted(let pane):
+        // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
+        let resumption = resumeDispatches(record.id, pane, CoordinationStore.actor)
+        guard !resumption.isComplete else {
+          return success(record: record, profile: profile, sessionID: sessionID, pane: pane)
+        }
+        guard dispatchRetries > 0 else { return dispatchesNotMoved(resumption, pane: pane) }
+        dispatchRetries -= 1
+        // The agent can end during the retry, so read the progress again.
+        guard await sleep() else { return dispatchesNotMoved(resumption, pane: pane) }
+        continue
+      case .failed(let pane, let cause):
+        return failed(
+          cause: cause.rawValue, pane: pane,
+          message: "The agent did not resume in its session (\(cause.rawValue)). Its record is gone.")
+      case .waiting, nil:
+        break
+      }
+      guard waitedMilliseconds < timeoutMilliseconds else {
+        return failed(
+          cause: "timeout", pane: surfaceID,
+          message: "The new pane did not host the agent of the record in time.")
+      }
+      guard await sleep() else { return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.") }
+      waitedMilliseconds += Self.pollMilliseconds
+    }
+  }
+
+  /// Refuses while the last pane of the record hosts an agent (an undone close).
+  private func lastPaneRefusal(of record: AgentRecord) -> CommandResponse? {
+    guard let lastPane = UUID(uuidString: record.lastPane), paneHostsAgent(lastPane) == true else { return nil }
+    return refused(.paneLive, "The last pane of the agent is open again and hosts an agent.")
+  }
+
+  private enum LaunchTarget {
+    case ready(AgentProfile, Worktree)
+    case refused(CommandResponse)
+  }
+
+  /// The Profile and the worktree of the record as they are now.
+  private func launchTarget(of record: AgentRecord, runtime: AgentProfileRuntime) -> LaunchTarget {
+    guard let profile = profile(record.profileID) else {
+      return .refused(refused(.profileDeleted, "The Profile of the agent no longer exists."))
+    }
+    guard profile.runtime == runtime else {
+      return .refused(
+        refused(.runtimeChanged, "The Profile now runs '\(profile.runtime.rawValue)', not '\(record.runtime)'."))
+    }
+    switch worktree(record.worktree) {
+    case .ready(let worktree):
+      return .ready(profile, worktree)
+    case .missing:
+      return .refused(refused(.worktreeMissing, "The worktree of the agent is gone, archiving, or deleting."))
+    case .changed:
+      return .refused(refused(.worktreeChanged, "The path of the worktree now holds another worktree."))
+    }
+  }
+
+  private enum OldAgentWait {
+    case ended(waitedMilliseconds: Int)
+    case stopped(CommandResponse)
+  }
+
+  /// The old process can outlive its pane for a few seconds (Codex shuts down gracefully), and two processes on
+  /// one session would conflict. A dispatch that the agent lost settles only after its completion window, and
+  /// the resume moves only settled ones. So the new process starts when both ended, within the same budget.
+  private func waitForOldAgent(_ agentID: String, timeoutMilliseconds: Int) async -> OldAgentWait {
+    var waitedMilliseconds = 0
+    while agentProcessRuns(agentID) || dispatchesSettle(agentID) {
+      // The new pane needs a part of the budget too: never open one that must time out at once.
+      guard waitedMilliseconds + Self.pollMilliseconds < timeoutMilliseconds else {
+        return .stopped(refused(.live, "The agent of the record did not end within the timeout."))
+      }
+      guard await sleep() else {
+        return .stopped(failure(code: CLIErrorCode.timeout, message: "The resume was cancelled."))
+      }
+      waitedMilliseconds += Self.pollMilliseconds
+    }
+    return .ended(waitedMilliseconds: waitedMilliseconds)
+  }
+
+  /// One poll interval; false when the call was cancelled.
+  private func sleep() async -> Bool {
+    do {
+      try await clock.sleep(for: .milliseconds(Self.pollMilliseconds))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func success(record: AgentRecord, profile: AgentProfile, sessionID: String, pane: UUID) -> CommandResponse {
+    let payload = AgentsResumePayload(
+      agentID: record.id,
+      pane: AgentsResumePane(id: pane.uuidString, handle: paneHandle(pane)),
+      runtime: record.runtime,
+      sessionID: sessionID,
+      profile: AgentsResumeProfile(id: profile.id.uuidString, name: profile.name)
+    )
+    do {
+      return try CommandResponse(
+        ok: true, command: Self.command, schemaVersion: Self.schemaVersion, data: RawJSON(encoding: payload))
+    } catch {
+      return failure(code: CLIErrorCode.agentsFailed, message: "Failed to encode the resumed agent.")
+    }
+  }
+
+  private func refused(_ reason: Refusal, _ message: String) -> CommandResponse {
+    failure(
+      code: CLIErrorCode.agentResumeRefused, message: message,
+      details: AgentsResumeErrorDetails(reason: reason.rawValue))
+  }
+
+  private func failed(cause: String, pane: UUID?, message: String) -> CommandResponse {
+    failure(
+      code: CLIErrorCode.agentResumeFailed, message: message,
+      details: AgentsResumeErrorDetails(
+        pane: pane.map { AgentsResumePane(id: $0.uuidString, handle: paneHandle($0)) }, cause: cause))
+  }
+
+  /// The agent runs again, but the store did not move all of its dispatches.
+  private func dispatchesNotMoved(_ resumption: AgentDispatchResumption, pane: UUID) -> CommandResponse {
+    let dispatches =
+      resumption.failed.isEmpty ? "its dispatches" : "these dispatches: " + resumption.failed.joined(separator: ", ")
+    return failure(
+      code: CLIErrorCode.agentResumeFailed,
+      message: "The agent runs again in the new pane, but Prowl could not move \(dispatches).",
+      details: AgentsResumeErrorDetails(
+        pane: AgentsResumePane(id: pane.uuidString, handle: paneHandle(pane)), cause: "dispatches-not-moved",
+        dispatchIDs: resumption.failed.isEmpty ? nil : resumption.failed))
+  }
+
+  private func failure(code: String, message: String, details: AgentsResumeErrorDetails? = nil) -> CommandResponse {
+    CommandResponse(
+      ok: false,
+      command: Self.command,
+      schemaVersion: Self.schemaVersion,
+      error: CommandError(code: code, message: message, details: details.flatMap { try? RawJSON(encoding: $0) })
+    )
+  }
+}

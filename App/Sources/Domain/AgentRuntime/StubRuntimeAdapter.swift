@@ -12,10 +12,15 @@
     func observe(arguments: [String]) -> AgentLaunchObservation { .init() }
 
     func makeStartInvocation(_ request: AgentStartRequest) throws -> AgentInvocation {
-      guard request.intent == .interactive else {
+      let arguments = request.configuration.extraArguments
+      switch request.intent {
+      case .interactive:
+        return AgentInvocation(executable: runtime.rawValue, arguments: arguments)
+      case .resume(let sessionID):
+        return AgentInvocation(executable: runtime.rawValue, arguments: arguments + ["--resume", sessionID])
+      case .prompt, .headless:
         throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
       }
-      return AgentInvocation(executable: runtime.rawValue, arguments: request.configuration.extraArguments)
     }
   }
 #endif

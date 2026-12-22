@@ -33,7 +33,10 @@ func write(_ text: String) {
 
 final class Stub {
   let cli: String
-  let session = UUID().uuidString
+  // A resumed stub keeps the session of its record (`prowl agents resume`, docs-ai 103 A6a).
+  let session = CommandLine.arguments.firstIndex(of: "--resume").flatMap {
+    CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil
+  } ?? UUID().uuidString
   let log: URL
   let script: URL
   var job: Process?

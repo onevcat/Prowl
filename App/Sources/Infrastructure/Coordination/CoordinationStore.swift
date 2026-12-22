@@ -260,9 +260,42 @@ final class CoordinationStore {
       try writeBody(reason) { try update(time: abandonedAt, body: $0) }
     case .gone(_, _, let goneAt, let reason):
       try database.transaction { try update(time: goneAt, detail: reason.rawValue) }
-    case .pending, .interrupted:
+    case .interrupted(_, _, let interruptedAt, let cause):
+      // The event actor is the cause; `dispatch(id:)` reads it back.
+      guard actor == cause.rawValue else { throw Failure.invalidRecord }
+      try database.transaction { try update(time: interruptedAt) }
+    case .pending:
       throw Failure.invalidRecord
     }
+  }
+
+  /// Moves a dispatch to another pane: `binding` replaces the old binding and the row is pending again
+  /// (docs-ai 103 A6a). Only a row that is still in `previous` changes; `kind` names the event.
+  func rebind(
+    id: String, from previous: DispatchRecordState, to binding: AgentDispatchBinding, kind: String, actor: String,
+    at time: Date = Date()
+  ) throws {
+    guard let text = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    try database.transaction {
+      try database.run(
+        "UPDATE dispatches SET state = 'pending', binding = ?, changed = ? WHERE id = ? AND state = ?",
+        [text, String(time.timeIntervalSinceReferenceDate), id, previous.rawValue])
+      try requireChange()
+      try event(kind, id: id, actor: actor, at: time)
+    }
+  }
+
+  /// The interrupted dispatches whose binding names the agent record `agentID`, oldest first.
+  func interruptedDispatches(agentID: String) throws -> [String] {
+    try database.run(
+      """
+      SELECT id FROM dispatches
+      WHERE state = 'interrupted' AND json_extract(binding, '$.agent_id') = ? ORDER BY rowid
+      """,
+      [agentID]
+    ).map { $0[0] }
   }
 
   func applyTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String) throws {
@@ -320,7 +353,16 @@ final class CoordinationStore {
     let record: AgentDispatchRecord
     switch state {
     case .pending: record = .pending(id: id, createdAt: start)
-    case .interrupted: record = .interrupted(id: id, createdAt: start, interruptedAt: end)
+    case .interrupted:
+      let actor = try database.run(
+        """
+        SELECT actor FROM events WHERE record_id = ? AND kind = 'dispatch.interrupted'
+        ORDER BY sequence DESC LIMIT 1
+        """,
+        [id]
+      ).first?.first
+      guard let cause = actor.flatMap(DispatchInterruptionCause.init(rawValue:)) else { throw Failure.invalidRecord }
+      record = .interrupted(id: id, createdAt: start, interruptedAt: end, cause: cause)
     case .completed:
       guard let outcome = DispatchCompletionOutcome(rawValue: row[4]) else {
         throw Failure.invalidRecord
@@ -428,6 +470,51 @@ final class CoordinationStore {
         changed: Date(timeIntervalSinceReferenceDate: changed), state: state, goneReason: reason,
         profileID: body.profileID, runtime: body.runtime, sessionID: body.sessionID, worktree: body.worktree,
         lastPane: body.lastPane)
+    }
+  }
+}
+
+// MARK: - Agent resume (docs-ai 103 A6a)
+
+extension CoordinationStore {
+  /// The record of `id` in either state, or nil when the store has none.
+  func agent(id: String) throws -> AgentRecord? {
+    guard
+      let row = try database.run(
+        "SELECT created, changed, state, detail, body FROM agents WHERE id = ?", [id]
+      ).first
+    else { return nil }
+    guard let created = Double(row[0]), let changed = Double(row[1]),
+      let state = AgentRecord.State(rawValue: row[2])
+    else { throw Failure.invalidRecord }
+    let reason = AgentRecord.GoneReason(rawValue: row[3])
+    guard (state == .gone) == (reason != nil) else { throw Failure.invalidRecord }
+    let body = try JSONDecoder().decode(AgentRecordBody.self, from: Data(row[4].utf8))
+    return AgentRecord(
+      id: id, created: Date(timeIntervalSinceReferenceDate: created),
+      changed: Date(timeIntervalSinceReferenceDate: changed), state: state, goneReason: reason,
+      profileID: body.profileID, runtime: body.runtime, sessionID: body.sessionID, worktree: body.worktree,
+      lastPane: body.lastPane)
+  }
+
+  /// A gone record is live again in its new pane. The resume confirms after the call that asked
+  /// for it returns to the router, so the caller passes its actor (`pane:`, `cli:`, or `app`).
+  func resumeAgent(
+    id: String, lastPane: String, worktree: AgentRecord.Worktree, actor: String, at time: Date = Date()
+  ) throws {
+    guard let worktreeText = String(data: try JSONEncoder().encode(worktree), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    try database.transaction {
+      try database.run(
+        """
+        UPDATE agents SET state = 'live', detail = '', changed = ?,
+          body = json_set(body, '$.last_pane', ?, '$.worktree', json(?))
+        WHERE id = ? AND state = 'gone'
+        """,
+        [String(time.timeIntervalSinceReferenceDate), lastPane, worktreeText, id])
+      try requireChange()
+      try event("agent.resumed", id: id, actor: actor, at: time)
     }
   }
 }

@@ -13,6 +13,13 @@ public enum DispatchGoneReason: String, Codable, Sendable {
   case surfaceClosed = "surface_closed"
 }
 
+/// Why a dispatch is `interrupted`: the actor of its `dispatch.interrupted` event (docs-ai 103 A6a).
+public enum DispatchInterruptionCause: String, Codable, Sendable {
+  case restart = "app.restart"
+  case paneClosed = "app.pane-closed"
+  case agentGone = "app.agent-gone"
+}
+
 public struct DispatchPendingRecord: Codable, Equatable, Sendable {
   public let id: String
   public let state: DispatchRecordState
@@ -808,6 +815,9 @@ public struct AgentDispatchWaitErrorDetails: Codable, Equatable, Sendable {
   public let screen: AgentWaitScreenPayload?
 
   public let queueReason: DeliveryQueueReason?
+  /// Only with an interrupted record: why it is interrupted, and the agent of its binding (nil when it has none).
+  public let cause: DispatchInterruptionCause?
+  public let agentID: String?
 
   enum CodingKeys: String, CodingKey {
     case queueReason = "queue_reason"
@@ -818,6 +828,8 @@ public struct AgentDispatchWaitErrorDetails: Codable, Equatable, Sendable {
     case observation
     case signals
     case screen
+    case cause
+    case agentID = "agent_id"
   }
 
   public init(
@@ -827,9 +839,13 @@ public struct AgentDispatchWaitErrorDetails: Codable, Equatable, Sendable {
     observation: AgentWaitObservation? = nil,
     signals: AgentSignalsPayload? = nil,
     screen: AgentWaitScreenPayload? = nil,
-    queueReason: DeliveryQueueReason? = nil
+    queueReason: DeliveryQueueReason? = nil,
+    cause: DispatchInterruptionCause? = nil,
+    agentID: String? = nil
   ) {
     self.queueReason = queueReason
+    self.cause = cause
+    self.agentID = agentID
     self.waitedMilliseconds = waitedMilliseconds
     self.target = target
     self.record = record
@@ -889,6 +905,7 @@ public enum AgentWaitErrorDetails: Codable, Equatable, Sendable {
       if container.contains(DynamicCodingKey("observation")) { keys.insert("observation") }
       if container.contains(DynamicCodingKey("signals")) { keys.insert("signals") }
       if container.contains(DynamicCodingKey("screen")) { keys.insert("screen") }
+      for key in ["cause", "agent_id"] where container.contains(DynamicCodingKey(key)) { keys.insert(key) }
       try requireExactKeys(container, keys, decoder: decoder)
       self = .dispatch(try AgentDispatchWaitErrorDetails(from: decoder))
     case .condition:
