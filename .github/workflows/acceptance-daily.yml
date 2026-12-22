@@ -100,7 +100,8 @@ jobs:
           pattern: acceptance-daily-*
           path: build/acceptance-logs
       - env:
-          GH_TOKEN: ${{ github.token }}
+          # Only a run on main can write to the issue.
+          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           JOBS: ${{ needs.acceptance.result }}
