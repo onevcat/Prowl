@@ -20,6 +20,7 @@ final class CLICommandRouter {
   private let agentsResumeHandler: any CommandHandler
   private let taskHandler: any CommandHandler
   private let inboxHandler: any CommandHandler
+  private let eventsHandler: any CommandHandler
   private let messageHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
   private let projectsHandler: any CommandHandler
@@ -34,6 +35,10 @@ final class CLICommandRouter {
   private let paneHandler: any CommandHandler
   private let workflowHandler: any CommandHandler
   private let canvasHandler: any CommandHandler
+  #if DEBUG
+    /// Set only in a private acceptance copy that records a live run.
+    var recorder: CommandRecorder?
+  #endif
 
   init(
     resolveDispatchCaller: @escaping AgentSignalCommandHandler.ResolveCaller = { _ in nil },
@@ -50,6 +55,7 @@ final class CLICommandRouter {
     agentsResumeHandler: any CommandHandler = StubCommandHandler(command: "agents.resume"),
     taskHandler: any CommandHandler = StubCommandHandler(command: "task"),
     inboxHandler: any CommandHandler = StubCommandHandler(command: "inbox"),
+    eventsHandler: any CommandHandler = StubCommandHandler(command: "events"),
     messageHandler: any CommandHandler = StubCommandHandler(command: "message"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
     projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
@@ -79,6 +85,7 @@ final class CLICommandRouter {
     self.agentsResumeHandler = agentsResumeHandler
     self.taskHandler = taskHandler
     self.inboxHandler = inboxHandler
+    self.eventsHandler = eventsHandler
     self.messageHandler = messageHandler
     self.profilesHandler = profilesHandler
     self.projectsHandler = projectsHandler
@@ -95,12 +102,29 @@ final class CLICommandRouter {
     self.canvasHandler = canvasHandler
   }
 
-  // Intentional exhaustive routing table for the public CLI command union.
-  // swiftlint:disable:next cyclomatic_complexity
   func route(
     _ envelope: CommandEnvelope,
     context: CLICommandContext = CLICommandContext()
   ) async -> CommandResponse {
+    #if DEBUG
+      if let recorder {
+        return await recorder.record(envelope, caller: actor(for: context)) {
+          await perform(envelope, context: context)
+        }
+      }
+    #endif
+    return await perform(envelope, context: context)
+  }
+
+  /// The name of the caller in the event log.
+  private func actor(for context: CLICommandContext) -> String {
+    resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
+      ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"
+  }
+
+  // Intentional exhaustive routing table for the public CLI command union.
+  // swiftlint:disable:next cyclomatic_complexity
+  private func perform(_ envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     let handler: any CommandHandler
     switch envelope.command {
     case .open: handler = openHandler
@@ -116,6 +140,7 @@ final class CLICommandRouter {
     case .agentsResume: handler = agentsResumeHandler
     case .task: handler = taskHandler
     case .inbox: handler = inboxHandler
+    case .eventsExport: handler = eventsHandler
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler
@@ -134,10 +159,7 @@ final class CLICommandRouter {
     switch envelope.command {
     case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message, .inbox,
       .task:
-      let actor =
-        resolveDispatchCaller(context).map { "pane:" + $0.surfaceID.uuidString }
-        ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"
-      return await CoordinationStore.$actor.withValue(actor) {
+      return await CoordinationStore.$actor.withValue(actor(for: context)) {
         await handler.handle(envelope: envelope, context: context)
       }
     default:

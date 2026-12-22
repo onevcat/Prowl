@@ -41,6 +41,9 @@
       "$ref": "#/$defs/inboxReadResponse"
     },
     {
+      "$ref": "#/$defs/eventsExportResponse"
+    },
+    {
       "$ref": "#/$defs/messageResponse"
     },
     {
@@ -4006,6 +4009,141 @@
             },
             "schema_version": {
               "const": "prowl.cli.inbox.read.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "eventsExportData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "events"
+      ],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sequence",
+              "time",
+              "actor",
+              "kind",
+              "record_id"
+            ],
+            "properties": {
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "time": {
+                "type": "string"
+              },
+              "actor": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "record_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "caller",
+              "command",
+              "input",
+              "response",
+              "after",
+              "through"
+            ],
+            "properties": {
+              "caller": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              },
+              "response": {
+                "type": "object"
+              },
+              "after": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "through": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "eventsExportResponse": {
+      "description": "Experimental response for prowl events export.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "events.export"
+            },
+            "schema_version": {
+              "const": "prowl.cli.events.export.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/eventsExportData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "events.export"
+            },
+            "schema_version": {
+              "const": "prowl.cli.events.export.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

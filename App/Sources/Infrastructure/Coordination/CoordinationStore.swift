@@ -185,6 +185,29 @@ final class CoordinationStore {
       [String(time.timeIntervalSinceReferenceDate), actor, kind, id])
   }
 
+  func lastEvent() throws -> Int {
+    guard let value = try database.run("SELECT coalesce(max(sequence), 0) FROM events").first?.first,
+      let sequence = Int(value)
+    else { throw Failure.invalidRecord }
+    return sequence
+  }
+
+  func events(after sequence: Int, limit: Int) throws -> [CoordinationEvent] {
+    try database.run(
+      """
+      SELECT sequence, time, actor, kind, record_id FROM events
+      WHERE sequence > CAST(? AS INTEGER) ORDER BY sequence LIMIT CAST(? AS INTEGER)
+      """, [String(sequence), String(limit)]
+    ).map { row in
+      guard let sequence = Int(row[0]), let time = Double(row[1]) else { throw Failure.invalidRecord }
+      return CoordinationEvent(
+        sequence: sequence,
+        time: Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+          .format(Date(timeIntervalSinceReferenceDate: time)),
+        actor: row[2], kind: row[3], recordID: row[4])
+    }
+  }
+
   func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
     try stageBody(text, name: name) { try database.transaction { try commit(name) } }
   }
