@@ -277,6 +277,11 @@ final class AgentDispatchStore {
     let token: UUID
     var kind: CandidateKind
     let task: Task<Void, Never>
+    /// The launch of the bound agent ended after its session end. The candidate then rests on that fact, so
+    /// the evidence of a new process in the pane does not cancel it.
+    var isLaunchEnded = false
+
+    var isSignalEvidence: Bool { kind.isSignalEvidence && !isLaunchEnded }
   }
 
   var giverAgentID: (UUID) -> String? = { _ in nil }
@@ -685,7 +690,7 @@ final class AgentDispatchStore {
         ? dispatchID : nil
     }
     for dispatchID in dispatchIDs {
-      if candidates[dispatchID]?.kind.isSignalEvidence == true { cancelCandidate(dispatchID: dispatchID) }
+      if candidates[dispatchID]?.isSignalEvidence == true { cancelCandidate(dispatchID: dispatchID) }
       entries[dispatchID]?.activeEvidence = nil
     }
   }
@@ -793,6 +798,9 @@ final class AgentDispatchStore {
       case (_, .lost(.paneClosed)), (.incomplete, .gone), (.incomplete, .lost):
         existing.kind = kind
         candidates[dispatchID] = existing
+      case (.gone, .lost(.agentGone)):
+        existing.isLaunchEnded = true
+        candidates[dispatchID] = existing
       default:
         break
       }
@@ -813,7 +821,7 @@ final class AgentDispatchStore {
   }
 
   private func commitCandidate(dispatchID: String, token: UUID) {
-    if candidates[dispatchID]?.kind.isSignalEvidence == true {
+    if candidates[dispatchID]?.isSignalEvidence == true {
       refreshEvidence(dispatchID: dispatchID)
     }
     guard let candidate = candidates[dispatchID], candidate.token == token else { return }

@@ -625,6 +625,44 @@ extension AgentRecordTests {
     #expect(try fixture.dispatchEvents(ids[1]).last == ["dispatch.gone", "app.session_end"])
   }
 
+  /// A session end, the end of the launch, and a new process in the pane within one completion window: the new
+  /// evidence does not cancel the loss, an answer in the window wins, and the window does not start again.
+  @Test func aNewProcessAfterTheEndOfALaunchDoesNotCancelTheLoss() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let known = try fixture.launch()
+    fixture.reportExactSession("S1", in: known)
+    let unknown = try fixture.launch()
+    let lost = try fixture.dispatch("review", to: known)
+    let answered = try fixture.dispatches.issue(taskBody: "check").record.id
+    try fixture.dispatches.bind(
+      dispatchID: answered, binding: try #require(fixture.dispatches.snapshot(dispatchID: lost)?.binding))
+    let unresumable = try fixture.dispatch("review", to: unknown)
+
+    for id in [lost, answered, unresumable] {
+      fixture.dispatches.noteTerminalEvidence(dispatchID: id, evidence: .sessionEnd)
+    }
+    for _ in 0..<10 { await Task.yield() }
+    await clock.advance(by: .milliseconds(200))
+    for id in [lost, unresumable] {
+      let binding = try #require(fixture.dispatches.snapshot(dispatchID: id)?.binding)
+      fixture.dispatches.agentEnded(agentID: try #require(binding.agentID))
+      fixture.dispatches.invalidateEvidence(surfaceID: binding.surfaceID, evidenceEpoch: binding.evidenceEpoch)
+    }
+    #expect(
+      fixture.dispatches.isSettlingLoss(agentID: try #require(fixture.manager.agentRecords.agentID(surfaceID: known))))
+    _ = try fixture.dispatches.answerTask(
+      id: answered, caller: known, assignment: 1, outcome: .succeeded, summary: "checked")
+    await clock.advance(by: .milliseconds(100))
+    for _ in 0..<10 { await Task.yield() }
+
+    #expect(try fixture.owner.dispatch(id: answered)?.record.state == .completed)
+    #expect(
+      try fixture.dispatchEvents(lost) == [["dispatch.bound", "app"], ["dispatch.interrupted", "app.agent-gone"]])
+    // Without a resume the cause stays the session end, as in A3.
+    #expect(try fixture.dispatchEvents(unresumable).last == ["dispatch.gone", "app.session_end"])
+  }
+
   /// Profile A gets X and exits; B, started by hand in the same pane, gets Y; Prowl restarts.
   /// Resuming A makes only X pending, in the new pane, at the next assignment.
   @Test func aResumeMovesOnlyTheInterruptedDispatchesOfItsAgent() async throws {

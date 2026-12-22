@@ -177,7 +177,8 @@ of existing rows and writes two new events.
   session, the end of a launch settles the dispatch `gone` (`session_end`, actor
   `app.agent-gone`, as for the dropped pointer of A4b). A matching `session-end` follows the
   same rule: it interrupts the dispatch of a resumable agent (`app.agent-gone`) and settles the
-  others `gone` as in A3. Two cases stay `gone`: a workflow step (it is never resumed, and its
+  others `gone` as in A3. When the launch ends after the `session-end`, a new process in the pane no
+  longer cancels that settlement. Two cases stay `gone`: a workflow step (it is never resumed, and its
   run reacts to `gone`), and a queued pointer that the agent never got (A4b; the end of a
   launch now drops the held lines of the pane, as an agent removal does).
 - **Dispatch ownership.** When a dispatch binds to a pane with a live record, the binding JSON
