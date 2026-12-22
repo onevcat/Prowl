@@ -44,7 +44,9 @@ replaces a link on save can leave a separate local file.
 - Codex uses `AGENTS.md`. Claude Code uses `CLAUDE.md`. Both use `skills/`.
   Keep the generated `skills/.gitignore` so Git can store an empty folder and skip
   the Codex system skills. Resolve links, embedded repositories and ignored user
-  files before moving a skills folder.
+  files before moving a skills folder. For a skill link from `prowl skills install`,
+  run `prowl skills uninstall --profile <id>` (the profile UUID), move the folder, then install again:
+  in a synced folder the link stays on this Mac through `.git/info/exclude`.
 - Switching between Codex and Claude Code keeps the same profile ID, home and
   skills. Prowl does not copy instructions between formats. A synced instruction
   file for the other runtime stays under **Other Runtime**. Its existing link

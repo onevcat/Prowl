@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated public enum ProwlSkillAudience: String, Codable, Equatable, Sendable {
@@ -61,10 +62,85 @@ nonisolated public enum ProwlSkillsError: Error, Equatable, Sendable, LocalizedE
 }
 
 nonisolated public enum ProwlSkills {
+  /// The folder in `Contents/Resources` of the app that holds the bundled skills.
+  public static let resourcesDirectoryName = "skills"
+
   public static func bundled(resourcesURL: URL) throws -> [BundledSkill] {
     try bundled(
-      skillsURL: resourcesURL.appending(path: "skills", directoryHint: .isDirectory)
+      skillsURL: resourcesURL.appending(path: resourcesDirectoryName, directoryHint: .isDirectory)
     )
+  }
+
+  /// The bundle identifier of the app and the prefix of its other builds (Debug is
+  /// `com.onevcat.prowl.debug`, acceptance copies are `com.onevcat.prowl.acceptance.*`).
+  public static let appBundleIdentifier = "com.onevcat.prowl"
+
+  /// `true` when `path` is the skill `skillID` in a real copy of the Prowl app: one rule for the
+  /// install source, for a link to another app copy, and for a link that a sync keeps.
+  ///
+  /// - The path is absolute.
+  /// - Its real path (all links resolved) exists and is not inside `root`, so content of the sync
+  ///   repository (`<root>/config`) cannot pass.
+  /// - The real path is `<name>.app/Contents/Resources/skills/<skillID>`, and that `.app` has a
+  ///   `Contents/Info.plist` whose `CFBundleIdentifier` is `com.onevcat.prowl` or starts with
+  ///   `com.onevcat.prowl.`.
+  public static func isProwlAppSkill(_ path: String, skillID: String, outside root: URL) -> Bool {
+    guard path.hasPrefix("/"), let real = realPath(path) else { return false }
+    let rootPath = realPath(root.path(percentEncoded: false)) ?? root.standardizedFileURL.path(percentEncoded: false)
+    let trimmedRoot = rootPath.trimmingTrailingPathSeparator()
+    guard real != trimmedRoot, !real.hasPrefix(trimmedRoot + "/") else { return false }
+    let components = URL(filePath: real).pathComponents.filter { $0 != "/" }
+    guard components.count >= 5 else { return false }
+    let tail = Array(components.suffix(5))
+    guard tail[0].count > ".app".count, tail[0].hasSuffix(".app"), tail[1] == "Contents", tail[2] == "Resources",
+      tail[3] == resourcesDirectoryName, tail[4] == skillID
+    else { return false }
+    let app = URL(filePath: "/" + components.dropLast(4).joined(separator: "/"), directoryHint: .isDirectory)
+    guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+      let identifier = plist["CFBundleIdentifier"] as? String
+    else { return false }
+    return identifier == appBundleIdentifier || identifier.hasPrefix(appBundleIdentifier + ".")
+  }
+
+  /// `true` for a dangling link destination that a sync keeps, so that a moved app does not make a
+  /// pull hide the synced skills of a profile. It cannot load content while it dangles:
+  /// - the path is absolute, does not exist, and its standardized form has no `..`;
+  /// - the standardized path is `<name>.app/Contents/Resources/skills/<skillID>` outside `root`;
+  /// - the deepest entry of the path that exists (lstat) resolves, and its real path is also
+  ///   outside `root`, so no existing link inside the data root redirects it.
+  public static func isDanglingAppSkill(_ path: String, skillID: String, outside root: URL) -> Bool {
+    guard path.hasPrefix("/"), realPath(path) == nil else { return false }
+    let standardized = URL(filePath: path).standardizedFileURL
+    let components = standardized.pathComponents.filter { $0 != "/" }
+    guard !components.contains(".."), components.count >= 5 else { return false }
+    let tail = Array(components.suffix(5))
+    guard tail[0].count > ".app".count, tail[0].hasSuffix(".app"), tail[1] == "Contents", tail[2] == "Resources",
+      tail[3] == resourcesDirectoryName, tail[4] == skillID
+    else { return false }
+    let rootPaths = [
+      realPath(root.path(percentEncoded: false)), root.standardizedFileURL.path(percentEncoded: false),
+    ].compactMap { $0?.trimmingTrailingPathSeparator() }
+    func isOutside(_ candidate: String) -> Bool {
+      rootPaths.allSatisfy { candidate != $0 && !candidate.hasPrefix($0 + "/") }
+    }
+    guard isOutside(standardized.path(percentEncoded: false).trimmingTrailingPathSeparator()) else { return false }
+    var ancestor = Array(components)
+    while !ancestor.isEmpty {
+      let candidate = "/" + ancestor.joined(separator: "/")
+      if (try? FileManager.default.attributesOfItem(atPath: candidate)) != nil {
+        guard let resolved = realPath(candidate) else { return false }
+        return isOutside(resolved)
+      }
+      ancestor.removeLast()
+    }
+    return false
+  }
+
+  private static func realPath(_ path: String) -> String? {
+    guard let resolved = Darwin.realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
   }
 
   public static func skill(id: String, resourcesURL: URL) throws -> BundledSkill? {

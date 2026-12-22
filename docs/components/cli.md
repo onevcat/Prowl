@@ -917,8 +917,8 @@ closed.
 
 ```bash
 prowl skills list [--json]                                   # every bundled skill × target with status
-prowl skills install [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>]
-prowl skills uninstall [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>]
+prowl skills install [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>] [--profile <id|name>]...
+prowl skills uninstall [<skill>...] [--target <id>]... [--scope user|project] [--path <dir>] [--profile <id|name>]...
 prowl skills path <skill>                                    # bundled directory, for scripts and workflows
 ```
 
@@ -952,10 +952,40 @@ directory exists:
   The command prints one note: the links are absolute, Mac-specific paths and Prowl never
   edits Git state — use `.git/info/exclude` yourself if they should stay out of version
   control.
+- User scope also covers the [Dedicated Homes](agent-profiles.md#dedicated-home-separate-account)
+  of Claude Code and Codex profiles: `~/.prowl/agent-profiles/<id>/skills/<skill>`. A
+  `claude` profile is selected with the `claude` target, a `codex` profile with the `codex`
+  target; without `--target`, every such profile is included, also when no user target is
+  detected. `--profile <id|name>` (repeatable, user scope only) changes only the named
+  homes and leaves your home folder alone. Prowl never creates a profile home (launch the
+  profile once first) and never follows an unexpected link. In a home, it replaces only a
+  dangling link or a link into another copy of Prowl (for example a Debug build); any other
+  link or a real folder is a conflict.
+- Without `--profile`, a profile problem does not fail the command: the profile is reported
+  as `skipped` or `conflict` with a reason and a hint (`!` lines and a `N profile(s) skipped`
+  line in text), and the exit code is 0. A conflict in your home folder still fails the whole
+  command before anything changes. With `--profile`, a conflict fails with
+  `INSTALL_CONFLICT` and nothing changes.
+- In a profile home, `uninstall` removes only links to Prowl apps and dangling links. A real
+  file or folder, a link to somewhere else, or a copy that sync tracks stays: it is reported as
+  `unchanged (…)` and does not stop the removal of the other links.
+- When the profile's skills folder is synced (Settings › Sync › Dedicated Home Files), the
+  link goes into the sync folder, and Prowl adds the line `/profiles/<id>/skills/<skill>` to
+  `~/.prowl/config/.git/info/exclude`, so the link stays on this Mac. Sync keeps only a link
+  into a real Prowl app (an absolute path outside `~/.prowl` into a `.app` whose bundle id
+  is `com.onevcat.prowl` or `com.onevcat.prowl.*`) that Git really ignores. `uninstall` removes the
+  link and that line. A skill folder that the sync repository already tracks is a conflict:
+  it is a copy in the repository, and deleting it syncs the deletion to your other Macs. To
+  move a local skills folder with links into sync, run `prowl skills uninstall --profile
+  <id>` first, move it, then install again.
+- Codex with a Dedicated Home still reads `~/.agents/skills` too, so a skill linked into both
+  a Codex profile and the `agents` target shows twice in that profile, as it does for the
+  `codex` and `agents` targets.
 
 ```bash
 prowl skills list
-prowl skills install                                 # all detected user targets
+prowl skills install                                 # all detected user targets and profile homes
+prowl skills install --profile Work                  # only the Dedicated Home of the profile "Work"
 prowl skills install prowl-cli --target codex        # one skill, one target (creates ~/.codex/skills)
 prowl skills install --scope project --path ~/proj   # project-scoped links
 skill_dir="$(prowl skills path prowl-cli)"
@@ -963,13 +993,24 @@ skill_dir="$(prowl skills path prowl-cli)"
 
 JSON is `prowl.cli.skills.v1` with `data.action` = `list` | `install` | `uninstall` |
 `path`. `list` → `.data.skills[]` with `id`, `name`, `description`, `audience`, `path`,
-and `targets[]` (`id`, `detected`, `path`, `status`, optional `destination`); `install`/`uninstall` →
+`targets[]` (`id`, `detected`, `path`, `status`, optional `destination`), and `profiles[]`
+(`id`, `name`, `runtime`, `path`, `status`, `synced`, optional `reason` and `destination`;
+`status` adds `skipped` and `conflict`); `install`/`uninstall` →
 `.data.scope`, `.data.root`, `.data.results[]` (`skill`, `target`, `path`, `before`,
-`after`) and, for project scope, `.data.note`; `path` → `.data.skill.{id,name,audience,path}`.
+`after`), for user scope `.data.profiles[]` (`id`, `name`, `runtime`, `path`, `synced`,
+`status` = `ok` | `skipped` | `conflict`, `reason` and `message` when not `ok`, `results[]`; an
+item that `uninstall` keeps has `reason` = `occupied` | `tracked` and optional `destination`),
+and, for project scope, `.data.note`; `path` → `.data.skill.{id,name,audience,path}`.
+Reasons: `home_missing`, `home_unsafe`, `skills_unsafe`, `sync_unavailable`, `tracked`,
+`source_not_app` (a synced folder and a CLI that does not run from the app bundle, for
+example with `PROWL_SKILLS_DIR`), `not_ignored` (a synced folder where Git would store the
+link even with its exclude line, for example because of a `!` rule in a `.gitignore`),
+`occupied`.
 `PROWL_SKILLS_DIR` points the command at a different skills root for development.
 Settings › Agents › CLI & Skills › **Agent Skills** offers the same user-scope actions
 from the GUI (Install / Remove / Repair / Replace per skill × detected target) and shows
-the same status as `prowl skills list` — see [settings](settings.md#agent-skills).
+the same status as `prowl skills list` for your home folder; profile homes are CLI only — see
+[settings](settings.md#agent-skills).
 
 ### `prowl sync`
 Back up and sync `~/.prowl/config/` (Agent Profiles, Global custom commands, workflow
@@ -1564,7 +1605,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `AGENT_GONE` | The meaning is mode-specific: a signal caller disappeared, a dispatch worker became terminal, or a generic condition target closed. Inspect `.error.details.mode`; dispatch details retain a record, while condition details retain the requested condition and exact surface observation. |
 | `BLOCKER_UNREADABLE` | A blocked screen was detected but Prowl could not safely extract its current interaction text. Re-run `agents read` or inspect with `read`. |
 | `SESSION_UNRESOLVED` / `RESULT_NOT_FOUND` / `RESULT_INCOMPLETE` / `RESULT_TOO_LARGE` | `agents read --result-only` could not provide one trustworthy complete result. Drop `--result-only` to retain the live snapshot and inspect `.data.result`. |
-| `SKILL_NOT_FOUND` / `TARGET_NOT_FOUND` (`skills`) | No bundled skill or supported target with that id — re-run `prowl skills list`. A bare `skills install` also reports `TARGET_NOT_FOUND` when no target directory is detected; pass `--target`. |
+| `SKILL_NOT_FOUND` / `TARGET_NOT_FOUND` (`skills`) | No bundled skill, supported target, or profile (`--profile`) with that id or name — re-run `prowl skills list` or `prowl profiles list`. A bare `skills install` also reports `TARGET_NOT_FOUND` when no target directory is detected and no profile has a Dedicated Home; pass `--target`. A `--profile` name that more than one profile has is `TARGET_NOT_UNIQUE` with `.error.details.candidates[]` (`id`, `name`, `runtime`); use the id. |
 | `CHOICE_REQUIRED` (`sync`) | This Mac and the remote have different settings. Ask the user, then run `sync setup` again with `--merge` or `--replace-local`. |
 | `CONFIG_NOT_DEDICATED` / `CONFIG_IN_OTHER_REPOSITORY` (`sync`) | `~/.prowl/config` is a link, has a `.git` file instead of a folder, or is inside another repository. Sync it with that repository by hand. |
 | `ORIGIN_MISMATCH` / `PUSH_URL_UNSUPPORTED` (`sync`) | `config/` already has a different `origin`, or Git pushes to a URL that is not its fetch URL (a push URL, or a `url.*.pushInsteadOf` rule). To move the backup to a different repository, run `sync disconnect`, change `origin` with `git remote set-url`, then `sync setup` again. |
@@ -1575,13 +1616,14 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `RESOLUTION_NOT_STAGED` (`sync`) | A merge is in progress, and a resolved file is not staged. Stage it with `git add` (or `git rm`), then run the continue command again. |
 | `BEHIND_REMOTE` / `PUSH_REJECTED` (`sync`) | `push`: the remote has commits that this Mac does not have, or it changed during the push. Run `prowl sync` to pull them first. |
 | `REMOTE_BRANCH_MISSING` (`sync`) | The remote branch was deleted. Prowl does not create it again; run `sync setup git` again to start a new backup there. |
+| `SKILL_LINK_NOT_IGNORED` (`sync`) | A bundled skill link of `prowl skills install` in a synced skills folder has its `.git/info/exclude` line, but Git would still store it (a `!` rule in a `.gitignore`, or the link is tracked). Nothing is committed or pushed. Fix the ignore rule, or run the `prowl skills uninstall --profile <id>` that the message names, then sync again. |
 | `IGNORED_FILE_IN_THE_WAY` (`sync`) | The remote has a file at the place of a file that Git ignores on this Mac (for example through `.git/info/exclude`). The pull stops before it changes a file. Move the local file away, or stop ignoring it, then pull again. |
 | `FINDINGS_BLOCK_COMMIT` / `FINDINGS_BLOCK_PUSH` (`sync`) | A value that looks like a token or a private key is in the changes or in an outgoing commit. `.error.details.findings[]` names the file and line, and `.error.details.advice` says how to remove it. Ask the user; repeat with `--allow-findings` only when the user confirms that it is not a secret. |
 | `SYNC_NOT_CONNECTED` (`sync`) | This Mac has no sync connection (no `sync.json`, or `config/` is not a repository). Run `sync setup git`. |
 | `SETTINGS_NOT_MIGRATED` (`sync`) | This Mac has the settings file of an earlier Prowl (`~/.prowl/global.user.json`), and the app did not move it to `~/.prowl/config/` yet. Ask the user to open Prowl once, then run the command again. |
 | `SYNC_BUSY` (`sync`) | Another sync operation (CLI or Settings) holds `~/.prowl/sync.lock`. Try again when it ends. |
 | `SKILL_NOT_INSTALLABLE` | The skill is a workflow skill; it is materialized by workflow runs, not installed. Use `prowl skills path`. |
-| `INSTALL_CONFLICT` | A real file or directory occupies a skill link slot, or a project-scope target folder is a symlink leading outside the repository; nothing was changed. Remove or fix it manually, or choose other targets. |
+| `INSTALL_CONFLICT` | A real file or directory occupies a skill link slot, or a project-scope target folder is a symlink leading outside the repository; nothing was changed. Remove or fix it manually, or choose other targets. With `skills --profile`, a named profile home has a conflict (see the `reason` of `prowl skills list`). |
 | `BUNDLE_NOT_FOUND` | The `prowl` binary is not inside a Prowl app bundle and `PROWL_SKILLS_DIR` is unset or invalid — run the installed `prowl` or set the override. |
 | `INVALID_SKILL_FRONTMATTER` | A bundled (or `PROWL_SKILLS_DIR`) skill's `SKILL.md` frontmatter is malformed — fix the override skill, or reinstall Prowl if the bundle itself is damaged. |
 | `WORKFLOW_INVALID` | `workflow validate` found errors, or `workflow run` named a definition with errors; the full diagnostics are in `.error.details` (JSON) or on stdout (text). Fix the file and re-run. |

@@ -56,6 +56,9 @@ nonisolated public enum ConfigSyncErrorCode {
   public static let behindRemote = "BEHIND_REMOTE"
   public static let pushRejected = "PUSH_REJECTED"
   public static let ignoredFileInTheWay = "IGNORED_FILE_IN_THE_WAY"
+  /// A bundled skill link in a synced skills folder has its exclude line, but Git would still store
+  /// it (a negation rule or a tracked path). Nothing is committed.
+  public static let skillLinkNotIgnored = "SKILL_LINK_NOT_IGNORED"
   public static let findingsBlockCommit = "FINDINGS_BLOCK_COMMIT"
   public static let findingsBlockPush = "FINDINGS_BLOCK_PUSH"
   public static let changedDuringRun = "CONFIG_CHANGED_DURING_RUN"
