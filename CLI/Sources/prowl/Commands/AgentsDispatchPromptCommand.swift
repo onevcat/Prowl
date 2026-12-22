@@ -30,6 +30,7 @@ struct AgentsDispatchCommand: ParsableCommand {
   var onDraft: AgentDraftPolicy = .refuse
 
   @Option(help: "The task this dispatch serves. Required when holding several.") var serves: String?
+  @Flag(help: "Send success or failure to the calling agent's inbox.") var notify = false
   @OptionGroup var options: GlobalOptions
 
   mutating func run() throws {
@@ -79,7 +80,8 @@ struct AgentsDispatchCommand: ParsableCommand {
     guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw ExitError(code: CLIErrorCode.emptyInput, message: "The dispatch prompt is empty.")
     }
-    let input = DispatchInput(pane: pane, prompt: prompt, onDraft: onDraft == .refuse ? nil : onDraft, serves: serves)
+    let input = DispatchInput(
+      pane: pane, prompt: prompt, onDraft: onDraft == .refuse ? nil : onDraft, serves: serves, notify: notify)
     if let message = input.validationErrorMessage {
       throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
     }

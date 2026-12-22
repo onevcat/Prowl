@@ -78,6 +78,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var assignment: Int
     var assignedAt: Date?
     var giverAgentID: String?
+    var notify: Bool?
     var submissions: [Submission]?
     var decision: TaskDecision?
     var serves: String?
@@ -207,7 +208,7 @@ nonisolated enum AgentDispatchObservation: Equatable, Sendable {
 
 nonisolated enum AgentDispatchStoreError: Error, Equatable, Sendable {
   case storageFailed
-  case parentRequired, invalidParent
+  case parentRequired, invalidParent, inboxRequired
   case capacityExceeded
   case notFound
   case bindingMissing
@@ -240,6 +241,7 @@ final class AgentDispatchStore {
     var snapshot: AgentDispatchSnapshot
     var prompt: String?
     var serves: String?
+    var noticeRecipient: String?
     var activeEvidence: AgentDispatchTerminalEvidence?
     var subscribers: [UUID: AgentDispatchObservationStream.Continuation] = [:]
   }
@@ -294,7 +296,8 @@ final class AgentDispatchStore {
     var isSignalEvidence: Bool { kind.isSignalEvidence && !isLaunchEnded }
   }
 
-  var giverAgentID: (UUID) -> String? = { _ in nil }
+  var offerNotice: (TaskNotice) -> Void = { _ in }
+  var liveAgentID: (UUID) -> String? = { _ in nil }
   private var fallbackReasons: [String: String] = [:]
   let coordination: CoordinationStore?
   /// Another app process owns the store of this data folder.
@@ -375,7 +378,15 @@ final class AgentDispatchStore {
     return held.first?.record.id
   }
 
-  func issue(taskBody: String? = nil, serves: String? = nil) throws -> AgentDispatchSnapshot {
+  func issue(taskBody: String? = nil, serves: String? = nil, notify: Bool = false) throws -> AgentDispatchSnapshot {
+    var recipient: String?
+    if notify {
+      let actor = CoordinationStore.actor
+      guard taskBody != nil, actor.hasPrefix("pane:"), let pane = UUID(uuidString: String(actor.dropFirst(5))),
+        let owner = coordination?.inboxOwner(at: pane)
+      else { throw AgentDispatchStoreError.inboxRequired }
+      recipient = owner
+    }
     let parent = try taskBody == nil ? nil : parentTask(serves)
     if coordination == nil && entries.count >= capacity {
       guard let terminalID = issuanceOrder.first(where: { entries[$0]?.snapshot.record.isTerminal == true }) else {
@@ -390,7 +401,8 @@ final class AgentDispatchStore {
       record: .pending(id: dispatchID, createdAt: now()),
       binding: nil
     )
-    entries[dispatchID] = Entry(snapshot: snapshot, prompt: taskBody, serves: parent, activeEvidence: nil)
+    entries[dispatchID] = Entry(
+      snapshot: snapshot, prompt: taskBody, serves: parent, noticeRecipient: recipient, activeEvidence: nil)
     issuanceOrder.append(dispatchID)
     return snapshot
   }
@@ -419,7 +431,9 @@ final class AgentDispatchStore {
       let giver = CoordinationStore.actor
       let pane = giver.hasPrefix("pane:") ? UUID(uuidString: String(giver.dropFirst(5))) : nil
       binding.task = .init(
-        giver: giver, body: UUID().uuidString, assignment: 1, giverAgentID: pane.flatMap(giverAgentID),
+        giver: giver, body: UUID().uuidString, assignment: 1,
+        giverAgentID: entry.noticeRecipient ?? pane.flatMap(liveAgentID),
+        notify: entry.noticeRecipient == nil ? nil : true,
         serves: entry.serves)
     }
     let occupied = binding.task == nil && pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
@@ -514,19 +528,24 @@ final class AgentDispatchStore {
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
     }
-    let result = try applyTaskChange(change, from: current, actor: "pane:" + caller.uuidString, prompt: prompt)
+    let result = try applyTaskChange(change, from: current, caller: caller, prompt: prompt)
     return .init(
       snapshot: result.snapshot, replayed: false, prompt: prompt,
       reason: change.snapshot.record.state == .pending ? change.body?.text ?? previousReason : previousReason)
   }
 
   private func applyTaskChange(
-    _ change: TaskChange, from current: AgentDispatchSnapshot, actor: String, prompt: String? = nil
+    _ change: TaskChange, from current: AgentDispatchSnapshot, caller: UUID, prompt: String? = nil
   ) throws
     -> AgentDispatchMutationResult
   {
     let id = current.record.id
-    try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor) }
+    let actor = "pane:" + caller.uuidString
+    // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
+    let notice = current.binding.flatMap {
+      change.notice(previous: $0, actor: actor, senderAgentID: liveAgentID(caller))
+    }
+    try persist { try $0.applyTaskChange(change, from: current.record.state, actor: actor, notice: notice) }
     // A move can reactivate a detached receipt, including one evicted by a later answer.
     if change.snapshot.record.state == .pending {
       if entries[id] == nil { entries[id] = Entry(snapshot: change.snapshot, prompt: prompt) }
@@ -544,6 +563,7 @@ final class AgentDispatchStore {
         publish(.changed(change.snapshot), dispatchID: id)
       }
     }
+    if let notice, coordination != nil { offerNotice(notice) }
     return .init(snapshot: change.snapshot, replayed: false)
   }
 
@@ -571,7 +591,7 @@ final class AgentDispatchStore {
       ]
     binding.task = task
     let change = TaskChange(snapshot: .init(record: record, binding: binding), kind: "completed", body: (name, summary))
-    return try applyTaskChange(change, from: item, actor: "pane:" + caller.uuidString)
+    return try applyTaskChange(change, from: item, caller: caller)
   }
 
   /// A step and an ordinary dispatch can share a pane, never a receipt.

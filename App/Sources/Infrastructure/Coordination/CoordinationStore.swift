@@ -107,6 +107,10 @@ final class CoordinationStore {
     if let pane { inboxOwners[pane] = agentID }
   }
 
+  func inboxPane(for agentID: String) -> UUID? {
+    inboxOwners.first { $0.value == agentID }?.key
+  }
+
   func inboxOwner(at pane: UUID) -> String? {
     inboxOwners[pane]
   }
@@ -182,11 +186,16 @@ final class CoordinationStore {
   }
 
   func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
+    try stageBody(text, name: name) { try database.transaction { try commit(name) } }
+  }
+
+  /// A task and its notice can need two files but must commit in one transaction.
+  private func stageBody(_ text: String, name: String, commit: () throws -> Void) throws {
     let url = bodies.appending(path: name)
     try storage.validate(url, allowMissing: true)
     try Data(text.utf8).write(to: url, options: .withoutOverwriting)
     do {
-      try database.transaction { try commit(name) }
+      try commit()
     } catch {
       try? FileManager.default.removeItem(at: url)
       throw error
@@ -301,12 +310,15 @@ final class CoordinationStore {
     ).map { $0[0] }
   }
 
-  func applyTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String) throws {
+  func applyTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String, notice: TaskNotice?)
+    throws
+  {
     let record = change.snapshot.record
     guard let binding = change.snapshot.binding, let task = binding.task else { throw Failure.invalidRecord }
     guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
+    let noticeFile = UUID().uuidString
     func commit() throws {
       let detail: String
       let body: String
@@ -333,11 +345,21 @@ final class CoordinationStore {
         ])
       try requireChange()
       try event("dispatch." + change.kind, id: record.id, actor: actor)
+      if let notice {
+        try insertInbox(notice.item, for: notice.recipient, name: noticeFile, actor: actor)
+      }
     }
-    if let body = change.body {
-      try writeBody(body.text, name: body.name) { _ in try commit() }
+    func save() throws {
+      if let body = change.body {
+        try writeBody(body.text, name: body.name) { _ in try commit() }
+      } else {
+        try database.transaction(commit)
+      }
+    }
+    if let notice {
+      try stageBody(notice.body, name: noticeFile, commit: save)
     } else {
-      try database.transaction(commit)
+      try save()
     }
   }
 

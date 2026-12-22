@@ -197,9 +197,11 @@ final class MessageCommandHandler: CommandHandler {
     guard case .success(let target) = resolveTarget(message.target) else {
       return .drop(cause: HeldMessageQueue.paneClosedCause)
     }
+    let silent = message.isTask ? queue.silentNotices(for: message.target) : []
     let line =
       message.isTask || message.recipient != nil
-      ? message.text : AgentMessageLine.render(sender: message.sender, body: message.text)
+      ? InboxPointer.attaching(silent, to: message.text)
+      : AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
     case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
@@ -211,9 +213,13 @@ final class MessageCommandHandler: CommandHandler {
     else { return .hold }
     defer { queue.delivering.remove(target.paneID) }
     switch await deliver(target, line, queue.paste(for: message), { [queue] in queue.isCurrent(message) }) {
-    case .submitted: return .delivered
+    case .submitted:
+      queue.finishSilent(silent, submitted: true)
+      return .delivered
     case .refused, .notInserted: return .hold
-    case .notSubmitted: return .discard(cause: HeldMessageQueue.unconfirmedCause)
+    case .notSubmitted:
+      queue.finishSilent(silent, submitted: false)
+      return .discard(cause: HeldMessageQueue.unconfirmedCause)
     }
   }
 

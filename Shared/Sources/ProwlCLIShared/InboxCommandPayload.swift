@@ -11,6 +11,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case message
     case submission
     case accepted
+    case moved
   }
 
   public enum State: String, Codable, Sendable {
@@ -22,9 +23,9 @@ public struct InboxItem: Codable, Sendable, Equatable {
   public struct TaskVersion: Codable, Sendable, Equatable {
     public let id: String
     public let assignment: Int
-    public let submission: Int
+    public let submission: Int?
 
-    public init(id: String, assignment: Int, submission: Int) {
+    public init(id: String, assignment: Int, submission: Int?) {
       self.id = id
       self.assignment = assignment
       self.submission = submission

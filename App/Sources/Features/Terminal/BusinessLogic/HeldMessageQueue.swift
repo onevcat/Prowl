@@ -53,7 +53,7 @@ final class HeldMessageQueue {
       guard checkpoint?.stage == .restore, let store, store.inboxOwner(at: pane) == nil else { return }
       store.locateInbox(agentID: agentID, at: pane)
       do {
-        for item in try store.unreadInbox(for: agentID) where item.wake {
+        for item in try store.unreadInbox(for: agentID, forDelivery: true) where item.wake {
           var pointer = InboxPointer.message(item, recipient: agentID, target: pane.uuidString)
           pointer.isReminder = item.state == .delivered
           try enqueue(pointer)
@@ -154,7 +154,7 @@ final class HeldMessageQueue {
     let owner = inboxOwner(target)
     let active = submitting[target] ?? []
     do {
-      let unread = try owner.map { Set(try store.unreadInbox(for: $0).map(\.id)) } ?? []
+      let unread = try owner.map { Set(try store.unreadInbox(for: $0, forDelivery: true).map(\.id)) } ?? []
       func obsolete(_ entry: Message) -> Bool {
         guard let recipient = entry.recipient else { return false }
         return recipient != owner || !unread.contains(entry.id)
@@ -206,6 +206,25 @@ final class HeldMessageQueue {
     guard let surface = UUID(uuidString: pane) else { return nil }
     return store?.inboxOwner(at: surface)
   }
+
+  /// Task notices are already durable. Overflow waits behind older pointers, just like a reminder.
+  func offerNotice(_ notice: TaskNotice) {
+    #if DEBUG
+      checkpoint?.reached(.queued)
+    #endif
+    guard notice.item.wake, let target = store?.inboxPane(for: notice.recipient)?.uuidString else { return }
+    let pointer = InboxPointer.message(notice.item, recipient: notice.recipient, target: target)
+    let first = !holds(target: target)
+    dueReminders[target, default: []].append(pointer)
+    admitReminders(target)
+    startRetrying()
+    if first {
+      collectingNotices.insert(target)
+      Task { [weak self] in await self?.flush(target) }
+    }
+  }
+
+  private var collectingNotices: Set<String> = []
 
   func enqueueInbox(_ item: InboxItem, body: String, target: String, recipient: String) throws -> Message {
     guard let store, inboxOwner(target) == recipient else {
@@ -277,7 +296,8 @@ final class HeldMessageQueue {
     }
     // Reserve the pane before waiting. Roster callbacks and retry ticks must
     // neither split this batch nor consume the first sender's delivery result.
-    if firstID != nil { await collect() }
+    let notice = collectingNotices.remove(target) != nil
+    if firstID != nil || notice { await collect() }
     return await drain(target, reporting: firstID)
   }
 
@@ -326,8 +346,10 @@ final class HeldMessageQueue {
     guard let first = batch.first else { return [] }
     let target = first.target
     let ids = batch.map(\.id)
+    let silent = silentNotices(for: target)
     let pointer = Message(
-      id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids), recipient: first.recipient)
+      id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids + silent.map(\.id)),
+      recipient: first.recipient)
     submitting[target] = Set(ids)
     defer { submitting[target] = nil }
     let result = await attempt(pointer)
@@ -339,7 +361,10 @@ final class HeldMessageQueue {
       return []
     case .discard, .delivered:
       for _ in batch { removeFirst(of: target) }
-      guard result == .delivered else { return [] }
+      guard result == .delivered else {
+        finishSilent(silent, submitted: false)
+        return []
+      }
       #if DEBUG
         checkpoint?.reached(.submitted)
       #endif
@@ -349,6 +374,7 @@ final class HeldMessageQueue {
         #endif
         recordSubmission(entry)
       }
+      finishSilent(silent, submitted: true)
       return ids
     }
   }
@@ -358,7 +384,7 @@ final class HeldMessageQueue {
   private func pendingBatch(_ target: String, recipient: String) -> [Message]? {
     guard let store else { return nil }
     do {
-      let unread = try store.unreadInbox(for: recipient)
+      let unread = try store.unreadInbox(for: recipient, forDelivery: true)
       let ids = Set(unread.map(\.id))
       queues[target]?.removeAll { $0.recipient == recipient && !ids.contains($0.id) }
       guard let messages = queues[target], !messages.isEmpty else {
@@ -369,6 +395,31 @@ final class HeldMessageQueue {
     } catch {
       heldMessageLogger.warning("Could not check unread items.", error: error)
       return nil
+    }
+  }
+
+  /// Silent items do not occupy queue slots or start a turn. Only attach them
+  /// to a real delivery, never to a retry of an unconfirmed paste.
+  private var unconfirmedSilent: Set<String> = []
+
+  func silentNotices(for target: String) -> [Message] {
+    guard let recipient = inboxOwner(target), let store else { return [] }
+    do {
+      return try store.unreadInbox(for: recipient)
+        .filter { !$0.wake && $0.state == .queued && uncommitted[$0.id] == nil && !unconfirmedSilent.contains($0.id) }
+        .prefix(Self.capacityPerTarget)
+        .map { InboxPointer.message($0, recipient: recipient, target: target) }
+    } catch {
+      heldMessageLogger.warning("Could not collect silent notices.", error: error)
+      return []
+    }
+  }
+
+  func finishSilent(_ notices: [Message], submitted: Bool) {
+    if submitted {
+      for notice in notices { commitSubmission(notice) }
+    } else {
+      unconfirmedSilent.formUnion(notices.map(\.id))
     }
   }
 
@@ -390,6 +441,7 @@ final class HeldMessageQueue {
       uncommitted.removeValue(forKey: pointer.id)
     } catch {
       uncommitted[pointer.id] = pointer
+      startRetrying()
       heldMessageLogger.warning("Could not record inbox delivery.", error: error)
     }
   }
@@ -411,6 +463,7 @@ final class HeldMessageQueue {
     working.remove(target)
     awaitingTurnEnd[target] = nil
     dueReminders[target] = nil
+    collectingNotices.remove(target)
     guard let dropped = queues.removeValue(forKey: target) else { return }
     heldMessageLogger.info("Dropped \(dropped.count) held message(s) for pane \(target): \(cause)")
     for message in dropped {
@@ -455,6 +508,10 @@ final class HeldMessageQueue {
 
 @MainActor
 enum InboxPointer {
+  static func attaching(_ silent: [CoordinationStore.HeldMessage], to task: String) -> String {
+    silent.isEmpty ? task : task + " " + line(silent.map(\.id))
+  }
+
   static func line(_ ids: [String]) -> String {
     "[Prowl] Run " + ids.map { "prowl inbox read \($0)" }.joined(separator: " and ")
   }

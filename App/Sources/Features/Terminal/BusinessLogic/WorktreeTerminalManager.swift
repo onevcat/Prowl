@@ -95,6 +95,7 @@ final class WorktreeTerminalManager {
     self.heldMessages = HeldMessageQueue(store: agentDispatchStore.coordination)
     self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
+    agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery
@@ -910,14 +911,14 @@ final class WorktreeTerminalManager {
   /// the one the pane holds now, so its hook and cooperative signals keep counting.
   func issueAgentDispatch(
     boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch, taskBody: String? = nil,
-    serves: String? = nil
+    serves: String? = nil, notify: Bool = false
   ) throws -> AgentDispatchSnapshot {
     let binding = try currentTaskBinding(target, purpose: purpose)
     guard taskBody != nil || agentDispatchStore.pendingSnapshot(surfaceID: binding.surfaceID, purpose: purpose) == nil
     else {
       throw AgentDispatchStoreError.surfacePending
     }
-    let issued = try agentDispatchStore.issue(taskBody: taskBody, serves: serves)
+    let issued = try agentDispatchStore.issue(taskBody: taskBody, serves: serves, notify: notify)
     do {
       try agentDispatchStore.bind(
         dispatchID: issued.record.id,

@@ -47,7 +47,8 @@ final class LiveWorkflowActivationBridge: WorkflowActivationBridge {
     case .surfacePending: .roleBusy
     case .capacityExceeded: .capacityExceeded
     case .bindingMissing, .notFound: .surfaceMissing
-    case .parentRequired, .invalidParent, .storageFailed, .alreadyBound, .sourceMismatch, .alreadyCompleted,
+    case .inboxRequired, .parentRequired, .invalidParent, .storageFailed, .alreadyBound, .sourceMismatch,
+      .alreadyCompleted,
       .alreadyTerminal:
       .failed("\(error)")
     }

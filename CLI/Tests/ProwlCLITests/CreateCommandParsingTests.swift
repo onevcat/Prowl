@@ -73,11 +73,8 @@ final class CreateCommandParsingTests: XCTestCase {
     XCTAssertThrowsError(try inline.makeInput())
   }
 
-  func testPromptRejectsInteractiveStdinWithoutReading() {
-    var options = CreateLaunchOptions()
-    options.profile = "Reviewer"
-    options.prompt = "-"
-    options.serves = nil
+  func testPromptRejectsInteractiveStdinWithoutReading() throws {
+    let options = try CreateLaunchOptions.parse(["--profile", "Reviewer", "--prompt", "-"])
     var didRead = false
 
     XCTAssertThrowsError(
@@ -94,11 +91,8 @@ final class CreateCommandParsingTests: XCTestCase {
     XCTAssertFalse(didRead)
   }
 
-  func testPromptRejectsOversizedUTF8Input() {
-    var options = CreateLaunchOptions()
-    options.profile = "Reviewer"
-    options.prompt = "-"
-    options.serves = nil
+  func testPromptRejectsOversizedUTF8Input() throws {
+    let options = try CreateLaunchOptions.parse(["--profile", "Reviewer", "--prompt", "-"])
 
     XCTAssertThrowsError(
       try options.resolve(

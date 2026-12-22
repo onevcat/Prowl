@@ -124,3 +124,55 @@ roster entry and asks the stub to report working. Only that observed working
 entry with the confirmed agent ID restores the location. A6b must also wait
 for roster readiness before redelivery. It cannot depend on a new turn starting
 by itself.
+
+### Follow-up for A6b
+
+A single paste can contain ten separate read commands joined by `and`. The
+line grows with each item, and the recipient must split it into commands.
+Compare a single `prowl inbox read <id>...` call with a short prompt to run
+`prowl inbox` and read the listed items. Check a batch of ten, including an
+item read before the pointer arrives and a new arrival after the batch.
+Preserve recipient checks and a single read transition per item. Listing
+headers alone must leave the items unread.
+
+## Part 3. Task notices (#1289)
+
+A giver can add `--notify` to an ordinary dispatch or to a prompted Profile
+launch. Issuance requires a live inbox for the caller and saves that agent ID
+with the task. A missing location fails before binding or launching. Old
+bindings and requests without the flag keep the default of no submission notice.
+
+| Transition | Recipient | Delivery |
+| --- | --- | --- |
+| Success or failure with `--notify` | Original giver | Wake with the assignment, submission and outcome. The body includes the summary. |
+| Acceptance | Holder | Stay silent until another message or task brings a pointer. |
+| Move | Former holder | Wake with a request to stop the old assignment. Include its submission only if it had an answer. |
+
+The binding identifies the recipient. Prowl resolves the sender from the live
+record of the calling pane at the time of the change. If the original giver
+exits and a shell accepts an answer, the notice has no sender agent ID.
+A new agent in that pane signs its own decisions. This does not change who
+receives submissions or which pane may decide.
+
+Holder notices require a recorded holder ID. A missing location leaves the item
+on disk. A6b owns delivery after reconnection. Return and move preserve the
+giver's choice for the next answer. When the current answer changes or the giver
+decides, its earlier notices remain readable but leave the delivery queue.
+
+Prowl stages the body files and commits the task, notice and both events in one
+SQLite transaction. If that fails, it removes the staged files and publishes
+neither change. Replay returns the original receipt without creating another
+item. Delivery starts after commit. A full pane queue defers a wake behind the
+older entries. Silent notices use no slots and never produce a reminder.
+
+A pointer can arrive late, so the giver must check the current task before
+acting. An inbox read alone never decides a task.
+
+### Follow-up. Notice visibility
+
+A draft can block automatic delivery indefinitely. The recipient can still
+list the queued item with `prowl inbox --json` and read it by ID. A task
+receipt confirms the transition. It has no field for the other party's
+notification. On move, `status` describes the new assignment pointer only.
+Consider how to show an outstanding notice to its sender without exposing
+the recipient's inbox or draft. Keep this separate from task completion.

@@ -52,6 +52,14 @@ final class InboxCommandTests: XCTestCase {
         ok: true, command: command, schemaVersion: "prowl.cli.\(command).v1", data: try RawJSON(encoding: payload))
       return String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
     }
+    let moved = InboxItem(
+      id: "i2", kind: .moved, sender: "Prowl", wake: true, task: .init(id: "j2", assignment: 1, submission: nil))
+    let beforeAnswer = try encoded("inbox", InboxListPayload(items: [moved]))
+    XCTAssertTrue(try schema.validate(instance: beforeAnswer).isValid)
+    XCTAssertFalse(try schema.validate(instance: beforeAnswer.replacingOccurrences(of: "moved", with: "submission")).isValid)
+    XCTAssertEqual(
+      OutputRenderer.inboxReadText(.init(item: moved, body: "Stop.")),
+      "i2  moved from Prowl\nTask j2, assignment 1\nStop.")
     let list = try encoded("inbox", InboxListPayload(items: [item]))
     XCTAssertTrue(try schema.validate(instance: list).isValid)
     XCTAssertFalse(try schema.validate(instance: list.replacingOccurrences(of: "queued", with: "bad")).isValid)

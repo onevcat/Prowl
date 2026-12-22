@@ -3821,7 +3821,8 @@
           "enum": [
             "message",
             "submission",
-            "accepted"
+            "accepted",
+            "moved"
           ]
         },
         "sender": {
@@ -3845,8 +3846,7 @@
           "additionalProperties": false,
           "required": [
             "id",
-            "assignment",
-            "submission"
+            "assignment"
           ],
           "properties": {
             "id": {
@@ -3862,6 +3862,15 @@
             }
           }
         }
+      },
+      "if": { "properties": { "kind": { "enum": ["accepted", "submission"] } } },
+      "then": {
+        "required": ["task"],
+        "properties": { "task": { "required": ["submission"] } }
+      },
+      "else": {
+        "if": { "properties": { "kind": { "const": "moved" } } },
+        "then": { "required": ["task"] }
       }
     },
     "inboxListData": {

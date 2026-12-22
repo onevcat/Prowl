@@ -10,7 +10,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("adjudicate", 9), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 4), ("message-states", 3), ("resume", 8)]:
+        for name, writes in [("adjudicate", 10), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 8), ("message-states", 3), ("resume", 8)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
@@ -30,8 +30,8 @@ class ScenarioTests(unittest.TestCase):
                 run.validate(broken)
 
     def test_only_listed_restarts_run_by_default(self):
-        self.assertEqual(run.variants(run.load_scenario("two-workers")), {None: None})
-        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None, "returned x": 3, "moved z": 8})
+        self.assertEqual(run.variants(run.load_scenario("two-workers")), {None: None, "completed docs": 3})
+        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None, "returned x": 3, "moved z": 9})
         self.assertEqual(run.variants(run.load_scenario("inbox-states")), {
             None: None, "inbox.queued ping": 1, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
 
@@ -43,6 +43,19 @@ class ScenarioTests(unittest.TestCase):
         for restarts in ({"moved x": "No such event"}, {"returned x": ""}):
             case = run.load_scenario("adjudicate") | {"restarts": restarts}
             with self.subTest(restarts=restarts), self.assertRaisesRegex(AssertionError, "No such restart"):
+                run.validate(case)
+
+    def test_notices_require_opt_in_delivery_and_the_right_recipient(self):
+        for change in ("no notify", "wrong recipient", "wrong delivery"):
+            case = run.load_scenario("two-workers")
+            if change == "no notify":
+                case["scripts"]["lead"]["next"][0][0] = "dispatch"
+            elif change == "wrong recipient":
+                case["scripts"]["two"]["docs notice"] = case["scripts"]["lead"].pop("docs notice")
+                case["steps"][4][0] = "two"
+            else:
+                case["scripts"]["driver"]["docs"][0][1] = "tests"
+            with self.subTest(change=change), self.assertRaises(AssertionError):
                 run.validate(case)
 
     def test_bad_script_or_receipt_fails_before_launch(self):

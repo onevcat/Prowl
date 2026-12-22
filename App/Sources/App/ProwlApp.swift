@@ -1157,8 +1157,8 @@ struct ProwlApp: App {
       }
     )
     let factReader = TaskFactReader()
-    terminalManager.agentDispatchStore.giverAgentID = { [weak terminalManager] id in
-      terminalManager?.agentRecords.agentIDsBySurfaceID[id]
+    terminalManager.agentDispatchStore.liveAgentID = { [weak terminalManager] id in
+      terminalManager?.agentRecords.agentID(surfaceID: id)
     }
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
@@ -1201,7 +1201,8 @@ struct ProwlApp: App {
       issueDispatch: { target, request in
         do {
           return .success(
-            try terminalManager.issueAgentDispatch(boundTo: target, taskBody: request.prompt, serves: request.serves))
+            try terminalManager.issueAgentDispatch(
+              boundTo: target, taskBody: request.prompt, serves: request.serves, notify: request.notify))
         } catch let error as AgentDispatchStoreError {
           return .failure(error)
         } catch {
@@ -1322,7 +1323,8 @@ struct ProwlApp: App {
       },
       issueDispatch: { request in
         do {
-          let snapshot = try terminalManager.agentDispatchStore.issue(taskBody: request.prompt, serves: request.serves)
+          let snapshot = try terminalManager.agentDispatchStore.issue(
+            taskBody: request.prompt, serves: request.serves, notify: request.notify)
           guard case .pending(let record) = snapshot.payload(using: Self.dispatchDateFormatter())
           else {
             return .failure(.capacityExceeded)

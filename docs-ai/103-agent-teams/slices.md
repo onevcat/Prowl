@@ -201,7 +201,7 @@ command is useful alone.
 | A4a | Receipts of workflow steps, separate from dispatches | M | A3 | [Merged, #1264](010-workflow-step-receipts.md) |
 | A4b | Tasks: IDs, more than one for each pane | L | A4a, T2 | [Merged, #1272](012-addressed-tasks.md) |
 | A4c | Adjudication, facts, and versions | M | A4b | [Merged, #1275 and #1278](015-task-adjudication.md) |
-| A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Part 1 #1281, part 2 #1287](017-inbox.md) |
+| A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Part 1 #1281, part 2 #1287, part 3 #1289](017-inbox.md) |
 | A5b | Questions | S–M | A5a | Planned |
 | A5c | The nudge and excused obligations | M | A5b | Planned |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
@@ -409,10 +409,11 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   workers with `--notify`, ends its turn, and gets one line for each submission with no
   `agents wait`. Scenario `inbox-states`: a
   line that `prowl send` types with a made-up ID has no item, and `inbox read` fails; a notice
-  for an agent on a prompt waits; an "accepted" notice for an idle agent starts no turn; an item
+  for an agent on a prompt waits; an item
   that arrives in a working turn and is not read is typed one more time after that turn, with
   the same ID. Variants: a quit at each of the three delivery points gives one read item.
-  `agents wait --dispatch` still works.
+  In `adjudicate`, an "accepted" notice for an idle worker starts no turn and the old holder
+  gets a notice when a task moves. `agents wait --dispatch` still works.
 
 ### A5b — Questions
 

@@ -13,7 +13,9 @@ interpreters. Swift supplies fake panes and deliveries, a logical clock,
 the live dispatch store, a temporary database and the wait handler. The Python
 runner drives a private Debug app and real stubs. Only that layer can verify
 terminal bytes, caller identity, prompts and the lifetime of background jobs.
-Ordinary triggers can write at most once. The inbox trace also checks every
+Ordinary triggers commit at most once. A task transaction can also record
+`inbox.queued` immediately after its task event. The runners check both IDs
+at that boundary. Delivery and read each have their own stop. The inbox trace also checks every
 prefix inside a delivery batch using explicit checkpoints in the private Debug
 app and the Swift harness. No wall-clock delay selects a quit point.
 

@@ -179,6 +179,13 @@ unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
   Include `--submission <s>` for an existing answer. Moving an answer counts
   as one return. Check `status` on return, move or a pending read. If queued,
   do not send a duplicate pointer.
+- From a pane with a live inbox, add `--notify` to a dispatch or prompted
+  create to get a pointer for each success or failure. You can end your turn.
+  Read each item, then run `prowl task read <id> --json` to verify the assignment
+  and submission are still current before deciding. If the command returns
+  `INBOX_CONTEXT_REQUIRED`, retry without the flag and wait by dispatch ID.
+- A `moved` notice tells you to stop the named assignment. A silent `accepted`
+  notice needs no action and may arrive alongside a new task.
 - Add `--serves <id>` to a dispatch or prompted create when holding several
   open tasks. Choose the one this new task helps. A single task is inferred.
 - Use `prowl task cancel <id> --assignment <n>` to end open work. Add

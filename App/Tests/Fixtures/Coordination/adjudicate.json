@@ -22,7 +22,8 @@
       "[Prowl] Task": [["state", "working"]],
       "first": [["complete", "x", "First draft"]],
       "check": [["unauthorized", "x"], ["state", "working"]],
-      "next": [["complete", "x", "Tests added"], ["state", "working"]],
+      "next": [["complete", "x", "Tests added"], ["state", "idle"]],
+      "ack": [["read-notice", "x"], ["state", "idle"]],
       "partial": [["complete", "z", "Partial report"]]
     }
   },
@@ -32,12 +33,12 @@
   },
   "steps": [
     ["lead", "start"], ["worker", "first"], ["worker", "check"],
-    ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"],
+    ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"], ["worker", "ack"],
     ["lead", "delegate"], ["worker", "partial"], ["driver", "close-worker"],
     ["lead", "retry"], ["lead", "self"], ["lead", "transfer"], ["backup", "report"], ["lead", "finish"]
   ],
   "events": [
-    ["bound", "x"], ["completed", "x"], ["returned", "x"], ["completed", "x"], ["accepted", "x"],
+    ["bound", "x"], ["completed", "x"], ["returned", "x"], ["completed", "x"], ["accepted", "x"], ["inbox.read", "x"],
     ["bound", "z"], ["completed", "z"], ["moved", "z"], ["completed", "z"]
   ],
   "receipts": {"x": "Tests added", "z": "Coverage verified"}
