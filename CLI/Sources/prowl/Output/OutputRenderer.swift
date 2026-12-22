@@ -612,6 +612,7 @@ enum OutputRenderer {
       if let reason = details.reason { lines.append("  reason: \(reason)") }
       if let cause = details.cause { lines.append("  cause: \(cause)") }
       if let pane = details.pane { lines.append("  pane: \(resumePaneLabel(pane))") }
+      if let ids = details.dispatchIDs { lines.append("  dispatches not moved: \(ids.joined(separator: ", "))") }
       return lines.joined(separator: "\n")
     }
     if command == "agents.dispatch",

@@ -781,9 +781,14 @@ struct ProwlApp: App {
       },
       resumeDispatches: { agentID, pane, actor in
         let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
-        guard case .success(let target) = resolver.resolve(.pane(pane.uuidString)) else { return }
-        terminalManager.resumeAgentDispatches(agentID: agentID, target: TabResolvedTarget(from: target), actor: actor)
+        guard case .success(let target) = resolver.resolve(.pane(pane.uuidString)) else {
+          return AgentDispatchResumption(isListComplete: false)
+        }
+        return terminalManager.resumeAgentDispatches(
+          agentID: agentID, target: TabResolvedTarget(from: target), actor: actor)
       },
+      settleDispatches: { terminalManager.agentDispatchStore.agentEnded(agentID: $0) },
+      dispatchesSettle: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) }
     )
   }

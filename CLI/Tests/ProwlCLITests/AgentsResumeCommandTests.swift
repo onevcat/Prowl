@@ -52,6 +52,15 @@ final class AgentsResumeCommandTests: XCTestCase {
     XCTAssertEqual(
       OutputRenderer.errorText(failed, command: "agents.resume"),
       "error [AGENT_RESUME_FAILED]: Timed out.\n  cause: timeout\n  pane: P")
+    let notMoved = CommandError(
+      code: CLIErrorCode.agentResumeFailed, message: "Not moved.",
+      details: try? RawJSON(
+        encoding: AgentsResumeErrorDetails(
+          pane: .init(id: "P", handle: nil), cause: "dispatches-not-moved", dispatchIDs: ["d1", "d2"])))
+    XCTAssertEqual(
+      OutputRenderer.errorText(notMoved, command: "agents.resume"),
+      "error [AGENT_RESUME_FAILED]: Not moved.\n  cause: dispatches-not-moved\n  pane: P\n"
+        + "  dispatches not moved: d1, d2")
   }
 
   func testSchemaAcceptsTheResultAndTheRefusalAndFailureDetails() throws {
@@ -72,6 +81,9 @@ final class AgentsResumeCommandTests: XCTestCase {
     let pane = AgentsResumePane(id: "P", handle: 3)
     try assert(failure + (try error("AGENT_RESUME_FAILED", .init(pane: pane, cause: "agent-exit"))), valid: true)
     try assert(failure + (try error("AGENT_RESUME_FAILED", .init(cause: "launch-failed"))), valid: true)
+    let notMoved = AgentsResumeErrorDetails(pane: pane, cause: "dispatches-not-moved", dispatchIDs: ["d1"])
+    try assert(failure + (try error("AGENT_RESUME_FAILED", notMoved)), valid: true)
+    XCTAssertTrue(try encoded(notMoved).contains(#""dispatch_ids":["d1"]"#))
     try assert(failure + (try error("AGENT_RESUME_FAILED", .init(pane: pane, cause: "crashed"))), valid: false)
     try assert(failure + #"{"code":"AGENT_NOT_FOUND","message":"m"}}"#, valid: true)
   }

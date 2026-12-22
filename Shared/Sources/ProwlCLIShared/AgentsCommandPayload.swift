@@ -285,11 +285,24 @@ public struct AgentsResumeErrorDetails: Codable, Equatable {
   public let reason: String?
   public let pane: AgentsResumePane?
   public let cause: String?
+  /// With the cause `dispatches-not-moved`: the dispatches that did not move to the new pane; absent when
+  /// Prowl could not list them.
+  public let dispatchIDs: [String]?
 
-  public init(reason: String? = nil, pane: AgentsResumePane? = nil, cause: String? = nil) {
+  enum CodingKeys: String, CodingKey {
+    case reason
+    case pane
+    case cause
+    case dispatchIDs = "dispatch_ids"
+  }
+
+  public init(
+    reason: String? = nil, pane: AgentsResumePane? = nil, cause: String? = nil, dispatchIDs: [String]? = nil
+  ) {
     self.reason = reason
     self.pane = pane
     self.cause = cause
+    self.dispatchIDs = dispatchIDs
   }
 }
 

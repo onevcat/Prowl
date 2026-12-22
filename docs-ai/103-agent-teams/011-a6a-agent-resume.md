@@ -141,7 +141,10 @@ of existing rows and writes two new events.
     few seconds (Codex shuts down gracefully after a close, and a second `codex resume` on the
     session waits for the first one to close). Prowl keeps, in memory, the last local processes
     (pid and start time) of each retired record, and the resume waits for them to exit before it
-    opens the new tab, within the same `--timeout`; a process that still runs at the end is `live`;
+    opens the new tab, within the same `--timeout`; a process that still runs at the end is `live`.
+    The same wait covers the dispatches that the agent lost: they settle 300 ms after a close or an
+    exit, and only a settled one can move. After the wait, the resume checks the last pane, the
+    Profile, and the worktree again and starts the Profile as it is then;
   - `pane-live`: `last_pane` exists again (an undone close) **and hosts an agent**. A
     `last_pane` with only a shell does not refuse: the agent crashed or exited, which is the
     usual case for a resume, and the resume opens a new tab as always;
@@ -157,7 +160,12 @@ of existing rows and writes two new events.
   starts and exits (a missing session file, a runtime that updated itself and quit), the
   command fails with `AGENT_RESUME_FAILED`. Its details have the new pane ID and the cause.
   The record stays `gone`, its dispatches stay `interrupted`, and the pane stays open so that
-  the caller can `prowl read` it. Prowl does not try again.
+  the caller can `prowl read` it. Prowl does not try again. An agent that ends after its session
+  report but before the command returns fails the same way.
+- **Store failure during the move.** When the new pane hosts the agent but the store does not take
+  the move of a dispatch, the command tries the ones that are still interrupted two more times. If
+  that fails too, it returns `AGENT_RESUME_FAILED` with the cause `dispatches-not-moved` and their
+  IDs: the record is live, so a second resume cannot move them, and the caller gives the work again.
 - **Close and exit.** When a pane whose agent has a record closes, or that agent exits, its
   dispatches become `interrupted` (actors `app.pane-closed`, `app.agent-gone`) if the runtime
   can resume and the session is known. Otherwise they become `gone`, as in A3. The restart

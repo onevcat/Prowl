@@ -194,7 +194,7 @@ struct AgentRecordTests {
     #expect(checksAtLaunch.value == 4 && fixture.launchedPanes.count == 1)
 
     // The wait counts against the same budget as the confirmation: a process that exits just at
-    // the end of a 1 s budget leaves no time for the new pane.
+    // the end of a 1 s budget leaves no time for a new pane, so none opens.
     let (lateID, _) = try fixture.goneRecord()
     let sleeps = LockIsolated(0)
     let lateChecks = LockIsolated(0)
@@ -205,9 +205,85 @@ struct AgentRecordTests {
         return lateChecks.value <= 5
       })
     let timedOut = await late.handle(envelope: RecordFixture.resume(lateID, timeout: 1))
-    #expect(timedOut.error?.code == CLIErrorCode.agentResumeFailed)
-    #expect(try timedOut.error?.details?.decode(as: AgentsResumeErrorDetails.self).cause == "timeout")
-    #expect(sleeps.value == 5 && fixture.launchedPanes.count == 2)
+    #expect(try timedOut.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(sleeps.value == 4 && fixture.launchedPanes.count == 1)
+  }
+
+  /// The user can change the Profile, the worktree, or the closed pane while the resume waits.
+  @Test func aResumeChecksItsTargetAgainAfterTheWait() async throws {
+    enum Change: CaseIterable { case model, profileDeleted, runtime, branch, undoneClose }
+    for change in Change.allCases {
+      let fixture = try RecordFixture()
+      let (agentID, oldPane) = try fixture.goneRecord()
+      let isChanged = LockIsolated(false)
+      let handler = fixture.resumeHandler(
+        currentProfile: {
+          guard isChanged.value else { return fixture.profile() }
+          switch change {
+          case .model: return fixture.profile(model: "claude-haiku-5-5")
+          case .profileDeleted: return nil
+          case .runtime: return AgentProfile(id: fixture.profileID, name: "Reviewer", runtime: .codex)
+          case .branch, .undoneClose: return fixture.profile()
+          }
+        },
+        worktree: { isChanged.value && change == .branch ? .changed : .ready(RecordFixture.worktree) },
+        paneHostsAgent: { $0 == oldPane && isChanged.value && change == .undoneClose },
+        launched: { fixture.reportExactSession("S1", in: $0) },
+        agentProcessRuns: { _ in
+          guard !isChanged.value else { return false }
+          isChanged.setValue(true)
+          return true
+        })
+
+      let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+
+      let reason = try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason
+      switch change {
+      case .model:
+        #expect(response.ok)
+        #expect(
+          fixture.launchedPlans.map(\.invocation.arguments) == [["--model", "claude-haiku-5-5", "--resume", "S1"]])
+      case .profileDeleted: #expect(reason == "profile-deleted")
+      case .runtime: #expect(reason == "runtime-changed")
+      case .branch: #expect(reason == "worktree-changed")
+      case .undoneClose: #expect(reason == "pane-live")
+      }
+      #expect(fixture.launchedPanes.count == (change == .model ? 1 : 0))
+      #expect(!fixture.manager.agentRecords.isResuming(agentID))
+    }
+  }
+
+  /// The pane hosts the agent, and the agent ends before the command reads that: the resume failed.
+  @Test(arguments: [false, true])
+  func anAgentThatEndsRightAfterItsSessionReportFailsTheResume(closesPane: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.reportExactSession("S1", in: pane)
+    let task = try fixture.dispatch("review", to: pane)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(),
+      launched: { newPane in
+        fixture.reportExactSession("S1", in: newPane)
+        #expect(fixture.manager.agentRecords.resumeProgress(agentID: agentID) == .hosted(surfaceID: newPane))
+        if closesPane {
+          #expect(fixture.state.closeSurface(id: newPane, confirmation: .skip))
+        } else {
+          fixture.endAgent(in: newPane)
+        }
+      })
+
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID))
+
+    #expect(response.error?.code == CLIErrorCode.agentResumeFailed)
+    let cause = try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).cause
+    #expect(cause == (closesPane ? "pane-closed" : "agent-exit"))
+    #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
+    #expect(try !fixture.dispatchEvents(task).contains { $0[0] == "dispatch.resumed" })
   }
 
   @Test func aResumeWhoseOldProcessDoesNotExitIsRefusedAsLiveAndOpensNoPane() async throws {
@@ -605,7 +681,7 @@ extension AgentRecordTests {
       store.resumeDispatches(to: binding(resumed, agent: "A"), actor: CoordinationStore.actor)
     }
 
-    #expect(moved == [taskX])
+    #expect(moved == AgentDispatchResumption(moved: [taskX]))
     let current = try #require(store.snapshot(dispatchID: taskX))
     #expect(current.record.state == .pending && current.binding?.surfaceID == resumed)
     #expect(current.binding?.agentID == "A" && current.binding?.task?.assignment == 2)
@@ -623,12 +699,98 @@ extension AgentRecordTests {
     }
     let answer = try store.answerTask(id: taskX, caller: resumed, assignment: 2, outcome: .succeeded, summary: "done")
     #expect(answer.snapshot.record.state == .completed)
-    #expect(store.resumeDispatches(to: binding(resumed, agent: "A"), actor: "cli:2").isEmpty)
+    #expect(store.resumeDispatches(to: binding(resumed, agent: "A"), actor: "cli:2") == AgentDispatchResumption())
     // The answer adds its submission (A4c) to the moved binding.
     var answered = try #require(current.binding)
     answered.task?.submissions = answer.snapshot.binding?.task?.submissions
     #expect(answer.snapshot.binding == answered && answered.task?.number == 1)
     #expect(try store.coordination?.dispatch(id: taskX)?.binding == answered)
+  }
+
+  /// A resume right after the close waits for the completion window of the lost dispatches. An answer in the
+  /// window wins; the others move once.
+  @Test func aResumeInTheCompletionWindowWaitsUntilTheDispatchesSettle() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.reportExactSession("S1", in: pane)
+    let open = try fixture.dispatch("review", to: pane)
+    let answered = try fixture.dispatches.issue(taskBody: "check").record.id
+    try fixture.dispatches.bind(
+      dispatchID: answered, binding: try #require(fixture.dispatches.snapshot(dispatchID: open)?.binding))
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    let handlerClock = TestClock()
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(), clock: handlerClock,
+      launched: { fixture.reportExactSession("S1", in: $0) })
+    let task = Task { await handler.handle(envelope: RecordFixture.resume(agentID)) }
+    await waitUntil { fixture.manager.agentRecords.isResuming(agentID) }
+
+    for _ in 0..<3 {
+      await handlerClock.advance(by: .milliseconds(200))
+      for _ in 0..<10 { await Task.yield() }
+    }
+    #expect(fixture.launchedPanes.isEmpty)
+    _ = try fixture.dispatches.answerTask(
+      id: answered, caller: pane, assignment: 1, outcome: .succeeded, summary: "checked")
+    await RecordFixture.settle(clock)
+    let response = try #require(await advance(handlerClock, by: .milliseconds(200), until: task))
+
+    #expect(response.ok)
+    let newPane = try #require(fixture.launchedPanes.first)
+    let moved = try #require(fixture.dispatches.snapshot(dispatchID: open))
+    #expect(moved.record.state == .pending && moved.binding?.surfaceID == newPane)
+    #expect(moved.binding?.task?.assignment == 2)
+    #expect(try fixture.dispatchEvents(open).filter { $0[0] == "dispatch.resumed" }.count == 1)
+    #expect(try fixture.owner.dispatch(id: answered)?.record.state == .completed)
+    await RecordFixture.settle(clock)
+    #expect(fixture.dispatches.snapshot(dispatchID: open)?.record.state == .pending)
+  }
+
+  /// A store failure on one dispatch is tried again without a second move of the others. When it stays, the
+  /// command names the dispatch, because the live agent cannot be resumed again.
+  @Test(arguments: [false, true])
+  func aResumeRetriesADispatchThatTheStoreRefusedAndThenReportsIt(recovers: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.reportExactSession("S1", in: pane)
+    let first = try fixture.dispatch("review", to: pane)
+    let second = try fixture.dispatches.issue(taskBody: "check").record.id
+    try fixture.dispatches.bind(
+      dispatchID: second, binding: try #require(fixture.dispatches.snapshot(dispatchID: first)?.binding))
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    try fixture.execute(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events
+      WHEN NEW.kind = 'dispatch.resumed' AND NEW.record_id = '\(second)'
+      BEGIN SELECT RAISE(ABORT, 'failed'); END
+      """)
+    let handlerClock = TestClock()
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(), clock: handlerClock,
+      launched: { fixture.reportExactSession("S1", in: $0) })
+    let task = Task { await handler.handle(envelope: RecordFixture.resume(agentID)) }
+    await waitUntil { fixture.dispatches.snapshot(dispatchID: first)?.record.state == .pending }
+    #expect(try fixture.owner.dispatch(id: second)?.record.state == .interrupted)
+    if recovers { try fixture.execute("DROP TRIGGER refuse") }
+
+    let response = try #require(await advance(handlerClock, by: .milliseconds(200), until: task))
+
+    #expect(response.ok == recovers)
+    if !recovers {
+      #expect(response.error?.code == CLIErrorCode.agentResumeFailed)
+      let details = try #require(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+      #expect(details.cause == "dispatches-not-moved" && details.dispatchIDs == [second])
+      #expect(details.pane?.id == fixture.launchedPanes.first?.uuidString)
+    }
+    #expect(try fixture.owner.agent(id: agentID)?.state == .live)
+    #expect(try fixture.owner.dispatch(id: second)?.record.state == (recovers ? .pending : .interrupted))
+    #expect(fixture.dispatches.snapshot(dispatchID: first)?.binding?.task?.assignment == 2)
+    #expect(try fixture.dispatchEvents(first).filter { $0[0] == "dispatch.resumed" }.count == 1)
   }
 
   /// The resume moves the dispatches when the new pane hosts the agent, not when the call starts:
@@ -916,11 +1078,25 @@ private final class RecordFixture {
     launched: @escaping @MainActor (UUID) -> Void = { _ in },
     agentProcessRuns: (@MainActor (String) -> Bool)? = nil
   ) -> AgentResumeCommandHandler {
+    resumeHandler(
+      currentProfile: { profile }, worktree: { check }, clock: clock, launched: launched,
+      agentProcessRuns: agentProcessRuns)
+  }
+
+  /// As above, with a Profile, a worktree, and a last pane that can change during the resume.
+  func resumeHandler(
+    currentProfile: @escaping @MainActor () -> AgentProfile?,
+    worktree check: @escaping @MainActor () -> AgentResumeCommandHandler.WorktreeCheck,
+    paneHostsAgent: (@MainActor (UUID) -> Bool?)? = nil,
+    clock: any Clock<Duration> = YieldingClock(),
+    launched: @escaping @MainActor (UUID) -> Void,
+    agentProcessRuns: (@MainActor (String) -> Bool)?
+  ) -> AgentResumeCommandHandler {
     AgentResumeCommandHandler(
       records: manager.agentRecords,
-      paneHostsAgent: { [manager] in manager.paneHostsAgent($0) },
-      profile: { id in profile?.id.uuidString == id ? profile : nil },
-      worktree: { _ in check },
+      paneHostsAgent: paneHostsAgent ?? { [manager] in manager.paneHostsAgent($0) },
+      profile: { id in currentProfile().flatMap { $0.id.uuidString == id ? $0 : nil } },
+      worktree: { _ in check() },
       launch: { [self] profile, worktree, resume in
         let plan: AgentProfileLaunchPlan
         do {
@@ -943,6 +1119,8 @@ private final class RecordFixture {
       resumeDispatches: { [self] agentID, pane, actor in
         manager.resumeAgentDispatches(agentID: agentID, target: target(pane), actor: actor)
       },
+      settleDispatches: { [manager] in manager.agentDispatchStore.agentEnded(agentID: $0) },
+      dispatchesSettle: { [manager] in manager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
       clock: clock)
   }
@@ -992,6 +1170,16 @@ private final class RecordFixture {
 
   func dispatchEvents(_ id: String) throws -> [[String]] {
     try events(kinds: "dispatch.%").filter { $0[2] == id }.map { [$0[0], $0[1]] }
+  }
+
+  /// Changes the schema beside the live store, to make one write fail.
+  func execute(_ statement: String) throws {
+    var handle: OpaquePointer?
+    let path = root.appending(path: "state/coordination.sqlite").path
+    defer { sqlite3_close(handle) }
+    guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
+      sqlite3_exec(handle, statement, nil, nil, nil) == SQLITE_OK
+    else { throw CocoaError(.fileWriteUnknown) }
   }
 
   /// Read beside the live store: its folder lock keeps `CoordinationDatabase` out.

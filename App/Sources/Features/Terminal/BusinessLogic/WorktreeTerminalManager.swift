@@ -869,12 +869,14 @@ final class WorktreeTerminalManager {
   }
 
   /// `agents resume` confirmed that `target` hosts the agent `agentID` again (docs-ai 103 A6a): its
-  /// interrupted plain dispatches move to that pane and its current evidence. The IDs that moved.
+  /// interrupted plain dispatches move to that pane and its current evidence.
   @discardableResult
-  func resumeAgentDispatches(agentID: String, target: TabResolvedTarget, actor: String) -> [String] {
+  func resumeAgentDispatches(agentID: String, target: TabResolvedTarget, actor: String)
+    -> AgentDispatchResumption
+  {
     guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID),
       agentRecords.agentID(surfaceID: surfaceID) == agentID
-    else { return [] }
+    else { return AgentDispatchResumption(isListComplete: false) }
     refreshEvidenceEpoch(surfaceID: surfaceID)
     let evidenceEpoch =
       agentObservationStore.currentEvidenceEpoch(surfaceID: surfaceID)

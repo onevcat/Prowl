@@ -75,7 +75,13 @@ Errors, in the order that Prowl checks them:
 - `AGENT_RESUME_FAILED`, with `details.cause` and, when the launch opened one, `details.pane`
   (`id`, `handle`): `timeout`, `agent-exit` (the agent started and exited without the
   session), `pane-closed`, `store-failed`, or `launch-failed` (no pane). The record stays gone
-  and the pane stays open, so the caller can `prowl read` it. Prowl does not try again.
+  and the pane stays open, so the caller can `prowl read` it. Prowl does not try again. An agent
+  that ends right after it reported its session, before the command returned, fails the same way.
+- `AGENT_RESUME_FAILED` with the cause `dispatches-not-moved` is different: the agent runs in
+  `details.pane` and its record is live, but the store failed for some of its dispatches, also
+  after two more attempts. `details.dispatch_ids` lists them (absent when Prowl could not read
+  the list). They stay `interrupted`, and the others moved. Do not resume the agent again: abandon
+  these dispatches and give the work again.
 
 On success, the interrupted plain dispatches whose binding names the record become pending in
 the new pane, at the next assignment (`dispatch.resumed`); a dispatch that changed since the
@@ -87,8 +93,10 @@ A record that is live while its pane has no agent (the agent ended before the de
 saw it) ends as `gone` (`agent-exit`) first, and the resume goes on. The old process of the
 agent can outlive its pane for a few seconds (Codex shuts down gracefully after a close). Before
 it opens the new tab, the resume waits until the last local process that Prowl saw for the record
-exits; this wait counts against `--timeout`, and a process that still runs at the end is `live`
-with no pane. An app from before
+exits and the dispatches that the agent lost are settled (300 ms after the close, so an answer in
+that window wins). This wait counts against `--timeout`; without an end in time the reason is `live`
+and no pane opens. After the wait Prowl checks the last pane, the Profile, and the worktree again and
+uses the Profile settings of that moment. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
 success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
 The response schema is `#/$defs/agentsResumeResponse` (errors may carry

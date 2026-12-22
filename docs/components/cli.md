@@ -327,7 +327,10 @@ not host the agent of the record: `.error.details.cause` is `timeout`, `agent-ex
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
 when one opened. The record stays gone and the pane stays open: read it with `prowl read`
 to see why (for example a missing session file, or a runtime that updated itself and quit).
-Prowl does not try again. A second Prowl instance returns `AGENTS_FAILED`.
+Prowl does not try again. The cause `dispatches-not-moved` is different: the agent **does** run in
+the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay
+`interrupted`. Do not resume it again; abandon those dispatches and give the work again. A second
+Prowl instance returns `AGENTS_FAILED`.
 
 A successful resume also makes the `interrupted` dispatches of the agent pending again in the
 new pane (see [Dispatch completion and waiting](#dispatch-completion-and-waiting)), except a workflow step and a dispatch that
@@ -1601,7 +1604,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `WORKTREE_LIST_FAILED` | `worktree list`: the project list did not load in 30 seconds after the launch of Prowl, or the command was cancelled. Try again. |
 | `WORKTREE_CREATE_FAILED` | `worktree create` failed for another reason. With `.error.details.output_tail`, git or the copy of files failed: the array has the last lines of the output (it can be empty), and Prowl removed what the attempt made. `.error.details.kept_branch`, when it is there, names a branch that can remain: check it and delete it yourself (see `worktree create`). With `.error.details.created`, git made the worktree at `details.path`, but Prowl did not load it in 30 seconds, or its first tab did not open in 10 seconds (the message says which): do not create it again. Use `details.id` when it is there; else find the worktree in the sidebar, or name it by `details.path` (`label:path` with `details.host.label` for a remote folder). Without details: the project list did not load, the repository is being removed, or no default name is free. |
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
-| `AGENT_RESUME_UNSUPPORTED` / `AGENT_RESUME_REFUSED` / `AGENT_RESUME_FAILED` | `agents resume`: the runtime of the record has no resume form; the resume was refused before it opened a pane (`.error.details.reason`); or the new pane did not host the agent of the record (`.error.details.cause`, `.error.details.pane`). The record stays gone; see `agents resume`. |
+| `AGENT_RESUME_UNSUPPORTED` / `AGENT_RESUME_REFUSED` / `AGENT_RESUME_FAILED` | `agents resume`: the runtime of the record has no resume form; the resume was refused before it opened a pane (`.error.details.reason`); or the new pane did not host the agent of the record (`.error.details.cause`, `.error.details.pane`). The record stays gone, except with the cause `dispatches-not-moved`; see `agents resume`. |
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
 | `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); then continue the agent with `prowl message`. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |

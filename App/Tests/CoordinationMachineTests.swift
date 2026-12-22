@@ -278,9 +278,10 @@ private final class CoordinationHarness {
     var pane = launch(role)
     pane.agentID = old.agentID
     bindings[role] = pane
-    let moved = store.resumeDispatches(to: pane, actor: "driver")
+    let resumption = store.resumeDispatches(to: pane, actor: "driver")
+    let moved = resumption.moved
     let expected = ids.keys.filter { owners[$0] == role && interrupted[$0] != nil }
-    #expect(Set(moved) == Set(expected.compactMap { ids[$0] }))
+    #expect(resumption.isComplete && Set(moved) == Set(expected.compactMap { ids[$0] }))
     for alias in expected.sorted(by: { (ids[$0] ?? "") < (ids[$1] ?? "") }) {
       let id = try #require(ids[alias])
       let snapshot = try #require(store.snapshot(dispatchID: id))

@@ -1535,11 +1535,20 @@
                 "agent-exit",
                 "pane-closed",
                 "store-failed",
-                "launch-failed"
+                "launch-failed",
+                "dispatches-not-moved"
               ]
             },
             "pane": {
               "$ref": "#/$defs/agentsResumePane"
+            },
+            "dispatch_ids": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         }

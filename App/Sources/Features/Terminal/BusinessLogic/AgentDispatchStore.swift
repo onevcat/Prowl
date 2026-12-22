@@ -213,6 +213,18 @@ nonisolated enum AgentDispatchStoreError: Error, Equatable, Sendable {
 
 typealias AgentDispatchObservationStream = AsyncStream<AgentDispatchObservation>
 
+/// What `agents resume` did with the interrupted dispatches of an agent (docs-ai 103 A6a). A dispatch that is
+/// not resumable, or that changed meanwhile, is in neither list.
+nonisolated struct AgentDispatchResumption: Equatable, Sendable {
+  var moved: [String] = []
+  /// Still not in the new pane, because the store failed.
+  var failed: [String] = []
+  /// False when the store could not list the dispatches, or the new pane was not found.
+  var isListComplete = true
+
+  var isComplete: Bool { failed.isEmpty && isListComplete }
+}
+
 @MainActor
 final class AgentDispatchStore {
   private struct Entry {
@@ -869,33 +881,51 @@ final class AgentDispatchStore {
   }
 
   /// `agents resume` started the agent `pane.agentID` again in `pane` (A6a). Each plain dispatch that is still
-  /// interrupted and still names that agent becomes pending there; the IDs that moved, oldest first.
+  /// interrupted and still names that agent becomes pending there, oldest first.
   @discardableResult
-  func resumeDispatches(to pane: AgentDispatchBinding, actor: String) -> [String] {
-    guard let agentID = pane.agentID else { return [] }
-    var ids: [String]
+  func resumeDispatches(to pane: AgentDispatchBinding, actor: String) -> AgentDispatchResumption {
+    var result = AgentDispatchResumption()
+    guard let agentID = pane.agentID else { return result }
+    var ids: [String] = []
     do {
       ids = try coordination?.interruptedDispatches(agentID: agentID) ?? []
     } catch {
       appLogger.warning("Could not read the interrupted dispatches of a resumed agent.", error: error)
-      return []
+      result.isListComplete = false
     }
     for id in issuanceOrder where !ids.contains(id) {
-      guard let snapshot = entries[id]?.snapshot, snapshot.record.state == .interrupted,
-        snapshot.binding?.agentID == agentID
-      else { continue }
-      ids.append(id)
+      guard let snapshot = entries[id]?.snapshot, snapshot.binding?.agentID == agentID else { continue }
+      if snapshot.record.state == .interrupted {
+        ids.append(id)
+      } else if snapshot.binding?.surfaceID != pane.surfaceID, deferred[id]?.record.state == .interrupted {
+        // The store did not take the interruption. Try once more: only a stored one can move.
+        if deferred[id]?.retry == nil { retrySettlement(id, remaining: 0) }
+        if deferred[id] == nil { ids.append(id) } else { result.failed.append(id) }
+      }
     }
-    return ids.filter { id in
+    for id in ids {
       do {
         try rebind(dispatchID: id, .resume(pane), actor: actor)
-        return true
+        result.moved.append(id)
       } catch AgentDispatchStoreError.sourceMismatch, AgentDispatchStoreError.alreadyTerminal {
         // A workflow step, or a dispatch that changed since the query.
-        return false
       } catch {
         appLogger.warning("Could not resume an interrupted dispatch.", error: error)
-        return false
+        result.failed.append(id)
+      }
+    }
+    return result
+  }
+
+  /// True while a dispatch that the agent lost is not settled yet: its completion window is open, or the store
+  /// tries again. False after the last try, so a failing store does not hold a resume.
+  func isSettlingLoss(agentID: String) -> Bool {
+    entries.contains { id, entry in
+      guard entry.snapshot.record.state == .pending, entry.snapshot.binding?.agentID == agentID else { return false }
+      if deferred[id]?.retry != nil { return true }
+      switch candidates[id]?.kind {
+      case .gone, .lost: return true
+      case .incomplete, nil: return false
       }
     }
   }

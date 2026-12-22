@@ -250,7 +250,11 @@ final class AgentRecordBook {
   }
 
   private func failResume(surfaceID: UUID, _ failure: ResumeFailure) {
-    guard let agentID = resuming.first(where: { $0.value.progress == .waiting(surfaceID: surfaceID) })?.key
+    // A hosted pane counts too, until the command reads the progress: it must not report an ended agent as live.
+    guard
+      let agentID = resuming.first(where: {
+        $0.value.progress == .waiting(surfaceID: surfaceID) || $0.value.progress == .hosted(surfaceID: surfaceID)
+      })?.key
     else { return }
     resuming[agentID]?.progress = .failed(surfaceID: surfaceID, failure)
   }
