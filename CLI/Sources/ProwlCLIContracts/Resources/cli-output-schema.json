@@ -122,6 +122,9 @@
       "$ref": "#/$defs/taskCancelResponse"
     },
     {
+      "$ref": "#/$defs/taskMoveResponse"
+    },
+    {
       "$ref": "#/$defs/taskDoneResponse"
     },
     {
@@ -7550,7 +7553,17 @@
         "prompt",
         "state"
       ],
+      "if": { "required": ["queue_reason"] },
+      "then": {
+        "required": ["status"],
+        "properties": {
+          "status": { "const": "queued" }
+        }
+      },
       "properties": {
+        "serves": { "type": "string" },
+        "status": { "enum": ["delivered", "queued"] },
+        "queue_reason": { "const": "unconfirmed_input" },
         "id": {
           "type": "string"
         },
@@ -7816,6 +7829,58 @@
             },
             "schema_version": {
               "const": "prowl.cli.task.cancel.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "taskMoveResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "task.move"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.move.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/taskReadData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "task.move"
+            },
+            "schema_version": {
+              "const": "prowl.cli.task.move.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

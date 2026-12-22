@@ -197,8 +197,10 @@ of existing rows and writes two new events.
   only gets the next assignment, assigned at the time of the move, so an answer to the old one
   gets `TASK_STALE_ASSIGNMENT`, evidence from before the move does not count, and the giver can
   still accept or return the next answer. Submission numbers count answers, so a resume adds an
-  assignment and no submission. One store call does the move (`AgentDispatchStore.rebind`), so that
-  `task move` of A4c can use it with its own machine event. The resumed agent gets no new
+  assignment and no submission. One store call does the move (`AgentDispatchStore.rebind`).
+  `task move` of A4c is a decision of the giver and has its own path; its new binding names the
+  agent of the new holder, so only that agent takes the task back at a resume, with its `serves`
+  parent. The resumed agent gets no new
   pointer: the caller continues it with `prowl message`.
 - **Finding the ID.** The details of `DISPATCH_INTERRUPTED` give the cause (`app.restart`,
   `app.pane-closed`, `app.agent-gone`) and the `agent_id` of the binding.

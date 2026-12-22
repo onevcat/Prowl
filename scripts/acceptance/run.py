@@ -365,7 +365,9 @@ def validate(case):
                 states[alias] = "interrupted"
                 events.append(["interrupted", alias])
 
+    closed = set()
     for role, trigger in case["steps"]:
+        require(role not in closed, role)
         before = len(events)
         used.add((role, trigger))
         actions = scripts[role][trigger]
@@ -377,8 +379,12 @@ def validate(case):
             if role == "driver" and op in ("close", "resume"):
                 target, = args
                 require(target in roles, action)
+                require(op == "resume" or target not in closed, action)
                 if op == "close":
                     lose(target)
+                    closed.add(target)
+                else:
+                    closed.discard(target)
                 for alias, owner in owners.items():
                     if op == "resume" and owner == target and states[alias] == "interrupted":
                         states[alias] = "pending"
@@ -403,18 +409,28 @@ def validate(case):
                 states[alias] = "completed"
                 receipts[alias] = summary
                 events.append(["completed", alias])
-            elif op in ("inspect", "return", "unauthorized", "stale", "accept", "repeat-accept"):
+            elif op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
                 alias = args[0]
-                require(alias in receipts and len(args) == (2 if op == "return" else 1), action)
+                require(alias in receipts and len(args) == (2 if op in ("return", "move") else 1), action)
                 require(role == (owners[alias] if op == "unauthorized" else givers[alias]), action)
                 require((alias in accepted) == (op == "repeat-accept"), action)
-                if op == "return":
+                if op == "holder-gone":
+                    require(owners[alias] in closed, action)
+                elif op in ("return", "move"):
                     require(args[1] and versions[alias] <= 2, action)
+                    if op == "move":
+                        target, key = args[1], "[Prowl] Task"
+                        require(target in roles and target not in closed and target not in (owners[alias], role), action)
+                        require(scripts[target][key] == [["state", "working"]], action)
+                        used.add((target, key))
+                        owners[alias] = target
+                    else:
+                        require(owners[alias] not in closed, action)
                     versions[alias] += 1
                     states[alias] = "pending"
                     del receipts[alias]
                     read.discard(alias)
-                    events.append(["returned", alias])
+                    events.append(["moved" if op == "move" else "returned", alias])
                 elif op == "accept":
                     accepted.add(alias)
                     events.append(["accepted", alias])
@@ -586,7 +602,8 @@ steps:
             expected = self.actors[index]
             require(actor.startswith("cli:") if expected == "cli:" else actor == expected, (index, log))
         require(len(set(self.ids.values())) == len(self.ids), self.ids)
-        state = {"bound": "pending", "resumed": "pending", "returned": "pending", "accepted": "completed"}
+        state = {"bound": "pending", "resumed": "pending", "returned": "pending", "moved": "pending",
+                 "accepted": "completed"}
         states = {self.ids[alias]: state.get(kind, kind)
                   for kind, alias in self.expected if not kind.startswith("message.")}
         require(rows == states, (rows, states))
@@ -756,14 +773,21 @@ steps:
                                      "--summary", args[1] if op == "complete" else self.summaries[alias]])
                 elif op == "inspect":
                     commands.append(["prowl", "task", "read", self.ids[args[0]]])
-                elif op in ("return", "stale", "unauthorized", "accept", "repeat-accept"):
+                elif op in ("return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept"):
                     alias = args[0]
                     # Submissions count answers and assignments count holders (A4c); a resume adds an
                     # assignment and no submission (A6a).
                     current = [str(self.versions[alias]), str(self.submissions[alias])]
                     assignment, submission = ["1", "1"] if op == "stale" else current
                     version = [self.ids[alias], "--assignment", assignment, "--submission", submission]
-                    if op == "return":
+                    if op == "holder-gone":
+                        commands.append(["refuse-return", "revise", *version])
+                    elif op == "move-to-giver":
+                        commands.append(["refusal", "task", "move", *version, "--to", pane])
+                    elif op == "move":
+                        self.after_local_edit(args[1])
+                        commands.append(["prowl", "task", "move", *version, "--to", self.panes[args[1]]])
+                    elif op == "return":
                         self.after_local_edit(self.owners[alias])
                         commands.append(["return", args[1], *version])
                     else:
@@ -793,13 +817,16 @@ steps:
         for op, *args in actions:
             if not pane and op == "close":
                 self.start_loss(args[0])
-                app.run("close", self.panes[args[0]], "--force")
+                target = self.panes[args[0]]
+                app.run("close", target, "--force")
+                wait_for("The holder did not close", lambda: all(
+                    item["pane"]["id"] != target for item in app.run("list")["items"]))
                 self.finish_loss("app.pane-closed")
                 continue
             if not pane and op == "resume":
                 self.resume(args[0])
                 continue
-            if pane and op in ("inspect", "return", "stale", "unauthorized", "accept", "repeat-accept",
+            if pane and op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept",
                                "dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
@@ -863,14 +890,25 @@ steps:
                 require(error["code"] == "TASK_STALE_ASSIGNMENT"
                         and error["details"]["assignment"] == self.versions[args[0]]
                         and error["details"]["submission"] == self.submissions[args[0]], result)
-            elif op == "return":
+            elif op == "move-to-giver":
+                require(result["error"]["code"] == "INVALID_ARGUMENT"
+                        and "another agent" in result["error"]["message"], result)
+            elif op == "holder-gone":
+                require(result["error"]["code"] == "TASK_HOLDER_GONE", result)
+            elif op in ("return", "move"):
                 alias, reason = args
+                if op == "move":
+                    self.owners[alias] = args[1]
+                    reason = "Reassigned by the giver."
+                require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
+                require(result["status"] in ("queued", "delivered") and "queue_reason" not in result, result)
                 self.versions[alias] += 1
                 self.reasons[alias] = reason
                 del self.receipts[alias]
                 require(result["id"] == self.ids[alias] and result["state"] == "pending"
                         and result["assignment"] == self.versions[alias] and not result["replayed"], result)
-                self.expect("returned", alias, "pane:" + pane)
+                self.targets[alias] = self.panes[self.owners[alias]]
+                self.expect("moved" if op == "move" else "returned", alias, "pane:" + pane)
                 self.task_arrives(alias)
             elif op in ("inspect", "accept", "repeat-accept"):
                 alias, = args

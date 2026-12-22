@@ -887,13 +887,10 @@ final class WorktreeTerminalManager {
       actor: actor)
   }
 
-  /// Issues a record for an agent already running in `target` and binds it to the pane's
-  /// current evidence epoch in one main-actor step (docs-ai 064.014). Unlike a prompted
-  /// launch this never begins a new epoch: the generation that will report the receipt is
-  /// the one the pane holds now, so its hook and cooperative signals keep counting.
-  func issueAgentDispatch(
-    boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch, taskBody: String? = nil
-  ) throws -> AgentDispatchSnapshot {
+  /// The pane, its current evidence epoch, and its agent record: an interrupted task goes back to that agent.
+  func currentTaskBinding(
+    _ target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
+  ) throws -> AgentDispatchBinding {
     guard let surfaceID = UUID(uuidString: target.paneID), containsSurface(surfaceID) else {
       throw AgentDispatchStoreError.bindingMissing
     }
@@ -902,18 +899,29 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
-    guard taskBody != nil || agentDispatchStore.pendingSnapshot(surfaceID: surfaceID, purpose: purpose) == nil else {
+    return .init(
+      surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, purpose: purpose,
+      agentID: agentRecords.agentID(surfaceID: surfaceID))
+  }
+
+  /// Issues a record for an agent already running in `target` and binds it to the pane's
+  /// current evidence epoch in one main-actor step (docs-ai 064.014). Unlike a prompted
+  /// launch this never begins a new epoch: the generation that will report the receipt is
+  /// the one the pane holds now, so its hook and cooperative signals keep counting.
+  func issueAgentDispatch(
+    boundTo target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch, taskBody: String? = nil,
+    serves: String? = nil
+  ) throws -> AgentDispatchSnapshot {
+    let binding = try currentTaskBinding(target, purpose: purpose)
+    guard taskBody != nil || agentDispatchStore.pendingSnapshot(surfaceID: binding.surfaceID, purpose: purpose) == nil
+    else {
       throw AgentDispatchStoreError.surfacePending
     }
-    let issued = try agentDispatchStore.issue(taskBody: taskBody)
+    let issued = try agentDispatchStore.issue(taskBody: taskBody, serves: serves)
     do {
       try agentDispatchStore.bind(
         dispatchID: issued.record.id,
-        binding: AgentDispatchBinding(
-          surfaceID: surfaceID,
-          target: TabTarget(from: target),
-          evidenceEpoch: evidenceEpoch, purpose: purpose, agentID: agentRecords.agentID(surfaceID: surfaceID)
-        )
+        binding: binding
       )
     } catch {
       agentDispatchStore.cancelIssuance(dispatchID: issued.record.id)

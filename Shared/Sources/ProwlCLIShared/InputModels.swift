@@ -127,24 +127,27 @@ public struct DispatchInput: Codable, Sendable, Equatable {
   public static let maximumPromptUTF8ByteCount = CreateLaunchInput.maximumPromptUTF8ByteCount
 
   public let pane: String
+  public let serves: String?
   public let prompt: String
   /// Nil means `refuse`.
   public let onDraft: AgentDraftPolicy?
 
   enum CodingKeys: String, CodingKey {
-    case pane, prompt
+    case pane, prompt, serves
     case onDraft = "on_draft"
   }
 
-  public init(pane: String, prompt: String, onDraft: AgentDraftPolicy? = nil) {
+  public init(pane: String, prompt: String, onDraft: AgentDraftPolicy? = nil, serves: String? = nil) {
     self.pane = pane
     self.prompt = prompt
+    self.serves = serves
     self.onDraft = onDraft
   }
 
   public var draftPolicy: AgentDraftPolicy { onDraft ?? .refuse }
 
   public var validationErrorMessage: String? {
+    if let serves, serves.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Supply a task ID." }
     guard !pane.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return "agents dispatch requires a pane handle (pN) or pane UUID."
     }
@@ -819,6 +822,7 @@ public struct CreateLaunchInput: Codable, Sendable, Equatable {
   public static let maximumPromptUTF8ByteCount = 256 * 1_024
 
   public let profile: String
+  public let serves: String?
   public let prompt: String?
   /// A person's kickoff, not automation: the prompt goes in as typed, with no dispatch receipt
   /// and no completion protocol. Only the Remote Mirror Host sets it; the CLI has no flag.
@@ -826,19 +830,21 @@ public struct CreateLaunchInput: Codable, Sendable, Equatable {
 
   enum CodingKeys: String, CodingKey {
     case profile
-    case prompt
+    case prompt, serves
     case interactive
   }
 
-  public init(profile: String, prompt: String? = nil, interactive: Bool = false) {
+  public init(profile: String, prompt: String? = nil, interactive: Bool = false, serves: String? = nil) {
     self.profile = profile
     self.prompt = prompt
+    self.serves = serves
     self.interactive = interactive
   }
 
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     profile = try container.decode(String.self, forKey: .profile)
+    serves = try container.decodeIfPresent(String.self, forKey: .serves)
     prompt = try container.decodeIfPresent(String.self, forKey: .prompt)
     interactive = try container.decodeIfPresent(Bool.self, forKey: .interactive) ?? false
   }
@@ -846,6 +852,7 @@ public struct CreateLaunchInput: Codable, Sendable, Equatable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(profile, forKey: .profile)
+    try container.encodeIfPresent(serves, forKey: .serves)
     try container.encodeIfPresent(prompt, forKey: .prompt)
     // Absent unless set, so a CLI request encodes as it did before.
     if interactive { try container.encode(true, forKey: .interactive) }

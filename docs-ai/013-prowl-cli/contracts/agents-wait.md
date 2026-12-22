@@ -9,16 +9,17 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
-- `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`
+- `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`, `prowl.cli.task.move.v1`
 - `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
 ## Addressed tasks
 
 ```bash
-prowl agents dispatch <pane> --prompt - [--on-draft refuse|replace|discard] [--json]
+prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
 prowl task read <id> [--json]
 prowl task accept <id> --assignment <n> --submission <s> [--json]
 prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
+prowl task move <id> --to <pane> --assignment <n> [--submission <s>] [--json]
 prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]
@@ -59,6 +60,18 @@ Done and fail add `submission` to `target`, `receipt` and `replayed`. Identical 
 `DISPATCH_ALREADY_COMPLETED`. A different pane gets `DISPATCH_SOURCE_MISMATCH`,
 a caller without a pane gets `DISPATCH_CONTEXT_REQUIRED`, and an unknown task
 or workflow step gets `DISPATCH_NOT_FOUND`.
+
+The optional `serves` field names the parent task. Dispatch and prompted create
+infer the only pending task held by the caller. With several, omitting `--serves`
+fails with `TASK_ID_REQUIRED`. An explicit ID outside that set is `INVALID_ARGUMENT`.
+
+Dispatch and move reject the giver's own pane with `INVALID_ARGUMENT`.
+Move takes a different live local agent pane and the same versions as cancel.
+It keeps the task ID and increments the assignment. A submitted move consumes
+one return. A pending, gone or interrupted move keeps the prior reason. Repeating
+the same move while the new assignment is pending replays it without delivery.
+A pending read, return or move includes `status` (`queued` or `delivered`) and may
+include `queue_reason: unconfirmed_input` while queued.
 
 A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
 `head` or `changed_files` in facts means unknown. The changed file count includes
@@ -114,11 +127,15 @@ prowl agents wait --dispatch <id> [--timeout 1...600] [--include-screen 1...200]
 ```
 
 Dispatch mode is id-only and rejects pane, condition, and confidence options. A succeeded
-receipt returns success with `mode=dispatch`, `waited_ms`, immutable `target`, `receipt`,
+receipt returns success with `mode=dispatch`, `waited_ms`, `target`, `receipt`,
 current `signals`, and optional stable `screen`. Failed, abandoned, gone, needs-input,
 incomplete-turn, and timeout outcomes are nonzero structured errors. For those outcomes,
 `error.details` retains `mode`, `waited_ms`, `target`, the current tagged-union `record`,
 available observation/signal evidence, and stable `screen` evidence when requested.
+
+An active wait follows a pending task across moves. Timeout diagnostics use the
+current assignment's target, including its screen and any `queue_reason`. A waiter
+that already observed a receipt keeps that submission's target and outcome.
 
 For `DISPATCH_FAILED`, only `error.details.record.state=completed` together with
 `error.details.record.outcome=failed` confirms that the worker reported failure. If automatic

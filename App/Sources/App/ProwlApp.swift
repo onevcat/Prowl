@@ -1155,6 +1155,12 @@ struct ProwlApp: App {
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
       queue: terminalManager.heldMessages,
+      moveTarget: { pane in
+        guard case .success(let target) = resolveTabTarget(.pane(pane)),
+          let binding = try? terminalManager.currentTaskBinding(target)
+        else { throw TaskReviewFailure.invalidTarget }
+        return binding
+      },
       available: { binding in
         guard terminalManager.canReturnTask(to: binding),
           case .success(let target) = resolveTabTarget(.pane(binding.surfaceID.uuidString))
@@ -1184,9 +1190,10 @@ struct ProwlApp: App {
       },
       queue: terminalManager.heldMessages,
       conditionSnapshot: agentConditionSnapshot,
-      issueDispatch: { target, prompt in
+      issueDispatch: { target, request in
         do {
-          return .success(try terminalManager.issueAgentDispatch(boundTo: target, taskBody: prompt))
+          return .success(
+            try terminalManager.issueAgentDispatch(boundTo: target, taskBody: request.prompt, serves: request.serves))
         } catch let error as AgentDispatchStoreError {
           return .failure(error)
         } catch {
@@ -1305,9 +1312,9 @@ struct ProwlApp: App {
         guard let preparation = request.preparedLaunch else { return }
         terminalManager.discardPreparedAgentProfileLaunch(preparation)
       },
-      issueDispatch: { prompt in
+      issueDispatch: { request in
         do {
-          let snapshot = try terminalManager.agentDispatchStore.issue(taskBody: prompt)
+          let snapshot = try terminalManager.agentDispatchStore.issue(taskBody: request.prompt, serves: request.serves)
           guard case .pending(let record) = snapshot.payload(using: Self.dispatchDateFormatter())
           else {
             return .failure(.capacityExceeded)

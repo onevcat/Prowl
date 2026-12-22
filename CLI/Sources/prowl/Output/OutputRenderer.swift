@@ -111,7 +111,7 @@ enum OutputRenderer {
         return
       }
 
-      if ["task.read", "task.accept", "task.return", "task.cancel"].contains(response.command), let data = response.data,
+      if ["task.read", "task.accept", "task.return", "task.cancel", "task.move"].contains(response.command), let data = response.data,
         let task = try? data.decode(as: TaskReadPayload.self)
       {
         print(taskReadText(task))
@@ -505,6 +505,9 @@ enum OutputRenderer {
       lines.append("HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")")
       lines.append("Submission \(n) (\(task.outcome?.rawValue ?? "unknown")): \(task.summary ?? "")")
     }
+    if let parent = task.serves { lines.append("Serves: \(parent)") }
+    if let status = task.status { lines.append("Pointer: \(status.rawValue) to \(task.target.pane.id)") }
+    if let reason = task.queueReason { lines.append(queueReasonText(reason)) }
     if let decision = task.decision { lines.append("Decision: \(decision.rawValue)") }
     if task.replayed == true { lines.append("Replayed") }
     if let reason = task.reason { lines.append("Return reason: \(reason)") }

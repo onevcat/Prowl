@@ -960,6 +960,77 @@ extension AgentRecordTests {
       ])
   }
 
+  /// A4c with A6a: `task move` binds the agent of the new holder. Only that agent takes the task back when it
+  /// resumes, and the task keeps its parent and its move. The giver still cannot hold it.
+  @Test func aMovedTaskResumesWithItsNewHolderAndNotWithTheOldOne() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let backup = try fixture.launch()
+    let workerAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    let backupAgentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: backup))
+    fixture.reportExactSession("S1", in: worker)
+    fixture.reportExactSession("S2", in: backup)
+    let parent = try fixture.dispatch("lead", to: giver)
+    _ = try fixture.dispatch("other work", to: backup)
+    let id = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try fixture.dispatch("review", to: worker)
+    }
+    let queue = HeldMessageQueue(store: nil)
+    queue.attempt = { _ in .delivered }
+    func task(_ input: TaskInput, as caller: UUID) async -> CommandResponse {
+      let handler = TaskCommandHandler(
+        store: fixture.dispatches,
+        resolveCaller: { _ in CallerPane(worktreeID: RecordFixture.worktree.id, surfaceID: caller) },
+        queue: queue,
+        moveTarget: { pane in
+          try fixture.manager.currentTaskBinding(fixture.target(try #require(UUID(uuidString: pane))))
+        },
+        available: { _ in true })
+      return await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+    }
+    #expect(await task(.init(action: .done, id: id, assignment: 1, summary: "draft"), as: worker).ok)
+    let move = TaskInput(action: .move, id: id, assignment: 1, submission: 1, destination: backup.uuidString)
+    #expect(await task(move, as: giver).ok)
+    let moved = try #require(fixture.dispatches.snapshot(dispatchID: id)?.binding)
+    #expect(moved.surfaceID == backup && moved.agentID == backupAgentID)
+    #expect(moved.task?.assignment == 2 && moved.task?.serves == parent && moved.task?.lastMove != nil)
+
+    // The old holder resumes without the task.
+    let session = LockIsolated("S1")
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.reportExactSession(session.value, in: pane)
+    }
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    #expect(await handler.handle(envelope: RecordFixture.resume(workerAgentID)).ok)
+    #expect(fixture.dispatches.snapshot(dispatchID: id)?.binding == moved)
+
+    // The new holder closes and takes it back.
+    #expect(fixture.state.closeSurface(id: backup, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    #expect(try fixture.owner.dispatch(id: id)?.record.state == .interrupted)
+    session.setValue("S2")
+    #expect(await handler.handle(envelope: RecordFixture.resume(backupAgentID)).ok)
+    let newPane = try #require(fixture.launchedPanes.last)
+    let resumed = try #require(fixture.dispatches.snapshot(dispatchID: id))
+    #expect(resumed.record.state == .pending && resumed.binding?.surfaceID == newPane)
+    var expected = moved.task
+    expected?.assignment = 3
+    expected?.assignedAt = resumed.binding?.task?.assignedAt
+    #expect(resumed.binding?.task == expected)
+
+    // A late retry of the move is stale: it does not undo the resume. The giver cannot take the task.
+    #expect(await task(move, as: giver).error?.code == CLIErrorCode.taskStaleAssignment)
+    let toGiver = TaskInput(action: .move, id: id, assignment: 3, destination: giver.uuidString)
+    #expect(await task(toGiver, as: giver).error?.code == CLIErrorCode.invalidArgument)
+    #expect(fixture.dispatches.snapshot(dispatchID: id) == resumed)
+    let answer = await task(.init(action: .done, id: id, assignment: 3, summary: "reviewed"), as: newPane)
+    #expect(try answer.data?.decode(as: DispatchCompleteCommandPayload.self).submission == 2)
+  }
+
   /// Intentional: the pointer of a return that never left the held queue is dropped when the launch ends, so
   /// the task is `gone` (A4b), not `interrupted`, and a resume does not take it over (see 011, PR 2 follow-ups).
   @Test func aReturnWhosePointerIsStillHeldIsGoneWhenTheLaunchEndsAndIsNotResumed() async throws {

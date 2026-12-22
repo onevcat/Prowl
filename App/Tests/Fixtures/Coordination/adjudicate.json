@@ -1,26 +1,40 @@
 {
   "version": 2,
-  "roles": ["worker", "lead"],
+  "roles": ["worker", "backup", "lead"],
   "scripts": {
     "lead": {
       "start": [["dispatch", "x", "worker", "Review the change"]],
       "revise": [["inspect", "x"], ["return", "x", "Add tests"]],
       "approve": [["stale", "x"], ["accept", "x"]],
-      "again": [["repeat-accept", "x"], ["wait", "x"]]
+      "again": [["repeat-accept", "x"], ["wait", "x"]],
+      "delegate": [["dispatch", "z", "worker", "Check coverage"]],
+      "retry": [["holder-gone", "z"]],
+      "self": [["move-to-giver", "z"]],
+      "transfer": [["move", "z", "backup"]],
+      "finish": [["wait", "z"]]
     },
+    "backup": {
+      "[Prowl] Task": [["state", "working"]],
+      "report": [["complete", "z", "Coverage verified"]]
+    },
+    "driver": {"close-worker": [["close", "worker"]]},
     "worker": {
       "[Prowl] Task": [["state", "working"]],
       "first": [["complete", "x", "First draft"]],
       "check": [["unauthorized", "x"], ["state", "working"]],
-      "next": [["complete", "x", "Tests added"]]
+      "next": [["complete", "x", "Tests added"], ["state", "working"]],
+      "partial": [["complete", "z", "Partial report"]]
     }
   },
   "steps": [
     ["lead", "start"], ["worker", "first"], ["worker", "check"],
-    ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"]
+    ["lead", "revise"], ["worker", "next"], ["lead", "approve"], ["lead", "again"],
+    ["lead", "delegate"], ["worker", "partial"], ["driver", "close-worker"],
+    ["lead", "retry"], ["lead", "self"], ["lead", "transfer"], ["backup", "report"], ["lead", "finish"]
   ],
   "events": [
-    ["bound", "x"], ["completed", "x"], ["returned", "x"], ["completed", "x"], ["accepted", "x"]
+    ["bound", "x"], ["completed", "x"], ["returned", "x"], ["completed", "x"], ["accepted", "x"],
+    ["bound", "z"], ["completed", "z"], ["moved", "z"], ["completed", "z"]
   ],
-  "receipts": {"x": "Tests added"}
+  "receipts": {"x": "Tests added", "z": "Coverage verified"}
 }

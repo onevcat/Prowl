@@ -14,7 +14,8 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 - `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
 - `adjudicate` checks both versions of the same task across one return. The worker
   redraws its empty composer after attempting the unauthorized decision so the stub
-  does not leave the previous command on screen as a draft.
+  does not leave the previous command on screen as a draft. A second task moves
+  after the first holder closes. The backup answers under the same ID.
 - `task-and-workflow` starts a current-role workflow with X open, receives Y,
   and settles Y, the step and X independently. The Swift harness drives the
   receipt bridge directly. Real panes run a local workflow and validate its token.
@@ -40,6 +41,10 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | Action | Effect |
 | --- | --- |
 | `["dispatch", "tests", "one", "inspect tests"]` | Deliver the task pointer to an idle or working pane and save its ID as `tests`. |
+| `["close", "worker"]` | Close the worker pane from the driver. |
+| `["move-to-giver", "z"]` | Try to move a submission to its giver and verify refusal without a write. |
+| `["holder-gone", "z"]` | Try to return a submission to a closed pane and verify refusal. |
+| `["move", "z", "backup"]` | Move the submission to another live agent and verify its pointer. |
 | `["list"]` | Read the caller identity from the process tree in the stub run. |
 | `["complete", "tests", "Tests checked"]` | Submit a successful receipt from the worker. |
 | `["wait", "tests"]` | Read the task receipt by ID. |

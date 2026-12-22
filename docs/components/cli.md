@@ -474,6 +474,17 @@ answer exists. Cancellation does not terminate a process. A submitted receipt
 remains readable. Outside Prowl there is no verified giver pane. Use
 `agents dispatch-abandon` for an open dispatch.
 
+The dispatching pane cannot assign a task to itself, either initially or on a move.
+If the holder leaves, move the same task to a live local agent with
+`prowl task move <id> --to p7 --assignment <n>`. Include `--submission <s>` for
+an existing answer. Moving a submission counts as one return. The former holder
+can no longer answer. Return and move report whether the new pointer was
+`delivered` or `queued`. Check `task read` again before resending anything.
+
+When delegating part of your own task, add `--serves <id>` to `agents dispatch`
+or a prompted `create`. Prowl infers a single open task held by your pane and
+requires an explicit choice for multiple tasks. The child shows `serves` on read.
+
 A pane keeps its agent between assignments. To hand a *new* task to an agent that is already
 running — a reviewer that should keep its context across rounds — dispatch into the pane
 instead of launching another Profile:
@@ -525,9 +536,9 @@ the receipt. An earlier dispatch may already have finished when the wait starts.
 
 Only a successful receipt makes this command succeed. Failed, abandoned, gone,
 needs-input, incomplete-turn, and timeout states return structured nonzero errors with the
-immutable launch target and current receipt evidence. When `--include-screen` is requested,
-that stable screen evidence remains available under `.error.details.screen` on these nonzero
-outcomes.
+target and current receipt evidence. With `--include-screen`, these errors also carry screen
+evidence under `.error.details.screen`. An active wait follows a pending task across moves.
+On timeout, the target, screen and optional `queue_reason` describe the current assignment.
 
 Keep the dispatch ID across restarts. The app that owns the data folder stores receipts under
 `~/.prowl/state/` without a count limit. After a restart, waiting on a completed dispatch
@@ -1655,7 +1666,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
 | `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); then continue the agent with `prowl message`. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
-| `TASK_ID_REQUIRED` | Read the assigned IDs in `.error.details.tasks` and use the one you worked on. |
+| `TASK_ID_REQUIRED` | For `agents dispatch-complete`, find the task you worked on in `.error.details.tasks` and use `task done` or `task fail` with its assignment. For `agents dispatch` or a prompted `create`, pass `--serves <id>` to name the parent task. These commands omit the list. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |
 | `DISPATCH_TARGET_BUSY` | Another input delivery is in flight, or interactive input is protected. Check the pane before retrying. |
 | `DISPATCH_ALREADY_COMPLETED` | The answer differs from the stored receipt. Check the result by ID. |

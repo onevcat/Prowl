@@ -8,17 +8,22 @@ final class TaskCommandHandler: CommandHandler {
   private let formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
 
   private let queue: HeldMessageQueue
+  private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
   private let facts: @MainActor (TabTarget) async -> TaskFacts
 
   init(
     store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
     queue: HeldMessageQueue = HeldMessageQueue(store: nil),
+    moveTarget: @escaping @MainActor (String) throws -> AgentDispatchBinding = { _ in
+      throw TaskReviewFailure.invalidTarget
+    },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() }
   ) {
     self.queue = queue
     queue.tasks = store
+    self.moveTarget = moveTarget
     self.available = available
     self.facts = facts
     self.store = store
@@ -45,7 +50,7 @@ final class TaskCommandHandler: CommandHandler {
       switch input.action {
       case .read: "Run this command in the pane that holds this task or the pane that dispatched it."
       case .done, .fail: "Run this command in the task pane."
-      case .accept, .return, .cancel: "Run this command in the pane that dispatched this task."
+      case .accept, .return, .cancel, .move: "Run this command in the pane that dispatched this task."
       }
     guard context.callerProcessID != nil, let caller = resolveCaller(context)?.surfaceID else {
       return failure(CLIErrorCode.dispatchContextRequired, callerHint)
@@ -58,6 +63,11 @@ final class TaskCommandHandler: CommandHandler {
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
+      if input.action == .done || input.action == .fail {
+        return failure(
+          CLIErrorCode.dispatchSourceMismatch,
+          "This pane does not hold the task. It may have moved to another agent. Stop working on it.")
+      }
       return failure(CLIErrorCode.dispatchSourceMismatch, callerHint)
     } catch AgentDispatchStoreError.alreadyCompleted {
       return failure(CLIErrorCode.dispatchAlreadyCompleted, "The task was already answered differently.")
@@ -96,6 +106,11 @@ final class TaskCommandHandler: CommandHandler {
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "The task does not allow this decision.")
     case .limit:
       return CommandError(code: CLIErrorCode.taskReturnLimit, message: "The task has already been returned twice.")
+    case .giverTarget:
+      return CommandError(code: CLIErrorCode.invalidArgument, message: DispatchTaskRequest.giverTarget)
+    case .invalidTarget:
+      return CommandError(
+        code: CLIErrorCode.invalidArgument, message: "Choose a different pane with a live local agent.")
     case .holderGone:
       return CommandError(
         code: CLIErrorCode.taskHolderGone, message: "The holder is gone. Use task move or task cancel.")
@@ -111,9 +126,15 @@ final class TaskCommandHandler: CommandHandler {
       return try read(item, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
     case .done, .fail:
       return try await answer(input, caller: caller)
-    case .accept, .return, .cancel:
+    case .accept, .return, .cancel, .move:
       let result = try await queue.afterSubmission(input.id) { [self] in
         try decide(input, caller: caller)
+      }
+      if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
+        let pane = binding.surfaceID.uuidString
+        if queue.messages(for: pane).first?.id == input.id {
+          await queue.flush(pane)
+        }
       }
       return try read(result.snapshot, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
     }
@@ -126,6 +147,17 @@ final class TaskCommandHandler: CommandHandler {
     var payload = TaskReadPayload(
       id: item.record.id, assignment: task.assignment, giver: task.giver,
       target: binding.target, prompt: prompt, state: item.record.state)
+    payload.serves = task.serves
+    if item.record.state == .pending {
+      // A later decision or a drop may have won while the first delivery suspended.
+      // In that case report the enqueue, never infer success from an absent pointer.
+      let current = store.isPendingTask(item.record.id, assignment: task.assignment)
+      let queued = queue.messages(for: binding.surfaceID.uuidString).contains {
+        $0.isTask && $0.id == item.record.id && $0.assignment == task.assignment
+      }
+      payload.status = queued || !current ? .queued : .delivered
+      if queued { payload.queueReason = queue.reason(for: binding.target) }
+    }
     payload.decision = task.decision
     payload.reason = reason
     payload.replayed = replayed
@@ -159,22 +191,25 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(_ input: TaskInput, caller: UUID) throws -> AgentDispatchStore.TaskReviewResult {
-    let result = try store.reviewTask(input, caller: caller) { binding in
-      guard available(binding) else { throw TaskReviewFailure.holderGone }
+    let result = try store.reviewTask(input, caller: caller, moveTarget: moveTarget) { binding in
+      guard available(binding) else {
+        throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
+      }
       guard queue.messages(for: binding.surfaceID.uuidString).count < HeldMessageQueue.capacityPerTarget else {
         throw TaskReviewFailure.full
       }
     }
     // No suspension between the capacity check, durable return and enqueue. Task pointers
     // carry no second database row, so enqueue cannot fail on a storage write.
-    if input.action == .return, !result.replayed, let binding = result.snapshot.binding, let task = binding.task {
+    if result.snapshot.record.state == .pending, !result.replayed, let binding = result.snapshot.binding,
+      let task = binding.task
+    {
       let pane = binding.surfaceID.uuidString
       try queue.enqueue(
         .init(
           id: input.id, sender: task.giver, target: pane,
           text: AgentDispatchPrompt.pointer(id: input.id, assignment: task.assignment),
           isTask: true, assignment: task.assignment))
-      queue.targetChanged(pane)
     }
     return result
   }

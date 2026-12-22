@@ -456,7 +456,9 @@ struct CLILifecycleCommandHandlerTests {
     #expect(cancelled == ["d1"])
   }
 
-  @Test func dispatchCapacityFailurePreventsLaunch() async {
+  @Test(arguments: [AgentDispatchStoreError.capacityExceeded, .parentRequired, .invalidParent])
+  func dispatchFailurePreventsLaunch(_ failure: AgentDispatchStoreError) async {
+    let parent = failure == .invalidParent ? "foreign" : nil
     let base = makeTarget()
     let profile = AgentProfile(name: "Reviewer", runtime: .claude)
     var didLaunch = false
@@ -472,7 +474,10 @@ struct CLILifecycleCommandHandlerTests {
         return .success(base)
       },
       cancelProfilePreparation: { _ in cancelledPreparation = true },
-      issueDispatch: { _ in .failure(.capacityExceeded) },
+      issueDispatch: { request in
+        #expect(request.serves == parent)
+        return .failure(failure)
+      },
       closeTab: { _, _ in true },
       closePane: { _, _ in true }
     )
@@ -484,14 +489,20 @@ struct CLILifecycleCommandHandlerTests {
           CreateInput(
             resource: .tab,
             selector: .worktree("App"),
-            launch: CreateLaunchInput(profile: "Reviewer", prompt: "Review.")
+            launch: CreateLaunchInput(profile: "Reviewer", prompt: "Review.", serves: parent)
           )
         )
       )
     )
 
     #expect(!response.ok)
-    #expect(response.error?.code == CLIErrorCode.dispatchCapacityExceeded)
+    let code =
+      switch failure {
+      case .parentRequired: CLIErrorCode.taskIDRequired
+      case .invalidParent: CLIErrorCode.invalidArgument
+      default: CLIErrorCode.dispatchCapacityExceeded
+      }
+    #expect(response.error?.code == code)
     #expect(!didLaunch)
     #expect(cancelledPreparation)
   }

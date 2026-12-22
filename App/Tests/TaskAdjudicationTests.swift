@@ -64,13 +64,17 @@ struct TaskAdjudicationTests {
   }
 
   private let giver = UUID()
-  private let worker = AgentDispatchBinding(
-    surfaceID: UUID(),
-    target: TabTarget(
-      worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
-      tab: TabTargetTab(id: "tab", title: "Worker", selected: true),
-      pane: TabTargetPane(id: "pane", title: "Worker", cwd: "/repo", focused: true)),
-    evidenceEpoch: UUID())
+  private let worker = TaskAdjudicationTests.binding("worker")
+
+  private static func binding(_ name: String) -> AgentDispatchBinding {
+    AgentDispatchBinding(
+      surfaceID: UUID(),
+      target: TabTarget(
+        worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
+        tab: TabTargetTab(id: "tab", title: "Worker", selected: true),
+        pane: TabTargetPane(id: name, title: "Worker", cwd: "/repo", focused: true)),
+      evidenceEpoch: UUID())
+  }
 
   private func bind(_ store: AgentDispatchStore) throws -> String {
     let id = try store.issue(taskBody: "Review").record.id
@@ -136,12 +140,14 @@ struct TaskAdjudicationTests {
     let request = TaskInput(action: .return, id: firstID, assignment: 1, submission: 1, reason: "more")
     #expect(throws: TaskReviewFailure.holderGone) { try store.reviewTask(request, caller: giver) }
     #expect(throws: TaskReviewFailure.full) {
-      try store.reviewTask(request, caller: giver) { _ in throw TaskReviewFailure.full }
+      try store.reviewTask(request, caller: giver, checkReturn: { _ in throw TaskReviewFailure.full })
     }
     #expect(store.snapshot(dispatchID: firstID) == first)
-    let result = try store.reviewTask(request, caller: giver) { binding in
-      #expect(binding.surfaceID == worker.surfaceID)
-    }
+    let result = try store.reviewTask(
+      request, caller: giver,
+      checkReturn: { binding in
+        #expect(binding.surfaceID == worker.surfaceID)
+      })
     #expect(!result.replayed)
     #expect(try store.reviewTask(request, caller: giver).replayed)
     let name = try #require(first.binding?.task?.body)
@@ -175,9 +181,9 @@ struct TaskAdjudicationTests {
       #expect(throws: TaskReviewFailure.failedAnswer) { try store.reviewTask(accept, caller: giver) }
       let request = TaskInput(action: .return, id: id, assignment: number, submission: number, reason: "redo")
       if number < 3 {
-        _ = try store.reviewTask(request, caller: giver) { _ in }
+        _ = try store.reviewTask(request, caller: giver, checkReturn: { _ in })
       } else {
-        #expect(throws: TaskReviewFailure.limit) { try store.reviewTask(request, caller: giver) { _ in } }
+        #expect(throws: TaskReviewFailure.limit) { try store.reviewTask(request, caller: giver, checkReturn: { _ in }) }
       }
     }
     let stale = TaskInput(action: .cancel, id: id, assignment: 3)
@@ -188,6 +194,147 @@ struct TaskAdjudicationTests {
     #expect(receipt.binding?.task?.decision == .cancelled)
     #expect(receipt.record.state == .completed)
     #expect(try store.reviewTask(cancel, caller: giver).replayed)
+  }
+
+  @Test func servesIsResolvedAgainstTheGiversOpenTasks() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+    let first = try bind(store)
+    let other = Self.binding("backup")
+    func child(_ explicit: String? = nil) throws -> String? {
+      try CoordinationStore.$actor.withValue("pane:" + worker.surfaceID.uuidString) {
+        let id = try store.issue(taskBody: "Check", serves: explicit).record.id
+        try store.bind(dispatchID: id, binding: other)
+        return try store.coordination?.dispatch(id: id)?.binding?.task?.serves
+      }
+    }
+    #expect(try child() == first)
+    let second = try bind(store)
+    #expect(throws: AgentDispatchStoreError.parentRequired) { try child() }
+    #expect(try child(second) == second)
+    #expect(throws: AgentDispatchStoreError.invalidParent) { try store.issue(taskBody: "Check", serves: first) }
+    try answer(store, first, 1)
+    #expect(throws: AgentDispatchStoreError.invalidParent) { try child(first) }
+    #expect(try child() == second)
+    try answer(store, second, 1)
+    #expect(try child() == nil)
+  }
+
+  @Test func movingToTheGiverIsRefusedBeforeReassignmentOrDelivery() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let original = try #require(store.snapshot(dispatchID: id))
+    let target = AgentDispatchBinding(surfaceID: giver, target: Self.binding("lead").target, evidenceEpoch: UUID())
+    let queue = HeldMessageQueue(store: nil)
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) },
+      queue: queue, moveTarget: { _ in target }, available: { _ in true })
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p1")
+    let refusal = await handler.handle(
+      envelope: .init(output: .json, command: .task(move)), context: .init(callerProcessID: 1))
+    #expect(refusal.error?.code == CLIErrorCode.invalidArgument)
+    #expect(refusal.error?.message.contains("another agent") == true)
+    #expect(store.snapshot(dispatchID: id) == original)
+    #expect(!queue.holds(target: giver.uuidString))
+  }
+
+  @Test func aFormerHolderIsToldToStopAfterAMove() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    let backup = Self.binding("backup")
+    _ = try store.reviewTask(move, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: worker.surfaceID) })
+    let done = TaskInput(action: .done, id: id, assignment: 1, summary: "late")
+    let refusal = await handler.handle(
+      envelope: .init(output: .json, command: .task(done)), context: .init(callerProcessID: 1))
+    #expect(refusal.error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(refusal.error?.message.contains("Stop working") == true)
+    #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
+  }
+
+  @Test func moveInvalidatesQueuedPointerAndReportsDelivery() async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let backup = Self.binding("backup")
+    let queue = HeldMessageQueue(store: nil)
+    queue.hasUnconfirmedInput = { _ in true }
+    let handler = TaskCommandHandler(
+      store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: giver) },
+      queue: queue, moveTarget: { _ in backup }, available: { _ in true })
+    try queue.enqueue(
+      .init(id: id, sender: "giver", target: worker.surfaceID.uuidString, text: "old", isTask: true, assignment: 1))
+    func request(_ input: TaskInput) async throws -> TaskReadPayload {
+      let response = await handler.handle(
+        envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
+      return try #require(response.data).decode(as: TaskReadPayload.self)
+    }
+    let command = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    let observations = try store.observe(dispatchID: id)
+    let moved = try await request(command)
+    #expect(moved.assignment == 2 && moved.status == .queued && moved.queueReason == .unconfirmedInput)
+    #expect(queue.messages(for: worker.surfaceID.uuidString).isEmpty)
+    #expect(store.pendingDispatches(surfaceID: worker.surfaceID).isEmpty)
+    let again = try await request(command)
+    #expect(again.replayed == true && again.queueReason == .unconfirmedInput)
+    #expect(queue.messages(for: backup.surfaceID.uuidString).count == 1)
+    let read = TaskInput(action: .read, id: id)
+    #expect(try await request(read).status == .queued)
+    queue.hasUnconfirmedInput = { _ in false }
+    queue.attempt = { _ in .delivered }
+    await queue.flushAll()
+    let delivered = try await request(read)
+    #expect(delivered.status == .delivered && delivered.queueReason == nil)
+    let result = try store.answerTask(
+      id: id, caller: backup.surfaceID, assignment: 2, outcome: .succeeded, summary: "ok")
+    #expect(result.snapshot.binding?.task?.number == 1)
+    var snapshots: [AgentDispatchSnapshot] = []
+    for await event in observations { snapshots.append(event.snapshot) }
+    #expect(snapshots.map { $0.binding?.surfaceID } == [worker.surfaceID, backup.surfaceID, backup.surfaceID])
+    #expect(snapshots.map { $0.record.state } == [.pending, .pending, .completed])
+    #expect(throws: TaskReviewFailure.stale) { try store.reviewTask(command, caller: giver) }
+  }
+
+  @Test func movingASubmissionConsumesOneReturnAndRequiresBothVersions() throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    let backup = Self.binding("backup")
+    let original = try answer(store, id, 1).snapshot
+    let command = TaskInput(action: .move, id: id, assignment: 1, submission: 1, destination: "p2")
+    #expect(throws: TaskReviewFailure.stale) {
+      try store.reviewTask(.init(action: .move, id: id, assignment: 1, destination: "p2"), caller: giver)
+    }
+    #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+      try store.reviewTask(command, caller: worker.surfaceID)
+    }
+    #expect(throws: TaskReviewFailure.invalidTarget) {
+      try store.reviewTask(command, caller: giver, moveTarget: { _ in worker })
+    }
+    #expect(throws: TaskReviewFailure.full) {
+      try store.reviewTask(
+        command, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in throw TaskReviewFailure.full })
+    }
+    #expect(store.snapshot(dispatchID: id) == original)
+    let result = try store.reviewTask(command, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    #expect(result.snapshot.binding?.task?.assignment == 2)
+    #expect(try store.reviewTask(command, caller: giver).replayed)
+    #expect(throws: TaskReviewFailure.stale) {
+      try store.reviewTask(
+        .init(action: .return, id: id, assignment: 1, submission: 1, reason: result.reason), caller: giver)
+    }
+    for version in 2...3 {
+      _ = try store.answerTask(
+        id: id, caller: backup.surfaceID, assignment: version, outcome: .succeeded, summary: "done")
+      if version == 2 {
+        let retry = TaskInput(action: .return, id: id, assignment: 2, submission: 2, reason: "check")
+        _ = try store.reviewTask(retry, caller: giver, checkReturn: { _ in })
+      }
+    }
+    #expect(throws: TaskReviewFailure.limit) {
+      try store.reviewTask(.init(action: .move, id: id, assignment: 3, submission: 3, destination: "p3"), caller: giver)
+    }
   }
 
   @Test func concurrentDecisionsHaveOneWinner() async throws {
@@ -231,6 +378,29 @@ struct TaskAdjudicationTests {
     #expect(queue.messages(for: pane).isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func movesWorkAfterAnExitWithoutRestoringTheOldPane(interrupted: Bool) throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let id: String
+    do {
+      let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+      id = try bind(store)
+      if !interrupted { store.dropPointer(id: id, cause: HeldMessageQueue.agentGoneCause) }
+    }
+    let store = AgentDispatchStore(coordination: try CoordinationStore(baseDirectory: root))
+    let old = try #require(store.snapshot(dispatchID: id))
+    #expect(old.record.state == (interrupted ? .interrupted : .gone))
+    let backup = Self.binding("backup")
+    let move = TaskInput(action: .move, id: id, assignment: 1, destination: "p2")
+    let moved = try store.reviewTask(move, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    #expect(moved.snapshot.record.state == .pending)
+    #expect(store.pendingDispatches(surfaceID: worker.surfaceID).isEmpty)
+    #expect(store.pendingDispatches(surfaceID: backup.surfaceID) == [moved.snapshot])
+    #expect(try store.coordination?.dispatch(id: id) == moved.snapshot)
+    #expect(try store.taskBody(id: id, caller: backup.surfaceID) == "Review")
+  }
+
   @Test func failedReturnRollsBackBindingAndReason() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -240,7 +410,7 @@ struct TaskAdjudicationTests {
       try database.migrate()
       try database.run(
         """
-        CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'dispatch.returned'
+        CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind IN ('dispatch.returned', 'dispatch.moved')
         BEGIN SELECT RAISE(ABORT, 'failed'); END
         """)
     }
@@ -248,7 +418,15 @@ struct TaskAdjudicationTests {
     let id = try bind(store)
     let original = try answer(store, id, 1).snapshot
     let request = TaskInput(action: .return, id: id, assignment: 1, submission: 1, reason: "more")
-    #expect(throws: AgentDispatchStoreError.storageFailed) { try store.reviewTask(request, caller: giver) { _ in } }
+    #expect(throws: AgentDispatchStoreError.storageFailed) {
+      try store.reviewTask(request, caller: giver, checkReturn: { _ in })
+    }
+    let backup = Self.binding("backup")
+    let move = TaskInput(action: .move, id: id, assignment: 1, submission: 1, destination: "p2")
+    #expect(throws: AgentDispatchStoreError.storageFailed) {
+      try store.reviewTask(move, caller: giver, moveTarget: { _ in backup }, checkReturn: { _ in })
+    }
+    #expect(store.pendingDispatches(surfaceID: backup.surfaceID).isEmpty)
     #expect(store.snapshot(dispatchID: id) == original)
     #expect(try store.coordination?.dispatch(id: id) == original)
     #expect(
