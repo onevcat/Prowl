@@ -131,6 +131,7 @@ final class CoordinationStore {
     try dropHeldMessages()
     try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
+    database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
   private func interruptPending() throws {

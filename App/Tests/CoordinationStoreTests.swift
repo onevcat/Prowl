@@ -188,7 +188,7 @@ struct CoordinationStoreTests {
       }
       #expect(store.snapshot(dispatchID: id)?.record.state == .pending)
       #expect(try owner.dispatch(id: id)?.record.state == .pending)
-      #expect(throws: CoordinationStore.Failure.database) {
+      #expect(throws: SQLiteFailure.self) {
         try owner.hold(.init(id: "h", sender: "s", target: "t", text: "not saved"))
       }
       #expect(try owner.heldMessages().isEmpty)
