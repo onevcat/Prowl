@@ -1,6 +1,21 @@
 import Foundation
 import ProwlCLIShared
 
+/// Where an interrupted run was, and what it waited for.
+nonisolated struct WorkflowInterruption: Codable, Equatable, Sendable {
+  let state: String
+  let step: String?
+  let waitingFor: String?
+  let attention: WorkflowRunRecord.Attention?
+
+  enum CodingKeys: String, CodingKey {
+    case state
+    case step
+    case waitingFor = "waiting_for"
+    case attention
+  }
+}
+
 /// The store row of a run (docs-ai 103.016): what the history lists show, and the only copy of the
 /// run's state on disk. `run.json` holds what the run did.
 nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifiable {
@@ -9,9 +24,11 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
   let worktreeID: String
   let root: String
   let status: WorkflowRunRecord.Status
-  /// Where an interrupted run was, and why it waited. The run no longer needs attention, so the
-  /// views do not use this; an exported archive does.
-  var beforeInterruption: WorkflowRunRecord.Status?
+  /// The step in progress and what it waits for; nil when the run has ended.
+  var activeStep: String?
+  var waitingFor: String?
+  /// For the exported archive. The views do not use it, because the run no longer needs attention.
+  var beforeInterruption: WorkflowInterruption?
   let startedAt: Date
   let updatedAt: Date
   let finishedAt: Date?
@@ -27,6 +44,8 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     case worktreeID = "worktree_id"
     case root
     case status
+    case activeStep = "active_step"
+    case waitingFor = "waiting_for"
     case beforeInterruption = "before_interruption"
     case startedAt = "started_at"
     case updatedAt = "updated_at"
@@ -64,6 +83,9 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
 
   init(run: WorkflowRun) {
     self.init(record: WorkflowRunRecord(run: run), directory: run.runDirectory)
+    guard !run.status.isTerminal else { return }
+    activeStep = run.currentStep?.id
+    waitingFor = run.waitingFor
   }
 
   init(record: WorkflowRunRecord, directory: URL) {
@@ -89,7 +111,8 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
 
   init(
     id: UUID, name: String, worktreeID: String, root: String, status: WorkflowRunRecord.Status,
-    beforeInterruption: WorkflowRunRecord.Status? = nil, startedAt: Date, updatedAt: Date, finishedAt: Date?,
+    activeStep: String? = nil, waitingFor: String? = nil, beforeInterruption: WorkflowInterruption? = nil,
+    startedAt: Date, updatedAt: Date, finishedAt: Date?,
     directory: String, sourcePaneID: UUID?, participants: [String: [UUID]], sessions: [String: [String]]
   ) {
     self.id = id
@@ -97,6 +120,8 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     self.worktreeID = worktreeID
     self.root = root
     self.status = status
+    self.activeStep = activeStep
+    self.waitingFor = waitingFor
     self.beforeInterruption = beforeInterruption
     self.startedAt = startedAt
     self.updatedAt = updatedAt
@@ -105,6 +130,21 @@ nonisolated struct WorkflowHistoryIndex: Codable, Equatable, Sendable, Identifia
     self.sourcePaneID = sourcePaneID
     self.participants = participants
     self.sessions = sessions
+  }
+}
+
+nonisolated extension WorkflowRun {
+  /// For `status.json` in an exported archive, in English like `log.md`.
+  fileprivate var waitingFor: String? {
+    switch phase {
+    case .idle: nil
+    case .waitingForRole(let role, _): "role '\(role)' to become idle"
+    case .injecting: "Prowl to send the prompt"
+    case .launching: "Prowl to launch the agent"
+    case .waitingForDelivery:
+      activeActivation.map { "delivery '\($0.deliveryName)' from role '\($0.role)'" }
+    case .runningAction: "the action to finish"
+    }
   }
 }
 

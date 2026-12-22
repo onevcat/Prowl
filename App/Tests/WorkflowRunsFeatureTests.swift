@@ -1338,6 +1338,24 @@ struct WorkflowRunsFeatureTests {
     #expect(try index.find(session.run.id)?.state == "cancelled")
   }
 
+  @Test func aRowSaysWhatTheActiveStepWaitsFor() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    let (session, effects) = try fixture.session()
+    let id = session.run.id
+    let store = makeStore(fixture, queue: WorkflowEffectQueue().client)
+    await store.send(.started(session, effects: effects))
+    await store.receive(.event(runID: id, .injectionSucceeded(ordinal: 1, dispatchID: "dispatch-1")))
+    // The rows are saved on the queue of the run, after the event.
+    await waitUntil { (try? index.find(id))?.waitingFor?.hasPrefix("delivery") == true }
+    let row = try #require(try index.find(id))
+    #expect(row.activeStep == "brief" && row.waitingFor == "delivery 'brief' from role 'author'")
+    await store.send(.userAction(runID: id, .cancel))
+    await store.finish()
+    let ended = try #require(try index.find(id))
+    #expect(ended.state == "cancelled" && ended.activeStep == nil && ended.waitingFor == nil)
+  }
+
   @Test(arguments: [2, 3])
   func theLastStateIsSavedAgainAfterAStoreFailure(failures: Int) async throws {
     let fixture = try Fixture()

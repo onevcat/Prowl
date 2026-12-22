@@ -18,7 +18,8 @@ list shows. The store owns the index and the state. Files own the content: `run.
 could disagree with the row. A reader joins the record with the row. The last line of `log.md`
 still tells a person how the run ended. An exported ZIP contains the row as `status.json`, so
 the archive explains itself: state, start and finish time. For an interrupted run,
-`before_interruption` has the step and the reason why the run waited.
+`before_interruption` has the step in progress, what it waited for (for example, the delivery of
+a role), and the reason and message when the run needed attention.
 
 An event row is written only when the state of a run changes or its row is deleted.
 
@@ -84,3 +85,8 @@ receipts are in memory only.
   with an active run older than three days, 6 GiB of history, lost folder, closed app,
   downgrade and upgrade again.
 - The acceptance pack also checks that no workflow run is active in the store after a restart.
+
+## Not changed here
+
+Two details were there before A7. The details of an interrupted run say "Finished in", with the
+time until Prowl opened again. An exported ZIP contains the empty `.occupancy.lock` file.

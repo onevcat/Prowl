@@ -11,6 +11,8 @@ nonisolated private struct WorkflowRunBody: Codable {
   let step: String?
   let dependent: String?
   let attention: WorkflowRunRecord.Attention?
+  let activeStep: String?
+  let waitingFor: String?
 
   enum CodingKeys: String, CodingKey {
     case name
@@ -22,6 +24,8 @@ nonisolated private struct WorkflowRunBody: Codable {
     case step
     case dependent
     case attention
+    case activeStep = "active_step"
+    case waitingFor = "waiting_for"
   }
 }
 
@@ -49,7 +53,8 @@ extension CoordinationStore {
     let body = WorkflowRunBody(
       name: run.name, worktreeID: run.worktreeID, root: run.root, sourcePaneID: run.sourcePaneID,
       participants: run.participants, sessions: run.sessions, step: run.status.step,
-      dependent: run.status.dependent, attention: run.status.attention)
+      dependent: run.status.dependent, attention: run.status.attention,
+      activeStep: run.activeStep, waitingFor: run.waitingFor)
     guard let text = String(data: try JSONEncoder().encode(body), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
@@ -104,15 +109,16 @@ extension CoordinationStore {
       }
       let body = try JSONDecoder().decode(WorkflowRunBody.self, from: Data(row[6].utf8))
       // The restart changes only the state column, so the body still has the status before it.
-      let last = WorkflowRunRecord.Status(
-        state: body.attention == nil ? "running" : "needs_attention", step: body.step,
-        dependent: body.dependent, attention: body.attention)
+      let last = WorkflowInterruption(
+        state: body.attention == nil ? "running" : "needs_attention", step: body.step ?? body.activeStep,
+        waitingFor: body.waitingFor, attention: body.attention)
       let interrupted = row[3] == "interrupted"
       let status = WorkflowRunRecord.Status(
         state: row[3], step: interrupted ? nil : body.step, dependent: interrupted ? nil : body.dependent,
         attention: interrupted ? nil : body.attention)
       return WorkflowHistoryIndex(
         id: id, name: body.name, worktreeID: body.worktreeID, root: body.root, status: status,
+        activeStep: interrupted ? nil : body.activeStep, waitingFor: interrupted ? nil : body.waitingFor,
         beforeInterruption: interrupted ? last : nil,
         startedAt: Date(timeIntervalSinceReferenceDate: created),
         updatedAt: Date(timeIntervalSinceReferenceDate: changed),
