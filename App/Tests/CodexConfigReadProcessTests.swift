@@ -164,7 +164,7 @@ import Testing
     while ((try? FileManager.default.contentsOfDirectory(atPath: parser.path)) ?? []).isEmpty,
       ContinuousClock.now < spawnDeadline
     {
-      await Task.yield()
+      try await Task.sleep(for: externalPollInterval)
     }
     #expect(((try? FileManager.default.contentsOfDirectory(atPath: parser.path)) ?? []).count == 1)
 
