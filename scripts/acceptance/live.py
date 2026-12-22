@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Run two-workers one time with real agents on their cheapest models, and record the run.
+
+Start it by hand. It uses the sign-in of the person, costs model use, and can take the focus. The app
+copy, its data, socket and preferences are private. See docs-ai/103-agent-teams/018-t3-recorder.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from acceptance import record, run
+from acceptance.run import require, wait_for
+
+# The only models that a live run can use. There is no option to change them.
+MODELS = {"claude": "claude-haiku-5-5", "codex": "gpt-6-luna"}
+ROLES = {"one": "claude", "two": "codex", "lead": "claude"}
+LIMIT = 15 * 60
+# One fixed folder, so repeated runs do not add trust records to the settings of the person.
+WORKSPACE = Path.home() / ".cache/prowl-acceptance-live"
+MARKER = "prowl-acceptance-live"
+READY = ("for shortcuts", "auto mode on", "manual mode on", "Ask Codex")
+
+# Goals only. A command here would hide what the guidance of Prowl makes an agent do.
+GOAL = """You coordinate two agents that already run in Prowl panes, and you do no checks yourself. \
+Use the prowl-cli skill of this repository. \
+Give the agent in pane {one} this task: "Run ./check-tests and report its last line." \
+Give the agent in pane {two} this task: "Run ./check-docs and report its last line." \
+Give both tasks before either is finished. Do not wait or poll while they work: arrange to be told about each \
+answer and end your turn. When you have both answers, write one line that starts with FINAL and has both results."""
+
+SCRIPTS = {
+    # The driver releases this check after the lead has read the other answer, so the order needs no timer.
+    "check-tests": '#!/bin/sh\nuntil [ -e "$(dirname "$0")/.release" ]; do sleep 1; done\necho "Tests checked"\n',
+    "check-docs": '#!/bin/sh\necho "Docs checked"\n',
+}
+
+
+def refuse_ci(environment):
+    require(not any(environment.get(name) for name in ("CI", "GITHUB_ACTIONS")),
+            "A live run needs a person to start it. It does not run in CI.")
+
+
+def check_command_line(runtime, command):
+    """Each agent process must name its fixed model."""
+    words = shlex.split(command)
+    model = MODELS[runtime]
+    named = [words[i + 1] for i, word in enumerate(words[:-1]) if word in ("--model", "-m")]
+    named += [word.split("=", 1)[1] for word in words if word.startswith("--model=")]
+    require(named == [model], f"{runtime} must run only {model}: {command}")
+
+
+def snapshot(folder):
+    """The path, size and time of each file. The live run must not change the data of the person."""
+    result = {}
+    for base, _, files in os.walk(folder):
+        for name in files:
+            path = Path(base) / name
+            try:
+                status = path.lstat()
+            except FileNotFoundError:
+                continue
+            result[str(path)] = (status.st_size, status.st_mtime_ns)
+    return result
+
+
+def owned_processes(root):
+    """Processes that inherited the private socket, also when they left the process tree of the app."""
+    marker = f"PROWL_CLI_SOCKET={root}/cli.sock"
+    table = subprocess.check_output(["ps", "-axEww", "-o", "pid=,command="], text=True, errors="replace")
+    return {int(line.split(None, 1)[0]): line.split(None, 1)[1][:200]
+            for line in table.splitlines() if marker in line and int(line.split(None, 1)[0]) != os.getpid()}
+
+
+@contextmanager
+def workspace(bundle):
+    """The fixed repository with the bundled skill of this build. A second run cannot start."""
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    with (WORKSPACE / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another live run is in progress") from None
+        repo = WORKSPACE / "repo"
+        if repo.exists():
+            require((repo / ".git" / MARKER).is_file(), f"Not a folder of a live run: {repo}")
+            shutil.rmtree(repo)
+        subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+        (repo / ".git" / MARKER).touch()
+        for name, text in SCRIPTS.items():
+            (repo / name).write_text(text)
+            (repo / name).chmod(0o755)
+        skill = bundle / "Contents/Resources/skills/prowl-cli"
+        require((skill / "SKILL.md").is_file(), skill)
+        for folder in (".claude/skills", ".agents/skills"):
+            shutil.copytree(skill, repo / folder / "prowl-cli")
+        subprocess.run(["git", "-C", repo, "add", "."], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=Live", "-c", "user.email=live@example.invalid",
+                        "commit", "-qm", "Seed"], check=True)
+        yield repo
+
+
+def refuse_other_skills(home):
+    # A personal skill of the same name wins over the one of the repository.
+    found = [str(path) for folder in (".claude", ".codex", ".agents")
+             for path in (home / folder / "skills").glob("**/prowl-cli")]
+    require(not found, f"Another prowl-cli skill would replace the one of this build: {found}")
+
+
+class LiveInstance(run.Instance):
+    """The private app with the home folder of the person, because the agents need their sign-in."""
+
+    def __init__(self, app, root):
+        super().__init__(app, root, label="live")
+        home = str(Path.home())
+        self.env.update(HOME=home, PROWL_ACCEPTANCE_RECORD="1",
+                        PATH=f"{home}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+        for name in ("ZDOTDIR", "CFFIXED_USER_HOME"):
+            self.env.pop(name, None)
+
+    def agent(self, pane):
+        return next((a for a in self.run("agents")["agents"] if a["id"] == pane), None)
+
+    def check_shell(self, worktree):
+        """A pane must find the CLI and the socket of this copy before an agent starts."""
+        pane = self.run("create", "tab", "--worktree", worktree)["target"]["pane"]["id"]
+        path = self.root / "shell.txt"
+        self.run("send", "--no-wait", "--pane", pane,
+                 text=f'printf "%s\\n" "$(command -v prowl)" "$PROWL_CLI_SOCKET" > {shlex.quote(str(path))}')
+        wait_for("The pane did not answer", lambda: path.exists() and path.read_text().count("\n") == 2)
+        cli, socket = path.read_text().splitlines()
+        require(cli and Path(cli).resolve() == Path(self.cli).resolve(), f"The pane finds another prowl: {cli!r}")
+        require(Path(socket).resolve() == self.socket.resolve(), f"The pane has another socket: {socket!r}")
+        self.run("close", pane, "--force")
+
+    def wait_ready(self, pane, deadline):
+        # Trust questions and announcements can appear one after another.
+        calm = 0
+        while time.monotonic() < deadline:
+            screen = self.screen(pane)
+            lower = screen.lower()
+            if "trust this folder" in lower or "do you trust" in lower:
+                chosen = [line for line in screen.splitlines() if line.strip().startswith(("❯", "›"))]
+                self.run("key", "--pane", pane, "down" if chosen and "No" in chosen[-1] else "enter")
+                calm = 0
+            elif "esc dismiss" in lower:
+                self.run("key", "--pane", pane, "esc")
+                calm = 0
+            elif any(mark in screen for mark in READY):
+                calm += 1
+                if calm == 2:
+                    return
+            time.sleep(1.5)
+        raise TimeoutError(f"{pane} is not ready:\n{screen}")
+
+    def export(self):
+        events, commands, after = [], [], 0
+        while after is not None:
+            page = self.run("events", "export", "--after", str(after))
+            events += page["events"]
+            commands += page["commands"]
+            after = page.get("next")
+        return events, commands
+
+
+def session_records(repo, started):
+    """What the run leaves in the home of the person. The report names it; the run does not delete it."""
+    home = Path.home()
+    slug = "".join(c if c.isalnum() else "-" for c in str(repo))
+    paths = list((home / ".claude/projects" / slug).glob("**/*.jsonl"))
+    for path in (home / ".codex/sessions").glob("**/*.jsonl"):
+        if path.stat().st_mtime >= started and str(repo) in path.open(errors="replace").readline():
+            paths.append(path)
+    return sorted(str(path) for path in paths if path.stat().st_mtime >= started)
+
+
+def play(app, repo, deadline):
+    require(not app.start(), "The private instance must start empty")
+    worktree = app.run("open", str(repo))["target"]["worktree"]["id"]
+    app.check_shell(worktree)
+    panes = {}
+    for runtime, model in MODELS.items():
+        app.run("profiles", "add", "--runtime", runtime, "--name", f"Live {runtime}", "--model", model)
+    for role, runtime in ROLES.items():
+        before = run.descendants(app.pid)
+        pane = app.run("create", "tab", "--worktree", worktree, "--profile", f"Live {runtime}")["target"]["pane"]["id"]
+        panes[role] = pane
+        app.wait_ready(pane, deadline)
+        commands = [subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+                    for pid in run.descendants(app.pid) - before]
+        agents = [c for c in commands if Path((c.split() or [""])[0]).name == runtime]
+        require(agents, f"No {runtime} process: {commands}")
+        for command in agents:
+            check_command_line(runtime, command)
+    app.run("send", "--no-wait", "--pane", panes["lead"], text=GOAL.format(**panes))
+
+    lead = "pane:" + panes["lead"]
+
+    def answered(count):
+        """The lead read this many answers and then ended its turn."""
+        events, commands = app.export()
+        given = [record.payload(c["input"]) for c in commands
+                 if c["command"] == "agents.dispatch" and c["caller"] == lead and c["response"]["ok"]]
+        require(all(task.get("notify") for task in given), "The lead gave a task without --notify")
+        read = [e["sequence"] for e in events if e["kind"] == "inbox.read" and e["actor"] == lead]
+        return len(read) >= count and any(
+            c["command"] == "agents._hook" and c["caller"] == lead and c["after"] >= read[count - 1]
+            and record.payload(c["input"])["signal"]["event"] == "turn-ended" for c in commands)
+
+    remaining = lambda: max(1, deadline - time.monotonic())
+    wait_for("The lead did not read the first answer and end its turn", lambda: answered(1), remaining())
+    (repo / ".release").touch()
+    wait_for("The lead did not read the second answer and end its turn", lambda: answered(2), remaining())
+    return panes
+
+
+def main(bundle, output):
+    refuse_ci(os.environ)
+    refuse_other_skills(Path.home())
+    output.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    clock = time.monotonic()
+    personal = [Path.home() / ".prowl", Path.home() / "Library/Application Support/com.onevcat.prowl"]
+    before = {str(folder): snapshot(folder) for folder in personal}
+    root = Path(tempfile.mkdtemp(dir="/tmp", prefix="prowl-live-")).resolve()
+    (root / "logs").mkdir()
+    report = {"passed": False, "models": MODELS, "roles": ROLES}
+    print(f"Live run: {root}", flush=True)
+    app = None
+    try:
+        with run.private_bundle(bundle, root) as copy, workspace(copy) as repo:
+            app = LiveInstance(copy, root)
+            panes = {}
+            try:
+                panes = play(app, repo, clock + LIMIT)
+                report["passed"] = True
+            finally:
+                try:
+                    if app.process:
+                        for agent in app.run("agents")["agents"]:
+                            (output / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
+                        events, commands = app.export()
+                        (output / "recording.json").write_text(json.dumps(
+                            dict(panes=panes, events=events, commands=commands), indent=1))
+                finally:
+                    app.stop()
+    finally:
+        left = owned_processes(root)
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        changed = [path for folder in personal for path in
+                   set(snapshot(folder).items()) ^ set(before[str(folder)].items())]
+        report |= {"seconds": round(time.monotonic() - clock), "killed": left,
+                   "personal_data_changed": sorted({path for path, _ in changed}),
+                   "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
+        if app and (root / "logs/cli.jsonl").exists():
+            shutil.copy2(root / "logs/cli.jsonl", output / "driver.jsonl")
+        (output / "report.json").write_text(json.dumps(report, indent=1))
+        shutil.rmtree(root, ignore_errors=True)
+        print(json.dumps(report, indent=1), flush=True)
+    require(not left, f"Processes survived the run: {left}")
+    require(not report["personal_data_changed"], "The run changed the data of the installed Prowl")
+
+
+if __name__ == "__main__":
+    run.install_signal_handlers()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--output", type=Path, default=Path("build/acceptance-live") / time.strftime("%Y%m%d-%H%M%S"),
+                        help="Raw data with prompts and paths. Do not commit it.")
+    args = parser.parse_args()
+    bundle = args.app.resolve()
+    require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
+    main(bundle, args.output.resolve())
