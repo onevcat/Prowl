@@ -282,10 +282,23 @@ private final class CoordinationHarness {
     let handler = TaskCommandHandler(
       store: store,
       resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: caller) },
-      queue: queue, available: { _ in true })
+      queue: queue,
+      moveTarget: { [bindings] pane in
+        try #require(bindings.values.first { $0.surfaceID.uuidString == pane })
+      },
+      available: { [bindings, states] target in
+        bindings.contains { states[$0.key] != nil && $0.value.surfaceID == target.surfaceID }
+      })
     let command: TaskInput
     switch action[0] {
     case "inspect": command = .init(action: .read, id: id)
+    case "move", "move-to-giver":
+      let target = try #require(bindings[action[0] == "move" ? action[2] : role])
+      command = .init(
+        action: .move, id: id, assignment: task.assignment, submission: task.number,
+        destination: target.surfaceID.uuidString)
+    case "holder-gone":
+      command = .init(action: .return, id: id, assignment: task.assignment, submission: task.number, reason: "revise")
     case "return":
       command = .init(action: .return, id: id, assignment: task.assignment, submission: task.number, reason: action[2])
     case "stale": command = .init(action: .accept, id: id, assignment: 1, submission: 1)
@@ -294,18 +307,36 @@ private final class CoordinationHarness {
     let response = await handler.handle(
       envelope: .init(output: .json, command: .task(command)), context: .init(callerProcessID: 1))
     switch action[0] {
+    case "move-to-giver":
+      #expect(response.error?.code == CLIErrorCode.invalidArgument)
+      #expect(store.snapshot(dispatchID: id)?.binding?.task == task)
+      #expect(lines.isEmpty)
+    case "holder-gone": #expect(response.error?.code == CLIErrorCode.taskHolderGone)
     case "unauthorized": #expect(response.error?.code == CLIErrorCode.dispatchSourceMismatch)
     case "stale": #expect(response.error?.code == CLIErrorCode.taskStaleAssignment)
     default:
       let data = try #require(response.data).decode(as: TaskReadPayload.self)
       let row = try #require(store.snapshot(dispatchID: id))
       #expect(data.id == id)
-      if action[0] == "return" {
-        #expect(data.assignment == 2 && data.reason == action[2] && data.submission == nil)
+      if action[0] == "return" || action[0] == "move" {
+        let moving = action[0] == "move"
+        if moving {
+          let former = try #require(assignments[alias]?.surfaceID)
+          #expect(throws: AgentDispatchStoreError.sourceMismatch) {
+            try store.answerTask(id: id, caller: former, assignment: 1, outcome: .succeeded, summary: "late")
+          }
+          owners[alias] = action[2]
+          assignments[alias] = bindings[action[2]]
+          states[action[2]] = "working"
+          #expect(data.target == bindings[action[2]]?.target)
+        }
+        #expect(data.status == .delivered && data.queueReason == nil)
+        #expect(data.assignment == 2 && data.submission == nil)
+        #expect(data.reason == (moving ? "Reassigned by the giver." : action[2]))
         await queue.flushAll()
         #expect(lines == [AgentDispatchPrompt.pointer(id: id, assignment: 2)])
         receipts.removeValue(forKey: alias)
-        events.append(["returned", alias])
+        events.append([moving ? "moved" : "returned", alias])
       } else {
         #expect(data.facts == TaskFacts(head: "fixture", changedFiles: 1))
         #expect(data.submission == task.number)
@@ -372,7 +403,12 @@ private final class CoordinationHarness {
       let response = try await messages.send(String(repeating: "x", count: 4001), to: action[1], states: states)
       #expect(response.error?.code == CLIErrorCode.invalidArgument)
       #expect(messages.lines.isEmpty)
-    case ("inspect", 2), ("return", 3), ("accept", 2), ("repeat-accept", 2), ("unauthorized", 2), ("stale", 2):
+    case ("close", 2):
+      let target = try #require(bindings[action[1]])
+      store.surfaceClosed(surfaceID: target.surfaceID)
+      states[action[1]] = nil
+    case ("move", 3), ("holder-gone", 2), ("inspect", 2), ("return", 3), ("accept", 2), ("repeat-accept", 2),
+      ("unauthorized", 2), ("stale", 2), ("move-to-giver", 2):
       try await review(action, as: role, store: store)
     case ("wait", 2):
       try #require(receipts[action[1]] != nil)

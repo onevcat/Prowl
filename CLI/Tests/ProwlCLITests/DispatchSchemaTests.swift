@@ -85,7 +85,11 @@ final class DispatchSchemaTests: XCTestCase {
       #"{"ok":true,"command":"task.read","schema_version":"prowl.cli.task.read.v1","data":{"target":"# + target
       + #","id":"j0123456789ab","assignment":1,"giver":"pane:lead","prompt":"review","state":"pending"}}"#
     try assertValid(read)
-    for verb in ["task.accept", "task.return", "task.cancel"] {
+    let moved = read.replacingOccurrences(of: "task.read", with: "task.move").replacingOccurrences(
+      of: #""assignment":1"#, with: #""assignment":2,"status":"queued","queue_reason":"unconfirmed_input","serves":"j2""#)
+    try assertValid(moved)
+    try assertInvalid(moved.replacingOccurrences(of: "queued", with: "delivered"))
+    for verb in ["task.accept", "task.return", "task.cancel", "task.move"] {
       let decision = read.replacingOccurrences(of: "task.read", with: verb).replacingOccurrences(
         of: #""state":"pending""#, with: #""state":"completed","submission":1,"decision":"accepted","outcome":"succeeded","facts":{"changed_files":1},"summary":"done","replayed":false"#)
       try assertValid(decision)

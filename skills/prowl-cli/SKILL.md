@@ -163,6 +163,9 @@ or `prowl task fail <id> --assignment <n> --summary "<reason>"`. Retry the exact
 if the reply was lost. Only a single legacy dispatch accepts `agents dispatch-complete`.
 Never guess from `PROWL_DISPATCH_ID`.
 
+Choose another agent's pane for dispatch or move. The giver cannot hold its own task.
+If a submission returns `DISPATCH_SOURCE_MISMATCH`, stop working on that task.
+
 In the dispatching pane, inspect `prowl task read <id> --json` before deciding.
 Check `.data.facts.head` and `.data.facts.changed_files` when present, then
 verify the result. The numbers apply to the entire checkout. Missing facts are
@@ -172,6 +175,12 @@ unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 - Pipe a reason to `prowl task return <id> --assignment <n> --submission <s> --reason -`.
   The same task returns to its holder with a new assignment. Read the reason before
   revising the work. At most two returns are allowed.
+- To change the holder, use `prowl task move <id> --to <pane> --assignment <n>`.
+  Include `--submission <s>` for an existing answer. Moving an answer counts
+  as one return. Check `status` on return, move or a pending read. If queued,
+  do not send a duplicate pointer.
+- Add `--serves <id>` to a dispatch or prompted create when holding several
+  open tasks. Choose the one this new task helps. A single task is inferred.
 - Use `prowl task cancel <id> --assignment <n>` to end open work. Add
   `--submission <s>` when submitted. Neither a failure nor a cancellation is a success.
 - On `TASK_STALE_ASSIGNMENT` or `TASK_STALE_SUBMISSION` review the new version.
@@ -335,7 +344,7 @@ Key fields by command:
 - `agents signal` → `.data.pane.{id,worktree_id}`, `.data.signal.{event,source,confidence,binding,at,session_id,detail,claimed_origin}`, optional `.data.warnings[]` (`code=signal_unbound`); optional fields are omitted.
 - `agents dispatch` → `.data.target` and the pending `.data.dispatch.{id,state,created_at}`, plus `.data.status` and `.data.assignment`.
 - `message` → `.data.{status,message_id,target,sender}`; `status` is `delivered` or `queued`.
-- `agents wait --dispatch` → `.data.receipt`, immutable `.data.target`, `.data.signals`, optional `.data.screen`; on a nonzero exit, check for a record and evidence under `.error.details`. Storage errors can omit details.
+- `agents wait --dispatch` → `.data.receipt`, the receipt's `.data.target`, `.data.signals`, optional `.data.screen`. On a nonzero exit, check `.error.details` for the record and evidence. A pending wait follows the task across moves. On timeout, check `target` and any `screen` or `queue_reason` for the current assignment. Storage errors can omit details.
 - `agents wait <pane> --until …` → `.data.observation.{status,raw_state,source,confidence,at,revision}`, `.data.signals`, and optional `.data.screen`. `source`/`confidence` are the evidence that satisfied the condition; `status`/`raw_state` are what the screen detector saw at that moment, so `idle` satisfied by a `turn-ended` signal may still show `status: working`.
 - `read` → `.data.text`, `.data.line_count`, `.data.truncated`, `.data.mode`, `.data.source`; `.data.stabilized` / `.data.waited_ms` with `--wait-stable`.
 - `send` → `.data.input`, `.data.wait.{exit_code,duration_ms}` when waiting, `.data.capture.{text,line_count,truncated}` with `--capture`.
@@ -434,10 +443,11 @@ printf '%s\n' "$result" | jq '.data.observation, .data.screen'
 - `AGENT_NOT_FOUND` (`agents wait`, `agents dispatch`): no detected agent in the pane (a wait tolerates ten seconds; a dispatch does not) — confirm the pane with `prowl agents --json`. `DISPATCH_NOT_FOUND`: no matching record, or `dispatch-complete` found no open task. `DISPATCH_CONTEXT_REQUIRED`: run task commands and `dispatch-complete` from the assigned pane. `DISPATCH_ALREADY_TERMINAL`: `dispatch-abandon` hit a record that completed, is gone or was abandoned with a different reason. Repeating the original reason returns the same receipt.
 - `DISPATCH_SOURCE_MISMATCH` (`agents dispatch-abandon`): the ID belongs to a pending workflow step. Use `workflow cancel <run-id>` to stop the run.
 - `DISPATCH_TARGET_BUSY` on dispatch means another delivery is in flight. Retry when it finishes.
-- `TASK_ID_REQUIRED` lists open tasks in `.error.details.tasks`. For `TASK_STALE_ASSIGNMENT` read the task again.
+- `TASK_ID_REQUIRED` from `agents dispatch-complete` lists open tasks in `.error.details.tasks`. From `agents dispatch` or a prompted `create`, it asks for `--serves <id>` without listing tasks. Name the open task you are delegating from.
+- For `TASK_STALE_ASSIGNMENT`, read the task again.
 - `MESSAGE_QUEUE_FULL` (`message` or `agents dispatch`): 50 lines already wait for that pane; let its agent take them first. `MESSAGE_FAILED`: the line could not be held, or Prowl typed it and could not confirm Enter — check the pane before sending again.
 - `DISPATCH_FAILED` (`agents wait --dispatch`): treat the work as failed only when `.error.details.record` has both `state=completed` and `outcome=failed`. If the record is pending or missing, do not dispatch again. Restore storage access and repeat the wait with the same ID.
-- `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and immutable target in `.error.details`.
+- `DISPATCH_ABANDONED`: the dispatch is terminal. Inspect the retained record and its target in `.error.details`.
 - `AGENT_GONE`: inspect `.error.details.mode`. `dispatch` means the exact worker is terminal and retains a record; `condition` means the target pane closed. Without details on `agents signal`, the caller pane disappeared before recording.
 - `DISPATCH_NEEDS_INPUT` / `DISPATCH_INCOMPLETE`: the dispatch remains pending; use the intervention sequencing in **Reading Agent Output** before waiting again.
 - `PATH_NOT_FOUND` / `PATH_NOT_DIRECTORY` / `PATH_NOT_ALLOWED`: fix the path given to `open`, `create tab --path`, `projects` or `folders list`.

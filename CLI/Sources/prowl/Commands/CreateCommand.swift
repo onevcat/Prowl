@@ -45,6 +45,8 @@ struct CreateLaunchOptions: ParsableArguments {
   @Option(name: .long, help: "Kickoff prompt source; the only supported value is '-' for stdin.")
   var prompt: String?
 
+  @Option(help: "The task this prompted launch serves.") var serves: String?
+
   @Flag(name: .long, help: "Create without changing selection or focus; split panes require a Profile.")
   var background = false
 
@@ -53,6 +55,9 @@ struct CreateLaunchOptions: ParsableArguments {
     stdinIsTerminal: Bool = isatty(fileno(stdin)) != 0,
     readStdin: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
   ) throws -> (launch: CreateLaunchInput?, background: Bool) {
+    if let serves, prompt == nil || serves.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "--serves requires a task ID and --prompt -.")
+    }
     guard let profile else {
       if prompt != nil || (background && !allowsBackgroundShell) {
         throw ExitError(
@@ -95,7 +100,7 @@ struct CreateLaunchOptions: ParsableArguments {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw ExitError(code: CLIErrorCode.emptyInput, message: "The kickoff prompt is empty.")
     }
-    return (CreateLaunchInput(profile: profile, prompt: text), background)
+    return (CreateLaunchInput(profile: profile, prompt: text, serves: serves), background)
   }
 }
 

@@ -5,9 +5,10 @@ Run `make acceptance` in a macOS window session. The target builds Prowl Debug a
 It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
-In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. Each of the three Mac
-test slices runs one part of the pack (`run.py --shard <index>/3`) on the Debug app that it
-built for its tests. Look for **Run coordination acceptance** in **build (0–2)** and the
+In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack has six full traces
+and 31 restart variants. Each of the three Mac test slices runs one part of the pack
+(`run.py --shard <index>/3`) on the Debug app that it built for its tests.
+Look for **Run coordination acceptance** in **build (0–2)** and the
 **acceptance-logs-…-shard<index>** artifacts. A scenario and all of its restart variants stay in one
 shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
 workflow. CI allows eight minutes for each part.
@@ -43,6 +44,8 @@ a new `signals.last.at` value. OSC status alone can change before the hook arriv
 `tasks.jsonl`.
 When the app does not start or quit in time, `sample-<run>-start-<pid>.txt` or
 `sample-<run>-quit-<pid>.txt` shows where its threads wait.
+When the app quits but a pane process stays, `survivors-<run>.txt` lists each such process and
+`sample-<run>-survivor-<pid>.txt` shows where it waits.
 Keep test data free of secrets. CI retains the logs for seven days.
 
 ## Replay a scenario
@@ -64,6 +67,12 @@ of each paste and Enter, the protected input, and the source of each event.
 a decision by the worker, returns it with a reason, and checks the new pointer.
 A stale acceptance fails. Two identical acceptances produce one event. Each quit
 variant checks the receipt for its prefix, including the first answer before return.
+The lead then gives another task to the worker. After its answer the driver closes
+the worker pane. Returning to the closed pane and moving to the giver both fail without
+an event. Moving to the backup keeps the
+ID, increments the assignment and delivers a new pointer. The lead waits for the
+backup's answer. The Swift harness also submits a late answer under the old pane ID.
+The scenario has nine writes and nine restart variants.
 
 To run one file against an existing Debug product, set `APP` to its full path and run
 

@@ -174,19 +174,36 @@ class Instance(ProwlInstance):
             require(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), image)
         return listing["items"]
 
+    def log_name(self, *parts):
+        return re.sub(r"[^A-Za-z0-9.-]+", "-", "-".join(map(str, parts)) + ".txt")
+
     def sample(self, moment):
         # Show where the app hangs. The caller raises its own error, so a failure here only prints.
         process = self.process
-        if process is None or process.poll() is not None:
-            return
-        name = re.sub(r"[^A-Za-z0-9.-]+", "-", f"sample-{self.label}-{moment}-{process.pid}.txt")
+        if process is not None and process.poll() is None:
+            self.sample_process(process.pid, moment)
+
+    def sample_process(self, pid, moment):
+        name = self.log_name("sample", self.label, moment, pid)
         try:
-            result = subprocess.run(["sample", str(process.pid), "3", "-file", self.logs / name],
+            result = subprocess.run(["sample", str(pid), "3", "-file", self.logs / name],
                                     capture_output=True, text=True, timeout=30)
             if result.returncode:
-                print(f"Could not sample the app: {result.stderr.strip()}", flush=True)
+                print(f"Could not sample process {pid}: {result.stderr.strip()}", flush=True)
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"Could not sample the app: {error}", flush=True)
+            print(f"Could not sample process {pid}: {error}", flush=True)
+
+    def record_survivors(self, pids):
+        # The app is gone, so only the process table and the samples can show what a pane process waits for.
+        try:
+            table = subprocess.run(["ps", "-ww", "-o", "pid,ppid,pgid,tty,stat,wchan,etime,user,command",
+                                    "-p", ",".join(map(str, pids))], capture_output=True, text=True, timeout=10).stdout
+            (self.logs / self.log_name("survivors", self.label)).write_text(table)
+            print(table, flush=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Could not list the processes that survived quit: {error}", flush=True)
+        for pid in pids:
+            self.sample_process(pid, "survivor")
 
     def stop(self):
         if self.process is None:
@@ -219,7 +236,12 @@ class Instance(ProwlInstance):
         for name in ("pid", "job"):
             for path in self.logs.glob(f"*/{name}"):
                 children.add(int(path.read_text()))
-        wait_for(f"Processes survived quit among {children}", lambda: not any(map(alive, children)))
+        try:
+            wait_for("Processes survived quit", lambda: not any(map(alive, children)))
+        except TimeoutError as error:
+            survivors = sorted(filter(alive, children))
+            self.record_survivors(survivors)
+            raise TimeoutError(f"{error}: {survivors} of {sorted(children)}") from None
 
     def run(self, *args, text=None, error=None):
         # send polls stdin without waiting. A child can run before communicate() writes
@@ -327,12 +349,14 @@ def validate(case):
     events, owners, receipts, read = [], {}, {}, set()
     messages, givers, versions, accepted = {}, {}, {}, set()
     used = set()
+    closed = set()
     for role, trigger in case["steps"]:
+        require(role not in closed, role)
         before = len(events)
         used.add((role, trigger))
         actions = scripts[role][trigger]
         require(actions and trigger and not trigger.startswith("[Prowl] "), trigger)
-        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize") for a in actions), actions)
+        require(role != "driver" or all(a[0] in ("hold", "dispatch", "wait", "message", "oversize", "close") for a in actions), actions)
         for action in actions:
             op, *args = action
             if op in ("dispatch", "hold"):
@@ -352,17 +376,31 @@ def validate(case):
                 require(owners.get(alias) == role and alias not in receipts and summary, action)
                 receipts[alias] = summary
                 events.append(["completed", alias])
-            elif op in ("inspect", "return", "unauthorized", "stale", "accept", "repeat-accept"):
+            elif op == "close":
+                target, = args
+                require(role == "driver" and target in roles and target not in closed, action)
+                closed.add(target)
+            elif op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
                 alias = args[0]
-                require(alias in receipts and len(args) == (2 if op == "return" else 1), action)
+                require(alias in receipts and len(args) == (2 if op in ("return", "move") else 1), action)
                 require(role == (owners[alias] if op == "unauthorized" else givers[alias]), action)
                 require((alias in accepted) == (op == "repeat-accept"), action)
-                if op == "return":
+                if op == "holder-gone":
+                    require(owners[alias] in closed, action)
+                elif op in ("return", "move"):
                     require(args[1] and versions[alias] <= 2, action)
+                    if op == "move":
+                        target, key = args[1], "[Prowl] Task"
+                        require(target in roles and target not in closed and target not in (owners[alias], role), action)
+                        require(scripts[target][key] == [["state", "working"]], action)
+                        used.add((target, key))
+                        owners[alias] = target
+                    else:
+                        require(owners[alias] not in closed, action)
                     versions[alias] += 1
                     del receipts[alias]
                     read.discard(alias)
-                    events.append(["returned", alias])
+                    events.append(["moved" if op == "move" else "returned", alias])
                 elif op == "accept":
                     accepted.add(alias)
                     events.append(["accepted", alias])
@@ -431,6 +469,7 @@ class Replay:
         self.last_send = {}
         self.senders = {}
         self.owners = {}
+        self.completers = {}
         self.prompts = {}
         self.activations = {}
         self.messages = {}
@@ -504,7 +543,7 @@ steps:
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
         require(not self.restarted or not runs & {"running", "needs_attention"}, runs)
         require(len(log) == len(self.expected), (log, self.expected))
-        for (kind, key, actor), (event, alias) in zip(log, self.expected):
+        for index, ((kind, key, actor), (event, alias)) in enumerate(zip(log, self.expected)):
             if event.startswith("message."):
                 require(kind == event and key == self.messages[alias][0], log)
                 if event == "message.held":
@@ -520,10 +559,10 @@ steps:
             elif event == "bound" and self.senders[alias] == "driver":
                 require(actor.startswith("cli:"), log)
             else:
-                source = self.senders[alias] if event in ("bound", "returned", "accepted") else self.owners[alias]
+                source = self.completers[index] if event == "completed" else self.senders[alias]
                 require(actor == "pane:" + self.panes[source], log)
         require(len(set(self.ids.values())) == len(self.ids), self.ids)
-        state = {"bound": "pending", "returned": "pending", "accepted": "completed"}
+        state = {"bound": "pending", "returned": "pending", "moved": "pending", "accepted": "completed"}
         states = {self.ids[alias]: state.get(kind, kind)
                   for kind, alias in self.expected if not kind.startswith("message.")}
         require(rows == states, (rows, states))
@@ -648,11 +687,18 @@ steps:
                                      "--summary", args[1] if op == "complete" else self.summaries[alias]])
                 elif op == "inspect":
                     commands.append(["prowl", "task", "read", self.ids[args[0]]])
-                elif op in ("return", "stale", "unauthorized", "accept", "repeat-accept"):
+                elif op in ("return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept"):
                     alias = args[0]
                     number = "1" if op == "stale" else str(self.versions[alias])
                     version = [self.ids[alias], "--assignment", number, "--submission", number]
-                    if op == "return":
+                    if op == "holder-gone":
+                        commands.append(["refuse-return", "revise", *version])
+                    elif op == "move-to-giver":
+                        commands.append(["refusal", "task", "move", *version, "--to", pane])
+                    elif op == "move":
+                        self.after_local_edit(args[1])
+                        commands.append(["prowl", "task", "move", *version, "--to", self.panes[args[1]]])
+                    elif op == "return":
                         self.after_local_edit(self.owners[alias])
                         commands.append(["return", args[1], *version])
                     else:
@@ -678,7 +724,7 @@ steps:
             self.last_send[role] = time.monotonic()
 
         for op, *args in actions:
-            if pane and op in ("inspect", "return", "stale", "unauthorized", "accept", "repeat-accept",
+            if pane and op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "stale", "unauthorized", "accept", "repeat-accept",
                                "dispatch", "complete", "replay", "legacy", "workflow", "deliver", "wait", "list"):
                 responses = wait_for(f"{role} {op}", lambda: path.exists() and command_results(path)[index:])
                 result = responses[0]
@@ -722,6 +768,7 @@ steps:
                 alias, = args
                 require(result["delivery"]["state"] == "delivered", result)
                 self.check_wait(alias, app.run("agents", "wait", "--dispatch", self.ids[alias], "--timeout", "5"))
+                self.completers[len(self.expected)] = role
                 self.expected.append(["completed", alias])
             elif op == "legacy":
                 require(result["error"]["code"] == "TASK_ID_REQUIRED", result)
@@ -737,14 +784,29 @@ steps:
                 error = result["error"]
                 require(error["code"] == "TASK_STALE_ASSIGNMENT"
                         and error["details"]["assignment"] == error["details"]["submission"] == 2, result)
-            elif op == "return":
+            elif op == "close":
+                target = self.panes[args[0]]
+                app.run("close", target, "--force")
+                wait_for("The holder did not close", lambda: all(
+                    item["pane"]["id"] != target for item in app.run("list")["items"]))
+            elif op == "move-to-giver":
+                require(result["error"]["code"] == "INVALID_ARGUMENT"
+                        and "another agent" in result["error"]["message"], result)
+            elif op == "holder-gone":
+                require(result["error"]["code"] == "TASK_HOLDER_GONE", result)
+            elif op in ("return", "move"):
                 alias, reason = args
+                if op == "move":
+                    self.owners[alias] = args[1]
+                    reason = "Reassigned by the giver."
+                require(result["target"]["pane"]["id"] == self.panes[self.owners[alias]], result)
+                require(result["status"] in ("queued", "delivered") and "queue_reason" not in result, result)
                 self.versions[alias] += 1
                 self.reasons[alias] = reason
                 del self.receipts[alias]
                 require(result["id"] == self.ids[alias] and result["state"] == "pending"
                         and result["assignment"] == self.versions[alias] and not result["replayed"], result)
-                self.expected.append(["returned", alias])
+                self.expected.append(["moved" if op == "move" else "returned", alias])
                 self.task_arrives(alias)
             elif op in ("inspect", "accept", "repeat-accept"):
                 alias, = args
@@ -760,6 +822,7 @@ steps:
                 require(result["submission"] == self.versions[args[0]], result)
                 self.check_receipt(args[0], result)
                 require(not result["replayed"], result)
+                self.completers[len(self.expected)] = role
                 self.expected.append(["completed", args[0]])
             elif op == "message":
                 self.message(*args)

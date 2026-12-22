@@ -76,7 +76,7 @@ nonisolated struct CoordinationMachine {
 }
 
 nonisolated enum TaskReviewFailure: Error, Equatable {
-  case stale, invalid, limit, holderGone, full
+  case stale, invalid, limit, holderGone, full, invalidTarget, giverTarget
   case alreadyDecided(TaskDecision)
   case failedAnswer
 }
@@ -91,15 +91,23 @@ nonisolated struct TaskChange {
 
 extension CoordinationMachine {
   func review(
-    _ input: TaskInput, caller: UUID, previousReason: String?, at now: Date
+    _ input: TaskInput, caller: UUID, previousReason: String?, at now: Date,
+    moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget }
   ) throws -> TaskChange? {
     guard var binding = snapshot.binding, var task = binding.task,
       task.giver == "pane:" + caller.uuidString
     else { throw AgentDispatchStoreError.sourceMismatch }
     let record = snapshot.record
     let sameVersion = input.assignment == task.assignment && input.submission == task.number
+    if input.action == .move, record.state == .pending, let move = task.lastMove,
+      input.assignment == move.fromAssignment, input.submission == move.submission,
+      input.destination == move.destination, task.assignment == move.fromAssignment + 1
+    {
+      return nil
+    }
     // A retry of a return can arrive before the new answer. Never apply it to that answer.
     if input.action == .return, record.state == .pending, let previous = task.submissions?.last,
+      task.lastMove == nil, previous.assignment + 1 == task.assignment,
       previous.returnBody != nil, previous.assignment == input.assignment,
       input.submission == task.submissions?.count, previousReason == input.reason
     {
@@ -121,18 +129,8 @@ extension CoordinationMachine {
       guard outcome == .succeeded else { throw TaskReviewFailure.failedAnswer }
       task.decision = .accepted
       kind = "accepted"
-    case .return:
-      guard case .completed = record, let number = task.number, let reason = input.reason else {
-        throw TaskReviewFailure.invalid
-      }
-      guard number <= 2 else { throw TaskReviewFailure.limit }
-      let name = UUID().uuidString
-      body = (name, reason)
-      task.submissions?[number - 1].returnBody = name
-      task.assignment += 1
-      task.assignedAt = now
-      next = .pending(id: record.id, createdAt: record.createdAt)
-      kind = "returned"
+    case .return, .move:
+      return try reassign(input, binding: binding, task: task, now: now, moveTarget: moveTarget)
     case .cancel:
       guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
       task.decision = .cancelled
@@ -146,5 +144,42 @@ extension CoordinationMachine {
     }
     binding.task = task
     return TaskChange(snapshot: .init(record: next, binding: binding), kind: kind, body: body)
+  }
+
+  private func reassign(
+    _ input: TaskInput, binding: AgentDispatchBinding, task: AgentDispatchBinding.Assignment,
+    now: Date, moveTarget: (String) throws -> AgentDispatchBinding
+  ) throws -> TaskChange {
+    let record = snapshot.record
+    var binding = binding
+    var task = task
+    var body: (name: String, text: String)?
+    guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
+    if case .completed = record {
+      guard let number = task.number else { throw TaskReviewFailure.invalid }
+      guard number <= 2 else { throw TaskReviewFailure.limit }
+      let name = UUID().uuidString
+      body = (name, input.reason ?? "Reassigned by the giver.")
+      task.submissions?[number - 1].returnBody = name
+    } else if input.action == .return {
+      throw TaskReviewFailure.invalid
+    }
+    if input.action == .move {
+      guard let destination = input.destination else { throw TaskReviewFailure.invalidTarget }
+      let target = try moveTarget(destination)
+      guard task.giver != "pane:" + target.surfaceID.uuidString else { throw TaskReviewFailure.giverTarget }
+      guard target.surfaceID != binding.surfaceID else { throw TaskReviewFailure.invalidTarget }
+      binding = target
+      task.lastMove = .init(fromAssignment: task.assignment, submission: input.submission, destination: destination)
+    } else {
+      task.lastMove = nil
+    }
+    task.assignment += 1
+    task.assignedAt = now
+    binding.task = task
+    let next = AgentDispatchRecord.pending(id: record.id, createdAt: record.createdAt)
+    return TaskChange(
+      snapshot: .init(record: next, binding: binding),
+      kind: input.action == .move ? "moved" : "returned", body: body)
   }
 }
