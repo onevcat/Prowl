@@ -1,6 +1,6 @@
 # 103.019 — A5b: Questions
 
-## Part 1. Ask, reply and withdraw
+## Part 1. Ask, reply and withdraw (#1293)
 
 A question belongs to two agents. The pane selects a recipient at creation.
 The agent IDs then decide who can reply and who can withdraw. A pane with a
