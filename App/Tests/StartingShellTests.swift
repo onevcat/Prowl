@@ -19,7 +19,7 @@ nonisolated struct StartingShellTests {
   }
 
   @Test func theHangupRepeatsUntilTheShellStopsIgnoringIt() throws {
-    let pane = try LoginPane(waitingIn: "trap '' HUP; ", then: "trap - HUP; exec /bin/sleep 60")
+    let pane = try LoginPane(waitingIn: "trap '' HUP; ", then: "trap - HUP; while :; do :; done")
     defer { pane.end() }
     try #require(pane.waitUntilTheShellWaits())
     var reads = 0
@@ -66,6 +66,23 @@ nonisolated struct StartingShellTests {
     #expect(!pane.hasEnded)
   }
 
+  // Ghostty also runs the `command` of its config through `login`, in the same process group.
+  @Test func aRunningCustomCommandGetsNoSignal() throws {
+    let pane = try LoginPane(waitingIn: "", then: "exec /bin/sleep 60")
+    defer { pane.end() }
+    pane.openGate()
+    try #require(
+      pane.waitUntil {
+        ProcessDetection.processGroupPIDs(pane.login).contains { pid in
+          ProcessDetection.processBSDInfo(pid: pid).flatMap(ProcessDetection.comm) == "sleep"
+        }
+      })
+
+    StartingShell.hangUp([pane.foregroundGroup], timeout: .seconds(10))
+
+    #expect(!pane.hasEnded)
+  }
+
   @Test func anOldSessionInTheLoginGroupGetsNoSignal() throws {
     let pane = try LoginPane(waitingIn: "")
     defer { pane.end() }
@@ -99,10 +116,9 @@ private nonisolated final class LoginPane: @unchecked Sendable {
   init(waitingIn prefix: String, then command: String = "exec -l /bin/zsh -f") throws {
     folder = FileManager.default.temporaryDirectory.appending(path: "prowl-login-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let path = folder.path
-    let script =
-      "\(prefix)touch '\(path)/waits'; while [ ! -e '\(path)/gate' ]; do /bin/sleep 0.02; done; "
-      + command
+    try #require(mkfifo(folder.appending(path: "gate").path, 0o600) == 0)
+    // Only shell builtins, so that no other program is in the process group.
+    let script = "\(prefix)cd '\(folder.path)'; : > waits; read _ < gate; \(command)"
     let arguments = ["/usr/bin/login", "-flp", NSUserName(), "/bin/bash", "--noprofile", "--norc", "-c", script]
     var argv = arguments.map { strdup($0) } + [nil]
     defer { for argument in argv { free(argument) } }
@@ -162,7 +178,13 @@ private nonisolated final class LoginPane: @unchecked Sendable {
   }
 
   func openGate() {
-    FileManager.default.createFile(atPath: folder.appending(path: "gate").path, contents: nil)
+    // The open fails until the shell reads the gate.
+    var gate: Int32 = -1
+    _ = waitUntil {
+      gate = open(folder.appending(path: "gate").path, O_WRONLY | O_NONBLOCK)
+      return gate >= 0
+    }
+    close(gate)
   }
 
   func closeTerminal() {

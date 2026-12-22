@@ -20,12 +20,11 @@ nonisolated enum StartingShell {
     while true {
       panes = panes.compactMap { login, group in
         let current = group()
-        guard let login else {
-          guard let current else { return (nil, group) }
-          return isStarting(current, maximumAge: maximumAge) ? (current, group) : nil
-        }
-        if let current, current != login { return nil }
-        return processes(KERN_PROC_PGRP, login).isEmpty ? nil : (login, group)
+        guard let leader = login ?? current else { return (nil, group) }
+        if let current, current != leader { return nil }
+        guard login != nil || isStarting(leader, maximumAge: maximumAge) else { return nil }
+        let members = processes(KERN_PROC_PGRP, leader)
+        return members.isEmpty || members.contains { isProgram($0, leader: leader) } ? nil : (leader, group)
       }
       guard !panes.isEmpty else { return }
       guard ContinuousClock.now < deadline else {
@@ -38,13 +37,23 @@ nonisolated enum StartingShell {
     }
   }
 
-  /// Whether the shell did not take the terminal from the session leader yet. A program that a
-  /// custom command runs without a shell never does, so only a new session counts.
+  /// Whether the shell did not take the terminal from the session leader yet. A shell script that
+  /// a custom command runs never does, so only a new session counts.
   private static func isStarting(_ leader: pid_t, maximumAge: TimeInterval) -> Bool {
     guard getsid(leader) == leader, let info = processes(KERN_PROC_PID, leader).first else { return false }
     let start = info.kp_proc.p_un.__p_starttime
     let seconds = TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000
     return Date.now.timeIntervalSince1970 - seconds < maximumAge
+  }
+
+  /// Whether `login` runs the program of a custom command, and not a shell. Such a program ends as
+  /// before, when its terminal closes. A new process has the name of its parent until `exec`.
+  private static func isProgram(_ info: kinfo_proc, leader: pid_t) -> Bool {
+    guard info.kp_proc.p_pid != leader else { return false }
+    let name = withUnsafeBytes(of: info.kp_proc.p_comm) { bytes in
+      String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8) ?? ""
+    }
+    return name != "login" && !MirrorShellPrompt.shells.contains(name)
   }
 
   /// The processes that did not exit. `proc_pidinfo` cannot read `login`, which runs as root.
