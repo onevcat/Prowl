@@ -29,7 +29,7 @@ struct TestDefaultsSuiteTests {
 
     suite.remove()
 
-    #expect(suite.defaults.object(forKey: "key") == nil)
+    #expect(suite.defaults.persistentDomain(forName: suite.name)?["key"] == nil)
     let directory = URL(filePath: suite.name).deletingLastPathComponent().path(percentEncoded: false)
     #expect(!FileManager.default.fileExists(atPath: directory))
   }
