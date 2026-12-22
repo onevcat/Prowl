@@ -273,8 +273,9 @@ def main(bundle, output):
         report |= {"seconds": round(time.monotonic() - clock), "killed": left,
                    "personal_data_changed": sorted({path for path, _ in changed}),
                    "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
-        if app and (root / "logs/cli.jsonl").exists():
-            shutil.copy2(root / "logs/cli.jsonl", output / "driver.jsonl")
+        for name in ("cli.jsonl", "app.log"):
+            if (root / "logs" / name).exists():
+                shutil.copy2(root / "logs" / name, output / name)
         (output / "report.json").write_text(json.dumps(report, indent=1))
         shutil.rmtree(root, ignore_errors=True)
         print(json.dumps(report, indent=1), flush=True)
