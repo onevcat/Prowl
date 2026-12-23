@@ -206,7 +206,7 @@ command is useful alone.
 | A5c | The nudge and excused obligations | M | A5b | Planned |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
-| T3 | Recorder and live acceptance | M | T2, A5a | [#1292 and #1297 in review](018-t3-recorder.md) |
+| T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 
 [A1a-review]: 004-worktree-create.md
@@ -1420,7 +1420,7 @@ Slices that no other slice needs. They can go into each release.
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | A1c | `prowl worktree list` | S | — | [Merged, #1267](013-worktree-list.md) |
-| A7 | Workflow run index in the store | M | A3 | [In review, #1277](016-workflow-run-index.md) |
+| A7 | Workflow run index in the store | M | A3 | [Merged, #1277](016-workflow-run-index.md) |
 | A8 | Bundled skills in Dedicated Homes | S | — | [Merged, #1274](014-a8-profile-skills.md) |
 
 ### A1c — `prowl worktree list`
