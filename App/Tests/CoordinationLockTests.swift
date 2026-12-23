@@ -152,6 +152,215 @@ struct CoordinationLockTests {
       try store.database.run("SELECT record_id FROM events WHERE kind = 'question.reminded'") == [["q"]])
   }
 
+  @Test func lockedLaunchPublishesOnlyTheCurrentOccupantAfterCommit() async throws {
+    let fixture = try RecordFixture()
+    let book = fixture.manager.agentRecords
+    let queue = fixture.manager.heldMessages
+    let reader = try Reader(fixture.root)
+    let first = try CoordinationStore.$actor.withValue("caller") { try fixture.launch() }
+    book.hookReported(sessionID: "hook", surfaceID: first)
+    fixture.reportExactSession("older", in: first)
+    book.surfaceClosed(first)
+    book.agentEnded(first)
+    book.launched(RecordFixture.plan(fixture.profileID), surfaceID: first, in: RecordFixture.worktree)
+    fixture.reportExactSession("next", in: first)
+    fixture.reportExactSession("next", in: first)
+    book.hookReported(sessionID: "changed", surfaceID: first)
+    book.hookReported(sessionID: "next", surfaceID: first)
+    #expect(queue.isRetrying)
+    #expect(book.agentID(surfaceID: first) == nil)
+    #expect(book.agentIDsBySurfaceID.isEmpty)
+    #expect(fixture.owner.inboxOwner(at: first) == nil)
+    #expect(try fixture.events().isEmpty)
+    reader.release()
+    await queue.flushAll()
+    await queue.flushAll()
+
+    let old = try #require(try fixture.owner.agents(state: .gone).first)
+    let current = try #require(book.agentID(surfaceID: first))
+    #expect(old.goneReason == .paneClosed)
+    #expect(old.sessionID == "hook")
+    #expect(try book.record(id: current)?.sessionID == "next")
+    #expect(fixture.owner.inboxPane(for: old.id) == nil)
+    #expect(fixture.owner.inboxOwner(at: first) == current)
+    #expect(book.agentIDsBySurfaceID == [first: current])
+    #expect(!queue.isRetrying)
+    #expect(
+      try fixture.events() == [
+        ["agent.started", "caller", old.id], ["agent.session", "app", old.id],
+        ["agent.gone", "app.pane-closed", old.id], ["agent.started", "app", current],
+        ["agent.session", "app", current], ["agent.session", "app", current],
+        ["agent.session", "app", current],
+      ])
+  }
+
+  @Test(arguments: [true, false])
+  func lockedRetirementCannotOvertakeResume(endedByCommand: Bool) async throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    let queue = fixture.manager.heldMessages
+    let id = try #require(book.agentID(surfaceID: pane))
+    book.hookReported(sessionID: "S1", surfaceID: pane)
+    let session = endedByCommand ? "S1" : "S2"
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { fixture.reportExactSession(session, in: $0) }
+    let reader = try Reader(fixture.root)
+    if !endedByCommand {
+      book.hookReported(sessionID: session, surfaceID: pane)
+      fixture.reportExactSession("stale", in: pane)
+      book.agentEnded(pane)
+    }
+    let blocked = await handler.handle(envelope: RecordFixture.resume(id))
+    #expect(blocked.error?.code == CLIErrorCode.agentsFailed)
+    #expect(queue.isRetrying)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
+    #expect(book.agentID(surfaceID: pane) == nil)
+    reader.release()
+    // The lock is gone, but the timer has not yet drained the old launch.
+    let early = await handler.handle(envelope: RecordFixture.resume(id))
+    #expect(early.error?.code == CLIErrorCode.agentsFailed)
+    #expect(fixture.launchedPanes.isEmpty)
+    await queue.flushAll()
+    let gone = try #require(try book.goneRecords()?.first)
+    #expect(gone.sessionID == session)
+    #expect(gone.goneReason == .agentExit)
+    #expect(await handler.handle(envelope: RecordFixture.resume(id)).ok)
+    await queue.flushAll()
+    let resumed = try #require(fixture.launchedPanes.first)
+    #expect(try book.record(id: id)?.state == .live)
+    #expect(book.agentIDsBySurfaceID == [resumed: id])
+    #expect(try book.record(id: id)?.lastPane == resumed.uuidString)
+    // A6a restores the identity. Inbox delivery after resume belongs to A6b.
+    #expect(fixture.owner.inboxOwner(at: resumed) == nil)
+    #expect(try fixture.events().map { $0[0] }.suffix(2) == ["agent.gone", "agent.resumed"])
+  }
+
+  @Test func aPendingFirstSessionKeepsTheTaskResumableAfterClose() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agent = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    let task = try fixture.dispatch("review", to: pane)
+
+    // Settle the dispatch before the one-second retry, even on a slow runner.
+    fixture.dispatches.pendingWrites.didQueue = {}
+    let reader = try Reader(fixture.root)
+    fixture.reportExactSession("first", in: pane)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    reader.release()
+    await RecordFixture.settle(clock)
+    let beforeRetry = try #require(try fixture.owner.agent(id: agent))
+    #expect(beforeRetry.state == .live && beforeRetry.sessionID == nil)
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
+
+    await fixture.manager.heldMessages.flushAll()
+    #expect(try fixture.owner.agent(id: agent)?.sessionID == "first")
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { fixture.reportExactSession("first", in: $0) }
+    #expect(await handler.handle(envelope: RecordFixture.resume(agent)).ok)
+    let resumed = try #require(fixture.launchedPanes.first)
+    let moved = try #require(try fixture.owner.dispatch(id: task))
+    #expect(moved.record.state == .pending && moved.binding?.surfaceID == resumed)
+    #expect(moved.binding?.task?.assignment == 2)
+    #expect(
+      try fixture.dispatchEvents(task).map { $0[0] } == ["dispatch.bound", "dispatch.interrupted", "dispatch.resumed"])
+  }
+
+  @Test func lockedCancellationHidesTheTaskAndWithdrawsOnce() async throws {
+    let fixture = try RecordFixture()
+    let owner = fixture.owner
+    let dispatches = fixture.dispatches
+    let queue = fixture.manager.heldMessages
+    let pane = try fixture.launch()
+    let receiver = try fixture.launch()
+    let other = try #require(owner.inboxOwner(at: receiver))
+    let id = try fixture.dispatch("unseen", to: pane)
+    let body = try #require(try owner.dispatch(id: id)?.binding?.task?.body)
+    owner.offerQuestion = { _ in }
+    _ = try owner.ask(id: "q", from: (pane, "Agent"), to: other, taskID: id, text: "Which?")
+    var withdrawals = 0
+    var attempts = 0
+    owner.offerQuestion = { if $0.item.kind == .withdrawal { withdrawals += 1 } }
+    queue.attempt = { _ in
+      attempts += 1
+      return .delivered
+    }
+    try queue.enqueue(
+      .init(id: id, sender: "driver", target: pane.uuidString, text: AgentDispatchPrompt.pointer(id: id), isTask: true))
+    let stream = try dispatches.observe(dispatchID: id)
+    #expect(dispatches.subscriberCount(dispatchID: id) == 1)
+    let reader = try Reader(fixture.root)
+    CoordinationStore.$actor.withValue("caller") { dispatches.cancelIssuance(dispatchID: id) }
+    dispatches.cancelIssuance(dispatchID: id)
+    #expect(queue.isRetrying)
+    withExtendedLifetime(stream) { #expect(dispatches.subscriberCount(dispatchID: id) == 0) }
+    #expect(dispatches.pendingDispatches(surfaceID: pane).isEmpty)
+    #expect(dispatches.snapshot(dispatchID: id) == nil)
+    #expect(try owner.dispatch(id: id) == nil)
+    #expect(throws: AgentDispatchStoreError.notFound) { try dispatches.observe(dispatchID: id) }
+    #expect(try owner.readBody(body) == "unseen")
+    #expect(try owner.question(id: "q").state == .open)
+    #expect(withdrawals == 0)
+    reader.release()
+    #expect(throws: QuestionFailure.invalidTask) {
+      try owner.ask(id: "late", from: (pane, "Agent"), to: other, taskID: id, text: "Late")
+    }
+    let next = try fixture.dispatch("new", to: pane)
+    await queue.flushAll()
+    await queue.flushAll()
+    #expect(!queue.isRetrying)
+    #expect(try owner.question(id: "q").state == .withdrawn)
+    #expect(withdrawals == 1)
+    #expect(attempts == 0)
+    #expect(throws: (any Error).self) { try owner.readBody(body) }
+    #expect(try fixture.dispatchEvents(id) == [["dispatch.bound", "app"], ["dispatch.cancelled", "caller"]])
+    #expect(try owner.database.run("SELECT id FROM dispatches") == [[next]])
+    #expect(dispatches.pendingDispatches(surfaceID: pane).map { $0.record.id } == [next])
+  }
+
+  @Test func aCancelledDispatchDoesNotBecomeInterruptedOnReopen() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    do {
+      let owner = try CoordinationStore(baseDirectory: root)
+      let dispatches = AgentDispatchStore(coordination: owner)
+      let manager = WorktreeTerminalManager(
+        runtime: GhosttyRuntime(), agentDispatchStore: dispatches, skipsSurfaceCreationForTesting: true)
+      let id = try dispatches.issue().record.id
+      let target = TabTarget(
+        worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
+        tab: TabTargetTab(id: "tab", title: "Tab", selected: true),
+        pane: TabTargetPane(id: pane.uuidString, title: "Pane", cwd: "/repo", focused: true))
+      try dispatches.bind(dispatchID: id, binding: .init(surfaceID: pane, target: target, evidenceEpoch: UUID()))
+      let reader = try Reader(root)
+      dispatches.cancelIssuance(dispatchID: id)
+      await manager.heldMessages.flushAll()
+      #expect(manager.heldMessages.isRetrying)
+      reader.release()
+      await manager.heldMessages.flushAll()
+      #expect(!manager.heldMessages.isRetrying)
+    }
+    #expect(try eventsAfterRestart().map { $0[0] } == ["dispatch.bound", "dispatch.cancelled"])
+  }
+
+  @Test func aRejectedStartDoesNotBlockOtherWrites() async throws {
+    let fixture = try RecordFixture()
+    try fixture.execute(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'agent.started'
+      BEGIN SELECT RAISE(ABORT, 'rejected'); END
+      """)
+    let queue = fixture.manager.heldMessages
+    let pane = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    book.hookReported(sessionID: "ignored", surfaceID: pane)
+    #expect(!queue.isRetrying)
+    #expect(book.agentID(surfaceID: pane) == nil)
+    try fixture.execute("DROP TRIGGER refuse")
+    let next = try fixture.launch()
+    await queue.flushAll()
+    let id = try #require(book.agentID(surfaceID: next))
+    #expect(try fixture.events() == [["agent.started", "app", id]])
+  }
+
   @Test func lockedWriteReportsTheSQLiteCode() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try CoordinationStore(baseDirectory: root)

@@ -70,13 +70,22 @@ short. Opening waits up to 1 second for each write, because a failure there leav
 session without a durable store. A failed SQLite call throws `SQLiteFailure`, and the log shows
 the SQLite result code.
 
-`CoordinationPendingWrites` keeps a write that records something that already happened: a message
-that left its queue, or a submitted inbox pointer. No caller can repeat such a write. If a lock
-stops it, it stays in memory in order and the queue's timer tries it again each second. The writes
+The terminal manager shares one `CoordinationPendingWrites` queue across held messages, inbox
+pointers, agent records and cancellations of undelivered dispatches. Each write records something
+that already happened. If a lock stops it, the queue keeps it in memory with its original actor.
+The held-message timer tries the writes in order each second, even with no messages. The writes
 behind it do not wait for the lock themselves, so one long read costs one wait each second, not
 one for each write. Each write commits on its own, and work that needs the commit goes after the
 transaction. Quitting before the retry succeeds loses the write. For a held message, the next
 owner then records `message.dropped` with the actor `app.restart`.
+
+Cancelling an unbound reservation only removes it from memory. After binding, cancellation
+immediately releases the pane and ends subscriptions. Receipt and question lookups ignore the
+old ID. Only the transaction retries. It deletes the pending row, records `dispatch.cancelled`
+and withdraws open questions together. A commit releases the withdrawal notices and allows
+cleanup of the prompt file. Nothing sends the task pointer again. A different database error
+is logged and the row stays hidden for this run. If the app quits with the row still pending,
+the next owner interrupts it as usual.
 
 WAL would let a commit pass its readers. It changes the user's file, adds two companion files and,
 with the system defaults, can lose the last commits on power loss. The readers are rare and

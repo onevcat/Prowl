@@ -79,7 +79,7 @@ final class HeldMessageQueue {
   private var submitting: [String: Set<String>] = [:]
   // Once Enter has been sent or a message has left its queue, a failed commit retries only the
   // write in this process.
-  private let pendingWrites = CoordinationPendingWrites()
+  private let pendingWrites: CoordinationPendingWrites
   private var flushing: Set<String> = []
   private var retry: Task<Void, Never>?
 
@@ -123,12 +123,15 @@ final class HeldMessageQueue {
   }
 
   init(
-    store: CoordinationStore?, clock: any Clock<Duration> = ContinuousClock(),
+    store: CoordinationStore?, pendingWrites: CoordinationPendingWrites = CoordinationPendingWrites(),
+    clock: any Clock<Duration> = ContinuousClock(),
     collect: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(150)) }
   ) {
     self.store = store
     self.clock = clock
     self.collect = collect
+    self.pendingWrites = pendingWrites
+    pendingWrites.didQueue = { [weak self] in self?.startRetrying() }
   }
 
   /// A message or a delivery acknowledgement is still outstanding.
@@ -490,7 +493,8 @@ final class HeldMessageQueue {
   private func commitSubmission(_ pointer: Message) {
     turns[pointer.target]?.delivered(pointer.id, at: .now)
     guard let recipient = pointer.recipient, let store else { return }
-    save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) { [weak self] in
+    pendingWrites.save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) {
+      [weak self] in
       try store.markInboxDelivered(id: pointer.id, for: recipient)
       #if DEBUG
         self?.checkpoint?.reached(.delivered)
@@ -504,19 +508,11 @@ final class HeldMessageQueue {
     let failure = "Could not advance questions at turn end."
     do {
       try store?.questionTurnEnded(for: owner, except: kept, isSubmitted: pendingWrites.contains) { gate, write in
-        save(id: "turn:" + gate, onFailure: failure, write)
+        pendingWrites.save(id: "turn:" + gate, onFailure: failure, write)
       }
     } catch {
       heldMessageLogger.warning(failure, error: error)
     }
-  }
-
-  private func save(
-    id: String, onFailure failure: String, retry rule: CoordinationPendingWrites.RetryRule = .afterLock,
-    _ write: @escaping () throws -> Void
-  ) {
-    pendingWrites.save(id: id, onFailure: failure, retry: rule, write)
-    if !pendingWrites.isEmpty { startRetrying() }
   }
 
   func flushAll() async {
@@ -555,7 +551,7 @@ final class HeldMessageQueue {
     }
     guard message.recipient == nil, let store else { return }
     // Until this commits, the row looks held, and the next owner would record it as dropped by a restart.
-    save(id: message.id, onFailure: "Could not remove a held message from the store.") {
+    pendingWrites.save(id: message.id, onFailure: "Could not remove a held message from the store.") {
       try store.removeHeldMessage(id: message.id, exit: exit)
     }
   }

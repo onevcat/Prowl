@@ -56,9 +56,10 @@ How to use them is in the [acceptance manual](acceptance.md#live-run).
 ### The lead gets goals, not commands
 
 The prompt says which agent gets which task, that both tasks go out before either is finished, and that
-the lead must end its turn and be told about the answers. It names no command. Thus the run also tests the
-`prowl-cli` skill of the build, which the script copies into the test repository. When a run fails because
-an agent did not follow the skill, change the skill or the product, not the prompt.
+the lead must end its turn and be told about the answers. Since run 10 it also says that the lead decides
+whether the answers are good enough. It names no command. Thus the run also tests the `prowl-cli` skill of
+the build, which the script copies into the test repository. When a run fails because an agent did not follow
+the skill, change the skill or the product, not the prompt.
 
 The order of the answers does not depend on time: the check of the first worker waits for a file, and the
 script makes that file after the lead has read the other answer and ended its turn.
@@ -89,6 +90,11 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
 | 5 | After #1294 | 47 s. Pass. This is the recording in the repository |
 | 6 | After #1299 | 57 s. Pass |
 | 7 | After #1299 | 633 s. Pass, after a person closed the update prompt of Codex. The lead wrote no `FINAL` line |
+| 8 | After #1304 | 74 s. Pass |
+| 9 | After #1304 | 51 s. Pass |
+| 10 | After #1304, new prompt | 64 s. Pass, but the lead returned two correct answers. The lead wrote no `FINAL` line |
+| 11 | After #1304, new prompt | 56 s. Pass |
+| 12 | After #1304, new prompt | 55 s. Pass |
 
 - **`--notify`** was missing in one of two runs with the old skill, and present in both runs with the new
   example (#1294). The sample is small.
@@ -100,6 +106,21 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
   and left that to the person. In run 7 it did not accept the second answer, because the task showed one
   changed file. That file was the release file of the script, which both runs had, so the second answers are
   weak evidence about the notice. The file is now in `.git`, where it does not count as a change.
+- **Amendment 021 did not make the lead decide.** In runs 8 and 9 it checked three of the four answers with
+  `task read`, and it accepted and returned none. The notices said "Decide yourself", and no task had a changed
+  file. The lead gave the reason: the user had not asked for a decision. In run 8 it "left it undecided, since
+  you asked for the result and not to accept the task". In run 9 it said that the request was only for the last
+  line and not for a decision on behalf of the user, and it asked the user what to do. It seems that this model
+  does not take the text of a tool as permission from the user.
+- **With explicit permission, the lead made a decision on all six answers in three runs.** From run 10 on, the
+  prompt has one more sentence: "You decide whether their answers are good enough." The lead checked each answer
+  and used the commands from the notice. The sample is small: one lead model, one simple task, and no run
+  without the notice or the skill.
+- **A decision can be wrong.** In run 10 the lead returned both answers. They were "Docs checked" and "Tests
+  checked", which are the real last lines, but the lead said that they were not. In runs 11 and 12 it accepted
+  all four answers. The script ended run 10 before the workers answered again.
+- **Runs 11 and 12 have the same steps.** They can replace the recording in the repository, but the runner and
+  the Swift harness must first support a task that has a notice for its answer and a notice for its decision.
 - **A pass means that the recording is complete.** The script checks that the lead read both answers and ended
   its turn. It does not check the decisions or the `FINAL` line.
 - **A new version of Codex stops the start** with an update prompt. The script did not know that prompt in
