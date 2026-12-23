@@ -1,6 +1,6 @@
 # A6b — Items follow the agent
 
-## Part 1. Recovering a task or an inbox
+## Part 1. Recovering a task or an inbox (#1314)
 
 A person explicitly resumes a saved agent. The existing runtime and exact-session checks in
 [011](011-a6a-agent-resume.md) still apply. An unsupported runtime points the giver to `prowl task move`.
