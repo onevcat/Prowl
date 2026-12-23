@@ -650,8 +650,24 @@ final class WorktreeTerminalManager {
     case .accepted(let signal, let evidenceEpoch):
       agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: caller.surfaceID)
       noteDispatchEvidence(signal, surfaceID: caller.surfaceID, evidenceEpoch: evidenceEpoch)
+      if signal.kind == .turnEnded { noteTurnEnd(input.signal, surfaceID: caller.surfaceID) }
       return true
     }
+  }
+
+  /// A hook that waited for its session (`activatedSignals`) does not come here: the display
+  /// already counted that turn, and a newer one can run.
+  private func noteTurnEnd(_ hook: AgentNativeHookSignal, surfaceID: UUID) {
+    let end: AgentTurnEnd =
+      if hook.reportsFailure {
+        .failed
+      } else {
+        states.values.contains { $0.isComposerClearForTurnEnd(surfaceID: surfaceID) } ? .finished : .interrupted
+      }
+    heldMessages.hookEndedTurn(
+      surfaceID.uuidString,
+      turn: .init(session: hook.sessionID, id: hook.turnID, hasBackgroundWork: hook.hasBackgroundWork == true),
+      end: end)
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the
@@ -1165,9 +1181,11 @@ final class WorktreeTerminalManager {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
       heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState) {
-        if case .programStatus(let status) = entry.stateDecision?.reason, status != .done { return false }
-        guard let state, entry.remote == nil else { return false }
-        return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID)
+        if case .programStatus(let status) = entry.stateDecision?.reason, status != .done {
+          return status == .error ? .failed : .interrupted
+        }
+        guard let state, entry.remote == nil else { return .interrupted }
+        return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID) ? .finished : .interrupted
       }
       agentRecords.detected(entry)
       #if DEBUG

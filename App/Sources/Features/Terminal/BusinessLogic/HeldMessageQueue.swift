@@ -71,8 +71,10 @@ final class HeldMessageQueue {
   private let clock: any Clock<Duration>
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
-  private var questionTurns = CoordinationMachine.QuestionTurns()
-  private var working: Set<String> = []
+  private var turns: [String: AgentTurnTracker] = [:]
+  /// Items typed into a running turn. The runtime can keep them in its own queue, so a hook that
+  /// ends this turn does not prove that the agent saw them.
+  private var typedDuringTurn: [String: Set<String>] = [:]
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
@@ -276,20 +278,41 @@ final class HeldMessageQueue {
 
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
-    _ target: String, state: AgentDisplayState, canCountQuestionTurn: () -> Bool = { true }
+    _ target: String, state: AgentDisplayState, turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
-    if questionTurns.ended(target, state: state), let owner = inboxOwner(target) {
-      advanceQuestions(for: owner, canCount: canCountQuestionTurn)
+    if let end = turns[target, default: .init()].displayed(state, end: turnEnd) { turnEnded(target, end) }
+    if state == .idle || state == .done { typedDuringTurn[target] = nil }
+    flushSoon(target)
+  }
+
+  /// The hook of the runtime reports the end of a turn.
+  func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+    let end = turns[target, default: .init()].hookEnded(turn, end: end)
+    let typed = typedDuringTurn.removeValue(forKey: target) ?? []
+    // With an unread line, the runtime can have another turn to do.
+    guard let end, !hasUnread(typed, target) else { return }
+    turnEnded(target, end)
+    flushSoon(target)
+  }
+
+  private func hasUnread(_ typed: Set<String>, _ target: String) -> Bool {
+    guard !typed.isEmpty, let store, let owner = inboxOwner(target) else { return false }
+    do {
+      return try store.unreadInbox(for: owner).contains { typed.contains($0.id) }
+    } catch {
+      heldMessageLogger.warning("Could not check the lines of a turn.", error: error)
+      return true
     }
-    switch state {
-    case .working: working.insert(target)
-    case .blocked: break
-    case .idle, .done:
-      if working.remove(target) != nil, let pending = awaitingTurnEnd.removeValue(forKey: target) {
-        dueReminders[target, default: []].append(contentsOf: pending)
-        startRetrying()
-      }
-    }
+  }
+
+  private func turnEnded(_ target: String, _ end: AgentTurnEnd) {
+    if end == .finished, let owner = inboxOwner(target) { advanceQuestions(for: owner) }
+    guard let pending = awaitingTurnEnd.removeValue(forKey: target) else { return }
+    dueReminders[target, default: []].append(contentsOf: pending)
+    startRetrying()
+  }
+
+  private func flushSoon(_ target: String) {
     guard holds(target: target) else { return }
     Task { [weak self] in await self?.flush(target) }
   }
@@ -465,6 +488,7 @@ final class HeldMessageQueue {
   }
 
   private func commitSubmission(_ pointer: Message) {
+    if turns[pointer.target]?.isRunning == true { typedDuringTurn[pointer.target, default: []].insert(pointer.id) }
     guard let recipient = pointer.recipient, let store else { return }
     save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) { [weak self] in
       try store.markInboxDelivered(id: pointer.id, for: recipient)
@@ -476,10 +500,10 @@ final class HeldMessageQueue {
 
   /// A turn ends once, so a lock must not lose it. The write waits behind a delivery that the
   /// same lock stopped, because the turn counts only after that delivery.
-  private func advanceQuestions(for owner: String, canCount: () -> Bool) {
+  private func advanceQuestions(for owner: String) {
     let failure = "Could not advance questions at turn end."
     do {
-      try store?.questionTurnEnded(for: owner, canCount: canCount, isSubmitted: pendingWrites.contains) { gate, write in
+      try store?.questionTurnEnded(for: owner, isSubmitted: pendingWrites.contains) { gate, write in
         save(id: "turn:" + gate, onFailure: failure, write)
       }
     } catch {
@@ -509,8 +533,8 @@ final class HeldMessageQueue {
   }
 
   private func drop(_ target: String, cause: String) {
-    working.remove(target)
-    questionTurns.clear(target)
+    turns[target] = nil
+    typedDuringTurn[target] = nil
     awaitingTurnEnd[target] = nil
     dueReminders[target] = nil
     collectingNotices.remove(target)

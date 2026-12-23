@@ -53,7 +53,7 @@ struct QuestionTests {
     store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
     func turn(clear: Bool = true) {
       queue.targetChanged(target, state: .working)
-      queue.targetChanged(target, state: .done) { clear }
+      queue.targetChanged(target, state: .done) { clear ? .finished : .interrupted }
       queue.targetChanged(target, state: .idle)
     }
     turn()
@@ -88,6 +88,53 @@ struct QuestionTests {
     let mail = try store.unreadInbox(for: "a")
     #expect(mail.map(\.kind) == [.noAnswer, .message])
     #expect(mail.last?.question?.id == "q")
+  }
+
+  /// Claude Code shows `working` until its background shell ends, long after its own turn.
+  @Test func aBackgroundShellDoesNotDelayTheReminder() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.readInbox(id: "q", for: "b")
+    let target = try #require(store.inboxPane(for: "b")).uuidString
+    let queue = HeldMessageQueue(store: store, collect: {})
+    queue.attempt = { _ in .delivered }
+    store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    func end(_ id: String, _ end: AgentTurnEnd = .finished) {
+      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hasBackgroundWork: true), end: end)
+    }
+
+    queue.targetChanged(target, state: .working)
+    end("1", .failed)
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+    end("2")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+    await queue.flushAll()
+    end("2")
+    #expect(try store.unreadInbox(for: "a").isEmpty)
+    end("3")
+    #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
+  }
+
+  /// Claude Code queues a line that arrives during a turn, and that turn can end before it.
+  @Test(arguments: [false, true]) func aTurnThatRanBeforeTheQuestionDoesNotCount(isRead: Bool) async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let target = try #require(store.inboxPane(for: "b")).uuidString
+    let queue = HeldMessageQueue(store: store, collect: {})
+    queue.attempt = { _ in .delivered }
+    func end(_ id: String) {
+      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hasBackgroundWork: true), end: .finished)
+    }
+
+    queue.targetChanged(target, state: .working)
+    let item = try #require(try store.unreadInbox(for: "b").first)
+    queue.offerNotice(.init(recipient: "b", item: item, body: "Which?"))
+    await queue.flushAll()
+    if isRead { _ = try store.readInbox(id: "q", for: "b") }
+    end("1")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [isRead ? .reminder : .question])
+    end("2")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
   }
 
   @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {

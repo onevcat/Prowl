@@ -67,7 +67,7 @@ the paste. The stub runs the bundled CLI as a child process for each command.
 | `["accept", "x"]`, `["repeat-accept", "x"]` | Accept the current success and verify a retry has no effect. |
 | `["legacy", "y"]` | Try an ID-less completion and verify the refusal lists Y. |
 | `["workflow", "step"]`, `["deliver", "step"]` | Start the local workflow and deliver its brief. |
-| `["state", "working"]` | Report working, idle, permission, background, done or error. |
+| `["state", "working"]` | Report working, idle, permission, background, shell, done or error. `background` shows done and `shell` shows working while a job of the ended turn runs. |
 | `["draft", "keep this"]`, `["exit"]` | Fill the composer or leave the pane shell running without a stub. The stub exits without a session end, so the end of its launch interrupts each pending task of the role (`interrupted`). |
 | `["close", "worker"]` | The driver closes the pane of the role. Each pending task of the role becomes `interrupted`. |
 | `["resume", "worker"]` | The driver runs `prowl agents resume` with the agent ID of the role. The new pane becomes the pane of the role, and each interrupted task of the role is `resumed` there at the next assignment. A `resume` action of a pane role keeps its A4b meaning. |

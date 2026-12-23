@@ -99,11 +99,9 @@ when the turn ended, and it runs after a delivery that the same lock stopped.
 When it runs, it does nothing if the question closed, has an open child, or
 has a different gate.
 
-A5c will replace `CoordinationMachine.Question.nextAction` and
-`CoordinationMachine.QuestionTurns` with common obligation rules and
-deduplication by session and turn. Today each pane must show renewed work
-before another end counts. A permission prompt interrupts this observation.
-Drafts, OSC errors and resets do not count. There is no new timer. A6b
+[A5c](022-nudges.md) replaced the first way to find the end of a turn. Its part 2
+will replace `CoordinationMachine.Question.nextAction` with common obligation
+rules. Drafts, errors of the runtime and resets do not count. There is no new timer. A6b
 will restore inbox routing when an agent resumes.
 
 Both traces forward a worker's question through a peer to the lead. The

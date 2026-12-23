@@ -1314,7 +1314,8 @@ class QuestionReplay(Replay):
         original = self.ids[question]
         role, asker = self.parties[original]
         parent = self.questions[original][6]
-        self.write_script(role, "finish", [["state", "done"]])
+        # A background shell keeps the pane working, but the turn of the agent ended.
+        self.write_script(role, "finish", [["state", "shell" if op == "remind" else "done"]])
         self.app.send(self.panes[role], "finish")
         # The reminder can start another turn before we see the done badge.
         def next_item():
@@ -1368,7 +1369,8 @@ class QuestionReplay(Replay):
             self.log.append(("question.withdrawn", key, lead))
         elif op == "dispatch":
             self.after_local_edit("worker")
-            result = self.command("lead", ["dispatch", self.panes["worker"], args[0]])
+            # The lead rests, so its next line starts a turn and does not join one.
+            result = self.command("lead", ["dispatch", self.panes["worker"], args[0]], "idle")
             self.ids[alias] = result["dispatch"]["id"]
             self.owners[alias], self.senders[alias] = "worker", "lead"
             self.versions[alias], self.prompts[alias] = 1, args[0]

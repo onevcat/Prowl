@@ -6,23 +6,6 @@ nonisolated enum QuestionFailure: Error, Equatable {
 }
 
 extension CoordinationMachine {
-  /// Temporary until A5c provides a shared turn identity. A permission prompt
-  /// interrupts the observation; only renewed work can finish a turn.
-  struct QuestionTurns {
-    private var working: Set<String> = []
-
-    mutating func ended(_ target: String, state: AgentDisplayState) -> Bool {
-      switch state {
-      case .working: working.insert(target)
-      case .blocked: clear(target)
-      case .done, .idle: return working.remove(target) != nil
-      }
-      return false
-    }
-
-    mutating func clear(_ target: String) { working.remove(target) }
-  }
-
   enum QuestionAction { case remind, noAnswer }
 
   /// Delivery and read receipts do not settle the obligation to answer.
@@ -173,11 +156,11 @@ extension CoordinationStore {
   /// `save` runs one obligation, now or after a lock. Each one stands alone: a missing body must
   /// not block a different question.
   func questionTurnEnded(
-    for agent: String, canCount: () -> Bool = { true }, isSubmitted: (String) -> Bool = { _ in false },
+    for agent: String, isSubmitted: (String) -> Bool = { _ in false },
     save: (_ gate: String, _ write: @escaping () throws -> Void) throws -> Void = { try $1() }
   ) throws {
     let due = try obligations(of: agent).filter { $0.hasArrived || isSubmitted($0.gate) }
-    guard !due.isEmpty, canCount() else { return }
+    guard !due.isEmpty else { return }
     var firstFailure: (any Error)?
     for obligation in due {
       do {
