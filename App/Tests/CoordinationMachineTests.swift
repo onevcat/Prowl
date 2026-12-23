@@ -488,9 +488,9 @@ private final class CoordinationHarness {
           }
           owners[alias] = action[2]
           assignments[alias] = bindings[action[2]]
-          states[action[2]] = "working"
           #expect(data.target == bindings[action[2]]?.target)
         }
+        states[try #require(owners[alias])] = "working"
         #expect(data.status == .delivered && data.queueReason == nil)
         #expect(data.assignment == 2 && data.submission == nil)
         #expect(data.reason == (moving ? "Reassigned by the giver." : action[2]))
