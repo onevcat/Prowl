@@ -445,8 +445,14 @@ struct ConfigSyncWatchTests {
       }
     }
     defer { writer.cancel() }
-    var iterator = changes.makeAsyncIterator()
-    #expect(await iterator.next() == .state)
+    // The folder `config/` was made just before the stream started, and FSEvents can still
+    // report that. The first event is then `.config`; the change in state follows it.
+    var reported: ConfigSyncChange?
+    for await change in changes where change == .state {
+      reported = change
+      break
+    }
+    #expect(reported == .state)
   }
 
   @Test(.timeLimit(.minutes(1))) func reportsAConfigThatARenamePutsInPlace() async throws {
