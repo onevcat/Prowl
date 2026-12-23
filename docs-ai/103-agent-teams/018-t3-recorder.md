@@ -112,12 +112,12 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
   you asked for the result and not to accept the task". In run 9 it said that the request was only for the last
   line and not for a decision on behalf of the user, and it asked the user what to do. It seems that this model
   does not take the text of a tool as permission from the user.
-- **With permission from the user the lead decides.** From run 10 on, the prompt has one more sentence: "You
-  decide whether their answers are good enough." In runs 10 to 12 the lead checked and decided all six answers,
-  with the commands from the notice. Thus the notice and the skill are sufficient when the user gives the
-  decision to the lead. The sample is small, and it has one model and one simple task.
+- **With explicit permission, the lead made a decision on all six answers in three runs.** From run 10 on, the
+  prompt has one more sentence: "You decide whether their answers are good enough." The lead checked each answer
+  and used the commands from the notice. The sample is small: one lead model, one simple task, and no run
+  without the notice or the skill.
 - **A decision can be wrong.** In run 10 the lead returned both answers. They were "Docs checked" and "Tests
-  checked", which are the real last lines, but the lead took them for summaries. In runs 11 and 12 it accepted
+  checked", which are the real last lines, but the lead said that they were not. In runs 11 and 12 it accepted
   all four answers. The script ended run 10 before the workers answered again.
 - **Runs 11 and 12 have the same steps.** They can replace the recording in the repository, but the runner and
   the Swift harness must first support a task that has a notice for its answer and a notice for its decision.
