@@ -42,13 +42,13 @@ struct TaskAdjudicationTests {
       try storage.forwardQuestion(id: "q", by: "bottom", sender: "Bottom")
     }
     _ = try storage.readInbox(id: "q", for: "peer")
-    try storage.questionTurnEnded(for: "peer")
+    try storage.turnEnded(for: "peer")
     let reminder = try #require(try storage.unreadInbox(for: "peer").first)
     if action == "unsent" {
       let child = try storage.forwardQuestion(id: "q", by: "peer", sender: "Peer")
       #expect(try storage.unreadInbox(for: "peer", forDelivery: true).isEmpty)
       _ = try storage.withdrawQuestion(id: child.id, by: "peer")
-      try storage.questionTurnEnded(for: "peer")
+      try storage.turnEnded(for: "peer")
       let replacement = try #require(try storage.unreadInbox(for: "peer").first)
       #expect(replacement.id != reminder.id && replacement.kind == .reminder)
       return
@@ -65,8 +65,8 @@ struct TaskAdjudicationTests {
       try storage.forwardQuestion(id: top.id, by: "lead", sender: "Lead")
     }
     for _ in 0..<2 {
-      try storage.questionTurnEnded(for: "middle")
-      try storage.questionTurnEnded(for: "peer")
+      try storage.turnEnded(for: "middle")
+      try storage.turnEnded(for: "peer")
     }
     #expect(try storage.unreadInbox(for: "middle").isEmpty)
     #expect(try storage.unreadInbox(for: "bottom").isEmpty)
@@ -83,17 +83,19 @@ struct TaskAdjudicationTests {
       _ = try storage.replyToQuestion(id: child.id, by: "middle", sender: "Middle", text: "Done")
     } else {
       _ = try storage.withdrawQuestion(id: top.id, by: "middle")
-      try storage.questionTurnEnded(for: "middle")
+      try storage.turnEnded(for: "middle")
       let nudge = try #require(try storage.unreadInbox(for: "middle").first)
       try storage.markInboxDelivered(id: nudge.id, for: "middle")
-      try storage.questionTurnEnded(for: "middle")
+      try storage.turnEnded(for: "middle")
     }
-    try storage.questionTurnEnded(for: "peer")
+    #expect(try storage.unreadInbox(for: "peer").map(\.kind) == [action == "resume" ? .reply : .noAnswer])
+    // The rule starts again after the wait.
+    try storage.turnEnded(for: "peer")
     #expect(try storage.question(id: "q").state == .open)
-    let outcome = try #require(try storage.unreadInbox(for: "peer").first)
-    #expect(outcome.kind == (action == "resume" ? .reply : .noAnswer))
-    try storage.markInboxDelivered(id: outcome.id, for: "peer")
-    try storage.questionTurnEnded(for: "peer")
+    let second = try #require(try storage.unreadInbox(for: "peer").last)
+    #expect(second.kind == .reminder && second.id != reminder.id)
+    try storage.markInboxDelivered(id: second.id, for: "peer")
+    try storage.turnEnded(for: "peer")
     #expect(try storage.question(id: "q").state == .noAnswer)
   }
 
@@ -512,9 +514,9 @@ struct TaskAdjudicationTests {
   private let giver = UUID()
   private let worker = TaskAdjudicationTests.binding("worker")
 
-  private static func binding(_ name: String) -> AgentDispatchBinding {
+  static func binding(_ name: String, surfaceID: UUID = UUID()) -> AgentDispatchBinding {
     AgentDispatchBinding(
-      surfaceID: UUID(),
+      surfaceID: surfaceID,
       target: TabTarget(
         worktree: TabTargetWorktree(id: "wt", name: "main", path: "/repo", rootPath: "/repo", kind: "git"),
         tab: TabTargetTab(id: "tab", title: "Worker", selected: true),

@@ -56,14 +56,24 @@ final class InboxCommandTests: XCTestCase {
       id: "i2", kind: .moved, sender: "Prowl", wake: true, task: .init(id: "j2", assignment: 1, submission: nil))
     let beforeAnswer = try encoded("inbox", InboxListPayload(items: [moved]))
     XCTAssertTrue(try schema.validate(instance: beforeAnswer).isValid)
-    XCTAssertFalse(try schema.validate(instance: beforeAnswer.replacingOccurrences(of: "moved", with: "submission")).isValid)
+    XCTAssertFalse(
+      try schema.validate(instance: beforeAnswer.replacingOccurrences(of: "moved", with: "submission")).isValid)
+    var late = InboxItem(
+      id: "i3", kind: .noAction, sender: "Prowl", wake: true, task: .init(id: "j1", assignment: 1, submission: nil))
+    late.undecided = .init(id: "j2", assignment: 2, submission: 1)
+    XCTAssertTrue(try schema.validate(instance: encoded("inbox", InboxListPayload(items: [late]))).isValid)
+    late.undecided = .init(id: "j2", assignment: 2, submission: nil)
+    XCTAssertFalse(try schema.validate(instance: encoded("inbox", InboxListPayload(items: [late]))).isValid)
     XCTAssertEqual(
       OutputRenderer.inboxReadText(.init(item: moved, body: "Stop.")),
       "i2  moved from Prowl\nTask j2, assignment 1\nStop.")
     let list = try encoded("inbox", InboxListPayload(items: [item]))
     XCTAssertTrue(try schema.validate(instance: list).isValid)
     XCTAssertFalse(try schema.validate(instance: list.replacingOccurrences(of: "queued", with: "bad")).isValid)
-    XCTAssertFalse(try schema.validate(instance: list.replacingOccurrences(of: #""wake":false"#, with: #""wake":false,"body":"text""#)).isValid)
+    XCTAssertFalse(
+      try schema.validate(
+        instance: list.replacingOccurrences(of: #""wake":false"#, with: #""wake":false,"body":"text""#)
+      ).isValid)
     item.state = .read
     let read = try encoded("inbox.read", InboxReadPayload(item: item, body: "Accepted"))
     XCTAssertTrue(try schema.validate(instance: read).isValid)

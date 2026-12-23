@@ -583,6 +583,44 @@ struct MessageCommandHandlerTests {
     #expect(try store.database.run("SELECT id FROM inbox_items").count == 2)
   }
 
+  /// The agent works with an empty composer, so the task line does not wait in the queue.
+  @Test func aTurnDoesNotCountForATaskThatArrivedDuringIt() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = fixture.target.paneID
+    let giver = UUID()
+    try fixture.registerInbox(in: store)
+    store.locateInbox(agentID: "giver", at: giver)
+    fixture.tasks.liveAgentID = { [weak store] in store?.inboxOwner(at: $0) }
+    let handler = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(fixture.target) }, queue: fixture.queue,
+      conditionSnapshot: { _ in self.snapshot(status: .working) },
+      issueDispatch: { _, _ in
+        do {
+          return .success(
+            try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+              try fixture.issueTask(holder: "worker", notify: true)
+            })
+        } catch { return .failure(.bindingMissing) }
+      },
+      deliverPrompt: { _, _, _, _ in .submitted(replacedDraft: nil) })
+    func endTurn(_ id: String) throws -> [[String]] {
+      let turn = AgentTurnTracker.Turn(session: "s", id: id, hookStartedAt: .now)
+      fixture.queue.hookEndedTurn(pane, turn: turn, end: .finished)
+      return try store.database.run("SELECT kind FROM events WHERE kind LIKE 'task.%'")
+    }
+    fixture.queue.targetChanged(pane, state: .working, hookCountsTurns: true)
+    let response = await handler.handle(
+      envelope: CommandEnvelope(
+        output: .json, command: .agentsDispatch(.init(pane: pane, prompt: "new", notify: true))))
+    let receipt = try #require(response.data).decode(as: AgentDispatchCommandPayload.self)
+    #expect(receipt.status == .delivered)
+    #expect(try endTurn("1").isEmpty)
+    #expect(try endTurn("2") == [["task.nudged"]])
+  }
+
   @Test func readsBehindABlockedTaskFreeRoomForMessagesAndTasks() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -915,11 +953,12 @@ private final class Fixture {
     store.locateInbox(agentID: "worker", at: pane)
   }
 
-  func issueTask() throws -> AgentDispatchSnapshot {
-    let id = try tasks.issue(taskBody: "new").record.id
+  func issueTask(holder: String? = nil, notify: Bool = false) throws -> AgentDispatchSnapshot {
+    let id = try tasks.issue(taskBody: "new", notify: notify).record.id
     let pane = try #require(UUID(uuidString: target.paneID))
-    try tasks.bind(
-      dispatchID: id, binding: .init(surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID()))
+    var binding = AgentDispatchBinding(surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID())
+    binding.agentID = holder
+    try tasks.bind(dispatchID: id, binding: binding)
     return try #require(tasks.snapshot(dispatchID: id))
   }
 

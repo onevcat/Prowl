@@ -6,8 +6,6 @@ nonisolated enum QuestionFailure: Error, Equatable {
 }
 
 extension CoordinationMachine {
-  enum QuestionAction { case remind, noAnswer }
-
   /// Delivery and read receipts do not settle the obligation to answer.
   struct Question {
     let id: String
@@ -16,12 +14,8 @@ extension CoordinationMachine {
     let state: QuestionReceipt.State
     let replyID: String?
     let parentID: String?
-    let reminded: Bool
 
     var receipt: QuestionReceipt { .init(id: id, state: state, parentID: parentID) }
-
-    /// Only delivered obligations without an open child can reach this transition.
-    var nextAction: QuestionAction { reminded ? .noAnswer : .remind }
 
     func withdraw(by agent: String) throws -> QuestionReceipt {
       guard asker == agent else { throw QuestionFailure.notFound }
@@ -51,13 +45,13 @@ extension CoordinationStore {
   func question(id: String) throws -> CoordinationMachine.Question {
     guard
       let row = try database.run(
-        "SELECT asker, receiver, state, reply_id, parent_id, reminded FROM questions WHERE id = ?", [id]
+        "SELECT asker, receiver, state, reply_id, parent_id FROM questions WHERE id = ?", [id]
       ).first
     else { throw QuestionFailure.notFound }
     guard let state = QuestionReceipt.State(rawValue: row[2]) else { throw Failure.invalidRecord }
     return .init(
       id: id, asker: row[0], receiver: row[1], state: state, replyID: row[3].isEmpty ? nil : row[3],
-      parentID: row[4].isEmpty ? nil : row[4], reminded: row[5] == "1")
+      parentID: row[4].isEmpty ? nil : row[4])
   }
 
   func ask(
@@ -138,6 +132,7 @@ extension CoordinationStore {
         INSERT INTO questions(id, asker, receiver, task_id, state, reply_id, parent_id)
         VALUES (?, ?, ?, ?, 'open', '', ?)
         """, [item.id, agent, giver, version.id, id])
+      try clearNudge(id)
       try event("question.forwarded", id: item.id, actor: Self.actor)
       try insertInbox(item, for: giver, name: file, actor: Self.actor)
     }
@@ -145,90 +140,30 @@ extension CoordinationStore {
     return receipt
   }
 
-  /// The middle agent's obligation resumes only when the child's outcome reaches it.
-  private func resumeParent(of original: CoordinationMachine.Question, after item: InboxItem) throws {
-    guard let parent = original.parentID else { return }
-    try database.run("UPDATE questions SET gate_id = ? WHERE id = ? AND state = 'open'", [item.id, parent])
-  }
-
-  /// The receiver ended a turn. Each obligation whose gate had arrived by then moves one step.
-  /// `isSubmitted` names items that the agent has, although their delivery is not committed yet.
-  /// `save` runs one obligation, now or after a lock. Each one stands alone: a missing body must
-  /// not block a different question.
-  func questionTurnEnded(
-    for agent: String, except kept: Set<String> = [], isSubmitted: (String) -> Bool = { _ in false },
-    save: (_ gate: String, _ write: @escaping () throws -> Void) throws -> Void = { try $1() }
-  ) throws {
-    let due = try obligations(of: agent).filter {
-      !kept.contains($0.gate) && ($0.hasArrived || isSubmitted($0.gate))
+  func remindQuestion(_ id: String, _ save: (_ item: String) throws -> Void) throws -> TaskNotice {
+    let original = try question(id: id)
+    guard let (_, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
+    var item = InboxItem(id: UUID().uuidString, kind: .reminder, sender: "Prowl", wake: true)
+    item.question = original.receipt
+    let body = try readBody(file)
+    try database.transaction {
+      try save(item.id)
+      try event("question.reminded", id: id, actor: "app")
+      try insertInbox(item, for: original.receiver, name: file, actor: "app")
     }
-    guard !due.isEmpty else { return }
-    var firstFailure: (any Error)?
-    for obligation in due {
-      do {
-        try save(obligation.gate) { try self.advanceQuestion(obligation, of: agent) }
-      } catch {
-        if firstFailure == nil { firstFailure = error }
-      }
-    }
-    if let firstFailure { throw firstFailure }
+    return TaskNotice(recipient: original.receiver, item: item, body: body)
   }
 
-  private struct Obligation {
-    let question: String
-    /// The item that must reach the receiver before a turn can count.
-    let gate: String
-    let hasArrived: Bool
-  }
-
-  /// Open questions that `agent` must answer. A question with an open child is paused.
-  private func obligations(of agent: String) throws -> [Obligation] {
-    try database.run(
-      """
-      SELECT q.id, i.id, json_extract(i.header, '$.state') IN ('delivered', 'read')
-      FROM questions q JOIN inbox_items i ON i.id = COALESCE(NULLIF(q.gate_id, ''), q.id)
-      WHERE q.receiver = ? AND q.state = 'open'
-        AND NOT EXISTS (
-          SELECT 1 FROM questions child
-          WHERE child.parent_id != '' AND child.parent_id = q.id AND child.state = 'open')
-      ORDER BY q.rowid
-      """, [agent]
-    ).map { Obligation(question: $0[0], gate: $0[1], hasArrived: $0[2] == "1") }
-  }
-
-  private func advanceQuestion(_ obligation: Obligation, of agent: String) throws {
-    // An answer, a withdrawal or a forward can commit while this write waits for a lock.
-    guard
-      try obligations(of: agent).contains(where: {
-        $0.question == obligation.question && $0.gate == obligation.gate && $0.hasArrived
-      })
-    else { return }
-    var notice: TaskNotice?
-    try database.transaction { notice = try advanceQuestion(question(id: obligation.question)) }
-    // A failed commit must never publish a pointer.
-    if let notice { offerQuestion(notice) }
-  }
-
-  private func advanceQuestion(_ original: CoordinationMachine.Question) throws -> TaskNotice {
-    let id = original.id
-    let reminder = original.nextAction == .remind
-    let recipient = reminder ? original.receiver : original.asker
-    var item = InboxItem(id: UUID().uuidString, kind: reminder ? .reminder : .noAnswer, sender: "Prowl", wake: true)
-    let name: String
-    if reminder {
-      guard let (_, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
-      name = file
-      item.question = original.receipt
-      try database.run("UPDATE questions SET gate_id = ? WHERE id = ?", [item.id, id])
-    } else {
-      name = ""
-      item.question = .init(id: id, state: .noAnswer, parentID: original.parentID)
+  func expireQuestion(_ id: String) throws -> TaskNotice {
+    let original = try question(id: id)
+    var item = InboxItem(id: UUID().uuidString, kind: .noAnswer, sender: "Prowl", wake: true)
+    item.question = .init(id: id, state: .noAnswer, parentID: original.parentID)
+    try database.transaction {
       try database.run("UPDATE questions SET state = 'no_answer' WHERE id = ?", [id])
-      try resumeParent(of: original, after: item)
+      try event("question.no_answer", id: id, actor: "app")
+      try insertInbox(item, for: original.asker, name: "", actor: "app")
     }
-    try event(reminder ? "question.reminded" : "question.no_answer", id: id, actor: "app")
-    try insertInbox(item, for: recipient, name: name, actor: "app")
-    return TaskNotice(recipient: recipient, item: item, body: reminder ? try readBody(name) : "")
+    return TaskNotice(recipient: original.asker, item: item, body: "")
   }
 
   func replyToQuestion(id: String, by agent: String, sender: String, text: String) throws -> QuestionReceipt {
@@ -253,7 +188,6 @@ extension CoordinationStore {
       try event(late ? "question.late" : "question.answered", id: id, actor: Self.actor)
       try insertInbox(item, for: original.asker, name: name, actor: Self.actor)
       if !late {
-        try resumeParent(of: original, after: item)
         if let child = try child(of: id), child.state == .open {
           withdrawals = try withdrawChain(from: child, actor: Self.actor, caller: agent)
         }
@@ -288,18 +222,10 @@ extension CoordinationStore {
       try requireChange()
       try event("question.withdrawn", id: id, actor: actor)
       next = try child(of: id)
-      if current.asker == caller {
-        // The middle agent needs no wake for its own withdrawal. An unsent
-        // reminder may have left the queue while the child was open.
-        if let parent = current.parentID {
-          try database.run(
-            "UPDATE questions SET gate_id = '' WHERE id = ? AND state = 'open' AND reminded = 0", [parent])
-        }
-        continue
-      }
+      // The middle agent needs no wake for its own withdrawal.
+      if current.asker == caller { continue }
       var item = InboxItem(id: UUID().uuidString, kind: .withdrawal, sender: "Prowl", wake: true)
       item.question = .init(id: id, state: .withdrawn, parentID: current.parentID)
-      try resumeParent(of: current, after: item)
       try insertInbox(item, for: current.asker, name: "", actor: actor)
       notices.append(TaskNotice(recipient: current.asker, item: item, body: ""))
     }

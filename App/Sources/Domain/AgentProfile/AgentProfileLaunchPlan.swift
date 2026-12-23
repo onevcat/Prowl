@@ -823,7 +823,7 @@ nonisolated enum AgentDispatchPrompt {
     "\(userPrompt)\n\n---\nProwl task \(id). Check with prowl task read \(id).\n" + answer(id: id)
   }
 
-  private static func answer(id: String, assignment: Int = 1) -> String {
+  static func answer(id: String, assignment: Int = 1) -> String {
     "Finish with prowl task done \(id) --assignment \(assignment) --summary \"<result>\" "
       + "or prowl task fail \(id) --assignment \(assignment) --summary \"<reason>\"."
   }

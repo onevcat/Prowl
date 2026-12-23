@@ -101,10 +101,10 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7"].contains(version) else {
+    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7", "8"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "7" { return }
+    if version == "8" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -145,7 +145,7 @@ nonisolated final class CoordinationDatabase {
             finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
           """)
       }
-      if version != "5" && version != "6" {
+      if !["5", "6", "7"].contains(version) {
         try run(
           """
           CREATE TABLE inbox_items(
@@ -153,7 +153,7 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
       }
-      if version != "6" {
+      if !["6", "7"].contains(version) {
         try run(
           """
           CREATE TABLE questions(
@@ -162,12 +162,28 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
       }
-      try run("ALTER TABLE questions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
-      try run("ALTER TABLE questions ADD COLUMN gate_id TEXT NOT NULL DEFAULT ''")
-      try run("ALTER TABLE questions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0")
-      try run("CREATE UNIQUE INDEX forwarded_question ON questions(parent_id) WHERE parent_id != ''")
-      try run("CREATE INDEX questions_due ON questions(receiver) WHERE state = 'open'")
-      try run("PRAGMA user_version = 7")
+      if version != "7" {
+        try run("ALTER TABLE questions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
+        try run("CREATE UNIQUE INDEX forwarded_question ON questions(parent_id) WHERE parent_id != ''")
+        try run("CREATE INDEX questions_due ON questions(receiver) WHERE state = 'open'")
+      }
+      try run(
+        """
+        CREATE TABLE nudges(
+          record_id TEXT PRIMARY KEY, version TEXT NOT NULL, item_id TEXT NOT NULL,
+          reported INTEGER NOT NULL, failed INTEGER NOT NULL)
+        """)
+      if version == "7" {
+        // Version 7 kept the current reminder of a question in the question.
+        try run(
+          """
+          INSERT INTO nudges SELECT q.id, '', i.id, 0, 0 FROM questions q JOIN inbox_items i ON i.id = q.gate_id
+          WHERE q.state = 'open' AND json_extract(i.header, '$.kind') = 'reminder'
+          """)
+        try run("ALTER TABLE questions DROP COLUMN gate_id")
+        try run("ALTER TABLE questions DROP COLUMN reminded")
+      }
+      try run("PRAGMA user_version = 8")
     }
   }
 }

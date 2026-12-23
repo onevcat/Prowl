@@ -43,6 +43,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case withdrawal
     case reminder
     case noAnswer = "no_answer"
+    /// To the party above: the holder of the task ended its turns and did not act.
+    case noAction = "no_action"
     case submission
     case accepted
     case moved
@@ -72,6 +74,9 @@ public struct InboxItem: Codable, Sendable, Equatable {
   public let senderAgentID: String?
   public let wake: Bool
   public let task: TaskVersion?
+  /// The submission that has no decision, when a `noAction` notice is about one. `task` is then
+  /// the task that it serves.
+  public var undecided: TaskVersion?
   public var question: QuestionReceipt?
   public var state: State
 
@@ -88,7 +93,7 @@ public struct InboxItem: Codable, Sendable, Equatable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, kind, sender, wake, task, state, question
+    case id, kind, sender, wake, task, undecided, state, question
     case senderAgentID = "sender_agent_id"
   }
 }

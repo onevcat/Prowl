@@ -196,6 +196,7 @@ final class AgentDispatchCommandHandler: CommandHandler {
     {
       switch await deliverPrompt(target, line, policy, .automated) {
       case .submitted(let draft):
+        queue.taskDelivered(id, to: target.paneID)
         queue.finishSilent(silent, submitted: true)
         replaced = draft
         status = .delivered

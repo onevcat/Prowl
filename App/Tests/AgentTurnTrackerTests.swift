@@ -47,8 +47,40 @@ struct AgentTurnTrackerTests {
     for _ in 0..<2 { #expect(tracker.hookEnded(turn(nil)) { $0 } != nil) }
   }
 
-  private func turn(_ id: String?, session: String = "s", at time: TimeInterval = 0) -> AgentTurnTracker.Turn {
-    .init(session: session, id: id, hookStartedAt: Date(timeIntervalSince1970: time))
+  /// The turn left a job or an unread item, and then the agent rests with no new turn.
+  @Test func anAgentThatStartsNoMoreTurnsSettlesOnce() {
+    func rest(job: Bool, item: TimeInterval? = nil, _ end: AgentTurnEnd = .finished) -> [AgentTurnEnd?] {
+      var tracker = AgentTurnTracker()
+      _ = tracker.displayed(.working, hookCounts: true) { .finished }
+      if let item { tracker.delivered("item", at: Date(timeIntervalSince1970: item)) }
+      _ = tracker.hookEnded(turn("1", at: 2, hasJob: job)) { $0 }
+      return (0..<2).map { _ in
+        let result = tracker.displayed(.done, hookCounts: true) { end }
+        _ = tracker.displayed(.working, hookCounts: true) { end }
+        return result
+      }
+    }
+    #expect(rest(job: true) == [.settled, nil])
+    #expect(rest(job: false, item: 1) == [.settled, nil])
+    #expect(rest(job: false) == [nil, nil])
+    #expect(rest(job: true, .interrupted) == [nil, nil])
+    // The runtime did not take this item yet, so it starts one more turn.
+    #expect(rest(job: true, item: 3) == [nil, nil])
+  }
+
+  @Test func theTurnAfterAJobEndsTheWait() {
+    var tracker = AgentTurnTracker()
+    _ = tracker.displayed(.working, hookCounts: true) { .finished }
+    _ = tracker.hookEnded(turn("1", hasJob: true)) { $0 }
+    _ = tracker.hookEnded(turn("2", at: 1)) { $0 }
+    #expect(tracker.displayed(.done, hookCounts: true) { .finished } == nil)
+  }
+
+  private func turn(
+    _ id: String?, session: String = "s", at time: TimeInterval = 0, hasJob: Bool = false
+  ) -> AgentTurnTracker.Turn {
+    .init(
+      session: session, id: id, hookStartedAt: Date(timeIntervalSince1970: time), hasBackgroundWork: hasJob)
   }
 
   // MARK: - Runtimes without a hook

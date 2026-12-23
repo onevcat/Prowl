@@ -3835,6 +3835,27 @@
         }
       }
     },
+    "taskVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "assignment"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "assignment": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "submission": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "inboxItem": {
       "type": "object",
       "additionalProperties": false,
@@ -3857,6 +3878,7 @@
             "withdrawal",
             "reminder",
             "no_answer",
+            "no_action",
             "submission",
             "accepted",
             "moved"
@@ -3882,25 +3904,11 @@
           "$ref": "#/$defs/questionReceipt"
         },
         "task": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "id",
-            "assignment"
-          ],
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "assignment": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "submission": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
+          "$ref": "#/$defs/taskVersion"
+        },
+        "undecided": {
+          "$ref": "#/$defs/taskVersion",
+          "required": ["submission"]
         }
       },
       "if": { "properties": { "kind": { "enum": ["accepted", "submission"] } } },
@@ -3909,7 +3917,7 @@
         "properties": { "task": { "required": ["submission"] } }
       },
       "else": {
-        "if": { "properties": { "kind": { "const": "moved" } } },
+        "if": { "properties": { "kind": { "enum": ["moved", "no_action"] } } },
         "then": { "required": ["task"] }
       }
     },

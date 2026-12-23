@@ -89,6 +89,21 @@ struct AgentNativeHookPayloadTests {
     #expect(try AgentNativeHookDecoder.decode(runtime: .droid, nativeEvent: "Stop", payload: unnamed).turnID == nil)
   }
 
+  @Test func claudeListsTheJobsThatRunAfterTheTurn() throws {
+    let cases: [(String, Bool?)] = [
+      (#","background_tasks":[{"id":"a","status":"completed"},{"id":"b","status":"running"}]"#, true),
+      (#","background_tasks":[{"id":"a","status":"completed"}]"#, false),
+      (#","background_tasks":[]"#, false),
+      (#","background_tasks":"none""#, nil),
+      ("", nil),
+    ]
+    for (tasks, expected) in cases {
+      let payload = Data(#"{"hook_event_name":"Stop","session_id":"s","prompt_id":"p","cwd":"/tmp"\#(tasks)}"#.utf8)
+      let signal = try AgentNativeHookDecoder.decode(runtime: .claude, nativeEvent: "Stop", payload: payload)
+      #expect(signal.hasBackgroundWork == expected, "\(tasks)")
+    }
+  }
+
   @Test func codexPayloadNormalizesFinalArgAndExcludesMessage() throws {
     let payload = Data(
       #"""

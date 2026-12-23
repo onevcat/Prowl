@@ -122,3 +122,104 @@ More results for Claude Code:
   turn too late. This is usual only while a background job runs.
 - A runtime that keeps `working` for a background job and has no turn ID in its hook,
   for example Oh My Pi, counts when the job ends, as before.
+
+## Part 2. Nudges and excused obligations (#1310)
+
+When a turn of an agent ends, Prowl looks at each obligation of that agent. An
+obligation that is not excused gets one nudge. If the next turn ends with no
+change, the party above gets one notice. There is no timer.
+
+| Obligation | It ends when | Nudge to the agent | Notice to the party above |
+| --- | --- | --- | --- |
+| A question to answer | The agent replies, or the question closes | `reminder` with the question | `no_answer` to the sender |
+| A task that the agent holds | The agent submits | `reminder` with the task | `no_action` to the giver |
+| A submission to decide on | The giver accepts, returns, moves or cancels | `reminder` with the task and the decision commands | `no_action` to the giver of the task that this work serves |
+
+An obligation is excused while one of these is true:
+
+| Obligation | Excuse |
+| --- | --- |
+| A question | The agent forwarded it, and the forwarded question is open |
+| A held task | A different agent holds a task that serves it |
+| A held task or a submission | The agent asked a question about it, and the question is open |
+| A held task | The agent has a background job |
+
+If an obligation is excused at the end of a turn, its count starts again after
+the wait. This also applies to a question with a forwarded question. A5b kept the
+previous count. An unread item or a line on its way delays only nudges and notices.
+It does not delay this restart.
+
+**One nudge.** Each obligation has its own inbox item, because each one ends at a
+different time. The queue puts the items of one turn in one line, so the agent
+gets one prompt.
+
+**Only tasks with `--notify`.** This is narrower than the slice was. A giver
+without `--notify` reads the result itself, for example with `agents wait`. It did
+not ask for lines in its pane, and an agent that uses the old commands must not get
+new ones. A submission without `--notify` also has no inbox item. The rule is in one
+place, `CoordinationStore.followsTask`, because Missions can need a wider one.
+A task without `--notify` still excuses the task that it serves. Questions have no
+such switch, so the rule applies to all of them.
+
+**One notice.** A submission that waits for a decision makes a notice only while the
+task that it serves is excused. In other cases that task makes the notice itself.
+
+**No party above.** A person can start the top agent, and then its submissions
+serve no task. That agent gets its nudge. After the next turn, Prowl writes the
+event `task.no_action` and stops. It sends no notice and keeps no open item.
+
+**An error of the runtime.** The end of a turn with an error uses no nudge. The
+giver of each held task that is not excused gets one `no_action` notice that names
+the error. The next notice for an error needs a finished turn first. Questions and
+submissions do not change.
+
+**When a turn counts.** Nothing can be on its way to the agent. A line in the queue
+starts one more turn, and the end of that turn counts. The second step also needs
+the nudge to arrive or to be read. The first step does not need the first item to
+arrive: an agent that resumed after a restart can owe a decision and have no line
+for it.
+
+An item can also arrive and stay unread, as rule 3 of part 1 says. The runtime then
+starts one more turn for it. Thus the current turn does not count for a task or a
+submission, and it counts only for the questions that are not in an unread item. The
+line of a new task is such an item.
+
+**An agent that settles.** After a turn that left a job or an unread item, one more turn
+usually follows. But a person can stop the job, and then the display rests with no hook.
+Nothing else would wake the agent, so each task and submission that is not excused gets
+its first nudge at that time. This is not the end of a turn. Thus it makes no notice, and
+it does not move a question.
+
+### Storage
+
+Version 8 adds the table `nudges`: `record_id`, `version`, `item_id`, `reported` and
+`failed`. Obligations are not stored. Each check derives them from `dispatches` and
+`questions`, so a command that ends an obligation has nothing more to update. The
+row keeps only the progress. `version` is the assignment, or the assignment and the
+submission, so a returned task starts again. The migration moves the reminders of
+version 7 into this table and drops `gate_id` and `reminded`.
+
+The events are `task.nudged`, `task.no_action` and `task.turn_failed`. The events of
+questions keep their names. A reminder or a notice whose reason ended does not wake
+its reader. For this check, a notice about a submission names both tasks: `task` is the
+task that is late, and `undecided` is the submission.
+
+### Checks
+
+The `nudges` scenario plays all cases of the slice with four agents in one trace.
+Each step compares the whole log, so a nudge that must not come fails the run.
+`NudgeTests` covers each excuse, the order of the hook and the display, a line on its
+way, an unread item, and an agent that settles.
+
+### Limits
+
+- A process that does not stop, for example a development server, excuses each held
+  task until it ends. Prowl cannot know which task a job serves. The submissions and
+  the questions of that agent still get their nudges.
+- Codex does not report a background terminal, so it gives no excuse there. The
+  agent can get a nudge while its job runs.
+- A worker that closes or exits while its giver waits does not wake the giver. The
+  task is `interrupted` and no longer excuses the parent. The next turn of the giver
+  counts.
+- If Prowl cannot confirm that it submitted a nudge, it does not type it again, and
+  no notice follows. This is the rule of the inbox.

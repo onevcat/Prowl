@@ -283,7 +283,7 @@ final class HeldMessageQueue {
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
-    if !hookCountsTurns, end == .finished, let owner = inboxOwner(target) { advanceQuestions(for: owner) }
+    if let end { turnEnded(target, end) }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -299,16 +299,32 @@ final class HeldMessageQueue {
   /// The hook of a runtime that names its turns reports the end of one.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
     let owner = inboxOwner(target)
-    let kept = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
-    guard let kept, end == .finished, let owner else { return }
-    advanceQuestions(for: owner, except: kept)
+    let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
+    guard let waiting else { return }
+    turnEnded(target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting)
     flushSoon(target)
   }
 
+  private func turnEnded(
+    _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
+  ) {
+    guard let owner = inboxOwner(target) else { return }
+    reclaimSpace(target)
+    // A line on its way starts one more turn. The end of that turn counts.
+    let counts = !holds(target: target) && !delivering.contains(target)
+    advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting)
+  }
+
+  /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
+  func taskDelivered(_ id: String, to target: String) {
+    turns[target]?.delivered(id, at: .now)
+  }
+
+  /// A task line is not an inbox item, so it stays unread here.
   private func unread(_ items: Set<String>, for owner: String?) -> Set<String> {
     guard let store, let owner else { return items }
     do {
-      return try items.intersection(store.unreadInbox(for: owner).map(\.id))
+      return try items.filter { try store.inboxEntry(id: $0, for: owner)?.0.state != .read }
     } catch {
       heldMessageLogger.warning("Could not check the items of a turn.", error: error)
       return items
@@ -378,6 +394,7 @@ final class HeldMessageQueue {
       case .hold:
         return submitted
       case .delivered:
+        if message.isTask { taskDelivered(message.id, to: target) }
         removeFirst(of: target)
         remove(message, exit: .delivered)
       case .discard(let cause):
@@ -479,8 +496,8 @@ final class HeldMessageQueue {
 
   private func recordSubmission(_ pointer: Message) {
     guard !pointer.isReminder else { return }
-    // An open question has its own durable reminder, even after an early read.
-    if pointer.hasQuestionReminder {
+    // An obligation has its own durable nudge, even after an early read.
+    if pointer.hasNudge {
       commitSubmission(pointer)
       return
     }
@@ -491,6 +508,8 @@ final class HeldMessageQueue {
   }
 
   private func commitSubmission(_ pointer: Message) {
+    // The tracker exists: a pane is ready for a line only when the roster has its agent, and
+    // `targetChanged` runs before the roster gets the agent.
     turns[pointer.target]?.delivered(pointer.id, at: .now)
     guard let recipient = pointer.recipient, let store else { return }
     pendingWrites.save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) {
@@ -504,11 +523,16 @@ final class HeldMessageQueue {
 
   /// A turn ends once, so a lock must not lose it. The write waits behind a delivery that the
   /// same lock stopped, because the turn counts only after that delivery.
-  private func advanceQuestions(for owner: String, except kept: Set<String> = []) {
-    let failure = "Could not advance questions at turn end."
+  private func advanceObligations(
+    of owner: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool, counts: Bool, except waiting: Set<String>
+  ) {
+    let failure = "Could not advance obligations at turn end."
     do {
-      try store?.questionTurnEnded(for: owner, except: kept, isSubmitted: pendingWrites.contains) { gate, write in
-        pendingWrites.save(id: "turn:" + gate, onFailure: failure, write)
+      try store?.turnEnded(
+        for: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting,
+        isSubmitted: pendingWrites.contains
+      ) { record, write in
+        pendingWrites.save(id: "turn:" + record, onFailure: failure, write)
       }
     } catch {
       heldMessageLogger.warning(failure, error: error)
@@ -587,6 +611,6 @@ enum InboxPointer {
   static func message(_ item: InboxItem, recipient: String, target: String) -> CoordinationStore.HeldMessage {
     .init(
       id: item.id, sender: item.sender, target: target, text: line([item.id]), recipient: recipient,
-      hasQuestionReminder: item.kind == .question || item.kind == .reminder)
+      hasNudge: [.question, .submission, .reminder].contains(item.kind))
   }
 }
