@@ -22,7 +22,8 @@ from acceptance.run import require
 TASKS = {"one": ("tests", "inspect tests", "Tests checked"), "two": ("docs", "inspect docs", "Docs checked")}
 RESTARTS = {"completed docs": "The answer and notification commit together before the pointer is typed, "
                               "while the other task is pending."}
-FIXED = {text for _, *texts in TASKS.values() for text in texts} | set(RESTARTS.values())
+RETURN = "Check again"  # The fixed text that replaces the reason of a return.
+FIXED = {text for _, *texts in TASKS.values() for text in texts} | {RETURN} | set(RESTARTS.values())
 WORD = re.compile(r"\[Prowl\] Task|[A-Za-z][A-Za-z0-9 ._:-]{0,79}")
 RAW = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-|\bj[0-9a-f]{12}\b|\d{4}-\d\d-\d\d|\d\d:\d\d", re.IGNORECASE)
 
@@ -71,9 +72,9 @@ class Reducer:
                 queued[record] = self.tasks[before["record_id"]]
             elif kind.startswith("dispatch."):
                 alias = self.tasks[record]
-                if kind == "dispatch.completed" and alias in self.notified:
+                if kind == "dispatch.accepted" or (kind == "dispatch.completed" and alias in self.notified):
                     after = self.log[index + 1]["kind"] if index + 1 < len(self.log) else None
-                    require(after == "inbox.queued", f"The answer to {alias} has no notice")
+                    require(after == "inbox.queued", f"{kind} of {alias} has no notice")
                 result.append([kind.removeprefix("dispatch."), alias])
             else:
                 require(kind in ("inbox.delivered", "inbox.read"), f"A scenario cannot show this event: {kind}")
@@ -84,9 +85,11 @@ class Reducer:
         return result
 
     def answered(self, alias, command):
-        """Whether the store had the answer before this command started. A long wait ends after the answer."""
-        return any(e["kind"] == "dispatch.completed" and self.tasks[e["record_id"]] == alias
-                   and e["sequence"] <= command["after"] for e in self.log)
+        """Whether the task had an answer when this command started. A long wait ends after the answer, and a return
+        opens the task again."""
+        kinds = [e["kind"] for e in self.log if e["kind"] in ("dispatch.completed", "dispatch.returned")
+                 and self.tasks[e["record_id"]] == alias and e["sequence"] <= command["after"]]
+        return kinds[-1:] == ["dispatch.completed"]
 
     def action(self, role, command):
         """The scenario action of a command, or None when it is only part of the trace."""
@@ -121,6 +124,8 @@ class Reducer:
             return ["inspect", alias] if role not in TASKS and self.answered(alias, command) else None
         if name == "task.accept":
             return None if response["data"]["replayed"] else ["accept", alias]
+        if name == "task.return":
+            return None if response["data"]["replayed"] else ["return", alias, RETURN]
         raise AssertionError(f"A scenario cannot show {name} by {role}")
 
     def wrote(self, command, kind):
@@ -130,7 +135,8 @@ class Reducer:
     def trace(self, command, alias_of):
         """One word for each command, so that two runs can be compared. It has no text of the agent."""
         name, response = command["command"], command["response"]
-        given = payload(command["input"]) if name in ("task.read", "task.done", "task.accept", "agents.wait") else {}
+        named = ("task.read", "task.done", "task.accept", "task.return", "agents.wait")
+        given = payload(command["input"]) if name in named else {}
         task = given.get("id") or given.get("dispatch_id")
         alias = alias_of or self.tasks.get(task, "")
         error = "" if response["ok"] else response["error"]["code"]
@@ -174,7 +180,12 @@ class Reducer:
         for role in {action[2] for *_, action in lines if action and action[0] in ("notify", "dispatch")}:
             scripts[role] = {"[Prowl] Task": [["state", "working"]]} | scripts[role]
         # The agent decides how it reads an answer. This check of the receipt does not depend on that.
-        waited = {action[1] for *_, action in lines if action and action[0] == "wait"}
+        waited = set()
+        for *_, action in lines:
+            if action and action[0] == "wait":
+                waited.add(action[1])
+            elif action and action[0] == "return":
+                waited.discard(action[1])  # The next answer has a new receipt.
         rest = [alias for alias, *_ in TASKS.values() if alias not in waited]
         if rest:
             scripts["driver"]["receipts"] = [["wait", alias] for alias in rest]
@@ -205,7 +216,7 @@ def check_clean(scenario, recording):
             while stack:
                 value = stack.pop()
                 if isinstance(value, dict):
-                    raw |= {text for key in ("prompt", "summary", "body", "text", "title")
+                    raw |= {text for key in ("prompt", "summary", "body", "text", "title", "reason")
                             if isinstance(text := value.get(key), str)}
                     stack += value.values()
                 elif isinstance(value, list):

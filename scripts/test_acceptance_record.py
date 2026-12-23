@@ -17,7 +17,8 @@ from acceptance import live, record, run
 
 PANES = {role: f"{digit * 8}-0000-4000-8000-000000000000" for role, digit in (("one", "1"), ("two", "2"), ("lead", "3"))}
 IDS = {"tests": "j670e54dcf581", "docs": "jcc902fd58057"}
-ITEMS = {"tests": "E13F6227-1217-43DC-8D38-8980A149CFE2", "docs": "7E8EBFF2-624A-465F-BC3D-797E57722C14"}
+ITEMS = {"tests": "E13F6227-1217-43DC-8D38-8980A149CFE2", "docs": "7E8EBFF2-624A-465F-BC3D-797E57722C14",
+         "docs again": "0B7D2C11-93C5-4E0A-8C55-2F1D6A7E9B42"}
 
 
 class Recording:
@@ -45,21 +46,32 @@ class Recording:
                      dict(dispatch=dict(id=IDS[alias]), target=dict(pane=dict(id=PANES[worker], title="Working on it"))),
                      [("dispatch.bound", IDS[alias])])
 
-    def done(self, alias, worker, summary):
+    def done(self, alias, worker, summary, item=None):
+        item = ITEMS[item or alias]
         self.command(worker, "task.read", "task", dict(id=IDS[alias], action="read"), dict(id=IDS[alias], prompt="Please"))
         self.command(worker, "task.done", "task", dict(id=IDS[alias], action="done", summary=summary),
                      dict(receipt=dict(id=IDS[alias], outcome="succeeded", summary=summary), replayed=False),
-                     [("dispatch.completed", IDS[alias]), ("inbox.queued", ITEMS[alias])])
+                     [("dispatch.completed", IDS[alias]), ("inbox.queued", item)])
         self.end(worker)
-        self.event("inbox.delivered", ITEMS[alias])
+        self.event("inbox.delivered", item)
 
-    def read(self, alias, again=False):
-        self.command("lead", "inbox.read", "inbox", dict(read=dict(_0=ITEMS[alias])),
-                     dict(item=dict(id=ITEMS[alias], kind="submission", task=dict(id=IDS[alias])), body="Task succeeded."),
-                     [] if again else [("inbox.read", ITEMS[alias])])
+    def read(self, alias, again=False, item=None):
+        item = ITEMS[item or alias]
+        self.command("lead", "inbox.read", "inbox", dict(read=dict(_0=item)),
+                     dict(item=dict(id=item, kind="submission", task=dict(id=IDS[alias])), body="Task succeeded."),
+                     [] if again else [("inbox.read", item)])
 
     def inspect(self, alias):
         self.command("lead", "task.read", "task", dict(id=IDS[alias], action="read"), dict(id=IDS[alias]))
+
+    def accept(self, alias):
+        self.command("lead", "task.accept", "task", dict(id=IDS[alias], action="accept"),
+                     dict(id=IDS[alias], replayed=False),
+                     [("dispatch.accepted", IDS[alias]), ("inbox.queued", f"accepted {alias}")])
+
+    def give_back(self, alias, reason):
+        self.command("lead", "task.return", "task", dict(id=IDS[alias], action="return", reason=reason),
+                     dict(id=IDS[alias], reason=reason, replayed=False), [("dispatch.returned", IDS[alias])])
 
     def end(self, role):
         self.command(role, "agents._hook", "agentsHook", dict(signal=dict(event="turn-ended")), {})
@@ -68,7 +80,7 @@ class Recording:
         return copy.deepcopy(dict(panes=PANES, events=self.events, commands=self.commands))
 
 
-def two_workers():
+def two_workers(returned=False):
     recording = Recording()
     recording.event("agent.started", "x")
     recording.command("driver", "list", "list", {}, {})
@@ -80,10 +92,18 @@ def two_workers():
     recording.read("docs")
     recording.read("docs", again=True)
     recording.inspect("docs")
+    if returned:
+        recording.give_back("docs", "That is not the last line")
+        recording.end("lead")
+        recording.done("docs", "two", "Docs checked", item="docs again")
+        recording.read("docs", item="docs again")
+        recording.inspect("docs")
+    recording.accept("docs")
     recording.end("lead")
     recording.done("tests", "one", "Tests checked.")
     recording.read("tests")
     recording.inspect("tests")
+    recording.accept("tests")
     recording.end("lead")
     return recording
 
@@ -93,14 +113,15 @@ class TestReducer(unittest.TestCase):
         scenario = record.reduce(two_workers().value())
         self.assertEqual(scenario["steps"], [
             ["lead", "notify tests"], ["lead", "notify docs"], ["two", "complete docs"], ["driver", "notice docs"],
-            ["lead", "read-notice docs"], ["lead", "inspect docs"], ["one", "complete tests"],
+            ["lead", "read-notice docs"], ["lead", "inspect docs"], ["lead", "accept docs"], ["one", "complete tests"],
             ["driver", "notice tests"], ["lead", "read-notice tests"], ["lead", "inspect tests"],
-            ["driver", "receipts"]])
+            ["lead", "accept tests"], ["driver", "receipts"]])
         self.assertEqual(scenario["scripts"]["lead"]["notify docs"],
                          [["notify", "docs", "two", "inspect docs"], ["state", "done"]])
         self.assertEqual(scenario["recorded"]["lead"], [
             "agents", "agents.dispatch tests", "agents.dispatch docs", "turn ended", "inbox.read docs",
-            "inbox.read", "task.read docs", "turn ended", "inbox.read tests", "task.read tests", "turn ended"])
+            "inbox.read", "task.read docs", "task.accept docs", "turn ended", "inbox.read tests", "task.read tests",
+            "task.accept tests", "turn ended"])
         text = record.render(scenario)
         self.assertEqual(json.loads(text), scenario)
         for raw in ("Please", "/Users", "last line", *PANES.values(), *IDS.values(), *ITEMS.values(), "2026"):
@@ -114,6 +135,47 @@ class TestReducer(unittest.TestCase):
         new = record.reduce(two_workers().value())
         for key in ("roles", "events", "receipts", "restarts"):
             self.assertEqual(saved[key], new[key])
+
+    def test_a_returned_answer_is_a_second_answer_with_its_own_notice(self):
+        value = two_workers(returned=True).value()
+        scenario = record.reduce(value)
+        docs = [event for event, alias in scenario["events"] if alias == "docs"]
+        self.assertEqual(docs, ["bound"] + ["completed", "inbox.delivered", "inbox.read", "returned"]
+                         + ["completed", "inbox.delivered", "inbox.read", "accepted"])
+        self.assertIn(["return", "docs", record.RETURN], scenario["scripts"]["lead"]["return docs"])
+        self.assertNotIn("last line", record.render(scenario))
+
+    def test_a_returned_task_is_open_until_the_next_answer(self):
+        def recording(command):
+            """The lead uses the task after its return, and before the worker answers again."""
+            value = two_workers(returned=True).value()
+            index = next(i for i, c in enumerate(value["commands"]) if c["command"] == "task.return")
+            back = value["commands"][index]["through"]
+            value["commands"].insert(index + 1, command | dict(caller="pane:" + PANES["lead"], after=back, through=back))
+            return value
+
+        plain = record.reduce(two_workers(returned=True).value())
+        read = record.reduce(recording(dict(
+            command="task.read", input=dict(task=dict(_0=dict(id=IDS["docs"], action="read"))),
+            response=dict(ok=True, data=dict(id=IDS["docs"])))))
+        self.assertEqual(read["steps"], plain["steps"])
+        self.assertEqual(len(read["recorded"]["lead"]), len(plain["recorded"]["lead"]) + 1)
+        wait = dict(command="agents.wait", input=dict(agentsWait=dict(_0=dict(dispatch_id=IDS["docs"]))),
+                    response=dict(ok=True, data=dict(receipt=dict(id=IDS["docs"]))))
+        with self.assertRaisesRegex(AssertionError, "while it was open"):
+            record.reduce(recording(wait))
+
+    def test_a_wait_before_a_return_does_not_check_the_last_receipt(self):
+        value = two_workers(returned=True).value()
+        index = next(i for i, c in enumerate(value["commands"]) if c["command"] == "task.return")
+        before = value["commands"][index]["after"]
+        value["commands"].insert(index, dict(
+            caller="pane:" + PANES["lead"], command="agents.wait", after=before, through=before,
+            input=dict(agentsWait=dict(_0=dict(dispatch_id=IDS["docs"]))),
+            response=dict(ok=True, data=dict(receipt=dict(id=IDS["docs"])))))
+        scenario = record.reduce(value)
+        self.assertIn(["lead", "wait docs"], scenario["steps"])
+        self.assertEqual(scenario["scripts"]["driver"]["receipts"], [["wait", "tests"], ["wait", "docs"]])
 
     def test_a_refused_command_is_only_in_the_trace(self):
         recording = two_workers()
@@ -138,7 +200,7 @@ class TestReducer(unittest.TestCase):
                                  if not (c["command"] == "task.done" and c["caller"].endswith(PANES["one"]))]
 
         def queued(value):
-            return [e for e in value["events"] if e["kind"] == "inbox.queued"]
+            return [e for e in value["events"] if e["kind"] == "inbox.queued" and e["record_id"] in ITEMS.values()]
 
         def other_notices(value):
             for number, event in enumerate(queued(value)):
@@ -151,8 +213,11 @@ class TestReducer(unittest.TestCase):
         def answer_without_notice(value):
             value["events"].remove(queued(value)[-1])
 
+        def acceptance_without_notice(value):
+            value["events"] = [e for e in value["events"] if e["record_id"] != "accepted docs"]
+
         for change in (no_notice, wrong_answer, other_event, lost_command, other_notices, swapped_notices,
-                       answer_without_notice):
+                       answer_without_notice, acceptance_without_notice):
             value = two_workers().value()
             change(value)
             with self.subTest(change.__name__), self.assertRaises(AssertionError):
@@ -206,6 +271,48 @@ class TestReducer(unittest.TestCase):
 
 
 class TestLiveGuards(unittest.TestCase):
+    def finished(self, recording, every):
+        value = recording.value()
+        return live.lead_finished(value["events"], value["commands"], "pane:" + PANES["lead"], every)
+
+    def test_a_run_ends_only_after_the_last_answer(self):
+        for returned in (False, True):
+            recording = two_workers(returned)
+            with self.subTest(returned=returned):
+                self.assertTrue(self.finished(recording, every=True))
+                # Without its last turn the lead is not finished, also when it read each notice.
+                self.assertEqual(recording.commands.pop()["command"], "agents._hook")
+                self.assertTrue(self.finished(recording, every=False))
+                self.assertFalse(self.finished(recording, every=True))
+
+    def test_another_notice_is_not_an_answer(self):
+        recording = Recording()
+        recording.dispatch("tests", "one")
+        recording.dispatch("docs", "two")
+
+        def read_other(name):
+            recording.event("inbox.queued", name)
+            recording.command("lead", "inbox.read", "inbox", dict(read=dict(_0=name)), {}, [("inbox.read", name)])
+            recording.end("lead")
+
+        read_other("other 1")
+        self.assertFalse(self.finished(recording, every=False))
+        recording.done("docs", "two", "Docs checked")
+        recording.read("docs")
+        recording.give_back("docs", "Again")
+        recording.end("lead")
+        self.assertTrue(self.finished(recording, every=False))
+        recording.done("docs", "two", "Docs checked", item="docs again")
+        recording.read("docs", item="docs again")
+        read_other("other 2")
+        self.assertFalse(self.finished(recording, every=True))
+        recording.done("tests", "one", "Tests checked")
+        recording.end("lead")
+        self.assertFalse(self.finished(recording, every=True))
+        recording.read("tests")
+        recording.end("lead")
+        self.assertTrue(self.finished(recording, every=True))
+
     def test_ci_cannot_start_a_live_run(self):
         for name in ("CI", "GITHUB_ACTIONS"):
             with self.assertRaisesRegex(AssertionError, "does not run in CI"):
