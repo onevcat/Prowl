@@ -54,6 +54,51 @@ struct ManagedAgentHookObservationTests {
       store.currentSignalEvidence(surfaceID: surfaceID).activeTerminal?.sessionID == (confirmsWorker ? "worker" : nil))
   }
 
+  /// Claude Code reports the directory that its shell is in. `/clear` goes back to the first one.
+  @Test func aDirectoryChangeKeepsTheVerifiedClaudeSession() throws {
+    let now = Date(timeIntervalSince1970: 100)
+    let generation = LocalProcessGeneration(pid: 900, startedAt: now)
+    let store = AgentObservationStore(bufferCapacity: 8, now: { now })
+    let pane = UUID()
+    let registration = makeRegistration(runtime: .claude, cwd: "/tmp/project")
+    _ = store.registerManagedHook(registration, surfaceID: pane)
+    func record(_ native: String, _ event: AgentSignalEvent, cwd: String, session: String) -> ManagedHookRecordResult {
+      store.recordManagedHook(
+        makeInput(
+          runtime: .claude, token: registration.token, nativeEvent: native, event: event, cwd: cwd, sessionID: session),
+        callerAncestry: [generation], surfaceID: pane)
+    }
+    #expect(record("SessionStart", .sessionStart, cwd: "/tmp/project", session: "a") == .pending)
+    _ = store.updateEvidenceEpoch(surfaceID: pane, processGeneration: generation, sessionID: nil)
+
+    #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "a").isAccepted)
+    let epoch = store.currentEvidenceEpoch(surfaceID: pane)
+    // A different session must still prove its directory.
+    #expect(record("SessionStart", .sessionStart, cwd: "/tmp/project/sub", session: "b") == .rejected)
+    #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "b") == .rejected)
+    #expect(store.currentEvidenceEpoch(surfaceID: pane) == epoch)
+    #expect(store.currentSignalEvidence(surfaceID: pane).activeTerminal?.sessionID == "a")
+    #expect(record("SessionStart", .sessionStart, cwd: "/tmp/project", session: "b").isAccepted)
+    #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "a") == .rejected)
+    #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "b").isAccepted)
+  }
+
+  @Test func aDirectoryChangeStillRejectsADifferentRuntime() throws {
+    let now = Date(timeIntervalSince1970: 100)
+    let generation = LocalProcessGeneration(pid: 900, startedAt: now)
+    let store = AgentObservationStore(bufferCapacity: 8, now: { now })
+    let pane = UUID()
+    let registration = makeRegistration(runtime: .codex, cwd: "/tmp/project")
+    _ = store.registerManagedHook(registration, surfaceID: pane)
+    _ = store.updateEvidenceEpoch(surfaceID: pane, processGeneration: generation, sessionID: "session-1")
+    for cwd in ["/tmp/project", "/tmp/project/sub"] {
+      let hook = makeInput(
+        runtime: .codex, token: registration.token, nativeEvent: "agent-turn-complete", cwd: cwd)
+      let result = store.recordManagedHook(hook, callerAncestry: [generation], surfaceID: pane)
+      #expect(result.isAccepted == (cwd == "/tmp/project"))
+    }
+  }
+
   @Test func epochInvalidationReportsTheSupersededEpoch() {
     let now = Date(timeIntervalSince1970: 100)
     let generation = LocalProcessGeneration(pid: 900, startedAt: now)

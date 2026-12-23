@@ -42,6 +42,12 @@ private struct ManagedHookRegistrationRecord {
   var suppressedDetectorSessionID: String?
   var verified = false
   var pendingSignals: [PendingManagedHookSignal] = []
+
+  /// Claude Code reports the directory that its shell is in, and the agent can change it. The
+  /// end of a turn in the verified session needs no more proof.
+  func endsVerifiedClaudeTurn(_ hook: AgentNativeHookInput) -> Bool {
+    hook.runtime == .claude && verified && hook.signal.event == .turnEnded && sessionID == hook.signal.sessionID
+  }
 }
 
 enum ManagedHookRecordResult: Equatable, Sendable {
@@ -342,7 +348,8 @@ final class AgentObservationStore {
       managed.launch.token == input.token,
       managed.launch.runtime == input.runtime,
       managed.launch.nativeEvents[input.signal.nativeEvent] == input.signal.event,
-      normalizedPath(managed.launch.launchCWD) == normalizedPath(input.signal.cwd)
+      managed.endsVerifiedClaudeTurn(input)
+        || normalizedPath(managed.launch.launchCWD) == normalizedPath(input.signal.cwd)
     else {
       logManagedHookRejection(input, surfaceID: surfaceID)
       return .rejected
@@ -691,7 +698,9 @@ final class AgentObservationStore {
       reason = "runtime-mismatch expected=\(managed.launch.runtime.rawValue)"
     } else if managed.launch.nativeEvents[input.signal.nativeEvent] != input.signal.event {
       reason = "event-not-declared declared=\(managed.launch.nativeEvents.keys.sorted().joined(separator: ","))"
-    } else if normalizedPath(managed.launch.launchCWD) != normalizedPath(input.signal.cwd) {
+    } else if !managed.endsVerifiedClaudeTurn(input),
+      normalizedPath(managed.launch.launchCWD) != normalizedPath(input.signal.cwd)
+    {
       reason =
         "cwd-mismatch launch=\(normalizedPath(managed.launch.launchCWD)) hook=\(normalizedPath(input.signal.cwd))"
     } else {
