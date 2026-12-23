@@ -20,7 +20,8 @@ hook count: `Stop` lists the job in `background_tasks`.
 | --- | --- |
 | Hook without a job, then display | The display counts |
 | Display, then hook | The display counts |
-| Hook with a job, then display | Both count. The job ended, usually with one more turn that reports its result |
+| Hook with a job, then display | The hook counts. The display shows only that the job ended |
+| Hook with a job, then display and one more hook, in either order | Both hooks show a turn, so two turns count |
 | The same session and turn ID again | Does not count |
 | Hook with a job while the composer has a draft | The display decides when it settles |
 
@@ -30,11 +31,9 @@ line: `Stop` came 0.75 s before the answer to the queued line, with no `done`
 between them. Thus the hook of a turn does not count while an item that Prowl
 typed during that turn is unread. The next end counts.
 
-**The second count behind a job.** Claude Code usually starts one more turn when the
-job ends, but a person can also stop the job. The display does not show the
-difference, so both count. This is safe for a question: a second step needs a
-reminder that arrived, and a reminder that arrives starts a turn of its own. The
-display then stays `working` until that turn ends.
+**The end of a job.** Claude Code usually starts one more turn when the job ends,
+but a person can also stop the job. The display does not show the difference. One
+more hook does.
 
 A hook that waited for the session of its pane does not count. Codex uses this
 wait also for its temporary threads, for example the one that makes a title. The

@@ -14,9 +14,13 @@ struct AgentTurnTrackerTests {
     var tracker = AgentTurnTracker()
     return steps.map {
       switch $0 {
-      case .display(let state, let end): tracker.displayed(state) { end }
+      case .display(let state, let end): return tracker.displayed(state) { end }
       case .hook(let id, let end, let job, let session):
-        tracker.hookEnded(.init(session: session, id: id, hasBackgroundWork: job), end: end)
+        guard
+          case .counted(let end) = tracker.hookEnded(
+            .init(session: session, id: id, hasBackgroundWork: job), end: end)
+        else { return nil }
+        return end
       }
     }
   }
@@ -31,23 +35,27 @@ struct AgentTurnTrackerTests {
         == [nil, .finished, nil, nil, .finished])
   }
 
-  /// Claude Code shows `working` until its background shell ends and starts one more turn.
+  /// Claude Code shows `working` until its background shell ends, usually with one more turn.
   @Test func aTurnBehindABackgroundJobCountsAtItsHook() {
     #expect(
       ends(.display(.working), .hook("1", job: true), .hook("2"), .display(.done))
         == [nil, .finished, nil, .finished])
     #expect(
-      ends(.display(.working), .hook("1", job: true), .display(.done), .hook("2"))
-        == [nil, .finished, .finished, nil])
+      ends(.display(.working), .hook("1", job: true), .display(.done), .hook("2"), .hook("2"))
+        == [nil, .finished, nil, .finished, nil])
     #expect(
       ends(.display(.working), .hook("1", job: true), .hook("2", job: true), .hook("3"), .display(.done))
         == [nil, .finished, .finished, nil, .finished])
-    // Someone stops the job and no turn follows. The wait for the job ended.
-    #expect(ends(.display(.working), .hook("1", job: true), .display(.done)) == [nil, .finished, .finished])
+  }
+
+  /// A person stops the job, and no turn follows.
+  @Test func theEndOfABackgroundJobIsNotATurn() {
+    #expect(ends(.display(.working), .hook("1", job: true), .display(.done)) == [nil, .finished, nil])
     #expect(
       ends(
-        .display(.working), .hook("1", job: true), .display(.done), .display(.working), .hook("2", job: true))
-        == [nil, .finished, .finished, nil, .finished])
+        .display(.working), .hook("1", job: true), .display(.done), .display(.working), .hook("2", job: true),
+        .display(.done), .display(.working), .display(.done))
+        == [nil, .finished, nil, nil, .finished, nil, nil, .finished])
   }
 
   @Test func aRepeatedHookCountsOnceForEachSessionAndTurn() {

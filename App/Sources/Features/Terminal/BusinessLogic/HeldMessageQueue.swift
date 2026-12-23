@@ -287,10 +287,12 @@ final class HeldMessageQueue {
 
   /// The hook of the runtime reports the end of a turn.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
-    guard let end = turns[target, default: .init()].hookEnded(turn, end: end) else { return }
+    let result = turns[target, default: .init()].hookEnded(turn, end: end)
+    guard result != .old else { return }
+    // The next turn sees the lines of this one.
     let typed = typedDuringTurn.removeValue(forKey: target) ?? []
     // With an unread line, the runtime can have another turn to do.
-    guard !hasUnread(typed, target) else { return }
+    guard case .counted(let end) = result, !hasUnread(typed, target) else { return }
     turnEnded(target, end)
     flushSoon(target)
   }

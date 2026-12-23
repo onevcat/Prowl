@@ -9,14 +9,21 @@ nonisolated enum AgentTurnEnd: Equatable, Sendable {
 
 /// Counts the end of each turn of one pane once. The display state decides, because it also
 /// waits for a prompt that the runtime queued behind the turn. It cannot decide while a
-/// background job runs: Claude Code then shows `working` between its turns. Only in this case
-/// does the hook count.
+/// background job runs: Claude Code then shows `working` between its turns. Then the hook counts.
 nonisolated struct AgentTurnTracker: Sendable {
   struct Turn: Equatable, Sendable {
     let session: String
     /// Nil when the hook of the runtime does not name the turn.
     let id: String?
     var hasBackgroundWork = false
+  }
+
+  enum HookResult: Equatable, Sendable {
+    /// The hook belongs to a turn that ended before.
+    case old
+    /// The turn ended, and the display counts it when it settles.
+    case deferred
+    case counted(AgentTurnEnd)
   }
 
   private enum Phase {
@@ -26,9 +33,12 @@ nonisolated struct AgentTurnTracker: Sendable {
   }
 
   private var phase = Phase.resting
-  /// A hook counted the last turn. When the display settles after it, the job ended, usually
-  /// with one more turn that reports its result.
+  /// A hook counted the last turn. The display then settles when the job ends. Only one more
+  /// hook shows that a turn ran after the counted one.
   private var isCounted = false
+  private var sawHook = false
+  /// The display settled before the hook of the turn arrived.
+  private var owesHook = false
   private var countedTurns: Set<[String]> = []
 
   /// A prompt that arrives now can wait in the runtime until this turn ends.
@@ -37,7 +47,7 @@ nonisolated struct AgentTurnTracker: Sendable {
   mutating func displayed(_ state: AgentDisplayState, end: () -> AgentTurnEnd) -> AgentTurnEnd? {
     switch state {
     case .working:
-      if phase == .resting { isCounted = false }
+      if phase == .resting { (isCounted, sawHook) = (false, false) }
       phase = .working
       return nil
     case .blocked:
@@ -49,14 +59,26 @@ nonisolated struct AgentTurnTracker: Sendable {
       let previous = phase
       phase = .resting
       guard previous != .resting else { return nil }
+      owesHook = !sawHook
+      guard !isCounted else { return nil }
       return previous == .blocked ? .interrupted : end()
     }
   }
 
-  mutating func hookEnded(_ turn: Turn, end: AgentTurnEnd) -> AgentTurnEnd? {
-    guard phase != .resting, turn.hasBackgroundWork, end != .interrupted else { return nil }
-    if let id = turn.id, !countedTurns.insert([turn.session, id]).inserted { return nil }
-    isCounted = true
-    return end
+  mutating func hookEnded(_ turn: Turn, end: AgentTurnEnd) -> HookResult {
+    let key = turn.id.map { [turn.session, $0] }
+    if let key, countedTurns.contains(key) { return .old }
+    let isResting = phase == .resting
+    if isResting ? isCounted : turn.hasBackgroundWork && end != .interrupted {
+      if let key { countedTurns.insert(key) }
+      (isCounted, sawHook, owesHook) = (!isResting, false, false)
+      return .counted(end)
+    }
+    guard !isResting, !owesHook else {
+      owesHook = false
+      return .old
+    }
+    (isCounted, sawHook) = (false, true)
+    return .deferred
   }
 }

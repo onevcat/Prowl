@@ -137,9 +137,12 @@ struct QuestionTests {
     #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
   }
 
-  @Test func aLateHookOfTheLastTurnKeepsTheUnreadLine() async throws {
+  /// The hook of a turn arrives late, or the runtime keeps a line for its next turn. Only in the
+  /// second case did the turn with the job see the line.
+  @Test(arguments: [false, true]) func aHookWithoutAJobBelongsToItsOwnTurn(isLate: Bool) async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try open()
+    _ = try store.withdrawQuestion(id: "q", by: "a")
     let target = try #require(store.inboxPane(for: "b")).uuidString
     let queue = HeldMessageQueue(store: store, collect: {})
     queue.attempt = { _ in .delivered }
@@ -148,16 +151,35 @@ struct QuestionTests {
     }
 
     queue.targetChanged(target, state: .working)
-    queue.targetChanged(target, state: .done)
-    queue.targetChanged(target, state: .working)
-    let item = try #require(try store.unreadInbox(for: "b").first)
-    queue.offerNotice(.init(recipient: "b", item: item, body: "Which?"))
+    if isLate {
+      queue.targetChanged(target, state: .done)
+      queue.targetChanged(target, state: .working)
+    }
+    store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    _ = try store.ask(id: "next", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
     await queue.flushAll()
     hook("1", job: false)
     hook("2", job: true)
-    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.question])
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [isLate ? .question : .reminder])
     hook("3", job: true)
     #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+  }
+
+  /// The agent can read its reminder before the line comes, and then no turn starts for it.
+  @Test func theEndOfAJobDoesNotCloseAQuestion() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.readInbox(id: "q", for: "b")
+    let target = try #require(store.inboxPane(for: "b")).uuidString
+    let queue = HeldMessageQueue(store: store, collect: {})
+    queue.targetChanged(target, state: .working)
+    queue.hookEndedTurn(target, turn: .init(session: "s", id: "1", hasBackgroundWork: true), end: .finished)
+    let reminder = try #require(try store.unreadInbox(for: "b").first)
+    _ = try store.readInbox(id: reminder.id, for: "b")
+    queue.targetChanged(target, state: .done)
+    #expect(try store.question(id: "q").state == .open)
+    queue.hookEndedTurn(target, turn: .init(session: "s", id: "2"), end: .finished)
+    #expect(try store.question(id: "q").state == .noAnswer)
   }
 
   @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {
