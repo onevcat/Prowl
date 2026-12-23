@@ -25,7 +25,9 @@ older app omits it. Text output appends `agent=<id>` when there is a record.
 
 The list excludes records whose last verified local process still exists, including
 suspended processes. When no process can be verified, a foreground job in the last pane
-also excludes the record. A shell waiting at its prompt alone does not.
+also excludes the record. A shell at its prompt and the command itself are exceptions.
+For both listing and resuming, the command must be the sole foreground process and
+match the socket peer by PID and start time.
 
 `prowl agents --gone` lists the records that are gone, newest `changed` first, with the same
 command and schema version. The data is `count` and a `gone` array (not `agents`), so a

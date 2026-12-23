@@ -83,8 +83,12 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.clock = clock
   }
 
-  // swiftlint:disable:next cyclomatic_complexity
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  // swiftlint:disable:next cyclomatic_complexity
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .agentsResume(let input) = envelope.command else {
       return failure(code: CLIErrorCode.invalidArgument, message: "Invalid command.")
     }
@@ -128,7 +132,8 @@ final class AgentResumeCommandHandler: CommandHandler {
       return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
     }
     let lastPane = UUID(uuidString: record.lastPane)
-    if let refusal = processRefusal(record) { return refusal }
+    let caller = context.callerGeneration
+    if let refusal = processRefusal(record, caller: caller) { return refusal }
     if record.state == .live {
       if let lastPane, paneHostsAgent(lastPane) == true {
         return refused(.live, "The agent of the record still runs.")
@@ -165,7 +170,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     case .stopped(let response): return response
     }
     // The wait can take seconds, so check again what the user can change meanwhile.
-    if let response = processRefusal(record) ?? lastPaneRefusal(of: record) { return response }
+    if let response = processRefusal(record, caller: caller) ?? lastPaneRefusal(of: record) { return response }
     let profile: AgentProfile
     let target: Worktree
     switch launchTarget(of: record, runtime: runtime) {
@@ -225,13 +230,15 @@ final class AgentResumeCommandHandler: CommandHandler {
     }
   }
 
-  private func processRefusal(_ record: AgentRecord) -> CommandResponse? {
+  private func processRefusal(
+    _ record: AgentRecord, caller: LocalProcessGeneration?
+  ) -> CommandResponse? {
     if let process = records.processOfRecord(record) {
       let hosted = UUID(uuidString: record.lastPane).flatMap(paneHostsAgent) == true
       if process.isStopped || (record.state == .gone && hosted) {
         return processStillPresent(record.id, process)
       }
-    } else if records.hasForegroundJob(in: record) {
+    } else if records.hasForegroundJob(in: record, caller: caller) {
       return refused(.live, "The last pane still has a foreground job. Let it finish before resuming the agent.")
     }
     return nil

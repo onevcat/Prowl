@@ -34,6 +34,14 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
   let callerProcessAncestry: [CallerProcessIdentity]
   var codexDaemonCaller: CodexDaemonCaller?
 
+  /// Only the socket peer itself, never a parent in the same pane.
+  var callerGeneration: LocalProcessGeneration? {
+    guard let callerProcessID, let peer = callerProcessAncestry.first, peer.processID == callerProcessID,
+      let startedAt = peer.startedAt
+    else { return nil }
+    return LocalProcessGeneration(pid: callerProcessID, startedAt: startedAt)
+  }
+
   init(callerProcessID: pid_t? = nil) {
     self.callerProcessID = callerProcessID
     callerProcessAncestry = []

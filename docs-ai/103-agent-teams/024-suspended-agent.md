@@ -14,7 +14,9 @@ event describe that loss. They do not establish that the process exited. Until i
 omit the row from `agents --gone` and refuse a second launch. A stopped process gets an
 immediate `live` refusal. A process shutting down after a close still gets the existing
 wait budget. If Prowl cannot verify a process, a foreground job in the last pane also
-blocks the launch and hides the row. The shell at its prompt is not a job.
+blocks the launch and hides the row. A shell at its prompt does not block recovery.
+Neither does a CLI command that runs alone in the foreground and matches the
+socket peer by PID and start time. A pipeline or an unrelated caller cannot claim this exception.
 
 The refusal names the verified PID in text and in `error.details.pid`. No PID is guessed
 from the foreground group. After the pane loses its binding, bringing the job back with

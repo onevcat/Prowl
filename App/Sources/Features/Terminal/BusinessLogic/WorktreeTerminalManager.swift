@@ -113,13 +113,16 @@ final class WorktreeTerminalManager {
     self.codexVersionQuery = codexVersionQuery
     self.hookResourcesProvider = hookResourcesProvider
     self.forwardingRecordBaseDirectory = forwardingRecordBaseDirectory
-    agentRecords.hasForegroundJob = { [weak self] pane in
+    agentRecords.hasForegroundJob = { [weak self] pane, caller in
       guard let bridge = self?.states.values.lazy.compactMap({ $0.surfaceView(for: pane)?.bridge }).first,
         let group = bridge.foregroundProcessGroupID()
           ?? bridge.childPID().flatMap(ProcessDetection.foregroundProcessGroupID)
       else { return false }
+      let job = ProcessDetection.foregroundJob(processGroupID: group)
+      // In the old pane the shell gives this command the foreground while it waits for our reply.
+      if let caller, job?.containsOnly(caller) == true { return false }
       // The terminal child can be login, with the interactive shell in a separate group.
-      return MirrorShellPrompt.refusal(for: ProcessDetection.foregroundJob(processGroupID: group)) != nil
+      return MirrorShellPrompt.refusal(for: job) != nil
     }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".

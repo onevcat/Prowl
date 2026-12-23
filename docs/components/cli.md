@@ -308,7 +308,9 @@ gone records yet.
 
 A suspended process can disappear from the roster while it still owns the session.
 Prowl omits its record from `--gone` until the process exits. If Prowl cannot identify
-the process, it also waits for any foreground job in the last pane to finish.
+the process, another foreground job in the last pane also blocks recovery. Once
+the old agent exits, you can run `prowl agents --gone` and `prowl agents resume`
+directly in that pane. Run each command on its own, outside a pipeline.
 
 If another instance owns the data folder or Prowl cannot open the coordination store,
 live agents still appear with a null `agent_id`. Both `agents --gone` and `agents resume`

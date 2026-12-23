@@ -82,7 +82,7 @@ final class AgentRecordBook {
   private let processStartDate: @MainActor (pid_t) -> Date?
   weak var tasks: AgentDispatchStore?
   var launchGeneration: (UUID) -> LocalProcessGeneration? = { _ in nil }
-  var hasForegroundJob: (UUID) -> Bool = { _ in false }
+  var hasForegroundJob: (UUID, LocalProcessGeneration?) -> Bool = { _, _ in false }
   var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   private var live: [UUID: Live] = [:]
@@ -219,9 +219,9 @@ final class AgentRecordBook {
   }
 
   /// Nil in a second instance, which cannot read the store.
-  func goneRecords() throws -> [Record]? {
+  func goneRecords(caller: LocalProcessGeneration? = nil) throws -> [Record]? {
     try store?.agents(state: .gone).filter { record in
-      !agentProcessRuns(agentID: record.id) && !hasForegroundJob(in: record)
+      !agentProcessRuns(agentID: record.id) && !hasForegroundJob(in: record, caller: caller)
     }
   }
 
@@ -234,9 +234,9 @@ final class AgentRecordBook {
     return running.first(where: \.isStopped) ?? running.first
   }
 
-  func hasForegroundJob(in record: Record) -> Bool {
+  func hasForegroundJob(in record: Record, caller: LocalProcessGeneration?) -> Bool {
     guard let pane = UUID(uuidString: record.lastPane) else { return false }
-    return hasForegroundJob(pane)
+    return hasForegroundJob(pane, caller)
   }
 
   // MARK: - Resume

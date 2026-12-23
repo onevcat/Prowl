@@ -57,6 +57,11 @@ nonisolated struct ForegroundJob: Equatable, Sendable {
     self.hosted = hosted
   }
 
+  func containsOnly(_ caller: LocalProcessGeneration) -> Bool {
+    processGroupID == caller.pid && processes.count == 1 && processes.first?.ref == .local(caller.pid)
+      && hosted.isEmpty && caller.isRunning
+  }
+
   /// Every process this job can speak for, the job's own members first.
   nonisolated var allProcesses: [ForegroundProcess] { processes + hosted }
 
