@@ -1314,6 +1314,14 @@ class QuestionReplay(Replay):
         original = self.ids[question]
         role, asker = self.parties[original]
         parent = self.questions[original][6]
+        if op == "expire":
+            # The shell still showed work when the reminder arrived, and the agent did not read it.
+            # Thus this turn can be older than the reminder, and only the next one counts.
+            before = self.inspect()
+            self.write_script(role, "finish", [["state", "done"]])
+            self.app.send(self.panes[role], "finish")
+            self.app.state(self.panes[role], "idle", "done", "turn-ended")
+            require(self.inspect() == before, "A turn counted for a reminder that it did not see")
         # A background shell keeps the pane working, but the turn of the agent ended.
         self.write_script(role, "finish", [["state", "shell" if op == "remind" else "done"]])
         self.app.send(self.panes[role], "finish")

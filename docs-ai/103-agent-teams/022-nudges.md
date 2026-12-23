@@ -68,7 +68,8 @@ a draft. `failed` means that the runtime stopped the turn with an error.
 
 - In A5b, a background shell of Claude Code delayed the question reminder until the
   shell ended. The reminder now follows the `Stop` hook. The `questions` scenario ends
-  one turn in this way.
+  one turn in this way. Its next turn does not count, because the reminder arrived while the
+  display showed work and the agent did not read it. The turn after that one counts.
 - Prowl refused each hook from a directory that was not the launch directory. Claude
   Code reports the directory of its shell, so after a `cd` all its `Stop` hooks were
   lost, and `agents wait` did not see the end of the turn. The end of a turn in the
