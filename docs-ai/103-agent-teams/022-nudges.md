@@ -4,7 +4,7 @@ A5c has two parts. Part 1 finds the end of a turn and applies it to the question
 reminder of [019](019-questions.md). Part 2 adds the obligations of tasks and
 submissions, their excuses, and the notice to the party above.
 
-## Part 1. The end of a turn (#TBD)
+## Part 1. The end of a turn (#1307)
 
 Prowl had one source for the end of a turn: the pane goes from `working` to
 `done` or `idle`. The hook of the runtime went only to `agents wait` and the

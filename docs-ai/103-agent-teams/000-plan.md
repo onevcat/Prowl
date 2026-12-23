@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1), #1287 (A5a part 2), #1289 (A5a part 3), #1292 (T3 part 1), #1293 (A5b part 1), #1299 (submission notices), #1301 (A5b part 2), #1304 (review evidence), #TBD (A5c part 1); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1), #1287 (A5a part 2), #1289 (A5a part 3), #1292 (T3 part 1), #1293 (A5b part 1), #1299 (submission notices), #1301 (A5b part 2), #1304 (review evidence), #1307 (A5c part 1); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -860,7 +860,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-23 — [A5c, part 1](022-nudges.md) (#TBD). Count the end of each turn once. The hook of
+- 2026-12-23 — [A5c, part 1](022-nudges.md) (#1307). Count the end of each turn once. The hook of
   Claude Code ends a turn while a background job runs, so the job no longer delays a question reminder.
 - 2026-12-23 — [Review evidence](021-review-evidence.md) (#1304). When both Git facts are known, show
   them in the submission notice and ask the giver to decide after verification.
