@@ -126,8 +126,11 @@ nonisolated struct TaskChange {
   var body: (name: String, text: String)?
 
   static func submissionBody(
-    id: String, assignment: Int, submission: Int, outcome: DispatchCompletionOutcome, summary: String
+    id: String, submission: Int, answer: AgentDispatchBinding.Submission, summary: String
   ) -> String {
+    let assignment = answer.assignment
+    let outcome = answer.outcome
+    let facts = answer.facts
     let result = outcome == .succeeded ? "success" : "failure"
     let version = "\(id) --assignment \(assignment) --submission \(submission)"
     var lines = [
@@ -136,6 +139,12 @@ nonisolated struct TaskChange {
       "prowl task read \(id) --json",
       "Decide only if assignment \(assignment) and submission \(submission) are still current and undecided.",
     ]
+    if let head = facts.head, !head.isEmpty, let count = facts.changedFiles, count >= 0 {
+      lines += [
+        "Git at submission: HEAD \(head), changed files: \(count).",
+        "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
+      ]
+    }
     if outcome == .succeeded {
       lines += ["If correct, accept it:", "prowl task accept \(version)"]
     }
@@ -165,13 +174,12 @@ nonisolated struct TaskChange {
     switch kind {
     case "completed":
       guard task.notify == true, let giver = task.giverAgentID, let number = task.number,
-        case .completed(_, let outcome, let summary, _, _) = snapshot.record
+        let current = task.current, case .completed(_, _, let summary, _, _) = snapshot.record
       else { return nil }
       recipient = giver
       type = .submission
       submission = number
-      text = Self.submissionBody(
-        id: id, assignment: old.assignment, submission: number, outcome: outcome, summary: summary)
+      text = Self.submissionBody(id: id, submission: number, answer: current, summary: summary)
     case "accepted", "moved":
       guard let worker = previous.agentID else { return nil }
       recipient = worker

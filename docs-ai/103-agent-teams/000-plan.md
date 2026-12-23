@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-23 — [Review evidence](021-review-evidence.md). When both Git facts are known, show
+  them in the submission notice and ask the giver to decide after verification.
 - 2026-12-22 — [T3, part 2](018-t3-recorder.md#part-2-live-run-and-reduced-scenario) (#1297). `two-workers` is a reduced recording of a
   live run with Claude Code and Codex. The lead read both answers and accepted neither.
 - 2026-12-22 — [T3, part 1](018-t3-recorder.md) (#1292). `prowl events export` returns the event log. Commands
