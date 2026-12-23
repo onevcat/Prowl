@@ -235,6 +235,36 @@ struct CoordinationLockTests {
     #expect(try fixture.events().map { $0[0] }.suffix(2) == ["agent.gone", "agent.resumed"])
   }
 
+  @Test func aPendingFirstSessionKeepsTheTaskResumableAfterClose() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agent = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    let task = try fixture.dispatch("review", to: pane)
+
+    // Settle the dispatch before the one-second retry, even on a slow runner.
+    fixture.dispatches.pendingWrites.didQueue = {}
+    let reader = try Reader(fixture.root)
+    fixture.reportExactSession("first", in: pane)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    reader.release()
+    await RecordFixture.settle(clock)
+    let beforeRetry = try #require(try fixture.owner.agent(id: agent))
+    #expect(beforeRetry.state == .live && beforeRetry.sessionID == nil)
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
+
+    await fixture.manager.heldMessages.flushAll()
+    #expect(try fixture.owner.agent(id: agent)?.sessionID == "first")
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { fixture.reportExactSession("first", in: $0) }
+    #expect(await handler.handle(envelope: RecordFixture.resume(agent)).ok)
+    let resumed = try #require(fixture.launchedPanes.first)
+    let moved = try #require(try fixture.owner.dispatch(id: task))
+    #expect(moved.record.state == .pending && moved.binding?.surfaceID == resumed)
+    #expect(moved.binding?.task?.assignment == 2)
+    #expect(
+      try fixture.dispatchEvents(task).map { $0[0] } == ["dispatch.bound", "dispatch.interrupted", "dispatch.resumed"])
+  }
+
   @Test func lockedCancellationHidesTheTaskAndWithdrawsOnce() async throws {
     let fixture = try RecordFixture()
     let owner = fixture.owner
