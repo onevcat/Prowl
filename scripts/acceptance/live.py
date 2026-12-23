@@ -200,7 +200,7 @@ class LiveInstance(run.Instance):
                 chosen = [line for line in screen.splitlines() if line.strip().startswith(("❯", "›"))]
                 self.run("key", "--pane", pane, "down" if chosen and "No" in chosen[-1] else "enter")
                 calm = 0
-            elif "esc dismiss" in lower or "esc skip" in lower:
+            elif "esc dismiss" in lower or ("update available" in lower and "esc skip" in lower):
                 self.run("key", "--pane", pane, "esc")
                 calm = 0
             elif any(mark in screen for mark in READY):

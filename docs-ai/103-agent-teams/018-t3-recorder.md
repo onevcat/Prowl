@@ -88,7 +88,7 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
 | 4 | After #1294 | 48 s. Pass |
 | 5 | After #1294 | 47 s. Pass. This is the recording in the repository |
 | 6 | After #1299 | 57 s. Pass |
-| 7 | After #1299 | 633 s. Pass, after a person closed the update prompt of Codex |
+| 7 | After #1299 | 633 s. Pass, after a person closed the update prompt of Codex. The lead wrote no `FINAL` line |
 
 - **`--notify`** was missing in one of two runs with the old skill, and present in both runs with the new
   example (#1294). The sample is small.
@@ -100,6 +100,8 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
   and left that to the person. In run 7 it did not accept the second answer, because the task showed one
   changed file. That file was the release file of the script, which both runs had, so the second answers are
   weak evidence about the notice. The file is now in `.git`, where it does not count as a change.
+- **A pass means that the recording is complete.** The script checks that the lead read both answers and ended
+  its turn. It does not check the decisions or the `FINAL` line.
 - **A new version of Codex stops the start** with an update prompt. The script did not know that prompt in
   run 7. It now skips it and does not install the update.
 - **Codex sends a second `turn-ended`** in the middle of its first turn, in each complete run. It has a
