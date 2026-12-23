@@ -25,6 +25,8 @@ The queue then publishes the inbox location and offers the current unread wake i
 using their existing IDs. Items already submitted stay delivered. Silent items alone cause no input.
 A read item stays read. Drafts and permissions can hold delivery. Losing the launch drops its
 pending delivery and records `agent.redelivery_dropped`. The inbox survives.
+After confirmed Enter, Prowl records one `agent.redelivered` event for the saved agent per
+restored task line or inbox batch. A later unread reminder does not count as another recovery.
 
 A rebound task reports `queued` until its pointer is submitted, including while waiting for
 another dispatch to retry, the roster, a database lock or room in the queue. If Prowl inserted

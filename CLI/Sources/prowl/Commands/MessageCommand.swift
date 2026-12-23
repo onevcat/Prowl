@@ -19,8 +19,8 @@ struct MessageCommand: ParsableCommand {
       to read it. Without an inbox, the line contains the text with line breaks shown as ⏎. \
       The receipt names the mode (inbox or inline). Delivered means Enter was sent, not that \
       the agent read it. A blocked agent or a protected input box queues the line. Inline \
-      messages expire when the agent exits or the app quits. Stored items survive, but a \
-      resumed agent cannot access its former inbox yet. Limit: \(MessageInput.maximumCharacterCount) characters.
+      messages expire when the agent exits or the app quits. A resumed agent regains its inbox \
+      and receives pointers to unread messages. Limit: \(MessageInput.maximumCharacterCount) characters.
       """
   )
 

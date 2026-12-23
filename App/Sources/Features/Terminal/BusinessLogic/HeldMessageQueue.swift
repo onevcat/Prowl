@@ -410,10 +410,7 @@ final class HeldMessageQueue {
       case .hold:
         return submitted
       case .delivered:
-        if message.isTask {
-          tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
-          taskDelivered(message.id, to: target)
-        }
+        if message.isTask { taskSubmitted(message) }
         removeFirst(of: target)
         remove(message, exit: .delivered)
       case .discard(let cause):
@@ -426,6 +423,12 @@ final class HeldMessageQueue {
       }
     }
     return submitted
+  }
+
+  private func taskSubmitted(_ message: Message) {
+    tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
+    if message.isRedelivery { recordRedelivery(message.target) }
+    taskDelivered(message.id, to: message.target)
   }
 
   /// nil means the target is still busy. A discarded paste stays unread and is
@@ -451,11 +454,12 @@ final class HeldMessageQueue {
       for _ in batch { removeFirst(of: target) }
       guard result == .delivered else {
         if case .discard(let cause) = result, pointer.isRedelivery {
-          recordDroppedRedelivery(target, cause: cause)
+          recordRedelivery(target, droppedBecause: cause)
         }
         finishSilent(silent, submitted: false)
         return []
       }
+      if pointer.isRedelivery { recordRedelivery(target) }
       #if DEBUG
         checkpoint?.reached(.submitted)
       #endif
@@ -528,6 +532,7 @@ final class HeldMessageQueue {
     }
     var reminder = pointer
     reminder.isReminder = true
+    reminder.isRedelivery = false
     awaitingTurnEnd[pointer.target, default: []].append(reminder)
     commitSubmission(pointer)
   }
@@ -577,10 +582,11 @@ final class HeldMessageQueue {
     if queues[target]?.isEmpty == true { queues[target] = nil }
   }
 
-  private func recordDroppedRedelivery(_ target: String, cause: String) {
+  private func recordRedelivery(_ target: String, droppedBecause cause: String? = nil) {
     guard let store, let owner = inboxOwner(target) else { return }
-    pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
-      try store.event("agent.redelivery_dropped", id: owner, actor: cause)
+    let kind = cause == nil ? "agent.redelivered" : "agent.redelivery_dropped"
+    pendingWrites.save(id: "redelivery:" + UUID().uuidString, onFailure: "Could not record redelivery.") {
+      try store.event(kind, id: owner, actor: cause ?? "app")
     }
   }
 
@@ -591,7 +597,7 @@ final class HeldMessageQueue {
     if queues[target]?.contains(where: \.isRedelivery) == true
       || dueReminders[target]?.contains(where: \.isRedelivery) == true
     {
-      recordDroppedRedelivery(target, cause: cause)
+      recordRedelivery(target, droppedBecause: cause)
     }
     dueReminders[target] = nil
     collectingNotices.remove(target)
@@ -611,7 +617,7 @@ final class HeldMessageQueue {
       if message.isRedelivery {
         // A lost launch can resume again. An unconfirmed paste must never be repeated.
         if cause == Self.paneClosedCause || cause == Self.agentGoneCause { return }
-        recordDroppedRedelivery(message.target, cause: cause)
+        recordRedelivery(message.target, droppedBecause: cause)
       }
       tasks?.dropPointer(id: message.id, cause: cause)
       return

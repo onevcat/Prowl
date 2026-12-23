@@ -6,7 +6,12 @@ import ProwlCLIShared
 struct AgentsResumeCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "resume",
-    abstract: "Start a gone agent again in its native session, with the current settings of its Profile."
+    abstract: "Start a gone agent again in its native session, with the current settings of its Profile.",
+    discussion: """
+      In JSON, dispatch_ids lists only dispatches held by this agent that moved to the new pane. \
+      For tasks this agent gave out, its giver permissions follow the saved agent identity \
+      even when the list is empty.
+      """
   )
 
   @Argument(help: "The agent_id of a record from prowl agents --gone.")

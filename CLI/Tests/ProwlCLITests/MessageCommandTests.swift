@@ -7,6 +7,11 @@ import XCTest
 @testable import prowl
 
 final class MessageCommandTests: XCTestCase {
+  func testHelpExplainsRecovery() {
+    let help = MessageCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    XCTAssertTrue(help.contains("resumed agent regains its inbox"), help)
+  }
+
   func testQuestionsUseOneActionAndOnlyReadTextWhenNeeded() throws {
     _ = try MessageCommand.parse(["p3", "--ask", "--task", "job", "--text", "-"])
     _ = try MessageCommand.parse(["--reply", "q", "--text", "-"])

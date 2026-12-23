@@ -9,6 +9,12 @@ import XCTest
 
 /// `prowl agents resume <agent-id>` (docs-ai 103 A6a).
 final class AgentsResumeCommandTests: XCTestCase {
+  func testHelpExplainsRecovery() {
+    let help = AgentsResumeCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    XCTAssertTrue(help.contains("dispatch_ids lists only dispatches held by this agent"), help)
+    XCTAssertTrue(help.contains("giver permissions"), help)
+  }
+
   func testResumeIsASubcommandOfAgentsWithATimeout() throws {
     let parsed = try XCTUnwrap(try AgentsCommand.parseAsRoot(["resume", "A1", "--json"]) as? AgentsResumeCommand)
     XCTAssertEqual(parsed.agentID, "A1")

@@ -327,8 +327,10 @@ The command returns when the new pane reports the session of the record (from th
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
 default 30) bounds that wait. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
 `session_id`, `profile` (`id`, `name`, and `settings: "current"`), and `dispatch_ids`.
-The array lists dispatches moved by this call, including earlier successful attempts. Older
-versions omit it. The array can be empty. It confirms the move, not delivery to the terminal.
+The array lists only dispatches this agent held that moved during this call, including earlier
+successful attempts. It confirms the move, not delivery to the terminal. Giver permissions on
+tasks tied to the saved agent identity follow it even when the array is empty. Older versions
+omit the array.
 
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
 `live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),

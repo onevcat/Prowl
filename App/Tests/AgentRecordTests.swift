@@ -381,6 +381,14 @@ struct AgentRecordTests {
     }
     await queue.flush(pane.uuidString)
     #expect(lines.value == [InboxPointer.line(["queued", "delivered", "silent"])])
+    let sent = [["agent.redelivered", "app", id]]
+    #expect(try fixture.events(kinds: "agent.redelivered") == sent)
+    // A regular unread reminder after the first turn is not a second recovery.
+    queue.targetChanged(pane.uuidString, state: .working)
+    queue.targetChanged(pane.uuidString, state: .idle)
+    await queue.flush(pane.uuidString)
+    #expect(lines.value.last == InboxPointer.line(["queued"]))
+    #expect(try fixture.events(kinds: "agent.redelivered") == sent)
     #expect(try fixture.events(kinds: "inbox.delivered").count == 3)
     #expect(try fixture.events(kinds: "inbox.read").count == 1)
   }
@@ -425,6 +433,7 @@ struct AgentRecordTests {
     await queue.flushAll()
     #expect(attempts.value == 1)
     #expect(try fixture.owner.unreadInbox(for: id).map(\.id) == ["one", "two"])
+    #expect(try fixture.events(kinds: "agent.redelivered").isEmpty)
     #expect(
       try fixture.events(kinds: "agent.redelivery_dropped") == [
         ["agent.redelivery_dropped", HeldMessageQueue.unconfirmedCause, id]
@@ -459,6 +468,7 @@ struct AgentRecordTests {
     }
     fixture.reportExactSession("S1", in: pane)
     #expect(try await fixture.readTask(task, from: giver).status == .queued)
+    #expect(try fixture.events(kinds: "agent.redelivered").isEmpty)
     if outcome == "exit" {
       fixture.endAgent(in: pane)
       await RecordFixture.settle(clock)
@@ -470,7 +480,9 @@ struct AgentRecordTests {
       return .delivered
     }
     await queue.flushAll()
+    let delivered = try fixture.events(kinds: "agent.redelivered")
     if outcome == "unconfirmed" {
+      #expect(delivered.isEmpty)
       try #require(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .abandoned)
       #expect(await RecordFixture.wait(task, store: fixture.dispatches).error?.code == CLIErrorCode.dispatchAbandoned)
       #expect(try fixture.dispatchEvents(task).last == ["dispatch.abandoned", HeldMessageQueue.unconfirmedCause])
@@ -479,6 +491,7 @@ struct AgentRecordTests {
           ["agent.redelivery_dropped", HeldMessageQueue.unconfirmedCause, id]
         ])
     } else {
+      #expect(delivered == [["agent.redelivered", "app", id]])
       #expect(try await fixture.readTask(task, from: giver).status == .delivered)
     }
   }
