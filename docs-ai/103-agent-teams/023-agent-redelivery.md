@@ -26,6 +26,11 @@ using their existing IDs. Items already submitted stay delivered. Silent items a
 A read item stays read. Drafts and permissions can hold delivery. Losing the launch drops its
 pending delivery and records `agent.redelivery_dropped`. The inbox survives.
 
+A rebound task reports `queued` until its pointer is submitted, including while waiting for
+another dispatch to retry, the roster, a database lock or room in the queue. If Prowl inserted
+text but could not confirm Enter, it records the drop and does not paste again. The task is
+abandoned with `app.unconfirmed`, just as on the first delivery. Inbox items stay unread.
+
 The `resume` and `inbox-states` replays use the same restoration path as ordinary agents.
 The stub can receive a pointer before the runner learns its pane ID. The runner checks the exact
 assignment in the terminal input and the result of `task read`, including across app restart.

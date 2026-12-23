@@ -156,9 +156,11 @@ final class TaskCommandHandler: CommandHandler {
       // A later decision or a drop may have won while the first delivery suspended.
       // In that case report the enqueue, never infer success from an absent pointer.
       let current = store.isPendingTask(item.record.id, assignment: task.assignment)
-      let queued = queue.messages(for: binding.surfaceID.uuidString).contains {
-        $0.isTask && $0.id == item.record.id && $0.assignment == task.assignment
-      }
+      let queued =
+        store.awaitsResumedPointer(item.record.id, assignment: task.assignment)
+        || queue.messages(for: binding.surfaceID.uuidString).contains {
+          $0.isTask && $0.id == item.record.id && $0.assignment == task.assignment
+        }
       payload.status = queued || !current ? .queued : .delivered
       if queued { payload.queueReason = queue.reason(for: binding.target) }
     }

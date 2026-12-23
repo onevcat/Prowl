@@ -410,7 +410,10 @@ final class HeldMessageQueue {
       case .hold:
         return submitted
       case .delivered:
-        if message.isTask { taskDelivered(message.id, to: target) }
+        if message.isTask {
+          tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
+          taskDelivered(message.id, to: target)
+        }
         removeFirst(of: target)
         remove(message, exit: .delivered)
       case .discard(let cause):
@@ -447,6 +450,9 @@ final class HeldMessageQueue {
     case .discard, .delivered:
       for _ in batch { removeFirst(of: target) }
       guard result == .delivered else {
+        if case .discard(let cause) = result, batch.contains(where: \.isRedelivery) {
+          recordDroppedRedelivery(target, cause: cause)
+        }
         finishSilent(silent, submitted: false)
         return []
       }
@@ -571,17 +577,21 @@ final class HeldMessageQueue {
     if queues[target]?.isEmpty == true { queues[target] = nil }
   }
 
+  private func recordDroppedRedelivery(_ target: String, cause: String) {
+    guard let store, let owner = inboxOwner(target) else { return }
+    pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
+      try store.event("agent.redelivery_dropped", id: owner, actor: cause)
+    }
+  }
+
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
     working.remove(target)
     awaitingTurnEnd[target] = nil
-    if let store, let owner = inboxOwner(target),
-      queues[target]?.contains(where: \.isRedelivery) == true
-        || dueReminders[target]?.contains(where: \.isRedelivery) == true
+    if queues[target]?.contains(where: \.isRedelivery) == true
+      || dueReminders[target]?.contains(where: \.isRedelivery) == true
     {
-      pendingWrites.save(id: "drop:" + target, onFailure: "Could not record a dropped redelivery.") {
-        try store.event("agent.redelivery_dropped", id: owner, actor: cause)
-      }
+      recordDroppedRedelivery(target, cause: cause)
     }
     dueReminders[target] = nil
     collectingNotices.remove(target)
@@ -595,12 +605,15 @@ final class HeldMessageQueue {
 
   private func remove(_ message: Message, exit: CoordinationStore.HeldMessageExit) {
     if message.isTask {
-      // Losing a second pointer cannot cancel a task that was already interrupted and rebound.
-      if !message.isRedelivery, case .dropped(let cause) = exit,
+      guard case .dropped(let cause) = exit,
         tasks?.isPendingTask(message.id, assignment: message.assignment) == true
-      {
-        tasks?.dropPointer(id: message.id, cause: cause)
+      else { return }
+      if message.isRedelivery {
+        // A lost launch can resume again. An unconfirmed paste must never be repeated.
+        if cause == Self.paneClosedCause || cause == Self.agentGoneCause { return }
+        recordDroppedRedelivery(message.target, cause: cause)
       }
+      tasks?.dropPointer(id: message.id, cause: cause)
       return
     }
     guard message.recipient == nil, let store else { return }

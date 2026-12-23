@@ -244,6 +244,8 @@ final class AgentDispatchStore {
     var serves: String?
     var noticeRecipient: String?
     var activeEvidence: AgentDispatchTerminalEvidence?
+    // Rebinding can precede the roster, the final retry and admission to the pane's queue.
+    var awaitingResumedAssignment: Int?
     var subscribers: [UUID: AgentDispatchObservationStream.Continuation] = [:]
   }
 
@@ -846,6 +848,15 @@ final class AgentDispatchStore {
     return snapshot.record.state == .pending && deferred[id] == nil
   }
 
+  func awaitsResumedPointer(_ id: String, assignment: Int) -> Bool {
+    entries[id]?.awaitingResumedAssignment == assignment
+  }
+
+  func submittedResumedPointer(_ id: String, assignment: Int) {
+    guard awaitsResumedPointer(id, assignment: assignment) else { return }
+    entries[id]?.awaitingResumedAssignment = nil
+  }
+
   func dropPointer(id: String, cause: String) {
     guard isPendingTask(id), let snapshot = entries[id]?.snapshot else { return }
     if cause == HeldMessageQueue.unconfirmedCause {
@@ -970,6 +981,7 @@ final class AgentDispatchStore {
     var entry = entries[dispatchID] ?? Entry(snapshot: snapshot, prompt: nil, activeEvidence: nil)
     entry.snapshot = snapshot
     entry.activeEvidence = nil
+    entry.awaitingResumedAssignment = binding.task?.assignment
     entries[dispatchID] = entry
     if !issuanceOrder.contains(dispatchID) { issuanceOrder.append(dispatchID) }
     return snapshot

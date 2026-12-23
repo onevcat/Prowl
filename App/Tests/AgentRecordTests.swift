@@ -403,6 +403,86 @@ struct AgentRecordTests {
     #expect(try fixture.events(kinds: "agent.redelivery_dropped").map(\.[2]) == [id])
   }
 
+  @Test func unconfirmedInboxRecoveryStaysUnreadAndRecordsOneDropPerBatch() async throws {
+    let fixture = try RecordFixture()
+    let (id, _) = try fixture.goneRecord()
+    for key in ["one", "two"] {
+      try fixture.owner.enqueueInbox(.init(id: key, kind: .message, sender: "peer", wake: true), for: id, body: key)
+    }
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+    }
+    try #require(await handler.handle(envelope: RecordFixture.resume(id)).ok)
+    let pane = try #require(fixture.launchedPanes.first)
+    let queue = fixture.manager.heldMessages
+    let attempts = LockIsolated(0)
+    queue.attempt = { _ in
+      attempts.withValue { $0 += 1 }
+      return .discard(cause: HeldMessageQueue.unconfirmedCause)
+    }
+    fixture.reportExactSession("S1", in: pane)
+    await queue.flushAll()
+    await queue.flushAll()
+    #expect(attempts.value == 1)
+    #expect(try fixture.owner.unreadInbox(for: id).map(\.id) == ["one", "two"])
+    #expect(
+      try fixture.events(kinds: "agent.redelivery_dropped") == [
+        ["agent.redelivery_dropped", HeldMessageQueue.unconfirmedCause, id]
+      ])
+  }
+
+  @Test(arguments: ["submit", "overflow", "unconfirmed", "exit"])
+  func resumedTaskWaitsForSubmission(outcome: String) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let id = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let task = try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      try fixture.dispatch("review", to: worker)
+    }
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+    }
+    try #require(await handler.handle(envelope: RecordFixture.resume(id)).ok)
+    let pane = try #require(fixture.launchedPanes.first)
+    let queue = fixture.manager.heldMessages
+    queue.attempt = { _ in .hold }
+    #expect(try await fixture.readTask(task, from: giver).status == .queued)
+    if outcome == "overflow" {
+      for index in 0..<HeldMessageQueue.capacityPerTarget {
+        try queue.enqueue(.init(id: "m\(index)", sender: "peer", target: pane.uuidString, text: "first"))
+      }
+    }
+    fixture.reportExactSession("S1", in: pane)
+    #expect(try await fixture.readTask(task, from: giver).status == .queued)
+    if outcome == "exit" {
+      fixture.endAgent(in: pane)
+      await RecordFixture.settle(clock)
+      #expect(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .interrupted)
+      return
+    }
+    queue.attempt = { message in
+      if message.isTask && outcome == "unconfirmed" { return .discard(cause: HeldMessageQueue.unconfirmedCause) }
+      return .delivered
+    }
+    await queue.flushAll()
+    if outcome == "unconfirmed" {
+      try #require(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .abandoned)
+      #expect(await RecordFixture.wait(task, store: fixture.dispatches).error?.code == CLIErrorCode.dispatchAbandoned)
+      #expect(try fixture.dispatchEvents(task).last == ["dispatch.abandoned", HeldMessageQueue.unconfirmedCause])
+      #expect(
+        try fixture.events(kinds: "agent.redelivery_dropped") == [
+          ["agent.redelivery_dropped", HeldMessageQueue.unconfirmedCause, id]
+        ])
+    } else {
+      #expect(try await fixture.readTask(task, from: giver).status == .delivered)
+    }
+  }
+
   @Test func lateRosterDoesNotRepeatANewerReturnPointer() async throws {
     let clock = TestClock()
     let fixture = try RecordFixture(clock: clock)
@@ -973,6 +1053,8 @@ extension AgentRecordTests {
     let task = Task { await handler.handle(envelope: RecordFixture.resume(agentID)) }
     await waitUntil { fixture.dispatches.snapshot(dispatchID: first)?.record.state == .pending }
     #expect(try fixture.owner.dispatch(id: second)?.record.state == .interrupted)
+    let holder = try #require(fixture.launchedPanes.first)
+    #expect(try await fixture.readTask(first, from: holder).status == .queued)
     if recovers { try fixture.execute("DROP TRIGGER refuse") }
 
     let response = try #require(await advance(handlerClock, by: .milliseconds(200), until: task))
@@ -1413,6 +1495,16 @@ final class RecordFixture {
       tabID: state.tabID(containing: pane)?.rawValue.uuidString ?? "",
       tabTitle: "Agent", tabSelected: true, paneID: pane.uuidString, paneTitle: "Agent", paneCWD: "/tmp/repo/records",
       paneFocused: true)
+  }
+
+  func readTask(_ id: String, from pane: UUID) async throws -> TaskReadPayload {
+    let handler = TaskCommandHandler(
+      store: dispatches,
+      resolveCaller: { _ in CallerPane(worktreeID: RecordFixture.worktree.id, surfaceID: pane) },
+      queue: manager.heldMessages, available: { _ in true })
+    let response = await handler.handle(
+      envelope: .init(output: .json, command: .task(.init(action: .read, id: id))), context: .init(callerProcessID: 1))
+    return try #require(response.data).decode(as: TaskReadPayload.self)
   }
 
   /// A task bound the way a prompted launch binds it.
