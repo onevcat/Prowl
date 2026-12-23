@@ -325,7 +325,9 @@ prowl agents resume "$agent_id" --timeout 60 --json
 ```
 The command returns when the new pane reports the session of the record (from the
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
-default 30) bounds that wait. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
+default 30) also covers startup. Prowl waits for the worktrees and the terminal layout before
+opening a tab. If startup exhausts the budget, retry once the workspace has loaded. No tab
+opens and the saved record is still available. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
 `session_id`, `profile` (`id`, `name`, and `settings: "current"`), and `dispatch_ids`.
 The array lists only dispatches this agent held that moved during this call, including earlier
 successful attempts. It confirms the move, not delivery to the terminal. Giver permissions on
@@ -338,7 +340,7 @@ omit the array.
 `worktree-missing`, or `worktree-changed`. `AGENT_RESUME_FAILED` means that the new pane did
 not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
-when one opened. The record stays gone and the pane stays open: read it with `prowl read`
+when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`
 to see why (for example a missing session file, or a runtime that updated itself and quit).
 Prowl does not try again. The cause `dispatches-not-moved` is different: the agent **does** run in
 the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay

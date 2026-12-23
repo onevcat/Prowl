@@ -32,6 +32,8 @@ struct AppFeature {
     /// True from launch until the launch layout restore has selected its worktree. The detail
     /// area shows the loading view meanwhile, not the empty state.
     var isRestoringLaunchLayout = false
+    var isLaunchLayoutReady: Bool { repositories.isInitialLoadComplete && !isRestoringLaunchLayout }
+
     var hasAppliedInitialViewMode = false
     var suppressLayoutSaveUntilRelaunch = false
     var launchedAt: Date?
