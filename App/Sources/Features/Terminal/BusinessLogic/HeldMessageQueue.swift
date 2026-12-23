@@ -82,17 +82,15 @@ final class HeldMessageQueue {
     queues[target]?.removeAll(where: replaced)
     dueReminders[target]?.removeAll(where: replaced)
     awaitingTurnEnd[target]?.removeAll(where: replaced)
-    if !owed.isEmpty && (!pointers.isEmpty || owed.contains(where: { $0.kind != .held })) {
-      let recovery = AgentRecovery(owner: agentID, pointers: pointers, obligations: owed)
-      pointers = [
-        Message(
-          id: UUID().uuidString, sender: "Prowl", target: target, text: "", recipient: agentID,
-          isRedelivery: true, recovery: recovery)
-      ]
-    }
     store.locateInbox(agentID: agentID, at: pane)
-    guard !pointers.isEmpty else { return }
-    dueReminders[target, default: []].append(contentsOf: pointers)
+    // Recovery owns one slot even without a digest. Otherwise a task and a regular
+    // message would pass through separate submissions and start two turns.
+    guard !pointers.isEmpty || owed.contains(where: { $0.kind != .held }) else { return }
+    let recovery = AgentRecovery(owner: agentID, pointers: pointers, obligations: owed)
+    let message = Message(
+      id: UUID().uuidString, sender: "Prowl", target: target, text: "", recipient: agentID,
+      isRedelivery: true, recovery: recovery)
+    dueReminders[target, default: []].append(message)
     admitReminders(target)
     startRetrying()
     flushSoon(target)
@@ -126,7 +124,12 @@ final class HeldMessageQueue {
     if let recovery = message.recovery {
       let ids = recovery.tasks.map(\.id)
       return .init(
-        didInsert: { for id in ids { self.afterPaste[id] = [] } },
+        didInsert: {
+          for id in ids { self.afterPaste[id] = [] }
+          #if DEBUG
+            if !recovery.inbox.isEmpty { self.checkpoint?.reached(.pasted) }
+          #endif
+        },
         didSubmit: { for id in ids { self.finishPaste(id) } })
     }
     #if DEBUG
@@ -479,7 +482,8 @@ final class HeldMessageQueue {
     let target = message.target
     let current: AgentRecovery
     do {
-      current = try pending.current(store: store, dispatches: tasks, hasBackgroundWork: background.contains(target))
+      current = try pending.pendingAssignments(in: tasks)
+        .current(store: store, hasBackgroundWork: background.contains(target))
     } catch {
       heldMessageLogger.warning("Could not recheck the agent's obligations.", error: error)
       return false
@@ -511,10 +515,12 @@ final class HeldMessageQueue {
       finishSilent(silent, submitted: false)
     case .delivered:
       removeFirst(of: target)
+      // Ordinary unread reminders also need a fresh working → idle transition.
+      working.remove(target)
       turns[target, default: .init()].recovered(at: .now)
       for task in current.tasks { taskSubmitted(task) }
       if current.eventCount > current.tasks.count { recordRedelivery(target) }
-      for item in current.inbox { recordSubmission(item) }
+      recordBatch(current.inbox)
       finishSilent(silent, submitted: true)
     }
     return true
@@ -535,7 +541,7 @@ final class HeldMessageQueue {
     let silent = silentNotices(for: target)
     let pointer = Message(
       id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids + silent.map(\.id)),
-      recipient: first.recipient, isRedelivery: batch.contains(where: \.isRedelivery))
+      recipient: first.recipient)
     submitting[target] = Set(ids)
     defer { submitting[target] = nil }
     let result = await attempt(pointer)
@@ -548,24 +554,25 @@ final class HeldMessageQueue {
     case .discard, .delivered:
       for _ in batch { removeFirst(of: target) }
       guard result == .delivered else {
-        if case .discard(let cause) = result, pointer.isRedelivery {
-          recordRedelivery(target, droppedBecause: cause)
-        }
         finishSilent(silent, submitted: false)
         return []
       }
-      if pointer.isRedelivery { recordRedelivery(target) }
-      #if DEBUG
-        checkpoint?.reached(.submitted)
-      #endif
-      for entry in batch {
-        #if DEBUG
-          if checkpoint?.paused == true { break }
-        #endif
-        recordSubmission(entry)
-      }
+      recordBatch(batch)
       finishSilent(silent, submitted: true)
       return ids
+    }
+  }
+
+  private func recordBatch(_ batch: [Message]) {
+    guard !batch.isEmpty else { return }
+    #if DEBUG
+      checkpoint?.reached(.submitted)
+    #endif
+    for entry in batch {
+      #if DEBUG
+        if checkpoint?.paused == true { break }
+      #endif
+      recordSubmission(entry)
     }
   }
 
@@ -688,23 +695,23 @@ final class HeldMessageQueue {
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
     working.remove(target)
-    background.remove(target)
+    let hadBackgroundWork = background.remove(target) != nil
     awaitingTurnEnd[target] = nil
     collectingNotices.remove(target)
     let dropped = (queues.removeValue(forKey: target) ?? []) + (dueReminders.removeValue(forKey: target) ?? [])
     guard !dropped.isEmpty else { return }
-    var inboxBatch = false
     for message in dropped {
-      if let recovery = message.recovery {
-        for _ in 0..<recovery.eventCount { recordRedelivery(target, droppedBecause: cause) }
-        inboxBatch = false
-        continue
+      if let recovery = message.recovery, let store {
+        // Take the assignment snapshot before the pane's tasks become interrupted.
+        // Retry the store reads and the events together if a lock delays the write.
+        let pending = recovery.pendingAssignments(in: tasks)
+        pendingWrites.save(id: message.id, onFailure: "Could not record a dropped redelivery.") {
+          let current = try pending.current(store: store, hasBackgroundWork: hadBackgroundWork)
+          try current.recordDrop(in: store, cause: cause)
+        }
+      } else {
+        remove(message, exit: .dropped(cause: cause))
       }
-      if message.isRedelivery && (message.isTask || !inboxBatch) {
-        recordRedelivery(target, droppedBecause: cause)
-      }
-      inboxBatch = message.isRedelivery && message.recipient != nil
-      remove(message, exit: .dropped(cause: cause))
     }
     stopRetryingIfEmpty()
   }

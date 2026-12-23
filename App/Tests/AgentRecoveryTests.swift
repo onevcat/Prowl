@@ -68,7 +68,46 @@ struct AgentRecoveryTests {
   }
 
   @Test(arguments: [false, true])
-  func aReadSubmissionAndQuestionAreRecheckedWhenADraftClears(resolve: Bool) async throws {
+  func anUnreadMessageSharesTheNewAssignmentAndWaitsForANewTurn(notify: Bool) async throws {
+    let fixture = try RecordFixture()
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let target = worker.uuidString
+    let queue = fixture.manager.heldMessages
+    let book = fixture.manager.agentRecords
+    let agent = try #require(book.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker, notify: notify)
+    let item = InboxItem(id: "note", kind: .message, sender: "peer", wake: true)
+    try fixture.owner.enqueueInbox(item, for: agent, body: "Check this")
+    queue.targetChanged(target, state: .working, hookCountsTurns: true)
+    book.hookReported(sessionID: "S2", surfaceID: worker)
+    let lines = LockIsolated<[String]>([])
+    queue.attempt = { message in
+      let text = message.text
+      lines.withValue { $0.append(text) }
+      return .delivered
+    }
+    await queue.flushAll()
+    let first = try #require(lines.value.first)
+    #expect(lines.value.count == 1)
+    #expect(first.contains("prowl task read " + task))
+    #expect(first.contains("--assignment 2"))
+    #expect(first.contains("prowl inbox read note"))
+    #expect(try fixture.events(kinds: "agent.redelivered").count == 2)
+
+    queue.targetChanged(target, state: .idle, hookCountsTurns: true)
+    await queue.flushAll()
+    #expect(lines.value == [first])
+    queue.targetChanged(target, state: .working, hookCountsTurns: true)
+    queue.targetChanged(target, state: .idle, hookCountsTurns: true)
+    await queue.flushAll()
+    #expect(lines.value == [first, InboxPointer.line(["note"])])
+    #expect(try fixture.events(kinds: "agent.redelivered").count == 2)
+  }
+
+  @Test(arguments: [false, true], ["flush", "close", "beforeRoster"])
+  func aReadSubmissionAndQuestionAreRecheckedAfterADraft(resolve: Bool, action: String) async throws {
     let fixture = try RecordFixture()
     let lead = try fixture.launch()
     fixture.reportExactSession("S1", in: lead)
@@ -82,13 +121,18 @@ struct AgentRecoveryTests {
     try #require(inbox.count == 2)
     for item in inbox { _ = try fixture.owner.readInbox(id: item.id, for: agent) }
     fixture.endAgent(in: lead)
-    let pane = try await recover(fixture, agent)
+    let pane = try await recover(fixture, agent, hookOnly: action == "beforeRoster")
     let queue = fixture.manager.heldMessages
     await queue.flushAll()
     if resolve {
       let accept = TaskInput(action: .accept, id: task, assignment: 1, submission: 1)
       _ = try fixture.dispatches.reviewTask(accept, caller: pane)
       _ = try fixture.owner.replyToQuestion(id: "q1", by: agent, sender: "lead", text: "Yes")
+    }
+    if action != "flush" {
+      try #require(fixture.state.closeSurface(id: pane, confirmation: .skip))
+      #expect(try fixture.events(kinds: "agent.redelivery_dropped").count == (resolve ? 0 : 1))
+      return
     }
     let lines = LockIsolated<[String]>([])
     queue.attempt = { message in

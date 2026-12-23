@@ -408,7 +408,9 @@ struct AgentRecordTests {
     }
     fixture.reportExactSession("S1", in: pane)
     #expect(fixture.owner.inboxOwner(at: pane) == id)
-    #expect(queue.messages(for: pane.uuidString).map(\.id) == ["queued", "delivered"])
+    let pending = queue.messages(for: pane.uuidString)
+    #expect(pending.count == 1)
+    #expect(pending.first?.recovery?.inbox.map(\.id) == ["queued", "delivered"])
     let lines = LockIsolated<[String]>([])
     queue.attempt = { message in
       let text = message.text
@@ -512,7 +514,9 @@ struct AgentRecordTests {
       return
     }
     queue.attempt = { message in
-      if message.isTask && outcome == "unconfirmed" { return .discard(cause: HeldMessageQueue.unconfirmedCause) }
+      if message.recovery?.tasks.first?.id == task && outcome == "unconfirmed" {
+        return .discard(cause: HeldMessageQueue.unconfirmedCause)
+      }
       return .delivered
     }
     await queue.flushAll()
@@ -1111,7 +1115,9 @@ extension AgentRecordTests {
     #expect(response.ok == recovers)
     let resumedPane = try #require(fixture.launchedPanes.first)
     let moved = recovers ? [first, second] : [first]
-    let pointers = fixture.manager.heldMessages.messages(for: resumedPane.uuidString)
+    let waiting = fixture.manager.heldMessages.messages(for: resumedPane.uuidString)
+    #expect(waiting.count == 1)
+    let pointers = try #require(waiting.first?.recovery?.tasks)
     #expect(pointers.map(\.id) == moved)
     #expect(pointers.allSatisfy { $0.isTask && $0.assignment == 2 })
     if recovers {

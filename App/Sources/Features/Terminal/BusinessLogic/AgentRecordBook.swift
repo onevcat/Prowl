@@ -339,15 +339,21 @@ final class AgentRecordBook {
 
   private func dropDelivery(_ record: Live, cause: String) {
     guard record.awaitingDelivery, let store else { return }
-    let taskCount = Set(record.moved.map(\.id)).count
+    let taskCount = record.moved.filter {
+      tasks?.isPendingTask($0.id, assignment: $0.assignment) == true
+    }.count
     record.awaitingDelivery = false
     record.moved = []
     pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
       // Even before the roster appears, count the same units as an actual delivery.
       let hasInbox = try store.unreadInbox(for: record.id, forDelivery: true).contains(where: \.wake)
-      let count = max(1, taskCount + (hasInbox ? 1 : 0))
+      let count = taskCount + (hasInbox ? 1 : 0)
+      if count == 0 {
+        let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
+        guard owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
+      }
       try store.database.transaction {
-        for _ in 0..<count { try store.event("agent.redelivery_dropped", id: record.id, actor: cause) }
+        for _ in 0..<max(1, count) { try store.event("agent.redelivery_dropped", id: record.id, actor: cause) }
       }
     }
   }

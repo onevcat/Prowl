@@ -17,19 +17,19 @@ struct AgentRecovery: Equatable {
   /// Count each task and each batch once, including when both share an Enter.
   var eventCount: Int {
     let count = tasks.count + (inbox.isEmpty ? 0 : 1)
-    return count == 0 && !obligations.isEmpty ? 1 : count
+    return count == 0 && obligations.contains(where: { $0.kind != .held }) ? 1 : count
   }
 
-  func current(
-    store: CoordinationStore, dispatches: AgentDispatchStore?, hasBackgroundWork: Bool
-  ) throws -> Self {
-    let unread = Set(try store.unreadInbox(for: owner, forDelivery: true).map(\.id))
-    let valid = pointers.filter { pointer in
-      if pointer.isTask {
-        return dispatches?.isPendingTask(pointer.id, assignment: pointer.assignment) == true
-      }
-      return unread.contains(pointer.id)
+  func pendingAssignments(in dispatches: AgentDispatchStore?) -> Self {
+    let valid = pointers.filter {
+      !$0.isTask || dispatches?.isPendingTask($0.id, assignment: $0.assignment) == true
     }
+    return Self(owner: owner, pointers: valid, obligations: obligations)
+  }
+
+  func current(store: CoordinationStore, hasBackgroundWork: Bool) throws -> Self {
+    let unread = Set(try store.unreadInbox(for: owner, forDelivery: true).map(\.id))
+    let valid = pointers.filter { $0.isTask || unread.contains($0.id) }
     let owed = try store.obligations(of: owner, hasBackgroundWork: hasBackgroundWork).filter { item in
       !item.isExcused
         && obligations.contains {
@@ -37,6 +37,14 @@ struct AgentRecovery: Equatable {
         }
     }
     return Self(owner: owner, pointers: valid, obligations: owed)
+  }
+
+  func recordDrop(in store: CoordinationStore, cause: String) throws {
+    let count = eventCount
+    guard count > 0 else { return }
+    try store.database.transaction {
+      for _ in 0..<count { try store.event("agent.redelivery_dropped", id: owner, actor: cause) }
+    }
   }
 
   func line(silent: [Message]) -> String? {
