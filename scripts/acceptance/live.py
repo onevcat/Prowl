@@ -46,7 +46,8 @@ answer and end your turn. When you have both answers, write one line that starts
 
 SCRIPTS = {
     # The driver releases this check after the lead has read the other answer, so the order needs no timer.
-    "check-tests": '#!/bin/sh\nuntil [ -e "$(dirname "$0")/.release" ]; do sleep 1; done\necho "Tests checked"\n',
+    # The file is in `.git`, because a new file in the work tree counts as a change by the worker.
+    "check-tests": '#!/bin/sh\nuntil [ -e "$(dirname "$0")/.git/release" ]; do sleep 1; done\necho "Tests checked"\n',
     "check-docs": '#!/bin/sh\necho "Docs checked"\n',
 }
 
@@ -150,7 +151,7 @@ def workspace(bundle):
             yield repo
         finally:
             # A check that still waits after a failed run ends by itself.
-            (repo / ".release").touch()
+            (repo / ".git/release").touch()
 
 
 def refuse_other_skills(home):
@@ -199,7 +200,7 @@ class LiveInstance(run.Instance):
                 chosen = [line for line in screen.splitlines() if line.strip().startswith(("❯", "›"))]
                 self.run("key", "--pane", pane, "down" if chosen and "No" in chosen[-1] else "enter")
                 calm = 0
-            elif "esc dismiss" in lower:
+            elif "esc dismiss" in lower or ("update available" in lower and "esc skip" in lower):
                 self.run("key", "--pane", pane, "esc")
                 calm = 0
             elif any(mark in screen for mark in READY):
@@ -265,7 +266,7 @@ def play(app, repo, deadline):
 
     remaining = lambda: max(1, deadline - time.monotonic())
     wait_for("The lead did not read the first answer and end its turn", lambda: answered(1), remaining())
-    (repo / ".release").touch()
+    (repo / ".git/release").touch()
     wait_for("The lead did not read the second answer and end its turn", lambda: answered(2), remaining())
     return panes
 
