@@ -137,7 +137,9 @@ private final class CoordinationHarness {
   var held: [String] = []
   var receipts: [String: AgentDispatchSnapshot] = [:]
   var events: [[String]] = []
+  /// The current notice of each task, and all of them in the order of the store.
   var notices: [String: TaskNotice] = [:]
+  var noticeLog: [(alias: String, notice: TaskNotice)] = []
   var waits: Set<String> = []
   /// Interrupted dispatches and the cause that a wait reports.
   var interrupted: [String: DispatchInterruptionCause] = [:]
@@ -171,6 +173,7 @@ private final class CoordinationHarness {
     store?.offerNotice = { [unowned self] notice in
       if let alias = ids.first(where: { $0.value == notice.item.task?.id })?.key {
         notices[alias] = notice
+        noticeLog.append((alias, notice))
       }
     }
   }
@@ -210,10 +213,12 @@ private final class CoordinationHarness {
     let database = try CoordinationDatabase(directory: root.appending(path: "state"))
     let rows = try database.run("SELECT kind, record_id FROM events ORDER BY sequence")
     var expected: [[String]] = []
+    var remaining = noticeLog[...]
+    var current: [String: String] = [:]
     for pair in events {
       let alias = pair[1]
       if pair[0].hasPrefix("inbox.") {
-        expected.append([pair[0], try #require(notices[alias]?.item.id)])
+        expected.append([pair[0], try #require(current[alias])])
         continue
       }
       if pair[0].hasPrefix("message.") {
@@ -221,12 +226,15 @@ private final class CoordinationHarness {
         continue
       }
       expected.append(["dispatch." + pair[0], try #require(ids[alias])])
-      if let notice = notices[alias],
+      if let (owner, notice) = remaining.first, owner == alias,
         pair[0] == (notice.item.kind == .submission ? "completed" : notice.item.kind.rawValue)
       {
+        remaining.removeFirst()
+        current[alias] = notice.item.id
         expected.append(["inbox.queued", notice.item.id])
       }
     }
+    #expect(remaining.isEmpty)
     #expect(rows == expected)
   }
 
@@ -494,7 +502,7 @@ private final class CoordinationHarness {
         #expect(data.facts == TaskFacts(head: "fixture", changedFiles: 1))
         #expect(data.submission == task.number)
         if action[0] != "inspect" {
-          #expect(data.decision == .accepted && data.submission == 2)
+          #expect(data.decision == .accepted)
           #expect(data.replayed == (action[0] == "repeat-accept"))
           if action[0] == "accept" { events.append(["accepted", alias]) }
           receipts[alias] = row

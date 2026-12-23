@@ -232,6 +232,21 @@ def session_records(repo, started):
     return sorted(str(path) for path in paths if path.stat().st_mtime >= started)
 
 
+def lead_finished(events, commands, lead, count):
+    """The lead read this many answers and then ended its turn. For the last answer, no task can be open: a lead
+    that returns an answer must also get the next one."""
+    given = [record.payload(c["input"]) for c in commands
+             if c["command"] == "agents.dispatch" and c["caller"] == lead and c["response"]["ok"]]
+    require(all(task.get("notify") for task in given), "The lead gave a task without --notify")
+    read = [e["sequence"] for e in events if e["kind"] == "inbox.read" and e["actor"] == lead]
+    if count == len(record.TASKS):
+        # Each answer has one notice, so a returned task needs one more read.
+        count += sum(e["kind"] == "dispatch.returned" for e in events)
+    return len(read) >= count and any(
+        c["command"] == "agents._hook" and c["caller"] == lead and c["after"] >= read[count - 1]
+        and record.payload(c["input"])["signal"]["event"] == "turn-ended" for c in commands)
+
+
 def play(app, repo, deadline):
     require(not app.start(), "The private instance must start empty")
     worktree = app.run("open", str(repo))["target"]["worktree"]["id"]
@@ -252,23 +267,13 @@ def play(app, repo, deadline):
             check_command_line(runtime, command)
     app.run("send", "--no-wait", "--pane", panes["lead"], text=GOAL.format(**panes))
 
-    lead = "pane:" + panes["lead"]
-
     def answered(count):
-        """The lead read this many answers and then ended its turn."""
-        events, commands = app.export()
-        given = [record.payload(c["input"]) for c in commands
-                 if c["command"] == "agents.dispatch" and c["caller"] == lead and c["response"]["ok"]]
-        require(all(task.get("notify") for task in given), "The lead gave a task without --notify")
-        read = [e["sequence"] for e in events if e["kind"] == "inbox.read" and e["actor"] == lead]
-        return len(read) >= count and any(
-            c["command"] == "agents._hook" and c["caller"] == lead and c["after"] >= read[count - 1]
-            and record.payload(c["input"])["signal"]["event"] == "turn-ended" for c in commands)
+        return lead_finished(*app.export(), "pane:" + panes["lead"], count)
 
     remaining = lambda: max(1, deadline - time.monotonic())
     wait_for("The lead did not read the first answer and end its turn", lambda: answered(1), remaining())
     (repo / ".git/release").touch()
-    wait_for("The lead did not read the second answer and end its turn", lambda: answered(2), remaining())
+    wait_for("The lead did not read the last answer and end its turn", lambda: answered(2), remaining())
     return panes
 
 

@@ -87,20 +87,20 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
 | 2 | Before | 36 s. The lead gave both tasks without `--notify`, so the script stopped |
 | 3 | Before | 47 s. Pass |
 | 4 | After #1294 | 48 s. Pass |
-| 5 | After #1294 | 47 s. Pass. This is the recording in the repository |
+| 5 | After #1294 | 47 s. Pass. This was the first recording in the repository |
 | 6 | After #1299 | 57 s. Pass |
 | 7 | After #1299 | 633 s. Pass, after a person closed the update prompt of Codex. The lead wrote no `FINAL` line |
 | 8 | After #1304 | 74 s. Pass |
 | 9 | After #1304 | 51 s. Pass |
 | 10 | After #1304, new prompt | 64 s. Pass, but the lead returned two correct answers. The lead wrote no `FINAL` line |
 | 11 | After #1304, new prompt | 56 s. Pass |
-| 12 | After #1304, new prompt | 55 s. Pass |
+| 12 | After #1304, new prompt | 55 s. Pass. This is the recording in the repository |
 
 - **`--notify`** was missing in one of two runs with the old skill, and present in both runs with the new
   example (#1294). The sample is small.
 - **The lead did not decide in runs 3 to 5.** It read the notice and used the answer. It did not run
-  `task read`, `task accept` or `task return`, also with the example in the skill. Thus the recording has no
-  decision, and `adjudicate` stays the hand-written scenario for that.
+  `task read`, `task accept` or `task return`, also with the example in the skill. Thus the first recording had no
+  decision.
 - **With the notice of amendment 020 the lead checks each answer, but it does not always decide.** In runs 6
   and 7 it ran `task read` for all four answers and accepted one. In run 6 it said that it had not decided
   and left that to the person. In run 7 it did not accept the second answer, because the task showed one
@@ -112,16 +112,15 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
   you asked for the result and not to accept the task". In run 9 it said that the request was only for the last
   line and not for a decision on behalf of the user, and it asked the user what to do. It seems that this model
   does not take the text of a tool as permission from the user.
-- **With permission from the user the lead decides.** From run 10 on, the prompt has one more sentence: "You
-  decide whether their answers are good enough." In runs 10 to 12 the lead checked and decided all six answers,
-  with the commands from the notice. Thus the notice and the skill are sufficient when the user gives the
-  decision to the lead. The sample is small, and it has one model and one simple task.
+- **With explicit permission, the lead made a decision on all six answers in three runs.** From run 10 on, the
+  prompt has one more sentence: "You decide whether their answers are good enough." The lead checked each answer
+  and used the commands from the notice. The sample is small: one lead model, one simple task, and no run
+  without the notice or the skill.
 - **A decision can be wrong.** In run 10 the lead returned both answers. They were "Docs checked" and "Tests
-  checked", which are the real last lines, but the lead took them for summaries. In runs 11 and 12 it accepted
-  all four answers. The script ended run 10 before the workers answered again.
-- **Runs 11 and 12 have the same steps.** They can replace the recording in the repository, but the runner and
-  the Swift harness must first support a task that has a notice for its answer and a notice for its decision.
-- **A pass means that the recording is complete.** The script checks that the lead read both answers and ended
+  checked", which are the real last lines, but the lead said that they were not. In runs 11 and 12 it accepted
+  all four answers. The script ended run 10 before the workers answered again. It now waits until the lead has
+  also read the answer to each return.
+- **A pass means that the recording is complete.** The script checks that the lead read all answers and ended
   its turn. It does not check the decisions or the `FINAL` line.
 - **A new version of Codex stops the start** with an update prompt. The script did not know that prompt in
   run 7. It now skips it and does not install the update.
@@ -132,8 +131,24 @@ One step is not from an agent: at the end the driver waits for both receipts. Th
 
 Runs 3 to 5 reduce to the same steps, events and receipts. They differ only in `recorded`: one lead
 also ran `prowl agents`, and the extra `turn-ended` of Codex came before or after its first `task read`.
+Runs 11 and 12 reduce to the same file.
 
-### The recording replaces the hand-written file
+### The second recording has the decisions
+
+Run 12 replaces run 5. The lead now checks each answer with `task read` and accepts it, so the file has two more
+events. All other events, their order, the receipts and the restart are the same.
+
+- **A task can have more than one notice**: one for each answer, and one for the decision. The runner and the Swift
+  harness check each notice in the order of the store.
+- **The workers do not read the notice of the decision.** It is silent, so it wakes nobody. A scenario can now leave
+  a silent notice unread, and the runner checks that its pointer was never typed.
+- **The replay does not need an acceptance at the first try.** A return and the second answer also reduce to a
+  scenario. The reason becomes a fixed text.
+- `adjudicate` stays the hand-written scenario for refused decisions, repeated decisions and moves.
+
+### The first recording replaced the hand-written file
+
+This section compares run 5 with the file that was written by hand.
 
 **The same in both files:** the roles, the two tasks with their notices, the eight events in the same order,
 both receipts, two wakes of the lead, and the restart after `completed docs`.

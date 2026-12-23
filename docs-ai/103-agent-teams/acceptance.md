@@ -123,7 +123,9 @@ of each paste and Enter, the protected input, and the source of each event.
 
 `two-workers` is a reduced recording of a live run. The lead uses `--notify` and ends its
 turn. Each answer wakes it with a different pointer. When it reads a notice, the runner checks
-the sender, the exact review commands and the worker summary separately. After both notices the
+the sender, the exact review commands and the worker summary separately. The lead then inspects
+and accepts the answer. The notice of that decision is silent: no worker reads it, and the runner
+checks that its pointer was never typed. After both decisions the
 driver checks the original receipts in dispatch order. See [020](020-submission-notices.md). A
 private launch stops after the first answer commits but before the lead receives a paste. The
 other worker still has a pending task.

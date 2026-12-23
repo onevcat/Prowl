@@ -22,7 +22,8 @@ from acceptance.run import require
 TASKS = {"one": ("tests", "inspect tests", "Tests checked"), "two": ("docs", "inspect docs", "Docs checked")}
 RESTARTS = {"completed docs": "The answer and notification commit together before the pointer is typed, "
                               "while the other task is pending."}
-FIXED = {text for _, *texts in TASKS.values() for text in texts} | set(RESTARTS.values())
+RETURN = "Check again"  # The fixed text that replaces the reason of a return.
+FIXED = {text for _, *texts in TASKS.values() for text in texts} | {RETURN} | set(RESTARTS.values())
 WORD = re.compile(r"\[Prowl\] Task|[A-Za-z][A-Za-z0-9 ._:-]{0,79}")
 RAW = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-|\bj[0-9a-f]{12}\b|\d{4}-\d\d-\d\d|\d\d:\d\d", re.IGNORECASE)
 
@@ -121,6 +122,8 @@ class Reducer:
             return ["inspect", alias] if role not in TASKS and self.answered(alias, command) else None
         if name == "task.accept":
             return None if response["data"]["replayed"] else ["accept", alias]
+        if name == "task.return":
+            return None if response["data"]["replayed"] else ["return", alias, RETURN]
         raise AssertionError(f"A scenario cannot show {name} by {role}")
 
     def wrote(self, command, kind):
@@ -130,7 +133,8 @@ class Reducer:
     def trace(self, command, alias_of):
         """One word for each command, so that two runs can be compared. It has no text of the agent."""
         name, response = command["command"], command["response"]
-        given = payload(command["input"]) if name in ("task.read", "task.done", "task.accept", "agents.wait") else {}
+        named = ("task.read", "task.done", "task.accept", "task.return", "agents.wait")
+        given = payload(command["input"]) if name in named else {}
         task = given.get("id") or given.get("dispatch_id")
         alias = alias_of or self.tasks.get(task, "")
         error = "" if response["ok"] else response["error"]["code"]
@@ -205,7 +209,7 @@ def check_clean(scenario, recording):
             while stack:
                 value = stack.pop()
                 if isinstance(value, dict):
-                    raw |= {text for key in ("prompt", "summary", "body", "text", "title")
+                    raw |= {text for key in ("prompt", "summary", "body", "text", "title", "reason")
                             if isinstance(text := value.get(key), str)}
                     stack += value.values()
                 elif isinstance(value, list):

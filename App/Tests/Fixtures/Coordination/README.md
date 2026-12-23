@@ -12,7 +12,8 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 - `two-workers` is a reduced recording of real agents. Do not edit it by hand: see the
   [live run](../../../../docs-ai/103-agent-teams/acceptance.md#live-run). The lead dispatches twice,
   the second worker finishes first, and each submission wakes the lead after it ends its turn.
-  The lead reads both notices. The driver then checks both receipts in issue order.
+  The lead reads each notice, inspects the answer and accepts it. The workers leave the silent
+  notices of the decisions unread. The driver then checks both receipts in issue order.
 - `two-tasks` requires immediate delivery of Y while X is working, then retries X with and without its ID.
 - `adjudicate` checks both versions of the same task across one return. The worker
   redraws its empty composer after attempting the unauthorized decision so the stub

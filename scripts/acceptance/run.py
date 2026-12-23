@@ -481,6 +481,7 @@ def validate(case):
                     read.discard(alias)
                     events.append(["moved" if op == "move" else "returned", alias])
                 elif op == "accept":
+                    require(alias not in notices, action)
                     notices[alias] = (owners[alias], "silent")
                     accepted.add(alias)
                     events.append(["accepted", alias])
@@ -547,7 +548,8 @@ def validate(case):
                 require(action in (["list"],), action)
         # A step may create at most one write, so every prefix is interruptible.
         require(len(events) - before <= 1, actions)
-    require(not notices, notices)
+    # A silent notice wakes nobody, so its recipient can leave it unread.
+    require(all(status == "silent" for _, status in notices.values()), notices)
     require(used == {(role, key) for role, script in scripts.items() for key in script}, used)
     require(events == case["events"] and receipts == case["receipts"] and read == set(receipts), case)
 
@@ -585,7 +587,10 @@ class Replay:
         self.actors = {}
         self.losing = {}
         self.notified = set()
+        # The current notice of each task, all notices in the order of the store, and the item of each inbox event.
         self.notices = {}
+        self.items = []
+        self.item_ids = {}
         self.queued = {}
 
     def setup(self):
@@ -595,7 +600,7 @@ class Replay:
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
-        if any(event == "returned" for event, _ in self.case["events"]):
+        if any(event in ("returned", "accepted") for event, _ in self.case["events"]):
             (self.repo / "review.txt").write_text("untracked change")
             self.head = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"],
                                                 text=True, env=app.env).strip()
@@ -642,13 +647,15 @@ steps:
             owner, header = db.execute("SELECT agent_id,header FROM inbox_items ORDER BY rowid DESC LIMIT 1").fetchone()
         item = json.loads(header)
         key = item["id"]
-        require(owner == self.agent_ids[recipient] and key and alias not in self.notices, item)
+        _, former = self.notices.get(alias, (None, {"state": "read"}))
+        require(owner == self.agent_ids[recipient] and key and former["state"] == "read", (item, former))
         actor = "pane:" + self.panes[sender]
         label = item["sender"] if kind == "submission" else actor
         expected = dict(id=key, kind=kind, sender=label, sender_agent_id=self.agent_ids[sender],
                         task=dict(id=self.ids[alias], assignment=self.versions[alias], submission=self.submissions[alias]),
                         wake=kind != "accepted", state="queued")
         self.notices[alias] = (recipient, expected)
+        self.items.append(self.notices[alias])
         self.queued[len(self.expected) + len(self.queued) + 1] = ("inbox.queued", key, actor)
 
     def notice_arrives(self, alias):
@@ -689,7 +696,11 @@ steps:
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
         require(not self.restarted or not runs & {"running", "needs_attention"}, runs)
         require([(owner, json.loads(body)) for owner, body in items] ==
-                [(self.agent_ids[role], header) for role, header in self.notices.values()], (items, self.notices))
+                [(self.agent_ids[role], header) for role, header in self.items], (items, self.items))
+        for role, item in self.items:
+            if not item["wake"]:
+                pasted = (self.app.logs / self.panes[role] / "input").read_bytes()
+                require(item["id"].encode() not in pasted, f"A silent notice woke {role}: {item}")
         # One write has two events. Check adjacency and actor before comparing the single-write trace.
         for index, queued in reversed(self.queued.items()):
             require(log[index] == queued, (log, queued))
@@ -706,7 +717,7 @@ steps:
                     require(actor in ("app.pane-closed", "app.restart"), log)
                 continue
             if event.startswith("inbox."):
-                require(kind == event and key == self.notices[alias][1]["id"], log)
+                require(kind == event and key == self.item_ids[index], log)
             else:
                 require(kind == "dispatch." + event and key == self.ids[alias], log)
             # A pane, the CLI outside all panes (`cli:` and the process), or the cause of a loss.
@@ -745,6 +756,8 @@ steps:
 
     def expect(self, event, alias, actor):
         self.actors[len(self.expected)] = actor
+        if event.startswith("inbox."):
+            self.item_ids[len(self.expected)] = self.notices[alias][1]["id"]
         self.expected.append([event, alias])
 
     def check_interrupted(self, alias, details):
@@ -1661,7 +1674,10 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
                 label = run_label(name, stop)
                 try:
                     export = export_window == name and stop is None
-                    facts.update(run_scenario(bundle, output, stub, case, label, prefix, export, tag))
+                    checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag)
+                    # Other scenarios also inspect answers, but the report and its limit are about this one.
+                    if name == "adjudicate":
+                        facts.update(checked)
                 except Exception:
                     if manifest:
                         manifest.add(label, "failed")
