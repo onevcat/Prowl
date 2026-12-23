@@ -152,6 +152,44 @@ struct CoordinationLockTests {
       try store.database.run("SELECT record_id FROM events WHERE kind = 'question.reminded'") == [["q"]])
   }
 
+  @Test(arguments: [false, true])
+  func delayedInboxRecoveryStaysWithItsLaunch(ends: Bool) async throws {
+    let fixture = try RecordFixture()
+    let (id, _) = try fixture.goneRecord()
+    let book = fixture.manager.agentRecords
+    let queue = fixture.manager.heldMessages
+    try fixture.owner.enqueueInbox(.init(id: "q", kind: .message, sender: "peer", wake: true), for: id, body: "q")
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      book.hookReported(sessionID: "S1", surfaceID: pane)
+    }
+    let response = await handler.handle(envelope: RecordFixture.resume(id))
+    try #require(response.ok)
+    let pane = try #require(fixture.launchedPanes.first)
+    // A pending write holds the recovery behind it until the timer retries.
+    let reader = try Reader(fixture.root)
+    _ = try fixture.launch()
+    fixture.reportExactSession("S1", in: pane)
+    fixture.reportExactSession("S1", in: pane)
+    #expect(queue.isRetrying)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
+    if ends {
+      fixture.endAgent(in: pane)
+      fixture.reportExactSession("other", in: pane)
+    }
+    reader.release()
+    var lines: [String] = []
+    queue.attempt = { message in
+      lines.append(message.text)
+      return .delivered
+    }
+    await queue.flushAll()
+    await queue.flushAll()
+    #expect(lines == (ends ? [] : [InboxPointer.line(["q"])]))
+    #expect(fixture.owner.inboxOwner(at: pane) == (ends ? nil : id))
+    #expect(try fixture.events(kinds: "agent.redelivery_dropped").count == (ends ? 1 : 0))
+    #expect(try fixture.events(kinds: "inbox.delivered").count == (ends ? 0 : 1))
+  }
+
   @Test func lockedLaunchPublishesOnlyTheCurrentOccupantAfterCommit() async throws {
     let fixture = try RecordFixture()
     let book = fixture.manager.agentRecords
@@ -230,8 +268,8 @@ struct CoordinationLockTests {
     #expect(try book.record(id: id)?.state == .live)
     #expect(book.agentIDsBySurfaceID == [resumed: id])
     #expect(try book.record(id: id)?.lastPane == resumed.uuidString)
-    // A6a restores the identity. Inbox delivery after resume belongs to A6b.
-    #expect(fixture.owner.inboxOwner(at: resumed) == nil)
+    #expect(fixture.owner.inboxOwner(at: resumed) == id)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
     #expect(try fixture.events().map { $0[0] }.suffix(2) == ["agent.gone", "agent.resumed"])
   }
 

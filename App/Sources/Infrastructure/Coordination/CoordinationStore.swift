@@ -87,6 +87,7 @@ final class CoordinationStore {
     var recipient: String?
     var isReminder = false
     var hasNudge = false
+    var isRedelivery = false
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's
@@ -100,6 +101,7 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   private let storage: WorkflowHistoryStorage
   private let bodies: URL
+  var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
@@ -581,6 +583,8 @@ extension CoordinationStore {
     guard let worktreeText = String(data: try JSONEncoder().encode(worktree), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
+    var transferred: [String] = []
+    let giver = "pane:" + lastPane
     try database.transaction {
       try database.run(
         """
@@ -590,7 +594,17 @@ extension CoordinationStore {
         """,
         [String(time.timeIntervalSinceReferenceDate), lastPane, worktreeText, id])
       try requireChange()
+      // Only a recorded giver can carry authority to a new pane. Legacy tasks keep their original giver.
+      transferred = try database.run(
+        """
+        UPDATE dispatches SET binding = json_set(binding, '$.task.giver', ?)
+        WHERE json_extract(binding, '$.task.giverAgentID') = ?
+          AND state != 'abandoned' AND json_extract(binding, '$.task.decision') IS NULL
+        RETURNING id
+        """, [giver, id]
+      ).map { $0[0] }
       try event("agent.resumed", id: id, actor: actor, at: time)
     }
+    didResumeGiver(transferred, giver)
   }
 }

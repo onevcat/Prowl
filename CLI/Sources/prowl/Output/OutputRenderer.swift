@@ -483,11 +483,15 @@ enum OutputRenderer {
 
   /// `prowl agents resume`: the record and the pane that hosts its agent now.
   static func resumeText(_ payload: AgentsResumePayload) -> String {
-    [
+    var lines = [
       "Resumed agent \(payload.agentID) in \(resumePaneLabel(payload.pane))",
       "  runtime: \(payload.runtime)  session=\(payload.sessionID)",
       "  profile: \(payload.profile.name) (\(payload.profile.settings) settings)",
-    ].joined(separator: "\n")
+    ]
+    if let ids = payload.dispatchIDs, !ids.isEmpty {
+      lines.append("  resumed dispatches: " + ids.joined(separator: ", "))
+    }
+    return lines.joined(separator: "\n")
   }
 
   static func resumePaneLabel(_ pane: AgentsResumePane) -> String {

@@ -6,7 +6,7 @@
   @MainActor
   final class InboxCheckpoint {
     enum Stage: String {
-      case queued, pasted, submitted, delivered, restore
+      case queued, pasted, submitted, delivered
     }
 
     let stage: Stage

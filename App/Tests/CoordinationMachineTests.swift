@@ -809,13 +809,12 @@ private final class ScenarioMessages {
       let unread = try store.unreadInbox(for: worker)
       let pane = UUID()
       let queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
-      queue.checkpoint = InboxCheckpoint(.restore)
       var lines: [String] = []
       queue.attempt = { message in
         lines.append(message.text)
         return .delivered
       }
-      queue.restoreStubInbox(worker, at: pane)
+      try queue.restoreInbox(worker, at: pane, moved: [])
       #expect(store.inboxOwner(at: pane) == worker)
       await queue.flushAll()
       #expect(lines == (unread.isEmpty ? [] : [InboxPointer.line(unread.map(\.id))]))

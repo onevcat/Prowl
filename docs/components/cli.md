@@ -326,7 +326,9 @@ prowl agents resume "$agent_id" --timeout 60 --json
 The command returns when the new pane reports the session of the record (from the
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
 default 30) bounds that wait. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
-`session_id`, and `profile` (`id`, `name`, and `settings: "current"`).
+`session_id`, `profile` (`id`, `name`, and `settings: "current"`), and `dispatch_ids`.
+The array lists dispatches moved by this call, including earlier successful attempts. Older
+versions omit it. The array can be empty. It confirms the move, not delivery to the terminal.
 
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
 `live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),
@@ -343,7 +345,11 @@ Prowl instance returns `AGENTS_FAILED`.
 
 A successful resume also makes the `interrupted` dispatches of the agent pending again in the
 new pane (see [Dispatch completion and waiting](#dispatch-completion-and-waiting)), except a workflow step and a dispatch that
-someone abandoned while the resume waited.
+someone abandoned while the resume waited. Once the agent appears in the roster, Prowl sends a
+pointer for each resumed task with its new assignment. A draft or permission prompt can delay it.
+The new pane also takes over the giver's authority on undecided tasks that recorded this agent
+as giver. Legacy tasks without a giver agent ID retain their original pane.
+If the runtime cannot resume, the giver can use `prowl task move` for an eligible task.
 
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
@@ -593,9 +599,7 @@ Codex, with a known session), a close of its pane or the exit of that agent make
 dispatch. Continue the work with the same agent:
 
 ```bash
-new_pane=$(prowl agents resume "$agent_id" --json | jq -r '.data.pane.id')
-printf 'Continue task %s. Read it again with prowl task read %s.\n' "$dispatch_id" "$dispatch_id" \
-  | prowl message "$new_pane" --text -
+prowl agents resume "$agent_id" --json
 prowl agents wait --dispatch "$dispatch_id" --timeout 600 --json
 ```
 
@@ -675,7 +679,7 @@ Check `data.delivery_mode` and `data.message_id` in the receipt.
   pointer once when the agent finishes its turn.
 - `inline` means the agent has no inbox. Prowl types `[Prowl] <sender>: <text>` with line
   breaks shown as ` ⏎ `. This includes agents started outside a Profile, agents in a second
-  instance without storage and currently also resumed agents. Queued inline messages expire
+  instance without storage. Queued inline messages expire
   on pane close, agent exit or app quit. A failed inbox write never falls back to inline.
 
 `data.status` is `delivered` once Prowl presses Enter. A `queued` receipt means Prowl accepted
@@ -770,7 +774,10 @@ existed. Both holder notices are independent of the giver's `--notify` choice.
 
 A caller without a registered pane gets `INBOX_CONTEXT_REQUIRED`. Unknown IDs and IDs
 belonging to another agent both give `INBOX_NOT_FOUND`. Storage errors give `INBOX_FAILED`.
-Items survive a restart on disk. A resumed agent cannot access its previous inbox yet.
+Items survive a restart on disk. After session confirmation, dispatch recovery and roster
+registration, the same agent can read its inbox in the new pane. Prowl sends current unread
+wake pointers again using the original IDs, even if Enter was sent before the restart. Read items
+stay read. Silent notices can join another delivery but never start one.
 
 Text output for `inbox`, `inbox read` and the shared task view (`task read`, `task accept`,
 `task return`, `task cancel` and `task move`) preserves line feeds and tabs. It shows other
@@ -1789,7 +1796,7 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `AGENT_NOT_FOUND` / `AGENT_UNSUPPORTED` | `agents read` target no longer hosts an agent, or it is not Codex/Claude Code/TraeCode CLI; `agents wait <pane> --until …` saw no detected agent within its ten-second appearance grace; `agents dispatch` or `message` targeted a pane with no detected agent. Re-run `agents`. |
 | `AGENT_RESUME_UNSUPPORTED` / `AGENT_RESUME_REFUSED` / `AGENT_RESUME_FAILED` | `agents resume`: the runtime of the record has no resume form; the resume was refused before it opened a pane (`.error.details.reason`); or the new pane did not host the agent of the record (`.error.details.cause`, `.error.details.pane`). The record stays gone, except with the cause `dispatches-not-moved`; see `agents resume`. |
 | `DISPATCH_NOT_FOUND` | The ID does not identify a record of the requested kind, or `dispatch-complete` found no open task. |
-| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); then continue the agent with `prowl message`. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
+| `DISPATCH_INTERRUPTED` | Prowl restarted with this dispatch pending (`.error.details.cause` is `app.restart`), or the pane of its agent closed (`app.pane-closed`) or that agent exited (`app.agent-gone`). With `.error.details.agent_id`, `prowl agents resume <agent_id>` makes it pending again in a new pane (ask the person first after a closed pane); a resumed task gets a new pointer automatically. Otherwise inspect the work and abandon the old dispatch if it is no longer needed. |
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
 | `TASK_ID_REQUIRED` | For `agents dispatch-complete`, find the task you worked on in `.error.details.tasks` and use `task done` or `task fail` with its assignment. For `agents dispatch` or a prompted `create`, pass `--serves <id>` to name the parent task. These commands omit the list. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |

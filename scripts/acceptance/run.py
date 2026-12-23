@@ -795,14 +795,18 @@ steps:
         require(result["agent_id"] == self.agent_ids[role] and pane not in self.panes.values(), result)
         self.panes[role] = pane
         self.write_script(role)
-        self.app.state(pane, "idle", "idle", "session-start")
+        moved = [a for a in self.interrupted if self.owners[a] == role]
+        require(sorted(result["dispatch_ids"]) == sorted(self.ids[a] for a in moved), result)
+        # A pointer may have replaced the initial idle screen already.
+        wait_for("Resumed roster entry", lambda: any(
+            a["id"] == pane and a["agent_id"] == self.agent_ids[role] for a in self.app.run("agents")["agents"]))
         self.states[role] = "idle"
-        for alias, owner in self.owners.items():
-            if owner == role and alias in self.interrupted:
-                del self.interrupted[alias]
-                self.targets[alias] = pane
-                self.versions[alias] += 1
-                self.expect("resumed", alias, "cli:")
+        for alias in moved:
+            del self.interrupted[alias]
+            self.targets[alias] = pane
+            self.versions[alias] += 1
+            self.expect("resumed", alias, "cli:")
+            self.task_arrives(alias)
 
     def after_local_edit(self, role):
         # Only the runner's simulated keystrokes (prowl send) start the edit guard.
@@ -1180,6 +1184,10 @@ steps:
             self.expected.append(["message.dropped", alias])
         self.held.clear()
         self.check_store()
+        if self.interrupted and any(step == ["driver", "resume"] for step in self.case["steps"]):
+            self.resume("worker")
+            self.restarted = False
+            self.check_store()
 
 
 QUESTION_MAIL = {"question.asked", "question.forwarded", "question.answered", "question.reminded",
@@ -1755,17 +1763,13 @@ class InboxReplay(Replay):
         require([[k, a] for k, a, _ in self.expected] == self.case["events"][:prefix], self.expected)
         old, settled = self.pane, set(self.receipts)
         self.app.stop()
-        self.app.env["PROWL_ACCEPTANCE_INBOX"] = "restore:1"
+        self.app.env.pop("PROWL_ACCEPTANCE_INBOX", None)
         self.app.start()
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         self.check_inbox()
         self.resume("worker")
         require(self.pane != old, self.pane)
-        # Switch to working only after session confirmation and registration in the roster.
-        self.write_script("worker", "ready", [["state", "working"]])
-        self.app.send(self.pane, "ready")
-        self.state("worker", "working")
         unread = [a for a in self.ids if a not in self.receipts]
         if unread:
             self.pointer(unread, 0)

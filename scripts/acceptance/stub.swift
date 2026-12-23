@@ -122,7 +122,13 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     turn += 1
-    let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
+    // A recovered pointer can arrive before the runner learns the new pane ID.
+    let commands: [String: [[String]]]
+    if CommandLine.arguments.contains("--resume") && !FileManager.default.fileExists(atPath: script.path) {
+      commands = ["[Prowl] Task": [["state", "working"]]]
+    } else {
+      commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
+    }
     var trigger = String(text.prefix { !$0.isNewline })
     // The runner controls when to read. An explicit script can try a forged ID.
     if trigger.hasPrefix("[Prowl] Run prowl inbox read "), commands[trigger] == nil {

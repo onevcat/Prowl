@@ -504,7 +504,7 @@ struct MessageCommandHandlerTests {
     let pane = try #require(UUID(uuidString: fixture.target.paneID))
     store.locateInbox(agentID: "worker", at: pane)
     let caller = CallerPane(worktreeID: "w1", surfaceID: UUID())
-    // A resumed sender has a live identity but no inbox location until A6b.
+    // A session hook can confirm the sender before its roster entry restores the inbox.
     fixture.senderID = "lead"
     #expect(store.inboxOwner(at: caller.surfaceID) == nil)
     fixture.caller = caller
