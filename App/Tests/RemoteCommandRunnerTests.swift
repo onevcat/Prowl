@@ -47,20 +47,27 @@ nonisolated struct RemoteCommandRunnerTests {
     return ProcessDetection.processBSDInfo(pid: pid).map { $0.pbi_status == SZOMB } ?? true
   }
 
+  /// A run can return a moment before the kernel marks a killed descendant dead: its pipes
+  /// close first, and the reads are abandoned without waiting for it. The limit is well below
+  /// the descendant's own `sleep`, so its normal exit cannot hide a missing kill.
+  private func waitUntilDead(_ pid: pid_t, sourceLocation: SourceLocation = #_sourceLocation) async {
+    await waitUntil(minimumPolls: 0, timeout: .seconds(10), sourceLocation: sourceLocation) { isDead(pid) }
+  }
+
   // Each descendant shares stdout. The checks are on processes, not on elapsed time: a
   // loaded test host can delay this task's resumption by tens of seconds.
 
   @Test func theDeadlineStopsTheGroupWhenTheLeaderExitsEarly() async throws {
-    let (outcome, child) = try await runRecordingDescendant("sleep 30 & echo $! > \"$PIDFILE\"; exit 0")
+    let (outcome, child) = try await runRecordingDescendant("sleep 120 & echo $! > \"$PIDFILE\"; exit 0")
     #expect(outcome == .timedOut)
-    #expect(isDead(child))
+    await waitUntilDead(child)
   }
 
   @Test func theKillGraceEndsADescendantThatIgnoresSIGTERM() async throws {
     let (outcome, child) = try await runRecordingDescendant(
-      "(trap '' TERM; exec sleep 30) & echo $! > \"$PIDFILE\"; wait")
+      "(trap '' TERM; exec sleep 120) & echo $! > \"$PIDFILE\"; wait")
     #expect(outcome == .timedOut)
-    #expect(isDead(child))
+    await waitUntilDead(child)
   }
 
   @Test func readsAreAbandonedWhenADescendantLeftTheGroup() async throws {
