@@ -37,7 +37,7 @@ The `resume` and `inbox-states` replays use the same restoration path as ordinar
 The stub can receive a pointer before the runner learns its pane ID. The runner checks the exact
 assignment in the terminal input and the result of `task read`, including across app restart.
 
-## Part 2. When to offer a digest
+## Part 2. When to offer a digest (#1315)
 
 Isolated runs at `216252955` on 2026-12-23 used Claude Code (`claude-haiku-5-5`) and
 Codex (`gpt-6-luna`). The table uses short hashes of the exact session IDs in the agent record.
