@@ -652,8 +652,22 @@ final class WorktreeTerminalManager {
     case .accepted(let signal, let evidenceEpoch):
       agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: caller.surfaceID)
       noteDispatchEvidence(signal, surfaceID: caller.surfaceID, evidenceEpoch: evidenceEpoch)
+      if signal.kind == .turnEnded { noteTurnEnd(input.signal, caller.processAncestry, surfaceID: caller.surfaceID) }
       return true
     }
+  }
+
+  private func noteTurnEnd(
+    _ hook: AgentNativeHookSignal, _ callerAncestry: [LocalProcessGeneration], surfaceID: UUID
+  ) {
+    // The hook process is the newest one in the ancestry.
+    guard agentObservationStore.hookNamesTurns(surfaceID: surfaceID),
+      let startedAt = callerAncestry.map(\.startedAt).max()
+    else { return }
+    heldMessages.hookEndedTurn(
+      surfaceID.uuidString,
+      turn: .init(session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt),
+      end: hook.reportsFailure ? .failed : .finished)
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the
@@ -688,6 +702,9 @@ final class WorktreeTerminalManager {
         continue
       }
       noteDispatchEvidence(signal, surfaceID: surfaceID, evidenceEpoch: epoch, observedAt: signal.timestamp)
+    }
+    for hook in update.activatedHooks where hook.signal.event == .turnEnded {
+      noteTurnEnd(hook.signal, hook.callerAncestry, surfaceID: surfaceID)
     }
     for record in update.revokedForwardingRecords {
       retireForwardingRecord(record)
@@ -1166,10 +1183,17 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
-      heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState) {
-        if case .programStatus(let status) = entry.stateDecision?.reason, status != .done { return false }
-        guard let state, entry.remote == nil else { return false }
-        return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID)
+      let hookCountsTurns = agentObservationStore.hookNamesTurns(surfaceID: entry.surfaceID)
+      heldMessages.targetChanged(
+        entry.surfaceID.uuidString, state: entry.displayState, hookCountsTurns: hookCountsTurns
+      ) {
+        if case .programStatus(let status) = entry.stateDecision?.reason, status != .done {
+          return status == .error ? .failed : .interrupted
+        }
+        // The hook reports this turn, also when the composer has a draft.
+        if hookCountsTurns { return .finished }
+        guard let state, entry.remote == nil else { return .interrupted }
+        return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID) ? .finished : .interrupted
       }
       agentRecords.detected(entry)
       #if DEBUG

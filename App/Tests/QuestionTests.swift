@@ -53,7 +53,7 @@ struct QuestionTests {
     store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
     func turn(clear: Bool = true) {
       queue.targetChanged(target, state: .working)
-      queue.targetChanged(target, state: .done) { clear }
+      queue.targetChanged(target, state: .done) { clear ? .finished : .interrupted }
       queue.targetChanged(target, state: .idle)
     }
     turn()
@@ -88,6 +88,125 @@ struct QuestionTests {
     let mail = try store.unreadInbox(for: "a")
     #expect(mail.map(\.kind) == [.noAnswer, .message])
     #expect(mail.last?.question?.id == "q")
+  }
+
+  /// The signals of a runtime with a hook. Items reach the agent at once.
+  @MainActor
+  private struct HookedPane {
+    let queue: HeldMessageQueue
+    let target: String
+
+    init(_ store: CoordinationStore) throws {
+      target = try #require(store.inboxPane(for: "b")).uuidString
+      queue = HeldMessageQueue(store: store, collect: {})
+      queue.attempt = { _ in .delivered }
+      store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    }
+
+    func display(_ state: AgentDisplayState) {
+      queue.targetChanged(target, state: state, hookCountsTurns: true)
+    }
+
+    func hook(_ id: String, _ end: AgentTurnEnd = .finished, startedAt: Date = .now) {
+      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hookStartedAt: startedAt), end: end)
+    }
+  }
+
+  /// Claude Code shows `working` until its background shell ends, long after its own turn.
+  @Test func aBackgroundShellDoesNotDelayTheReminder() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.readInbox(id: "q", for: "b")
+    let pane = try HookedPane(store)
+
+    pane.display(.working)
+    pane.hook("1", .failed)
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+    pane.hook("2")
+    let reminder = try #require(try store.unreadInbox(for: "b").first)
+    #expect(reminder.kind == .reminder)
+    await pane.queue.flushAll()
+    // The same turn again, and the end of the shell.
+    pane.hook("2")
+    pane.display(.done)
+    #expect(try store.question(id: "q").state == .open)
+    _ = try store.readInbox(id: reminder.id, for: "b")
+    pane.display(.working)
+    pane.hook("3")
+    #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
+  }
+
+  /// The agent can read its reminder before the line comes. Then a person stops the job, and no
+  /// turn runs for the reminder.
+  @Test func theEndOfAJobAndAnOldHookDoNotCloseAQuestion() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let pane = try HookedPane(store)
+    pane.display(.working)
+    pane.hook("1")
+    pane.display(.done)
+    pane.display(.working)
+    _ = try store.readInbox(id: "q", for: "b")
+    pane.hook("2")
+    let reminder = try #require(try store.unreadInbox(for: "b").first)
+    _ = try store.readInbox(id: reminder.id, for: "b")
+    pane.display(.done)
+    pane.hook("1")
+    #expect(try store.question(id: "q").state == .open)
+    pane.hook("3")
+    #expect(try store.question(id: "q").state == .noAnswer)
+  }
+
+  /// The runtime keeps a line that arrives during a turn, and only the next turn sees it. The hook
+  /// of an earlier turn can also arrive after the line.
+  @Test(arguments: [false, true]) func theTurnBeforeALineDoesNotCount(isLate: Bool) async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.withdrawQuestion(id: "q", by: "a")
+    let pane = try HookedPane(store)
+    pane.display(.working)
+    let ended = Date.now
+    if !isLate { pane.hook("A") }
+    _ = try store.ask(id: "next", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
+    await pane.queue.flushAll()
+    if isLate { pane.hook("A", startedAt: ended) }
+    pane.hook("B")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.question])
+    pane.hook("C")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+  }
+
+  /// The display settled, and a line arrived before the hook of the last turn.
+  @Test func aLateHookDoesNotCountForALineAtRest() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let pane = try HookedPane(store)
+    pane.display(.working)
+    let ended = Date.now
+    pane.display(.done)
+    pane.queue.offerNotice(.init(recipient: "b", item: try #require(try store.unreadInbox(for: "b").first), body: ""))
+    await pane.queue.flushAll()
+    // Also when the agent already read the line in its next turn.
+    pane.display(.working)
+    _ = try store.readInbox(id: "q", for: "b")
+    pane.hook("A", startedAt: ended)
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+    pane.hook("B")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+  }
+
+  /// A new question must not delay an old one.
+  @Test func aLineDuringATurnHoldsOnlyItsOwnQuestion() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    _ = try store.readInbox(id: "q", for: "b")
+    let pane = try HookedPane(store)
+    pane.display(.working)
+    _ = try store.ask(id: "next", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
+    await pane.queue.flushAll()
+    pane.hook("1")
+    #expect(Set(try store.unreadInbox(for: "b").map(\.kind)) == [.question, .reminder])
+    #expect(try store.unreadInbox(for: "b").first { $0.kind == .reminder }?.question?.id == "q")
   }
 
   @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {

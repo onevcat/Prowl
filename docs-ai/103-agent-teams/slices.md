@@ -203,7 +203,7 @@ command is useful alone.
 | A4c | Adjudication, facts, and versions | M | A4b | [Merged, #1275 and #1278](015-task-adjudication.md) |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Merged, #1281, #1287 and #1289](017-inbox.md) |
 | A5b | Questions | S–M | A5a | [Ask, reply and withdraw (#1293), forward and handle no answer (#1301)](019-questions.md) |
-| A5c | The nudge and excused obligations | M | A5b | Planned |
+| A5c | The nudge and excused obligations | M | A5b | [Part 1 (#1307), part 2 next](022-nudges.md) |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | Planned |
 | T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |

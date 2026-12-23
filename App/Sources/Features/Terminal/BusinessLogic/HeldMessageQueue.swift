@@ -71,7 +71,7 @@ final class HeldMessageQueue {
   private let clock: any Clock<Duration>
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
-  private var questionTurns = CoordinationMachine.QuestionTurns()
+  private var turns: [String: AgentTurnTracker] = [:]
   private var working: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
@@ -279,11 +279,11 @@ final class HeldMessageQueue {
 
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
-    _ target: String, state: AgentDisplayState, canCountQuestionTurn: () -> Bool = { true }
+    _ target: String, state: AgentDisplayState, hookCountsTurns: Bool = false,
+    turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
-    if questionTurns.ended(target, state: state), let owner = inboxOwner(target) {
-      advanceQuestions(for: owner, canCount: canCountQuestionTurn)
-    }
+    let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
+    if !hookCountsTurns, end == .finished, let owner = inboxOwner(target) { advanceQuestions(for: owner) }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -293,6 +293,29 @@ final class HeldMessageQueue {
         startRetrying()
       }
     }
+    flushSoon(target)
+  }
+
+  /// The hook of a runtime that names its turns reports the end of one.
+  func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+    let owner = inboxOwner(target)
+    let kept = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
+    guard let kept, end == .finished, let owner else { return }
+    advanceQuestions(for: owner, except: kept)
+    flushSoon(target)
+  }
+
+  private func unread(_ items: Set<String>, for owner: String?) -> Set<String> {
+    guard let store, let owner else { return items }
+    do {
+      return try items.intersection(store.unreadInbox(for: owner).map(\.id))
+    } catch {
+      heldMessageLogger.warning("Could not check the items of a turn.", error: error)
+      return items
+    }
+  }
+
+  private func flushSoon(_ target: String) {
     guard holds(target: target) else { return }
     Task { [weak self] in await self?.flush(target) }
   }
@@ -468,6 +491,7 @@ final class HeldMessageQueue {
   }
 
   private func commitSubmission(_ pointer: Message) {
+    turns[pointer.target]?.delivered(pointer.id, at: .now)
     guard let recipient = pointer.recipient, let store else { return }
     pendingWrites.save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) {
       [weak self] in
@@ -480,10 +504,10 @@ final class HeldMessageQueue {
 
   /// A turn ends once, so a lock must not lose it. The write waits behind a delivery that the
   /// same lock stopped, because the turn counts only after that delivery.
-  private func advanceQuestions(for owner: String, canCount: () -> Bool) {
+  private func advanceQuestions(for owner: String, except kept: Set<String> = []) {
     let failure = "Could not advance questions at turn end."
     do {
-      try store?.questionTurnEnded(for: owner, canCount: canCount, isSubmitted: pendingWrites.contains) { gate, write in
+      try store?.questionTurnEnded(for: owner, except: kept, isSubmitted: pendingWrites.contains) { gate, write in
         pendingWrites.save(id: "turn:" + gate, onFailure: failure, write)
       }
     } catch {
@@ -505,8 +529,8 @@ final class HeldMessageQueue {
   }
 
   private func drop(_ target: String, cause: String) {
+    turns[target] = nil
     working.remove(target)
-    questionTurns.clear(target)
     awaitingTurnEnd[target] = nil
     dueReminders[target] = nil
     collectingNotices.remove(target)

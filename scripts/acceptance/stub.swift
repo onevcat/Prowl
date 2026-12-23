@@ -42,6 +42,7 @@ final class Stub {
   var job: Process?
   var jobInput: Pipe?
   var composer = ""
+  var turn = 0
 
   init() throws {
     cli = try required("PROWL_STUB_CLI")
@@ -80,9 +81,11 @@ final class Stub {
   }
 
   func signal(_ event: String) throws {
-    let data = try JSONEncoder().encode([
-      "hook_event_name": event, "session_id": session, "cwd": FileManager.default.currentDirectoryPath,
-    ])
+    let data = try JSONSerialization.data(withJSONObject: [
+      "hook_event_name": event, "session_id": session, "prompt_id": String(turn),
+      "cwd": FileManager.default.currentDirectoryPath,
+      "background_tasks": job == nil ? [] : [["id": "job", "type": "shell", "status": "running"]],
+    ] as [String: Any])
     // Keep the bridge output out of the command responses that the runner reads.
     try command(["agents", "_hook", "prowl-stub", event], input: data, output: "hooks.log")
   }
@@ -101,7 +104,8 @@ final class Stub {
     jobInput = nil
   }
 
-  func startJob() throws {
+  /// `shell` is a background shell of Claude Code: the root stays `working` after the turn.
+  func startJob(root: String) throws {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/bin/cat")
     let pipe = Pipe()
@@ -112,11 +116,12 @@ final class Stub {
     try String(task.processIdentifier).write(
       to: log.appendingPathComponent("job"), atomically: true, encoding: .utf8)
     write("\u{1b}]7501;state=working:id=job:app=prowl-stub\u{7}")
-    render("done")
     try signal("end")
+    render(root)
   }
 
   func play(_ text: String) throws -> Bool {
+    turn += 1
     let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
     var trigger = String(text.prefix { !$0.isNewline })
     // The runner controls when to read. An explicit script can try a forged ID.
@@ -159,13 +164,15 @@ final class Stub {
           write("\u{1b}]7501;state=clear:id=job\u{7}")
         }
         switch action[1] {
-        case "background": try startJob()
+        case "background": try startJob(root: "done")
+        case "shell": try startJob(root: "working")
         case "permission":
           render("permission")
           try signal("permission")
         case "error", "done":
+          // Claude Code shows the end only after its hook.
+          try signal(action[1] == "error" ? "StopFailure" : "end")
           render(action[1])
-          try signal("end")
         case "working", "idle": render(action[1])
         default: throw StubError.invalidAction(action)
         }

@@ -79,6 +79,16 @@ struct AgentNativeHookPayloadTests {
     }
   }
 
+  @Test func claudeNamesTheTurnAndItsFailure() throws {
+    for (event, failed) in [("Stop", false), ("StopFailure", true)] {
+      let payload = Data(#"{"hook_event_name":"\#(event)","session_id":"s","prompt_id":"p","cwd":"/tmp"}"#.utf8)
+      let signal = try AgentNativeHookDecoder.decode(runtime: .claude, nativeEvent: event, payload: payload)
+      #expect(signal.turnID == "p" && signal.reportsFailure == failed)
+    }
+    let unnamed = Data(#"{"hook_event_name":"Stop","session_id":"s","prompt_id":"","cwd":"/tmp"}"#.utf8)
+    #expect(try AgentNativeHookDecoder.decode(runtime: .droid, nativeEvent: "Stop", payload: unnamed).turnID == nil)
+  }
+
   @Test func codexPayloadNormalizesFinalArgAndExcludesMessage() throws {
     let payload = Data(
       #"""

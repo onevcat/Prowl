@@ -718,7 +718,8 @@ a forward or an identical reply sends nothing extra.
 After delivery or an early read, ending a turn without answering triggers
 one `reminder`. Ending another turn after receiving the reminder closes the
 question as `no_answer`. The count pauses while a child is open and resumes
-when its outcome reaches the middle agent.
+when its outcome reaches the middle agent. A background job of the receiver,
+such as a shell that still runs, does not delay the reminder.
 
 Submitting your task withdraws your own linked questions. Settling, returning
 or moving the task withdraws all its open questions. Answering or withdrawing

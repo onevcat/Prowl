@@ -23,6 +23,8 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
   public let cwd: String
   public let sessionID: String
   public let detail: String?
+  /// The runtime's name for the turn, when its hook has one.
+  public let turnID: String?
 
   enum CodingKeys: String, CodingKey {
     case event
@@ -30,20 +32,26 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
     case cwd
     case sessionID = "session_id"
     case detail
+    case turnID = "turn_id"
   }
+
+  /// The runtime stopped the turn with an error.
+  public var reportsFailure: Bool { nativeEvent == "StopFailure" }
 
   public init(
     event: AgentSignalEvent,
     nativeEvent: String,
     cwd: String,
     sessionID: String,
-    detail: String? = nil
+    detail: String? = nil,
+    turnID: String? = nil
   ) {
     self.event = event
     self.nativeEvent = nativeEvent
     self.cwd = cwd
     self.sessionID = sessionID
     self.detail = detail
+    self.turnID = turnID
   }
 }
 
@@ -137,7 +145,9 @@ nonisolated public enum AgentNativeHookDecoder {
       ]
     #if DEBUG
       case .stub:
-        return ["start": .sessionStart, "permission": .needsInput, "end": .turnEnded]
+        return [
+          "start": .sessionStart, "permission": .needsInput, "end": .turnEnded, "StopFailure": .turnEnded,
+        ]
     #endif
     case .opencode:
       // Non-announcing like Codex: the session is created lazily at the first prompt and
@@ -148,6 +158,16 @@ nonisolated public enum AgentNativeHookDecoder {
         "session.idle": .turnEnded,
       ]
     }
+  }
+
+  /// The turn-end hook of the runtime has an ID for the turn, comes for each turn that no person
+  /// stopped, and must end before the runtime continues.
+  /// Add a runtime only after a measurement (docs-ai 103.022).
+  public static func namesTurns(_ runtime: AgentNativeHookRuntime) -> Bool {
+    #if DEBUG
+      if runtime == .stub { return true }
+    #endif
+    return runtime == .claude
   }
 
   private static let claudeLifecycleEvents: [String: AgentSignalEvent] = [
@@ -215,7 +235,8 @@ nonisolated public enum AgentNativeHookDecoder {
       nativeEvent: nativeEvent,
       cwd: object["cwd"],
       sessionID: object["session_id"] ?? object["sessionId"],
-      detail: detail
+      detail: detail,
+      turnID: object["prompt_id"]
     )
   }
 
@@ -258,7 +279,8 @@ nonisolated public enum AgentNativeHookDecoder {
       nativeEvent: nativeEvent,
       cwd: object["cwd"],
       sessionID: object["session_id"],
-      detail: detail
+      detail: detail,
+      turnID: object["prompt_id"]
     )
   }
 
@@ -287,7 +309,8 @@ nonisolated public enum AgentNativeHookDecoder {
     nativeEvent: String,
     cwd: Any?,
     sessionID: Any?,
-    detail: String?
+    detail: String?,
+    turnID: Any? = nil
   ) throws -> AgentNativeHookSignal {
     guard let cwd = cwd as? String, isValid(cwd, maximumBytes: maximumCWDBytes), cwd.hasPrefix("/") else {
       throw AgentNativeHookDecodeError.invalidField
@@ -302,7 +325,10 @@ nonisolated public enum AgentNativeHookDecoder {
       nativeEvent: nativeEvent,
       cwd: cwd,
       sessionID: sessionID,
-      detail: detail
+      detail: detail,
+      turnID: (turnID as? String).flatMap {
+        isValid($0, maximumBytes: AgentSignalInput.maximumSessionIDBytes) ? $0 : nil
+      }
     )
   }
 

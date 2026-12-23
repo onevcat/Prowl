@@ -42,6 +42,12 @@ private struct ManagedHookRegistrationRecord {
   var suppressedDetectorSessionID: String?
   var verified = false
   var pendingSignals: [PendingManagedHookSignal] = []
+
+  /// Claude Code reports the directory that its shell is in, and the agent can change it. The
+  /// end of a turn in the verified session needs no more proof.
+  func endsVerifiedClaudeTurn(_ hook: AgentNativeHookInput) -> Bool {
+    hook.runtime == .claude && verified && hook.signal.event == .turnEnded && sessionID == hook.signal.sessionID
+  }
 }
 
 enum ManagedHookRecordResult: Equatable, Sendable {
@@ -50,8 +56,14 @@ enum ManagedHookRecordResult: Equatable, Sendable {
   case accepted(signal: AgentSignal, evidenceEpoch: UUID)
 }
 
+struct ActivatedManagedHook: Equatable, Sendable {
+  let signal: AgentNativeHookSignal
+  let callerAncestry: [LocalProcessGeneration]
+}
+
 struct AgentEvidenceEpochUpdate: Equatable, Sendable {
   var activatedSignals: [AgentSignal] = []
+  var activatedHooks: [ActivatedManagedHook] = []
   var revokedForwardingRecords: [CodexForwardingRecord] = []
 }
 
@@ -297,6 +309,12 @@ final class AgentObservationStore {
     records[surfaceID]?.managedHook != nil
   }
 
+  /// The hook of this agent reports each turn that ends, with a name for the turn.
+  func hookNamesTurns(surfaceID: UUID) -> Bool {
+    guard let managed = records[surfaceID]?.managedHook, managed.verified else { return false }
+    return AgentNativeHookDecoder.namesTurns(managed.launch.runtime)
+  }
+
   /// Retires the launch's hook channel. The agent going away does not invalidate the
   /// evidence it already produced; only a replacement (`invalidatingEvidence`) does.
   func revokeManagedHook(surfaceID: UUID, invalidatingEvidence: Bool = false) -> CodexForwardingRecord? {
@@ -342,7 +360,8 @@ final class AgentObservationStore {
       managed.launch.token == input.token,
       managed.launch.runtime == input.runtime,
       managed.launch.nativeEvents[input.signal.nativeEvent] == input.signal.event,
-      normalizedPath(managed.launch.launchCWD) == normalizedPath(input.signal.cwd)
+      managed.endsVerifiedClaudeTurn(input)
+        || normalizedPath(managed.launch.launchCWD) == normalizedPath(input.signal.cwd)
     else {
       logManagedHookRejection(input, surfaceID: surfaceID)
       return .rejected
@@ -567,6 +586,8 @@ final class AgentObservationStore {
         receivedAt: pendingSignal.receivedAt
       ) {
         update.activatedSignals.append(signal)
+        update.activatedHooks.append(
+          .init(signal: pendingSignal.input.signal, callerAncestry: pendingSignal.callerAncestry))
       }
     }
     return update
@@ -691,7 +712,9 @@ final class AgentObservationStore {
       reason = "runtime-mismatch expected=\(managed.launch.runtime.rawValue)"
     } else if managed.launch.nativeEvents[input.signal.nativeEvent] != input.signal.event {
       reason = "event-not-declared declared=\(managed.launch.nativeEvents.keys.sorted().joined(separator: ","))"
-    } else if normalizedPath(managed.launch.launchCWD) != normalizedPath(input.signal.cwd) {
+    } else if !managed.endsVerifiedClaudeTurn(input),
+      normalizedPath(managed.launch.launchCWD) != normalizedPath(input.signal.cwd)
+    {
       reason =
         "cwd-mismatch launch=\(normalizedPath(managed.launch.launchCWD)) hook=\(normalizedPath(input.signal.cwd))"
     } else {
