@@ -502,6 +502,8 @@ final class HeldMessageQueue {
   }
 
   private func commitSubmission(_ pointer: Message) {
+    // The tracker exists: a pane is ready for a line only when the roster has its agent, and
+    // `targetChanged` runs before the roster gets the agent.
     turns[pointer.target]?.delivered(pointer.id, at: .now)
     guard let recipient = pointer.recipient, let store else { return }
     pendingWrites.save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) {
