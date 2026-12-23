@@ -141,7 +141,7 @@ nonisolated struct TaskChange {
     ]
     if let head = facts.head, !head.isEmpty, let count = facts.changedFiles, count >= 0 {
       lines += [
-        "Git at submission: HEAD \(head), changed files: \(count).",
+        "Git at submission: HEAD \(head), changed files in the whole checkout: \(count).",
         "Decide yourself. Ask the user only if you still cannot verify the changes or required checks.",
       ]
     }
