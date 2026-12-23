@@ -99,9 +99,10 @@ when the turn ended, and it runs after a delivery that the same lock stopped.
 When it runs, it does nothing if the question closed, has an open child, or
 has a different gate.
 
-[A5c](022-nudges.md) replaced the first way to find the end of a turn. Its part 2
-will replace `CoordinationMachine.Question.nextAction` with common obligation
-rules. Drafts, errors of the runtime and resets do not count. There is no new timer. A6b
+[A5c](022-nudges.md) replaced the way to find the end of a turn and moved the
+progress of a reminder to the table `nudges` (version 8). There, the count starts
+again after a forwarded question closes, and the first end of a turn does not wait
+for the question item to arrive. Drafts, errors of the runtime and resets do not count. There is no new timer. A6b
 will restore inbox routing when an agent resumes.
 
 Both traces forward a worker's question through a peer to the lead. The

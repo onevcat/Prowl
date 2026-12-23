@@ -143,8 +143,8 @@ final class Stub {
     composer = ""
     for action in actions {
       if action == ["exit"] { return false }
-      if (action.first == "dispatch" || action.first == "notify"), action.count == 3 {
-        let flags = action.first == "notify" ? ["--notify"] : []
+      if (action.first == "dispatch" || action.first == "notify"), action.count >= 3 {
+        let flags = (action.first == "notify" ? ["--notify"] : []) + Array(action.dropFirst(3))
         try command(["agents", "dispatch", action[1], "--prompt", "-", "--json"] + flags, input: Data(action[2].utf8))
       } else if ["return", "refuse-return"].contains(action.first ?? ""), action.count == 7 {
         try command(["task", "return"] + Array(action.dropFirst(2)) + ["--reason", "-", "--json"],

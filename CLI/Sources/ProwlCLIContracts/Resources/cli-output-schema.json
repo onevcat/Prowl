@@ -3857,6 +3857,7 @@
             "withdrawal",
             "reminder",
             "no_answer",
+            "no_action",
             "submission",
             "accepted",
             "moved"
@@ -3909,7 +3910,7 @@
         "properties": { "task": { "required": ["submission"] } }
       },
       "else": {
-        "if": { "properties": { "kind": { "const": "moved" } } },
+        "if": { "properties": { "kind": { "enum": ["moved", "no_action"] } } },
         "then": { "required": ["task"] }
       }
     },

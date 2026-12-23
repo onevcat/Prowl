@@ -110,7 +110,7 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
-        "adjudicate", "inbox-states", "questions",
+        "adjudicate", "inbox-states", "questions", "nudges",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -679,6 +679,12 @@ extension CoordinationMachineTests {
         for count in 1...scenario.events.count {
           let trace = QuestionTrace(worker: fixtureBinding("worker"))
           try await trace.play(steps: scenario.steps, events: Array(scenario.events.prefix(count)))
+        }
+        continue
+      }
+      if scenario.trace == "nudges" {
+        for count in 1...scenario.events.count {
+          try NudgeTrace.play(roles: scenario.roles, steps: scenario.steps, events: scenario.events, count: count)
         }
         continue
       }

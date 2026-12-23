@@ -25,6 +25,8 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
   public let detail: String?
   /// The runtime's name for the turn, when its hook has one.
   public let turnID: String?
+  /// The runtime says that a background job still runs at the end of this turn.
+  public let hasBackgroundWork: Bool?
 
   enum CodingKeys: String, CodingKey {
     case event
@@ -33,6 +35,7 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
     case sessionID = "session_id"
     case detail
     case turnID = "turn_id"
+    case hasBackgroundWork = "has_background_work"
   }
 
   /// The runtime stopped the turn with an error.
@@ -44,7 +47,8 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
     cwd: String,
     sessionID: String,
     detail: String? = nil,
-    turnID: String? = nil
+    turnID: String? = nil,
+    hasBackgroundWork: Bool? = nil
   ) {
     self.event = event
     self.nativeEvent = nativeEvent
@@ -52,6 +56,7 @@ nonisolated public struct AgentNativeHookSignal: Codable, Equatable, Sendable {
     self.sessionID = sessionID
     self.detail = detail
     self.turnID = turnID
+    self.hasBackgroundWork = hasBackgroundWork
   }
 }
 
@@ -236,7 +241,8 @@ nonisolated public enum AgentNativeHookDecoder {
       cwd: object["cwd"],
       sessionID: object["session_id"] ?? object["sessionId"],
       detail: detail,
-      turnID: object["prompt_id"]
+      turnID: object["prompt_id"],
+      backgroundTasks: object["background_tasks"]
     )
   }
 
@@ -280,7 +286,8 @@ nonisolated public enum AgentNativeHookDecoder {
       cwd: object["cwd"],
       sessionID: object["session_id"],
       detail: detail,
-      turnID: object["prompt_id"]
+      turnID: object["prompt_id"],
+      backgroundTasks: object["background_tasks"]
     )
   }
 
@@ -310,7 +317,8 @@ nonisolated public enum AgentNativeHookDecoder {
     cwd: Any?,
     sessionID: Any?,
     detail: String?,
-    turnID: Any? = nil
+    turnID: Any? = nil,
+    backgroundTasks: Any? = nil
   ) throws -> AgentNativeHookSignal {
     guard let cwd = cwd as? String, isValid(cwd, maximumBytes: maximumCWDBytes), cwd.hasPrefix("/") else {
       throw AgentNativeHookDecodeError.invalidField
@@ -328,7 +336,8 @@ nonisolated public enum AgentNativeHookDecoder {
       detail: detail,
       turnID: (turnID as? String).flatMap {
         isValid($0, maximumBytes: AgentSignalInput.maximumSessionIDBytes) ? $0 : nil
-      }
+      },
+      hasBackgroundWork: (backgroundTasks as? [[String: Any]])?.contains { $0["status"] as? String == "running" }
     )
   }
 

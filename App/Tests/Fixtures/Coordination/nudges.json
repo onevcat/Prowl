@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "trace": "nudges",
+  "roles": ["lead", "one", "two", "top"],
+  "scripts": {
+    "lead": {"[Prowl] Task": [["state", "working"]]},
+    "one": {"[Prowl] Task": [["state", "working"]]},
+    "two": {"[Prowl] Task": [["state", "working"]]},
+    "top": {}
+  },
+  "steps": [
+    ["give", "x", "top", "lead", ""],
+    ["end", "lead", "shell"],
+    ["end", "lead", "done", "task.nudged x"],
+    ["give", "y", "top", "lead", ""],
+    ["give", "a", "lead", "one", "x"],
+    ["give", "b", "lead", "two", "x"],
+    ["end", "lead", "done", "task.nudged y"],
+    ["ask", "q", "lead", "two", "y"],
+    ["end", "lead", "done"],
+    ["end", "two", "done", "question.reminded q", "task.nudged b"],
+    ["end", "two", "done", "question.no_answer q", "task.no_action b"],
+    ["submit", "a"],
+    ["end", "one", "done"],
+    ["end", "lead", "shell", "task.nudged a"],
+    ["accept", "a"],
+    ["end", "lead", "error", "task.turn_failed y"],
+    ["end", "lead", "done", "task.nudged y"],
+    ["message", "hello", "top", "lead"],
+    ["end", "lead", "done", "task.no_action y"],
+    ["submit", "y"],
+    ["end", "top", "done", "task.nudged y"],
+    ["end", "top", "done", "task.no_action y"],
+    ["end", "top", "done"]
+  ],
+  "events": [
+    ["bound", "x"], ["task.nudged", "x"],
+    ["bound", "y"], ["bound", "a"], ["bound", "b"], ["task.nudged", "y"],
+    ["question.asked", "q"], ["question.reminded", "q"], ["task.nudged", "b"],
+    ["question.no_answer", "q"], ["task.no_action", "b"],
+    ["completed", "a"], ["task.nudged", "a"], ["accepted", "a"],
+    ["task.turn_failed", "y"], ["task.nudged", "y"], ["task.no_action", "y"],
+    ["completed", "y"], ["task.nudged", "y"], ["task.no_action", "y"]
+  ],
+  "coveredBy": {
+    "bound x": "bound y",
+    "task.nudged x": "bound y",
+    "bound a": "task.nudged y",
+    "bound b": "task.nudged y",
+    "question.asked q": "task.nudged y",
+    "question.reminded q": "task.no_action b",
+    "task.nudged b": "task.no_action b",
+    "question.no_answer q": "task.no_action b",
+    "completed a": "task.nudged a",
+    "accepted a": "task.turn_failed y",
+    "task.nudged y 2": "task.turn_failed y",
+    "task.no_action y": "task.turn_failed y",
+    "completed y": "task.no_action y 2",
+    "task.nudged y 3": "task.no_action y 2"
+  },
+  "receipts": {}
+}

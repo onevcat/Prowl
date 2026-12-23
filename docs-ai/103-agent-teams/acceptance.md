@@ -117,6 +117,12 @@ itself run. The Swift trace still restarts after all 28 writes. The 13 real
 restarts include child creation, reminder delivery, a queued no-answer
 notice and a late reply.
 
+In `nudges` four agents end turns while they hold tasks, wait for a decision, for an
+answer, for a different worker or for a background job. Each step compares the whole
+event log, so a nudge that must not come fails the step. The items of one turn must
+arrive in one line. The trace also ends one turn with an error of the runtime. See
+[022](022-nudges.md).
+
 `message-states` uses a resumed stub without an inbox to cover inline delivery. Swift exercises the message handler and persistent
 queue with simulated input readiness and delivery. The real-pane runner checks the bytes
 of each paste and Enter, the protected input, and the source of each event.

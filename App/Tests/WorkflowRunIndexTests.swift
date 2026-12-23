@@ -104,13 +104,14 @@ struct WorkflowRunIndexTests {
       try store.database.run("DROP TABLE questions")
       try store.database.run("DROP TABLE inbox_items")
       try store.database.run("DROP TABLE workflow_runs")
+      try store.database.run("DROP TABLE nudges")
       try store.database.run("PRAGMA user_version = 3")
     }
     let store = try CoordinationStore(baseDirectory: root)
     #expect(try store.agents(state: .gone).map(\.id) == ["a1"])
     #expect(try store.workflowRuns().isEmpty)
     try store.saveWorkflowRun(row())
-    #expect(try store.database.run("PRAGMA user_version") == [["7"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["8"]])
   }
 
   // MARK: - Folders and rows

@@ -7,6 +7,8 @@ nonisolated enum AgentTurnEnd: Equatable, Sendable {
   case interrupted
   /// The runtime stopped the turn with an error, for example a usage limit.
   case failed
+  /// No turn ended, but the agent rests after its last turn left a job or an unread item behind.
+  case settled
 }
 
 /// Counts the end of each turn of one pane once. A pane has one source. If the runtime names its
@@ -21,6 +23,7 @@ nonisolated struct AgentTurnTracker: Sendable {
     let id: String?
     /// The runtime starts the hook after this turn, and starts the next turn after the hook.
     let hookStartedAt: Date
+    var hasBackgroundWork = false
   }
 
   private enum Phase {
@@ -40,8 +43,10 @@ nonisolated struct AgentTurnTracker: Sendable {
   private var seenTurns: Set<[String]> = []
   /// The items that arrived after the last turn that counted.
   private var arrivals: [String: Arrival] = [:]
+  /// The last turn left a job or an unread item, and one more turn usually follows.
+  private var expectsTurn = false
 
-  /// Returns how the turn ended when the display settles.
+  /// Returns how a turn ended when the display counts it, or `settled` for a pane with a hook.
   mutating func displayed(
     _ state: AgentDisplayState, at date: Date = .now, hookCounts: Bool = false, end: () -> AgentTurnEnd
   ) -> AgentTurnEnd? {
@@ -57,13 +62,16 @@ nonisolated struct AgentTurnTracker: Sendable {
       phase = .resting
       guard previous != .resting else { return nil }
       let end = previous == .blocked ? .interrupted : end()
-      if !hookCounts {
+      guard hookCounts else {
         arrivals = [:]
-      } else if end == .interrupted {
+        return end
+      }
+      defer { expectsTurn = false }
+      if end == .interrupted {
         // The runtime sends no hook for a turn that a person stopped. The next hook can count.
         arrivals = arrivals.mapValues { $0.isDuringTurn ? Arrival(date: date, isDuringTurn: false) : $0 }
       }
-      return end
+      return expectsTurn && end == .finished && arrivals.isEmpty ? .settled : nil
     }
   }
 
@@ -78,6 +86,8 @@ nonisolated struct AgentTurnTracker: Sendable {
     let later = arrivals.filter { $0.value.date >= turn.hookStartedAt }
     let kept = arrivals.filter { $0.value.isDuringTurn && later[$0.key] == nil }
     arrivals = later
-    return Set(later.keys).union(kept.isEmpty ? [] : unread(Set(kept.keys)))
+    let waiting = Set(later.keys).union(kept.isEmpty ? [] : unread(Set(kept.keys)))
+    expectsTurn = turn.hasBackgroundWork || !waiting.isEmpty
+    return waiting
   }
 }

@@ -104,6 +104,19 @@ cause and writes no event. Each inline message still held at quit
 produces one drop event. Recovery ends that variant.
 See the [acceptance manual](../../../../docs-ai/103-agent-teams/acceptance.md).
 
+### Nudges
+
+The `nudges` trace has four agents. `top` gives two tasks to `lead`, and `lead`
+gives a part of the first one to `one` and `two`. `["end", role, state, outcomes...]`
+ends one turn: `done`, `shell` (a background job runs) or `error`. Each outcome is an
+event and its alias. A step with no outcome must write no event, and each step
+compares the whole log. The agent reads its items before it ends the turn.
+
+`["give", alias, giver, holder, parent]` gives a task with `--notify` and, if `parent`
+is not empty, `--serves`. `submit`, `accept`, `ask` and `message` are the commands of
+the same names. One turn can write two events, so a restart point stops at the end of
+its step.
+
 ### Questions
 
 The `questions` trace uses two agents. The lead asks and goes idle. The worker

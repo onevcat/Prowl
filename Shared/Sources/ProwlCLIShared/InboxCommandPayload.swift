@@ -43,6 +43,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case withdrawal
     case reminder
     case noAnswer = "no_answer"
+    /// To the party above: the holder of the task ended its turns and did not act.
+    case noAction = "no_action"
     case submission
     case accepted
     case moved

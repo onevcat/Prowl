@@ -666,7 +666,9 @@ final class WorktreeTerminalManager {
     else { return }
     heldMessages.hookEndedTurn(
       surfaceID.uuidString,
-      turn: .init(session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt),
+      turn: .init(
+        session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt,
+        hasBackgroundWork: hook.hasBackgroundWork == true),
       end: hook.reportsFailure ? .failed : .finished)
   }
 

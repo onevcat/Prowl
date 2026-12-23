@@ -392,6 +392,8 @@ def validate(case):
                 f"Invalid restart coverage: {name} -> {other}")
     if case.get("trace") == "questions":
         return validate_questions(case)
+    if case.get("trace") == "nudges":
+        return validate_nudges(case)
     if "deliveryStops" in case:
         return validate_inbox(case)
     scripts = case["scripts"]
@@ -1256,7 +1258,7 @@ class QuestionReplay(Replay):
                              "ORDER BY sequence").fetchall()
             inbox = [(owner, json.loads(header)) for owner, header in db.execute(
                 "SELECT agent_id,header FROM inbox_items ORDER BY rowid")]
-            questions = db.execute("SELECT id, asker, receiver, state, task_id, reply_id, parent_id, gate_id, reminded FROM questions "
+            questions = db.execute("SELECT id, asker, receiver, state, task_id, reply_id, parent_id FROM questions "
                                    "ORDER BY rowid").fetchall()
         return log, inbox, questions
 
@@ -1289,7 +1291,7 @@ class QuestionReplay(Replay):
         if kind == "question":
             original = key
             self.parties[key] = (receiver, sender)
-            self.questions[key] = [key, self.agent_ids[sender], owner, "open", task, "", parent, "", 0]
+            self.questions[key] = [key, self.agent_ids[sender], owner, "open", task, "", parent]
         else:
             if not late:
                 self.questions[original][3] = "answered"
@@ -1334,11 +1336,9 @@ class QuestionReplay(Replay):
         key = item["id"]
         if op == "remind":
             kind, recipient, body = "reminder", role, self.prompts[question]
-            self.questions[original][7] = key
         else:
             kind, recipient, body = "no_answer", asker, ""
             self.questions[original][3] = "no_answer"
-            self.questions[parent][7] = key
         require(item["kind"] == kind and item["wake"] and owner == self.agent_ids[recipient], item)
         require(item["question"] == dict(id=original, state=self.questions[original][3], parent_id=parent), item)
         self.notices[alias] = (recipient, item)
@@ -1355,9 +1355,6 @@ class QuestionReplay(Replay):
             self.end_turn(op, alias, *args)
         elif op == "deliver":
             self.notice_arrives(alias)
-            item = self.notices[alias][1]
-            if item["kind"] == "reminder":
-                self.questions[item["question"]["id"]][8] = 1
             self.log.append(("inbox.delivered", self.ids[alias], "app"))
         elif op == "read":
             role, header = self.notices[alias]
@@ -1430,6 +1427,147 @@ class QuestionReplay(Replay):
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         require(before == self.inspect(), "Questions or inbox headers changed during recovery")
+
+
+def validate_nudges(case):
+    require(not case["receipts"], case)
+    events, known = [], set()
+    for op, *args in case["steps"]:
+        if op == "give":
+            alias, giver, holder, serves = args
+            require(alias not in known and giver != holder and {giver, holder} <= set(case["roles"])
+                    and (not serves or serves in known), args)
+            known.add(alias)
+            events.append(["bound", alias])
+        elif op == "ask":
+            alias, asker, receiver, task = args
+            require(alias not in known and task in known and {asker, receiver} <= set(case["roles"]), args)
+            known.add(alias)
+            events.append(["question.asked", alias])
+        elif op in ("submit", "accept"):
+            alias, = args
+            require(alias in known, args)
+            events.append(["completed" if op == "submit" else "accepted", alias])
+        elif op == "message":
+            _, sender, receiver = args
+            require({sender, receiver} <= set(case["roles"]), args)
+        elif op == "end":
+            role, state, *outcomes = args
+            require(role in case["roles"] and state in ("done", "shell", "error"), args)
+            events += [outcome.split(" ") for outcome in outcomes]
+        else:
+            raise AssertionError(op)
+    require(events == case["events"], events)
+
+
+class NudgeReplay(QuestionReplay):
+    """End turns with open obligations. Each step checks the whole log, so an extra nudge fails."""
+
+    def events(self):
+        path = self.app.data / "state/coordination.sqlite"
+        names = {key: alias for alias, key in self.ids.items()}
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("SELECT kind,record_id FROM events WHERE kind LIKE 'task.%' OR kind LIKE 'question.%' "
+                              "OR kind IN ('dispatch.bound','dispatch.completed','dispatch.accepted') "
+                              "ORDER BY sequence").fetchall()
+        return [[kind.removeprefix("dispatch."), names.get(key, key)] for kind, key in rows]
+
+    def items_arrive(self):
+        """The items that one step makes for one agent share a line."""
+        items = self.inspect()[1]
+        roles = {agent: role for role, agent in self.agent_ids.items()}
+        lines = {}
+        for owner, item in items[self.seen:]:
+            if item["wake"]:
+                lines.setdefault(roles[owner], []).append(item["id"])
+        self.seen = len(items)
+        for role, keys in lines.items():
+            path = self.app.logs / self.panes[role] / "input"
+            text = "[Prowl] Run " + " and ".join(f"prowl inbox read {key}" for key in keys)
+            wait_for(f"Missing line for {role}", lambda: f"\x1b[200~{text}\x1b[201~\r".encode() in path.read_bytes())
+            wait_for("Missing delivery confirmation", lambda: all(
+                item["state"] == "delivered" for _, item in self.inspect()[1] if item["id"] in keys))
+            self.unread.setdefault(role, []).extend(keys)
+            self.state(role, "working")
+        return lines
+
+    def end_turn(self, role, state):
+        pane = self.panes[role]
+        if self.states[role] != "working":
+            self.write_script(role, "work", [["state", "working"]])
+            self.app.send(pane, "work")
+            self.state(role, "working")
+        reads = [["prowl", "inbox", "read", key] for key in self.unread.pop(role, [])]
+        self.write_script(role, "end", [*reads, ["state", state]])
+        self.app.send(pane, "end")
+        self.last_send[role] = time.monotonic()
+
+    def rests(self, role, state):
+        pane = self.panes[role]
+        if state == "shell":
+            self.app.state(pane, "working", "working", "turn-ended")
+            require(alive(int((self.app.logs / pane / "job").read_text())), "The job must outlive the turn")
+        else:
+            # The focused pane acknowledges its result at once.
+            shown = "idle" if role == self.case["roles"][-1] else "done"
+            self.app.state(pane, shown, state, "turn-ended")
+            self.states[role] = state
+
+    def action(self, op, *args):
+        role = None
+        if op == "give":
+            alias, giver, holder, serves = args
+            self.after_local_edit(holder)
+            flags = ["--serves", self.ids[serves]] if serves else []
+            result = self.command(giver, ["notify", self.panes[holder], f"Review {alias}", *flags])
+            self.ids[alias] = result["dispatch"]["id"]
+            self.owners[alias], self.senders[alias] = holder, giver
+            self.versions[alias], self.prompts[alias] = 1, f"Review {alias}"
+            self.task_arrives(alias)
+            self.expected.append(["bound", alias])
+        elif op == "ask":
+            alias, asker, receiver, task = args
+            result = self.command(
+                asker, ["message", "Why?", self.panes[receiver], "--ask", "--task", self.ids[task]])
+            self.ids[alias] = result["id"]
+            self.expected.append(["question.asked", alias])
+        elif op == "submit":
+            alias, = args
+            self.command(self.owners[alias], ["prowl", "task", "done", self.ids[alias], "--assignment", "1",
+                                              "--summary", "Done"])
+            self.expected.append(["completed", alias])
+        elif op == "accept":
+            alias, = args
+            self.command(self.senders[alias], ["prowl", "task", "accept", self.ids[alias], "--assignment", "1",
+                                               "--submission", "1"])
+            self.expected.append(["accepted", alias])
+        elif op == "message":
+            _, sender, receiver = args
+            self.command(sender, ["message", "Hello", self.panes[receiver]])
+        else:
+            role, state, *outcomes = args
+            self.end_turn(role, state)
+            self.expected += [outcome.split(" ") for outcome in outcomes]
+        wait_for("Missing event", lambda: len(self.events()) >= len(self.expected))
+        if role not in self.items_arrive() and role:
+            self.rests(role, state)
+        require(self.events() == self.expected, (self.events(), self.expected))
+
+    def play(self, stop):
+        self.seen, self.unread = 0, {}
+        self.setup()
+        for step in self.case["steps"]:
+            self.action(*step)
+            # One turn can make two events, so a stop is at the end of its step.
+            if stop and len(self.expected) >= stop:
+                break
+        require(self.expected == self.case["events"][:len(self.expected)], self.expected)
+        before = self.inspect()[1:]
+        self.app.stop()
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        require(before == self.inspect()[1:] and self.events() == self.expected, "The restart changed an obligation")
 
 
 def validate_inbox(case):
@@ -1711,8 +1849,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            if case.get("trace") == "questions":
-                runner = QuestionReplay
+            if case.get("trace") in ("questions", "nudges"):
+                runner = QuestionReplay if case["trace"] == "questions" else NudgeReplay
             replay = runner(instance, case)
             replay.play(prefix)
         finally:
@@ -1738,7 +1876,7 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume", "inbox-states", "questions"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states", "questions", "nudges"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

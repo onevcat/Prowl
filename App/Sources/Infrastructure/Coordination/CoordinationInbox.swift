@@ -31,26 +31,29 @@ extension CoordinationStore {
     try event("inbox.queued", id: item.id, actor: actor)
   }
 
-  /// Obsolete submissions stay readable, but must never wake the giver for a decision.
+  /// An obsolete submission or report stays readable, but must never wake its reader. A reminder
+  /// is obsolete when its obligation ends or starts the rule again.
   func unreadInbox(for agentID: String, forDelivery: Bool = false) throws -> [InboxItem] {
-    let current =
-      forDelivery
-      ? """
-      AND (json_extract(header, '$.kind') != 'submission' OR EXISTS (
-        SELECT 1 FROM dispatches WHERE id = json_extract(header, '$.task.id') AND state = 'completed'
-          AND json_extract(binding, '$.task.assignment') = json_extract(header, '$.task.assignment')
-          AND json_extract(binding, '$.task.decision') IS NULL))
-      """ : ""
+    let checked = forDelivery ? "('submission', 'no_action', 'reminder')" : "('reminder')"
     return try database.run(
       """
       SELECT header FROM inbox_items
       WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
-        AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder') OR EXISTS (
-          SELECT 1 FROM questions q WHERE q.id = json_extract(inbox_items.header, '$.question.id')
-            AND q.state = 'open' AND COALESCE(NULLIF(q.gate_id, ''), q.id) = inbox_items.id
-            AND (inbox_items.id = q.id OR NOT EXISTS (
-              SELECT 1 FROM questions child WHERE child.parent_id = q.id AND child.state = 'open'))))
-        \(current) ORDER BY rowid
+        AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder')
+          OR json_extract(header, '$.question.id') IS NULL
+          OR EXISTS (SELECT 1 FROM questions
+            WHERE id = json_extract(inbox_items.header, '$.question.id') AND state = 'open'))
+        AND (json_extract(header, '$.kind') != 'question'
+          OR NOT EXISTS (SELECT 1 FROM nudges WHERE record_id = inbox_items.id))
+        AND (json_extract(header, '$.kind') != 'reminder'
+          OR EXISTS (SELECT 1 FROM nudges WHERE item_id = inbox_items.id))
+        AND (json_extract(header, '$.kind') NOT IN \(checked) OR json_extract(header, '$.task.id') IS NULL
+          OR EXISTS (SELECT 1 FROM dispatches
+            WHERE id = json_extract(inbox_items.header, '$.task.id')
+              AND state = iif(json_extract(inbox_items.header, '$.task.submission') IS NULL, 'pending', 'completed')
+              AND json_extract(binding, '$.task.assignment') = json_extract(inbox_items.header, '$.task.assignment')
+              AND json_extract(binding, '$.task.decision') IS NULL))
+      ORDER BY rowid
       """, [agentID]
     ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }
   }
@@ -89,10 +92,6 @@ extension CoordinationStore {
       try database.run(
         "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
       try requireChange()
-      if item.kind == .reminder, let questionID = item.question?.id {
-        try database.run(
-          "UPDATE questions SET reminded = 1 WHERE id = ? AND gate_id = ? AND state = 'open'", [questionID, item.id])
-      }
       try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
     }
     return next
