@@ -61,7 +61,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(issubclass(run.Instance, ProwlInstance))
 
     def test_every_write_has_a_quit_point(self):
-        for name, writes in [("adjudicate", 10), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 8), ("message-states", 3), ("resume", 8)]:
+        for name, writes in [("adjudicate", 10), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 10), ("message-states", 3), ("resume", 8)]:
             scenario = run.load_scenario(name)
             self.assertEqual(len(scenario["events"]), writes)
             self.assertEqual(list(run.variants(scenario, every=True).values()), [None, *range(1, writes+1)])
@@ -125,6 +125,29 @@ class ScenarioTests(unittest.TestCase):
                 case["scripts"]["driver"]["notice docs"][0][1] = "tests"
             with self.subTest(change=change), self.assertRaises(AssertionError):
                 run.validate(case)
+
+    def test_only_a_silent_notice_can_stay_unread(self):
+        case = run.load_scenario("two-workers")
+        run.validate(case)  # No worker reads the notice that its answer was accepted.
+        case["steps"].remove(["lead", "read-notice tests"])
+        del case["scripts"]["lead"]["read-notice tests"]
+        case["events"].remove(["inbox.read", "tests"])
+        with self.assertRaises(AssertionError):
+            run.validate(case)
+
+    def test_an_unread_answer_cannot_be_replaced(self):
+        case = run.load_scenario("two-workers")
+        case["steps"][5:5] = [["lead", "return docs"], ["two", "again"], ["driver", "notice again"], ["lead", "read again"]]
+        case["scripts"]["lead"] |= {"return docs": [["return", "docs", "Check again"]], "read again": [["read-notice", "docs"]]}
+        case["scripts"]["two"]["again"] = [["complete", "docs", "Docs checked"]]
+        case["scripts"]["driver"]["notice again"] = [["notice", "docs"]]
+        case["events"][5:5] = [["returned", "docs"], ["completed", "docs"], ["inbox.delivered", "docs"], ["inbox.read", "docs"]]
+        run.validate(case)
+        case["steps"].remove(["lead", "read-notice docs"])
+        del case["scripts"]["lead"]["read-notice docs"]
+        case["events"].remove(["inbox.read", "docs"])
+        with self.assertRaises(AssertionError):
+            run.validate(case)
 
     def test_bad_script_or_receipt_fails_before_launch(self):
         fixture = run.load_scenario("two-workers")

@@ -29,11 +29,23 @@
         ["state", "done"]
       ],
       "read-notice docs": [
-        ["read-notice", "docs"],
+        ["read-notice", "docs"]
+      ],
+      "inspect docs": [
+        ["inspect", "docs"]
+      ],
+      "accept docs": [
+        ["accept", "docs"],
         ["state", "done"]
       ],
       "read-notice tests": [
-        ["read-notice", "tests"],
+        ["read-notice", "tests"]
+      ],
+      "inspect tests": [
+        ["inspect", "tests"]
+      ],
+      "accept tests": [
+        ["accept", "tests"],
         ["state", "done"]
       ]
     },
@@ -56,9 +68,13 @@
     ["two", "complete docs"],
     ["driver", "notice docs"],
     ["lead", "read-notice docs"],
+    ["lead", "inspect docs"],
+    ["lead", "accept docs"],
     ["one", "complete tests"],
     ["driver", "notice tests"],
     ["lead", "read-notice tests"],
+    ["lead", "inspect tests"],
+    ["lead", "accept tests"],
     ["driver", "receipts"]
   ],
   "restarts": {
@@ -70,9 +86,11 @@
     ["completed", "docs"],
     ["inbox.delivered", "docs"],
     ["inbox.read", "docs"],
+    ["accepted", "docs"],
     ["completed", "tests"],
     ["inbox.delivered", "tests"],
-    ["inbox.read", "tests"]
+    ["inbox.read", "tests"],
+    ["accepted", "tests"]
   ],
   "receipts": {
     "tests": "Tests checked",
@@ -81,6 +99,6 @@
   "recorded": {
     "one": ["task.read tests", "task.done tests", "turn ended"],
     "two": ["task.read docs", "turn ended", "task.done docs", "turn ended"],
-    "lead": ["agents.dispatch tests", "agents.dispatch docs", "turn ended", "inbox.read docs", "turn ended", "inbox.read tests", "turn ended"]
+    "lead": ["agents.dispatch tests", "agents.dispatch docs", "turn ended", "inbox.read docs", "task.read docs", "task.accept docs", "turn ended", "inbox.read tests", "task.read tests", "task.accept tests", "turn ended"]
   }
 }
