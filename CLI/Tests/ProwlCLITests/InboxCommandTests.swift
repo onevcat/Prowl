@@ -61,11 +61,9 @@ final class InboxCommandTests: XCTestCase {
     var late = InboxItem(
       id: "i3", kind: .noAction, sender: "Prowl", wake: true, task: .init(id: "j1", assignment: 1, submission: nil))
     late.undecided = .init(id: "j2", assignment: 2, submission: 1)
-    let undecided = try encoded("inbox", InboxListPayload(items: [late]))
-    XCTAssertTrue(try schema.validate(instance: undecided).isValid)
-    XCTAssertFalse(
-      try schema.validate(instance: undecided.replacingOccurrences(of: "\"submission\":1", with: "\"other\":1")).isValid
-    )
+    XCTAssertTrue(try schema.validate(instance: encoded("inbox", InboxListPayload(items: [late]))).isValid)
+    late.undecided = .init(id: "j2", assignment: 2, submission: nil)
+    XCTAssertFalse(try schema.validate(instance: encoded("inbox", InboxListPayload(items: [late]))).isValid)
     XCTAssertEqual(
       OutputRenderer.inboxReadText(.init(item: moved, body: "Stop.")),
       "i2  moved from Prowl\nTask j2, assignment 1\nStop.")
