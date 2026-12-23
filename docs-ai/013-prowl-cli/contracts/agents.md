@@ -71,10 +71,9 @@ Errors, in the order that Prowl checks them:
 - `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
-  session with `exact` confidence), `live` (the agent of the record still runs), `pane-live`
-  (Prowl still detects an agent in `last_pane`. If the process just exited, retry after
-  the roster refreshes. A shell alone does not block a resume), `resuming` (another call
-  resumes the same ID now and this call opens no pane),
+  session with `exact` confidence), `live` (the process still runs or the roster still
+  shows a live agent), `pane-live` (the last pane of a gone record hosts an agent again),
+  `resuming` (another call resumes the same ID now and this call opens no pane),
   `profile-deleted`, `runtime-changed` (the Profile now runs another runtime),
   `worktree-missing` (the worktree is gone, archived, archiving, or deleting), or
   `worktree-changed` (the path holds a worktree with another ID, root, or branch). A refusal
@@ -106,6 +105,9 @@ and no pane opens. After the wait Prowl checks the last pane, the Profile, and t
 uses the Profile settings of that moment. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
 success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
+
+If the process just exited, the roster may briefly report `live` or `pane-live`.
+Retry after it refreshes. A shell alone does not block a resume.
 
 A suspended local process is refused immediately with reason `live`. A refusal identifying
 the previous process includes its positive PID in the message and in optional `details.pid`.

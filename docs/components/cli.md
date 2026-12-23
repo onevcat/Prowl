@@ -346,9 +346,13 @@ continue the program but cannot restore its inbox or task permissions. End that 
 then run `prowl agents resume <agent-id>`. Prowl never stops the process for you.
 
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
-`live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),
+`live` (Prowl still detects the agent or a foreground job), `pane-live` (Prowl detects
+an agent in the last pane of a gone record),
 `resuming` (another call resumes it now), `profile-deleted`, `runtime-changed`,
-`worktree-missing`, or `worktree-changed`. `AGENT_RESUME_FAILED` means that the new pane did
+`worktree-missing`, or `worktree-changed`. If the agent just exited and Prowl still reports
+`live` or `pane-live`, retry after the roster refreshes.
+
+`AGENT_RESUME_FAILED` means that the new pane did
 not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
 when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`

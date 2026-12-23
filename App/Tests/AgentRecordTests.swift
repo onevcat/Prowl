@@ -832,7 +832,10 @@ struct AgentRecordTests {
     let liveID = try #require(fixture.manager.agentRecords.agentID(surfaceID: livePane))
     fixture.state.onAgentEntryChanged?(try fixture.entry(livePane, agent: .claude, session: "S1", .exact))
     fixture.state.surfaceAgentStates[livePane] = PaneAgentState(detectedAgent: .claude)
-    #expect(try await refusal(fixture.resumeHandler(profile: profile), liveID) == "live")
+    let live = await fixture.resumeHandler(profile: profile).handle(envelope: RecordFixture.resume(liveID))
+    #expect(live.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try live.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(live.error?.message.contains("retry") == true)
 
     // The last pane stays and hosts an agent again; with only a shell it does not refuse.
     let (endedID, endedPane) = try fixture.endedRecord()
