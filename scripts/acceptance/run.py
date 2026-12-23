@@ -457,6 +457,7 @@ def validate(case):
                 receipts[alias] = summary
                 events.append(["completed", alias])
                 if alias in notified:
+                    require(alias not in notices, action)
                     notices[alias] = (givers[alias], "queued")
             elif op in ("inspect", "return", "move", "move-to-giver", "holder-gone", "unauthorized", "stale", "accept", "repeat-accept"):
                 alias = args[0]

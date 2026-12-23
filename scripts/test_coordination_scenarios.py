@@ -135,6 +135,20 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             run.validate(case)
 
+    def test_an_unread_answer_cannot_be_replaced(self):
+        case = run.load_scenario("two-workers")
+        case["steps"][5:5] = [["lead", "return docs"], ["two", "again"], ["driver", "notice again"], ["lead", "read again"]]
+        case["scripts"]["lead"] |= {"return docs": [["return", "docs", "Check again"]], "read again": [["read-notice", "docs"]]}
+        case["scripts"]["two"]["again"] = [["complete", "docs", "Docs checked"]]
+        case["scripts"]["driver"]["notice again"] = [["notice", "docs"]]
+        case["events"][5:5] = [["returned", "docs"], ["completed", "docs"], ["inbox.delivered", "docs"], ["inbox.read", "docs"]]
+        run.validate(case)
+        case["steps"].remove(["lead", "read-notice docs"])
+        del case["scripts"]["lead"]["read-notice docs"]
+        case["events"].remove(["inbox.read", "docs"])
+        with self.assertRaises(AssertionError):
+            run.validate(case)
+
     def test_bad_script_or_receipt_fails_before_launch(self):
         fixture = run.load_scenario("two-workers")
         for change in ("unknown", "order", "duplicate", "summary"):

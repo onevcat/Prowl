@@ -232,19 +232,27 @@ def session_records(repo, started):
     return sorted(str(path) for path in paths if path.stat().st_mtime >= started)
 
 
-def lead_finished(events, commands, lead, count):
-    """The lead read this many answers and then ended its turn. For the last answer, no task can be open: a lead
-    that returns an answer must also get the next one."""
-    given = [record.payload(c["input"]) for c in commands
-             if c["command"] == "agents.dispatch" and c["caller"] == lead and c["response"]["ok"]]
-    require(all(task.get("notify") for task in given), "The lead gave a task without --notify")
-    read = [e["sequence"] for e in events if e["kind"] == "inbox.read" and e["actor"] == lead]
-    if count == len(record.TASKS):
-        # Each answer has one notice, so a returned task needs one more read.
-        count += sum(e["kind"] == "dispatch.returned" for e in events)
-    return len(read) >= count and any(
-        c["command"] == "agents._hook" and c["caller"] == lead and c["after"] >= read[count - 1]
-        and record.payload(c["input"])["signal"]["event"] == "turn-ended" for c in commands)
+def lead_finished(events, commands, lead, every):
+    """The lead read the notice of an answer and then ended its turn. With `every`, each task that it gave has an
+    answer, and the lead read all answers. A returned task is open until its next answer. Other notices do not count."""
+    given = [c for c in commands if c["command"] == "agents.dispatch" and c["caller"] == lead and c["response"]["ok"]]
+    require(all(record.payload(c["input"]).get("notify") for c in given), "The lead gave a task without --notify")
+    is_open = {c["response"]["data"]["dispatch"]["id"]: True for c in given}
+    answers = set()
+    for event, following in zip(events, [*events[1:], None]):
+        if event["record_id"] in is_open and event["kind"] in ("dispatch.completed", "dispatch.returned"):
+            is_open[event["record_id"]] = event["kind"] == "dispatch.returned"
+            if event["kind"] == "dispatch.completed":
+                # The notice is stored in the same transaction as the answer.
+                require(following and following["kind"] == "inbox.queued", "An answer has no notice")
+                answers.add(following["record_id"])
+    read = {e["record_id"]: e["sequence"] for e in events
+            if e["kind"] == "inbox.read" and e["actor"] == lead and e["record_id"] in answers}
+    if not read or every and (len(given) < len(record.TASKS) or any(is_open.values()) or read.keys() != answers):
+        return False
+    last = max(read.values()) if every else min(read.values())
+    return any(c["command"] == "agents._hook" and c["caller"] == lead and c["after"] >= last
+               and record.payload(c["input"])["signal"]["event"] == "turn-ended" for c in commands)
 
 
 def play(app, repo, deadline):
@@ -267,13 +275,13 @@ def play(app, repo, deadline):
             check_command_line(runtime, command)
     app.run("send", "--no-wait", "--pane", panes["lead"], text=GOAL.format(**panes))
 
-    def answered(count):
-        return lead_finished(*app.export(), "pane:" + panes["lead"], count)
+    def finished(every):
+        return lead_finished(*app.export(), "pane:" + panes["lead"], every)
 
     remaining = lambda: max(1, deadline - time.monotonic())
-    wait_for("The lead did not read the first answer and end its turn", lambda: answered(1), remaining())
+    wait_for("The lead did not read an answer and end its turn", lambda: finished(every=False), remaining())
     (repo / ".git/release").touch()
-    wait_for("The lead did not read the last answer and end its turn", lambda: answered(2), remaining())
+    wait_for("The lead did not read the last answer and end its turn", lambda: finished(every=True), remaining())
     return panes
 
 
