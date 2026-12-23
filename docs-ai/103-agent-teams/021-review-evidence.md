@@ -1,4 +1,4 @@
-# 103.021 — Who decides after a submission
+# 103.021 — Who decides after a submission (#1304)
 
 [020](020-submission-notices.md) tells the giver how to review an answer. A
 giver could check the result and still wait for the user to make the decision.
