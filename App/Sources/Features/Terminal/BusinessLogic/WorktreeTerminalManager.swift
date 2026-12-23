@@ -650,16 +650,21 @@ final class WorktreeTerminalManager {
     case .accepted(let signal, let evidenceEpoch):
       agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: caller.surfaceID)
       noteDispatchEvidence(signal, surfaceID: caller.surfaceID, evidenceEpoch: evidenceEpoch)
-      if signal.kind == .turnEnded { noteTurnEnd(input.signal, surfaceID: caller.surfaceID) }
+      if signal.kind == .turnEnded { noteTurnEnd(input.signal, caller.processAncestry, surfaceID: caller.surfaceID) }
       return true
     }
   }
 
-  private func noteTurnEnd(_ hook: AgentNativeHookSignal, surfaceID: UUID) {
-    guard agentObservationStore.hookNamesTurns(surfaceID: surfaceID) else { return }
+  private func noteTurnEnd(
+    _ hook: AgentNativeHookSignal, _ callerAncestry: [LocalProcessGeneration], surfaceID: UUID
+  ) {
+    // The hook process is the newest one in the ancestry.
+    guard agentObservationStore.hookNamesTurns(surfaceID: surfaceID),
+      let startedAt = callerAncestry.map(\.startedAt).max()
+    else { return }
     heldMessages.hookEndedTurn(
       surfaceID.uuidString,
-      turn: .init(session: hook.sessionID, id: hook.turnID, hasBackgroundWork: hook.hasBackgroundWork == true),
+      turn: .init(session: hook.sessionID, id: hook.turnID, hookStartedAt: startedAt),
       end: hook.reportsFailure ? .failed : .finished)
   }
 
@@ -696,7 +701,9 @@ final class WorktreeTerminalManager {
       }
       noteDispatchEvidence(signal, surfaceID: surfaceID, evidenceEpoch: epoch, observedAt: signal.timestamp)
     }
-    for hook in update.activatedHooks where hook.event == .turnEnded { noteTurnEnd(hook, surfaceID: surfaceID) }
+    for hook in update.activatedHooks where hook.signal.event == .turnEnded {
+      noteTurnEnd(hook.signal, hook.callerAncestry, surfaceID: surfaceID)
+    }
     for record in update.revokedForwardingRecords {
       retireForwardingRecord(record)
     }

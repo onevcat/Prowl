@@ -72,7 +72,7 @@ struct ManagedAgentHookObservationTests {
     #expect(record("Stop", .turnEnded, cwd: "/tmp/project", session: "a") == .pending)
     #expect(!store.hookNamesTurns(surfaceID: pane))
     let update = store.updateEvidenceEpoch(surfaceID: pane, processGeneration: generation, sessionID: nil)
-    #expect(update.activatedHooks.map(\.event) == [.sessionStart, .turnEnded])
+    #expect(update.activatedHooks.map(\.signal.event) == [.sessionStart, .turnEnded])
     #expect(store.hookNamesTurns(surfaceID: pane))
 
     #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "a").isAccepted)

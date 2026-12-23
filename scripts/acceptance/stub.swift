@@ -116,8 +116,8 @@ final class Stub {
     try String(task.processIdentifier).write(
       to: log.appendingPathComponent("job"), atomically: true, encoding: .utf8)
     write("\u{1b}]7501;state=working:id=job:app=prowl-stub\u{7}")
-    render(root)
     try signal("end")
+    render(root)
   }
 
   func play(_ text: String) throws -> Bool {
@@ -170,8 +170,9 @@ final class Stub {
           render("permission")
           try signal("permission")
         case "error", "done":
-          render(action[1])
+          // Claude Code shows the end only after its hook.
           try signal(action[1] == "error" ? "StopFailure" : "end")
+          render(action[1])
         case "working", "idle": render(action[1])
         default: throw StubError.invalidAction(action)
         }

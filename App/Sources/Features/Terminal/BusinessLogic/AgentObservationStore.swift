@@ -56,9 +56,14 @@ enum ManagedHookRecordResult: Equatable, Sendable {
   case accepted(signal: AgentSignal, evidenceEpoch: UUID)
 }
 
+struct ActivatedManagedHook: Equatable, Sendable {
+  let signal: AgentNativeHookSignal
+  let callerAncestry: [LocalProcessGeneration]
+}
+
 struct AgentEvidenceEpochUpdate: Equatable, Sendable {
   var activatedSignals: [AgentSignal] = []
-  var activatedHooks: [AgentNativeHookSignal] = []
+  var activatedHooks: [ActivatedManagedHook] = []
   var revokedForwardingRecords: [CodexForwardingRecord] = []
 }
 
@@ -581,7 +586,8 @@ final class AgentObservationStore {
         receivedAt: pendingSignal.receivedAt
       ) {
         update.activatedSignals.append(signal)
-        update.activatedHooks.append(pendingSignal.input.signal)
+        update.activatedHooks.append(
+          .init(signal: pendingSignal.input.signal, callerAncestry: pendingSignal.callerAncestry))
       }
     }
     return update

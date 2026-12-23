@@ -488,7 +488,7 @@ final class HeldMessageQueue {
   }
 
   private func commitSubmission(_ pointer: Message) {
-    turns[pointer.target]?.delivered(pointer.id)
+    turns[pointer.target]?.delivered(pointer.id, at: .now)
     guard let recipient = pointer.recipient, let store else { return }
     save(id: pointer.id, onFailure: "Could not record inbox delivery.", retry: .afterAnyFailure) { [weak self] in
       try store.markInboxDelivered(id: pointer.id, for: recipient)

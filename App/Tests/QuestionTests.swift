@@ -107,8 +107,8 @@ struct QuestionTests {
       queue.targetChanged(target, state: state, hookCountsTurns: true)
     }
 
-    func hook(_ id: String, job: Bool = false, _ end: AgentTurnEnd = .finished) {
-      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hasBackgroundWork: job), end: end)
+    func hook(_ id: String, _ end: AgentTurnEnd = .finished, startedAt: Date = .now) {
+      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hookStartedAt: startedAt), end: end)
     }
   }
 
@@ -120,9 +120,9 @@ struct QuestionTests {
     let pane = try HookedPane(store)
 
     pane.display(.working)
-    pane.hook("1", job: true, .failed)
+    pane.hook("1", .failed)
     #expect(try store.unreadInbox(for: "b").isEmpty)
-    pane.hook("2", job: true)
+    pane.hook("2")
     let reminder = try #require(try store.unreadInbox(for: "b").first)
     #expect(reminder.kind == .reminder)
     await pane.queue.flushAll()
@@ -132,7 +132,7 @@ struct QuestionTests {
     #expect(try store.question(id: "q").state == .open)
     _ = try store.readInbox(id: reminder.id, for: "b")
     pane.display(.working)
-    pane.hook("3", job: true)
+    pane.hook("3")
     #expect(try store.unreadInbox(for: "a").map(\.kind) == [.noAnswer])
   }
 
@@ -147,7 +147,7 @@ struct QuestionTests {
     pane.display(.done)
     pane.display(.working)
     _ = try store.readInbox(id: "q", for: "b")
-    pane.hook("2", job: true)
+    pane.hook("2")
     let reminder = try #require(try store.unreadInbox(for: "b").first)
     _ = try store.readInbox(id: reminder.id, for: "b")
     pane.display(.done)
@@ -157,27 +157,41 @@ struct QuestionTests {
     #expect(try store.question(id: "q").state == .noAnswer)
   }
 
-  /// The runtime keeps a line that arrives during a turn. Only the next turn sees it, also when a
-  /// person stopped the job of an earlier turn.
+  /// The runtime keeps a line that arrives during a turn, and only the next turn sees it. The hook
+  /// of an earlier turn can also arrive after the line.
   @Test(arguments: [false, true]) func theTurnBeforeALineDoesNotCount(isLate: Bool) async throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try open()
     _ = try store.withdrawQuestion(id: "q", by: "a")
     let pane = try HookedPane(store)
     pane.display(.working)
-    pane.hook("P", job: true)
-    pane.display(.done)
-    pane.display(.working)
-    if isLate {
-      pane.display(.done)
-      pane.display(.working)
-    }
+    let ended = Date.now
+    if !isLate { pane.hook("A") }
     _ = try store.ask(id: "next", from: (asker, "Alice"), to: "b", taskID: nil, text: "Where?")
     await pane.queue.flushAll()
-    pane.hook("A")
+    if isLate { pane.hook("A", startedAt: ended) }
+    pane.hook("B")
     #expect(try store.unreadInbox(for: "b").map(\.kind) == [.question])
-    if isLate { pane.hook("late") }
-    pane.hook("B", job: true)
+    pane.hook("C")
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+  }
+
+  /// The display settled, and a line arrived before the hook of the last turn.
+  @Test func aLateHookDoesNotCountForALineAtRest() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let pane = try HookedPane(store)
+    pane.display(.working)
+    let ended = Date.now
+    pane.display(.done)
+    pane.queue.offerNotice(.init(recipient: "b", item: try #require(try store.unreadInbox(for: "b").first), body: ""))
+    await pane.queue.flushAll()
+    // Also when the agent already read the line in its next turn.
+    pane.display(.working)
+    _ = try store.readInbox(id: "q", for: "b")
+    pane.hook("A", startedAt: ended)
+    #expect(try store.unreadInbox(for: "b").isEmpty)
+    pane.hook("B")
     #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
   }
 

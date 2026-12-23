@@ -1,3 +1,5 @@
+import Foundation
+
 /// How one turn of an agent ended.
 nonisolated enum AgentTurnEnd: Equatable, Sendable {
   case finished
@@ -17,7 +19,8 @@ nonisolated struct AgentTurnTracker: Sendable {
     let session: String
     /// Nil when the hook of the runtime does not name the turn.
     let id: String?
-    var hasBackgroundWork = false
+    /// The runtime starts the hook after this turn, and starts the next turn after the hook.
+    let hookStartedAt: Date
   }
 
   private enum Phase {
@@ -26,26 +29,24 @@ nonisolated struct AgentTurnTracker: Sendable {
     case blocked
   }
 
+  private struct Arrival {
+    /// A hook that started before this time says nothing about the item.
+    var date: Date
+    /// The next hook ends the turn in which the item arrived.
+    var isDuringTurn: Bool
+  }
+
   private var phase = Phase.resting
   private var seenTurns: Set<[String]> = []
-  /// Turns that the display showed and whose hooks did not arrive.
-  private var owedHooks = 0
-  /// One more turn can run with no change of the display: the runtime kept an item, or a
-  /// background job started the turn.
-  private var hidesNextTurn = false
-  /// The number of hooks that belong to turns from before each item.
-  private var earlierHooks: [String: Int] = [:]
+  /// The items that arrived after the last turn that counted.
+  private var arrivals: [String: Arrival] = [:]
 
   /// Returns how the turn ended when the display settles.
   mutating func displayed(
-    _ state: AgentDisplayState, hookCounts: Bool = false, end: () -> AgentTurnEnd
+    _ state: AgentDisplayState, at date: Date = .now, hookCounts: Bool = false, end: () -> AgentTurnEnd
   ) -> AgentTurnEnd? {
     switch state {
     case .working:
-      if phase == .resting {
-        owedHooks += 1
-        hidesNextTurn = false
-      }
       phase = .working
       return nil
     case .blocked:
@@ -56,40 +57,27 @@ nonisolated struct AgentTurnTracker: Sendable {
       phase = .resting
       guard previous != .resting else { return nil }
       let end = previous == .blocked ? .interrupted : end()
-      guard hookCounts else {
-        owedHooks = 0
-        earlierHooks = [:]
-        return end
+      if !hookCounts {
+        arrivals = [:]
+      } else if end == .interrupted {
+        // The runtime sends no hook for a turn that a person stopped. The next hook can count.
+        arrivals = arrivals.mapValues { $0.isDuringTurn ? Arrival(date: date, isDuringTurn: false) : $0 }
       }
-      // The runtime sends no hook for a turn that a person stopped.
-      if end == .interrupted {
-        passHook()
-        hidesNextTurn = false
-      }
-      // Only the last hook can be late. Without this limit, each lost hook would add one.
-      owedHooks = min(owedHooks, 1)
       return end
     }
   }
 
-  mutating func delivered(_ item: String) {
-    let hooks = max(owedHooks, phase != .resting || hidesNextTurn ? 1 : 0)
-    if hooks > 0 { earlierHooks[item] = hooks }
+  mutating func delivered(_ item: String, at date: Date) {
+    arrivals[item] = Arrival(date: date, isDuringTurn: phase != .resting)
   }
 
-  /// Returns the unread items that this turn cannot count for, or nil for a turn that the
-  /// tracker saw before.
+  /// Returns the items that this turn cannot count for, or nil for a turn that the tracker saw
+  /// before.
   mutating func hookEnded(_ turn: Turn, unread: (Set<String>) -> Set<String>) -> Set<String>? {
     if let id = turn.id, !seenTurns.insert([turn.session, id]).inserted { return nil }
-    let kept = earlierHooks.isEmpty ? [] : unread(Set(earlierHooks.keys))
-    earlierHooks = earlierHooks.filter { kept.contains($0.key) }
-    passHook()
-    hidesNextTurn = turn.hasBackgroundWork || !kept.isEmpty
-    return kept
-  }
-
-  private mutating func passHook() {
-    earlierHooks = earlierHooks.filter { $0.value > 1 }.mapValues { $0 - 1 }
-    owedHooks = max(owedHooks - 1, 0)
+    let later = arrivals.filter { $0.value.date >= turn.hookStartedAt }
+    let kept = arrivals.filter { $0.value.isDuringTurn && later[$0.key] == nil }
+    arrivals = later
+    return Set(later.keys).union(kept.isEmpty ? [] : unread(Set(kept.keys)))
   }
 }

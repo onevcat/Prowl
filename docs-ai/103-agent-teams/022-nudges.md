@@ -26,8 +26,8 @@ draft, and it does not come when a person stops the turn with Escape.
 
 ### Signals and invariants
 
-The tracker gets four signals: the display shows work, the display settles, a hook
-with a turn ID and its background jobs, and the arrival of an item. For a pane with a
+The tracker gets four signals: the display shows work, the display settles, a hook with a
+turn ID and the start time of its process, and the arrival of an item. For a pane with a
 hook, these rules are always true:
 
 1. A turn ID of a session counts at most one time. The order, a repetition and the
@@ -38,16 +38,27 @@ hook, these rules are always true:
    counts. Other items do not wait.
 4. There are never more counts than ended turns. Each turn with a hook counts.
 
-If the signals do not show the correct answer, Prowl counts too few turns and not too
-many. A turn that does not count makes a reminder late. A turn that counts too early
-can close a question as `no_answer`, and nothing can correct that.
+If the signals do not show the correct answer, Prowl counts for an item one turn too late
+and not one turn too early. A late count makes a reminder late. An early count can close a
+question as `no_answer`, and nothing can correct that.
 
-The display has only one use for a pane with a hook: rule 3. It shows if a turn runs
-when an item arrives, or if the hook of the last turn is late. It cannot add a count.
+Rule 3 uses two facts:
 
-`AgentTurnTrackerTests` makes all orders of up to three turns: a kept prompt, a job
-that starts a turn, a job that a person stops, Escape, early and late hooks, repeated
-hooks, and one item at each position. It checks the rules after each signal.
+- **The display shows work when an item arrives.** The next hook ends that turn, so it does
+  not count for the item. This is the only use of the display for a pane with a hook.
+- **The start time of the hook process.** Claude Code starts the hook after a turn, and
+  starts nothing else until the hook ends. Thus a hook that started before an item arrived
+  belongs to an earlier turn. It does not count for the item, and the item still waits for
+  the hook of its own turn. The time when Prowl gets the hook is not important.
+
+Both times come from the wall clock of the Mac: the kernel gives the start time of the
+process in microseconds, and Prowl takes the time of the item after it pressed Enter. If the
+times are equal, the item arrived after the hook started, so the count is late.
+
+`AgentTurnTrackerTests` makes all orders of up to three turns: turns that follow each other
+with no change of the display, Escape, hooks that reach Prowl at any later time, repeated
+hooks, equal times, and one item at each position. It checks the rules for each order with
+no exception.
 
 A turn ends in one of three ways. Only `finished` moves a question. `interrupted`
 means that a person stopped the turn, or that the composer of a pane without a hook has
@@ -84,8 +95,12 @@ More results for Claude Code:
 
 - A line that arrives in a turn with no more tools: `Stop` came 0.75 s before the
   answer to the line, with no `done` between them.
-- The end of a background job usually starts a new turn with a new `prompt_id`. The
-  display can settle 0.04 s before the `Stop` of that turn.
+- **The runtime waits for the `Stop` hook.** A test hook slept for 4 s. `done` came
+  0.1 s after the hook ended, and the turn after a background job started 0.1 s after it. A
+  short turn for a prompt that a person queued ended 0.7 s after it. A `Stop` hook can refuse
+  the end of a turn, so the runtime must wait for it. The hook of Prowl waits up to 250 ms for the app.
+- The end of a background job usually starts a new turn with a new `prompt_id`. If a person
+  stops the job in `/tasks`, `done` comes with no `Stop`.
 - `UserPromptSubmit` comes when a person queues the prompt, with the ID of the turn that
   runs. Thus it does not show the start of a turn, and Prowl does not use it.
 
@@ -98,11 +113,11 @@ More results for Claude Code:
   end arrives after the start.
 - If a hook is lost, its turn does not count. If the hook of a pane is not available,
   the display counts.
-- Turns can follow each other with no change of the display, for example with a kept
-  prompt. If the hook of such a turn is also late, Prowl cannot see which turn an item
-  arrived in, and an item can count one turn too early. This needs an item in the short
-  time between the end of a turn and its hook.
-- While a background job runs, the display does not show if a turn runs. An unread item
-  that arrives then can count one turn too late.
+- If a later version of Claude Code does not wait for its `Stop` hook, rule 3 is not safe.
+  An item that arrives after the next turn started and before the hook process of the last
+  turn started would count one turn too early. All other orders count at the correct turn or
+  later. Repeat the test with the slow hook before you add a runtime to `namesTurns`.
+- An unread item that arrives while the display shows work between two turns can count one
+  turn too late. This is usual only while a background job runs.
 - A runtime that keeps `working` for a background job and has no turn ID in its hook,
   for example Oh My Pi, counts when the job ends, as before.
