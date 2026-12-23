@@ -14,7 +14,8 @@ nonblocking `WorkflowHistoryLock` in that directory before opening SQLite. It ho
 until the connection closes. Only that owner migrates the schema and runs recovery.
 
 A second instance keeps a private, in-memory dispatch store with the old 256-entry limit. Its
-main window shows a nonmodal warning until dismissed. The warning stays outside the toolbar
+main window warns that receipts are lost on quit. Dismissing the warning does not retry
+opening the store. Prowl tries again at the next launch. The warning stays outside the toolbar
 because restoring a project can push toolbar items into overflow during startup.
 The same fallback applies if the store cannot open. Disabling dispatch would
 also break existing workflows, which use dispatch receipts until A4a. The fallback cannot read

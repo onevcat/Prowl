@@ -94,8 +94,9 @@ command resumes an agent.
   replaced under a live launcher keeps it). When the store opens, each `live` record becomes `gone`
   (`restart`), like `interruptPending`. A gone record is final; a later agent in the same pane
   has no record.
-- **Owner only.** A second instance has no store: it keeps no record, `agent_id` is `null`,
-  and `--gone` returns `AGENTS_FAILED`.
+- **Owner only.** If another instance owns the store or opening it fails, Prowl keeps no
+  agent records. Live agents have a null `agent_id`. Both `agents --gone` and `agents resume`
+  report unavailable storage with `AGENTS_FAILED`.
 - **CLI.** Each row of `prowl agents` has `agent_id`, or `null`. `prowl agents --gone` is a
   flag of the same command and schema version; its data is `count` and `gone[]`, newest
   first ([contract](../013-prowl-cli/contracts/agents.md#gone-records)).

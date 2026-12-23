@@ -38,7 +38,7 @@ struct AgentsGoneSnapshot {
 
 final class AgentsCommandHandler: CommandHandler {
   typealias SnapshotProvider = @MainActor () throws -> AgentsRuntimeSnapshot
-  /// Nil in a second instance, which does not own the coordination store.
+  /// Nil when this instance has no coordination store.
   typealias GoneProvider = @MainActor () throws -> AgentsGoneSnapshot?
 
   private struct TerminalAgentContext {
@@ -99,8 +99,7 @@ final class AgentsCommandHandler: CommandHandler {
     let snapshot: AgentsGoneSnapshot
     do {
       guard let value = try goneProvider() else {
-        return failure(
-          "Another Prowl instance owns the coordination store, so this instance has no agent records.")
+        return failure("Coordination storage is unavailable in this instance.")
       }
       snapshot = value
     } catch {

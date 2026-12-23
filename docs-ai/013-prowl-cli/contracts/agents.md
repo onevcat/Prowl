@@ -29,10 +29,11 @@ consumer cannot take a gone record for a live row. Each entry has `agent_id`, `p
 (`id`, `name` or `null` when the Profile no longer exists), `runtime`, `session_id` (`null`
 when Prowl never knew the session with `exact` confidence), `worktree` (`id`, `path`,
 `branch`), `last_pane` (pane UUID), `gone_reason` (`pane-closed`, `agent-exit`, `restart`),
-and `changed` (ISO-8601). A record exists only for a Profile launch, and only in the instance
-that owns the data folder; a second instance answers `--gone` with `AGENTS_FAILED`. The
-request sends `gone` only when it is set. An app from before `--gone` ignores the flag and
-returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks to update Prowl.
+and `changed` (ISO-8601). Only a Profile launch in an instance with an open coordination store
+creates a record. If another instance owns the store or opening it fails, `--gone` returns
+`AGENTS_FAILED`. The request sends `gone` only when it is set. An app from before `--gone`
+ignores the flag and returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks
+to update Prowl.
 
 ## Resume
 
@@ -59,8 +60,7 @@ session, and the Profile with "(current settings)".
 
 Errors, in the order that Prowl checks them:
 
-- `AGENTS_FAILED`: a second Prowl instance, which has no store (as for `--gone`), or the store
-  could not be read.
+- `AGENTS_FAILED`: the coordination store is unavailable (as for `--gone`) or could not be read.
 - `AGENT_NOT_FOUND`: no record has the ID.
 - `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).

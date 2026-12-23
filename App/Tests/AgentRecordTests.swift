@@ -146,12 +146,18 @@ struct AgentRecordTests {
     #expect(try AgentRecordBook(store: owner).goneRecords() == gone)
   }
 
-  @Test func aSecondInstanceKeepsNoRecords() async throws {
+  @Test(arguments: [true, false])
+  func unavailableStorageDisablesAgentRecords(occupied: Bool) async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
-    let owner = try CoordinationStore(baseDirectory: root)
+    let owner = occupied ? try CoordinationStore(baseDirectory: root) : nil
+    if !occupied {
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      try Data().write(to: root.appending(path: "state"))
+    }
     let fallback = AgentDispatchStore.live(baseDirectory: root)
     #expect(fallback.coordination == nil)
+    #expect(fallback.isStoreOccupied == occupied)
     let manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: fallback, skipsSurfaceCreationForTesting: true)
     let surfaceID = try manager.launchPreparedAgentProfile(
@@ -161,7 +167,7 @@ struct AgentRecordTests {
     #expect(!manager.agentRecords.isDurable)
     #expect(manager.agentRecords.agentID(surfaceID: surfaceID) == nil)
     #expect(try manager.agentRecords.goneRecords() == nil)
-    #expect(try owner.agents(state: .live).isEmpty)
+    if let owner { #expect(try owner.agents(state: .live).isEmpty) }
     let handler = AgentsCommandHandler(
       snapshotProvider: { throw CoordinationStore.Failure.database },
       goneProvider: { try manager.agentRecords.goneRecords().map { .init(records: $0, profileNamesByID: [:]) } })
@@ -169,6 +175,15 @@ struct AgentRecordTests {
       envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
     #expect(response.error?.code == CLIErrorCode.agentsFailed)
     #expect(response.command == "agents")
+    let unavailable = "Coordination storage is unavailable in this instance."
+    #expect(response.error?.message == unavailable)
+
+    let resume = AgentResumeCommandHandler(
+      records: manager.agentRecords, paneHostsAgent: { _ in nil }, profile: { _ in nil },
+      worktree: { _ in .missing }, launch: { _, _, _ in .failure(.createFailed("unused")) }, paneHandle: { _ in nil })
+    let result = await resume.handle(envelope: RecordFixture.resume("pi-agent"))
+    #expect(result.error?.code == CLIErrorCode.agentsFailed)
+    #expect(result.error?.message == unavailable)
   }
 
   // MARK: - Resume
@@ -474,7 +489,7 @@ struct AgentRecordTests {
     #expect(missing.error?.code == CLIErrorCode.agentNotFound)
   }
 
-  @Test func aRuntimeWithoutAResumeFormAndASecondInstanceAreRefused() async throws {
+  @Test func aRuntimeWithoutAResumeFormIsRefused() async throws {
     let fixture = try RecordFixture()
     let record = AgentRecord(
       id: "pi-agent", created: Date(), changed: Date(), state: .live, profileID: fixture.profileID.uuidString,
@@ -487,12 +502,6 @@ struct AgentRecordTests {
       envelope: RecordFixture.resume("pi-agent"))
     #expect(unsupported.error?.code == CLIErrorCode.agentResumeUnsupported)
     #expect(unsupported.command == "agents.resume")
-
-    let secondInstance = AgentResumeCommandHandler(
-      records: AgentRecordBook(store: nil), paneHostsAgent: { _ in nil }, profile: { _ in nil },
-      worktree: { _ in .missing }, launch: { _, _, _ in .failure(.createFailed("unused")) }, paneHandle: { _ in nil })
-    let response = await secondInstance.handle(envelope: RecordFixture.resume("pi-agent"))
-    #expect(response.error?.code == CLIErrorCode.agentsFailed)
   }
 
   /// The agent ended before the detector first saw it: the record ends as `agent-exit` first.
