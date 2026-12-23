@@ -437,7 +437,7 @@ final class HeldMessageQueue {
     let silent = silentNotices(for: target)
     let pointer = Message(
       id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids + silent.map(\.id)),
-      recipient: first.recipient)
+      recipient: first.recipient, isRedelivery: batch.contains(where: \.isRedelivery))
     submitting[target] = Set(ids)
     defer { submitting[target] = nil }
     let result = await attempt(pointer)
@@ -450,7 +450,7 @@ final class HeldMessageQueue {
     case .discard, .delivered:
       for _ in batch { removeFirst(of: target) }
       guard result == .delivered else {
-        if case .discard(let cause) = result, batch.contains(where: \.isRedelivery) {
+        if case .discard(let cause) = result, pointer.isRedelivery {
           recordDroppedRedelivery(target, cause: cause)
         }
         finishSilent(silent, submitted: false)

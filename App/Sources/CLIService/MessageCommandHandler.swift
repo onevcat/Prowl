@@ -280,7 +280,10 @@ final class MessageCommandHandler: CommandHandler {
       : AgentMessageLine.render(sender: message.sender, body: message.text)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
-    case .noAgent: return .drop(cause: HeldMessageQueue.agentGoneCause)
+    case .noAgent:
+      // Resume observes the terminal before the reducer publishes the same agent.
+      // Removal and exit callbacks still drop the queue synchronously.
+      return message.isRedelivery ? .hold : .drop(cause: HeldMessageQueue.agentGoneCause)
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
