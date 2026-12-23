@@ -8,14 +8,103 @@ import Testing
 
 @MainActor
 struct AgentRecoveryTests {
-  private func assign(_ f: RecordFixture, from giver: UUID, to holder: UUID, notify: Bool = true) throws -> String {
-    let book = f.manager.agentRecords
-    f.dispatches.liveAgentID = { [weak book] in book?.agentID(surfaceID: $0) }
+  private func assign(_ app: RecordFixture, from giver: UUID, to holder: UUID, notify: Bool = true) throws -> String {
+    let book = app.manager.agentRecords
+    app.dispatches.liveAgentID = { [weak book] in book?.agentID(surfaceID: $0) }
     return try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
-      let id = try f.dispatches.issue(taskBody: "review", notify: notify).record.id
-      try f.manager.bindAgentDispatch(dispatchID: id, target: f.target(holder))
+      let id = try app.dispatches.issue(taskBody: "review", notify: notify).record.id
+      try app.manager.bindAgentDispatch(dispatchID: id, target: app.target(holder))
       return id
     }
+  }
+
+  private func recover(_ fixture: RecordFixture, _ id: String, hookOnly: Bool = false) async throws -> UUID {
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      if hookOnly {
+        fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+      } else {
+        fixture.reportExactSession("S1", in: pane)
+      }
+    }
+    try #require(await handler.handle(envelope: RecordFixture.resume(id)).ok)
+    return try #require(fixture.launchedPanes.last)
+  }
+
+  @Test(arguments: ["delivered", "closed", "unconfirmed", "beforeRoster"])
+  func oneWakeAndSymmetricEvents(result: String) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let id = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let queue = fixture.manager.heldMessages
+    let task = try assign(fixture, from: giver, to: worker)
+    _ = try fixture.owner.ask(id: "question", from: (giver, "lead"), to: id, taskID: nil, text: "Which?")
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    let pane = try await recover(fixture, id, hookOnly: result == "beforeRoster")
+    let calls = LockIsolated<[String]>([])
+    queue.attempt = { message in
+      let text = message.text
+      calls.withValue { $0.append(text) }
+      return result == "unconfirmed" ? .discard(cause: HeldMessageQueue.unconfirmedCause) : .delivered
+    }
+    if result == "closed" || result == "beforeRoster" {
+      fixture.endAgent(in: pane)
+    } else {
+      await queue.flushAll()
+      await queue.flushAll()
+      let text = try #require(calls.value.first)
+      #expect(calls.value.count == 1)
+      #expect(text.components(separatedBy: "prowl task read \(task)").count == 2)
+      #expect(text.contains("--assignment 2"))
+      #expect(text.components(separatedBy: "prowl inbox read question").count == 2)
+    }
+    let delivered = result == "delivered"
+    #expect(try fixture.events(kinds: "agent.redelivered").count == (delivered ? 2 : 0))
+    #expect(try fixture.events(kinds: "agent.redelivery_dropped").count == (delivered ? 0 : 2))
+    #expect(try fixture.owner.inboxEntry(id: "question", for: id)?.0.state == (delivered ? .delivered : .queued))
+  }
+
+  @Test(arguments: [false, true])
+  func aReadSubmissionAndQuestionAreRecheckedWhenADraftClears(resolve: Bool) async throws {
+    let fixture = try RecordFixture()
+    let lead = try fixture.launch()
+    fixture.reportExactSession("S1", in: lead)
+    let agent = try #require(fixture.manager.agentRecords.agentID(surfaceID: lead))
+    let worker = try fixture.launch()
+    let task = try assign(fixture, from: lead, to: worker)
+    _ = try fixture.dispatches.answerTask(
+      id: task, caller: worker, assignment: 1, outcome: .succeeded, summary: "ok")
+    _ = try fixture.owner.ask(id: "q1", from: (worker, "peer"), to: agent, taskID: nil, text: "Which?")
+    let inbox = try fixture.owner.unreadInbox(for: agent)
+    try #require(inbox.count == 2)
+    for item in inbox { _ = try fixture.owner.readInbox(id: item.id, for: agent) }
+    fixture.endAgent(in: lead)
+    let pane = try await recover(fixture, agent)
+    let queue = fixture.manager.heldMessages
+    await queue.flushAll()
+    if resolve {
+      let accept = TaskInput(action: .accept, id: task, assignment: 1, submission: 1)
+      _ = try fixture.dispatches.reviewTask(accept, caller: pane)
+      _ = try fixture.owner.replyToQuestion(id: "q1", by: agent, sender: "lead", text: "Yes")
+    }
+    let lines = LockIsolated<[String]>([])
+    queue.attempt = { message in
+      let text = message.text
+      if message.target == pane.uuidString { lines.withValue { $0.append(text) } }
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(try fixture.owner.unreadInbox(for: agent).isEmpty)
+    #expect(lines.value.count == (resolve ? 0 : 1))
+    guard !resolve else { return }
+    let line = try #require(lines.value.first)
+    #expect(line.contains("prowl task read \(task)"))
+    #expect(line.contains("assignment 1") && line.contains("submission 1"))
+    #expect(line.contains("prowl inbox read q1"))
+    #expect(!line.contains("Which?"))
   }
 
   @Test func onlyANewExactSessionChangesTheAssignment() async throws {
@@ -75,5 +164,119 @@ struct AgentRecoveryTests {
     fixture.manager.heldMessages.attempt = { _ in .delivered }
     await fixture.manager.heldMessages.flushAll()
     #expect(!fixture.dispatches.awaitsResumedPointer(task, assignment: 2))
+  }
+
+  @Test(arguments: [false, true])
+  func onlyANewTurnCanAdvanceARecoveredQuestion(alreadyNudged: Bool) async throws {
+    let fixture = try RecordFixture()
+    let sender = try fixture.launch()
+    let worker = try fixture.launch()
+    let agent = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    _ = try fixture.owner.ask(id: "q", from: (sender, "lead"), to: agent, taskID: nil, text: "When?")
+    _ = try fixture.owner.readInbox(id: "q", for: agent)
+    if alreadyNudged {
+      try fixture.owner.turnEnded(for: agent)
+      let notice = try #require(try fixture.owner.unreadInbox(for: agent).first)
+      _ = try fixture.owner.readInbox(id: notice.id, for: agent)
+    }
+    fixture.endAgent(in: worker)
+    let pane = try await recover(fixture, agent)
+    let queue = fixture.manager.heldMessages
+    let target = pane.uuidString
+    func hook(_ id: String, at date: Date) {
+      queue.hookEndedTurn(target, turn: .init(session: "S1", id: id, hookStartedAt: date), end: .finished)
+    }
+    let old = Date.distantPast
+    hook("pending", at: old)
+    queue.attempt = { _ in .delivered }
+    await queue.flushAll()
+    hook("late", at: old)
+    queue.targetChanged(target, state: .idle, hookCountsTurns: true)
+    #expect(try fixture.owner.question(id: "q").state == .open)
+    #expect(try fixture.events(kinds: "question.reminded").count == (alreadyNudged ? 1 : 0))
+    hook("new", at: .distantFuture)
+    hook("new", at: .distantFuture)
+    #expect(try fixture.events(kinds: "question.reminded").count == 1)
+    #expect(try fixture.owner.question(id: "q").state == (alreadyNudged ? .noAnswer : .open))
+  }
+
+  @Test func anExcuseDuringADraftKeepsTheSubmissionOutOfTheDigest() async throws {
+    let fixture = try RecordFixture()
+    let giver = try fixture.launch()
+    let holder = try fixture.launch()
+    let peer = try fixture.launch()
+    fixture.reportExactSession("S1", in: giver)
+    let book = fixture.manager.agentRecords
+    let agent = try #require(book.agentID(surfaceID: giver))
+    let recipient = try #require(book.agentID(surfaceID: peer))
+    let task = try assign(fixture, from: giver, to: holder)
+    _ = try fixture.dispatches.answerTask(
+      id: task, caller: holder, assignment: 1, outcome: .succeeded, summary: "ok")
+    let item = try #require(try fixture.owner.unreadInbox(for: agent).first)
+    _ = try fixture.owner.readInbox(id: item.id, for: agent)
+    book.hookReported(sessionID: "S2", surfaceID: giver)
+    let queue = fixture.manager.heldMessages
+    await queue.flushAll()
+    _ = try fixture.owner.ask(id: "q", from: (giver, "lead"), to: recipient, taskID: task, text: "Why?")
+    queue.attempt = { message in
+      #expect(message.target != giver.uuidString)
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(!queue.holds(target: giver.uuidString))
+  }
+
+  @Test func aCancellationWhileTheDraftIsOpenRemovesTheTaskButKeepsTheQuestion() async throws {
+    let fixture = try RecordFixture()
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    let agent = try #require(book.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker)
+    _ = try fixture.owner.ask(id: "q", from: (giver, "lead"), to: agent, taskID: nil, text: "Which?")
+    let queue = fixture.manager.heldMessages
+    book.hookReported(sessionID: "S2", surfaceID: worker)
+    await queue.flushAll()
+    _ = try fixture.dispatches.reviewTask(.init(action: .cancel, id: task, assignment: 2), caller: giver)
+    var lines: [String] = []
+    queue.attempt = { message in
+      if message.target == worker.uuidString { lines.append(message.text) }
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(lines.count == 1)
+    let line = try #require(lines.first)
+    #expect(!line.contains(task))
+    #expect(line.contains("prowl inbox read q"))
+  }
+
+  @Test func aNewReturnWhileWaitingForTheRosterAlreadyHasItsOwnPointer() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let agent = try #require(fixture.manager.agentRecords.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker)
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    let pane = try await recover(fixture, agent, hookOnly: true)
+    _ = try fixture.dispatches.answerTask(id: task, caller: pane, assignment: 2, outcome: .succeeded, summary: "ok")
+    let request = TaskInput(action: .return, id: task, assignment: 2, submission: 1, reason: "more")
+    _ = try fixture.dispatches.reviewTask(request, caller: giver, checkReturn: { _ in })
+    let queue = fixture.manager.heldMessages
+    let pointer = AgentDispatchPrompt.pointer(id: task, assignment: 3)
+    try queue.enqueue(
+      .init(id: task, sender: "lead", target: pane.uuidString, text: pointer, isTask: true, assignment: 3))
+    fixture.reportExactSession("S1", in: pane)
+    var lines: [String] = []
+    queue.attempt = { message in
+      if message.target == pane.uuidString { lines.append(message.text) }
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(lines == [pointer])
   }
 }

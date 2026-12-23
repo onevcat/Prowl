@@ -360,6 +360,13 @@ assignment. Prowl waits for a confirmed change of session ID. The first report a
 repeated reports of that ID leave assignments alone. Use the latest number from
 `prowl task read` when answering.
 
+After a resume or a confirmed session change, Prowl combines outstanding work with the
+new task pointers and unread notifications in one input. It lists questions to answer and,
+for tasks with `--notify`, submissions to decide and work to finish. It checks again when
+a draft clears. The summary skips resolved and excused work. Reading a notification earlier
+does not settle the work, and the notification stays read. An empty summary sends no input
+of its own.
+
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
 **Claude Code**, or **TraeCode CLI** pane. It requires an explicit `pN` handle or UUID from `agents`;

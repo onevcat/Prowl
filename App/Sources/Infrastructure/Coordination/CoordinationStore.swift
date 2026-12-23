@@ -88,6 +88,7 @@ final class CoordinationStore {
     var isReminder = false
     var hasNudge = false
     var isRedelivery = false
+    var recovery: AgentRecovery?
   }
 
   /// How a held message leaves the store. A dropped message is never delivered; the event's

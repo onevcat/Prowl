@@ -133,7 +133,9 @@ final class Stub {
     }
     var trigger = String(text.prefix { !$0.isNewline })
     // The runner controls when to read. An explicit script can try a forged ID.
-    if trigger.hasPrefix("[Prowl] Run prowl inbox read "), commands[trigger] == nil {
+    if (trigger.hasPrefix("[Prowl] Run prowl inbox read ") || trigger.hasPrefix("[Prowl] Still open: ")),
+      commands[trigger] == nil
+    {
       composer = ""
       render("working")
       return true

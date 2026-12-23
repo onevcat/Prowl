@@ -71,6 +71,25 @@ final class HeldMessageQueue {
       pointer.isRedelivery = true
       pointers.append(pointer)
     }
+    let owed = try store.obligations(of: agentID, hasBackgroundWork: background.contains(target))
+    // The same pane can already hold an unread pointer from the previous conversation.
+    // Keep inline messages in order. Only replace the pointers represented in this recovery.
+    let replacing = Set(unread.filter(\.wake).map(\.id))
+    func replaced(_ message: Message) -> Bool {
+      message.recipient == agentID && (message.isRedelivery || replacing.contains(message.id))
+        && submitting[target]?.contains(message.id) != true
+    }
+    queues[target]?.removeAll(where: replaced)
+    dueReminders[target]?.removeAll(where: replaced)
+    awaitingTurnEnd[target]?.removeAll(where: replaced)
+    if !owed.isEmpty && (!pointers.isEmpty || owed.contains(where: { $0.kind != .held })) {
+      let recovery = AgentRecovery(owner: agentID, pointers: pointers, obligations: owed)
+      pointers = [
+        Message(
+          id: UUID().uuidString, sender: "Prowl", target: target, text: "", recipient: agentID,
+          isRedelivery: true, recovery: recovery)
+      ]
+    }
     store.locateInbox(agentID: agentID, at: pane)
     guard !pointers.isEmpty else { return }
     dueReminders[target, default: []].append(contentsOf: pointers)
@@ -79,6 +98,7 @@ final class HeldMessageQueue {
     flushSoon(target)
   }
 
+  var awaitingRecovery: (UUID) -> Bool = { _ in false }
   var delivering: Set<String> = []
   var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
 
@@ -87,6 +107,7 @@ final class HeldMessageQueue {
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
   private var turns: [String: AgentTurnTracker] = [:]
+  private var background: Set<String> = []
   private var working: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
@@ -102,6 +123,12 @@ final class HeldMessageQueue {
   private var afterPaste: [String: [@MainActor () -> Void]] = [:]
 
   func paste(for message: Message) -> AgentPromptDelivery.Paste {
+    if let recovery = message.recovery {
+      let ids = recovery.tasks.map(\.id)
+      return .init(
+        didInsert: { for id in ids { self.afterPaste[id] = [] } },
+        didSubmit: { for id in ids { self.finishPaste(id) } })
+    }
     #if DEBUG
       if message.recipient != nil, let checkpoint {
         return .init(didInsert: { checkpoint.reached(.pasted) })
@@ -178,7 +205,7 @@ final class HeldMessageQueue {
       func obsolete(_ entry: Message) -> Bool {
         if entry.isTask { return tasks?.isPendingTask(entry.id, assignment: entry.assignment) != true }
         guard let recipient = entry.recipient else { return false }
-        return recipient != owner || !unread.contains(entry.id)
+        return recipient != owner || entry.recovery == nil && !unread.contains(entry.id)
       }
       queues[target]?.removeAll { !active.contains($0.id) && obsolete($0) }
       dueReminders[target]?.removeAll { obsolete($0) }
@@ -299,7 +326,10 @@ final class HeldMessageQueue {
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
-    if let end { turnEnded(target, end) }
+    if let end {
+      if end == .settled { background.remove(target) }
+      turnEnded(target, end)
+    }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -317,6 +347,7 @@ final class HeldMessageQueue {
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
     guard let waiting else { return }
+    if turn.hasBackgroundWork { background.insert(target) } else { background.remove(target) }
     turnEnded(target, end, hasBackgroundWork: turn.hasBackgroundWork, except: waiting)
     flushSoon(target)
   }
@@ -324,8 +355,13 @@ final class HeldMessageQueue {
   private func turnEnded(
     _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
   ) {
-    guard let owner = inboxOwner(target) else { return }
+    guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
     reclaimSpace(target)
+    if queues[target]?.contains(where: { $0.recovery != nil }) == true
+      || dueReminders[target]?.contains(where: { $0.recovery != nil }) == true
+    {
+      return
+    }
     // A line on its way starts one more turn. The end of that turn counts.
     let counts = !holds(target: target) && !delivering.contains(target)
     advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting)
@@ -388,10 +424,15 @@ final class HeldMessageQueue {
   private func drain(_ target: String, reporting firstID: String?) async -> Bool {
     var submitted = false
     while true {
+      if let pane = UUID(uuidString: target), awaitingRecovery(pane) { break }
       admitReminders(target)
       guard let message = queues[target]?.first else { break }
       if !isCurrent(message) {
         removeFirst(of: target)
+        continue
+      }
+      if let recovery = message.recovery {
+        guard await submitRecovery(message, recovery) else { break }
         continue
       }
       if let recipient = message.recipient {
@@ -401,28 +442,82 @@ final class HeldMessageQueue {
         if let firstID, delivered.contains(firstID) { submitted = true }
         continue
       }
-      // On failure settle the queue exit (including app.unconfirmed) before waking callers.
-      defer { if message.isTask { finishPaste(message.id) } }
-      let result = await attempt(message)
-      // The pane closed during the attempt and took the queue with it.
-      guard queues[target]?.first == message else { continue }
-      switch result {
-      case .hold:
-        return submitted
-      case .delivered:
-        if message.isTask { taskSubmitted(message) }
-        removeFirst(of: target)
-        remove(message, exit: .delivered)
-      case .discard(let cause):
-        heldMessageLogger.info("Dropped held message \(message.id) for pane \(target): \(cause)")
-        removeFirst(of: target)
-        remove(message, exit: .dropped(cause: cause))
-      case .drop(let cause):
-        drop(target, cause: cause)
-        return submitted
-      }
+      guard await submitSingle(message) else { break }
     }
     return submitted
+  }
+
+  private func submitSingle(_ message: Message) async -> Bool {
+    let target = message.target
+    // On failure settle the queue exit (including app.unconfirmed) before waking callers.
+    defer { if message.isTask { finishPaste(message.id) } }
+    let result = await attempt(message)
+    // The pane closed during the attempt and took the queue with it.
+    guard queues[target]?.first == message else { return true }
+    switch result {
+    case .hold:
+      return false
+    case .delivered:
+      if message.isTask { taskSubmitted(message) }
+      removeFirst(of: target)
+      remove(message, exit: .delivered)
+    case .discard(let cause):
+      heldMessageLogger.info("Dropped held message \(message.id) for pane \(target): \(cause)")
+      removeFirst(of: target)
+      remove(message, exit: .dropped(cause: cause))
+    case .drop(let cause):
+      drop(target, cause: cause)
+      return false
+    }
+    return true
+  }
+
+  /// A digest, unread originals and renewed task pointers share one paste and one Enter.
+  /// Retry only before insertion. After insertion each part has its usual terminal outcome.
+  private func submitRecovery(_ message: Message, _ pending: AgentRecovery) async -> Bool {
+    guard let store else { return false }
+    let target = message.target
+    let current: AgentRecovery
+    do {
+      current = try pending.current(store: store, dispatches: tasks, hasBackgroundWork: background.contains(target))
+    } catch {
+      heldMessageLogger.warning("Could not recheck the agent's obligations.", error: error)
+      return false
+    }
+    let silent = silentNotices(for: target)
+    guard let text = current.line(silent: silent) else {
+      removeFirst(of: target)
+      return true
+    }
+    let line = Message(
+      id: message.id, sender: message.sender, target: target, text: text, recipient: current.owner,
+      isRedelivery: true, recovery: current)
+    submitting[target] = [message.id]
+    defer {
+      submitting[target] = nil
+      for task in current.tasks { finishPaste(task.id) }
+    }
+    let result = await attempt(line)
+    guard queues[target]?.first?.id == message.id else { return true }
+    switch result {
+    case .hold: return false
+    case .drop(let cause):
+      drop(target, cause: cause)
+      return false
+    case .discard(let cause):
+      removeFirst(of: target)
+      for task in current.tasks { remove(task, exit: .dropped(cause: cause)) }
+      if current.eventCount > current.tasks.count { recordRedelivery(target, droppedBecause: cause) }
+      finishSilent(silent, submitted: false)
+    case .delivered:
+      removeFirst(of: target)
+      turns[target, default: .init()].recovered(at: .now)
+      for task in current.tasks { taskSubmitted(task) }
+      if current.eventCount > current.tasks.count { recordRedelivery(target) }
+      for item in current.inbox { recordSubmission(item) }
+      finishSilent(silent, submitted: true)
+    }
+    return true
   }
 
   private func taskSubmitted(_ message: Message) {
@@ -481,12 +576,12 @@ final class HeldMessageQueue {
     do {
       let unread = try store.unreadInbox(for: recipient, forDelivery: true)
       let ids = Set(unread.map(\.id))
-      queues[target]?.removeAll { $0.recipient == recipient && !ids.contains($0.id) }
+      queues[target]?.removeAll { $0.recipient == recipient && $0.recovery == nil && !ids.contains($0.id) }
       guard let messages = queues[target], !messages.isEmpty else {
         queues[target] = nil
         return []
       }
-      return Array(messages.prefix { $0.recipient == recipient })
+      return Array(messages.prefix { $0.recipient == recipient && $0.recovery == nil })
     } catch {
       heldMessageLogger.warning("Could not check unread items.", error: error)
       return nil
@@ -593,17 +688,22 @@ final class HeldMessageQueue {
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
     working.remove(target)
+    background.remove(target)
     awaitingTurnEnd[target] = nil
-    if queues[target]?.contains(where: \.isRedelivery) == true
-      || dueReminders[target]?.contains(where: \.isRedelivery) == true
-    {
-      recordRedelivery(target, droppedBecause: cause)
-    }
-    dueReminders[target] = nil
     collectingNotices.remove(target)
-    guard let dropped = queues.removeValue(forKey: target) else { return }
-    heldMessageLogger.info("Dropped \(dropped.count) held message(s) for pane \(target): \(cause)")
+    let dropped = (queues.removeValue(forKey: target) ?? []) + (dueReminders.removeValue(forKey: target) ?? [])
+    guard !dropped.isEmpty else { return }
+    var inboxBatch = false
     for message in dropped {
+      if let recovery = message.recovery {
+        for _ in 0..<recovery.eventCount { recordRedelivery(target, droppedBecause: cause) }
+        inboxBatch = false
+        continue
+      }
+      if message.isRedelivery && (message.isTask || !inboxBatch) {
+        recordRedelivery(target, droppedBecause: cause)
+      }
+      inboxBatch = message.isRedelivery && message.recipient != nil
       remove(message, exit: .dropped(cause: cause))
     }
     stopRetryingIfEmpty()

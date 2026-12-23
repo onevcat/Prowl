@@ -205,7 +205,7 @@ command is useful alone.
 | A5b | Questions | S–M | A5a | [Ask, reply and withdraw (#1293), forward and handle no answer (#1301)](019-questions.md) |
 | A5c | The nudge and excused obligations | M | A5b | [Implemented (#1307, #1310)](022-nudges.md) |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md) |
-| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Part 1 (#1314)](023-agent-redelivery.md) |
+| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Parts 1 and 2](023-agent-redelivery.md) |
 | T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 

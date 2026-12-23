@@ -98,6 +98,7 @@ final class WorktreeTerminalManager {
       store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
     self.heldMessages.tasks = agentDispatchStore
     agentRecords.tasks = agentDispatchStore
+    heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
     agentRecords.rosterAgent = { [weak agentObservationStore] in
       agentObservationStore?.snapshot(surfaceID: $0)?.agent?.agent
     }
@@ -1190,6 +1191,8 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
+      // A new exact session can arrive with the last idle state of the previous one.
+      agentRecords.detected(entry)
       let hookCountsTurns = agentObservationStore.hookNamesTurns(surfaceID: entry.surfaceID)
       heldMessages.targetChanged(
         entry.surfaceID.uuidString, state: entry.displayState, hookCountsTurns: hookCountsTurns
@@ -1202,7 +1205,6 @@ final class WorktreeTerminalManager {
         guard let state, entry.remote == nil else { return .interrupted }
         return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID) ? .finished : .interrupted
       }
-      agentRecords.detected(entry)
       if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
         agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
       }

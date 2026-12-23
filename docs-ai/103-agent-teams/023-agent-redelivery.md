@@ -63,3 +63,26 @@ one transaction. Each renewal logs `dispatch.renewed`. The cached versions chang
 after commit. A lock delays delivery. If several reports wait together, only the final
 assignment reaches the terminal. A closed or replaced launch can still save its session,
 but cannot renew work for the next occupant. A workflow step has no task assignment.
+
+### Recovery input
+
+The queue holds a transient list of IDs and versions. It takes no copy of a body. It uses the
+same obligations as [022](022-nudges.md), including the `--notify` boundary for tasks. Just
+before a paste it checks the assignment, submission, unread state and excuses again. An answer,
+cancellation, decision or reassignment while a draft blocks the pane can make the entire input
+unnecessary. An unread message keeps its inbox ID. A read question or submission can still
+require an answer or decision. Neither changes back to unread.
+
+One paste and one Enter carry the task pointers, inbox reads and remaining obligations together.
+A task pointer counts as the entry for that assignment. The queue records one event per task
+and one per inbox batch whether Enter succeeds or the delivery is dropped. A digest on its own
+counts as one batch. A failed paste after insertion has the same effects as in part 1. Waiting
+for recovery consumes no nudge. A confirmed delivery excludes old hooks and the previous
+turn's transition to idle. The next real turn continues the nudge history of each unchanged
+obligation.
+
+A socket can accept requests before Prowl has restored the worktrees and layout. Resolving a
+worktree then can fail, and opening a tab too early can lose it to the restored layout. Resume
+waits for both steps within its existing budget. A startup timeout asks the caller to retry and
+opens no tab. The full `resume` replay restarts after a lead has read a submission and a question,
+checks one input with both IDs, then accepts and replies from the recovered pane.

@@ -1277,7 +1277,7 @@ def validate_questions(case):
     require(events == case["events"], events)
 
 
-class QuestionReplay(Replay):
+class InboxCommands(Replay):
     """Exercise each inbox identity through commands from its actual pane."""
 
     def command(self, role, action, state="working"):
@@ -1304,6 +1304,8 @@ class QuestionReplay(Replay):
                                    "ORDER BY rowid").fetchall()
         return log, inbox, questions
 
+
+class QuestionReplay(InboxCommands):
     def send_question(self, op, alias, *args):
         parent, task = "", ""
         if op == "ask":
@@ -1500,6 +1502,55 @@ def validate_nudges(case):
         else:
             raise AssertionError(op)
     require(events == case["events"], events)
+
+
+class RecoveryReplay(InboxCommands):
+    """Continue the full resume scenario in the restarted instance with its two saved agents."""
+
+    def play(self, stop):
+        super().play(stop)
+        app = self.app
+        for role in ("worker", "other"):
+            self.resume(role)
+            app.state(self.panes[role], "idle", "idle")
+
+        worker = self.panes["worker"]
+        lead = self.panes["other"]
+        owner = self.agent_ids["other"]
+        task = self.command("other", ["notify", worker, "Check the change"])["dispatch"]["id"]
+        app.state(worker, "working", "working")
+        self.after_local_edit("other")
+        self.command("worker", ["prowl", "task", "done", task, "--assignment", "1", "--summary", "Checked"])
+        self.read_delivery(owner, "submission")
+        self.after_local_edit("other")
+        self.command("worker", ["message", "Which version?", lead, "--ask"])
+        question = self.read_delivery(owner, "question")
+
+        app.stop()
+        app.start()
+        self.resume("other")
+        pane = self.panes["other"]
+        app.state(pane, "working", "working")
+        raw = (app.logs / pane / "input").read_bytes()
+        require(raw.count(b"\x1b[200~") == 1 and raw.count(b"\x1b[201~\r") == 1, raw)
+        for part in (f"prowl task read {task}", "assignment 1, submission 1", f"prowl inbox read {question}"):
+            require(raw.count(part.encode()) == 1, raw)
+        require(b"Which version?" not in raw and b"Checked" not in raw, raw)
+        states = [item["state"] for agent, item in self.inspect()[1] if agent == owner]
+        require(states == ["read", "read"], states)
+        self.command("other", ["prowl", "task", "accept", task, "--assignment", "1", "--submission", "1"])
+        self.command("other", ["message", "This version", "--reply", question])
+        require((app.logs / pane / "input").read_bytes().count(b"\x1b[200~[Prowl]") == 1, "Repeated recovery")
+
+    def read_delivery(self, owner, kind):
+        def delivered():
+            return [item for agent, item in self.inspect()[1]
+                    if agent == owner and item["kind"] == kind and item["state"] == "delivered"]
+
+        item, = wait_for(f"Missing {kind} before restart", delivered)
+        key = item["id"]
+        self.command("other", ["prowl", "inbox", "read", key])
+        return key
 
 
 class NudgeReplay(QuestionReplay):
@@ -1892,6 +1943,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             runner = InboxReplay if "deliveryStops" in case else Replay
             if case.get("trace") in ("questions", "nudges"):
                 runner = QuestionReplay if case["trace"] == "questions" else NudgeReplay
+            if label == "resume":
+                runner = RecoveryReplay
             replay = runner(instance, case)
             replay.play(prefix)
         finally:
