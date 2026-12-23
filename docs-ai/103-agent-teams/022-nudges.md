@@ -123,7 +123,7 @@ More results for Claude Code:
 - A runtime that keeps `working` for a background job and has no turn ID in its hook,
   for example Oh My Pi, counts when the job ends, as before.
 
-## Part 2. Nudges and excused obligations (#TBD2)
+## Part 2. Nudges and excused obligations (#1310)
 
 When a turn of an agent ends, Prowl looks at each obligation of that agent. An
 obligation that is not excused gets one nudge. If the next turn ends with no
