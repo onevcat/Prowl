@@ -34,10 +34,17 @@ final class CoordinationPendingWrites {
   private var isLocked = false
   private var isRetrying = false
 
+  /// The shared timer must also wake when no message is waiting.
+  var didQueue: () -> Void = {}
+
   var isEmpty: Bool { writes.isEmpty }
 
   func contains(_ id: String) -> Bool {
     writes.contains { $0.id == id }
+  }
+
+  func hasWrite(withPrefix prefix: String) -> Bool {
+    writes.contains { $0.id.hasPrefix(prefix) }
   }
 
   /// Runs `run` now, or after the writes that wait for a lock. Does nothing while `id` waits
@@ -47,17 +54,15 @@ final class CoordinationPendingWrites {
   ) {
     guard !contains(id), !runningIDs.contains(id) else { return }
     let write = Write(id: id, failure: failure, rule: rule, actor: CoordinationStore.actor, run: run)
-    guard !isLocked else {
-      writes.append(write)
-      return
+    if !isLocked {
+      switch attempt(write) {
+      case .finished: return
+      case .failed: break
+      case .locked: isLocked = true
+      }
     }
-    switch attempt(write) {
-    case .finished: break
-    case .failed: writes.append(write)
-    case .locked:
-      isLocked = true
-      writes.append(write)
-    }
+    writes.append(write)
+    didQueue()
   }
 
   func retry() {

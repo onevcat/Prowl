@@ -92,8 +92,10 @@ final class WorktreeTerminalManager {
     self.agentObservationStore = AgentObservationStore(
       bufferCapacity: agentObservationBufferCapacity)
     self.agentDispatchStore = agentDispatchStore
-    self.heldMessages = HeldMessageQueue(store: agentDispatchStore.coordination)
-    self.agentRecords = AgentRecordBook(store: agentDispatchStore.coordination)
+    self.heldMessages = HeldMessageQueue(
+      store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
+    self.agentRecords = AgentRecordBook(
+      store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
     self.heldMessages.tasks = agentDispatchStore
     agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice

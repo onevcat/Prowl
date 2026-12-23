@@ -30,18 +30,34 @@ final class AgentRecordBook {
     case failed(surfaceID: UUID, ResumeFailure)
   }
 
-  private struct Live {
+  private struct PendingSession {
+    let id: String
+    let time: Date
+    let key: String
+  }
+
+  /// Queued writes follow this launch, even if the pane closes or hosts someone else.
+  private final class Live {
     let id: String
     let agent: DetectedAgent
+    var started: Bool
     var sessionID: String?
-    /// A managed hook reported a session. It belongs to the launch, so it wins over the
-    /// detector, which can lag a new conversation and would otherwise make the ID go back.
-    var hookOwnsSession = false
-    /// A hook session whose write failed. The next report and the retirement write it first,
-    /// so a failed write does not leave the older session as the latest one.
-    var pendingHookSession: String?
-    /// The local processes of the agent (launch and identified), as the detector last saw them.
+    var hookOwnsSession: Bool
+    /// Reports can repeat or cycle through sessions before a lock clears.
+    var pendingSession: PendingSession?
     var processes: [LocalProcessGeneration] = []
+
+    init(
+      id: String, agent: DetectedAgent, started: Bool = false, sessionID: String? = nil, hookOwnsSession: Bool = false
+    ) {
+      self.id = id
+      self.agent = agent
+      self.started = started
+      self.sessionID = sessionID
+      self.hookOwnsSession = hookOwnsSession
+    }
+
+    var publishedID: String? { started ? id : nil }
   }
 
   private struct Resume {
@@ -55,6 +71,7 @@ final class AgentRecordBook {
   }
 
   private let store: CoordinationStore?
+  private let pendingWrites: CoordinationPendingWrites
   private let now: @MainActor () -> Date
   private let makeID: @MainActor () -> String
   private let processStartDate: @MainActor (pid_t) -> Date?
@@ -65,11 +82,13 @@ final class AgentRecordBook {
 
   init(
     store: CoordinationStore?,
+    pendingWrites: CoordinationPendingWrites = CoordinationPendingWrites(),
     now: @escaping @MainActor () -> Date = Date.init,
     makeID: @escaping @MainActor () -> String = { UUID().uuidString },
     processStartDate: @escaping @MainActor (pid_t) -> Date? = { ProcessDetection.processStartDate(pid: $0) }
   ) {
     self.store = store
+    self.pendingWrites = pendingWrites
     self.now = now
     self.makeID = makeID
     self.processStartDate = processStartDate
@@ -79,11 +98,11 @@ final class AgentRecordBook {
   var isDurable: Bool { store != nil }
 
   func agentID(surfaceID: UUID) -> String? {
-    live[surfaceID]?.id
+    live[surfaceID]?.publishedID
   }
 
   var agentIDsBySurfaceID: [UUID: String] {
-    live.mapValues(\.id)
+    live.compactMapValues(\.publishedID)
   }
 
   func launched(_ plan: AgentProfileLaunchPlan, surfaceID: UUID, in worktree: Worktree) {
@@ -96,14 +115,23 @@ final class AgentRecordBook {
         id: worktree.id, path: worktree.location.path, root: worktree.repositoryLocation.path,
         branch: worktree.name),
       lastPane: surfaceID.uuidString)
-    do {
-      try store.startAgent(record)
-    } catch {
-      agentRecordLogger.warning("Could not store the record of a launched agent.", error: error)
-      return
+    let launch = Live(id: record.id, agent: plan.runtime.agent)
+    live[surfaceID] = launch
+    pendingWrites.save(id: "start:" + record.id, onFailure: "Could not store the record of a launched agent.") {
+      [weak self] in
+      do {
+        try store.startAgent(record)
+      } catch {
+        if (error as? SQLiteFailure)?.isLock != true, self?.live[surfaceID] === launch {
+          self?.live[surfaceID] = nil
+        }
+        throw error
+      }
+      launch.started = true
+      if self?.live[surfaceID] === launch {
+        store.locateInbox(agentID: record.id, at: surfaceID)
+      }
     }
-    store.locateInbox(agentID: record.id, at: surfaceID)
-    live[surfaceID] = Live(id: record.id, agent: plan.runtime.agent)
   }
 
   /// The detector reported the pane's agent. Only an `exact` session of the launched runtime counts.
@@ -113,18 +141,17 @@ final class AgentRecordBook {
       confirmResume(surfaceID: entry.surfaceID, agent: entry.agent, sessionID: exactSession, fromHook: false)
     }
     guard let record = live[entry.surfaceID], record.agent == entry.agent else { return }
-    if let pending = record.pendingHookSession {
-      saveSession(pending, surfaceID: entry.surfaceID, fromHook: true)
-      return
+    if record.hookOwnsSession {
+      writeSession(of: record)
+    } else if let exactSession {
+      saveSession(exactSession, for: record)
     }
-    guard let exactSession, !record.hookOwnsSession else { return }
-    saveSession(exactSession, surfaceID: entry.surfaceID, fromHook: false)
   }
 
   /// The local processes of the pane's agent (launch first). A known pid keeps its start time, so
   /// only a new pid reads the system.
   func noteProcesses(_ processes: [ProcessRef?], surfaceID: UUID) {
-    guard var record = live[surfaceID] else { return }
+    guard let record = live[surfaceID] else { return }
     var pids: [pid_t] = []
     for pid in processes.compactMap({ $0?.localPID }) where !pids.contains(pid) { pids.append(pid) }
     let next = pids.compactMap { pid in
@@ -133,7 +160,6 @@ final class AgentRecordBook {
     }
     guard next != record.processes else { return }
     record.processes = next
-    live[surfaceID] = record
   }
 
   /// True while a process of the gone record `agentID` still runs. A closed pane does not end its agent at
@@ -149,7 +175,10 @@ final class AgentRecordBook {
   func hookReported(sessionID: String?, surfaceID: UUID) {
     guard let sessionID, !sessionID.isEmpty else { return }
     confirmResume(surfaceID: surfaceID, agent: nil, sessionID: sessionID, fromHook: true)
-    saveSession(sessionID, surfaceID: surfaceID, fromHook: true)
+    guard let record = live[surfaceID] else { return }
+    // A detector can lag a new conversation. The hook wins even while its write waits.
+    record.hookOwnsSession = true
+    saveSession(sessionID, for: record)
   }
 
   func surfaceClosed(_ surfaceID: UUID) {
@@ -172,7 +201,12 @@ final class AgentRecordBook {
 
   /// The record of `id` in either state; nil when it is unknown or in a second instance.
   func record(id: String) throws -> Record? {
-    try store?.agent(id: id)
+    // Resume reads the session before ending a stale live record. Do not let it use an
+    // older session or start a new process ahead of the previous launch's retirement.
+    guard !pendingWrites.hasWrite(withPrefix: "session:" + id + ":"), !pendingWrites.contains("gone:" + id) else {
+      throw CoordinationStore.Failure.database
+    }
+    return try store?.agent(id: id)
   }
 
   func isResuming(_ id: String) -> Bool {
@@ -189,7 +223,9 @@ final class AgentRecordBook {
       agentRecordLogger.warning("Could not read the record of an agent.", error: error)
       return false
     }
-    guard let record, record.sessionID != nil, let runtime = AgentProfileRuntime(rawValue: record.runtime) else {
+    guard let record, record.sessionID != nil || pendingWrites.hasWrite(withPrefix: "session:" + id + ":"),
+      let runtime = AgentProfileRuntime(rawValue: record.runtime)
+    else {
       return false
     }
     return AgentRuntimeAdapterRegistry.canResume(runtime)
@@ -202,7 +238,8 @@ final class AgentRecordBook {
     if let surfaceID = live.first(where: { $0.value.id == id })?.key {
       _ = removeLiveRecord(at: surfaceID)
     }
-    try store.retireAgent(id: id, reason: .agentExit, at: now())
+    saveRetirement(id: id, reason: .agentExit)
+    guard try store.agent(id: id)?.state == .gone else { throw CoordinationStore.Failure.database }
   }
 
   /// Holds a gone record for one resume. False when another resume holds it.
@@ -244,7 +281,8 @@ final class AgentRecordBook {
       resuming[agentID]?.progress = .failed(surfaceID: surfaceID, .storeFailed)
       return
     }
-    live[surfaceID] = Live(id: agentID, agent: resume.agent, sessionID: sessionID, hookOwnsSession: fromHook)
+    live[surfaceID] = Live(
+      id: agentID, agent: resume.agent, started: true, sessionID: sessionID, hookOwnsSession: fromHook)
     lastProcesses.removeValue(forKey: agentID)
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
   }
@@ -261,33 +299,23 @@ final class AgentRecordBook {
 
   // MARK: - Session
 
-  private func saveSession(_ sessionID: String, surfaceID: UUID, fromHook: Bool) {
-    guard let store, var record = live[surfaceID] else { return }
-    defer { live[surfaceID] = record }
-    if record.sessionID != sessionID {
-      do {
-        try store.updateAgentSession(id: record.id, sessionID: sessionID, at: now())
-      } catch {
-        // The next report tries again. A hook whose ID is not stored does not own the session
-        // yet; it stays pending and wins over the detector at the next report.
-        agentRecordLogger.warning("Could not store the session of an agent.", error: error)
-        if fromHook { record.pendingHookSession = sessionID }
-        return
-      }
-      record.sessionID = sessionID
+  private func saveSession(_ id: String, for record: Live) {
+    if (record.pendingSession?.id ?? record.sessionID) != id {
+      let key = "session:" + record.id + ":" + UUID().uuidString
+      record.pendingSession = PendingSession(id: id, time: now(), key: key)
     }
-    if fromHook {
-      record.hookOwnsSession = true
-      record.pendingHookSession = nil
-    }
+    writeSession(of: record)
   }
 
-  private func writePendingHookSession(of record: Live) {
-    guard let store, let pending = record.pendingHookSession, pending != record.sessionID else { return }
-    do {
-      try store.updateAgentSession(id: record.id, sessionID: pending, at: now())
-    } catch {
-      agentRecordLogger.warning("Could not store the session of an ending agent.", error: error)
+  private func writeSession(of record: Live) {
+    guard let store, let pending = record.pendingSession else { return }
+    pendingWrites.save(id: pending.key, onFailure: "Could not store the session of an agent.") {
+      guard record.started else { return }
+      if record.sessionID != pending.id {
+        try store.updateAgentSession(id: record.id, sessionID: pending.id, at: pending.time)
+        record.sessionID = pending.id
+      }
+      if record.pendingSession?.key == pending.key { record.pendingSession = nil }
     }
   }
 
@@ -298,18 +326,22 @@ final class AgentRecordBook {
   private func removeLiveRecord(at surfaceID: UUID) -> Live? {
     guard let record = live.removeValue(forKey: surfaceID) else { return nil }
     store?.locateInbox(agentID: record.id, at: nil)
-    writePendingHookSession(of: record)
+    writeSession(of: record)
     rememberProcesses(of: record)
     return record
   }
 
   private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
-    guard let store, let record = removeLiveRecord(at: surfaceID) else { return }
-    do {
-      try store.retireAgent(id: record.id, reason: reason, at: now())
-    } catch {
-      // The row stays live until the next owner opens the store and retires it (`restart`).
-      agentRecordLogger.warning("Could not mark an agent record gone.", error: error)
+    guard let record = removeLiveRecord(at: surfaceID) else { return }
+    saveRetirement(id: record.id, reason: reason, launch: record)
+  }
+
+  private func saveRetirement(id: String, reason: Record.GoneReason, launch: Live? = nil) {
+    guard let store else { return }
+    let time = now()
+    pendingWrites.save(id: "gone:" + id, onFailure: "Could not mark an agent record gone.") {
+      guard launch?.started != false else { return }
+      try store.retireAgent(id: id, reason: reason, at: time)
     }
   }
 }

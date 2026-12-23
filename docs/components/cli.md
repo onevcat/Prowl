@@ -286,6 +286,12 @@ the record, or `null` when the pane has no record. A record keeps the Profile, t
 the native session ID (only when Prowl knows it with `exact` confidence; a new conversation
 in the same agent replaces it), the worktree, and the last pane.
 
+While another process holds a database lock, an agent can run and appear in the roster with
+`agent_id: null` until Prowl saves the record. Its inbox is unavailable during that time.
+A closed agent leaves the roster immediately but appears in `--gone` only after the write.
+If `agents resume` returns `AGENTS_FAILED` while a session change or exit is pending, try again
+after the lock clears. Prowl retries once a second. Quitting before a retry can lose the change.
+
 A record is gone when its pane closes, when its agent ends and the pane stays, or when
 Prowl starts again (no agent survives a quit). A later agent in the same pane is not the
 agent of the record.

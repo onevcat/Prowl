@@ -300,6 +300,7 @@ final class AgentDispatchStore {
   var liveAgentID: (UUID) -> String? = { _ in nil }
   private var fallbackReasons: [String: String] = [:]
   let coordination: CoordinationStore?
+  let pendingWrites = CoordinationPendingWrites()
   /// Another app process owns the store of this data folder.
   private(set) var isStoreOccupied = false
   private let capacity: Int
@@ -409,15 +410,10 @@ final class AgentDispatchStore {
 
   func cancelIssuance(dispatchID: String) {
     guard let entry = entries[dispatchID], entry.snapshot.record.state == .pending else { return }
-    if entry.snapshot.binding != nil {
-      do {
-        try persist { try $0.cancel(id: dispatchID) }
-      } catch {
-        // Do not block this pane forever after a failed prompt delivery.
-        appLogger.warning("Could not discard an undelivered dispatch.", error: error)
-      }
-    }
     remove(dispatchID: dispatchID)
+    if let binding = entry.snapshot.binding {
+      coordination?.cancel(id: dispatchID, body: binding.task?.body, pendingWrites: pendingWrites)
+    }
   }
 
   func bind(dispatchID: String, binding: AgentDispatchBinding) throws {
