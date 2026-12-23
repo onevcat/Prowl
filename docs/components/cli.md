@@ -355,6 +355,11 @@ The new pane also takes over the giver's authority on undecided tasks that recor
 as giver. Legacy tasks without a giver agent ID retain their original pane.
 If the runtime cannot resume, the giver can use `prowl task move` for an eligible task.
 
+A new conversation in the same running agent also gives each pending task a new
+assignment. Prowl waits for a confirmed change of session ID. The first report and
+repeated reports of that ID leave assignments alone. Use the latest number from
+`prowl task read` when answering.
+
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
 **Claude Code**, or **TraeCode CLI** pane. It requires an explicit `pN` handle or UUID from `agents`;

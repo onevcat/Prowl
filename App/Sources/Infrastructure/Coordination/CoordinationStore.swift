@@ -510,13 +510,33 @@ final class CoordinationStore {
   }
 
   /// The detector or a managed hook reports the session, so Prowl is the actor.
-  func updateAgentSession(id: String, sessionID: String, at time: Date = Date()) throws {
+  func updateAgentSession(
+    id: String, sessionID: String, at time: Date = Date(), renewals: [AgentDispatchSnapshot] = []
+  ) throws {
     try database.transaction {
       try database.run(
         "UPDATE agents SET body = json_set(body, '$.session_id', ?), changed = ? WHERE id = ? AND state = 'live'",
         [sessionID, String(time.timeIntervalSinceReferenceDate), id])
       try requireChange()
       try event("agent.session", id: id, actor: "app", at: time)
+      for renewal in renewals {
+        guard let binding = renewal.binding, binding.agentID == id, let task = binding.task,
+          let text = String(data: try JSONEncoder().encode(binding), encoding: .utf8)
+        else { throw Failure.invalidRecord }
+        try database.run(
+          """
+          UPDATE dispatches SET binding = ?, changed = ?
+          WHERE id = ? AND state = 'pending' AND json_extract(binding, '$.agent_id') = ?
+            AND json_extract(binding, '$.surfaceID') = ?
+            AND json_extract(binding, '$.task.assignment') = CAST(? AS INTEGER)
+          """,
+          [
+            text, String(time.timeIntervalSinceReferenceDate), renewal.record.id, id,
+            binding.surfaceID.uuidString, String(task.assignment - 1),
+          ])
+        try requireChange()
+        try event("dispatch.renewed", id: renewal.record.id, actor: "app", at: time)
+      }
     }
   }
 

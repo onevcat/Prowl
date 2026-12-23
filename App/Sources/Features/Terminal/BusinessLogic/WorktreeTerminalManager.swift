@@ -97,6 +97,7 @@ final class WorktreeTerminalManager {
     self.agentRecords = AgentRecordBook(
       store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
     self.heldMessages.tasks = agentDispatchStore
+    agentRecords.tasks = agentDispatchStore
     agentRecords.rosterAgent = { [weak agentObservationStore] in
       agentObservationStore?.snapshot(surfaceID: $0)?.agent?.agent
     }
