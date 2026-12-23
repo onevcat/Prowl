@@ -27,7 +27,7 @@ struct AgentTurnTrackerTests {
       ends(.display(.working), .display(.done), .hook(id, job: job), .display(.idle)) == [nil, .finished, nil, nil])
     // The hook of the first turn arrives after the second one started.
     #expect(
-      ends(.display(.working), .display(.done), .display(.working), .hook(id, job: job), .display(.done))
+      ends(.display(.working), .display(.done), .display(.working), .hook(id), .display(.done))
         == [nil, .finished, nil, nil, .finished])
   }
 
@@ -44,13 +44,18 @@ struct AgentTurnTrackerTests {
         == [nil, .finished, .finished, nil, .finished])
     // Someone stops the job and no turn follows. The wait for the job ended.
     #expect(ends(.display(.working), .hook("1", job: true), .display(.done)) == [nil, .finished, .finished])
+    #expect(
+      ends(
+        .display(.working), .hook("1", job: true), .display(.done), .display(.working), .hook("2", job: true))
+        == [nil, .finished, .finished, nil, .finished])
   }
 
   @Test func aRepeatedHookCountsOnceForEachSessionAndTurn() {
     #expect(
       ends(
-        .display(.working), .hook("1", job: true), .hook("1", job: true), .hook("1", job: true, session: "t"))
-        == [nil, .finished, nil, .finished])
+        .display(.working), .hook("1", job: true), .hook("1", job: true), .hook("2", job: true),
+        .hook("1", job: true), .hook("1", job: true, session: "t"))
+        == [nil, .finished, nil, .finished, nil, .finished])
   }
 
   /// A prompt that arrives during a turn can start the next one with no pause on the display.

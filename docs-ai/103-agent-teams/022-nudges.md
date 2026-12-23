@@ -19,7 +19,7 @@ hook count: `Stop` lists the job in `background_tasks`.
 | Order | Result |
 | --- | --- |
 | Hook without a job, then display | The display counts |
-| Display, then hook | The display counts, and the hook reports nothing new |
+| Display, then hook | The display counts |
 | Hook with a job, then display | Both count. The job ended, usually with one more turn that reports its result |
 | The same session and turn ID again | Does not count |
 | Hook with a job while the composer has a draft | The display decides when it settles |
@@ -29,6 +29,12 @@ during a turn. If the turn uses no more tools, it ends before the agent sees the
 line: `Stop` came 0.75 s before the answer to the queued line, with no `done`
 between them. Thus the hook of a turn does not count while an item that Prowl
 typed during that turn is unread. The next end counts.
+
+**The second count behind a job.** Claude Code usually starts one more turn when the
+job ends, but a person can also stop the job. The display does not show the
+difference, so both count. This is safe for a question: a second step needs a
+reminder that arrived, and a reminder that arrives starts a turn of its own. The
+display then stays `working` until that turn ends.
 
 A hook that waited for the session of its pane does not count. Codex uses this
 wait also for its temporary threads, for example the one that makes a title. The
@@ -66,5 +72,8 @@ change here.
   end arrives after the start.
 - A runtime that keeps `working` for a background job and does not list the job
   in its hook, for example Oh My Pi, counts when the job ends, as before.
+- A hook with a job can arrive after the display settled and the next turn started.
+  This needs a job that ends in the short time between the two signals. The hook
+  then counts for the next turn, unless an item of that turn is unread.
 - While a job runs, Prowl sees no start of a turn. A line that arrives during such
   a turn can count at its end, before the agent saw the line.

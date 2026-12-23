@@ -137,6 +137,29 @@ struct QuestionTests {
     #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
   }
 
+  @Test func aLateHookOfTheLastTurnKeepsTheUnreadLine() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try open()
+    let target = try #require(store.inboxPane(for: "b")).uuidString
+    let queue = HeldMessageQueue(store: store, collect: {})
+    queue.attempt = { _ in .delivered }
+    func hook(_ id: String, job: Bool) {
+      queue.hookEndedTurn(target, turn: .init(session: "s", id: id, hasBackgroundWork: job), end: .finished)
+    }
+
+    queue.targetChanged(target, state: .working)
+    queue.targetChanged(target, state: .done)
+    queue.targetChanged(target, state: .working)
+    let item = try #require(try store.unreadInbox(for: "b").first)
+    queue.offerNotice(.init(recipient: "b", item: item, body: "Which?"))
+    await queue.flushAll()
+    hook("1", job: false)
+    hook("2", job: true)
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.question])
+    hook("3", job: true)
+    #expect(try store.unreadInbox(for: "b").map(\.kind) == [.reminder])
+  }
+
   @Test func missingBodyDoesNotRollBackAnotherQuestionsOutcome() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try open()

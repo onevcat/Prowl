@@ -29,10 +29,7 @@ nonisolated struct AgentTurnTracker: Sendable {
   /// A hook counted the last turn. When the display settles after it, the job ended, usually
   /// with one more turn that reports its result.
   private var isCounted = false
-  private var sawHook = false
-  /// The display counted a turn before its hook arrived. That hook reports nothing new.
-  private var owesHook = false
-  private var lastTurn: (session: String, id: String)?
+  private var countedTurns: Set<[String]> = []
 
   /// A prompt that arrives now can wait in the runtime until this turn ends.
   var isRunning: Bool { phase != .resting && !isCounted }
@@ -40,7 +37,7 @@ nonisolated struct AgentTurnTracker: Sendable {
   mutating func displayed(_ state: AgentDisplayState, end: () -> AgentTurnEnd) -> AgentTurnEnd? {
     switch state {
     case .working:
-      if phase == .resting { (isCounted, sawHook) = (false, false) }
+      if phase == .resting { isCounted = false }
       phase = .working
       return nil
     case .blocked:
@@ -52,29 +49,14 @@ nonisolated struct AgentTurnTracker: Sendable {
       let previous = phase
       phase = .resting
       guard previous != .resting else { return nil }
-      let end = previous == .blocked ? .interrupted : end()
-      owesHook = end != .interrupted && !sawHook
-      return end
+      return previous == .blocked ? .interrupted : end()
     }
   }
 
   mutating func hookEnded(_ turn: Turn, end: AgentTurnEnd) -> AgentTurnEnd? {
-    if let id = turn.id, let lastTurn, lastTurn == (turn.session, id) { return nil }
-    if owesHook {
-      owesHook = false
-      remember(turn)
-      return nil
-    }
-    sawHook = true
-    guard phase != .resting else { return nil }
-    isCounted = turn.hasBackgroundWork && end != .interrupted
-    guard isCounted else { return nil }
-    sawHook = false
-    remember(turn)
+    guard phase != .resting, turn.hasBackgroundWork, end != .interrupted else { return nil }
+    if let id = turn.id, !countedTurns.insert([turn.session, id]).inserted { return nil }
+    isCounted = true
     return end
-  }
-
-  private mutating func remember(_ turn: Turn) {
-    lastTurn = turn.id.map { (turn.session, $0) }
   }
 }
