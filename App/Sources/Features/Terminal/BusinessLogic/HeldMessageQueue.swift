@@ -234,8 +234,18 @@ final class HeldMessageQueue {
   }
 
   func reason(forDispatch id: String, target: TabTarget) -> DeliveryQueueReason? {
-    guard messages(for: target.pane.id).contains(where: { $0.isTask && $0.id == id }) else { return nil }
-    return reason(for: target)
+    guard let reason = reason(for: target) else { return nil }
+    func matches(_ pointer: Message) -> Bool {
+      pointer.isTask && pointer.id == id && tasks?.isPendingTask(id, assignment: pointer.assignment) == true
+    }
+    func holdsPointer(_ message: Message) -> Bool {
+      matches(message) || message.recovery?.pointers.contains(where: matches) == true
+    }
+    // A full queue can still have a recovery waiting for its slot.
+    let pane = target.pane.id
+    let held =
+      queues[pane]?.contains(where: holdsPointer) == true || dueReminders[pane]?.contains(where: holdsPointer) == true
+    return held ? reason : nil
   }
 
   func holds(target: String) -> Bool {

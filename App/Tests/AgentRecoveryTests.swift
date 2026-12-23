@@ -323,4 +323,59 @@ struct AgentRecoveryTests {
     await queue.flushAll()
     #expect(lines == [pointer])
   }
+
+  @Test(arguments: ["delivered", "returned", "overflow"])
+  func onlyTheQueuedAssignmentExplainsAWaitTimeout(outcome: String) async throws {
+    let fixture = try RecordFixture()
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    fixture.reportExactSession("S1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker, notify: false)
+    let queue = fixture.manager.heldMessages
+    queue.attempt = { _ in .hold }
+    queue.hasUnconfirmedInput = { _ in true }
+    if outcome == "overflow" {
+      for index in 0..<HeldMessageQueue.capacityPerTarget {
+        try queue.enqueue(.init(id: "m\(index)", sender: "peer", target: worker.uuidString, text: "first"))
+      }
+    }
+    fixture.manager.agentRecords.hookReported(sessionID: "S2", surfaceID: worker)
+    let delivered = try fixture.dispatches.issue(taskBody: "other").record.id
+    try fixture.dispatches.bind(
+      dispatchID: delivered, binding: try #require(fixture.dispatches.snapshot(dispatchID: task)?.binding))
+    let waiter = AgentWaitCommandHandler(
+      observeDispatch: { id in
+        do { return .success(try fixture.dispatches.observe(dispatchID: id)) } catch { return .failure(.notFound) }
+      },
+      revalidateDispatch: { fixture.dispatches.revalidate($0) },
+      queueReason: { queue.reason(forDispatch: $0, target: $1) }, clock: ImmediateClock())
+    func reason(_ id: String) async throws -> DeliveryQueueReason? {
+      let reply = await waiter.handle(
+        envelope: .init(output: .json, command: .agentsWait(.init(mode: .dispatch, dispatchID: id, timeoutSeconds: 1))))
+      let error = try #require(reply.error)
+      #expect(error.code == CLIErrorCode.waitTimeout)
+      let details = try #require(error.details).decode(as: AgentWaitErrorDetails.self)
+      guard case .dispatch(let value) = details else {
+        Issue.record("Missing dispatch wait details")
+        return nil
+      }
+      return value.queueReason
+    }
+    #expect(try await fixture.readTask(task, from: giver).queueReason == .unconfirmedInput)
+    #expect(try await reason(delivered) == nil)
+    #expect(try await reason(task) == .unconfirmedInput)
+    if outcome == "returned" {
+      _ = try fixture.dispatches.answerTask(id: task, caller: worker, assignment: 2, outcome: .succeeded, summary: "ok")
+      let request = TaskInput(action: .return, id: task, assignment: 2, submission: 1, reason: "more")
+      _ = try fixture.dispatches.reviewTask(request, caller: giver, checkReturn: { _ in })
+    } else {
+      queue.hasUnconfirmedInput = { _ in false }
+      #expect(try await reason(task) == nil)
+      queue.attempt = { _ in .delivered }
+      await queue.flushAll()
+      queue.hasUnconfirmedInput = { _ in true }
+      #expect(try await fixture.readTask(task, from: giver).status == .delivered)
+    }
+    #expect(try await reason(task) == nil)
+  }
 }
