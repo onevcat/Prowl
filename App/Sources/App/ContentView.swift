@@ -304,7 +304,11 @@ struct ContentView: View {
         Image(systemName: "exclamationmark.triangle.fill")
           .foregroundStyle(.orange)
           .accessibilityHidden(true)
-        Text("Coordination storage is unavailable. Dispatch receipts in this instance will be lost when it quits.")
+        Text(
+          """
+          Coordination storage is unavailable. Dispatch receipts will be lost when you quit this instance. \
+          Reopen Prowl to try again.
+          """)
         Spacer(minLength: 0)
         Button("Dismiss", systemImage: "xmark") { store.send(.dismissCoordinationWarning) }
           .labelStyle(.iconOnly)

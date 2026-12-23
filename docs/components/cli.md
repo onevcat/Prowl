@@ -297,9 +297,12 @@ prowl agents --gone --json
 `--gone` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
 (`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or
 `null`), `worktree` (`id`, `path`, `branch`), `last_pane`, `gone_reason` (`pane-closed`,
-`agent-exit`, or `restart`), and `changed` (when it went gone). Only the Prowl instance
-that owns the data folder keeps records; a second instance returns `AGENTS_FAILED`.
-Prowl does not delete gone records yet.
+`agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
+gone records yet.
+
+If another instance owns the data folder or Prowl cannot open the coordination store,
+live agents still appear with a null `agent_id`. Both `agents --gone` and `agents resume`
+return `AGENTS_FAILED`. Restore access to the store and reopen Prowl to try again.
 
 ### `prowl agents resume <agent-id>`
 Starts the agent of a gone record again in its native session. Prowl opens a background
@@ -553,7 +556,8 @@ returns its original receipt. A pending dispatch becomes `interrupted`. Waiting 
 `DISPATCH_INTERRUPTED` immediately, without a live screen. Inspect the work before retrying it.
 If the store is unavailable, including when a second instance shares that folder, Prowl warns
 that receipts are temporary. The warning stays in the main window until dismissed. Dismissing
-it does not enable storage. That instance keeps up to 256 records in memory until it quits.
+it does not enable storage. That instance keeps up to 256 receipts in memory and loses them
+when it quits. Reopening Prowl retries the store but cannot recover those receipts.
 
 For `DISPATCH_FAILED`, treat the work as failed only when `.error.details.record` has both
 `state=completed` and `outcome=failed`. If Prowl cannot save a pane closure or workflow receipt

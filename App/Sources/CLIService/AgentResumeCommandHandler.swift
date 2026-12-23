@@ -93,7 +93,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     guard records.isDurable else {
       return failure(
         code: CLIErrorCode.agentsFailed,
-        message: "Another Prowl instance owns the coordination store, so this instance has no agent records.")
+        message: "Coordination storage is unavailable in this instance.")
     }
     let record: AgentRecord
     do {
