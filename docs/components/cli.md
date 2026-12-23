@@ -306,6 +306,10 @@ prowl agents --gone --json
 `agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
 gone records yet.
 
+A suspended process can disappear from the roster while it still owns the session.
+Prowl omits its record from `--gone` until the process exits. If Prowl cannot identify
+the process, it also waits for any foreground job in the last pane to finish.
+
 If another instance owns the data folder or Prowl cannot open the coordination store,
 live agents still appear with a null `agent_id`. Both `agents --gone` and `agents resume`
 return `AGENTS_FAILED`. Restore access to the store and reopen Prowl to try again.
@@ -333,6 +337,11 @@ The array lists only dispatches this agent held that moved during this call, inc
 successful attempts. It confirms the move, not delivery to the terminal. Giver permissions on
 tasks tied to the saved agent identity follow it even when the array is empty. Older versions
 omit the array.
+
+If a suspended process blocks a resume, the error names the PID in text and in
+`.error.details.pid` with reason `live`. After the pane loses its agent ID, `fg` can
+continue the program but cannot restore its inbox or task permissions. End that process,
+then run `prowl agents resume <agent-id>`. Prowl never stops the process for you.
 
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
 `live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),

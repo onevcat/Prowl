@@ -367,7 +367,11 @@ nonisolated enum ProcessDetection {
   }
 
   static func processStartDate(pid: pid_t) -> Date? {
-    guard let info = processBSDInfo(pid: pid), info.pbi_start_tvsec > 0 else { return nil }
+    processBSDInfo(pid: pid).flatMap { processStartDate(info: $0) }
+  }
+
+  static func processStartDate(info: proc_bsdinfo) -> Date? {
+    guard info.pbi_start_tvsec > 0 else { return nil }
     return Date(
       timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec)
         + TimeInterval(info.pbi_start_tvusec) / 1_000_000

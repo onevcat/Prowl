@@ -23,6 +23,10 @@ older app omits it. Text output appends `agent=<id>` when there is a record.
 
 ## Gone records
 
+The list excludes records whose last verified local process still exists, including
+suspended processes. When no process can be verified, a foreground job in the last pane
+also excludes the record. A shell waiting at its prompt alone does not.
+
 `prowl agents --gone` lists the records that are gone, newest `changed` first, with the same
 command and schema version. The data is `count` and a `gone` array (not `agents`), so a
 consumer cannot take a gone record for a live row. Each entry has `agent_id`, `profile`
@@ -99,6 +103,12 @@ and no pane opens. After the wait Prowl checks the last pane, the Profile, and t
 uses the Profile settings of that moment. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
 success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
+
+A suspended local process is refused immediately with reason `live`. A refusal identifying
+the previous process includes its positive PID in the message and in optional `details.pid`.
+The PID and start time must both match. An unverified foreground job in the last pane
+also gives `live` without a PID. Bringing a job back with `fg` cannot reclaim a revoked
+binding. End the previous process and run `agents resume` again.
 The response schema is `#/$defs/agentsResumeResponse` (errors may carry
 `#/$defs/agentsResumeErrorDetails`).
 

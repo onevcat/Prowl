@@ -287,6 +287,8 @@ public struct AgentsResumeProfile: Codable, Equatable {
 /// new `pane` when the launch opened one).
 public struct AgentsResumeErrorDetails: Codable, Equatable {
   public let reason: String?
+  /// The previous local process, when verified for a live refusal.
+  public let pid: Int32?
   public let pane: AgentsResumePane?
   public let cause: String?
   /// With the cause `dispatches-not-moved`: the dispatches that did not move to the new pane; absent when
@@ -295,15 +297,18 @@ public struct AgentsResumeErrorDetails: Codable, Equatable {
 
   enum CodingKeys: String, CodingKey {
     case reason
+    case pid
     case pane
     case cause
     case dispatchIDs = "dispatch_ids"
   }
 
   public init(
-    reason: String? = nil, pane: AgentsResumePane? = nil, cause: String? = nil, dispatchIDs: [String]? = nil
+    reason: String? = nil, pid: Int32? = nil, pane: AgentsResumePane? = nil, cause: String? = nil,
+    dispatchIDs: [String]? = nil
   ) {
     self.reason = reason
+    self.pid = pid
     self.pane = pane
     self.cause = cause
     self.dispatchIDs = dispatchIDs

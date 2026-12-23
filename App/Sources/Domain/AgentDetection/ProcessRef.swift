@@ -105,6 +105,11 @@ nonisolated struct LocalProcessGeneration: Equatable, Hashable, Sendable {
   var isRunning: Bool {
     ProcessDetection.processStartDate(pid: pid) == startedAt
   }
+
+  var isStopped: Bool {
+    guard let info = ProcessDetection.processBSDInfo(pid: pid) else { return false }
+    return info.pbi_status == SSTOP && ProcessDetection.processStartDate(info: info) == startedAt
+  }
 }
 
 /// The process generation that agent evidence is bound to. Local generations compare

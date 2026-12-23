@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-24 — [Suspended agents](024-suspended-agent.md). Keep a verified process across
+  either order of the hook and roster reports. Refuse a second launch until it exits.
 - 2026-12-24 — [A6b, part 2](023-agent-redelivery.md#part-2-when-to-offer-a-digest-1315) (#1315). Give a recovered
   agent one input with the work still due. Renew assignments on a confirmed change of session
   in the same pane. Wait for layout restoration before opening a resumed tab.

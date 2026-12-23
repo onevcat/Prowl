@@ -355,6 +355,50 @@ struct AgentRecordTests {
     #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
   }
 
+  @Test(arguments: [false, true])
+  func resumeKeepsTheLaunchEvenWhenOnlyTheHookKnowsTheSession(hookFirst: Bool) async throws {
+    let fixture = try RecordFixture()
+    let (id, _) = try fixture.goneRecord()
+    let book = fixture.manager.agentRecords
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude, launchProcess: .local(getpid()))
+      let entry = try? fixture.entry(pane, agent: .claude, session: "S1", .high)
+      if hookFirst { book.hookReported(sessionID: "S1", surfaceID: pane) }
+      if let entry { fixture.state.onAgentEntryChanged?(entry) }
+      if !hookFirst { book.hookReported(sessionID: "S1", surfaceID: pane) }
+    }
+    let response = await handler.handle(envelope: RecordFixture.resume(id))
+    try #require(response.ok)
+    let pane = try #require(fixture.launchedPanes.first)
+    fixture.endAgent(in: pane)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
+    #expect(book.agentProcessRuns(agentID: id))
+    #expect(try book.goneRecords()?.isEmpty == true)
+    let again = await handler.handle(envelope: RecordFixture.resume(id, timeout: 1))
+    #expect(try again.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(fixture.launchedPanes == [pane])
+  }
+
+  @Test func anUnknownLaunchWithAForegroundJobCannotBeResumed() async throws {
+    let fixture = try RecordFixture()
+    let (id, pane) = try fixture.endedRecord()
+    let book = fixture.manager.agentRecords
+    book.hasForegroundJob = { $0 == pane }
+    let handler = fixture.resumeHandler(profile: fixture.profile()) {
+      fixture.reportExactSession("S1", in: $0)
+    }
+    let response = await handler.handle(envelope: RecordFixture.resume(id))
+    let details = try #require(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+    #expect(details.reason == "live")
+    #expect(details.pid == nil)
+    #expect(try book.goneRecords()?.isEmpty == true)
+    #expect(fixture.launchedPanes.isEmpty)
+    book.hasForegroundJob = { _ in false }
+    #expect(try book.goneRecords()?.first?.id == id)
+    let retry = await handler.handle(envelope: RecordFixture.resume(id))
+    #expect(retry.ok)
+  }
+
   /// The record keeps the last local process of its agent, by pid and start time, after its pane closes.
   @Test func aGoneRecordRemembersTheLastLocalProcessOfItsAgent() async throws {
     let fixture = try RecordFixture()
@@ -371,6 +415,10 @@ struct AgentRecordTests {
     let response = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
     #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
     #expect(fixture.launchedPanes.isEmpty)
+
+    #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).pid == getpid())
+    #expect(response.error?.message.contains("PID \(getpid())") == true)
+    #expect(response.error?.message.contains("prowl agents resume \(agentID)") == true)
 
     // A pid whose start time differs from the one Prowl saw is another process: the pid was reused.
     let book = AgentRecordBook(store: fixture.owner, processStartDate: { _ in Date(timeIntervalSince1970: 1) })
