@@ -361,11 +361,11 @@ repeated reports of that ID leave assignments alone. Use the latest number from
 `prowl task read` when answering.
 
 After a resume or a confirmed session change, Prowl combines outstanding work with the
-new task pointers and unread notifications in one input. It lists questions to answer and,
-for tasks with `--notify`, submissions to decide and work to finish. It checks again when
-a draft clears. The summary skips resolved and excused work. Reading a notification earlier
-does not settle the work, and the notification stays read. An empty summary sends no input
-of its own.
+new task pointers and unread notifications in one input. The `Still open:` section lists
+questions to answer and submissions to review for tasks with `--notify`. Each task pointer
+already identifies the work to finish. Prowl checks again when a draft clears and omits
+resolved and excused work. Reading a notification does not settle the work, and the
+notification stays read. An empty summary sends no input of its own.
 
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,

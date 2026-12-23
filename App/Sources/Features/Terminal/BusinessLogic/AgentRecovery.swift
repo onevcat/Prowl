@@ -70,7 +70,7 @@ struct AgentRecovery: Equatable {
       }
     }
     guard !parts.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
-    if !reads.isEmpty { parts.append(InboxPointer.line(reads)) }
+    if !reads.isEmpty { parts.append(InboxPointer.line(reads) + (digest.isEmpty ? "" : ".")) }
     if !digest.isEmpty { parts.append("[Prowl] Still open: " + digest.joined(separator: " ")) }
     return parts.joined(separator: " ")
   }
