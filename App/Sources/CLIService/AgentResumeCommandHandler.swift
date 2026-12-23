@@ -118,13 +118,14 @@ final class AgentResumeCommandHandler: CommandHandler {
       if let lastPane, paneHostsAgent(lastPane) == true {
         return refused(.live, "The agent of the record still runs.")
       }
-      // The agent ended before the detector first saw it.
+      // The agent ended before the detector first saw it. As with an observed exit,
+      // settle its dispatches even if the retirement has to wait for the store.
+      settleDispatches(record.id)
       do {
         try records.endLiveRecordWithoutAgent(id: record.id)
       } catch {
         return failure(code: CLIErrorCode.agentsFailed, message: "Failed to end the record of the ended agent.")
       }
-      settleDispatches(record.id)
     } else if let response = lastPaneRefusal(of: record) {
       return response
     }

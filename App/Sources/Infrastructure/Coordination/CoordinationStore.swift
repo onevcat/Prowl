@@ -101,6 +101,7 @@ final class CoordinationStore {
   private let storage: WorkflowHistoryStorage
   private let bodies: URL
   var offerQuestion: (TaskNotice) -> Void = { _ in }
+  private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
 
@@ -261,15 +262,24 @@ final class CoordinationStore {
     }
   }
 
-  func cancel(id: String) throws {
+  /// A failed delivery releases the pane immediately. Neither receipt lookups nor questions
+  /// may rediscover the pending row while the database still has it.
+  func cancel(id: String, body: String?, pendingWrites: CoordinationPendingWrites) {
+    cancelledDispatches.insert(id)
+    pendingWrites.save(id: "cancel:" + id, onFailure: "Could not discard an undelivered dispatch.") {
+      try self.removeCancelledDispatch(id: id, body: body)
+    }
+  }
+
+  private func removeCancelledDispatch(id: String, body: String?) throws {
     var withdrawals: [TaskNotice] = []
-    let body = try dispatch(id: id)?.binding?.task?.body
     try database.transaction {
       try database.run("DELETE FROM dispatches WHERE id = ? AND state = 'pending'", [id])
       try requireChange()
       try event("dispatch.cancelled", id: id, actor: Self.actor)
       withdrawals = try withdrawQuestions(taskID: id, actor: Self.actor)
     }
+    cancelledDispatches.remove(id)
     withdrawals.forEach(offerQuestion)
     if let body, UUID(uuidString: body) != nil {
       let url = bodies.appending(path: body)
@@ -404,6 +414,7 @@ final class CoordinationStore {
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {
+    guard !cancelledDispatches.contains(id) else { return nil }
     guard
       let row = try database.run(
         "SELECT created, binding, state, changed, detail, body FROM dispatches WHERE id = ?", [id]

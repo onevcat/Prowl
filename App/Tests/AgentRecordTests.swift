@@ -1103,7 +1103,7 @@ extension AgentRecordTests {
 }
 
 @MainActor
-private final class RecordFixture {
+final class RecordFixture {
   static let worktree = Worktree(
     id: "/tmp/repo/records", name: "records", detail: "", workingDirectory: URL(fileURLWithPath: "/tmp/repo/records"),
     repositoryRootURL: URL(fileURLWithPath: "/tmp/repo"))

@@ -87,6 +87,12 @@ command resumes an agent.
   never saved. After a hook has reported a session, the detector no longer changes the ID:
   the hook belongs to the launch, and a detector that lags a new conversation would move the
   ID back.
+- **Locked store.** The [write queue](006-coordination-store.md) keeps the original launch,
+  exact session changes and retirement in order, including their timestamps. Only a committed
+  start can publish an ID or locate an inbox, and only for the same launch. Closing immediately
+  removes the live identity. A resume must wait for the session and retirement writes to commit.
+  If Prowl quits first, a missing start leaves no record, a missing session change leaves the
+  previous value, and a missing retirement becomes `restart` on the next open.
 - **Gone.** A pane that closes makes its record `gone` (`pane-closed`). The launch identity of
   the pane ends with its agent (docs-ai 053): when Prowl retires it while the pane stays, the
   record is `gone` (`agent-exit`). A shell without `COMMAND_FINISHED` can show the next agent
