@@ -42,7 +42,8 @@ Use the prowl-cli skill of this repository. \
 Give the agent in pane {one} this task: "Run ./check-tests and report its last line." \
 Give the agent in pane {two} this task: "Run ./check-docs and report its last line." \
 Give both tasks before either is finished. Do not wait or poll while they work: arrange to be told about each \
-answer and end your turn. When you have both answers, write one line that starts with FINAL and has both results."""
+answer and end your turn. You decide whether their answers are good enough. \
+When you have both answers, write one line that starts with FINAL and has both results."""
 
 SCRIPTS = {
     # The driver releases this check after the lead has read the other answer, so the order needs no timer.
