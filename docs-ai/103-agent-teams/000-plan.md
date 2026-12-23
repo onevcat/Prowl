@@ -860,8 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-23 — [A5c, part 1](022-nudges.md) (#1307). Count the end of each turn once. The hook of
-  Claude Code ends a turn while a background job runs, so the job no longer delays a question reminder.
+- 2026-12-23 — [A5c, part 1](022-nudges.md) (#1307). Count the end of each turn once. For Claude
+  Code only the hook counts, so a background job no longer delays a question reminder. The hook is also
+  accepted after the agent changes its directory.
 - 2026-12-23 — [Review evidence](021-review-evidence.md) (#1304). When both Git facts are known, show
   them in the submission notice and ask the giver to decide after verification.
 - 2026-12-22 — [T3, part 2](018-t3-recorder.md#part-2-live-run-and-reduced-scenario) (#1297). `two-workers` is a reduced recording of a

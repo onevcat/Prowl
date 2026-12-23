@@ -7,45 +7,65 @@ submissions, their excuses, and the notice to the party above.
 ## Part 1. The end of a turn (#1307)
 
 Prowl had one source for the end of a turn: the pane goes from `working` to
-`done` or `idle`. The hook of the runtime went only to `agents wait` and the
-workflows. `AgentTurnTracker` now reads both for each pane and counts each turn
-one time.
+`done` or `idle`. This is wrong for Claude Code while a background job runs,
+because the pane then shows `working` between its turns. The hook of the runtime
+went only to `agents wait` and the workflows.
 
-The display decides. It is late, but it also waits for a prompt that the runtime
-queued behind the turn. It cannot decide while a background job runs, because
-Claude Code then shows `working` between its turns. Only in this case does the
-hook count: `Stop` lists the job in `background_tasks`.
+Each pane now has one source. `AgentTurnTracker` keeps its state.
 
-| Order | Result |
+| Runtime | Source |
 | --- | --- |
-| Hook without a job, then display | The display counts |
-| Display, then hook | The display counts |
-| Hook with a job, then display | The hook counts. The display shows only that the job ended |
-| Hook with a job, then display and one more hook, in either order | Both hooks show a turn, so two turns count |
-| The same session and turn ID again | Does not count |
-| Hook with a job while the composer has a draft | The display decides when it settles |
+| Claude Code, after its hook reported the session | The hook: `Stop` or `StopFailure` with a new `prompt_id` |
+| All others | The display: the pane rests after it worked |
 
-**Lines in the queue of the runtime.** Claude Code can keep a line that arrives
-during a turn. If the turn uses no more tools, it ends before the agent sees the
-line: `Stop` came 0.75 s before the answer to the queued line, with no `done`
-between them. Thus the hook of a turn does not count while an item that Prowl
-typed during that turn is unread. The next end counts.
+The first version used both sources for one pane. It had an error at each point
+where one source took over from the other: a late hook, an old hook again, or a job
+that a person stopped. Live runs then showed that the hook of Claude Code is
+sufficient. `Stop` comes for each turn that ends, also when the composer has a
+draft, and it does not come when a person stops the turn with Escape.
 
-**The end of a job.** Claude Code usually starts one more turn when the job ends,
-but a person can also stop the job. The display does not show the difference. One
-more hook does.
+### Signals and invariants
 
-A hook that waited for the session of its pane does not count. Codex uses this
-wait also for its temporary threads, for example the one that makes a title. The
-display already counted the turn, and a newer turn can run when the wait ends.
+The tracker gets four signals: the display shows work, the display settles, a hook
+with a turn ID and its background jobs, and the arrival of an item. For a pane with a
+hook, these rules are always true:
+
+1. A turn ID of a session counts at most one time. The order, a repetition and the
+   earlier result do not change this.
+2. The end of a background job is not the end of a turn.
+3. The end of a turn does not count for an unread item that arrived during that turn,
+   because the runtime can keep the item for the next turn. The end of the next turn
+   counts. Other items do not wait.
+4. There are never more counts than ended turns. Each turn with a hook counts.
+
+If the signals do not show the correct answer, Prowl counts too few turns and not too
+many. A turn that does not count makes a reminder late. A turn that counts too early
+can close a question as `no_answer`, and nothing can correct that.
+
+The display has only one use for a pane with a hook: rule 3. It shows if a turn runs
+when an item arrives, or if the hook of the last turn is late. It cannot add a count.
+
+`AgentTurnTrackerTests` makes all orders of up to three turns: a kept prompt, a job
+that starts a turn, a job that a person stops, Escape, early and late hooks, repeated
+hooks, and one item at each position. It checks the rules after each signal.
 
 A turn ends in one of three ways. Only `finished` moves a question. `interrupted`
-means that a person stopped the turn or has a draft in the composer. `failed`
-means that the runtime stopped it with an error.
+means that a person stopped the turn, or that the composer of a pane without a hook has
+a draft. `failed` means that the runtime stopped the turn with an error.
 
-**Behavior fix.** In A5b, a background shell of Claude Code delayed the question
-reminder until the shell ended. The reminder now follows the `Stop` hook. The
-`questions` scenario ends one turn in this way.
+### Behavior fixes
+
+- In A5b, a background shell of Claude Code delayed the question reminder until the
+  shell ended. The reminder now follows the `Stop` hook. The `questions` scenario ends
+  one turn in this way.
+- Prowl refused each hook from a directory that was not the launch directory. Claude
+  Code reports the directory of its shell, so after a `cd` all its `Stop` hooks were
+  lost, and `agents wait` did not see the end of the turn. The end of a turn in the
+  verified session of Claude Code is now accepted from each directory. The token, the
+  process and the session must still match. A new or resumed session must still start in
+  the launch directory (`/clear` goes back to it), and other runtimes do not change. The
+  rule comes from the internal threads of Codex
+  ([064.006](../064-agent-completion-signals/006-s3-wave1-plan.md)).
 
 ### What each runtime shows
 
@@ -56,23 +76,33 @@ Measured on 2026-12-23 with Claude Code 2.1.357 (`claude-haiku-5-5`) and Codex
 | --- | --- | --- | --- |
 | Claude Code | `prompt_id` | `StopFailure`, and OSC `error` | The root status stays `working`, a child status names the job, and `Stop` lists it in `background_tasks` |
 | Codex | `turn-id`, not used | Not seen | Not reported. The status is `done` while a background terminal runs |
-| Qoder | Not known | `StopFailure` | Not known |
+| Qoder | Not measured, so the display counts | `StopFailure` | Not known |
 | Other runtimes with a hook | Not known | Not known | Not known |
-| Runtimes with no hook | None. The display is the only source | OSC `error`, if they report it | Not known |
+| Runtimes with no hook | None | OSC `error`, if they report it | Not known |
 
-When the background job of Claude Code ends, Claude Code starts a new turn with
-a new `prompt_id`. `agents wait --until idle` also waits for that job. This is
-the idle veto of [064](../064-agent-completion-signals/000-plan.md) and does not
-change here.
+More results for Claude Code:
+
+- A line that arrives in a turn with no more tools: `Stop` came 0.75 s before the
+  answer to the line, with no `done` between them.
+- The end of a background job usually starts a new turn with a new `prompt_id`. The
+  display can settle 0.04 s before the `Stop` of that turn.
+- `UserPromptSubmit` comes when a person queues the prompt, with the ID of the turn that
+  runs. Thus it does not show the start of a turn, and Prowl does not use it.
+
+`agents wait --until idle` also waits for a background job. This is the idle veto of
+[064](../064-agent-completion-signals/000-plan.md) and does not change here.
 
 ### Limits
 
 - The tracker is in memory. After a restart of the app, a turn counts when its
   end arrives after the start.
-- A runtime that keeps `working` for a background job and does not list the job
-  in its hook, for example Oh My Pi, counts when the job ends, as before.
-- A hook with a job can arrive after the display settled and the next turn started.
-  This needs a job that ends in the short time between the two signals. The hook
-  then counts for the next turn, unless an item of that turn is unread.
-- While a job runs, Prowl sees no start of a turn. A line that arrives during such
-  a turn can count at its end, before the agent saw the line.
+- If a hook is lost, its turn does not count. If the hook of a pane is not available,
+  the display counts.
+- Turns can follow each other with no change of the display, for example with a kept
+  prompt. If the hook of such a turn is also late, Prowl cannot see which turn an item
+  arrived in, and an item can count one turn too early. This needs an item in the short
+  time between the end of a turn and its hook.
+- While a background job runs, the display does not show if a turn runs. An unread item
+  that arrives then can count one turn too late.
+- A runtime that keeps `working` for a background job and has no turn ID in its hook,
+  for example Oh My Pi, counts when the job ends, as before.

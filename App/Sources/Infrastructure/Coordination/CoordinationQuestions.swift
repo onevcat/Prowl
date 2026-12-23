@@ -156,10 +156,12 @@ extension CoordinationStore {
   /// `save` runs one obligation, now or after a lock. Each one stands alone: a missing body must
   /// not block a different question.
   func questionTurnEnded(
-    for agent: String, isSubmitted: (String) -> Bool = { _ in false },
+    for agent: String, except kept: Set<String> = [], isSubmitted: (String) -> Bool = { _ in false },
     save: (_ gate: String, _ write: @escaping () throws -> Void) throws -> Void = { try $1() }
   ) throws {
-    let due = try obligations(of: agent).filter { $0.hasArrived || isSubmitted($0.gate) }
+    let due = try obligations(of: agent).filter {
+      !kept.contains($0.gate) && ($0.hasArrived || isSubmitted($0.gate))
+    }
     guard !due.isEmpty else { return }
     var firstFailure: (any Error)?
     for obligation in due {

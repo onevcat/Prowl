@@ -58,6 +58,7 @@ enum ManagedHookRecordResult: Equatable, Sendable {
 
 struct AgentEvidenceEpochUpdate: Equatable, Sendable {
   var activatedSignals: [AgentSignal] = []
+  var activatedHooks: [AgentNativeHookSignal] = []
   var revokedForwardingRecords: [CodexForwardingRecord] = []
 }
 
@@ -301,6 +302,12 @@ final class AgentObservationStore {
 
   func hasManagedHook(surfaceID: UUID) -> Bool {
     records[surfaceID]?.managedHook != nil
+  }
+
+  /// The hook of this agent reports each turn that ends, with a name for the turn.
+  func hookNamesTurns(surfaceID: UUID) -> Bool {
+    guard let managed = records[surfaceID]?.managedHook, managed.verified else { return false }
+    return AgentNativeHookDecoder.namesTurns(managed.launch.runtime)
   }
 
   /// Retires the launch's hook channel. The agent going away does not invalidate the
@@ -574,6 +581,7 @@ final class AgentObservationStore {
         receivedAt: pendingSignal.receivedAt
       ) {
         update.activatedSignals.append(signal)
+        update.activatedHooks.append(pendingSignal.input.signal)
       }
     }
     return update

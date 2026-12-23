@@ -655,19 +655,12 @@ final class WorktreeTerminalManager {
     }
   }
 
-  /// A hook that waited for its session (`activatedSignals`) does not come here: the display
-  /// already counted that turn, and a newer one can run.
   private func noteTurnEnd(_ hook: AgentNativeHookSignal, surfaceID: UUID) {
-    let end: AgentTurnEnd =
-      if hook.reportsFailure {
-        .failed
-      } else {
-        states.values.contains { $0.isComposerClearForTurnEnd(surfaceID: surfaceID) } ? .finished : .interrupted
-      }
+    guard agentObservationStore.hookNamesTurns(surfaceID: surfaceID) else { return }
     heldMessages.hookEndedTurn(
       surfaceID.uuidString,
       turn: .init(session: hook.sessionID, id: hook.turnID, hasBackgroundWork: hook.hasBackgroundWork == true),
-      end: end)
+      end: hook.reportsFailure ? .failed : .finished)
   }
 
   /// Reconciles the surface's evidence epoch with the agent generation and session the
@@ -703,6 +696,7 @@ final class WorktreeTerminalManager {
       }
       noteDispatchEvidence(signal, surfaceID: surfaceID, evidenceEpoch: epoch, observedAt: signal.timestamp)
     }
+    for hook in update.activatedHooks where hook.event == .turnEnded { noteTurnEnd(hook, surfaceID: surfaceID) }
     for record in update.revokedForwardingRecords {
       retireForwardingRecord(record)
     }
@@ -1180,10 +1174,15 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
-      heldMessages.targetChanged(entry.surfaceID.uuidString, state: entry.displayState) {
+      let hookCountsTurns = agentObservationStore.hookNamesTurns(surfaceID: entry.surfaceID)
+      heldMessages.targetChanged(
+        entry.surfaceID.uuidString, state: entry.displayState, hookCountsTurns: hookCountsTurns
+      ) {
         if case .programStatus(let status) = entry.stateDecision?.reason, status != .done {
           return status == .error ? .failed : .interrupted
         }
+        // The hook reports this turn, also when the composer has a draft.
+        if hookCountsTurns { return .finished }
         guard let state, entry.remote == nil else { return .interrupted }
         return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID) ? .finished : .interrupted
       }

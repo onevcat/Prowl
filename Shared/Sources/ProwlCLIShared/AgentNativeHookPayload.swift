@@ -150,7 +150,9 @@ nonisolated public enum AgentNativeHookDecoder {
       ]
     #if DEBUG
       case .stub:
-        return ["start": .sessionStart, "permission": .needsInput, "end": .turnEnded]
+        return [
+          "start": .sessionStart, "permission": .needsInput, "end": .turnEnded, "StopFailure": .turnEnded,
+        ]
     #endif
     case .opencode:
       // Non-announcing like Codex: the session is created lazily at the first prompt and
@@ -161,6 +163,15 @@ nonisolated public enum AgentNativeHookDecoder {
         "session.idle": .turnEnded,
       ]
     }
+  }
+
+  /// The turn-end hook of the runtime has an ID for the turn and lists the background jobs.
+  /// Add a runtime only after a measurement (docs-ai 103.022).
+  public static func namesTurns(_ runtime: AgentNativeHookRuntime) -> Bool {
+    #if DEBUG
+      if runtime == .stub { return true }
+    #endif
+    return runtime == .claude
   }
 
   private static let claudeLifecycleEvents: [String: AgentSignalEvent] = [

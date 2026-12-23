@@ -7,23 +7,17 @@ nonisolated enum AgentTurnEnd: Equatable, Sendable {
   case failed
 }
 
-/// Counts the end of each turn of one pane once. The display state decides, because it also
-/// waits for a prompt that the runtime queued behind the turn. It cannot decide while a
-/// background job runs: Claude Code then shows `working` between its turns. Then the hook counts.
+/// Counts the end of each turn of one pane once. A pane has one source. If the runtime names its
+/// turns in a hook, only the hook counts. In other cases, only the display state counts.
+///
+/// With hooks, the display state has one use: it shows if an item arrived during a turn. The end
+/// of that turn does not count for the item, because the runtime can keep it for the next turn.
 nonisolated struct AgentTurnTracker: Sendable {
   struct Turn: Equatable, Sendable {
     let session: String
     /// Nil when the hook of the runtime does not name the turn.
     let id: String?
     var hasBackgroundWork = false
-  }
-
-  enum HookResult: Equatable, Sendable {
-    /// The hook belongs to a turn that ended before.
-    case old
-    /// The turn ended, and the display counts it when it settles.
-    case deferred
-    case counted(AgentTurnEnd)
   }
 
   private enum Phase {
@@ -33,52 +27,69 @@ nonisolated struct AgentTurnTracker: Sendable {
   }
 
   private var phase = Phase.resting
-  /// A hook counted the last turn. The display then settles when the job ends. Only one more
-  /// hook shows that a turn ran after the counted one.
-  private var isCounted = false
-  private var sawHook = false
-  /// The display settled before the hook of the turn arrived.
-  private var owesHook = false
-  private var countedTurns: Set<[String]> = []
+  private var seenTurns: Set<[String]> = []
+  /// Turns that the display showed and whose hooks did not arrive.
+  private var owedHooks = 0
+  /// One more turn can run with no change of the display: the runtime kept an item, or a
+  /// background job started the turn.
+  private var hidesNextTurn = false
+  /// The number of hooks that belong to turns from before each item.
+  private var earlierHooks: [String: Int] = [:]
 
-  /// A prompt that arrives now can wait in the runtime until this turn ends.
-  var isRunning: Bool { phase != .resting && !isCounted }
-
-  mutating func displayed(_ state: AgentDisplayState, end: () -> AgentTurnEnd) -> AgentTurnEnd? {
+  /// Returns how the turn ended when the display settles.
+  mutating func displayed(
+    _ state: AgentDisplayState, hookCounts: Bool = false, end: () -> AgentTurnEnd
+  ) -> AgentTurnEnd? {
     switch state {
     case .working:
-      if phase == .resting { (isCounted, sawHook) = (false, false) }
+      if phase == .resting {
+        owedHooks += 1
+        hidesNextTurn = false
+      }
       phase = .working
       return nil
     case .blocked:
-      guard phase != .resting else { return nil }
-      phase = .blocked
-      isCounted = false
+      if phase != .resting { phase = .blocked }
       return nil
     case .idle, .done:
       let previous = phase
       phase = .resting
       guard previous != .resting else { return nil }
-      owesHook = !sawHook
-      guard !isCounted else { return nil }
-      return previous == .blocked ? .interrupted : end()
+      let end = previous == .blocked ? .interrupted : end()
+      guard hookCounts else {
+        owedHooks = 0
+        earlierHooks = [:]
+        return end
+      }
+      // The runtime sends no hook for a turn that a person stopped.
+      if end == .interrupted {
+        passHook()
+        hidesNextTurn = false
+      }
+      // Only the last hook can be late. Without this limit, each lost hook would add one.
+      owedHooks = min(owedHooks, 1)
+      return end
     }
   }
 
-  mutating func hookEnded(_ turn: Turn, end: AgentTurnEnd) -> HookResult {
-    let key = turn.id.map { [turn.session, $0] }
-    if let key, countedTurns.contains(key) { return .old }
-    let isResting = phase == .resting
-    if isResting ? isCounted : turn.hasBackgroundWork && end != .interrupted {
-      if let key { countedTurns.insert(key) }
-      (isCounted, sawHook, owesHook) = (!isResting, false, false)
-      return .counted(end)
-    }
-    guard !isResting, !owesHook else {
-      owesHook = false
-      return .old
-    }
-    (isCounted, sawHook) = (false, true)
-    return .deferred
+  mutating func delivered(_ item: String) {
+    let hooks = max(owedHooks, phase != .resting || hidesNextTurn ? 1 : 0)
+    if hooks > 0 { earlierHooks[item] = hooks }
+  }
+
+  /// Returns the unread items that this turn cannot count for, or nil for a turn that the
+  /// tracker saw before.
+  mutating func hookEnded(_ turn: Turn, unread: (Set<String>) -> Set<String>) -> Set<String>? {
+    if let id = turn.id, !seenTurns.insert([turn.session, id]).inserted { return nil }
+    let kept = earlierHooks.isEmpty ? [] : unread(Set(earlierHooks.keys))
+    earlierHooks = earlierHooks.filter { kept.contains($0.key) }
+    passHook()
+    hidesNextTurn = turn.hasBackgroundWork || !kept.isEmpty
+    return kept
+  }
+
+  private mutating func passHook() {
+    earlierHooks = earlierHooks.filter { $0.value > 1 }.mapValues { $0 - 1 }
+    owedHooks = max(owedHooks - 1, 0)
   }
 }

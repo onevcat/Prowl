@@ -96,7 +96,10 @@
         try AgentNativeHookDecoder.decode(runtime: hooks.runtime, nativeEvent: "permission", payload: payload)
       }
       #expect(hooks.runtime.rawValue == "prowl-stub")
-      #expect(hooks.nativeEvents == ["start": .sessionStart, "permission": .needsInput, "end": .turnEnded])
+      #expect(
+        hooks.nativeEvents == [
+          "start": .sessionStart, "permission": .needsInput, "end": .turnEnded, "StopFailure": .turnEnded,
+        ])
     }
   }
 #endif

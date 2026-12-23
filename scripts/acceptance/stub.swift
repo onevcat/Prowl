@@ -171,7 +171,7 @@ final class Stub {
           try signal("permission")
         case "error", "done":
           render(action[1])
-          try signal("end")
+          try signal(action[1] == "error" ? "StopFailure" : "end")
         case "working", "idle": render(action[1])
         default: throw StubError.invalidAction(action)
         }

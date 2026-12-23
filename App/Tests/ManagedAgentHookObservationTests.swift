@@ -69,7 +69,11 @@ struct ManagedAgentHookObservationTests {
         callerAncestry: [generation], surfaceID: pane)
     }
     #expect(record("SessionStart", .sessionStart, cwd: "/tmp/project", session: "a") == .pending)
-    _ = store.updateEvidenceEpoch(surfaceID: pane, processGeneration: generation, sessionID: nil)
+    #expect(record("Stop", .turnEnded, cwd: "/tmp/project", session: "a") == .pending)
+    #expect(!store.hookNamesTurns(surfaceID: pane))
+    let update = store.updateEvidenceEpoch(surfaceID: pane, processGeneration: generation, sessionID: nil)
+    #expect(update.activatedHooks.map(\.event) == [.sessionStart, .turnEnded])
+    #expect(store.hookNamesTurns(surfaceID: pane))
 
     #expect(record("Stop", .turnEnded, cwd: "/tmp/project/sub", session: "a").isAccepted)
     let epoch = store.currentEvidenceEpoch(surfaceID: pane)
@@ -97,6 +101,7 @@ struct ManagedAgentHookObservationTests {
       let result = store.recordManagedHook(hook, callerAncestry: [generation], surfaceID: pane)
       #expect(result.isAccepted == (cwd == "/tmp/project"))
     }
+    #expect(!store.hookNamesTurns(surfaceID: pane))
   }
 
   @Test func epochInvalidationReportsTheSupersededEpoch() {
