@@ -144,6 +144,7 @@ class Instance(ProwlInstance):
         home = root / "home"
         self.stub = root / "prowl-stub"
         self.signal_before_input = {}
+        self.inline_panes = set()
         super().__init__(app, root, environment=dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
             ZDOTDIR=str(home),
@@ -282,6 +283,14 @@ class Instance(ProwlInstance):
         require(result.returncode == 0 and payload["ok"], payload)
         return payload["data"]
 
+    def launch_inline_stub(self, worktree):
+        # A resumed Profile has an inbox too. Only an unmanaged launch exercises inline delivery.
+        pane = self.run("create", "tab", "--worktree", worktree)["target"]["pane"]["id"]
+        self.inline_panes.add(pane)
+        self.run("send", "--no-wait", "--pane", pane, text='"$PROWL_STUB_ROOT/prowl-stub" --inline')
+        self.state(pane, "idle", "idle")
+        return pane
+
     def launch_stub(self, worktree, profile):
         created = self.run("create", "tab", "--worktree", worktree, "--profile", profile)
         pane = created["target"]["pane"]["id"]
@@ -305,6 +314,9 @@ class Instance(ProwlInstance):
                     continue
                 if agent.get("detection_reason") != f"osc.{reason}" or agent.get("screen_reason") != "screen.delegated":
                     continue
+                if pane in self.inline_panes:
+                    require(agent.get("agent_id") is None, agent)
+                    return agent
                 signals = agent["signals"]
                 if event:
                     last = signals.get("last", {})
@@ -324,7 +336,8 @@ class Instance(ProwlInstance):
             raise
 
     def send(self, pane, text):
-        self.signal_before_input[pane] = self.signal_time(pane)
+        if pane not in self.inline_panes:
+            self.signal_before_input[pane] = self.signal_time(pane)
         sent = self.run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
@@ -503,6 +516,7 @@ def validate(case):
                     del notices[alias]
                     events.append(["inbox.read", alias])
             elif op == "message":
+                require(case.get("trace") == "inline" and len(roles) == 1, "Inline delivery needs one unmanaged pane")
                 alias, target, text, status = args
                 require(role == "driver" and alias and alias not in messages and target in roles and text, action)
                 require(status in ("queued", "delivered"), action)
@@ -625,6 +639,11 @@ steps:
 """)
             (app.root / "brief.md").write_text("Brief verified.")
         worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
+        if self.case.get("trace") == "inline":
+            role, = self.case["roles"]
+            self.panes[role] = app.launch_inline_stub(worktree)
+            self.write_script(role)
+            return
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
         for role in self.case["roles"]:
             pane = app.launch_stub(worktree, "Acceptance")
@@ -694,8 +713,9 @@ steps:
         finally:
             db.close()
         require(held == set(self.held.values()), (held, self.held))
-        # Each stub starts from the Profile, so each pane has a record; a restart ends them all.
-        require({pane.upper() for pane in self.panes.values()} <= records.keys(), (records, self.panes))
+        # Only Profile launches have a record. An unmanaged stub must never acquire one.
+        for role, pane in self.panes.items():
+            require((pane.upper() in records) == (role in self.agent_ids), (records, self.panes))
         require(not self.restarted or all(state == "gone" for state, _ in records.values()), records)
         require(not self.restarted or not runs & {"running", "needs_attention"}, runs)
         require([(owner, json.loads(body)) for owner, body in items] ==

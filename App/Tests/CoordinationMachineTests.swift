@@ -124,7 +124,7 @@ private final class CoordinationHarness {
 
   let scenario: Scenario
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-  /// The current pane of each role. Each role is a Profile launch with an agent record that can resume (A6a).
+  /// The current pane of each role. Only Profile launches have a durable agent record.
   var bindings: [String: AgentDispatchBinding]
   var store: AgentDispatchStore?
   var states: [String: String] = [:]
@@ -152,7 +152,7 @@ private final class CoordinationHarness {
     self.launch = launch
     bindings = scenario.roles.reduce(into: [:]) { roles, role in
       var binding = launch(role)
-      binding.agentID = "agent-" + role
+      binding.agentID = scenario.trace == "inline" ? nil : "agent-" + role
       roles[role] = binding
     }
     for role in scenario.roles { states[role] = "idle" }

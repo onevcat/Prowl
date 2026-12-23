@@ -7,7 +7,8 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 
 - `delivery-states` covers the terminal states and caller checks introduced in T1.
 - `inbox-states` checks stored messages. See the dedicated trace below.
-- `message-states` closes and resumes a stub for inline delivery. It requires immediate delivery of two consecutive messages during work, queues one behind a permission prompt,
+- `message-states` runs a stub from a plain shell for inline delivery. It requires immediate
+  delivery of two consecutive messages during work, queues one behind a permission prompt,
   protects a draft, checks the size limit and drops undelivered messages at restart.
 - `two-workers` is a reduced recording of real agents. Do not edit it by hand: see the
   [live run](../../../../docs-ai/103-agent-teams/acceptance.md#live-run). The lead dispatches twice,
@@ -30,6 +31,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 
 | Field | Meaning |
 | --- | --- |
+| `trace` | Optional replay mode. `inline` launches a single worker without a Profile. `questions` and `nudges` use dedicated drivers. |
 | `roles` | Pane names in launch order. The last one has focus. The reserved role `driver` runs outside all panes. |
 | `scripts` | A map from role to input line to ordered actions. A delivery triggers its worker's `[Prowl] Task` line. |
 | `steps` | Ordered pairs of role and input line. Each line releases one turn. The runner waits for the preceding effect before sending the next line. |

@@ -197,6 +197,12 @@ class ScenarioTests(unittest.TestCase):
             with self.subTest(trigger=trigger), self.assertRaises(AssertionError):
                 run.validate(case)
 
+    def test_inline_messages_need_an_unmanaged_pane(self):
+        case = run.load_scenario("message-states")
+        del case["trace"]
+        with self.assertRaisesRegex(AssertionError, "unmanaged pane"):
+            run.validate(case)
+
     def test_queued_message_must_arrive_on_the_right_step(self):
         case = run.load_scenario("message-states")
         case["scripts"]["worker"]["answer"][1][1] = "ping"
