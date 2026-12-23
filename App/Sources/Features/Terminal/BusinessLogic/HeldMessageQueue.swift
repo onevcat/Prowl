@@ -308,10 +308,16 @@ final class HeldMessageQueue {
   private func turnEnded(
     _ target: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool = false, except waiting: Set<String> = []
   ) {
-    // A line on its way starts one more turn. The end of that turn counts.
+    guard let owner = inboxOwner(target) else { return }
     reclaimSpace(target)
-    guard !holds(target: target), !delivering.contains(target), let owner = inboxOwner(target) else { return }
-    advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, except: waiting)
+    // A line on its way starts one more turn. The end of that turn counts.
+    let counts = !holds(target: target) && !delivering.contains(target)
+    advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting)
+  }
+
+  /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
+  func taskDelivered(_ id: String, to target: String) {
+    turns[target]?.delivered(id, at: .now)
   }
 
   /// A task line is not an inbox item, so it stays unread here.
@@ -388,7 +394,7 @@ final class HeldMessageQueue {
       case .hold:
         return submitted
       case .delivered:
-        if message.isTask { turns[target]?.delivered(message.id, at: .now) }
+        if message.isTask { taskDelivered(message.id, to: target) }
         removeFirst(of: target)
         remove(message, exit: .delivered)
       case .discard(let cause):
@@ -518,12 +524,13 @@ final class HeldMessageQueue {
   /// A turn ends once, so a lock must not lose it. The write waits behind a delivery that the
   /// same lock stopped, because the turn counts only after that delivery.
   private func advanceObligations(
-    of owner: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool, except waiting: Set<String>
+    of owner: String, _ end: AgentTurnEnd, hasBackgroundWork: Bool, counts: Bool, except waiting: Set<String>
   ) {
     let failure = "Could not advance obligations at turn end."
     do {
       try store?.turnEnded(
-        for: owner, end, hasBackgroundWork: hasBackgroundWork, except: waiting, isSubmitted: pendingWrites.contains
+        for: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting,
+        isSubmitted: pendingWrites.contains
       ) { record, write in
         pendingWrites.save(id: "turn:" + record, onFailure: failure, write)
       }

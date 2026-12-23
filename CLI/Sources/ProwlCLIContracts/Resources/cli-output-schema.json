@@ -3835,6 +3835,27 @@
         }
       }
     },
+    "taskVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "assignment"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "assignment": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "submission": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "inboxItem": {
       "type": "object",
       "additionalProperties": false,
@@ -3883,25 +3904,11 @@
           "$ref": "#/$defs/questionReceipt"
         },
         "task": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "id",
-            "assignment"
-          ],
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "assignment": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "submission": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
+          "$ref": "#/$defs/taskVersion"
+        },
+        "undecided": {
+          "$ref": "#/$defs/taskVersion",
+          "required": ["submission"]
         }
       },
       "if": { "properties": { "kind": { "enum": ["accepted", "submission"] } } },

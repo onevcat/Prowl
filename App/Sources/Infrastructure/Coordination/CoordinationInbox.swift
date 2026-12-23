@@ -35,6 +35,15 @@ extension CoordinationStore {
   /// is obsolete when its obligation ends or starts the rule again.
   func unreadInbox(for agentID: String, forDelivery: Bool = false) throws -> [InboxItem] {
     let checked = forDelivery ? "('submission', 'no_action', 'reminder')" : "('reminder')"
+    func isCurrent(_ version: String) -> String {
+      """
+      (json_extract(header, '$.\(version).id') IS NULL OR EXISTS (SELECT 1 FROM dispatches
+        WHERE id = json_extract(inbox_items.header, '$.\(version).id')
+          AND state = iif(json_extract(inbox_items.header, '$.\(version).submission') IS NULL, 'pending', 'completed')
+          AND json_extract(binding, '$.task.assignment') = json_extract(inbox_items.header, '$.\(version).assignment')
+          AND json_extract(binding, '$.task.decision') IS NULL))
+      """
+    }
     return try database.run(
       """
       SELECT header FROM inbox_items
@@ -47,12 +56,8 @@ extension CoordinationStore {
           OR NOT EXISTS (SELECT 1 FROM nudges WHERE record_id = inbox_items.id))
         AND (json_extract(header, '$.kind') != 'reminder'
           OR EXISTS (SELECT 1 FROM nudges WHERE item_id = inbox_items.id))
-        AND (json_extract(header, '$.kind') NOT IN \(checked) OR json_extract(header, '$.task.id') IS NULL
-          OR EXISTS (SELECT 1 FROM dispatches
-            WHERE id = json_extract(inbox_items.header, '$.task.id')
-              AND state = iif(json_extract(inbox_items.header, '$.task.submission') IS NULL, 'pending', 'completed')
-              AND json_extract(binding, '$.task.assignment') = json_extract(inbox_items.header, '$.task.assignment')
-              AND json_extract(binding, '$.task.decision') IS NULL))
+        AND (json_extract(header, '$.kind') NOT IN \(checked)
+          OR \(isCurrent("task")) AND \(isCurrent("undecided")))
       ORDER BY rowid
       """, [agentID]
     ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }

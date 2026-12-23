@@ -63,14 +63,15 @@ extension CoordinationStore {
   private static let holder = "COALESCE(json_extract(d.binding, '$.agent_id'), '')"
 
   /// `agent` ended a turn. Each of its obligations moves one step or stays excused.
-  /// `waiting` has the items that the agent did not see. The runtime starts one more turn for
-  /// them, so only a question that is not one of them moves.
+  /// `counts` is false while a line is on its way to the agent. `waiting` has the items that the
+  /// agent did not see. The runtime starts one more turn for them, so only a question that is
+  /// not one of them moves. An excuse is valid at each end of a turn.
   /// `isSubmitted` names items that the agent has, although their delivery is not committed yet.
   /// `save` runs one obligation, now or after a lock. Each one stands alone: a missing body must
   /// not block a different obligation.
   func turnEnded(
     for agent: String, _ end: AgentTurnEnd = .finished, hasBackgroundWork: Bool = false,
-    except waiting: Set<String> = [], isSubmitted: (String) -> Bool = { _ in false },
+    counts: Bool = true, except waiting: Set<String> = [], isSubmitted: (String) -> Bool = { _ in false },
     save: (_ id: String, _ write: @escaping () throws -> Void) throws -> Void = { try $1() }
   ) throws {
     guard end != .interrupted else { return }
@@ -78,9 +79,10 @@ extension CoordinationStore {
     let questions = try waiting.compactMap { try inboxEntry(id: $0, for: agent)?.0.question }
     let unseen = Set(questions.flatMap { [$0.id, $0.parentID] })
     for obligation in try obligations(of: agent, hasBackgroundWork: hasBackgroundWork) {
-      guard waiting.isEmpty || obligation.kind == .question && !unseen.contains(obligation.record) else { continue }
       let hasNudge = obligation.hasNudge || obligation.progress?.nudge.map(isSubmitted) == true
-      guard let step = obligation.step(after: end, hasNudge: hasNudge) else { continue }
+      let isSeen = waiting.isEmpty || obligation.kind == .question && !unseen.contains(obligation.record)
+      guard let step = obligation.step(after: end, hasNudge: hasNudge), step == .clear || counts && isSeen
+      else { continue }
       do {
         try save(obligation.record) {
           // The obligation can change while this write waits for a lock.
@@ -241,9 +243,13 @@ extension CoordinationStore {
     else { return nil }
     guard obligation.kind == .held || excused.contains(row[0]) else { return nil }
     guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
-    let item = InboxItem(
+    var item = InboxItem(
       id: UUID().uuidString, kind: .noAction, sender: "Prowl", senderAgentID: holder, wake: true,
       task: .init(id: row[0], assignment: assignment, submission: nil))
+    if obligation.kind == .submission {
+      guard let task = try dispatch(id: obligation.record)?.binding?.task else { throw Failure.invalidRecord }
+      item.undecided = .init(id: obligation.record, assignment: task.assignment, submission: task.number)
+    }
     let cause: NudgeText.Cause =
       if failed { .runtimeError } else if obligation.kind == .held { .noResult } else { .undecided(obligation.record) }
     return TaskNotice(

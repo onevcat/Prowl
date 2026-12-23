@@ -202,6 +202,25 @@ struct NudgeTests {
     #expect(try agents.endTurn("lead").isEmpty)
   }
 
+  /// The report waited behind a draft of `top` while `lead` accepted the work.
+  @Test func aReportDoesNotWakeAfterTheDecision() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let parent = try agents.give("top", to: "lead")
+    let first = try agents.give("lead", to: "a", serves: parent)
+    _ = try agents.give("lead", to: "b", serves: parent)
+    try agents.finish(first, by: "a")
+    _ = try agents.endTurn("lead")
+    let report = try #require(try agents.endTurn("lead").first?.item)
+    #expect(report.task == .init(id: parent, assignment: 1, submission: nil))
+    #expect(report.undecided == .init(id: first, assignment: 1, submission: 1))
+    #expect(try storage.unreadInbox(for: "top", forDelivery: true).map(\.id) == [report.id])
+    let accept = TaskInput(action: .accept, id: first, assignment: 1, submission: 1)
+    _ = try agents.store.reviewTask(accept, caller: agents.pane("lead"))
+    #expect(try storage.unreadInbox(for: "top", forDelivery: true).isEmpty)
+    #expect(try storage.unreadInbox(for: "top").map(\.id) == [report.id])
+    #expect(try storage.readInbox(id: report.id, for: "top")?.item.state == .read)
+  }
+
   /// A person started `lead`, so no agent is above it.
   @Test func aSubmissionWithNoPartyAboveEndsWithNoNotice() throws {
     defer { try? FileManager.default.removeItem(at: root) }
@@ -274,6 +293,40 @@ struct NudgeTests {
     #expect(summary(try agents.endTurn("lead", except: ["q2"])) == ["lead reminder q1"])
     #expect(try agents.events("task.").isEmpty)
     #expect(try agents.endTurn("lead").count == 4)
+  }
+
+  @Test func anExcuseStartsTheRuleAgainAlsoWithAnUnseenItem() throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    let task = try agents.give("top", to: "lead")
+    _ = try agents.endTurn("lead")
+    #expect(try agents.endTurn("lead", hasBackgroundWork: true, except: ["m"]).isEmpty)
+    // A person stopped the job.
+    #expect(summary(try agents.endTurn("lead", .settled)) == ["lead reminder \(task)"])
+    // The wait for an answer starts and ends while an item is unread.
+    _ = try storage.ask(id: "q", from: (agents.pane("lead"), "Lead"), to: "b", taskID: task, text: "Why?")
+    #expect(try agents.endTurn("lead", except: ["m"]).isEmpty)
+    _ = try storage.replyToQuestion(id: "q", by: "b", sender: "B", text: "Because")
+    #expect(try agents.endTurn("lead", except: ["m"]).isEmpty)
+    #expect(summary(try agents.endTurn("lead")) == ["lead reminder \(task)"])
+    #expect(summary(try agents.endTurn("lead")) == ["top no_action \(task)"])
+  }
+
+  /// A person has a draft in the pane, so the line of an item waits in the queue.
+  @Test func anExcuseStartsTheRuleAgainAlsoWithALineOnItsWay() async throws {
+    defer { try? FileManager.default.removeItem(at: root) }
+    _ = try agents.give("top", to: "lead")
+    let pane = try hookedPane("lead")
+    pane.hook("1")
+    await pane.queue.flushAll()
+    pane.queue.attempt = { _ in .hold }
+    let item = InboxItem(id: "m", kind: .message, sender: "Top", wake: true)
+    try storage.enqueueInbox(item, for: "lead", body: "Hello")
+    pane.queue.offerNotice(.init(recipient: "lead", item: item, body: "Hello"))
+    pane.hook("2", hasJob: true)
+    pane.queue.attempt = { _ in .delivered }
+    await pane.queue.flushAll()
+    pane.hook("3")
+    #expect(try agents.events("task.").map { $0[0] } == ["task.nudged", "task.nudged"])
   }
 
   /// The display settles before Prowl gets the hook of the turn that follows the job.

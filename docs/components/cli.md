@@ -741,7 +741,8 @@ Tasks that were given with `--notify` have the same reminder. If you end a turn
 while you hold such a task, or while its submission waits for your decision, you
 get one `reminder` with the task ID. If you end the next turn with no result or no
 decision, the agent above you gets one `no_action` notice: the giver of the task
-that you hold, or the giver of the task that the submission serves. A turn that the
+that you hold, or the giver of the task that the submission serves. In the second
+case, `task` is that task and `undecided` names the submission. A turn that the
 runtime stops with an error, for example at a usage limit, gives no reminder. The
 giver of the held task gets the notice at once.
 

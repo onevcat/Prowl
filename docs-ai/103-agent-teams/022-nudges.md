@@ -146,7 +146,8 @@ An obligation is excused while one of these is true:
 
 If an obligation is excused at the end of a turn, its count starts again after
 the wait. This also applies to a question with a forwarded question. A5b kept the
-previous count.
+previous count. An unread item or a line on its way delays only nudges and notices.
+It does not delay this restart.
 
 **One nudge.** Each obligation has its own inbox item, because each one ends at a
 different time. The queue puts the items of one turn in one line, so the agent
@@ -200,7 +201,8 @@ version 7 into this table and drops `gate_id` and `reminded`.
 
 The events are `task.nudged`, `task.no_action` and `task.turn_failed`. The events of
 questions keep their names. A reminder or a notice whose reason ended does not wake
-its reader.
+its reader. For this check, a notice about a submission names both tasks: `task` is the
+task that is late, and `undecided` is the submission.
 
 ### Checks
 
