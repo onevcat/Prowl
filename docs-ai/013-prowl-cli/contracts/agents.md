@@ -70,8 +70,9 @@ Errors, in the order that Prowl checks them:
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
   session with `exact` confidence), `live` (the agent of the record still runs), `pane-live`
-  (`last_pane` exists again and hosts an agent; a `last_pane` with only a shell does not
-  refuse), `resuming` (another call resumes the same ID now; this call opens no pane),
+  (Prowl still detects an agent in `last_pane`. If the process just exited, retry after
+  the roster refreshes. A shell alone does not block a resume), `resuming` (another call
+  resumes the same ID now and this call opens no pane),
   `profile-deleted`, `runtime-changed` (the Profile now runs another runtime),
   `worktree-missing` (the worktree is gone, archived, archiving, or deleting), or
   `worktree-changed` (the path holds a worktree with another ID, root, or branch). A refusal

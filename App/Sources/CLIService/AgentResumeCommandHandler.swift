@@ -249,7 +249,8 @@ final class AgentResumeCommandHandler: CommandHandler {
   /// Refuses while the last pane of the record hosts an agent (an undone close).
   private func lastPaneRefusal(of record: AgentRecord) -> CommandResponse? {
     guard let lastPane = UUID(uuidString: record.lastPane), paneHostsAgent(lastPane) == true else { return nil }
-    return refused(.paneLive, "The last pane of the agent is open again and hosts an agent.")
+    return refused(
+      .paneLive, "Prowl still detects an agent in the last pane. If the process just exited, retry in a moment.")
   }
 
   private enum LaunchTarget {
