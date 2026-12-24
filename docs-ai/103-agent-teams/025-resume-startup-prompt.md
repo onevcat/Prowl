@@ -21,8 +21,9 @@ session. Prowl adds `-c check_for_update_on_startup=false` to `codex resume`.
 The Codex configuration reference gives this text for the key: "Check for Codex updates on startup
 (set to false only when updates are centrally managed)."
 ([Config Reference](https://learn.chatgpt.com/docs/config-file/config-reference), read on 2026-12-24.) The
-updates here are not centrally managed. The next Codex that a person starts still
-checks, so the person does not lose the notice.
+updates here are not centrally managed, so this is a limited exception for a resume in the background. A
+normal launch still checks as the configuration of the person says. A person who only resumes old sessions
+can get the notice late.
 
 Checks with the real Codex 0.179.0 in a private `CODEX_HOME` that knows version 0.180.0:
 
