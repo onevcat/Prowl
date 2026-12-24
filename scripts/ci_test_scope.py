@@ -1,4 +1,4 @@
-"""Select independent Mac jobs for a pull request. Always run source checks."""
+"""Select independent Mac jobs for a pull request."""
 
 import os
 import re
@@ -57,11 +57,25 @@ def acceptance(paths):
     return False
 
 
+def select_jobs(paths):
+    # Apply the former workflow filter to the whole diff. A mixed PR keeps its usual scope.
+    def ignored(path):
+        return (
+            path.startswith(("Mirror/iOS/", "Mirror/Android/", "docs-ai/"))
+            or path == "CHANGELOG.md"
+            or re.fullmatch(r"\.github/workflows/mirror-[^/]*\.yml", path)
+        )
+
+    if paths and all(map(ignored, paths)):
+        return dict(checks=False, app=False, cli=False, acceptance=False)
+    app, cli = jobs(paths)
+    return dict(checks=True, app=app, cli=cli, acceptance=acceptance(paths))
+
+
 if __name__ == "__main__":
     paths = changed_paths(os.environ.get("PR_BASE", ""))
-    app, cli = jobs(paths)
-    print(f"Compared {len(paths)} paths. Run app tests = {app}, CLI tests = {cli}.")
+    selected = select_jobs(paths)
+    print(f"Compared {len(paths)} paths. Selected jobs: {selected}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"app={str(app).lower()}", file=output)
-        print(f"cli={str(cli).lower()}", file=output)
-        print(f"acceptance={str(acceptance(paths)).lower()}", file=output)
+        for name, enabled in selected.items():
+            print(f"{name}={str(enabled).lower()}", file=output)
