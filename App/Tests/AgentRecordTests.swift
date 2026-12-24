@@ -743,7 +743,7 @@ struct AgentRecordTests {
 
   /// The pane hosts the agent of the record only when it reports the session of the record, and
   /// the record becomes live with the actor of the call, after the call left the router.
-  @Test func aResumeWaitsForTheSessionOfTheRecordAndASecondResumeIsRefused() async throws {
+  @Test func aResumeWaitsForTheSessionOfTheRecord() async throws {
     let fixture = try RecordFixture()
     let (agentID, _) = try fixture.goneRecord()
     let clock = TestClock()
@@ -757,11 +757,6 @@ struct AgentRecordTests {
     let pane = try #require(fixture.launchedPanes.first)
     #expect(fixture.manager.agentRecords.resumeProgress(agentID: agentID) == .waiting(surfaceID: pane))
 
-    let second = await handler.handle(envelope: RecordFixture.resume(agentID))
-    #expect(second.error?.code == CLIErrorCode.agentResumeRefused)
-    #expect(try second.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "resuming")
-    #expect(fixture.launchedPanes.count == 1)
-
     // An idle screen without the session, or another session, is no proof.
     fixture.state.onAgentEntryChanged?(try fixture.entry(pane, agent: .claude, session: "S2", .exact))
     fixture.state.onAgentEntryChanged?(try fixture.entry(pane, agent: .claude, session: "S1", .high))
@@ -774,21 +769,9 @@ struct AgentRecordTests {
     #expect(try fixture.events().last == ["agent.resumed", "cli:42", agentID])
   }
 
-  @Test func aResumeThatTimesOutOrWhoseAgentExitsLeavesTheRecordGoneAndThePaneOpen() async throws {
+  @Test func aResumeWhoseAgentExitsLeavesTheRecordGoneAndThePaneOpen() async throws {
     let fixture = try RecordFixture()
     let (agentID, _) = try fixture.goneRecord()
-    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock())
-
-    let timedOut = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
-    #expect(timedOut.error?.code == CLIErrorCode.agentResumeFailed)
-    let first = try #require(fixture.launchedPanes.first)
-    let details = try #require(try timedOut.error?.details?.decode(as: AgentsResumeErrorDetails.self))
-    #expect(details.cause == "timeout" && details.pane?.id == first.uuidString)
-    #expect(fixture.state.surfaceView(for: first) != nil)
-    #expect(!fixture.manager.agentRecords.isResuming(agentID))
-    // A late session in that pane does not take the record back.
-    fixture.state.onAgentEntryChanged?(try fixture.entry(first, agent: .claude, session: "S1", .exact))
-    #expect(fixture.manager.agentRecords.agentID(surfaceID: first) == nil)
 
     // The agent starts and exits without the session (a missing session file).
     let exiting = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock()) { pane in
@@ -797,10 +780,11 @@ struct AgentRecordTests {
       fixture.state.removeAgentEntryIfNeeded(surfaceID: pane)
     }
     let exited = await exiting.handle(envelope: RecordFixture.resume(agentID))
-    let second = try #require(fixture.launchedPanes.last)
-    let exitDetails = try #require(try exited.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+    let pane = try #require(fixture.launchedPanes.last)
+    let details = try #require(try exited.error?.details?.decode(as: AgentsResumeErrorDetails.self))
     #expect(exited.error?.code == CLIErrorCode.agentResumeFailed)
-    #expect(exitDetails.cause == "agent-exit" && exitDetails.pane?.id == second.uuidString)
+    #expect(details.cause == "agent-exit" && details.pane?.id == pane.uuidString)
+    #expect(fixture.state.surfaceView(for: pane) != nil && !fixture.manager.agentRecords.isResuming(agentID))
     #expect(try fixture.owner.agents(state: .live).isEmpty)
     #expect(try fixture.owner.agents(state: .gone).first?.id == agentID)
     #expect(try fixture.events().filter { $0[0] == "agent.resumed" }.isEmpty)

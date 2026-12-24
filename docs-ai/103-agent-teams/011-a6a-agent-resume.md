@@ -168,7 +168,8 @@ of existing rows and writes two new events.
   command fails with `AGENT_RESUME_FAILED`. Its details have the new pane ID and the cause.
   The record stays `gone`, its dispatches stay `interrupted`, and the pane stays open so that
   the caller can `prowl read` it. Prowl does not try again. An agent that ends after its session
-  report but before the command returns fails the same way.
+  report but before the command returns fails the same way. After a timeout, Prowl still waits for
+  the agent in that pane ([025](025-resume-startup-prompt.md#part-2-a-resume-that-timed-out-keeps-its-pane)).
 - **Store failure during the move.** When the new pane hosts the agent but the store does not take
   the move of a dispatch, the command tries the ones that are still interrupted two more times. If
   that fails too, it returns `AGENT_RESUME_FAILED` with the cause `dispatches-not-moved` and their

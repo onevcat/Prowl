@@ -73,6 +73,8 @@ final class AgentRecordBook {
     /// The caller of `agents resume`. The record becomes live after the call left the router.
     let actor: String
     var progress = ResumeProgress.waiting(surfaceID: nil)
+    /// The local processes of the pane while it does not host the agent of the record.
+    var processes: [LocalProcessGeneration] = []
   }
 
   private let store: CoordinationStore?
@@ -85,6 +87,8 @@ final class AgentRecordBook {
   var hasForegroundJob: (UUID, LocalProcessGeneration?) -> Bool = { _, _ in false }
   var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
+  /// The pane of a resume hosts the agent of the record (by ID), or cannot host it any more.
+  var resumeSettled: (String) -> Void = { _ in }
   private var live: [UUID: Live] = [:]
   private var resuming: [String: Resume] = [:]
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
@@ -172,15 +176,20 @@ final class AgentRecordBook {
   /// The local processes of the pane's agent (launch first). A known pid keeps its start time, so
   /// only a new pid reads the system.
   func noteProcesses(_ processes: [ProcessRef?], surfaceID: UUID) {
-    guard let record = live[surfaceID] else { return }
     var pids: [pid_t] = []
     for pid in processes.compactMap({ $0?.localPID }) where !pids.contains(pid) { pids.append(pid) }
-    let next = pids.compactMap { pid in
-      record.processes.first { $0.pid == pid }
-        ?? processStartDate(pid).map { LocalProcessGeneration(pid: pid, startedAt: $0) }
+    func generations(known: [LocalProcessGeneration]) -> [LocalProcessGeneration] {
+      let next = pids.compactMap { pid in
+        known.first { $0.pid == pid }
+          ?? processStartDate(pid).map { LocalProcessGeneration(pid: pid, startedAt: $0) }
+      }
+      return next.isEmpty ? known : next
     }
-    guard !next.isEmpty, next != record.processes else { return }
-    record.processes = next
+    if let record = live[surfaceID] {
+      record.processes = generations(known: record.processes)
+    } else if let agentID = waitingAgentID(in: surfaceID), let known = resuming[agentID]?.processes {
+      resuming[agentID]?.processes = generations(known: known)
+    }
   }
 
   /// True while a process of the gone record `agentID` still runs. A closed pane does not end its agent at
@@ -195,6 +204,11 @@ final class AgentRecordBook {
   /// A managed hook of the launch reported its session; Prowl accepts these only as `exact`.
   func hookReported(sessionID: String?, surfaceID: UUID) {
     guard let sessionID, !sessionID.isEmpty else { return }
+    if let agentID = waitingAgentID(in: surfaceID), resuming[agentID]?.processes.isEmpty == true,
+      let generation = launchGeneration(surfaceID)
+    {
+      resuming[agentID]?.processes = [generation]
+    }
     confirmResume(surfaceID: surfaceID, agent: nil, sessionID: sessionID, fromHook: true)
     guard let record = live[surfaceID] else { return }
     // The roster may have reported this launch before the hook confirmed its session.
@@ -300,10 +314,20 @@ final class AgentRecordBook {
     resuming[agentID]?.progress
   }
 
-  /// Releases the record after a resume succeeded or failed. A pane that did not host the
-  /// agent of the record in time keeps running without a record.
+  /// The suspended process in the pane that waits for the agent of the record.
+  func suspendedProcessOfResume(agentID: String) -> LocalProcessGeneration? {
+    resuming[agentID]?.processes.first { $0.isRunning && $0.isStopped }
+  }
+
+  /// Releases the record after a resume succeeded or failed. The process of a pane that did not host
+  /// the agent can still open the session, so the next resume waits for its exit.
   func endResume(agentID: String) {
-    resuming.removeValue(forKey: agentID)
+    guard let resume = resuming.removeValue(forKey: agentID), !resume.processes.isEmpty else { return }
+    lastProcesses[agentID] = resume.processes
+  }
+
+  private func waitingAgentID(in surfaceID: UUID) -> String? {
+    resuming.first { $0.value.progress == .waiting(surfaceID: surfaceID) }?.key
   }
 
   /// The pane of a resume hosts the agent of the record when the detector (for the runtime of
@@ -321,14 +345,19 @@ final class AgentRecordBook {
     } catch {
       agentRecordLogger.warning("Could not store the resume of an agent.", error: error)
       resuming[agentID]?.progress = .failed(surfaceID: surfaceID, .storeFailed)
+      resumeSettled(agentID)
       return
     }
-    live[surfaceID] = Live(
+    let record = Live(
       id: agentID, agent: resume.agent, started: true, sessionID: sessionID, hookOwnsSession: fromHook)
-    live[surfaceID]?.awaitingDelivery = true
-    live[surfaceID]?.awaitingDispatches = true
+    record.processes = resume.processes
+    record.awaitingDelivery = true
+    record.awaitingDispatches = true
+    live[surfaceID] = record
     lastProcesses.removeValue(forKey: agentID)
+    resuming[agentID]?.processes = []
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
+    resumeSettled(agentID)
   }
 
   /// Even when retries ran out, the tasks that committed belong in the new pane.
@@ -389,6 +418,7 @@ final class AgentRecordBook {
       })?.key
     else { return }
     resuming[agentID]?.progress = .failed(surfaceID: surfaceID, failure)
+    resumeSettled(agentID)
   }
 
   // MARK: - Session

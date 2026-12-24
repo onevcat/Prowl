@@ -1541,6 +1541,34 @@ class RecoveryReplay(InboxCommands):
         self.command("other", ["prowl", "task", "accept", task, "--assignment", "1", "--submission", "1"])
         self.command("other", ["message", "This version", "--reply", question])
         require((app.logs / pane / "input").read_bytes().count(b"\x1b[200~[Prowl]") == 1, "Repeated recovery")
+        self.check_startup_prompt("other")
+
+    def check_startup_prompt(self, role):
+        """A resume that stops at a prompt keeps its pane after the timeout, and a restart forgets it."""
+        app, agent = self.app, self.agent_ids[role]
+        prompt = app.root / "startup-prompt"
+        prompt.touch()
+        app.run("close", self.panes[role], "--force")
+
+        def timed_out(seconds):
+            details = app.run("agents", "resume", agent, "--timeout", str(seconds), error="AGENT_RESUME_FAILED")["details"]
+            require(details["cause"] == "timeout", details)
+            require(agent in [item["agent_id"] for item in app.run("agents", "--gone")["gone"]], details)
+            return details["pane"]["id"]
+
+        # The closed pane keeps its process for the undo time of Ghostty, and the resume waits for its exit.
+        first = timed_out(15)
+        require(timed_out(2) == first, "The second resume opened a pane")
+        app.stop()
+        app.start()
+        pane = timed_out(5)
+        require(pane != first, pane)
+        prompt.unlink()
+        app.run("key", "--pane", pane, "enter")
+        wait_for("Late roster entry", lambda: any(
+            a["id"] == pane and a["agent_id"] == agent for a in app.run("agents")["agents"]))
+        self.panes[role] = pane
+        self.command(role, ["prowl", "inbox"])
 
     def read_delivery(self, owner, kind):
         def delivered():
