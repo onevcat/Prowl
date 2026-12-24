@@ -192,7 +192,7 @@ command is useful alone.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Stub agent and the acceptance runner | M–L | — | [Merged, #1255](003-stub-acceptance.md) |
+| T1 | Stub agent and the acceptance runner | M–L | — | [Merged, #1255](003-stub-acceptance.md), [acceptance check on every PR, #1323](https://github.com/onevcat/Prowl/pull/1323) |
 | A1a | `prowl worktree create` | L | — | [Merged, #1252][A1a-review] |
 | A1b | `prowl worktree archive` | L | A1a | [Merged, #1253][A1b-review] |
 | A2 | Messages to a working agent | S–M | T1 | [Merged, #1260](008-a2-agent-messages.md) |
@@ -202,10 +202,10 @@ command is useful alone.
 | A4b | Tasks: IDs, more than one for each pane | L | A4a, T2 | [Merged, #1272](012-addressed-tasks.md) |
 | A4c | Adjudication, facts, and versions | M | A4b | [Merged, #1275 and #1278](015-task-adjudication.md) |
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Merged, #1281, #1287 and #1289](017-inbox.md) |
-| A5b | Questions | S–M | A5a | [Ask, reply and withdraw (#1293), forward and handle no answer (#1301)](019-questions.md) |
+| A5b | Questions | S–M | A5a | [Merged, #1293 and #1301](019-questions.md) |
 | A5c | The nudge and excused obligations | M | A5b | [Merged, #1307 and #1310](022-nudges.md) |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md), [suspended agent fix, #1319](024-suspended-agent.md), [startup prompts, #1322 and #1325](025-resume-startup-prompt.md), [notice after a quit, #1326](028-stopped-agents-notice.md), [recovery counts, #1327](027-recovery-counts.md) |
-| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Merged, #1314 and #1315](023-agent-redelivery.md), [interrupted tasks #1324](026-interrupted-tasks.md) |
+| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Merged, #1314 and #1315](023-agent-redelivery.md), [interrupted tasks, #1324](026-interrupted-tasks.md) |
 | T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 
