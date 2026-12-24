@@ -321,7 +321,9 @@ Starts the agent of a gone record again in its native session. Prowl opens a bac
 tab in the worktree of the record and starts the Profile with its **current** settings: a
 model or an argument that you changed since the first launch applies. Claude Code gets
 `--resume <session>`, Codex gets `codex resume … <session>`; other runtimes have no resume
-form and return `AGENT_RESUME_UNSUPPORTED`. The record keeps its `agent_id` and becomes live
+form and return `AGENT_RESUME_UNSUPPORTED`. A Codex resume does not check for updates, because
+the update prompt would hold the session back: Prowl adds `-c check_for_update_on_startup=false`.
+To get the prompt on a resume too, set the key to `true` in the arguments of the Profile. The record keeps its `agent_id` and becomes live
 in the new pane.
 
 ```bash
