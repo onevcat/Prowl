@@ -32,7 +32,7 @@ func write(_ text: String) {
 }
 
 final class Stub {
-  let cli: String
+  let cli: String?
   // A resumed stub keeps the session of its record (`prowl agents resume`, docs-ai 103 A6a).
   let session = CommandLine.arguments.firstIndex(of: "--resume").flatMap {
     CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil
@@ -45,7 +45,7 @@ final class Stub {
   var turn = 0
 
   init() throws {
-    cli = try required("PROWL_STUB_CLI")
+    cli = try CommandLine.arguments.contains("--inline") ? nil : required("PROWL_STUB_CLI")
     let root = URL(fileURLWithPath: try required("PROWL_STUB_ROOT"))
     let pane = try required("PROWL_PANE_ID")
     log = root.appendingPathComponent("logs/\(pane)")
@@ -55,6 +55,7 @@ final class Stub {
   }
 
   func command(_ args: [String], input: Data? = nil, expectFailure: Bool = false, output name: String = "commands.jsonl") throws {
+    guard let cli else { throw StubError.missingEnvironment("PROWL_STUB_CLI") }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: cli)
     process.arguments = args
@@ -81,6 +82,7 @@ final class Stub {
   }
 
   func signal(_ event: String) throws {
+    guard cli != nil else { return }
     let data = try JSONSerialization.data(withJSONObject: [
       "hook_event_name": event, "session_id": session, "prompt_id": String(turn),
       "cwd": FileManager.default.currentDirectoryPath,
@@ -122,7 +124,13 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     turn += 1
-    let commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
+    // A recovered pointer can arrive before the runner learns the new pane ID.
+    let commands: [String: [[String]]]
+    if CommandLine.arguments.contains("--resume") && !FileManager.default.fileExists(atPath: script.path) {
+      commands = ["[Prowl] Task": [["state", "working"]]]
+    } else {
+      commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
+    }
     var trigger = String(text.prefix { !$0.isNewline })
     // The runner controls when to read. An explicit script can try a forged ID.
     if trigger.hasPrefix("[Prowl] Run prowl inbox read "), commands[trigger] == nil {

@@ -73,7 +73,7 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
   }
 
   struct Assignment: Codable, Equatable, Sendable {
-    let giver: String
+    var giver: String
     let body: String
     var assignment: Int
     var assignedAt: Date?
@@ -227,6 +227,7 @@ typealias AgentDispatchObservationStream = AsyncStream<AgentDispatchObservation>
 /// not resumable, or that changed meanwhile, is in neither list.
 nonisolated struct AgentDispatchResumption: Equatable, Sendable {
   var moved: [String] = []
+  var assignments: [InboxItem.TaskVersion] = []
   /// Still not in the new pane, because the store failed.
   var failed: [String] = []
   /// False when the store could not list the dispatches, or the new pane was not found.
@@ -243,6 +244,8 @@ final class AgentDispatchStore {
     var serves: String?
     var noticeRecipient: String?
     var activeEvidence: AgentDispatchTerminalEvidence?
+    // Rebinding can precede the roster, the final retry and admission to the pane's queue.
+    var awaitingResumedAssignment: Int?
     var subscribers: [UUID: AgentDispatchObservationStream.Continuation] = [:]
   }
 
@@ -326,6 +329,15 @@ final class AgentDispatchStore {
     self.now = now
     self.makeID = makeID
     self.coalescingClock = coalescingClock
+    coordination?.didResumeGiver = { [weak self] ids, giver in
+      // Refresh cached bindings synchronously after commit, before any reader can use the old pane.
+      guard let self else { return }
+      for id in ids {
+        guard let snapshot = entries[id]?.snapshot, var binding = snapshot.binding else { continue }
+        binding.task?.giver = giver
+        entries[id]?.snapshot = AgentDispatchSnapshot(record: snapshot.record, binding: binding)
+      }
+    }
   }
 
   static func live(baseDirectory: URL) -> AgentDispatchStore {
@@ -836,6 +848,15 @@ final class AgentDispatchStore {
     return snapshot.record.state == .pending && deferred[id] == nil
   }
 
+  func awaitsResumedPointer(_ id: String, assignment: Int) -> Bool {
+    entries[id]?.awaitingResumedAssignment == assignment
+  }
+
+  func submittedResumedPointer(_ id: String, assignment: Int) {
+    guard awaitsResumedPointer(id, assignment: assignment) else { return }
+    entries[id]?.awaitingResumedAssignment = nil
+  }
+
   func dropPointer(id: String, cause: String) {
     guard isPendingTask(id), let snapshot = entries[id]?.snapshot else { return }
     if cause == HeldMessageQueue.unconfirmedCause {
@@ -960,6 +981,7 @@ final class AgentDispatchStore {
     var entry = entries[dispatchID] ?? Entry(snapshot: snapshot, prompt: nil, activeEvidence: nil)
     entry.snapshot = snapshot
     entry.activeEvidence = nil
+    entry.awaitingResumedAssignment = binding.task?.assignment
     entries[dispatchID] = entry
     if !issuanceOrder.contains(dispatchID) { issuanceOrder.append(dispatchID) }
     return snapshot
@@ -990,8 +1012,11 @@ final class AgentDispatchStore {
     }
     for id in ids {
       do {
-        try rebind(dispatchID: id, .resume(pane), actor: actor)
+        let snapshot = try rebind(dispatchID: id, .resume(pane), actor: actor)
         result.moved.append(id)
+        if let task = snapshot.binding?.task {
+          result.assignments.append(.init(id: id, assignment: task.assignment, submission: nil))
+        }
       } catch AgentDispatchStoreError.sourceMismatch, AgentDispatchStoreError.alreadyTerminal {
         // A workflow step, or a dispatch that changed since the query.
       } catch {

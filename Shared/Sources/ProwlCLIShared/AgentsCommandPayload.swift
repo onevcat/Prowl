@@ -217,6 +217,7 @@ public struct AgentsResumePayload: Codable, Equatable {
   public let runtime: String
   public let sessionID: String
   public let profile: AgentsResumeProfile
+  public let dispatchIDs: [String]?
 
   enum CodingKeys: String, CodingKey {
     case agentID = "agent_id"
@@ -224,6 +225,7 @@ public struct AgentsResumePayload: Codable, Equatable {
     case runtime
     case sessionID = "session_id"
     case profile
+    case dispatchIDs = "dispatch_ids"
   }
 
   public init(
@@ -231,13 +233,15 @@ public struct AgentsResumePayload: Codable, Equatable {
     pane: AgentsResumePane,
     runtime: String,
     sessionID: String,
-    profile: AgentsResumeProfile
+    profile: AgentsResumeProfile,
+    dispatchIDs: [String]? = nil
   ) {
     self.agentID = agentID
     self.pane = pane
     self.runtime = runtime
     self.sessionID = sessionID
     self.profile = profile
+    self.dispatchIDs = dispatchIDs
   }
 }
 

@@ -123,9 +123,10 @@ event log, so a nudge that must not come fails the step. The items of one turn m
 arrive in one line. The trace also ends one turn with an error of the runtime. See
 [022](022-nudges.md).
 
-`message-states` uses a resumed stub without an inbox to cover inline delivery. Swift exercises the message handler and persistent
-queue with simulated input readiness and delivery. The real-pane runner checks the bytes
-of each paste and Enter, the protected input, and the source of each event.
+`message-states` starts a stub in a plain shell without a Profile, managed hooks or an inbox.
+Swift exercises the message handler and persistent queue with simulated input readiness and delivery.
+The real-pane runner checks the bytes of each paste and Enter, the protected input, and the
+source of each event.
 
 `two-workers` is a reduced recording of a live run. The lead uses `--notify` and ends its
 turn. Each answer wakes it with a different pointer. When it reads a notice, the runner checks

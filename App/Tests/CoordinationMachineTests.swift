@@ -124,7 +124,7 @@ private final class CoordinationHarness {
 
   let scenario: Scenario
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-  /// The current pane of each role. Each role is a Profile launch with an agent record that can resume (A6a).
+  /// The current pane of each role. Only Profile launches have a durable agent record.
   var bindings: [String: AgentDispatchBinding]
   var store: AgentDispatchStore?
   var states: [String: String] = [:]
@@ -152,7 +152,7 @@ private final class CoordinationHarness {
     self.launch = launch
     bindings = scenario.roles.reduce(into: [:]) { roles, role in
       var binding = launch(role)
-      binding.agentID = "agent-" + role
+      binding.agentID = scenario.trace == "inline" ? nil : "agent-" + role
       roles[role] = binding
     }
     for role in scenario.roles { states[role] = "idle" }
@@ -809,13 +809,12 @@ private final class ScenarioMessages {
       let unread = try store.unreadInbox(for: worker)
       let pane = UUID()
       let queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
-      queue.checkpoint = InboxCheckpoint(.restore)
       var lines: [String] = []
       queue.attempt = { message in
         lines.append(message.text)
         return .delivered
       }
-      queue.restoreStubInbox(worker, at: pane)
+      try queue.restoreInbox(worker, at: pane, moved: [])
       #expect(store.inboxOwner(at: pane) == worker)
       await queue.flushAll()
       #expect(lines == (unread.isEmpty ? [] : [InboxPointer.line(unread.map(\.id))]))

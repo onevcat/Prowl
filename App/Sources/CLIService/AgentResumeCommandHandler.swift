@@ -108,7 +108,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     else {
       return failure(
         code: CLIErrorCode.agentResumeUnsupported,
-        message: "The runtime '\(record.runtime)' of the agent has no resume form.")
+        message: "The runtime '\(record.runtime)' of the agent has no resume form. The giver can use prowl task move.")
     }
     guard let sessionID = record.sessionID else {
       return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
@@ -176,13 +176,18 @@ final class AgentResumeCommandHandler: CommandHandler {
   ) async -> CommandResponse {
     var waitedMilliseconds = 0
     var dispatchRetries = Self.dispatchRetries
+    var moved: [String] = []
+    var assignments: [InboxItem.TaskVersion] = []
+    defer { records.dispatchesResumed(agentID: record.id, moved: assignments) }
     while true {
       switch records.resumeProgress(agentID: record.id) {
       case .hosted(let pane):
         // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
         let resumption = resumeDispatches(record.id, pane, CoordinationStore.actor)
+        moved.append(contentsOf: resumption.moved)
+        assignments.append(contentsOf: resumption.assignments)
         guard !resumption.isComplete else {
-          return success(record: record, profile: profile, sessionID: sessionID, pane: pane)
+          return success(record: record, profile: profile, sessionID: sessionID, pane: pane, moved: moved)
         }
         guard dispatchRetries > 0 else { return dispatchesNotMoved(resumption, pane: pane) }
         dispatchRetries -= 1
@@ -269,13 +274,16 @@ final class AgentResumeCommandHandler: CommandHandler {
     }
   }
 
-  private func success(record: AgentRecord, profile: AgentProfile, sessionID: String, pane: UUID) -> CommandResponse {
+  private func success(
+    record: AgentRecord, profile: AgentProfile, sessionID: String, pane: UUID, moved: [String]
+  ) -> CommandResponse {
     let payload = AgentsResumePayload(
       agentID: record.id,
       pane: AgentsResumePane(id: pane.uuidString, handle: paneHandle(pane)),
       runtime: record.runtime,
       sessionID: sessionID,
-      profile: AgentsResumeProfile(id: profile.id.uuidString, name: profile.name)
+      profile: AgentsResumeProfile(id: profile.id.uuidString, name: profile.name),
+      dispatchIDs: moved
     )
     do {
       return try CommandResponse(

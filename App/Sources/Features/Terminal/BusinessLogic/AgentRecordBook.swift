@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 private let agentRecordLogger = ProwlLogger("AgentRecords")
 
@@ -46,6 +47,9 @@ final class AgentRecordBook {
     /// Reports can repeat or cycle through sessions before a lock clears.
     var pendingSession: PendingSession?
     var processes: [LocalProcessGeneration] = []
+    // A resumed launch waits for dispatch settlement and a matching roster entry, in either order.
+    var awaitingDelivery = false
+    var moved: [InboxItem.TaskVersion]?
 
     init(
       id: String, agent: DetectedAgent, started: Bool = false, sessionID: String? = nil, hookOwnsSession: Bool = false
@@ -75,6 +79,8 @@ final class AgentRecordBook {
   private let now: @MainActor () -> Date
   private let makeID: @MainActor () -> String
   private let processStartDate: @MainActor (pid_t) -> Date?
+  var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
+  var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   private var live: [UUID: Live] = [:]
   private var resuming: [String: Resume] = [:]
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
@@ -140,7 +146,12 @@ final class AgentRecordBook {
     if let exactSession {
       confirmResume(surfaceID: entry.surfaceID, agent: entry.agent, sessionID: exactSession, fromHook: false)
     }
-    guard let record = live[entry.surfaceID], record.agent == entry.agent else { return }
+    guard let record = live[entry.surfaceID] else { return }
+    guard record.agent == entry.agent else {
+      dropDelivery(record, cause: HeldMessageQueue.agentGoneCause)
+      return
+    }
+    deliverIfReady(record, at: entry.surfaceID)
     if record.hookOwnsSession {
       writeSession(of: record)
     } else if let exactSession {
@@ -283,8 +294,41 @@ final class AgentRecordBook {
     }
     live[surfaceID] = Live(
       id: agentID, agent: resume.agent, started: true, sessionID: sessionID, hookOwnsSession: fromHook)
+    live[surfaceID]?.awaitingDelivery = true
     lastProcesses.removeValue(forKey: agentID)
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
+  }
+
+  /// Even when retries ran out, the tasks that committed belong in the new pane.
+  func dispatchesResumed(agentID: String, moved: [InboxItem.TaskVersion]) {
+    guard case .hosted(let pane) = resuming[agentID]?.progress, let record = live[pane], record.id == agentID
+    else { return }
+    record.moved = moved
+    deliverIfReady(record, at: pane)
+  }
+
+  private func deliverIfReady(_ record: Live, at pane: UUID) {
+    guard record.awaitingDelivery, let moved = record.moved, let agent = rosterAgent(pane) else { return }
+    guard agent == record.agent else {
+      dropDelivery(record, cause: HeldMessageQueue.agentGoneCause)
+      return
+    }
+    pendingWrites.save(id: "restore:" + pane.uuidString, onFailure: "Could not restore the agent inbox.") {
+      [weak self] in
+      guard let self, live[pane] === record, record.awaitingDelivery, rosterAgent(pane) == record.agent else { return }
+      try restoreInbox(record.id, pane, moved)
+      record.awaitingDelivery = false
+      record.moved = nil
+    }
+  }
+
+  private func dropDelivery(_ record: Live, cause: String) {
+    guard record.awaitingDelivery, let store else { return }
+    record.awaitingDelivery = false
+    record.moved = nil
+    pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
+      try store.event("agent.redelivery_dropped", id: record.id, actor: cause)
+    }
   }
 
   private func failResume(surfaceID: UUID, _ failure: ResumeFailure) {
@@ -323,8 +367,9 @@ final class AgentRecordBook {
     if !record.processes.isEmpty { lastProcesses[record.id] = record.processes }
   }
 
-  private func removeLiveRecord(at surfaceID: UUID) -> Live? {
+  private func removeLiveRecord(at surfaceID: UUID, cause: String = HeldMessageQueue.agentGoneCause) -> Live? {
     guard let record = live.removeValue(forKey: surfaceID) else { return nil }
+    dropDelivery(record, cause: cause)
     store?.locateInbox(agentID: record.id, at: nil)
     writeSession(of: record)
     rememberProcesses(of: record)
@@ -332,7 +377,8 @@ final class AgentRecordBook {
   }
 
   private func retire(_ surfaceID: UUID, reason: Record.GoneReason) {
-    guard let record = removeLiveRecord(at: surfaceID) else { return }
+    let cause = reason == .paneClosed ? HeldMessageQueue.paneClosedCause : HeldMessageQueue.agentGoneCause
+    guard let record = removeLiveRecord(at: surfaceID, cause: cause) else { return }
     saveRetirement(id: record.id, reason: reason, launch: record)
   }
 

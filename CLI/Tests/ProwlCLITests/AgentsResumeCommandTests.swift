@@ -9,6 +9,12 @@ import XCTest
 
 /// `prowl agents resume <agent-id>` (docs-ai 103 A6a).
 final class AgentsResumeCommandTests: XCTestCase {
+  func testHelpExplainsRecovery() {
+    let help = AgentsResumeCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    XCTAssertTrue(help.contains("dispatch_ids lists only dispatches held by this agent"), help)
+    XCTAssertTrue(help.contains("giver permissions"), help)
+  }
+
   func testResumeIsASubcommandOfAgentsWithATimeout() throws {
     let parsed = try XCTUnwrap(try AgentsCommand.parseAsRoot(["resume", "A1", "--json"]) as? AgentsResumeCommand)
     XCTAssertEqual(parsed.agentID, "A1")
@@ -38,6 +44,7 @@ final class AgentsResumeCommandTests: XCTestCase {
       Resumed agent A1 in p7 (6E1A2A10-D99F-4E3F-920C-D93AA3C05764)
         runtime: claude  session=8d1f6936
         profile: Reviewer (current settings)
+        resumed dispatches: D1, D2
       """)
     let refused = CommandError(
       code: CLIErrorCode.agentResumeRefused, message: "Another call resumes this agent now.",
@@ -68,6 +75,10 @@ final class AgentsResumeCommandTests: XCTestCase {
     XCTAssertTrue(data.contains(#""settings":"current""#))
     let success = #"{"ok":true,"command":"agents.resume","schema_version":"prowl.cli.agents.resume.v1","data":"#
     try assert(success + data + "}", valid: true)
+    let legacy = data.replacingOccurrences(of: #""dispatch_ids":["D1","D2"],"#, with: "")
+    try assert(success + legacy + "}", valid: true)
+    XCTAssertNil(try JSONDecoder().decode(AgentsResumePayload.self, from: Data(legacy.utf8)).dispatchIDs)
+    try assert(success + data.replacingOccurrences(of: "D2", with: "D1") + "}", valid: false)
     try assert(success + data.replacingOccurrences(of: #""handle":7"#, with: #""handle":null"#) + "}", valid: true)
     try assert(success + data.replacingOccurrences(of: #""current""#, with: #""original""#) + "}", valid: false)
     try assert(success + data.replacingOccurrences(of: #","session_id":"8d1f6936""#, with: "") + "}", valid: false)
@@ -102,7 +113,7 @@ final class AgentsResumeCommandTests: XCTestCase {
 
   private let payload = AgentsResumePayload(
     agentID: "A1", pane: .init(id: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", handle: 7), runtime: "claude",
-    sessionID: "8d1f6936", profile: .init(id: "P1", name: "Reviewer"))
+    sessionID: "8d1f6936", profile: .init(id: "P1", name: "Reviewer"), dispatchIDs: ["D1", "D2"])
 
   private func encoded(_ value: some Encodable) throws -> String {
     let encoder = JSONEncoder()

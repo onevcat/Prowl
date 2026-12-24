@@ -46,23 +46,38 @@ final class HeldMessageQueue {
   weak var tasks: AgentDispatchStore?
   #if DEBUG
     var checkpoint = InboxCheckpoint.privateInstance()
-
-    /// The fixture supplies only the authenticated, resumed stub's location.
-    /// Backlog delivery then uses the same queue and input protection as a new item.
-    func restoreStubInbox(_ agentID: String, at pane: UUID) {
-      guard checkpoint?.stage == .restore, let store, store.inboxOwner(at: pane) == nil else { return }
-      store.locateInbox(agentID: agentID, at: pane)
-      do {
-        for item in try store.unreadInbox(for: agentID, forDelivery: true) where item.wake {
-          var pointer = InboxPointer.message(item, recipient: agentID, target: pane.uuidString)
-          pointer.isReminder = item.state == .delivered
-          try enqueue(pointer)
-        }
-      } catch {
-        heldMessageLogger.warning("Could not queue the stub inbox.", error: error)
-      }
-    }
   #endif
+
+  /// Take one snapshot before publishing the location. A locked read retries without ever pasting twice.
+  func restoreInbox(_ agentID: String, at pane: UUID, moved: [InboxItem.TaskVersion]) throws {
+    guard let store else { return }
+    let target = pane.uuidString
+    let unread = try store.unreadInbox(for: agentID, forDelivery: true)
+    var pointers = moved.compactMap { version -> Message? in
+      // A return while the roster was catching up already has its own pointer.
+      let id = version.id
+      guard let item = tasks?.snapshot(dispatchID: id), item.record.state == .pending,
+        let binding = item.binding, binding.agentID == agentID, binding.surfaceID == pane,
+        let task = binding.task, task.assignment == version.assignment
+      else { return nil }
+      return Message(
+        id: id, sender: task.giver, target: target,
+        text: AgentDispatchPrompt.pointer(id: id, assignment: task.assignment),
+        isTask: true, assignment: task.assignment, isRedelivery: true)
+    }
+    for item in unread where item.wake {
+      var pointer = InboxPointer.message(item, recipient: agentID, target: target)
+      pointer.isReminder = item.state == .delivered
+      pointer.isRedelivery = true
+      pointers.append(pointer)
+    }
+    store.locateInbox(agentID: agentID, at: pane)
+    guard !pointers.isEmpty else { return }
+    dueReminders[target, default: []].append(contentsOf: pointers)
+    admitReminders(target)
+    startRetrying()
+    flushSoon(target)
+  }
 
   var delivering: Set<String> = []
   var hasUnconfirmedInput: @MainActor (TabTarget) -> Bool = { _ in false }
@@ -161,6 +176,7 @@ final class HeldMessageQueue {
     do {
       let unread = try owner.map { Set(try store.unreadInbox(for: $0, forDelivery: true).map(\.id)) } ?? []
       func obsolete(_ entry: Message) -> Bool {
+        if entry.isTask { return tasks?.isPendingTask(entry.id, assignment: entry.assignment) != true }
         guard let recipient = entry.recipient else { return false }
         return recipient != owner || !unread.contains(entry.id)
       }
@@ -394,7 +410,7 @@ final class HeldMessageQueue {
       case .hold:
         return submitted
       case .delivered:
-        if message.isTask { taskDelivered(message.id, to: target) }
+        if message.isTask { taskSubmitted(message) }
         removeFirst(of: target)
         remove(message, exit: .delivered)
       case .discard(let cause):
@@ -409,6 +425,12 @@ final class HeldMessageQueue {
     return submitted
   }
 
+  private func taskSubmitted(_ message: Message) {
+    tasks?.submittedResumedPointer(message.id, assignment: message.assignment)
+    if message.isRedelivery { recordRedelivery(message.target) }
+    taskDelivered(message.id, to: message.target)
+  }
+
   /// nil means the target is still busy. A discarded paste stays unread and is
   /// never typed twice in this pane, even if the user empties the composer.
   private func submitBatch(_ batch: [Message]) async -> [String]? {
@@ -418,7 +440,7 @@ final class HeldMessageQueue {
     let silent = silentNotices(for: target)
     let pointer = Message(
       id: first.id, sender: first.sender, target: target, text: InboxPointer.line(ids + silent.map(\.id)),
-      recipient: first.recipient)
+      recipient: first.recipient, isRedelivery: batch.contains(where: \.isRedelivery))
     submitting[target] = Set(ids)
     defer { submitting[target] = nil }
     let result = await attempt(pointer)
@@ -431,9 +453,13 @@ final class HeldMessageQueue {
     case .discard, .delivered:
       for _ in batch { removeFirst(of: target) }
       guard result == .delivered else {
+        if case .discard(let cause) = result, pointer.isRedelivery {
+          recordRedelivery(target, droppedBecause: cause)
+        }
         finishSilent(silent, submitted: false)
         return []
       }
+      if pointer.isRedelivery { recordRedelivery(target) }
       #if DEBUG
         checkpoint?.reached(.submitted)
       #endif
@@ -495,7 +521,10 @@ final class HeldMessageQueue {
   }
 
   private func recordSubmission(_ pointer: Message) {
-    guard !pointer.isReminder else { return }
+    if pointer.isReminder {
+      if pointer.isRedelivery { turns[pointer.target]?.delivered(pointer.id, at: .now) }
+      return
+    }
     // An obligation has its own durable nudge, even after an early read.
     if pointer.hasNudge {
       commitSubmission(pointer)
@@ -503,6 +532,7 @@ final class HeldMessageQueue {
     }
     var reminder = pointer
     reminder.isReminder = true
+    reminder.isRedelivery = false
     awaitingTurnEnd[pointer.target, default: []].append(reminder)
     commitSubmission(pointer)
   }
@@ -552,10 +582,23 @@ final class HeldMessageQueue {
     if queues[target]?.isEmpty == true { queues[target] = nil }
   }
 
+  private func recordRedelivery(_ target: String, droppedBecause cause: String? = nil) {
+    guard let store, let owner = inboxOwner(target) else { return }
+    let kind = cause == nil ? "agent.redelivered" : "agent.redelivery_dropped"
+    pendingWrites.save(id: "redelivery:" + UUID().uuidString, onFailure: "Could not record redelivery.") {
+      try store.event(kind, id: owner, actor: cause ?? "app")
+    }
+  }
+
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
     working.remove(target)
     awaitingTurnEnd[target] = nil
+    if queues[target]?.contains(where: \.isRedelivery) == true
+      || dueReminders[target]?.contains(where: \.isRedelivery) == true
+    {
+      recordRedelivery(target, droppedBecause: cause)
+    }
     dueReminders[target] = nil
     collectingNotices.remove(target)
     guard let dropped = queues.removeValue(forKey: target) else { return }
@@ -568,9 +611,15 @@ final class HeldMessageQueue {
 
   private func remove(_ message: Message, exit: CoordinationStore.HeldMessageExit) {
     if message.isTask {
-      if case .dropped(let cause) = exit, tasks?.isPendingTask(message.id, assignment: message.assignment) == true {
-        tasks?.dropPointer(id: message.id, cause: cause)
+      guard case .dropped(let cause) = exit,
+        tasks?.isPendingTask(message.id, assignment: message.assignment) == true
+      else { return }
+      if message.isRedelivery {
+        // A lost launch can resume again. An unconfirmed paste must never be repeated.
+        if cause == Self.paneClosedCause || cause == Self.agentGoneCause { return }
+        recordRedelivery(message.target, droppedBecause: cause)
       }
+      tasks?.dropPointer(id: message.id, cause: cause)
       return
     }
     guard message.recipient == nil, let store else { return }

@@ -496,6 +496,37 @@ struct MessageCommandHandlerTests {
 
   // MARK: - Inbox
 
+  @Test(arguments: [true, false], [true, false])
+  func resumedPointersWaitForTheApplicationRoster(task: Bool, exits: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try CoordinationStore(baseDirectory: root)
+    let fixture = Fixture(store: store)
+    let pane = try #require(UUID(uuidString: fixture.target.paneID))
+    let expected: String
+    var moved: [InboxItem.TaskVersion] = []
+    if task {
+      let item = try fixture.issueTask(holder: "worker")
+      let assignment = try #require(item.binding?.task?.assignment)
+      moved.append(.init(id: item.record.id, assignment: assignment, submission: nil))
+      expected = AgentDispatchPrompt.pointer(id: item.record.id, assignment: assignment)
+    } else {
+      try store.enqueueInbox(.init(id: "ping", kind: .message, sender: "peer", wake: true), for: "worker", body: "hi")
+      expected = "[Prowl] Run prowl inbox read ping"
+    }
+    // The terminal already observed the resumed agent. Its reducer action is still pending.
+    fixture.readiness = .noAgent
+    try fixture.queue.restoreInbox("worker", at: pane, moved: moved)
+    await fixture.queue.flush(pane.uuidString)
+    #expect(fixture.attempts.isEmpty)
+    #expect(fixture.queue.holds(target: pane.uuidString))
+    if exits { fixture.queue.targetAgentGone(pane.uuidString) }
+    fixture.readiness = .ready
+    await fixture.queue.flush(pane.uuidString)
+    await fixture.queue.flush(pane.uuidString)
+    #expect(fixture.delivered == (exits ? [] : [expected]))
+  }
+
   @Test func registeredReceiverGetsOnlyThePointerAndReadsTheOriginalBody() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -504,7 +535,7 @@ struct MessageCommandHandlerTests {
     let pane = try #require(UUID(uuidString: fixture.target.paneID))
     store.locateInbox(agentID: "worker", at: pane)
     let caller = CallerPane(worktreeID: "w1", surfaceID: UUID())
-    // A resumed sender has a live identity but no inbox location until A6b.
+    // A session hook can confirm the sender before its roster entry restores the inbox.
     fixture.senderID = "lead"
     #expect(store.inboxOwner(at: caller.surfaceID) == nil)
     fixture.caller = caller
