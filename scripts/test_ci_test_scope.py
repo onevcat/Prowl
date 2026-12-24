@@ -13,7 +13,26 @@ class TestScope(unittest.TestCase):
     def test_only_package_tests_need_no_app_build(self):
         self.assertEqual(scope.jobs(["CLI/Tests/A.swift", "Mirror/Relay/Tests/B.swift"]), (False, True))
 
-    def test_docs_still_get_the_unconditional_checks_job(self):
+    def test_paths_previously_ignored_by_the_workflow_skip_only_the_mac_jobs(self):
+        paths = ["Mirror/iOS/App.swift", "Mirror/Android/app.gradle", ".github/workflows/mirror-ios.yml",
+                 "docs-ai/016/index.html", "CHANGELOG.md"]
+        for group in [[path] for path in paths] + [paths]:
+            with self.subTest(group=group):
+                self.assertEqual(scope.select_jobs(group),
+                                 dict(checks=False, app=False, cli=False, acceptance=False))
+
+    def test_mixed_changes_and_unknown_diffs_keep_the_existing_scope(self):
+        all_jobs = dict(checks=True, app=True, cli=True, acceptance=True)
+        for paths in [[], ["Mirror/iOS/X.swift", "Makefile"], [".github/workflows/mirror-x/nested.yml"]]:
+            self.assertEqual(scope.select_jobs(paths), all_jobs)
+        self.assertEqual(scope.select_jobs(["docs-ai/plan.md", "App/Sources/Domain/CoordinationMachine.swift"]),
+                         dict(checks=True, app=True, cli=False, acceptance=True))
+        self.assertEqual(scope.select_jobs(["README.md", "docs/components/test.md"]),
+                         dict(checks=True, app=False, cli=False, acceptance=False))
+        self.assertEqual(scope.select_jobs(["App/Sources/Views/X.swift"]),
+                         dict(checks=True, app=True, cli=False, acceptance=False))
+
+    def test_docs_still_get_the_checks_job(self):
         self.assertEqual(scope.jobs(["README.md", "docs/components/test.md", "docs-ai/016/design.md"]), (False, False))
 
     def test_unknown_inputs_and_shared_resources_run_everything(self):
@@ -37,12 +56,12 @@ class TestScope(unittest.TestCase):
             git("add", "Shared.swift")
             git("-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-qm", "Base")
             base = git("rev-parse", "HEAD")
-            Path(tmp, "docs").mkdir()
-            git("mv", "Shared.swift", "docs/a\nb.md")
+            Path(tmp, "docs-ai").mkdir()
+            git("mv", "Shared.swift", "docs-ai/a\nb.md")
             git("-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-qm", "Move")
             paths = scope.changed_paths(base, tmp)
-            self.assertCountEqual(paths, ["Shared.swift", "docs/a\nb.md"])
-            self.assertEqual(scope.jobs(paths), (True, True))
+            self.assertCountEqual(paths, ["Shared.swift", "docs-ai/a\nb.md"])
+            self.assertTrue(all(scope.select_jobs(paths).values()))
             for missing in ["", "0" * 40, "HEAD", git("rev-parse", "HEAD")]:
                 self.assertEqual(scope.jobs(scope.changed_paths(missing, tmp)), (True, True))
 
