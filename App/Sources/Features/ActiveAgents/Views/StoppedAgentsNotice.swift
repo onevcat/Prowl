@@ -74,15 +74,18 @@ private struct StoppedAgentsHelp: View {
 
 private struct CopyableCommand: View {
   let command: String
-  /// Shown, but not copied: the shell reads the brackets of a placeholder as a redirection.
+  /// Shown, but neither copied nor selectable: the shell reads the brackets of a placeholder as a redirection.
   var argument: String?
   @State private var isCopied = false
 
   var body: some View {
-    HStack {
-      Text(verbatim: [command, argument].compactMap(\.self).joined(separator: " "))
-        .font(.callout.monospaced())
+    HStack(spacing: 0) {
+      Text(verbatim: command)
         .textSelection(.enabled)
+      if let argument {
+        Text(verbatim: " " + argument)
+          .foregroundStyle(.secondary)
+      }
       Spacer(minLength: 8)
       Button {
         NSPasteboard.general.clearContents()
@@ -98,6 +101,7 @@ private struct CopyableCommand: View {
       .help("Copy the command")
       .accessibilityLabel("Copy \(command)")
     }
+    .font(.callout.monospaced())
     .padding(.horizontal, 8)
     .padding(.vertical, 4)
     .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
