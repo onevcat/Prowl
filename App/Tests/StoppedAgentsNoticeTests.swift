@@ -42,7 +42,7 @@ struct StoppedAgentsNoticeTests {
     #expect(AgentRecordBook(store: nil).stoppedAgentCount == 0)
   }
 
-  @Test func aResumedAgentLeavesTheCount() async throws {
+  @Test(.timeLimit(.minutes(1))) func aResumedAgentLeavesTheCount() async throws {
     let fixture = try RecordFixture(previousLaunch: Self.quitWithThreeAgents)
     let stream = fixture.manager.eventStream()
     #expect(await nextCount(in: stream) == 1)
@@ -88,7 +88,9 @@ struct StoppedAgentsNoticeTests {
     if isPanelHidden { await store.receive(\.repositories.dismissToast) }
     await store.send(.terminalEvent(.stoppedAgentCountChanged(1)))
     await store.receive(\.repositories.activeAgents.stoppedAgentCountChanged)
-    await store.finish()
+    // A second toast would wait here: `finish` alone leaves it out of the state.
+    await store.skipReceivedActions(strict: false)
     #expect(store.state.repositories.statusToast == nil)
+    await store.finish()
   }
 }
