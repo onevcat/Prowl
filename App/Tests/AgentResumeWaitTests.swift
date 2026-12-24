@@ -221,12 +221,23 @@ struct AgentResumeWaitTests {
     #expect(fixture.launchedPanes == [pane])
   }
 
-  @Test(arguments: [false, true])
-  func suspensionDuringTheCallReportsTheOpenPaneAndProcess(detectorReportedExit: Bool) async throws {
-    let fixture = try RecordFixture()
+  enum SuspensionObserver: CaseIterable {
+    case detector, deadline, retry
+  }
+
+  @Test(arguments: SuspensionObserver.allCases)
+  func suspensionDuringTheCallReportsTheOpenPaneAndProcess(firstObserver: SuspensionObserver) async throws {
+    let settleClock = TestClock()
+    let fixture = try RecordFixture(clock: settleClock)
     let process = try StoppableProcess()
     defer { process.end() }
-    let (agentID, _) = try fixture.goneRecord()
+    let first = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: first))
+    fixture.reportExactSession("S1", in: first)
+    let task = try fixture.dispatch("Review the change", to: first)
+    fixture.endAgent(in: first)
+    await RecordFixture.settle(settleClock)
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
     let clock = TestClock()
     let handler = fixture.resumeHandler(profile: fixture.profile(), clock: clock)
     let call = Task { await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1)) }
@@ -234,7 +245,16 @@ struct AgentResumeWaitTests {
     let pane = try #require(fixture.launchedPanes.first)
     fixture.manager.agentRecords.noteProcesses([.local(process.pid)], surfaceID: pane)
     await process.suspend()
-    if detectorReportedExit { fixture.endAgent(in: pane) }
+    switch firstObserver {
+    case .detector:
+      fixture.endAgent(in: pane)
+    case .deadline:
+      break
+    case .retry:
+      let refused = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+      #expect(refused.error?.code == CLIErrorCode.agentResumeRefused)
+      #expect(try details(refused).pid == process.pid)
+    }
 
     let response = try #require(await advance(clock, by: .milliseconds(200), until: call))
     #expect(response.error?.code == CLIErrorCode.agentResumeFailed)
@@ -246,11 +266,22 @@ struct AgentResumeWaitTests {
     #expect(response.error?.message.contains("is suspended") == true)
     #expect(response.error?.message.contains("fg") == true)
 
+    #expect(!fixture.manager.agentRecords.isResuming(agentID))
     let retry = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
     #expect(retry.error?.code == CLIErrorCode.agentResumeRefused)
     #expect(try details(retry).reason == "live")
     #expect(try details(retry).pid == process.pid)
     #expect(fixture.launchedPanes == [pane])
+
+    // A fast fg can beat the detector. Neither kind of late report can restore the record.
+    process.resume()
+    fixture.reportExactSession("S1", in: pane)
+    fixture.manager.agentRecords.hookReported(sessionID: "S1", surfaceID: pane)
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: pane) == nil)
+    #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
+    #expect(try fixture.events().allSatisfy { $0[0] != "agent.resumed" })
+    #expect(try fixture.dispatchEvents(task).allSatisfy { $0[0] != "dispatch.resumed" })
   }
 
   /// Rule 4: a suspended process is refused at once, also while its resume waits.
@@ -277,6 +308,7 @@ struct AgentResumeWaitTests {
       #expect(try details(refused).reason == "live")
       #expect(try details(refused).pid == process.pid)
       #expect(refused.error?.message.contains("is suspended") == true)
+      #expect(!book.isResuming(agentID))
     }
     // `fg` does not give the identity back.
     process.resume()

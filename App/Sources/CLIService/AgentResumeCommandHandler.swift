@@ -164,10 +164,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
     }
     if let attempt = attempts[record.id] {
-      // A suspended process cannot open the session, and a wait would hide why.
-      if let process = records.suspendedProcessOfResume(agentID: record.id) {
-        return processStillPresent(record.id, process)
-      }
+      if let refusal = suspensionRefusal(for: attempt) { return refusal }
       return await wait(for: attempt, timeoutMilliseconds: timeoutMilliseconds)
     }
     let lastPane = UUID(uuidString: record.lastPane)
@@ -232,6 +229,16 @@ final class AgentResumeCommandHandler: CommandHandler {
     return await wait(for: attempt, timeoutMilliseconds: timeoutMilliseconds - waitedMilliseconds)
   }
 
+  /// A new caller can see a suspension before the detector or the call that opened the pane.
+  private func suspensionRefusal(for attempt: Attempt) -> CommandResponse? {
+    let id = attempt.record.id
+    guard let process = records.suspendedProcessOfResume(agentID: id) else { return nil }
+    if case .waiting = records.resumeProgress(agentID: id) {
+      _ = finishSuspended(attempt, pid: process.pid)
+    }
+    return processStillPresent(id, process)
+  }
+
   /// Waits for the rest of the budget until the attempt ends. After the timeout the attempt goes on.
   private func wait(for attempt: Attempt, timeoutMilliseconds: Int) async -> CommandResponse {
     let agentID = attempt.record.id
@@ -246,7 +253,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       if case .waiting = records.resumeProgress(agentID: agentID), waitedMilliseconds >= timeoutMilliseconds {
         // The detector may not have reported the loss of foreground yet.
         if let process = records.suspendedProcessOfResume(agentID: agentID) {
-          return suspended(agentID, pane: attempt.surfaceID, pid: process.pid)
+          return finishSuspended(attempt, pid: process.pid)
         }
         return failed(
           cause: "timeout", pane: attempt.surfaceID,
@@ -290,15 +297,26 @@ final class AgentResumeCommandHandler: CommandHandler {
       }
     case .failed(let pane, let cause):
       if cause == .agentExit, let process = records.suspendedProcess(agentID: record.id) {
-        response = suspended(record.id, pane: pane, pid: process.pid)
-      } else {
-        response = failed(
-          cause: cause.rawValue, pane: pane,
-          message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
+        return finishSuspended(attempt, pid: process.pid)
       }
+      response = failed(
+        cause: cause.rawValue, pane: pane,
+        message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
     case .waiting, nil:
       return nil
     }
+    return finish(attempt, with: response)
+  }
+
+  /// Once any caller sees a suspension, a late session report after fg must not claim the record.
+  private func finishSuspended(_ attempt: Attempt, pid: pid_t) -> CommandResponse {
+    let response = failed(
+      cause: "suspended", pane: attempt.surfaceID, pid: pid, message: suspensionMessage(attempt.record.id, pid: pid))
+    return finish(attempt, with: response)
+  }
+
+  private func finish(_ attempt: Attempt, with response: CommandResponse) -> CommandResponse {
+    let record = attempt.record
     attempt.response = response
     attempts[record.id] = nil
     records.dispatchesResumed(agentID: record.id, moved: attempt.assignments)
@@ -333,10 +351,6 @@ final class AgentResumeCommandHandler: CommandHandler {
       return refused(.live, "The last pane still has a foreground job. Let it finish before resuming the agent.")
     }
     return nil
-  }
-
-  private func suspended(_ id: String, pane: UUID, pid: pid_t) -> CommandResponse {
-    failed(cause: "suspended", pane: pane, pid: pid, message: suspensionMessage(id, pid: pid))
   }
 
   private func suspensionMessage(_ id: String, pid: pid_t) -> String {

@@ -26,7 +26,10 @@ If the process stops while the caller waits and Prowl can verify its PID and
 start time, the call returns `AGENT_RESUME_FAILED` with `cause: "suspended"`,
 the opened `pane` and the positive `pid` in `error.details`. Check for the
 stopped process both when it leaves the foreground and when the call times
-out before the detector reports that change. A later call opens no pane and
+out before the detector reports that change. Once a call detects suspension,
+end the wait for all callers. A late session report after `fg` cannot claim
+the identity or its interrupted tasks. An ordinary timeout still allows
+a late report. A new call while the process is stopped opens no pane and
 returns `AGENT_RESUME_REFUSED` with `reason: "live"` and the same PID.
 
 Prowl needs a process observation from the detector or a managed hook.
