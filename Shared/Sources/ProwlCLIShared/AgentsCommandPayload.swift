@@ -4,9 +4,49 @@ public struct AgentsCommandPayload: Codable, Equatable {
   public let count: Int
   public let agents: [AgentsCommandAgent]
 
-  public init(count: Int, agents: [AgentsCommandAgent]) {
+  /// Stopped local processes have no addressable pane. Older apps omit this field.
+  public let suspended: [AgentsSuspendedAgent]?
+
+  public init(count: Int, agents: [AgentsCommandAgent], suspended: [AgentsSuspendedAgent]? = nil) {
     self.count = count
     self.agents = agents
+    self.suspended = suspended
+  }
+}
+
+public struct AgentTaskCounts: Codable, Equatable, Sendable {
+  public let given: Int
+  public let held: Int
+
+  public init(given: Int = 0, held: Int = 0) {
+    self.given = given
+    self.held = held
+  }
+}
+
+public struct AgentsSuspendedAgent: Codable, Equatable {
+  public let agentID: String
+  public let profile: AgentsGoneProfile
+  public let runtime: String
+  public let worktree: AgentsGoneWorktree
+  public let pid: Int32
+  public let tasks: AgentTaskCounts
+
+  enum CodingKeys: String, CodingKey {
+    case agentID = "agent_id"
+    case profile, runtime, worktree, pid, tasks
+  }
+
+  public init(
+    agentID: String, profile: AgentsGoneProfile, runtime: String, worktree: AgentsGoneWorktree,
+    pid: Int32, tasks: AgentTaskCounts
+  ) {
+    self.agentID = agentID
+    self.profile = profile
+    self.runtime = runtime
+    self.worktree = worktree
+    self.pid = pid
+    self.tasks = tasks
   }
 }
 
@@ -131,6 +171,7 @@ public struct AgentsGoneAgent: Codable, Equatable {
   /// `pane-closed`, `agent-exit`, or `restart`.
   public let goneReason: String
   public let changed: String
+  public let tasks: AgentTaskCounts?
 
   enum CodingKeys: String, CodingKey {
     case agentID = "agent_id"
@@ -141,6 +182,7 @@ public struct AgentsGoneAgent: Codable, Equatable {
     case lastPane = "last_pane"
     case goneReason = "gone_reason"
     case changed
+    case tasks
   }
 
   public init(
@@ -151,7 +193,8 @@ public struct AgentsGoneAgent: Codable, Equatable {
     worktree: AgentsGoneWorktree,
     lastPane: String,
     goneReason: String,
-    changed: String
+    changed: String,
+    tasks: AgentTaskCounts? = nil
   ) {
     self.agentID = agentID
     self.profile = profile
@@ -161,6 +204,7 @@ public struct AgentsGoneAgent: Codable, Equatable {
     self.lastPane = lastPane
     self.goneReason = goneReason
     self.changed = changed
+    self.tasks = tasks
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -173,6 +217,7 @@ public struct AgentsGoneAgent: Codable, Equatable {
     try container.encode(lastPane, forKey: .lastPane)
     try container.encode(goneReason, forKey: .goneReason)
     try container.encode(changed, forKey: .changed)
+    try container.encodeIfPresent(tasks, forKey: .tasks)
   }
 }
 
@@ -287,7 +332,7 @@ public struct AgentsResumeProfile: Codable, Equatable {
 /// new `pane` when the launch opened one).
 public struct AgentsResumeErrorDetails: Codable, Equatable {
   public let reason: String?
-  /// The previous local process, when verified for a live refusal.
+  /// The verified local process for a live refusal or a suspended resume.
   public let pid: Int32?
   public let pane: AgentsResumePane?
   public let cause: String?

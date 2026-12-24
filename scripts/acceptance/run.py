@@ -1531,6 +1531,9 @@ class RecoveryReplay(InboxCommands):
 
         app.stop()
         app.start()
+        counts = {a["agent_id"]: a["tasks"] for a in app.run("agents", "--gone")["gone"]}
+        require(counts[owner] == {"given": 2, "held": 0}, counts)
+        require(counts[self.agent_ids["worker"]] == {"given": 0, "held": 1}, counts)
         self.resume("other")
         pane = self.panes["other"]
         app.state(pane, "working", "working")

@@ -189,6 +189,22 @@ struct CLIAgentsCommandHandlerTests {
     #expect(agents[0]["agent_id"] is NSNull)
   }
 
+  @Test func suspendedAgentsAreNeverLiveTargets() async throws {
+    let fixture = makePayloadFixture()
+    let stopped = AgentsSuspendedAgent(
+      agentID: "old", profile: .init(id: "p", name: nil), runtime: "codex",
+      worktree: .init(id: "wt", path: "/tmp/wt", branch: "main"), pid: 321, tasks: .init(held: 1))
+    let snapshot = AgentsRuntimeSnapshot(
+      repositoriesState: fixture.snapshot.repositoriesState, listSnapshot: fixture.snapshot.listSnapshot,
+      screenDetectionsBySurfaceID: [:], agentIDsBySurfaceID: [fixture.tabPaneID: "new"], suspended: [stopped])
+    let handler = AgentsCommandHandler { snapshot }
+    let response = await handler.handle(envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput())))
+    let payload = try #require(try response.data?.decode(as: AgentsCommandPayload.self))
+    #expect(payload.suspended == [stopped])
+    #expect(payload.count == 2 && payload.agents.count == 2)
+    #expect(payload.agents.compactMap { $0.agentID } == ["new"])
+  }
+
   @Test func goneListsTheRecordsWithTheProfileNameWhileItExists() async throws {
     let changed = Date(timeIntervalSince1970: 1_790_000_000)
     func record(_ id: String, profile: String, session: String?, reason: AgentRecord.GoneReason)
@@ -208,7 +224,7 @@ struct CLIAgentsCommandHandlerTests {
             record("a2", profile: "p-live", session: "s2", reason: .agentExit),
             record("a1", profile: "p-deleted", session: nil, reason: .restart),
           ],
-          profileNamesByID: ["p-live": "Reviewer"])
+          profileNamesByID: ["p-live": "Reviewer"], counts: ["a2": .init(given: 2)])
       })
     let response = await handler.handle(
       envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
@@ -222,11 +238,11 @@ struct CLIAgentsCommandHandlerTests {
             AgentsGoneAgent(
               agentID: "a2", profile: .init(id: "p-live", name: "Reviewer"), runtime: "claude", sessionID: "s2",
               worktree: .init(id: "/tmp/repo/wt", path: "/tmp/repo/wt", branch: "feature/a6a"), lastPane: "pane-a2",
-              goneReason: "agent-exit", changed: "2026-09-21T14:13:20Z"),
+              goneReason: "agent-exit", changed: "2026-09-21T14:13:20Z", tasks: .init(given: 2)),
             AgentsGoneAgent(
               agentID: "a1", profile: .init(id: "p-deleted", name: nil), runtime: "claude", sessionID: nil,
               worktree: .init(id: "/tmp/repo/wt", path: "/tmp/repo/wt", branch: "feature/a6a"), lastPane: "pane-a1",
-              goneReason: "restart", changed: "2026-09-21T14:13:20Z"),
+              goneReason: "restart", changed: "2026-09-21T14:13:20Z", tasks: .init()),
           ]))
     let failing = AgentsCommandHandler(
       snapshotProvider: { throw CoordinationStore.Failure.database },

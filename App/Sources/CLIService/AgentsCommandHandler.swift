@@ -12,6 +12,7 @@ struct AgentsRuntimeSnapshot {
   let signalsBySurfaceID: [UUID: AgentSignalsPayload]
   /// The live agent records by pane (docs-ai 103 A6a).
   let agentIDsBySurfaceID: [UUID: String]
+  let suspended: [AgentsSuspendedAgent]?
 
   init(
     repositoriesState: RepositoriesFeature.State,
@@ -19,7 +20,8 @@ struct AgentsRuntimeSnapshot {
     screenDetectionsBySurfaceID: [UUID: AgentScreenDetection],
     signalsBySurfaceID: [UUID: AgentSignalsPayload] = [:],
     decisionsBySurfaceID: [UUID: AgentStateDecision] = [:],
-    agentIDsBySurfaceID: [UUID: String] = [:]
+    agentIDsBySurfaceID: [UUID: String] = [:],
+    suspended: [AgentsSuspendedAgent]? = nil
   ) {
     self.repositoriesState = repositoriesState
     self.listSnapshot = listSnapshot
@@ -27,6 +29,7 @@ struct AgentsRuntimeSnapshot {
     self.signalsBySurfaceID = signalsBySurfaceID
     self.decisionsBySurfaceID = decisionsBySurfaceID
     self.agentIDsBySurfaceID = agentIDsBySurfaceID
+    self.suspended = suspended
   }
 }
 
@@ -34,6 +37,7 @@ struct AgentsRuntimeSnapshot {
 struct AgentsGoneSnapshot {
   let records: [AgentRecord]
   let profileNamesByID: [String: String]
+  var counts: [String: AgentTaskCounts] = [:]
 }
 
 final class AgentsCommandHandler: CommandHandler {
@@ -91,6 +95,22 @@ final class AgentsCommandHandler: CommandHandler {
     }
   }
 
+  static func suspendedAgents(
+    in book: AgentRecordBook, profileNames: () -> [String: String]
+  ) throws -> [AgentsSuspendedAgent] {
+    let records = try book.suspendedRecords()
+    guard !records.isEmpty else { return [] }
+    let names = profileNames()
+    let counts = try book.recoveryTaskCounts()
+    return records.map { record, pid in
+      AgentsSuspendedAgent(
+        agentID: record.id, profile: .init(id: record.profileID, name: names[record.profileID]),
+        runtime: record.runtime,
+        worktree: .init(id: record.worktree.id, path: record.worktree.path, branch: record.worktree.branch),
+        pid: pid, tasks: counts[record.id] ?? .init())
+    }
+  }
+
   private func goneResponse(caller: LocalProcessGeneration?) -> CommandResponse {
     func failure(_ message: String) -> CommandResponse {
       CommandResponse(
@@ -119,7 +139,8 @@ final class AgentsCommandHandler: CommandHandler {
           id: record.worktree.id, path: record.worktree.path, branch: record.worktree.branch),
         lastPane: record.lastPane,
         goneReason: record.goneReason?.rawValue ?? "",
-        changed: dateFormatter.string(from: record.changed)
+        changed: dateFormatter.string(from: record.changed),
+        tasks: snapshot.counts[record.id] ?? .init()
       )
     }
     do {
@@ -219,7 +240,7 @@ final class AgentsCommandHandler: CommandHandler {
       )
     }
 
-    return AgentsCommandPayload(count: agents.count, agents: agents)
+    return AgentsCommandPayload(count: agents.count, agents: agents, suspended: snapshot.suspended)
   }
 
   private func remotePayload(_ remote: RemoteAgentContext) -> AgentsCommandRemote {

@@ -21,6 +21,12 @@ Each row also has `agent_id` (docs-ai 103 A6a): the durable record of an agent t
 started from a Profile, or `null` when the pane has no record. The field is additive; an
 older app omits it. Text output appends `agent=<id>` when there is a record.
 
+The optional `suspended` array lists gone records whose last known local process
+still matches by PID and start time and is stopped. Each item contains `agent_id`,
+`profile`, `runtime`, `worktree`, `pid` and `tasks`. Only `agents` contributes to
+`count`. A suspended agent has no target pane. If the store read fails, the live
+roster remains available without the suspended list.
+
 ## Gone records
 
 The list excludes records whose last verified local process still exists, including
@@ -40,6 +46,14 @@ creates a record. If another instance owns the store or opening it fails, `--gon
 `AGENTS_FAILED`. The request sends `gone` only when it is set. An app from before `--gone`
 ignores the flag and returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks
 to update Prowl.
+
+Gone and suspended records include `tasks` with two nonnegative integers, including
+zeros. Older apps omit both the counts and the suspended list.
+
+- `given` counts undecided tasks this agent gave in state `pending`, `gone` or
+  `interrupted`, plus undecided `completed` tasks with `--notify`.
+- `held` counts interrupted tasks assigned to this agent. Neither count includes
+  workflow steps or tasks without a recorded giver agent ID.
 
 ## Resume
 
@@ -87,6 +101,8 @@ Errors, in the order that Prowl checks them:
   that ends right after it reported its session, before the command returned, fails the same way.
   After `timeout`, Prowl still waits for the agent in that pane; see
   [Waiting resumes](#waiting-resumes).
+- `AGENT_RESUME_FAILED` with the cause `suspended` identifies the stopped process and its
+  open pane. See [Waiting resumes](#waiting-resumes).
 - `AGENT_RESUME_FAILED` with the cause `dispatches-not-moved` is different: the agent runs in
   `details.pane` and its record is live, but the store failed for some of its dispatches, also
   after two more attempts. `details.dispatch_ids` lists them (absent when Prowl could not read
@@ -118,11 +134,15 @@ The runtime can stop at a prompt that only a person can answer. So a call that e
 - When the pane reports the session of the record later, the record becomes live there and its
   interrupted dispatches move, as in a call that returns in time. `agent.resumed` and
   `dispatch.resumed` name the caller that opened the pane. Another session in the pane never counts.
-- Until then the record is `gone` and `--gone` lists it. The next `agents resume` for the ID, from any
-  caller, opens no pane: it waits for the same pane with its own `--timeout` and returns that
-  pane. It does not use a Profile that changed in the meantime. After the record is live, the call
-  returns `live`, as for any live agent; `prowl agents` lists the `agent_id`.
-- If the process in the pane is suspended, the next call returns `live` with its PID at once.
+- Until then the record is `gone`. The usual process checks for `--gone` still apply.
+  The next `agents resume` for the ID, from any caller, waits for the same pane with its
+  own `--timeout` and returns that pane. It ignores any Profile changes made during the wait.
+  Once the record is live, the call returns `live` and `.data.agents[]` includes the `agent_id`.
+- If Prowl verifies a suspended process in the waiting pane, `.data.suspended[]` lists the ID
+  and PID and `--gone` omits the record. The waiting call returns `AGENT_RESUME_FAILED` with
+  `details.cause` set to `suspended`, `details.pane` and a positive `details.pid`. The next call
+  returns `AGENT_RESUME_REFUSED` with reason `live` and the PID at once. Before the detector
+  or hook identifies the process, a stopped job can escape both checks.
 - The wait ends when the pane closes or when the agent exits. The next call then waits for the exit of the last
   process that Prowl saw in that pane, and opens a new pane.
 - The wait is in memory only. After a restart of the app, the record resumes in a new pane.

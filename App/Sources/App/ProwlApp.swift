@@ -890,6 +890,11 @@ struct ProwlApp: App {
     }
     let projectsHandler = Self.makeProjectsHandler(appStore: appStore)
     let worktreeHandler = Self.makeWorktreeHandler(appStore: appStore, terminalManager: terminalManager)
+    func profileNames() -> [String: String] {
+      @Shared(.userGlobalSettings) var settings
+      return Dictionary(
+        settings.agentProfiles.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
     let agentsHandler = AgentsCommandHandler {
       var decisionsBySurfaceID: [UUID: AgentStateDecision] = [:]
       var screenDetectionsBySurfaceID: [UUID: AgentScreenDetection] = [:]
@@ -915,16 +920,16 @@ struct ProwlApp: App {
         screenDetectionsBySurfaceID: screenDetectionsBySurfaceID,
         signalsBySurfaceID: signalsBySurfaceID,
         decisionsBySurfaceID: decisionsBySurfaceID,
-        agentIDsBySurfaceID: terminalManager.agentRecords.agentIDsBySurfaceID
+        agentIDsBySurfaceID: terminalManager.agentRecords.agentIDsBySurfaceID,
+        // A failed store read must not hide the live roster.
+        suspended: try? AgentsCommandHandler.suspendedAgents(
+          in: terminalManager.agentRecords, profileNames: profileNames)
       )
     } goneProvider: { caller in
       guard let records = try terminalManager.agentRecords.goneRecords(caller: caller) else { return nil }
-      @Shared(.userGlobalSettings) var settings
       return AgentsGoneSnapshot(
-        records: records,
-        profileNamesByID: Dictionary(
-          settings.agentProfiles.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
-      )
+        records: records, profileNamesByID: profileNames(),
+        counts: records.isEmpty ? [:] : try terminalManager.agentRecords.recoveryTaskCounts())
     }
     let resolveAgentSignalCaller: AgentSignalCommandHandler.ResolveCaller =
       agentSignalCallerResolver ?? { context in

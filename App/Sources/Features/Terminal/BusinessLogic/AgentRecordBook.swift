@@ -202,10 +202,14 @@ final class AgentRecordBook {
   /// True while a process of the gone record `agentID` still runs. A closed pane does not end its agent at
   /// once (Codex shuts down for a few seconds), and a resume must not start a second process on the session.
   func agentProcessRuns(agentID: String) -> Bool {
-    guard let processes = lastProcesses[agentID] else { return false }
+    !remainingProcesses(agentID: agentID).isEmpty
+  }
+
+  private func remainingProcesses(agentID: String) -> [LocalProcessGeneration] {
+    guard let processes = lastProcesses[agentID] else { return [] }
     let running = processes.filter(\.isRunning)
     lastProcesses[agentID] = running.isEmpty ? nil : running
-    return !running.isEmpty
+    return running
   }
 
   /// A managed hook of the launch reported its session; Prowl accepts these only as `exact`.
@@ -242,7 +246,30 @@ final class AgentRecordBook {
   /// Nil in a second instance, which cannot read the store.
   func goneRecords(caller: LocalProcessGeneration? = nil) throws -> [Record]? {
     try store?.agents(state: .gone).filter { record in
-      !agentProcessRuns(agentID: record.id) && !hasForegroundJob(in: record, caller: caller)
+      suspendedProcessOfResume(agentID: record.id) == nil && !agentProcessRuns(agentID: record.id)
+        && !hasForegroundJob(in: record, caller: caller)
+    }
+  }
+
+  func recoveryTaskCounts() throws -> [String: AgentTaskCounts] {
+    try store?.recoveryTaskCounts() ?? [:]
+  }
+
+  /// A waiting resume can already have a stopped process before endResume
+  /// transfers it to lastProcesses. A confirmed pane moves it there on retirement.
+  func suspendedProcess(agentID: String) -> LocalProcessGeneration? {
+    suspendedProcessOfResume(agentID: agentID) ?? remainingProcesses(agentID: agentID).first(where: \.isStopped)
+  }
+
+  /// Only read the store for stopped jobs.
+  func suspendedRecords() throws -> [(record: Record, pid: pid_t)] {
+    guard let store else { return [] }
+    let ids = Set(lastProcesses.keys).union(resuming.keys)
+    return try ids.sorted().compactMap { id in
+      guard let process = suspendedProcess(agentID: id),
+        let record = try store.agent(id: id), record.state == .gone
+      else { return nil }
+      return (record, process.pid)
     }
   }
 

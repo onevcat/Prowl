@@ -8,6 +8,13 @@ import XCTest
 
 /// `prowl agents --gone` and the `agent_id` of the roster (docs-ai 103 A6a).
 final class AgentsGoneCommandTests: XCTestCase {
+  func testHelpDescribesSuspendedProcessesAndTaskCounts() {
+    let help = AgentsCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    XCTAssertTrue(help.contains("suspended"))
+    XCTAssertTrue(help.contains("PID"))
+    XCTAssertTrue(help.contains("tasks given and held"))
+  }
+
   func testGoneIsAFlagOfAgentsAndIsSentOnlyWhenSet() throws {
     XCTAssertTrue(try AgentsCommand.parse(["--gone", "--json"]).gone)
     XCTAssertFalse(try AgentsCommand.parse([]).gone)
@@ -26,9 +33,35 @@ final class AgentsGoneCommandTests: XCTestCase {
     XCTAssertEqual(
       OutputRenderer.goneAgentsText(AgentsGonePayload(count: 2, gone: [record, deleted])),
       """
-      2026-12-22T03:58:42Z  pane-closed  Reviewer  claude  feature/a6a  session=8d1f6936  agent=A1
+      2026-12-22T03:58:42Z  pane-closed  Reviewer  claude  feature/a6a  session=8d1f6936  tasks: 2 given, 0 held  agent=A1
       2026-12-22T03:00:00Z  restart  P2 (deleted)  codex  main  no session  agent=A2
       """)
+  }
+
+  func testOldPayloadsDoNotInventCountsOrProcesses() throws {
+    let live = try JSONDecoder().decode(AgentsCommandPayload.self, from: Data(#"{"count":0,"agents":[]}"#.utf8))
+    XCTAssertNil(live.suspended)
+    XCTAssertEqual(OutputRenderer.renderAgents(live), "No agents found.")
+    let old = try JSONDecoder().decode(AgentsGoneAgent.self, from: JSONEncoder().encode(deleted))
+    XCTAssertNil(old.tasks)
+  }
+
+  func testStoppedProcessesHaveNoPaneAndExplainHowToResume() throws {
+    let stopped = AgentsSuspendedAgent(
+      agentID: "A1", profile: record.profile, runtime: record.runtime, worktree: record.worktree,
+      pid: 123, tasks: .init(held: 1))
+    let payload = AgentsCommandPayload(count: 0, agents: [], suspended: [stopped])
+    let text = OutputRenderer.renderAgents(payload)
+    XCTAssertTrue(text.contains("Suspended  Reviewer  claude  feature/a6a  pid=123  tasks: 0 given, 1 held  agent=A1"))
+    XCTAssertTrue(text.contains("prowl agents resume A1"))
+    XCTAssertTrue(text.contains("fg"))
+    XCTAssertFalse(text.contains("No agents found."))
+    let prefix = #"{"ok":true,"command":"agents","schema_version":"prowl.cli.agents.v1","data":"#
+    let json = prefix + (try encoded(payload)) + "}"
+    try assert(json, valid: true)
+    try assert(json.replacingOccurrences(of: #""pid":123"#, with: #""pid":0"#), valid: false)
+    try assert(json.replacingOccurrences(of: #""held":1"#, with: #""held":-1"#), valid: false)
+    try assert(json.replacingOccurrences(of: #""given":0,"#, with: ""), valid: false)
   }
 
   func testSchemaAcceptsGoneRecordsAndTheRosterAgentID() throws {
@@ -50,14 +83,15 @@ final class AgentsGoneCommandTests: XCTestCase {
     XCTAssertTrue(none.contains(#""agent_id":null"#))
     let roster = #"{"ok":true,"command":"agents","schema_version":"prowl.cli.agents.v1","data":"#
     try assert(roster + none + "}", valid: true)
-    try assert(roster + none.replacingOccurrences(of: #""agent_id":null"#, with: #""agent_id":"A1""#) + "}", valid: true)
+    try assert(
+      roster + none.replacingOccurrences(of: #""agent_id":null"#, with: #""agent_id":"A1""#) + "}", valid: true)
     try assert(roster + none.replacingOccurrences(of: #""agent_id":null"#, with: #""agent_id":7"#) + "}", valid: false)
   }
 
   private let record = AgentsGoneAgent(
     agentID: "A1", profile: .init(id: "P1", name: "Reviewer"), runtime: "claude", sessionID: "8d1f6936",
     worktree: .init(id: "/repo/a6a", path: "/repo/a6a", branch: "feature/a6a"), lastPane: "pane-1",
-    goneReason: "pane-closed", changed: "2026-12-22T03:58:42Z")
+    goneReason: "pane-closed", changed: "2026-12-22T03:58:42Z", tasks: .init(given: 2))
   private let deleted = AgentsGoneAgent(
     agentID: "A2", profile: .init(id: "P2", name: nil), runtime: "codex", sessionID: nil,
     worktree: .init(id: "/repo", path: "/repo", branch: "main"), lastPane: "pane-2", goneReason: "restart",
