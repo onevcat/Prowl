@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Planned |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1), #1287 (A5a part 2), #1289 (A5a part 3), #1292 (T3 part 1), #1293 (A5b part 1), #1299 (submission notices), #1301 (A5b part 2), #1304 (review evidence), #1307 (A5c part 1), #1310 (A5c part 2), #1314 (A6b part 1), #1315 (A6b part 2), #1319 (suspended agents), #1324 (interrupted tasks); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1), #1287 (A5a part 2), #1289 (A5a part 3), #1292 (T3 part 1), #1293 (A5b part 1), #1299 (submission notices), #1301 (A5b part 2), #1304 (review evidence), #1307 (A5c part 1), #1310 (A5c part 2), #1314 (A6b part 1), #1315 (A6b part 2), #1319 (suspended agents), #1324 (interrupted tasks), #1327 (recovery counts); slices in [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -867,7 +867,7 @@ Mission runs normally; a drill-down does not leave the view.
   pane closes, or the agent exits. The next call waits for the same pane.
 - 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md) (#1322). A Codex resume does not check
   for updates, because the update prompt holds the session back.
-- 2026-12-24 — [Recovery counts](027-recovery-counts.md). Show the work an agent gave and holds.
+- 2026-12-24 — [Recovery counts](027-recovery-counts.md) (#1327). Show the work an agent gave and holds.
   List verified stopped processes separately from live targets.
 - 2026-12-24 — [Interrupted tasks in the recovery digest](026-interrupted-tasks.md) (#1324). Tell a
   returning giver which assignments stopped, even if it did not request notifications.
