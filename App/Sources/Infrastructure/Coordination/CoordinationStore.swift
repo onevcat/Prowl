@@ -366,14 +366,43 @@ final class CoordinationStore {
     let agentID: String?
   }
 
+  /// Shared by the recovery digest and both counts. A workflow step or a legacy task
+  /// without a recorded giver cannot be attributed to a pair of agents.
+  private static let interruptedTask = """
+    state = 'interrupted' AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
+      AND json_extract(binding, '$.task.decision') IS NULL
+    """
+
+  /// Group once for the whole list, including agents that have both roles.
+  func recoveryTaskCounts() throws -> [String: AgentTaskCounts] {
+    let rows = try database.run(
+      """
+      WITH outstanding(agent, held) AS (
+        SELECT json_extract(binding, '$.task.giverAgentID'), 0 FROM dispatches d
+        WHERE (\(Self.interruptedTask)) OR (
+          (state IN ('pending', 'gone') OR (state = 'completed' AND \(Self.followsTask)))
+          AND json_extract(binding, '$.task.decision') IS NULL)
+        UNION ALL
+        SELECT json_extract(binding, '$.agent_id'), 1 FROM dispatches WHERE \(Self.interruptedTask)
+      )
+      SELECT agent, COUNT(*) - SUM(held), SUM(held) FROM outstanding
+      WHERE agent IS NOT NULL GROUP BY agent
+      """)
+    var counts: [String: AgentTaskCounts] = [:]
+    for row in rows {
+      guard let given = Int(row[1]), let held = Int(row[2]) else { throw Failure.invalidRecord }
+      counts[row[0]] = AgentTaskCounts(given: given, held: held)
+    }
+    return counts
+  }
+
   /// An interruption needs the giver's attention even when the giver did not ask for result notifications.
   func interruptedTasks(givenBy agentID: String) throws -> [InterruptedTask] {
     try database.run(
       """
       SELECT id, json_extract(binding, '$.task.assignment'), COALESCE(json_extract(binding, '$.agent_id'), '')
       FROM dispatches
-      WHERE state = 'interrupted' AND json_extract(binding, '$.task.giverAgentID') = ?
-        AND json_extract(binding, '$.task.decision') IS NULL
+      WHERE \(Self.interruptedTask) AND json_extract(binding, '$.task.giverAgentID') = ?
       ORDER BY rowid
       """, [agentID]
     ).map { row in

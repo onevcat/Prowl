@@ -30,6 +30,35 @@ struct AgentRecoveryTests {
     return try #require(fixture.launchedPanes.last)
   }
 
+  @Test func countsDistinguishOpenWorkFromHistory() throws {
+    let fixture = try RecordFixture()
+    let store = fixture.owner
+    func add(_ id: String, _ state: String, _ task: String) throws {
+      let binding = #"{"agent_id":"worker","task":\#(task)}"#
+      _ = try store.database.run(
+        "INSERT INTO dispatches(id, created, binding, state, changed, detail, body) VALUES (?, '', ?, ?, '', '', '')",
+        [id, binding, state])
+    }
+    let open = #"{"giverAgentID":"lead","assignment":2}"#
+    let decided = #"{"giverAgentID":"lead","assignment":1,"decision":"cancel"}"#
+    try add("running", "pending", open)
+    try add("lost", "gone", open)
+    try add("interrupted", "interrupted", open)
+    try add("other", "interrupted", #"{"giverAgentID":"peer","assignment":1}"#)
+    try add("result", "completed", #"{"giverAgentID":"lead","notify":true}"#)
+    try add("silent", "completed", open)
+    try add("cancelled", "interrupted", decided)
+    try add("accepted", "completed", #"{"giverAgentID":"lead","notify":true,"decision":"accept"}"#)
+    try add("dropped", "abandoned", open)
+    try add("legacy", "interrupted", #"{"assignment":1}"#)
+    try add("workflow", "interrupted", "null")
+    #expect(try store.interruptedTasks(givenBy: "lead").map(\.id) == ["interrupted"])
+    #expect(
+      try store.recoveryTaskCounts() == [
+        "lead": .init(given: 4, held: 0), "peer": .init(given: 1, held: 0), "worker": .init(given: 0, held: 2),
+      ])
+  }
+
   @Test(arguments: ["delivered", "closed", "unconfirmed", "beforeRoster"])
   func oneWakeAndSymmetricEvents(result: String) async throws {
     let clock = TestClock()

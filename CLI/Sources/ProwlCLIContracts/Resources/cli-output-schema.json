@@ -1318,6 +1318,63 @@
           "items": {
             "$ref": "#/$defs/agent"
           }
+        },
+        "suspended": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agentsSuspendedAgent"
+          }
+        }
+      }
+    },
+    "agentTaskCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "given",
+        "held"
+      ],
+      "properties": {
+        "given": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "held": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "agentsSuspendedAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id",
+        "profile",
+        "runtime",
+        "worktree",
+        "pid",
+        "tasks"
+      ],
+      "properties": {
+        "agent_id": {
+          "$ref": "#/$defs/agentsGoneAgent/properties/agent_id"
+        },
+        "profile": {
+          "$ref": "#/$defs/agentsGoneAgent/properties/profile"
+        },
+        "runtime": {
+          "$ref": "#/$defs/agentsGoneAgent/properties/runtime"
+        },
+        "worktree": {
+          "$ref": "#/$defs/agentsGoneAgent/properties/worktree"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tasks": {
+          "$ref": "#/$defs/agentTaskCounts"
         }
       }
     },
@@ -1414,6 +1471,9 @@
         "changed": {
           "type": "string",
           "minLength": 1
+        },
+        "tasks": {
+          "$ref": "#/$defs/agentTaskCounts"
         }
       }
     },

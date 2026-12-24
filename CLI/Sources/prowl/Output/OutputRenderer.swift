@@ -436,11 +436,7 @@ enum OutputRenderer {
     return lines.joined(separator: "\n")
   }
 
-  private static func renderAgents(_ payload: AgentsCommandPayload) -> String {
-    guard !payload.agents.isEmpty else {
-      return "No agents found."
-    }
-
+  static func renderAgents(_ payload: AgentsCommandPayload) -> String {
     let order: [AgentsCommandStatus: Int] = [
       .blocked: 0,
       .working: 1,
@@ -457,7 +453,7 @@ enum OutputRenderer {
       return left.offset < right.offset
     }.map(\.element)
 
-    return sortedAgents.map { agent in
+    var lines = sortedAgents.map { agent in
       let statusLabel = agentStatusLabel(agent.status)
       let projectLabel = "\(agent.project.name):\(agent.project.branch)"
       let paneHandle = agent.pane.handle.map { "p\($0)" } ?? agent.pane.id
@@ -465,7 +461,21 @@ enum OutputRenderer {
       let recordLabel = agent.agentID.map { "  agent=\($0)" } ?? ""
       return "\(statusLabel)  \(agent.name)  \(projectLabel)  \(agent.tab.title)  \(paneHandle)\(sessionLabel)"
         + recordLabel + (agent.remote.map(remoteLabel) ?? "")
-    }.joined(separator: "\n")
+    }
+    for agent in payload.suspended ?? [] {
+      let profile = agent.profile.name ?? "\(agent.profile.id) (deleted)"
+      lines.append(
+        "suspended  \(profile)  \(agent.runtime)  \(agent.worktree.branch)  pid=\(agent.pid)"
+          + taskCounts(agent.tasks) + "  agent=\(agent.agentID)")
+      lines.append(
+        "  End the process before running prowl agents resume \(agent.agentID)."
+          + " fg will not restore the agent identity.")
+    }
+    return lines.isEmpty ? "No agents found." : lines.joined(separator: "\n")
+  }
+
+  private static func taskCounts(_ counts: AgentTaskCounts) -> String {
+    "  tasks: \(counts.given) given, \(counts.held) held"
   }
 
   /// `prowl agents --gone`: one line for each record, newest first as the app sends them.
@@ -477,7 +487,7 @@ enum OutputRenderer {
       let profile = record.profile.name ?? "\(record.profile.id) (deleted)"
       let session = record.sessionID.map { "session=\($0)" } ?? "no session"
       return "\(record.changed)  \(record.goneReason)  \(profile)  \(record.runtime)  "
-        + "\(record.worktree.branch)  \(session)  agent=\(record.agentID)"
+        + "\(record.worktree.branch)  \(session)" + (record.tasks.map(taskCounts) ?? "") + "  agent=\(record.agentID)"
     }.joined(separator: "\n")
   }
 

@@ -867,6 +867,8 @@ Mission runs normally; a drill-down does not leave the view.
   pane closes, or the agent exits. The next call waits for the same pane.
 - 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md) (#1322). A Codex resume does not check
   for updates, because the update prompt holds the session back.
+- 2026-12-24 — [Recovery counts](027-recovery-counts.md). Show the work an agent gave and holds.
+  List verified stopped processes separately from live targets.
 - 2026-12-24 — [Interrupted tasks in the recovery digest](026-interrupted-tasks.md) (#1324). Tell a
   returning giver which assignments stopped, even if it did not request notifications.
 - 2026-12-24 — [Suspended agents](024-suspended-agent.md) (#1319). Keep a verified process across

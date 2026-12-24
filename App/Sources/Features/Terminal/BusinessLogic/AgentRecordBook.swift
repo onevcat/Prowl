@@ -246,6 +246,22 @@ final class AgentRecordBook {
     }
   }
 
+  func recoveryTaskCounts() throws -> [String: AgentTaskCounts] {
+    try store?.recoveryTaskCounts() ?? [:]
+  }
+
+  /// A live roster query normally needs no database access. Check only processes
+  /// remembered at retirement, dropping those that have since exited.
+  func suspendedRecords() throws -> [(record: Record, pid: pid_t)] {
+    guard let store else { return [] }
+    return try lastProcesses.keys.sorted().compactMap { id in
+      guard agentProcessRuns(agentID: id), let process = lastProcesses[id]?.first(where: \.isStopped),
+        let record = try store.agent(id: id), record.state == .gone
+      else { return nil }
+      return (record, process.pid)
+    }
+  }
+
   /// Losing the pane binding revokes authority immediately. A stopped job can still own
   /// the runtime session, even when the shell has taken the foreground back.
   func processOfRecord(_ record: Record) -> LocalProcessGeneration? {

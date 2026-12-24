@@ -58,7 +58,7 @@ nonisolated struct Obligation: Equatable {
 extension CoordinationStore {
   /// The one rule for the tasks that Prowl follows: the giver asked for notices (`--notify`).
   /// Any task can still excuse a different one.
-  private static let followsTask = "json_extract(d.binding, '$.task.notify') = 1"
+  static let followsTask = "json_extract(d.binding, '$.task.notify') = 1"
 
   private static let holder = "COALESCE(json_extract(d.binding, '$.agent_id'), '')"
 

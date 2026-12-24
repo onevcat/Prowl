@@ -307,7 +307,18 @@ prowl agents --gone --json
 gone records yet. After a launch, the [Active Agents panel](active-agents.md#agents-that-stopped-at-quit) tells how
 many agents stopped with the last quit.
 
-A suspended process can disappear from the roster while it still owns the session.
+To find a coordinator, look for outstanding tasks it gave. Each gone or suspended
+record shows both counts, even when zero. Older apps omit them.
+
+- `tasks.given` counts undecided tasks the agent gave that are pending, interrupted,
+  gone or completed with `--notify`. Cancelled and abandoned tasks do not count.
+- `tasks.held` counts interrupted tasks assigned to the agent. Both counts exclude
+  workflow steps and tasks without a recorded giver agent ID.
+
+After Ctrl-Z, check `prowl agents`. Prowl lists a stopped process separately when
+the local PID and start time match a gone record. In JSON, `.data.suspended[]`
+shows the agent ID, Profile, runtime, worktree, PID and task counts. These records
+have no target pane and do not contribute to `.data.count`.
 Prowl omits its record from `--gone` until the process exits. If Prowl cannot identify
 the process, another foreground job in the last pane also blocks recovery. Once
 the old agent exits, you can run `prowl agents --gone` and `prowl agents resume`

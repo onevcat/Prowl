@@ -441,6 +441,44 @@ struct AgentRecordTests {
     #expect(retry.ok)
   }
 
+  @Test func aStoppedProcessIsSeparateFromTheNextLaunchInItsPane() throws {
+    let fixture = try RecordFixture()
+    let book = fixture.manager.agentRecords
+    let pane = try fixture.launch()
+    let original = try #require(book.agentID(surfaceID: pane))
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    child.arguments = ["30"]
+    try child.run()
+    let pid = child.processIdentifier
+    defer {
+      if child.isRunning {
+        kill(pid, SIGCONT)
+        child.terminate()
+        child.waitUntilExit()
+      }
+    }
+    book.noteProcesses([.local(pid)], surfaceID: pane)
+    book.agentEnded(pane)
+    #expect(try book.suspendedRecords().isEmpty)
+    try #require(kill(pid, SIGSTOP) == 0)
+    var status: Int32 = 0
+    try #require(waitpid(pid, &status, WUNTRACED) == pid)
+    book.launched(RecordFixture.plan(fixture.profileID), surfaceID: pane, in: RecordFixture.worktree)
+    let replacement = try #require(book.agentID(surfaceID: pane))
+    #expect(original != replacement)
+    let suspended = try book.suspendedRecords()
+    #expect(suspended.map { $0.record.id } == [original])
+    #expect(suspended.first?.pid == pid)
+    #expect(try book.goneRecords()?.isEmpty == true)
+    #expect(book.agentIDsBySurfaceID[pane] == replacement)
+    try #require(kill(pid, SIGCONT) == 0)
+    child.terminate()
+    child.waitUntilExit()
+    #expect(try book.suspendedRecords().isEmpty)
+    #expect(try book.goneRecords()?.map(\.id) == [original])
+  }
+
   /// The record keeps the last local process of its agent, by pid and start time, after its pane closes.
   @Test func aGoneRecordRemembersTheLastLocalProcessOfItsAgent() async throws {
     let fixture = try RecordFixture()

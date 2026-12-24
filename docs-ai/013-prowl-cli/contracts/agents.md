@@ -21,6 +21,12 @@ Each row also has `agent_id` (docs-ai 103 A6a): the durable record of an agent t
 started from a Profile, or `null` when the pane has no record. The field is additive; an
 older app omits it. Text output appends `agent=<id>` when there is a record.
 
+The optional `suspended` array lists gone records whose last known local process
+still matches by PID and start time and is stopped. Each item contains `agent_id`,
+`profile`, `runtime`, `worktree`, `pid` and `tasks`. Only `agents` contributes to
+`count`. A suspended agent has no target pane. If the store read fails, the live
+roster remains available without the suspended list.
+
 ## Gone records
 
 The list excludes records whose last verified local process still exists, including
@@ -40,6 +46,14 @@ creates a record. If another instance owns the store or opening it fails, `--gon
 `AGENTS_FAILED`. The request sends `gone` only when it is set. An app from before `--gone`
 ignores the flag and returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks
 to update Prowl.
+
+Gone and suspended records include `tasks` with two nonnegative integers, including
+zeros. Older apps omit both the counts and the suspended list.
+
+- `given` counts undecided tasks this agent gave in state `pending`, `gone` or
+  `interrupted`, plus undecided `completed` tasks with `--notify`.
+- `held` counts interrupted tasks assigned to this agent. Neither count includes
+  workflow steps or tasks without a recorded giver agent ID.
 
 ## Resume
 
