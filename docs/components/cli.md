@@ -382,6 +382,18 @@ already identifies the work to finish. Prowl checks again when a draft clears an
 resolved and excused work. Reading a notification does not settle the work, and the
 notification stays read. An empty summary sends no input of its own.
 
+The summary also lists interrupted tasks you gave, with or without `--notify`. Check
+`prowl task read <id>` and look for the previous holder in `prowl agents --gone`.
+An interrupted task needs attention. Waiting for a notification will not restart it.
+If authorized, resume the holder or move the task to another agent. Ask the person
+before resuming an agent whose pane they closed. Prowl does not resume the holder
+automatically or send repeated reminders about the interruption.
+
+**Known limitation:** A command that Codex started can keep running after you close
+the pane or quit Prowl. Resuming the session can start a second copy. Check running
+processes and existing output before repeating a command with side effects. Prowl
+does not kill these commands automatically.
+
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,
 **Claude Code**, or **TraeCode CLI** pane. It requires an explicit `pN` handle or UUID from `agents`;

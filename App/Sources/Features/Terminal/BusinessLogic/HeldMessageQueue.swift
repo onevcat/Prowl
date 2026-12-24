@@ -72,6 +72,7 @@ final class HeldMessageQueue {
       pointers.append(pointer)
     }
     let owed = try store.obligations(of: agentID, hasBackgroundWork: background.contains(target))
+    let interrupted = try store.interruptedTasks(givenBy: agentID)
     // The same pane can already hold an unread pointer from the previous conversation.
     // Keep inline messages in order. Only replace the pointers represented in this recovery.
     let replacing = Set(unread.filter(\.wake).map(\.id))
@@ -85,8 +86,8 @@ final class HeldMessageQueue {
     store.locateInbox(agentID: agentID, at: pane)
     // Recovery owns one slot even without a digest. Otherwise a task and a regular
     // message would pass through separate submissions and start two turns.
-    guard !pointers.isEmpty || owed.contains(where: { $0.kind != .held }) else { return }
-    let recovery = AgentRecovery(owner: agentID, pointers: pointers, obligations: owed)
+    let recovery = AgentRecovery(owner: agentID, pointers: pointers, obligations: owed, interrupted: interrupted)
+    guard recovery.eventCount > 0 else { return }
     let message = Message(
       id: UUID().uuidString, sender: "Prowl", target: target, text: "", recipient: agentID,
       isRedelivery: true, recovery: recovery)

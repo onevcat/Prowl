@@ -373,7 +373,8 @@ final class AgentRecordBook {
       let count = taskCount + (hasInbox ? 1 : 0)
       if count == 0 {
         let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
-        guard owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
+        let interrupted = try store.interruptedTasks(givenBy: record.id)
+        guard !interrupted.isEmpty || owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
       }
       try store.database.transaction {
         for _ in 0..<max(1, count) { try store.event("agent.redelivery_dropped", id: record.id, actor: cause) }
