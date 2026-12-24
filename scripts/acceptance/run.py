@@ -1575,6 +1575,11 @@ class RecoveryReplay(InboxCommands):
         wait_for("Late roster entry", lambda: any(
             a["id"] == pane and a["agent_id"] == agent for a in app.run("agents")["agents"]))
         self.panes[role] = pane
+        # The late agent gets its summary, as in a resume that returns in time. An input before the Enter of
+        # the summary would mix with it.
+        app.state(pane, "working", "working")
+        raw = (app.logs / pane / "input").read_bytes()
+        require(raw.count(b"\x1b[200~[Prowl] Still open: Interrupted task ") == 1 and raw.endswith(b"\x1b[201~\r"), raw)
         self.command(role, ["prowl", "inbox"])
 
     def read_delivery(self, owner, kind):
