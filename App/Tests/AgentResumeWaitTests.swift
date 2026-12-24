@@ -228,11 +228,18 @@ struct AgentResumeWaitTests {
     defer { process.end() }
     let waiting = try await timedOut(fixture)
     let (agentID, pane) = (waiting.agentID, waiting.pane)
-    fixture.manager.agentRecords.noteProcesses([.local(process.pid)], surfaceID: pane)
+    let book = fixture.manager.agentRecords
+    book.noteProcesses([.local(process.pid)], surfaceID: pane)
+    #expect(try book.suspendedRecords().isEmpty)
+    #expect(try book.goneRecords()?.map(\.id) == [agentID])
     await process.suspend()
     // Before the detector sees that the agent left the foreground, and after it.
     for ended in [false, true] {
       if ended { fixture.endAgent(in: pane) }
+      let suspended = try book.suspendedRecords()
+      #expect(suspended.map { $0.record.id } == [agentID])
+      #expect(suspended.map { $0.pid } == [process.pid])
+      #expect(try book.goneRecords()?.isEmpty == true)
       let refused = await waiting.handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
       #expect(refused.error?.code == CLIErrorCode.agentResumeRefused)
       #expect(try details(refused).reason == "live")

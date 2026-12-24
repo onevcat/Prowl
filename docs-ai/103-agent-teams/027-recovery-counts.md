@@ -13,6 +13,9 @@ both counts on each `prowl agents --gone` record, even when both are zero.
 A [stopped process](024-suspended-agent.md) still owns its runtime session.
 List it separately under `suspended` in `prowl agents` when the record is gone
 and the stopped local PID and start time match. Include both counts and the PID.
-The pane can already host a different agent. Keep the live roster, its count,
-resume checks and authority unchanged. End the stopped process before resuming
-the record. Bringing it to the foreground does not restore the agent ID.
+This includes a stopped process in a [waiting resume](025-resume-startup-prompt.md)
+even before Prowl has associated the session with the new pane. Only a match in
+`.data.agents[]` confirms recovery. The old pane can already host a different agent.
+Keep the live roster, its count, resume checks and authority unchanged. End the
+stopped process before resuming the record. Bringing it to the foreground does
+not restore the agent ID.

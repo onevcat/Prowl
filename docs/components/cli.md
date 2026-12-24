@@ -369,17 +369,21 @@ an agent in the last pane of a gone record),
 `AGENT_RESUME_FAILED` means that the new pane did
 not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
-when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`
+when one opened. The record stays gone, but a process that still owns the session can
+keep it out of `agents --gone`. If the pane is still open, read it with `prowl read`
 to see why (for example a missing session file, or a runtime that updated itself and quit).
 Prowl does not try again.
 
 After the cause `timeout`, Prowl still waits for the agent in the pane that it opened. The runtime often
 stops there at a prompt, such as a question about folder trust. Answer the prompt: when the agent reports
 its session, it gets its `agent_id`, its inbox and its interrupted dispatches back, also when no
-command waits. So after the answer, look for the `agent_id` in `prowl agents --json` first. If it is there,
-the agent is back and needs no resume (a resume returns `live`). If it is not there yet, run
-`prowl agents resume <agent-id>` again to wait for it: while Prowl waits, the command opens no new
-pane and returns the same one. To give up, close the pane. The next resume then opens a new one.
+command waits. After the answer, check `prowl agents --json`.
+
+- Only a matching `agent_id` in `.data.agents[]` confirms the agent is back. Do not resume it again.
+- A match in `.data.suspended[]` identifies a stopped process. Report its PID and wait for the
+  person to end that process before retrying.
+- If neither list has the ID and the pane is still waiting, run `prowl agents resume <agent-id>`
+  again to wait on the same pane. To give up, close the pane. The next resume opens a new one.
 
 The cause `dispatches-not-moved` is different: the agent **does** run in
 the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay
