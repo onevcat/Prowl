@@ -171,7 +171,9 @@ struct AgentRecordTests {
     if let owner { #expect(try owner.agents(state: .live).isEmpty) }
     let handler = AgentsCommandHandler(
       snapshotProvider: { throw CoordinationStore.Failure.database },
-      goneProvider: { try manager.agentRecords.goneRecords().map { .init(records: $0, profileNamesByID: [:]) } })
+      goneProvider: { caller in
+        try manager.agentRecords.goneRecords(caller: caller).map { .init(records: $0, profileNamesByID: [:]) }
+      })
     let response = await handler.handle(
       envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
     #expect(response.error?.code == CLIErrorCode.agentsFailed)
@@ -355,6 +357,90 @@ struct AgentRecordTests {
     #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
   }
 
+  @Test(arguments: [false, true])
+  func resumeKeepsTheLaunchEvenWhenOnlyTheHookKnowsTheSession(hookFirst: Bool) async throws {
+    let fixture = try RecordFixture()
+    let (id, _) = try fixture.goneRecord()
+    let book = fixture.manager.agentRecords
+    let handler = fixture.resumeHandler(profile: fixture.profile()) { pane in
+      fixture.state.surfaceAgentStates[pane] = PaneAgentState(detectedAgent: .claude, launchProcess: .local(getpid()))
+      let entry = try? fixture.entry(pane, agent: .claude, session: "S1", .high)
+      if hookFirst { book.hookReported(sessionID: "S1", surfaceID: pane) }
+      if let entry { fixture.state.onAgentEntryChanged?(entry) }
+      if !hookFirst { book.hookReported(sessionID: "S1", surfaceID: pane) }
+    }
+    let response = await handler.handle(envelope: RecordFixture.resume(id))
+    try #require(response.ok)
+    let pane = try #require(fixture.launchedPanes.first)
+    fixture.endAgent(in: pane)
+    #expect(fixture.owner.inboxOwner(at: pane) == nil)
+    #expect(book.agentProcessRuns(agentID: id))
+    #expect(try book.goneRecords()?.isEmpty == true)
+    let again = await handler.handle(envelope: RecordFixture.resume(id, timeout: 1))
+    #expect(try again.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(fixture.launchedPanes == [pane])
+  }
+
+  @Test func onlyTheCallingProcessCanQueryAndResumeFromTheOldPane() async throws {
+    let fixture = try RecordFixture()
+    let (id, pane) = try fixture.endedRecord()
+    let book = fixture.manager.agentRecords
+    let pid = getpid()
+    let start = try #require(ProcessDetection.processStartDate(pid: pid))
+    let peer = CallerProcessIdentity(processID: pid, startedAt: start)
+    let context = CLICommandContext(callerProcessID: pid, callerProcessAncestry: [peer])
+    let cli = ForegroundProcess(pid: pid, name: "prowl", argv0: nil, cmdline: nil)
+    let job = ForegroundJob(processGroupID: pid, processes: [cli])
+    let caller = try #require(context.callerGeneration)
+    #expect(!job.containsOnly(LocalProcessGeneration(pid: pid, startedAt: .distantPast)))
+    let other = ForegroundProcess(pid: pid + 1, name: "cat", argv0: nil, cmdline: nil)
+    #expect(!ForegroundJob(processGroupID: pid, processes: [cli, other]).containsOnly(caller))
+    #expect(CLICommandContext(callerProcessID: pid).callerGeneration == nil)
+    #expect(CLICommandContext(callerProcessID: pid + 1, callerProcessAncestry: [peer]).callerGeneration == nil)
+    book.hasForegroundJob = { surface, caller in
+      surface == pane && caller.map(job.containsOnly) != true
+    }
+    let list = AgentsCommandHandler(
+      snapshotProvider: { throw CoordinationStore.Failure.database },
+      goneProvider: { caller in
+        try book.goneRecords(caller: caller).map { .init(records: $0, profileNamesByID: [:]) }
+      })
+    let query = CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true)))
+    let outside = await list.handle(envelope: query)
+    #expect(try outside.data?.decode(as: AgentsGonePayload.self).count == 0)
+    let inside = await list.handle(envelope: query, context: context)
+    #expect(try inside.data?.decode(as: AgentsGonePayload.self).gone.first?.agentID == id)
+    let handler = fixture.resumeHandler(profile: fixture.profile()) {
+      fixture.reportExactSession("S1", in: $0)
+    }
+    let resume = RecordFixture.resume(id)
+    let denied = await handler.handle(envelope: resume)
+    #expect(denied.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(fixture.launchedPanes.isEmpty)
+    let allowed = await handler.handle(envelope: resume, context: context)
+    #expect(allowed.ok && fixture.launchedPanes.count == 1)
+  }
+
+  @Test func anUnknownLaunchWithAForegroundJobCannotBeResumed() async throws {
+    let fixture = try RecordFixture()
+    let (id, pane) = try fixture.endedRecord()
+    let book = fixture.manager.agentRecords
+    book.hasForegroundJob = { surface, _ in surface == pane }
+    let handler = fixture.resumeHandler(profile: fixture.profile()) {
+      fixture.reportExactSession("S1", in: $0)
+    }
+    let response = await handler.handle(envelope: RecordFixture.resume(id))
+    let details = try #require(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self))
+    #expect(details.reason == "live")
+    #expect(details.pid == nil)
+    #expect(try book.goneRecords()?.isEmpty == true)
+    #expect(fixture.launchedPanes.isEmpty)
+    book.hasForegroundJob = { _, _ in false }
+    #expect(try book.goneRecords()?.first?.id == id)
+    let retry = await handler.handle(envelope: RecordFixture.resume(id))
+    #expect(retry.ok)
+  }
+
   /// The record keeps the last local process of its agent, by pid and start time, after its pane closes.
   @Test func aGoneRecordRemembersTheLastLocalProcessOfItsAgent() async throws {
     let fixture = try RecordFixture()
@@ -371,6 +457,10 @@ struct AgentRecordTests {
     let response = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
     #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
     #expect(fixture.launchedPanes.isEmpty)
+
+    #expect(try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).pid == getpid())
+    #expect(response.error?.message.contains("PID \(getpid())") == true)
+    #expect(response.error?.message.contains("prowl agents resume \(agentID)") == true)
 
     // A pid whose start time differs from the one Prowl saw is another process: the pid was reused.
     let book = AgentRecordBook(store: fixture.owner, processStartDate: { _ in Date(timeIntervalSince1970: 1) })
@@ -742,12 +832,18 @@ struct AgentRecordTests {
     let liveID = try #require(fixture.manager.agentRecords.agentID(surfaceID: livePane))
     fixture.state.onAgentEntryChanged?(try fixture.entry(livePane, agent: .claude, session: "S1", .exact))
     fixture.state.surfaceAgentStates[livePane] = PaneAgentState(detectedAgent: .claude)
-    #expect(try await refusal(fixture.resumeHandler(profile: profile), liveID) == "live")
+    let live = await fixture.resumeHandler(profile: profile).handle(envelope: RecordFixture.resume(liveID))
+    #expect(live.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try live.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "live")
+    #expect(live.error?.message.contains("retry") == true)
 
     // The last pane stays and hosts an agent again; with only a shell it does not refuse.
     let (endedID, endedPane) = try fixture.endedRecord()
     fixture.state.surfaceAgentStates[endedPane] = PaneAgentState(detectedAgent: .codex)
-    #expect(try await refusal(fixture.resumeHandler(profile: profile), endedID) == "pane-live")
+    let occupied = await fixture.resumeHandler(profile: profile).handle(envelope: RecordFixture.resume(endedID))
+    #expect(occupied.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try occupied.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "pane-live")
+    #expect(occupied.error?.message.contains("retry") == true)
     #expect(fixture.launchedPanes.isEmpty)
     fixture.state.surfaceAgentStates[endedPane] = PaneAgentState()
     let shell = fixture.resumeHandler(profile: profile, clock: YieldingClock())

@@ -488,6 +488,11 @@ final class AgentObservationStore {
     return record.evidenceEpoch
   }
 
+  /// The local launch generation checked against the managed hook's caller ancestry.
+  func launchGeneration(surfaceID: UUID) -> LocalProcessGeneration? {
+    records[surfaceID]?.processGeneration
+  }
+
   func currentEvidenceEpoch(surfaceID: UUID) -> UUID? {
     records[surfaceID]?.evidenceEpoch
   }

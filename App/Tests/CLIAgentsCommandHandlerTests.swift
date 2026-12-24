@@ -202,7 +202,7 @@ struct CLIAgentsCommandHandlerTests {
     }
     let handler = AgentsCommandHandler(
       snapshotProvider: { throw CoordinationStore.Failure.database },
-      goneProvider: {
+      goneProvider: { _ in
         AgentsGoneSnapshot(
           records: [
             record("a2", profile: "p-live", session: "s2", reason: .agentExit),
@@ -230,7 +230,7 @@ struct CLIAgentsCommandHandlerTests {
           ]))
     let failing = AgentsCommandHandler(
       snapshotProvider: { throw CoordinationStore.Failure.database },
-      goneProvider: { throw CoordinationStore.Failure.database })
+      goneProvider: { _ in throw CoordinationStore.Failure.database })
     let failure = await failing.handle(
       envelope: CommandEnvelope(output: .json, command: .agents(AgentsInput(gone: true))))
     #expect(failure.error?.code == CLIErrorCode.agentsFailed)

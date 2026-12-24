@@ -57,6 +57,11 @@ nonisolated struct ForegroundJob: Equatable, Sendable {
     self.hosted = hosted
   }
 
+  func containsOnly(_ caller: LocalProcessGeneration) -> Bool {
+    processGroupID == caller.pid && processes.count == 1 && processes.first?.ref == .local(caller.pid)
+      && hosted.isEmpty && caller.isRunning
+  }
+
   /// Every process this job can speak for, the job's own members first.
   nonisolated var allProcesses: [ForegroundProcess] { processes + hosted }
 
@@ -367,7 +372,11 @@ nonisolated enum ProcessDetection {
   }
 
   static func processStartDate(pid: pid_t) -> Date? {
-    guard let info = processBSDInfo(pid: pid), info.pbi_start_tvsec > 0 else { return nil }
+    processBSDInfo(pid: pid).flatMap { processStartDate(info: $0) }
+  }
+
+  static func processStartDate(info: proc_bsdinfo) -> Date? {
+    guard info.pbi_start_tvsec > 0 else { return nil }
     return Date(
       timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec)
         + TimeInterval(info.pbi_start_tvusec) / 1_000_000

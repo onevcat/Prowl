@@ -23,6 +23,12 @@ older app omits it. Text output appends `agent=<id>` when there is a record.
 
 ## Gone records
 
+The list excludes records whose last verified local process still exists, including
+suspended processes. When no process can be verified, a foreground job in the last pane
+also excludes the record. A shell at its prompt and the command itself are exceptions.
+For both listing and resuming, the command must be the sole foreground process and
+match the socket peer by PID and start time.
+
 `prowl agents --gone` lists the records that are gone, newest `changed` first, with the same
 command and schema version. The data is `count` and a `gone` array (not `agents`), so a
 consumer cannot take a gone record for a live row. Each entry has `agent_id`, `profile`
@@ -65,9 +71,9 @@ Errors, in the order that Prowl checks them:
 - `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the
-  session with `exact` confidence), `live` (the agent of the record still runs), `pane-live`
-  (`last_pane` exists again and hosts an agent; a `last_pane` with only a shell does not
-  refuse), `resuming` (another call resumes the same ID now; this call opens no pane),
+  session with `exact` confidence), `live` (the process still runs or the roster still
+  shows a live agent), `pane-live` (the last pane of a gone record hosts an agent again),
+  `resuming` (another call resumes the same ID now and this call opens no pane),
   `profile-deleted`, `runtime-changed` (the Profile now runs another runtime),
   `worktree-missing` (the worktree is gone, archived, archiving, or deleting), or
   `worktree-changed` (the path holds a worktree with another ID, root, or branch). A refusal
@@ -99,6 +105,15 @@ and no pane opens. After the wait Prowl checks the last pane, the Profile, and t
 uses the Profile settings of that moment. An app from before
 `agents resume` cannot decode the request and closes the connection (`TRANSPORT_FAILED`); a
 success that is not a resume makes the CLI fail with `AGENTS_FAILED` and ask to update Prowl.
+
+If the process just exited, the roster may briefly report `live` or `pane-live`.
+Retry after it refreshes. A shell alone does not block a resume.
+
+A suspended local process is refused immediately with reason `live`. A refusal identifying
+the previous process includes its positive PID in the message and in optional `details.pid`.
+The PID and start time must both match. An unverified foreground job in the last pane
+also gives `live` without a PID. Bringing a job back with `fg` cannot reclaim a revoked
+binding. End the previous process and run `agents resume` again.
 The response schema is `#/$defs/agentsResumeResponse` (errors may carry
 `#/$defs/agentsResumeErrorDetails`).
 

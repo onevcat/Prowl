@@ -33,6 +33,8 @@ final class AgentResumeCommandHandler: CommandHandler {
 
   private static let command = "agents.resume"
   private static let schemaVersion = "prowl.cli.agents.resume.v1"
+  private static let rosterRefusalMessage =
+    "Prowl still detects an agent in the last pane. If the process just exited, retry in a moment."
   private static let pollMilliseconds = 200
   /// More attempts to move the dispatches that a store failure kept `interrupted`.
   private static let dispatchRetries = 2
@@ -83,8 +85,12 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.clock = clock
   }
 
-  // swiftlint:disable:next cyclomatic_complexity
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  // swiftlint:disable:next cyclomatic_complexity
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .agentsResume(let input) = envelope.command else {
       return failure(code: CLIErrorCode.invalidArgument, message: "Invalid command.")
     }
@@ -128,9 +134,11 @@ final class AgentResumeCommandHandler: CommandHandler {
       return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
     }
     let lastPane = UUID(uuidString: record.lastPane)
+    let caller = context.callerGeneration
+    if let refusal = processRefusal(record, caller: caller) { return refusal }
     if record.state == .live {
       if let lastPane, paneHostsAgent(lastPane) == true {
-        return refused(.live, "The agent of the record still runs.")
+        return refused(.live, Self.rosterRefusalMessage)
       }
       // The agent ended before the detector first saw it. As with an observed exit,
       // settle its dispatches even if the retirement has to wait for the store.
@@ -159,12 +167,12 @@ final class AgentResumeCommandHandler: CommandHandler {
     defer { records.endResume(agentID: record.id) }
 
     let waitedMilliseconds: Int
-    switch await waitForOldAgent(record.id, timeoutMilliseconds: timeoutMilliseconds) {
+    switch await waitForOldAgent(record, timeoutMilliseconds: timeoutMilliseconds) {
     case .ended(let waited): waitedMilliseconds = waited
     case .stopped(let response): return response
     }
     // The wait can take seconds, so check again what the user can change meanwhile.
-    if let response = lastPaneRefusal(of: record) { return response }
+    if let response = processRefusal(record, caller: caller) ?? lastPaneRefusal(of: record) { return response }
     let profile: AgentProfile
     let target: Worktree
     switch launchTarget(of: record, runtime: runtime) {
@@ -224,10 +232,33 @@ final class AgentResumeCommandHandler: CommandHandler {
     }
   }
 
+  private func processRefusal(
+    _ record: AgentRecord, caller: LocalProcessGeneration?
+  ) -> CommandResponse? {
+    if let process = records.processOfRecord(record) {
+      let hosted = UUID(uuidString: record.lastPane).flatMap(paneHostsAgent) == true
+      if process.isStopped || (record.state == .gone && hosted) {
+        return processStillPresent(record.id, process)
+      }
+    } else if records.hasForegroundJob(in: record, caller: caller) {
+      return refused(.live, "The last pane still has a foreground job. Let it finish before resuming the agent.")
+    }
+    return nil
+  }
+
+  private func processStillPresent(_ id: String, _ process: LocalProcessGeneration) -> CommandResponse {
+    let state = process.isStopped ? "is suspended" : "has not exited"
+    return failure(
+      code: CLIErrorCode.agentResumeRefused,
+      message: "The previous agent process (PID \(process.pid)) \(state). "
+        + "End that process, then run prowl agents resume \(id).",
+      details: AgentsResumeErrorDetails(reason: Refusal.live.rawValue, pid: process.pid))
+  }
+
   /// Refuses while the last pane of the record hosts an agent (an undone close).
   private func lastPaneRefusal(of record: AgentRecord) -> CommandResponse? {
     guard let lastPane = UUID(uuidString: record.lastPane), paneHostsAgent(lastPane) == true else { return nil }
-    return refused(.paneLive, "The last pane of the agent is open again and hosts an agent.")
+    return refused(.paneLive, Self.rosterRefusalMessage)
   }
 
   private enum LaunchTarget {
@@ -262,11 +293,14 @@ final class AgentResumeCommandHandler: CommandHandler {
   /// The old process can outlive its pane for a few seconds (Codex shuts down gracefully), and two processes on
   /// one session would conflict. A dispatch that the agent lost settles only after its completion window, and
   /// the resume moves only settled ones. So the new process starts when both ended, within the same budget.
-  private func waitForOldAgent(_ agentID: String, timeoutMilliseconds: Int) async -> OldAgentWait {
+  private func waitForOldAgent(_ record: AgentRecord, timeoutMilliseconds: Int) async -> OldAgentWait {
     var waitedMilliseconds = 0
-    while agentProcessRuns(agentID) || dispatchesSettle(agentID) {
+    while agentProcessRuns(record.id) || dispatchesSettle(record.id) {
       // The new pane needs a part of the budget too: never open one that must time out at once.
       guard waitedMilliseconds + Self.pollMilliseconds < timeoutMilliseconds else {
+        if let process = records.processOfRecord(record) {
+          return .stopped(processStillPresent(record.id, process))
+        }
         return .stopped(refused(.live, "The agent of the record did not end within the timeout."))
       }
       guard await sleep() else {

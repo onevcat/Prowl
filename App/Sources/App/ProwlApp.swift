@@ -917,8 +917,8 @@ struct ProwlApp: App {
         decisionsBySurfaceID: decisionsBySurfaceID,
         agentIDsBySurfaceID: terminalManager.agentRecords.agentIDsBySurfaceID
       )
-    } goneProvider: {
-      guard let records = try terminalManager.agentRecords.goneRecords() else { return nil }
+    } goneProvider: { caller in
+      guard let records = try terminalManager.agentRecords.goneRecords(caller: caller) else { return nil }
       @Shared(.userGlobalSettings) var settings
       return AgentsGoneSnapshot(
         records: records,

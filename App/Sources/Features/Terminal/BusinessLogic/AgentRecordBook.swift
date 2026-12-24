@@ -81,6 +81,8 @@ final class AgentRecordBook {
   private let makeID: @MainActor () -> String
   private let processStartDate: @MainActor (pid_t) -> Date?
   weak var tasks: AgentDispatchStore?
+  var launchGeneration: (UUID) -> LocalProcessGeneration? = { _ in nil }
+  var hasForegroundJob: (UUID, LocalProcessGeneration?) -> Bool = { _, _ in false }
   var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   private var live: [UUID: Live] = [:]
@@ -177,7 +179,7 @@ final class AgentRecordBook {
       record.processes.first { $0.pid == pid }
         ?? processStartDate(pid).map { LocalProcessGeneration(pid: pid, startedAt: $0) }
     }
-    guard next != record.processes else { return }
+    guard !next.isEmpty, next != record.processes else { return }
     record.processes = next
   }
 
@@ -195,6 +197,11 @@ final class AgentRecordBook {
     guard let sessionID, !sessionID.isEmpty else { return }
     confirmResume(surfaceID: surfaceID, agent: nil, sessionID: sessionID, fromHook: true)
     guard let record = live[surfaceID] else { return }
+    // The roster may have reported this launch before the hook confirmed its session.
+    // It need not emit another change. Use the generation already verified for the hook.
+    if record.processes.isEmpty, let generation = launchGeneration(surfaceID) {
+      record.processes = [generation]
+    }
     // A detector can lag a new conversation. The hook wins even while its write waits.
     record.hookOwnsSession = true
     saveSession(sessionID, for: record)
@@ -212,8 +219,24 @@ final class AgentRecordBook {
   }
 
   /// Nil in a second instance, which cannot read the store.
-  func goneRecords() throws -> [Record]? {
-    try store?.agents(state: .gone)
+  func goneRecords(caller: LocalProcessGeneration? = nil) throws -> [Record]? {
+    try store?.agents(state: .gone).filter { record in
+      !agentProcessRuns(agentID: record.id) && !hasForegroundJob(in: record, caller: caller)
+    }
+  }
+
+  /// Losing the pane binding revokes authority immediately. A stopped job can still own
+  /// the runtime session, even when the shell has taken the foreground back.
+  func processOfRecord(_ record: Record) -> LocalProcessGeneration? {
+    let launch = UUID(uuidString: record.lastPane).flatMap { live[$0] }
+    let processes = launch?.id == record.id ? launch?.processes : lastProcesses[record.id]
+    let running = processes?.filter(\.isRunning) ?? []
+    return running.first(where: \.isStopped) ?? running.first
+  }
+
+  func hasForegroundJob(in record: Record, caller: LocalProcessGeneration?) -> Bool {
+    guard let pane = UUID(uuidString: record.lastPane) else { return false }
+    return hasForegroundJob(pane, caller)
   }
 
   // MARK: - Resume

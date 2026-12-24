@@ -89,6 +89,8 @@ final class AgentsResumeCommandTests: XCTestCase {
     func error(_ code: String, _ details: AgentsResumeErrorDetails) throws -> String {
       #"{"code":"\#(code)","message":"m","details":"# + (try encoded(details)) + "}}"
     }
+    try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "live", pid: 123))), valid: true)
+    try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "live", pid: 0))), valid: false)
     try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "pane-live"))), valid: true)
     try assert(failure + (try error("AGENT_RESUME_REFUSED", .init(reason: "busy"))), valid: false)
     let pane = AgentsResumePane(id: "P", handle: 3)

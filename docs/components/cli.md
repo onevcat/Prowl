@@ -306,6 +306,12 @@ prowl agents --gone --json
 `agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
 gone records yet.
 
+A suspended process can disappear from the roster while it still owns the session.
+Prowl omits its record from `--gone` until the process exits. If Prowl cannot identify
+the process, another foreground job in the last pane also blocks recovery. Once
+the old agent exits, you can run `prowl agents --gone` and `prowl agents resume`
+directly in that pane. Run each command on its own, outside a pipeline.
+
 If another instance owns the data folder or Prowl cannot open the coordination store,
 live agents still appear with a null `agent_id`. Both `agents --gone` and `agents resume`
 return `AGENTS_FAILED`. Restore access to the store and reopen Prowl to try again.
@@ -334,10 +340,19 @@ successful attempts. It confirms the move, not delivery to the terminal. Giver p
 tasks tied to the saved agent identity follow it even when the array is empty. Older versions
 omit the array.
 
+If a suspended process blocks a resume, the error names the PID in text and in
+`.error.details.pid` with reason `live`. After the pane loses its agent ID, `fg` can
+continue the program but cannot restore its inbox or task permissions. End that process,
+then run `prowl agents resume <agent-id>`. Prowl never stops the process for you.
+
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
-`live` (the agent still runs), `pane-live` (its last pane is open again and runs an agent),
+`live` (Prowl still detects the agent or a foreground job), `pane-live` (Prowl detects
+an agent in the last pane of a gone record),
 `resuming` (another call resumes it now), `profile-deleted`, `runtime-changed`,
-`worktree-missing`, or `worktree-changed`. `AGENT_RESUME_FAILED` means that the new pane did
+`worktree-missing`, or `worktree-changed`. If the agent just exited and Prowl still reports
+`live` or `pane-live`, retry after the roster refreshes.
+
+`AGENT_RESUME_FAILED` means that the new pane did
 not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
 when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`

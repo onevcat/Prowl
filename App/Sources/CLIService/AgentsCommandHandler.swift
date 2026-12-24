@@ -39,7 +39,7 @@ struct AgentsGoneSnapshot {
 final class AgentsCommandHandler: CommandHandler {
   typealias SnapshotProvider = @MainActor () throws -> AgentsRuntimeSnapshot
   /// Nil when this instance has no coordination store.
-  typealias GoneProvider = @MainActor () throws -> AgentsGoneSnapshot?
+  typealias GoneProvider = @MainActor (LocalProcessGeneration?) throws -> AgentsGoneSnapshot?
 
   private struct TerminalAgentContext {
     let worktree: ListRuntimeSnapshot.Worktree
@@ -52,7 +52,7 @@ final class AgentsCommandHandler: CommandHandler {
   private let goneProvider: GoneProvider
   private let dateFormatter: ISO8601DateFormatter
 
-  init(snapshotProvider: @escaping SnapshotProvider, goneProvider: @escaping GoneProvider = { nil }) {
+  init(snapshotProvider: @escaping SnapshotProvider, goneProvider: @escaping GoneProvider = { _ in nil }) {
     self.snapshotProvider = snapshotProvider
     self.goneProvider = goneProvider
     self.dateFormatter = ISO8601DateFormatter()
@@ -60,10 +60,14 @@ final class AgentsCommandHandler: CommandHandler {
     self.dateFormatter.timeZone = TimeZone(secondsFromGMT: 0)
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  // swiftlint:disable:next async_without_await
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     if case .agents(let input) = envelope.command, input.gone {
-      return goneResponse()
+      return goneResponse(caller: context.callerGeneration)
     }
     do {
       let snapshot = try snapshotProvider()
@@ -87,7 +91,7 @@ final class AgentsCommandHandler: CommandHandler {
     }
   }
 
-  private func goneResponse() -> CommandResponse {
+  private func goneResponse(caller: LocalProcessGeneration?) -> CommandResponse {
     func failure(_ message: String) -> CommandResponse {
       CommandResponse(
         ok: false,
@@ -98,7 +102,7 @@ final class AgentsCommandHandler: CommandHandler {
     }
     let snapshot: AgentsGoneSnapshot
     do {
-      guard let value = try goneProvider() else {
+      guard let value = try goneProvider(caller) else {
         return failure("Coordination storage is unavailable in this instance.")
       }
       snapshot = value

@@ -1528,6 +1528,10 @@
             "reason"
           ],
           "properties": {
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            },
             "reason": {
               "enum": [
                 "session-unknown",
