@@ -860,9 +860,10 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md) (#1322). A Codex resume does not check
+  for updates, because the update prompt holds the session back.
 - 2026-12-24 — [Interrupted tasks in the recovery digest](026-interrupted-tasks.md) (#1324). Tell a
   returning giver which assignments stopped, even if it did not request notifications.
-
 - 2026-12-24 — [Suspended agents](024-suspended-agent.md) (#1319). Keep a verified process across
   either order of the hook and roster reports. Refuse a second launch until it exits.
 - 2026-12-24 — [A6b, part 2](023-agent-redelivery.md#part-2-when-to-offer-a-digest-1315) (#1315). Give a recovered
