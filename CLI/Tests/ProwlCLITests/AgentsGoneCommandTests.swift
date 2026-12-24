@@ -8,6 +8,13 @@ import XCTest
 
 /// `prowl agents --gone` and the `agent_id` of the roster (docs-ai 103 A6a).
 final class AgentsGoneCommandTests: XCTestCase {
+  func testHelpDescribesSuspendedProcessesAndTaskCounts() {
+    let help = AgentsCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    XCTAssertTrue(help.contains("suspended"))
+    XCTAssertTrue(help.contains("PID"))
+    XCTAssertTrue(help.contains("tasks given and held"))
+  }
+
   func testGoneIsAFlagOfAgentsAndIsSentOnlyWhenSet() throws {
     XCTAssertTrue(try AgentsCommand.parse(["--gone", "--json"]).gone)
     XCTAssertFalse(try AgentsCommand.parse([]).gone)
@@ -45,7 +52,7 @@ final class AgentsGoneCommandTests: XCTestCase {
       pid: 123, tasks: .init(held: 1))
     let payload = AgentsCommandPayload(count: 0, agents: [], suspended: [stopped])
     let text = OutputRenderer.renderAgents(payload)
-    XCTAssertTrue(text.contains("suspended  Reviewer  claude  feature/a6a  pid=123  tasks: 0 given, 1 held  agent=A1"))
+    XCTAssertTrue(text.contains("Suspended  Reviewer  claude  feature/a6a  pid=123  tasks: 0 given, 1 held  agent=A1"))
     XCTAssertTrue(text.contains("prowl agents resume A1"))
     XCTAssertTrue(text.contains("fg"))
     XCTAssertFalse(text.contains("No agents found."))

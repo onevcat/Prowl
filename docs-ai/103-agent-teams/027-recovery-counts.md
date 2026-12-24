@@ -19,3 +19,19 @@ even before Prowl has associated the session with the new pane. Only a match in
 Keep the live roster, its count, resume checks and authority unchanged. End the
 stopped process before resuming the record. Bringing it to the foreground does
 not restore the agent ID.
+
+## Suspension during resume
+
+If the process stops while the caller waits and Prowl can verify its PID and
+start time, the call returns `AGENT_RESUME_FAILED` with `cause: "suspended"`,
+the opened `pane` and the positive `pid` in `error.details`. Check for the
+stopped process both when it leaves the foreground and when the call times
+out before the detector reports that change. A later call opens no pane and
+returns `AGENT_RESUME_REFUSED` with `reason: "live"` and the same PID.
+
+Prowl needs a process observation from the detector or a managed hook.
+At a startup prompt before either observation, Ctrl-Z can leave a stopped
+process out of the suspended list. The record can still appear in `--gone`
+and another resume can start a second process for the session. Check the
+waiting pane and its shell jobs before trying again. The person using that
+pane should end the stopped process first.

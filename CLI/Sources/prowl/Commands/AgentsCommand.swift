@@ -7,6 +7,7 @@ struct AgentsCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "agents",
     abstract: "List or report agent state.",
+    discussion: "List live agents. Separate rows show suspended local processes with their PID and task counts.",
     subcommands: [
       AgentsReadCommand.self,
       AgentsSignalCommand.self,
@@ -23,7 +24,7 @@ struct AgentsCommand: ParsableCommand {
 
   @Flag(
     name: .long,
-    help: "List the agents that Prowl started from a Profile and that are gone, newest first.")
+    help: "List gone Profile agents, newest first, with counts of tasks given and held.")
   var gone = false
 
   mutating func run() throws {

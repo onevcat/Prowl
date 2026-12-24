@@ -84,7 +84,7 @@ The way out is in the message of the timeout: run the same command to continue t
 give up. The timeout stays a failure (`AGENT_RESUME_FAILED`, cause `timeout`), because the agent is not back.
 
 A late agent joins with the actor of the call that opened the pane. A waiting record normally appears
-in `agents --gone`. If the waiting process is suspended, [the suspended list](027-recovery-counts.md)
+in `agents --gone`. If Prowl can verify that the waiting process is suspended, [the suspended list](027-recovery-counts.md)
 shows its ID and PID instead.
 
 ### Limits

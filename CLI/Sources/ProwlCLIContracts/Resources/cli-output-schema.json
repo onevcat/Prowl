@@ -1585,6 +1585,27 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
+            "cause",
+            "pane",
+            "pid"
+          ],
+          "properties": {
+            "cause": {
+              "const": "suspended"
+            },
+            "pane": {
+              "$ref": "#/$defs/agentsResumePane"
+            },
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
             "reason"
           ],
           "properties": {

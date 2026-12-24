@@ -244,6 +244,10 @@ final class AgentResumeCommandHandler: CommandHandler {
     while true {
       if let response = advance(attempt) { return response }
       if case .waiting = records.resumeProgress(agentID: agentID), waitedMilliseconds >= timeoutMilliseconds {
+        // The detector may not have reported the loss of foreground yet.
+        if let process = records.suspendedProcessOfResume(agentID: agentID) {
+          return suspended(agentID, pane: attempt.surfaceID, pid: process.pid)
+        }
         return failed(
           cause: "timeout", pane: attempt.surfaceID,
           message: "The new pane did not host the agent of the record in time. Prowl still waits for the agent in "
@@ -285,9 +289,13 @@ final class AgentResumeCommandHandler: CommandHandler {
         response = dispatchesNotMoved(resumption, pane: pane)
       }
     case .failed(let pane, let cause):
-      response = failed(
-        cause: cause.rawValue, pane: pane,
-        message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
+      if cause == .agentExit, let process = records.suspendedProcess(agentID: record.id) {
+        response = suspended(record.id, pane: pane, pid: process.pid)
+      } else {
+        response = failed(
+          cause: cause.rawValue, pane: pane,
+          message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
+      }
     case .waiting, nil:
       return nil
     }
@@ -327,12 +335,24 @@ final class AgentResumeCommandHandler: CommandHandler {
     return nil
   }
 
+  private func suspended(_ id: String, pane: UUID, pid: pid_t) -> CommandResponse {
+    failed(cause: "suspended", pane: pane, pid: pid, message: suspensionMessage(id, pid: pid))
+  }
+
+  private func suspensionMessage(_ id: String, pid: pid_t) -> String {
+    "The agent process (PID \(pid)) is suspended and has not exited. "
+      + "Use fg in its pane to continue the process. This does not restore the agent identity. "
+      + "End the process before running prowl agents resume \(id)."
+  }
+
   private func processStillPresent(_ id: String, _ process: LocalProcessGeneration) -> CommandResponse {
-    let state = process.isStopped ? "is suspended" : "has not exited"
+    let message =
+      process.isStopped
+      ? suspensionMessage(id, pid: process.pid)
+      : "The previous agent process (PID \(process.pid)) has not exited. "
+        + "End that process, then run prowl agents resume \(id)."
     return failure(
-      code: CLIErrorCode.agentResumeRefused,
-      message: "The previous agent process (PID \(process.pid)) \(state). "
-        + "End that process, then run prowl agents resume \(id).",
+      code: CLIErrorCode.agentResumeRefused, message: message,
       details: AgentsResumeErrorDetails(reason: Refusal.live.rawValue, pid: process.pid))
   }
 
@@ -427,11 +447,11 @@ final class AgentResumeCommandHandler: CommandHandler {
       details: AgentsResumeErrorDetails(reason: reason.rawValue))
   }
 
-  private func failed(cause: String, pane: UUID?, message: String) -> CommandResponse {
+  private func failed(cause: String, pane: UUID?, pid: pid_t? = nil, message: String) -> CommandResponse {
     failure(
       code: CLIErrorCode.agentResumeFailed, message: message,
       details: AgentsResumeErrorDetails(
-        pane: pane.map { AgentsResumePane(id: $0.uuidString, handle: paneHandle($0)) }, cause: cause))
+        pid: pid, pane: pane.map { AgentsResumePane(id: $0.uuidString, handle: paneHandle($0)) }, cause: cause))
   }
 
   /// The agent runs again, but the store did not move all of its dispatches.

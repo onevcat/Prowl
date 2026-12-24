@@ -354,8 +354,9 @@ successful attempts. It confirms the move, not delivery to the terminal. Giver p
 tasks tied to the saved agent identity follow it even when the array is empty. Older versions
 omit the array.
 
-If a suspended process blocks a resume, the error names the PID in text and in
-`.error.details.pid` with reason `live`. After the pane loses its agent ID, `fg` can
+If a process is suspended while the command waits, the failure gives the cause
+`suspended`, the opened pane and the verified PID in `.error.details.pid`. A later
+call reports the same PID with reason `live`. After the pane loses its agent ID, `fg` can
 continue the program but cannot restore its inbox or task permissions. End that process,
 then run `prowl agents resume <agent-id>`. Prowl never stops the process for you.
 
@@ -367,7 +368,7 @@ an agent in the last pane of a gone record),
 `live` or `pane-live`, retry after the roster refreshes.
 
 `AGENT_RESUME_FAILED` means that the new pane did
-not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
+not host the agent of the record: `.error.details.cause` is `timeout`, `suspended`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
 when one opened. The record stays gone, but a process that still owns the session can
 keep it out of `agents --gone`. If the pane is still open, read it with `prowl read`
@@ -382,7 +383,9 @@ command waits. After the answer, check `prowl agents --json`.
 - Only a matching `agent_id` in `.data.agents[]` confirms the agent is back. Do not resume it again.
 - A match in `.data.suspended[]` identifies a stopped process. Report its PID and wait for the
   person to end that process before retrying.
-- If neither list has the ID and the pane is still waiting, run `prowl agents resume <agent-id>`
+- If you pressed Ctrl-Z at a startup prompt, check the shell for stopped jobs first. Before
+  Prowl identifies the process, it can miss the stop and let a second process start.
+- If neither list has the ID and the pane is still waiting with no stopped job, run `prowl agents resume <agent-id>`
   again to wait on the same pane. To give up, close the pane. The next resume opens a new one.
 
 The cause `dispatches-not-moved` is different: the agent **does** run in

@@ -221,6 +221,38 @@ struct AgentResumeWaitTests {
     #expect(fixture.launchedPanes == [pane])
   }
 
+  @Test(arguments: [false, true])
+  func suspensionDuringTheCallReportsTheOpenPaneAndProcess(detectorReportedExit: Bool) async throws {
+    let fixture = try RecordFixture()
+    let process = try StoppableProcess()
+    defer { process.end() }
+    let (agentID, _) = try fixture.goneRecord()
+    let clock = TestClock()
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: clock)
+    let call = Task { await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1)) }
+    await waitUntil { fixture.launchedPanes.count == 1 }
+    let pane = try #require(fixture.launchedPanes.first)
+    fixture.manager.agentRecords.noteProcesses([.local(process.pid)], surfaceID: pane)
+    await process.suspend()
+    if detectorReportedExit { fixture.endAgent(in: pane) }
+
+    let response = try #require(await advance(clock, by: .milliseconds(200), until: call))
+    #expect(response.error?.code == CLIErrorCode.agentResumeFailed)
+    let info = try details(response)
+    #expect(info.cause == "suspended")
+    #expect(info.pane?.id == pane.uuidString)
+    #expect(info.pid == process.pid)
+    #expect(response.error?.message.contains("PID \(process.pid)") == true)
+    #expect(response.error?.message.contains("is suspended") == true)
+    #expect(response.error?.message.contains("fg") == true)
+
+    let retry = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+    #expect(retry.error?.code == CLIErrorCode.agentResumeRefused)
+    #expect(try details(retry).reason == "live")
+    #expect(try details(retry).pid == process.pid)
+    #expect(fixture.launchedPanes == [pane])
+  }
+
   /// Rule 4: a suspended process is refused at once, also while its resume waits.
   @Test func aSuspendedProcessWinsOverTheWait() async throws {
     let fixture = try RecordFixture()

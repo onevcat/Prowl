@@ -101,6 +101,8 @@ Errors, in the order that Prowl checks them:
   that ends right after it reported its session, before the command returned, fails the same way.
   After `timeout`, Prowl still waits for the agent in that pane; see
   [Waiting resumes](#waiting-resumes).
+- `AGENT_RESUME_FAILED` with the cause `suspended` identifies the stopped process and its
+  open pane. See [Waiting resumes](#waiting-resumes).
 - `AGENT_RESUME_FAILED` with the cause `dispatches-not-moved` is different: the agent runs in
   `details.pane` and its record is live, but the store failed for some of its dispatches, also
   after two more attempts. `details.dispatch_ids` lists them (absent when Prowl could not read
@@ -136,8 +138,11 @@ The runtime can stop at a prompt that only a person can answer. So a call that e
   The next `agents resume` for the ID, from any caller, waits for the same pane with its
   own `--timeout` and returns that pane. It ignores any Profile changes made during the wait.
   Once the record is live, the call returns `live` and `.data.agents[]` includes the `agent_id`.
-- If the process in the waiting pane is suspended, `.data.suspended[]` lists the ID and PID
-  and `--gone` omits the record. The next call returns `live` with its PID at once.
+- If Prowl verifies a suspended process in the waiting pane, `.data.suspended[]` lists the ID
+  and PID and `--gone` omits the record. The waiting call returns `AGENT_RESUME_FAILED` with
+  `details.cause` set to `suspended`, `details.pane` and a positive `details.pid`. The next call
+  returns `AGENT_RESUME_REFUSED` with reason `live` and the PID at once. Before the detector
+  or hook identifies the process, a stopped job can escape both checks.
 - The wait ends when the pane closes or when the agent exits. The next call then waits for the exit of the last
   process that Prowl saw in that pane, and opens a new pane.
 - The wait is in memory only. After a restart of the app, the record resumes in a new pane.

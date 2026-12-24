@@ -465,7 +465,7 @@ enum OutputRenderer {
     for agent in payload.suspended ?? [] {
       let profile = agent.profile.name ?? "\(agent.profile.id) (deleted)"
       lines.append(
-        "suspended  \(profile)  \(agent.runtime)  \(agent.worktree.branch)  pid=\(agent.pid)"
+        "Suspended  \(profile)  \(agent.runtime)  \(agent.worktree.branch)  pid=\(agent.pid)"
           + taskCounts(agent.tasks) + "  agent=\(agent.agentID)")
       lines.append(
         "  End the process before running prowl agents resume \(agent.agentID)."

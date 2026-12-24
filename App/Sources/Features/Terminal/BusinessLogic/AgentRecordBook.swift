@@ -256,13 +256,17 @@ final class AgentRecordBook {
   }
 
   /// A waiting resume can already have a stopped process before endResume
-  /// transfers it to lastProcesses. Only read the store for stopped jobs.
+  /// transfers it to lastProcesses. A confirmed pane moves it there on retirement.
+  func suspendedProcess(agentID: String) -> LocalProcessGeneration? {
+    suspendedProcessOfResume(agentID: agentID) ?? remainingProcesses(agentID: agentID).first(where: \.isStopped)
+  }
+
+  /// Only read the store for stopped jobs.
   func suspendedRecords() throws -> [(record: Record, pid: pid_t)] {
     guard let store else { return [] }
     let ids = Set(lastProcesses.keys).union(resuming.keys)
     return try ids.sorted().compactMap { id in
-      let stopped = suspendedProcessOfResume(agentID: id) ?? remainingProcesses(agentID: id).first(where: \.isStopped)
-      guard let process = stopped,
+      guard let process = suspendedProcess(agentID: id),
         let record = try store.agent(id: id), record.state == .gone
       else { return nil }
       return (record, process.pid)

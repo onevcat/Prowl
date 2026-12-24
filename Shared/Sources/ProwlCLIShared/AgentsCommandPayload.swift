@@ -332,7 +332,7 @@ public struct AgentsResumeProfile: Codable, Equatable {
 /// new `pane` when the launch opened one).
 public struct AgentsResumeErrorDetails: Codable, Equatable {
   public let reason: String?
-  /// The previous local process, when verified for a live refusal.
+  /// The verified local process for a live refusal or a suspended resume.
   public let pid: Int32?
   public let pane: AgentsResumePane?
   public let cause: String?
