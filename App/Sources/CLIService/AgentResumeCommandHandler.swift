@@ -2,7 +2,9 @@ import Foundation
 import ProwlCLIShared
 
 /// `prowl agents resume <agent-id>` (docs-ai 103 A6a): starts the Profile of a gone record again,
-/// in its native session, in a new background tab of the record's worktree.
+/// in its native session, in a new background tab of the record's worktree. A launch outlives its command:
+/// the pane can stop at a prompt that only a person answers, so it keeps the record until it hosts the
+/// agent or cannot host it any more (docs-ai 103.025).
 @MainActor
 final class AgentResumeCommandHandler: CommandHandler {
   /// Why a resume is refused before it opens a pane: `details.reason` of `AGENT_RESUME_REFUSED`.
@@ -31,6 +33,31 @@ final class AgentResumeCommandHandler: CommandHandler {
   typealias Launch =
     @MainActor (AgentProfile, Worktree, CLIProfileResume) async -> Result<UUID, CLIProfileLaunchFailure>
 
+  /// One launch that waits for its agent, and every call that waits for it.
+  private final class Attempt {
+    let record: AgentRecord
+    let profile: AgentProfile
+    let sessionID: String
+    let surfaceID: UUID
+    /// The caller that opened the pane. The agent can come back after that call ended.
+    let actor: String
+    var waiters = 0
+    var dispatchRetries = AgentResumeCommandHandler.dispatchRetries
+    /// Every waiting call advances the attempt, but only one of them may start the next retry.
+    var isRetryScheduled = false
+    var moved: [String] = []
+    var assignments: [InboxItem.TaskVersion] = []
+    var response: CommandResponse?
+
+    init(record: AgentRecord, profile: AgentProfile, sessionID: String, surfaceID: UUID, actor: String) {
+      self.record = record
+      self.profile = profile
+      self.sessionID = sessionID
+      self.surfaceID = surfaceID
+      self.actor = actor
+    }
+  }
+
   private static let command = "agents.resume"
   private static let schemaVersion = "prowl.cli.agents.resume.v1"
   private static let rosterRefusalMessage =
@@ -56,6 +83,8 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let agentProcessRuns: @MainActor (String) -> Bool
   private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
+  /// In memory only, by agent ID: after a restart the record is gone and resumes as usual.
+  private var attempts: [String: Attempt] = [:]
 
   init(
     records: AgentRecordBook,
@@ -83,6 +112,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.agentProcessRuns = agentProcessRuns
     self.layoutReady = layoutReady
     self.clock = clock
+    records.resumeSettled = { [weak self] in self?.settleWithoutCaller($0) }
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
@@ -133,6 +163,13 @@ final class AgentResumeCommandHandler: CommandHandler {
     guard let sessionID = record.sessionID else {
       return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
     }
+    if let attempt = attempts[record.id] {
+      // A suspended process cannot open the session, and a wait would hide why.
+      if let process = records.suspendedProcessOfResume(agentID: record.id) {
+        return processStillPresent(record.id, process)
+      }
+      return await wait(for: attempt, timeoutMilliseconds: timeoutMilliseconds)
+    }
     let lastPane = UUID(uuidString: record.lastPane)
     let caller = context.callerGeneration
     if let refusal = processRefusal(record, caller: caller) { return refusal }
@@ -164,7 +201,9 @@ final class AgentResumeCommandHandler: CommandHandler {
     guard records.beginResume(record, agent: runtime.agent, worktree: current, actor: CoordinationStore.actor) else {
       return refused(.resuming, "Another call resumes this agent now.")
     }
-    defer { records.endResume(agentID: record.id) }
+    // After the launch, the attempt releases the record.
+    var isLaunched = false
+    defer { if !isLaunched { records.endResume(agentID: record.id) } }
 
     let waitedMilliseconds: Int
     switch await waitForOldAgent(record, timeoutMilliseconds: timeoutMilliseconds) {
@@ -186,49 +225,91 @@ final class AgentResumeCommandHandler: CommandHandler {
     case .failure(.invalidArgument(let message)), .failure(.createFailed(let message)):
       return failed(cause: "launch-failed", pane: nil, message: message)
     }
-    return await confirm(
-      record, profile: profile, sessionID: sessionID, surfaceID: surfaceID,
-      timeoutMilliseconds: timeoutMilliseconds - waitedMilliseconds)
+    let attempt = Attempt(
+      record: record, profile: profile, sessionID: sessionID, surfaceID: surfaceID, actor: CoordinationStore.actor)
+    attempts[record.id] = attempt
+    isLaunched = true
+    return await wait(for: attempt, timeoutMilliseconds: timeoutMilliseconds - waitedMilliseconds)
   }
 
-  /// Waits for the rest of the budget until the new pane hosts the agent, then moves its dispatches there.
-  private func confirm(
-    _ record: AgentRecord, profile: AgentProfile, sessionID: String, surfaceID: UUID, timeoutMilliseconds: Int
-  ) async -> CommandResponse {
+  /// Waits for the rest of the budget until the attempt ends. After the timeout the attempt goes on.
+  private func wait(for attempt: Attempt, timeoutMilliseconds: Int) async -> CommandResponse {
+    let agentID = attempt.record.id
+    attempt.waiters += 1
+    defer {
+      attempt.waiters -= 1
+      settleWithoutCaller(agentID)
+    }
     var waitedMilliseconds = 0
-    var dispatchRetries = Self.dispatchRetries
-    var moved: [String] = []
-    var assignments: [InboxItem.TaskVersion] = []
-    defer { records.dispatchesResumed(agentID: record.id, moved: assignments) }
     while true {
-      switch records.resumeProgress(agentID: record.id) {
-      case .hosted(let pane):
-        // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
-        let resumption = resumeDispatches(record.id, pane, CoordinationStore.actor)
-        moved.append(contentsOf: resumption.moved)
-        assignments.append(contentsOf: resumption.assignments)
-        guard !resumption.isComplete else {
-          return success(record: record, profile: profile, sessionID: sessionID, pane: pane, moved: moved)
-        }
-        guard dispatchRetries > 0 else { return dispatchesNotMoved(resumption, pane: pane) }
-        dispatchRetries -= 1
-        // The agent can end during the retry, so read the progress again.
-        guard await sleep() else { return dispatchesNotMoved(resumption, pane: pane) }
-        continue
-      case .failed(let pane, let cause):
+      if let response = advance(attempt) { return response }
+      if case .waiting = records.resumeProgress(agentID: agentID), waitedMilliseconds >= timeoutMilliseconds {
         return failed(
-          cause: cause.rawValue, pane: pane,
-          message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
-      case .waiting, nil:
-        break
-      }
-      guard waitedMilliseconds < timeoutMilliseconds else {
-        return failed(
-          cause: "timeout", pane: surfaceID,
-          message: "The new pane did not host the agent of the record in time.")
+          cause: "timeout", pane: attempt.surfaceID,
+          message: "The new pane did not host the agent of the record in time. Prowl still waits for the agent in "
+            + "that pane, so look there for a prompt. To continue to wait, run prowl agents resume \(agentID) again. "
+            + "To give up, close the pane.")
       }
       guard await sleep() else { return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.") }
       waitedMilliseconds += Self.pollMilliseconds
+    }
+  }
+
+  /// One step of an attempt: its response when it ended. When the pane hosts the agent, this moves its
+  /// dispatches there.
+  private func advance(_ attempt: Attempt) -> CommandResponse? {
+    if let response = attempt.response { return response }
+    let record = attempt.record
+    let response: CommandResponse
+    switch records.resumeProgress(agentID: record.id) {
+    case .hosted(let pane):
+      guard !attempt.isRetryScheduled else { return nil }
+      // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
+      let resumption = resumeDispatches(record.id, pane, attempt.actor)
+      attempt.moved += resumption.moved
+      attempt.assignments += resumption.assignments
+      if resumption.isComplete {
+        response = success(
+          record: record, profile: attempt.profile, sessionID: attempt.sessionID, pane: pane, moved: attempt.moved)
+      } else if attempt.dispatchRetries > 0 {
+        attempt.dispatchRetries -= 1
+        attempt.isRetryScheduled = true
+        Task {
+          _ = await sleep()
+          attempt.isRetryScheduled = false
+          // The agent can end before this step, which reads the progress again.
+          _ = advance(attempt)
+        }
+        return nil
+      } else {
+        response = dispatchesNotMoved(resumption, pane: pane)
+      }
+    case .failed(let pane, let cause):
+      response = failed(
+        cause: cause.rawValue, pane: pane,
+        message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
+    case .waiting, nil:
+      return nil
+    }
+    attempt.response = response
+    attempts[record.id] = nil
+    records.dispatchesResumed(agentID: record.id, moved: attempt.assignments)
+    records.endResume(agentID: record.id)
+    return response
+  }
+
+  /// Ends an attempt that no call waits for any more.
+  private func settleWithoutCaller(_ agentID: String) {
+    guard let attempt = attempts[agentID], attempt.waiters == 0 else { return }
+    switch records.resumeProgress(agentID: agentID) {
+    case .failed:
+      // At once, so that the next call does not get the result of this launch.
+      _ = advance(attempt)
+    case .hosted:
+      // After the report that confirmed the session: the record book still works on it.
+      Task { _ = advance(attempt) }
+    case .waiting, nil:
+      break
     }
   }
 

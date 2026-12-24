@@ -350,7 +350,7 @@ then run `prowl agents resume <agent-id>`. Prowl never stops the process for you
 `AGENT_RESUME_REFUSED` opens no pane; `.error.details.reason` says why: `session-unknown`,
 `live` (Prowl still detects the agent or a foreground job), `pane-live` (Prowl detects
 an agent in the last pane of a gone record),
-`resuming` (another call resumes it now), `profile-deleted`, `runtime-changed`,
+`resuming` (another call resumes it now and its pane is not open yet), `profile-deleted`, `runtime-changed`,
 `worktree-missing`, or `worktree-changed`. If the agent just exited and Prowl still reports
 `live` or `pane-live`, retry after the roster refreshes.
 
@@ -359,7 +359,17 @@ not host the agent of the record: `.error.details.cause` is `timeout`, `agent-ex
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
 when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`
 to see why (for example a missing session file, or a runtime that updated itself and quit).
-Prowl does not try again. The cause `dispatches-not-moved` is different: the agent **does** run in
+Prowl does not try again.
+
+After the cause `timeout`, Prowl still waits for the agent in the pane that it opened. The runtime often
+stops there at a prompt, such as a question about folder trust. Answer the prompt: when the agent reports
+its session, it gets its `agent_id`, its inbox and its interrupted dispatches back, also when no
+command waits. So after the answer, look for the `agent_id` in `prowl agents --json` first. If it is there,
+the agent is back and needs no resume (a resume returns `live`). If it is not there yet, run
+`prowl agents resume <agent-id>` again to wait for it: while Prowl waits, the command opens no new
+pane and returns the same one. To give up, close the pane. The next resume then opens a new one.
+
+The cause `dispatches-not-moved` is different: the agent **does** run in
 the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay
 `interrupted`. Do not resume it again; abandon those dispatches and give the work again. A second
 Prowl instance returns `AGENTS_FAILED`.

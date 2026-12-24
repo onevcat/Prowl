@@ -860,6 +860,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-24 — [Startup prompts, part 2](025-resume-startup-prompt.md#part-2-a-resume-that-timed-out-keeps-its-pane) (#1325).
+  After the timeout, a resume keeps its pane until the agent of the record reports its session there, the
+  pane closes, or the agent exits. The next call waits for the same pane.
 - 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md) (#1322). A Codex resume does not check
   for updates, because the update prompt holds the session back.
 - 2026-12-24 — [Interrupted tasks in the recovery digest](026-interrupted-tasks.md) (#1324). Tell a

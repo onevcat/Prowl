@@ -207,6 +207,14 @@ final class Stub {
     let path = log.appendingPathComponent("input")
     FileManager.default.createFile(atPath: path.path, contents: nil)
     let input = try FileHandle(forWritingTo: path)
+    // A resumed runtime can stop at its own prompt before it opens the session (docs-ai 103.025).
+    let root = log.deletingLastPathComponent().deletingLastPathComponent()
+    if CommandLine.arguments.contains("--resume"),
+      FileManager.default.fileExists(atPath: root.appendingPathComponent("startup-prompt").path)
+    {
+      write("\u{1b}[2J\u{1b}[HUpdate available. Press enter to skip.")
+      if FileHandle.standardInput.availableData.isEmpty { return }
+    }
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
