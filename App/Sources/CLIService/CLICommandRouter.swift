@@ -6,7 +6,12 @@ import ProwlCLIShared
 
 @MainActor
 final class CLICommandRouter {
+  private static let layoutTimeout = Duration.seconds(30)
+  private static let layoutPollInterval = Duration.milliseconds(100)
+
   private let resolveDispatchCaller: AgentSignalCommandHandler.ResolveCaller
+  private let layoutReady: @MainActor () -> Bool
+  private let clock: any Clock<Duration>
   private let openHandler: any CommandHandler
   private let listHandler: any CommandHandler
   private let agentsHandler: any CommandHandler
@@ -42,6 +47,8 @@ final class CLICommandRouter {
 
   init(
     resolveDispatchCaller: @escaping AgentSignalCommandHandler.ResolveCaller = { _ in nil },
+    layoutReady: @escaping @MainActor () -> Bool = { true },
+    clock: any Clock<Duration> = ContinuousClock(),
     openHandler: any CommandHandler = StubCommandHandler(command: "open"),
     listHandler: any CommandHandler = StubCommandHandler(command: "list"),
     agentsHandler: any CommandHandler = StubCommandHandler(command: "agents"),
@@ -72,6 +79,8 @@ final class CLICommandRouter {
     canvasHandler: any CommandHandler = StubCommandHandler(command: "canvas")
   ) {
     self.resolveDispatchCaller = resolveDispatchCaller
+    self.layoutReady = layoutReady
+    self.clock = clock
     self.openHandler = openHandler
     self.listHandler = listHandler
     self.agentsHandler = agentsHandler
@@ -122,9 +131,32 @@ final class CLICommandRouter {
       ?? context.callerProcessID.map { "cli:" + String($0) } ?? "app"
   }
 
+  /// The launch restore closes the panes that are open in its worktrees. A pane that opens earlier is lost.
+  private func waitForLayout() async -> Bool {
+    var waited = Duration.zero
+    while !layoutReady() {
+      guard waited < Self.layoutTimeout, (try? await clock.sleep(for: Self.layoutPollInterval)) != nil else {
+        return false
+      }
+      waited += Self.layoutPollInterval
+    }
+    return true
+  }
+
   // Intentional exhaustive routing table for the public CLI command union.
   // swiftlint:disable:next cyclomatic_complexity
   private func perform(_ envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
+    if envelope.command.opensPane, await !waitForLayout() {
+      return CommandResponse(
+        ok: false,
+        command: envelope.command.name,
+        schemaVersion: "prowl.cli.\(envelope.command.name).v1",
+        error: CommandError(
+          code: CLIErrorCode.timeout,
+          message: "Prowl is still restoring the workspace. Please retry in a moment."
+        )
+      )
+    }
     let handler: any CommandHandler
     switch envelope.command {
     case .open: handler = openHandler
@@ -164,6 +196,18 @@ final class CLICommandRouter {
       }
     default:
       return await handler.handle(envelope: envelope, context: context)
+    }
+  }
+}
+
+extension Command {
+  /// `open` and `agents resume` also open panes, but they wait in their own handlers.
+  fileprivate var opensPane: Bool {
+    switch self {
+    case .create: true
+    case .tab(let input): input.action == .create
+    case .workflow(let input): input.action == .run
+    default: false
     }
   }
 }

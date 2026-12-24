@@ -1,6 +1,7 @@
 // App/Tests/CLICommandRouterTests.swift
 // Unit tests for CLICommandRouter and StubCommandHandler.
 
+import ConcurrencyExtras
 import Foundation
 import ProwlCLIShared
 import Testing
@@ -297,9 +298,98 @@ struct CLICommandRouterTests {
       #expect(response.schemaVersion.hasSuffix(".v1"))
     }
   }
+
+  // MARK: - Launch layout restore
+
+  /// The restore closes the panes that are open in its worktrees, so a pane that opens before it is lost.
+  @MainActor
+  @Test(arguments: [
+    Command.create(CreateInput(resource: .tab, selector: .worktree("app"))),
+    .create(CreateInput(resource: .pane, selector: .pane("p7"), direction: .right)),
+    .tab(TabInput(action: .create)),
+    .workflow(WorkflowInput(action: .run, workflow: "review")),
+  ])
+  func aCommandThatOpensAPaneWaitsForTheLayout(command: Command) async {
+    let sleeps = LockIsolated(0)
+    let handler = CountingCommandHandler()
+    let router = Self.router(handler, sleeps: sleeps) { sleeps.value >= 3 }
+    let response = await router.route(CommandEnvelope(output: .json, command: command))
+    #expect(response.ok)
+    #expect(handler.calls == [3])
+  }
+
+  @MainActor
+  @Test(arguments: [
+    Command.create(CreateInput(resource: .tab, selector: .worktree("app"))),
+    .tab(TabInput(action: .create)),
+    .workflow(WorkflowInput(action: .run, workflow: "review")),
+  ])
+  func aCommandThatOpensAPaneFailsWhenTheLayoutIsNotReadyInTime(command: Command) async {
+    let sleeps = LockIsolated(0)
+    let handler = CountingCommandHandler()
+    let router = Self.router(handler, sleeps: sleeps) { false }
+    let response = await router.route(CommandEnvelope(output: .json, command: command))
+    #expect(!response.ok)
+    #expect(response.command == command.name)
+    #expect(response.schemaVersion == "prowl.cli.\(command.name).v1")
+    #expect(response.error?.code == CLIErrorCode.timeout)
+    #expect(response.error?.message.contains("retry") == true)
+    #expect(handler.calls.isEmpty)
+  }
+
+  /// `list` is also how a script finds out that the app answers.
+  @MainActor
+  @Test(arguments: [
+    Command.list(ListInput()),
+    .agents(AgentsInput()),
+    .send(SendInput(text: "x")),
+    .close(CloseInput(selector: .pane("p7"))),
+    .tab(TabInput(action: .close, selector: .tab("t1"))),
+    .workflow(WorkflowInput(action: .list)),
+  ])
+  func otherCommandsDoNotWaitForTheLayout(command: Command) async {
+    let sleeps = LockIsolated(0)
+    let handler = CountingCommandHandler()
+    let router = Self.router(handler, sleeps: sleeps) { false }
+    #expect(await router.route(CommandEnvelope(output: .json, command: command)).ok)
+    #expect(sleeps.value == 0 && handler.calls.count == 1)
+  }
+
+  @MainActor
+  @Test func aReadyLayoutCostsNoTime() async {
+    let sleeps = LockIsolated(0)
+    let handler = CountingCommandHandler()
+    let router = Self.router(handler, sleeps: sleeps) { true }
+    #expect(await router.route(CommandEnvelope(output: .json, command: .tab(TabInput(action: .create)))).ok)
+    #expect(sleeps.value == 0 && handler.calls.count == 1)
+  }
+
+  @MainActor
+  private static func router(
+    _ handler: CountingCommandHandler, sleeps: LockIsolated<Int>, layoutReady: @escaping @MainActor () -> Bool
+  ) -> CLICommandRouter {
+    handler.now = { sleeps.value }
+    return CLICommandRouter(
+      layoutReady: layoutReady, clock: CountingClock(sleeps: sleeps),
+      listHandler: handler, agentsHandler: handler, sendHandler: handler, createHandler: handler,
+      closeHandler: handler, tabHandler: handler, workflowHandler: handler)
+  }
 }
 
 // MARK: - Test helpers
+
+/// Records the number of sleeps at each call.
+@MainActor
+private final class CountingCommandHandler: CommandHandler {
+  var now: () -> Int = { 0 }
+  private(set) var calls: [Int] = []
+
+  // swiftlint:disable:next async_without_await
+  func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    calls.append(now())
+    return CommandResponse(ok: true, command: envelope.command.name, schemaVersion: "prowl.cli.test.v1")
+  }
+}
 
 private struct MockCommandHandler: CommandHandler {
   let response: CommandResponse

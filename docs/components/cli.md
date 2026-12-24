@@ -1832,6 +1832,11 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
   `$TMPDIR/prowl-cli.sock`.
 - If the app isn't running, the CLI launches it (`open -a Prowl`) and waits up to
   ~15s for the socket — except when `PROWL_CLI_SOCKET` is set.
+- Prowl can answer before it has restored the terminal layout of the last session.
+  `create`, `tab create`, and `workflow run` wait up to 30s for the restore, because it
+  replaces the panes that are open in the restored worktrees. After that time they fail
+  with `TIMEOUT` and open nothing; retry. `open` waits up to 10s. Other commands do not
+  wait, and do not find the restored panes yet.
 - A separately launched (Debug) app needs both its own `PROWL_CLI_SOCKET` and the CLI
   built with it (`./.build/debug/prowl` from that checkout, or
   `Prowl Debug.app/Contents/Resources/prowl-cli/prowl`); the installed `prowl` may

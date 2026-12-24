@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import ConcurrencyExtras
 import Foundation
 import GhosttyKit
 import ProwlCLIShared
@@ -95,6 +96,47 @@ struct ProwlAppCLITests {
     #expect(signal.kind == .needsInput)
     #expect(signal.detail == "Approval required")
     #expect(signal.source == .cooperativeCLI)
+  }
+
+  @Test func cliRouterWaitsForTheLaunchLayoutBeforeItCreatesATab() async throws {
+    var initial = AppFeature.State()
+    initial.repositories.isInitialLoadComplete = true
+    initial.isRestoringLaunchLayout = true
+    let store = Store(initialState: initial) { AppFeature() }
+    let terminalManager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
+    let sleeps = LockIsolated(0)
+    let router = ProwlApp.makeCLICommandRouter(
+      appStore: store, terminalManager: terminalManager, clock: CountingClock(sleeps: sleeps))
+    let create = CommandEnvelope(
+      output: .json, command: .create(CreateInput(resource: .tab, selector: .worktree("missing"))))
+
+    #expect(await router.route(create).error?.code == CLIErrorCode.timeout)
+    #expect(sleeps.value > 0)
+
+    sleeps.setValue(0)
+    store.send(.terminalEvent(.layoutRestored(selectedWorktreeID: nil)))
+    #expect(await router.route(create).error?.code == CLIErrorCode.targetNotFound)
+    #expect(sleeps.value == 0)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func openWaitsForTheLaunchLayout() async throws {
+    var initial = AppFeature.State()
+    initial.repositories.isInitialLoadComplete = true
+    initial.isRestoringLaunchLayout = true
+    let store = Store(initialState: initial) { AppFeature() }
+    let terminalManager = WorktreeTerminalManager(runtime: GhosttyRuntime(), skipsSurfaceCreationForTesting: true)
+    let router = ProwlApp.makeCLICommandRouter(appStore: store, terminalManager: terminalManager)
+    let answered = LockIsolated(false)
+    let open = Task {
+      let response = await router.route(CommandEnvelope(output: .json, command: .open(OpenInput(path: nil))))
+      answered.setValue(true)
+      return response
+    }
+
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!answered.value)
+    store.send(.terminalEvent(.layoutRestored(selectedWorktreeID: nil)))
+    #expect(await open.value.ok)
   }
 
   @Test func tabCreationRejectsMissingAndAmbiguousWorktreesBeforeCreatingTerminals() {
