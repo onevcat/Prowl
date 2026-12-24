@@ -165,6 +165,17 @@ extension AppFeature {
     case .agentEntryRemoved(let id):
       return .send(.repositories(.activeAgents(.agentEntryRemoved(id))))
 
+    case .stoppedAgentCountChanged(let count):
+      let activeAgents = state.repositories.activeAgents
+      let update = Effect<Action>.send(.repositories(.activeAgents(.stoppedAgentCountChanged(count))))
+      // The count only goes down after the first report, so the toast shows one time for each launch.
+      guard activeAgents.isPanelHidden, activeAgents.stoppedAgentCount == 0, count > 0 else { return update }
+      let message =
+        count == 1
+        ? String(localized: "1 agent stopped at quit. Open Active Agents to resume it.")
+        : String(localized: "\(count) agents stopped at quit. Open Active Agents to resume them.")
+      return .merge(update, .send(.repositories(.showToast(.warning(message)))))
+
     case .remoteAgentConsentNeeded(let worktreeID, let surfaceID, let destination):
       return reduceRemoteAgentConsentNeeded(
         worktreeID: worktreeID, surfaceID: surfaceID, destination: destination, state: &state)

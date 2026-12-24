@@ -1479,7 +1479,11 @@ final class RecordFixture {
   let manager: WorktreeTerminalManager
   let state: WorktreeTerminalState
 
-  init(clock: any Clock<Duration> = ContinuousClock()) throws {
+  /// `previousLaunch` writes the store (data folder, Profile ID) as an earlier app process left it.
+  init(
+    clock: any Clock<Duration> = ContinuousClock(), previousLaunch: (URL, UUID) throws -> Void = { _, _ in }
+  ) throws {
+    try previousLaunch(root, profileID)
     owner = try CoordinationStore(baseDirectory: root)
     manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: owner, coalescingClock: clock),

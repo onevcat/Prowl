@@ -35,6 +35,11 @@ struct ActiveAgentsFeature {
     /// layout or resolve a working directory to a repository by itself.
     var projectIDsByEntryID: [ActiveAgentEntry.ID: Repository.ID] = [:]
     var projectOrder: [Repository.ID] = []
+    /// The agents that stopped when Prowl last quit and were not resumed yet (docs-ai 103.028).
+    var stoppedAgentCount = 0
+    var isStoppedAgentsNoticeDismissed = false
+
+    var showsStoppedAgentsNotice: Bool { stoppedAgentCount > 0 && !isStoppedAgentsNoticeDismissed }
 
     /// The rows of the panel, in display order.
     var sections: [ActiveAgentSection] {
@@ -58,6 +63,8 @@ struct ActiveAgentsFeature {
   enum Action: Equatable {
     case agentEntryChanged(ActiveAgentEntry, autoShowPanel: Bool)
     case agentEntryRemoved(ActiveAgentEntry.ID)
+    case stoppedAgentCountChanged(Int)
+    case stoppedAgentsNoticeDismissed
     case entryTapped(ActiveAgentEntry.ID)
     /// Context-menu "Run Workflow ▸": parents select the entry (Repositories) and open the
     /// start sheet with this entry's pane fixed as the source (App, docs-ai 063 C2).
@@ -107,6 +114,14 @@ struct ActiveAgentsFeature {
         } else if state.isIslandRosterExpanded {
           state.islandNavigation.reconcile(entries: state.orderedEntries)
         }
+        return .none
+
+      case .stoppedAgentCountChanged(let count):
+        state.stoppedAgentCount = count
+        return .none
+
+      case .stoppedAgentsNoticeDismissed:
+        state.isStoppedAgentsNoticeDismissed = true
         return .none
 
       case .entryTapped(let id), .runWorkflowTapped(let id, _):

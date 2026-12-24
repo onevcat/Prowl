@@ -304,7 +304,8 @@ prowl agents --gone --json
 (`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or
 `null`), `worktree` (`id`, `path`, `branch`), `last_pane`, `gone_reason` (`pane-closed`,
 `agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
-gone records yet.
+gone records yet. After a launch, the [Active Agents panel](active-agents.md#agents-that-stopped-at-quit) tells how
+many agents stopped with the last quit.
 
 A suspended process can disappear from the roster while it still owns the session.
 Prowl omits its record from `--gone` until the process exits. If Prowl cannot identify

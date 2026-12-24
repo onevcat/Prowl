@@ -62,6 +62,14 @@ struct ActiveAgentsPanel: View {
       .padding(.bottom, 4)
       .animation(.easeInOut(duration: 0.15), value: isCommandKeyPressed)
 
+      if store.showsStoppedAgentsNotice {
+        StoppedAgentsNotice(count: store.stoppedAgentCount) {
+          store.send(.stoppedAgentsNoticeDismissed)
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 4)
+      }
+
       if store.entries.isEmpty {
         Spacer(minLength: 0)
         Text("New agents will appear here")

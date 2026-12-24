@@ -105,6 +105,22 @@ the context menu omits Copy Path, Reveal in Finder, and all session actions. See
 
 When nothing is running: "New agents will appear here".
 
+## Agents that stopped at quit
+
+A quit of Prowl ends the agents in its panes. After the next launch, the top of the panel shows
+**N agents stopped at quit**. Click it for the commands that list these agents (`prowl agents --gone`) and
+resume one of them (`prowl agents resume <agent-id>`), each with a copy button. Prowl does not resume an
+agent by itself.
+
+- The number counts only agents that stopped with the last quit (or crash) and that Prowl can resume:
+  agents started from a [profile](agent-profiles.md), with a known session. An idle agent counts too. An
+  agent whose pane you closed, or that stopped before an earlier launch, does not count, so
+  `prowl agents --gone` can list more.
+- The number goes down with each resumed agent. The notice goes away at zero, or for the rest of this
+  launch when you click **×**.
+- If the panel is hidden, it stays hidden, and the toolbar shows the number one time for some seconds. Open the
+  panel to see the notice.
+
 The top-right button toggles **Show Agent Island**, using the same persisted setting as
 Settings → Agents → Display. The top-inset icon uses the primary theme color when enabled and neutral gray when disabled.
 Its tooltip names the next action. Holding Command replaces the button with the existing agent

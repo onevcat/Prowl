@@ -89,6 +89,10 @@ final class AgentRecordBook {
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   /// The pane of a resume hosts the agent of the record (by ID), or cannot host it any more.
   var resumeSettled: (String) -> Void = { _ in }
+  var stoppedAgentCountChanged: (Int) -> Void = { _ in }
+  /// The agents that stopped when Prowl last quit and that `agents resume` can still bring back
+  /// (docs-ai 103.028). In memory only: the next launch counts its own.
+  private var stoppedAgentIDs: Set<String> = []
   private var live: [UUID: Live] = [:]
   private var resuming: [String: Resume] = [:]
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
@@ -106,7 +110,10 @@ final class AgentRecordBook {
     self.now = now
     self.makeID = makeID
     self.processStartDate = processStartDate
+    stoppedAgentIDs = Set((store?.stoppedAgents ?? []).filter(canResume))
   }
+
+  var stoppedAgentCount: Int { stoppedAgentIDs.count }
 
   /// False in a second instance: it keeps no records.
   var isDurable: Bool { store != nil }
@@ -355,6 +362,7 @@ final class AgentRecordBook {
     record.awaitingDispatches = true
     live[surfaceID] = record
     lastProcesses.removeValue(forKey: agentID)
+    if stoppedAgentIDs.remove(agentID) != nil { stoppedAgentCountChanged(stoppedAgentCount) }
     resuming[agentID]?.processes = []
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
     resumeSettled(agentID)

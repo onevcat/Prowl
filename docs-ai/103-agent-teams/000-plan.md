@@ -860,6 +860,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-24 — [Agents that stopped at quit](028-stopped-agents-notice.md) (#1326). After a launch, the Active
+  Agents panel tells how many agents stopped with the last quit and how to resume them. It does not resume them.
 - 2026-12-24 — [Startup prompts, part 2](025-resume-startup-prompt.md#part-2-a-resume-that-timed-out-keeps-its-pane) (#1325).
   After the timeout, a resume keeps its pane until the agent of the record reports its session there, the
   pane closes, or the agent exits. The next call waits for the same pane.
