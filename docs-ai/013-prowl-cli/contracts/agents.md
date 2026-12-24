@@ -51,7 +51,9 @@ Command `agents.resume`, version `prowl.cli.agents.resume.v1` (docs-ai 103 A6a).
 starts the agent of a record again in its native session. It opens a background tab in the
 worktree of the record and starts the Profile with its **current** settings (a changed model or
 argument applies) and the resume form of its runtime: `--resume <id>` for Claude Code, the
-`codex resume` subcommand with the options after it and the ID last for Codex. The resume has
+`codex resume` subcommand with the options after it and the ID last for Codex. A Codex resume
+also gets `-c check_for_update_on_startup=false` before the arguments of the Profile, so its
+update prompt does not hold the session back and a value in the Profile wins. The resume has
 no prompt. The launch reuses the record: it keeps its `agent_id`, becomes live with the new
 pane as `last_pane`, and writes `agent.resumed` with the caller as the actor. It does not
 make a new record.

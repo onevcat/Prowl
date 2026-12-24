@@ -28,7 +28,8 @@ struct AgentRuntimeAdapterTests {
           executable: "codex",
           arguments: [
             "resume", "--model", "m1", "-c", "model_reasoning_effort=high",
-            "--dangerously-bypass-approvals-and-sandbox", "--extra", "S1",
+            "--dangerously-bypass-approvals-and-sandbox", "-c", "check_for_update_on_startup=false",
+            "--extra", "S1",
           ]))
     var resumable: Set<AgentProfileRuntime> = [.claude, .codex]
     #if DEBUG
@@ -44,14 +45,33 @@ struct AgentRuntimeAdapterTests {
     }
   }
 
+  /// Nobody may look at the pane of a resume, so the update prompt of Codex must not stop it. Codex
+  /// uses the last value of a key, so a value in the Profile comes after the generated one and wins.
+  @Test func onlyACodexResumeTurnsTheUpdatePromptOffAndTheProfileCanTurnItOn() throws {
+    let userValue = ["-c", "check_for_update_on_startup=true"]
+    func arguments(_ intent: AgentStartIntent, _ extraArguments: [String]) throws -> [String] {
+      try AgentRuntimeAdapterRegistry.makeStartInvocation(
+        AgentStartRequest(
+          runtime: .codex, intent: intent,
+          configuration: AgentLaunchConfiguration(extraArguments: extraArguments))
+      ).arguments
+    }
+    #expect(
+      try arguments(.resume(sessionID: "S1"), userValue)
+        == ["resume", "-c", "check_for_update_on_startup=false"] + userValue + ["S1"])
+    #expect(try arguments(.interactive, []) == [])
+    #expect(try arguments(.prompt("Go"), userValue) == userValue + ["Go"])
+  }
+
   @Test func aResumePlanHasNoPromptAndRefusesAnIDThatReadsAsAnOption() throws {
     let profile = AgentProfile(name: "Coder", runtime: .codex, model: "m2")
     let base = URL(fileURLWithPath: "/base", isDirectory: true)
     let plan = try AgentProfileLaunchPlanner.plan(
       for: profile, intent: .resume(sessionID: "019f4e9e"), homeBaseDirectory: base)
-    #expect(plan.invocation.arguments == ["resume", "--model", "m2", "019f4e9e"])
+    #expect(
+      plan.invocation.arguments == ["resume", "--model", "m2", "-c", "check_for_update_on_startup=false", "019f4e9e"])
     #expect(plan.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName] == nil)
-    #expect(plan.terminalInput == "'codex' 'resume' '--model' 'm2' '019f4e9e'")
+    #expect(plan.terminalInput == "'codex' 'resume' '--model' 'm2' '-c' 'check_for_update_on_startup=false' '019f4e9e'")
     for invalid in ["", "--yolo", "a\0b"] {
       #expect(throws: AgentProfileLaunchPlanError.resumeSessionInvalid) {
         try AgentProfileLaunchPlanner.plan(for: profile, intent: .resume(sessionID: invalid), homeBaseDirectory: base)

@@ -405,6 +405,9 @@ nonisolated private struct CodexRuntimeAdapter: AgentRuntimeAdapter {
     if request.configuration.executionMode == .unrestricted {
       generated.append("--dangerously-bypass-approvals-and-sandbox")
     }
+    // Codex opens the session only after the person answers the update prompt, and nobody may look at
+    // the pane of a resume. Codex uses the last value of a key, so a value in the Profile wins.
+    if case .resume = request.intent { generated += ["-c", "check_for_update_on_startup=false"] }
     let options = finalizedOptions(generated, request: request)
     return switch request.intent {
     case .interactive: AgentInvocation(executable: "codex", arguments: options)

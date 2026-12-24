@@ -152,6 +152,111 @@ struct AgentRecoveryTests {
     #expect(!line.contains("Which?"))
   }
 
+  @Test(arguments: [false, true], [false, true])
+  func theGiverSeesItsInterruptedTask(unread: Bool, samePane: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let other = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    let agent = try #require(book.agentID(surfaceID: giver))
+    let holder = try #require(book.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: giver)
+    fixture.reportExactSession("W1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker, notify: unread)
+    let peer = try fixture.launch()
+    fixture.reportExactSession("P1", in: peer)
+    let unrelated = try assign(fixture, from: other, to: peer, notify: false)
+    fixture.endAgent(in: peer)
+    if unread {
+      let completed = try assign(fixture, from: giver, to: other)
+      _ = try fixture.dispatches.answerTask(
+        id: completed, caller: other, assignment: 1, outcome: .succeeded, summary: "ready")
+      // Finish collecting the original notice while delivery is held. Otherwise that flush
+      // can still own the pane when the test tries to deliver the recovery input.
+      await fixture.manager.heldMessages.flush(giver.uuidString)
+      try #require(fixture.manager.heldMessages.holds(target: giver.uuidString))
+    }
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    try #require(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .interrupted)
+    try #require(fixture.dispatches.snapshot(dispatchID: unrelated)?.record.state == .interrupted)
+    let pane: UUID
+    if samePane {
+      book.hookReported(sessionID: "S2", surfaceID: giver)
+      pane = giver
+    } else {
+      fixture.endAgent(in: giver)
+      pane = try await recover(fixture, agent)
+    }
+    let queue = fixture.manager.heldMessages
+    var lines: [String] = []
+    queue.attempt = { message in
+      if message.target == pane.uuidString { lines.append(message.text) }
+      return .delivered
+    }
+    await queue.flushAll()
+    await queue.flushAll()
+    try #require(lines.count == 1)
+    let text = lines[0]
+    #expect(text.contains("Interrupted task \(task)"))
+    #expect(text.contains("prowl task read \(task)"))
+    #expect(text.contains(holder))
+    #expect(text.contains("prowl agents --gone"))
+    #expect(!text.contains(unrelated))
+    #expect(text.contains("prowl inbox read") == unread)
+    #expect(try fixture.events(kinds: "agent.redelivered").count == 1)
+  }
+
+  @Test(arguments: ["cancel", "move", "resume", "close", "beforeRoster"])
+  func recheckInterruptedWorkWhileTheGiverWaits(action: String) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let giver = try fixture.launch()
+    let worker = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    let agent = try #require(book.agentID(surfaceID: giver))
+    let holder = try #require(book.agentID(surfaceID: worker))
+    fixture.reportExactSession("S1", in: giver)
+    fixture.reportExactSession("S1", in: worker)
+    let task = try assign(fixture, from: giver, to: worker, notify: false)
+    fixture.endAgent(in: worker)
+    await RecordFixture.settle(clock)
+    try #require(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .interrupted)
+    fixture.endAgent(in: giver)
+    let pane = try await recover(fixture, agent, hookOnly: action == "beforeRoster")
+    let queue = fixture.manager.heldMessages
+    await queue.flushAll()
+    switch action {
+    case "cancel":
+      _ = try fixture.dispatches.reviewTask(.init(action: .cancel, id: task, assignment: 1), caller: pane)
+    case "move":
+      let replacement = try fixture.launch()
+      fixture.reportExactSession("W2", in: replacement)
+      let move = TaskInput(action: .move, id: task, assignment: 1, destination: replacement.uuidString)
+      _ = try fixture.dispatches.reviewTask(
+        move, caller: pane,
+        moveTarget: { _ in try fixture.manager.currentTaskBinding(fixture.target(replacement)) },
+        checkReturn: { _ in })
+      fixture.endAgent(in: replacement)
+      await RecordFixture.settle(clock)
+      try #require(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .interrupted)
+    case "resume":
+      _ = try await recover(fixture, holder)
+    default:
+      try #require(fixture.state.closeSurface(id: pane, confirmation: .skip))
+      #expect(try fixture.events(kinds: "agent.redelivery_dropped").count == 1)
+      return
+    }
+    queue.attempt = { message in
+      #expect(message.target != pane.uuidString)
+      return .delivered
+    }
+    await queue.flushAll()
+    #expect(!queue.holds(target: pane.uuidString))
+  }
+
   @Test func onlyANewExactSessionChangesTheAssignment() async throws {
     let fixture = try RecordFixture()
     let giver = try fixture.launch()
