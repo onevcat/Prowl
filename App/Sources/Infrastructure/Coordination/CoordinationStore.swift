@@ -357,6 +357,28 @@ final class CoordinationStore {
     ).map { $0[0] }
   }
 
+  struct InterruptedTask: Hashable {
+    let id: String
+    let assignment: Int
+    let agentID: String?
+  }
+
+  /// An interruption needs the giver's attention even when the giver did not ask for result notifications.
+  func interruptedTasks(givenBy agentID: String) throws -> [InterruptedTask] {
+    try database.run(
+      """
+      SELECT id, json_extract(binding, '$.task.assignment'), COALESCE(json_extract(binding, '$.agent_id'), '')
+      FROM dispatches
+      WHERE state = 'interrupted' AND json_extract(binding, '$.task.giverAgentID') = ?
+        AND json_extract(binding, '$.task.decision') IS NULL
+      ORDER BY rowid
+      """, [agentID]
+    ).map { row in
+      guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
+      return InterruptedTask(id: row[0], assignment: assignment, agentID: row[2].isEmpty ? nil : row[2])
+    }
+  }
+
   func applyTaskChange(
     _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?
   )

@@ -10,6 +10,7 @@ struct AgentRecovery: Equatable {
   let owner: String
   let pointers: [Message]
   let obligations: [Obligation]
+  let interrupted: [CoordinationStore.InterruptedTask]
 
   var tasks: [Message] { pointers.filter(\.isTask) }
   var inbox: [Message] { pointers.filter { $0.recipient != nil } }
@@ -17,14 +18,15 @@ struct AgentRecovery: Equatable {
   /// Count each task and each batch once, including when both share an Enter.
   var eventCount: Int {
     let count = tasks.count + (inbox.isEmpty ? 0 : 1)
-    return count == 0 && obligations.contains(where: { $0.kind != .held }) ? 1 : count
+    if count > 0 { return count }
+    return !interrupted.isEmpty || obligations.contains(where: { $0.kind != .held }) ? 1 : 0
   }
 
   func pendingAssignments(in dispatches: AgentDispatchStore?) -> Self {
     let valid = pointers.filter {
       !$0.isTask || dispatches?.isPendingTask($0.id, assignment: $0.assignment) == true
     }
-    return Self(owner: owner, pointers: valid, obligations: obligations)
+    return Self(owner: owner, pointers: valid, obligations: obligations, interrupted: interrupted)
   }
 
   func current(store: CoordinationStore, hasBackgroundWork: Bool) throws -> Self {
@@ -36,7 +38,9 @@ struct AgentRecovery: Equatable {
           $0.record == item.record && $0.version == item.version && $0.kind == item.kind
         }
     }
-    return Self(owner: owner, pointers: valid, obligations: owed)
+    let remaining: Set<CoordinationStore.InterruptedTask> =
+      interrupted.isEmpty ? [] : Set(try store.interruptedTasks(givenBy: owner))
+    return Self(owner: owner, pointers: valid, obligations: owed, interrupted: interrupted.filter(remaining.contains))
   }
 
   func recordDrop(in store: CoordinationStore, cause: String) throws {
@@ -68,6 +72,17 @@ struct AgentRecovery: Equatable {
         // move has a separate delivery and must not wake the agent a second time.
         continue
       }
+    }
+    for task in interrupted {
+      let holder = task.agentID.map { ", agent " + $0 } ?? ""
+      digest.append(
+        "Interrupted task \(task.id) (assignment \(task.assignment)\(holder)). Run prowl task read \(task.id).")
+    }
+    if !interrupted.isEmpty {
+      digest.append(
+        "For interrupted tasks you assigned, do not wait for a result. Run prowl agents --gone. "
+          + "Check for work still running. If authorized, resume the agent or move the task. "
+          + "Ask before resuming an agent whose pane the user closed.")
     }
     guard !parts.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
     if !reads.isEmpty { parts.append(InboxPointer.line(reads) + (digest.isEmpty ? "" : ".")) }

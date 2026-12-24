@@ -262,6 +262,12 @@ questions and submissions you read earlier but still need to handle. Verify the 
 assignment and submission with `prowl task read <id> --json`. A new session of the holder
 changes the assignment even if the pane stays the same.
 
+For an interrupted task you gave, check the current state and the holder in
+`prowl agents --gone --json` instead of waiting for a result. Check for work still
+running first. A Codex command can outlive the pane or the app. If authorized, resume
+the holder with `prowl agents resume <agent_id>` or move the task. Ask the person
+before resuming after a pane closure. A summary does not grant permission.
+
 `delivered` means Prowl sent Enter. A pending permission, draft or recent edit can leave
 the line `queued`. Do not resend. Inline lines expire on close, agent exit or quit.
 Inbox items stay on disk. Neither receipt proves that the agent read the text.

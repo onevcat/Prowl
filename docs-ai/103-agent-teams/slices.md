@@ -205,7 +205,7 @@ command is useful alone.
 | A5b | Questions | S–M | A5a | [Ask, reply and withdraw (#1293), forward and handle no answer (#1301)](019-questions.md) |
 | A5c | The nudge and excused obligations | M | A5b | [Merged, #1307 and #1310](022-nudges.md) |
 | A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md), [suspended agent fix, #1319](024-suspended-agent.md), [startup prompts, #1322](025-resume-startup-prompt.md) |
-| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Merged, #1314 and #1315](023-agent-redelivery.md) |
+| A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Merged, #1314 and #1315](023-agent-redelivery.md), [interrupted tasks #1324](026-interrupted-tasks.md) |
 | T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
 
@@ -475,7 +475,8 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
   what it holds, with no line for an excused obligation; a read item stays read. Prowl checks
   the state before it delivers. After a resume, the agent gets a new pointer with the new
   assignment of each task that came back, and the answer of `agents resume` names those
-  dispatches (011). (B1a makes `agents resume` refuse a member of a Mission.)
+  dispatches (011). The digest also lists [interrupted tasks the agent gave](026-interrupted-tasks.md),
+  including tasks without `--notify`. (B1a makes `agents resume` refuse a member of a Mission.)
 - **Verify.** Scenario `resume`, more variants: a queued item is delivered to the new pane; an
   item that was delivered and not read before the quit is delivered again; a coordinator that
   read a submission and quit before it adjudicated gets a digest that names the submission; an

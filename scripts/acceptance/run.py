@@ -1525,6 +1525,9 @@ class RecoveryReplay(InboxCommands):
         self.after_local_edit("other")
         self.command("worker", ["message", "Which version?", lead, "--ask"])
         question = self.read_delivery(owner, "question")
+        self.after_local_edit("worker")
+        # Only the giver resumes. The second task has no notification subscription.
+        pending = self.command("other", ["dispatch", worker, "Check another change"])["dispatch"]["id"]
 
         app.stop()
         app.start()
@@ -1535,7 +1538,11 @@ class RecoveryReplay(InboxCommands):
         require(raw.count(b"\x1b[200~") == 1 and raw.count(b"\x1b[201~\r") == 1, raw)
         for part in (f"prowl task read {task}", "assignment 1, submission 1", f"prowl inbox read {question}"):
             require(raw.count(part.encode()) == 1, raw)
-        require(b"Which version?" not in raw and b"Checked" not in raw, raw)
+        for part in (f"prowl task read {pending}", self.agent_ids["worker"], "prowl agents --gone"):
+            require(raw.count(part.encode()) == 1, raw)
+        require(b"Which version?" not in raw and b"Checked" not in raw and b"Check another change" not in raw, raw)
+        item = self.command("other", ["prowl", "task", "read", pending])
+        require(item["state"] == "interrupted" and item["assignment"] == 1, item)
         states = [item["state"] for agent, item in self.inspect()[1] if agent == owner]
         require(states == ["read", "read"], states)
         self.command("other", ["prowl", "task", "accept", task, "--assignment", "1", "--submission", "1"])
