@@ -67,7 +67,8 @@ cannot host it any more. This is a **waiting resume**.
    wins over the wait. When Prowl sees that the agent left the foreground, the waiting resume ends, so `fg`
    does not give the agent ID back later.
 5. **Each caller gets the same behavior.** While a resume waits, a call for the same agent from any pane waits
-   for the same pane with its own `--timeout`. All calls return the same pane. Before the pane is open (the
+   for the same pane with its own `--timeout`. All calls return the same pane. They share the
+   attempts to move the interrupted tasks. Before the pane is open (the
    old process still ends), a second call is refused with `resuming`, as before.
 
 ### When a wait ends

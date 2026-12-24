@@ -1205,6 +1205,10 @@ final class WorktreeTerminalManager {
       {
         agentDispatchStore.noteActivity(surfaceID: entry.surfaceID, evidenceEpoch: evidenceEpoch)
       }
+      // Before the session: when the store refuses it, the next resume still knows the process that owns it.
+      if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
+        agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
+      }
       // A new exact session can arrive with the last idle state of the previous one.
       agentRecords.detected(entry)
       let hookCountsTurns = agentObservationStore.hookNamesTurns(surfaceID: entry.surfaceID)
@@ -1218,9 +1222,6 @@ final class WorktreeTerminalManager {
         if hookCountsTurns { return .finished }
         guard let state, entry.remote == nil else { return .interrupted }
         return state.isComposerClearForTurnEnd(surfaceID: entry.surfaceID) ? .finished : .interrupted
-      }
-      if let paneState = state?.surfaceAgentStates[entry.surfaceID] {
-        agentRecords.noteProcesses([paneState.launchProcess, paneState.agentProcess], surfaceID: entry.surfaceID)
       }
       emit(.agentEntryChanged(entry))
     }

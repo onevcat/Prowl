@@ -364,7 +364,9 @@ Prowl does not try again.
 After the cause `timeout`, Prowl still waits for the agent in the pane that it opened. The runtime often
 stops there at a prompt, such as a question about folder trust. Answer the prompt: when the agent reports
 its session, it gets its `agent_id`, its inbox and its interrupted dispatches back, also when no
-command waits. To wait for it in a command, run `prowl agents resume <agent-id>` again: it opens no new
+command waits. So after the answer, look for the `agent_id` in `prowl agents --json` first. If it is there,
+the agent is back and needs no resume (a resume returns `live`). If it is not there yet, run
+`prowl agents resume <agent-id>` again to wait for it: while Prowl waits, the command opens no new
 pane and returns the same one. To give up, close the pane. The next resume then opens a new one.
 
 The cause `dispatches-not-moved` is different: the agent **does** run in

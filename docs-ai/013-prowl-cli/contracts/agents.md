@@ -120,7 +120,8 @@ The runtime can stop at a prompt that only a person can answer. So a call that e
   `dispatch.resumed` name the caller that opened the pane. Another session in the pane never counts.
 - Until then the record is `gone` and `--gone` lists it. The next `agents resume` for the ID, from any
   caller, opens no pane: it waits for the same pane with its own `--timeout` and returns that
-  pane. It does not use a Profile that changed in the meantime.
+  pane. It does not use a Profile that changed in the meantime. After the record is live, the call
+  returns `live`, as for any live agent; `prowl agents` lists the `agent_id`.
 - If the process in the pane is suspended, the next call returns `live` with its PID at once.
 - The wait ends when the pane closes or when the agent exits. The next call then waits for the exit of the last
   process that Prowl saw in that pane, and opens a new pane.

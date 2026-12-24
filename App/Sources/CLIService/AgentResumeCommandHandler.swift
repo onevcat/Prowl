@@ -43,6 +43,8 @@ final class AgentResumeCommandHandler: CommandHandler {
     let actor: String
     var waiters = 0
     var dispatchRetries = AgentResumeCommandHandler.dispatchRetries
+    /// Every waiting call advances the attempt, but only one of them may start the next retry.
+    var isRetryScheduled = false
     var moved: [String] = []
     var assignments: [InboxItem.TaskVersion] = []
     var response: CommandResponse?
@@ -261,6 +263,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     let response: CommandResponse
     switch records.resumeProgress(agentID: record.id) {
     case .hosted(let pane):
+      guard !attempt.isRetryScheduled else { return nil }
       // Only now, when the pane hosts the agent: whatever changed since the start of the call stays.
       let resumption = resumeDispatches(record.id, pane, attempt.actor)
       attempt.moved += resumption.moved
@@ -269,8 +272,14 @@ final class AgentResumeCommandHandler: CommandHandler {
         response = success(
           record: record, profile: attempt.profile, sessionID: attempt.sessionID, pane: pane, moved: attempt.moved)
       } else if attempt.dispatchRetries > 0 {
-        // The agent can end before the next step, which reads the progress again.
         attempt.dispatchRetries -= 1
+        attempt.isRetryScheduled = true
+        Task {
+          _ = await sleep()
+          attempt.isRetryScheduled = false
+          // The agent can end before this step, which reads the progress again.
+          _ = advance(attempt)
+        }
         return nil
       } else {
         response = dispatchesNotMoved(resumption, pane: pane)
@@ -298,7 +307,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       _ = advance(attempt)
     case .hosted:
       // After the report that confirmed the session: the record book still works on it.
-      Task { while advance(attempt) == nil, await sleep() {} }
+      Task { _ = advance(attempt) }
     case .waiting, nil:
       break
     }

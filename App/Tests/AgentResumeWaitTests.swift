@@ -151,6 +151,76 @@ struct AgentResumeWaitTests {
     #expect(fixture.launchedPanes.count == 2)
   }
 
+  /// Rule 1: the first report of a pane can have both the session and the process. When the store refuses the
+  /// resume, the process still owns the session.
+  @Test func aRefusedConfirmationKeepsTheProcessOfTheReport() async throws {
+    let fixture = try RecordFixture()
+    let process = try StoppableProcess()
+    defer { process.end() }
+    let waiting = try await timedOut(fixture)
+    let (agentID, pane) = (waiting.agentID, waiting.pane)
+    try fixture.execute(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'agent.resumed'
+      BEGIN SELECT RAISE(ABORT, 'failed'); END
+      """)
+    var state = PaneAgentState(detectedAgent: .claude)
+    state.agentProcess = .local(process.pid)
+    fixture.state.surfaceAgentStates[pane] = state
+    fixture.reportExactSession("S1", in: pane)
+    #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
+    #expect(!fixture.manager.agentRecords.isResuming(agentID))
+    try fixture.execute("DROP TRIGGER refuse")
+
+    let refused = await waiting.handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+    #expect(try details(refused).reason == "live")
+    #expect(try details(refused).pid == process.pid)
+    #expect(fixture.launchedPanes == [pane])
+  }
+
+  /// The calls that wait together share the attempts to move a dispatch: three calls that wake up at the same
+  /// time do not use them up at once, and the end of the first call does not stop the next attempt.
+  @Test(arguments: [false, true])
+  func callsThatWaitTogetherMoveADispatchOnce(firstCallEnds: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let first = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: first))
+    fixture.reportExactSession("S1", in: first)
+    let task = try fixture.dispatch("review", to: first)
+    fixture.endAgent(in: first)
+    await RecordFixture.settle(clock)
+    let handlerClock = TestClock()
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: handlerClock)
+    let opening = Task { await handler.handle(envelope: RecordFixture.resume(agentID)) }
+    await waitUntil { fixture.launchedPanes.count == 1 }
+    let joined = (0..<2).map { _ in Task { await handler.handle(envelope: RecordFixture.resume(agentID)) } }
+    for _ in 0..<20 { await Task.yield() }
+    try fixture.execute(
+      """
+      CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'dispatch.resumed'
+      BEGIN SELECT RAISE(ABORT, 'failed'); END
+      """)
+    let pane = try #require(fixture.launchedPanes.first)
+    fixture.reportExactSession("S1", in: pane)
+    await handlerClock.advance(by: .milliseconds(200))
+    for _ in 0..<20 { await Task.yield() }
+    #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
+    try fixture.execute("DROP TRIGGER refuse")
+    if firstCallEnds {
+      opening.cancel()
+      #expect(await !opening.value.ok)
+    }
+
+    for call in firstCallEnds ? joined : [opening] + joined {
+      let response = try #require(await advance(handlerClock, by: .milliseconds(200), until: call))
+      #expect(response.ok)
+      #expect(try response.data?.decode(as: AgentsResumePayload.self).dispatchIDs == [task])
+    }
+    #expect(try fixture.dispatchEvents(task).filter { $0[0] == "dispatch.resumed" }.count == 1)
+    #expect(fixture.launchedPanes == [pane])
+  }
+
   /// Rule 4: a suspended process is refused at once, also while its resume waits.
   @Test func aSuspendedProcessWinsOverTheWait() async throws {
     let fixture = try RecordFixture()
