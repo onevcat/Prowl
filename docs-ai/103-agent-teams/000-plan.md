@@ -860,7 +860,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md). A Codex resume does not check
+- 2026-12-24 — [Startup prompts, part 1](025-resume-startup-prompt.md) (#1322). A Codex resume does not check
   for updates, because the update prompt holds the session back.
 - 2026-12-24 — [Suspended agents](024-suspended-agent.md) (#1319). Keep a verified process across
   either order of the hook and roster reports. Refuse a second launch until it exits.
