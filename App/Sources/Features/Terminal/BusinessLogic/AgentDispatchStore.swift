@@ -962,6 +962,30 @@ final class AgentDispatchStore {
     return canResumeAgent(agentID)
   }
 
+  /// A fresh conversation in the same process invalidates answers from the old assignment.
+  /// A settlement that already won the race owns its version until its write finishes.
+  func renewals(in pane: UUID, for agent: String, at time: Date) -> [AgentDispatchSnapshot] {
+    pendingDispatches(surfaceID: pane).compactMap { snapshot in
+      guard deferred[snapshot.record.id] == nil, let binding = snapshot.binding,
+        binding.agentID == agent, binding.task != nil
+      else { return nil }
+      return AgentDispatchSnapshot(record: snapshot.record, binding: binding.moved(to: binding, at: time))
+    }
+  }
+
+  /// Publish only after the session and all its assignments committed together.
+  func didRenew(_ renewals: [AgentDispatchSnapshot]) -> [InboxItem.TaskVersion] {
+    renewals.compactMap { snapshot in
+      let id = snapshot.record.id
+      guard let task = snapshot.binding?.task else { return nil }
+      cancelCandidate(dispatchID: id)
+      entries[id]?.snapshot = snapshot
+      entries[id]?.activeEvidence = nil
+      entries[id]?.awaitingResumedAssignment = task.assignment
+      return .init(id: id, assignment: task.assignment, submission: nil)
+    }
+  }
+
   /// Moves a dispatch to another pane in one write (A6a resume). The machine checks
   /// `event` against the current snapshot, so a dispatch that changed meanwhile stays as it is.
   @discardableResult

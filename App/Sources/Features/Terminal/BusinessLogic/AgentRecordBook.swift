@@ -49,7 +49,8 @@ final class AgentRecordBook {
     var processes: [LocalProcessGeneration] = []
     // A resumed launch waits for dispatch settlement and a matching roster entry, in either order.
     var awaitingDelivery = false
-    var moved: [InboxItem.TaskVersion]?
+    var awaitingDispatches = false
+    var moved: [InboxItem.TaskVersion] = []
 
     init(
       id: String, agent: DetectedAgent, started: Bool = false, sessionID: String? = nil, hookOwnsSession: Bool = false
@@ -79,6 +80,7 @@ final class AgentRecordBook {
   private let now: @MainActor () -> Date
   private let makeID: @MainActor () -> String
   private let processStartDate: @MainActor (pid_t) -> Date?
+  weak var tasks: AgentDispatchStore?
   var rosterAgent: (UUID) -> DetectedAgent? = { _ in nil }
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   private var live: [UUID: Live] = [:]
@@ -105,6 +107,12 @@ final class AgentRecordBook {
 
   func agentID(surfaceID: UUID) -> String? {
     live[surfaceID]?.publishedID
+  }
+
+  /// A hook may be followed by an old turn end while its session change waits for the store.
+  func awaitingRecovery(in pane: UUID) -> Bool {
+    guard let record = live[pane] else { return false }
+    return record.awaitingDelivery || (record.sessionID != nil && record.pendingSession != nil)
   }
 
   var agentIDsBySurfaceID: [UUID: String] {
@@ -151,12 +159,12 @@ final class AgentRecordBook {
       dropDelivery(record, cause: HeldMessageQueue.agentGoneCause)
       return
     }
-    deliverIfReady(record, at: entry.surfaceID)
     if record.hookOwnsSession {
       writeSession(of: record)
     } else if let exactSession {
       saveSession(exactSession, for: record)
     }
+    deliverIfReady(record, at: entry.surfaceID)
   }
 
   /// The local processes of the pane's agent (launch first). A known pid keeps its start time, so
@@ -295,6 +303,7 @@ final class AgentRecordBook {
     live[surfaceID] = Live(
       id: agentID, agent: resume.agent, started: true, sessionID: sessionID, hookOwnsSession: fromHook)
     live[surfaceID]?.awaitingDelivery = true
+    live[surfaceID]?.awaitingDispatches = true
     lastProcesses.removeValue(forKey: agentID)
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
   }
@@ -303,31 +312,49 @@ final class AgentRecordBook {
   func dispatchesResumed(agentID: String, moved: [InboxItem.TaskVersion]) {
     guard case .hosted(let pane) = resuming[agentID]?.progress, let record = live[pane], record.id == agentID
     else { return }
-    record.moved = moved
+    // A session switch during a partial resume may already have renewed an earlier move.
+    record.awaitingDispatches = false
+    record.moved += moved
     deliverIfReady(record, at: pane)
   }
 
   private func deliverIfReady(_ record: Live, at pane: UUID) {
-    guard record.awaitingDelivery, let moved = record.moved, let agent = rosterAgent(pane) else { return }
+    guard record.awaitingDelivery, !record.awaitingDispatches, record.pendingSession == nil,
+      let agent = rosterAgent(pane)
+    else { return }
     guard agent == record.agent else {
       dropDelivery(record, cause: HeldMessageQueue.agentGoneCause)
       return
     }
     pendingWrites.save(id: "restore:" + pane.uuidString, onFailure: "Could not restore the agent inbox.") {
       [weak self] in
-      guard let self, live[pane] === record, record.awaitingDelivery, rosterAgent(pane) == record.agent else { return }
-      try restoreInbox(record.id, pane, moved)
+      guard let self, live[pane] === record, record.awaitingDelivery, record.pendingSession == nil,
+        rosterAgent(pane) == record.agent
+      else { return }
+      try restoreInbox(record.id, pane, record.moved)
       record.awaitingDelivery = false
-      record.moved = nil
+      record.moved = []
     }
   }
 
   private func dropDelivery(_ record: Live, cause: String) {
     guard record.awaitingDelivery, let store else { return }
+    let taskCount = record.moved.filter {
+      tasks?.isPendingTask($0.id, assignment: $0.assignment) == true
+    }.count
     record.awaitingDelivery = false
-    record.moved = nil
+    record.moved = []
     pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
-      try store.event("agent.redelivery_dropped", id: record.id, actor: cause)
+      // Even before the roster appears, count the same units as an actual delivery.
+      let hasInbox = try store.unreadInbox(for: record.id, forDelivery: true).contains(where: \.wake)
+      let count = taskCount + (hasInbox ? 1 : 0)
+      if count == 0 {
+        let owed = try store.obligations(of: record.id, hasBackgroundWork: false)
+        guard owed.contains(where: { $0.kind != .held && !$0.isExcused }) else { return }
+      }
+      try store.database.transaction {
+        for _ in 0..<max(1, count) { try store.event("agent.redelivery_dropped", id: record.id, actor: cause) }
+      }
     }
   }
 
@@ -353,13 +380,23 @@ final class AgentRecordBook {
 
   private func writeSession(of record: Live) {
     guard let store, let pending = record.pendingSession else { return }
-    pendingWrites.save(id: pending.key, onFailure: "Could not store the session of an agent.") {
+    pendingWrites.save(id: pending.key, onFailure: "Could not store the session of an agent.") { [weak self] in
       guard record.started else { return }
       if record.sessionID != pending.id {
-        try store.updateAgentSession(id: record.id, sessionID: pending.id, at: pending.time)
+        let pane = record.sessionID == nil ? nil : self?.live.first { $0.value === record }?.key
+        let renewals = pane.flatMap { self?.tasks?.renewals(in: $0, for: record.id, at: pending.time) } ?? []
+        try store.updateAgentSession(id: record.id, sessionID: pending.id, at: pending.time, renewals: renewals)
         record.sessionID = pending.id
+        if let self, pane != nil {
+          record.moved = tasks?.didRenew(renewals) ?? []
+          record.awaitingDelivery = true
+        }
       }
-      if record.pendingSession?.key == pending.key { record.pendingSession = nil }
+      guard record.pendingSession?.key == pending.key else { return }
+      record.pendingSession = nil
+      if let self, record.awaitingDelivery, let pane = live.first(where: { $0.value === record })?.key {
+        deliverIfReady(record, at: pane)
+      }
     }
   }
 

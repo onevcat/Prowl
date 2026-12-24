@@ -796,7 +796,8 @@ struct ProwlApp: App {
       },
       settleDispatches: { terminalManager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
-      agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) }
+      agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) },
+      layoutReady: { appStore.state.isLaunchLayoutReady }
     )
   }
 
@@ -2140,7 +2141,7 @@ struct ProwlApp: App {
         WindowLifecycleDiagnostics.noteMainWindowAppeared()
         #if DEBUG
           CoordinationWindowExport.captureOnLaunch { [store] in
-            store.state.repositories.isInitialLoadComplete && !store.state.isRestoringLaunchLayout
+            store.state.isLaunchLayoutReady
           }
         #endif
         syncGhosttyManagedShortcuts(with: store.resolvedKeybindings)

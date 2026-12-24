@@ -13,6 +13,8 @@ final class AgentsResumeCommandTests: XCTestCase {
     let help = AgentsResumeCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     XCTAssertTrue(help.contains("dispatch_ids lists only dispatches held by this agent"), help)
     XCTAssertTrue(help.contains("giver permissions"), help)
+    XCTAssertTrue(help.contains("Still open:"), help)
+    XCTAssertTrue(help.contains("questions to answer and submissions to review"), help)
   }
 
   func testResumeIsASubcommandOfAgentsWithATimeout() throws {

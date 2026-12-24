@@ -190,6 +190,30 @@ struct CoordinationLockTests {
     #expect(try fixture.events(kinds: "inbox.delivered").count == (ends ? 0 : 1))
   }
 
+  @Test func sessionChangesDuringALockDeliverOnlyTheLatestAssignment() async throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    let book = fixture.manager.agentRecords
+    fixture.reportExactSession("S1", in: pane)
+    let task = try fixture.dispatch("job", to: pane)
+    let reader = try Reader(fixture.root)
+    book.hookReported(sessionID: "S2", surfaceID: pane)
+    book.hookReported(sessionID: "S3", surfaceID: pane)
+    #expect(fixture.dispatches.snapshot(dispatchID: task)?.binding?.task?.assignment == 1)
+    reader.release()
+    let queue = fixture.manager.heldMessages
+    var lines: [String] = []
+    queue.attempt = {
+      lines.append($0.text)
+      return .delivered
+    }
+    await queue.flushAll()
+    await queue.flushAll()
+    #expect(try fixture.sessionID() == "S3")
+    #expect(fixture.dispatches.snapshot(dispatchID: task)?.binding?.task?.assignment == 3)
+    #expect(lines == [AgentDispatchPrompt.pointer(id: task, assignment: 3)])
+  }
+
   @Test func lockedLaunchPublishesOnlyTheCurrentOccupantAfterCommit() async throws {
     let fixture = try RecordFixture()
     let book = fixture.manager.agentRecords

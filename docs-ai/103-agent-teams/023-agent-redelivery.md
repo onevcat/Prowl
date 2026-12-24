@@ -37,16 +37,52 @@ The `resume` and `inbox-states` replays use the same restoration path as ordinar
 The stub can receive a pointer before the runner learns its pane ID. The runner checks the exact
 assignment in the terminal input and the result of `task read`, including across app restart.
 
-## Part 2. Session observations to collect before choosing the trigger
+## Part 2. When to offer a digest (#1315)
 
-Before changing assignment on a new session in the same launch, record the exact session ID before
-and after each operation below in an isolated instance. First reports and repeated reports alone
-must never increment the assignment. If compaction changes the ID, pause the change for review.
+Isolated runs at `216252955` on 2026-12-23 used Claude Code (`claude-haiku-5-5`) and
+Codex (`gpt-6-luna`). The table uses short hashes of the exact session IDs in the agent record.
+Both agents read and answered a queued item after resuming.
 
-| Runtime | New conversation | Compaction | Resume |
-| --- | --- | --- | --- |
-| Claude Code (Haiku) | `/clear` | `/compact` | `--resume` |
-| Codex (Luna) | `/new` | `/compact` | `resume` |
+| Runtime | Before closing | After resume | After `/compact` | Fresh conversation |
+| --- | --- | --- | --- | --- |
+| Claude Code | fcb55ca35c | fcb55ca35c | fcb55ca35c | `/clear` → 04f28fea06 |
+| Codex | 5d510563aa | 5d510563aa | 5d510563aa | Separate run, `/new` → d74f909b4f to 9a57fafc97 |
 
-The digest, merging several obligations into one wake-up and same-pane session changes belong to
-part 2. This change does not reset the nudge counters or modify the runtime adapters.
+Claude Code's roster still reported the old exact ID after the hook changed the saved ID.
+Codex kept the old ID through the first reply after choosing the current worktree. The new
+one appeared in the record a few seconds later. A runtime update prompt had to be dismissed
+in the private Codex pane before the resume observation could finish.
+
+Use a change between two confirmed sessions of one live launch. Its first report sets the
+baseline. Repeating the same ID, including on resume, does not change an assignment again.
+A managed hook takes precedence over a lagging roster. On resume use the same recovery
+delivery as in part 1. Build the list of unexcused obligations again just before delivery.
+
+The session change and the pending assignments of this agent in this pane commit in
+one transaction. Each renewal logs `dispatch.renewed`. The cached versions change only
+after commit. A lock delays delivery. If several reports wait together, only the final
+assignment reaches the terminal. A closed or replaced launch can still save its session,
+but cannot renew work for the next occupant. A workflow step has no task assignment.
+
+### Recovery input
+
+The queue holds a transient list of IDs and versions. It takes no copy of a body. It uses the
+same obligations as [022](022-nudges.md), including the `--notify` boundary for tasks. Just
+before a paste it checks the assignment, submission, unread state and excuses again. An answer,
+cancellation, decision or reassignment while a draft blocks the pane can make the entire input
+unnecessary. An unread message keeps its inbox ID. A read question or submission can still
+require an answer or decision. Neither changes back to unread.
+
+One paste and one Enter carry the task pointers, inbox reads and remaining obligations together.
+A task pointer counts as the entry for that assignment. The queue records one event per task
+and one per inbox batch whether Enter succeeds or the delivery is dropped. A digest on its own
+counts as one batch. A failed paste after insertion has the same effects as in part 1. Waiting
+for recovery consumes no nudge. A confirmed delivery excludes old hooks and the previous
+turn's transition to idle. The next real turn continues the nudge history of each unchanged
+obligation.
+
+A socket can accept requests before Prowl has restored the worktrees and layout. Resolving a
+worktree then can fail, and opening a tab too early can lose it to the restored layout. Resume
+waits for both steps within its existing budget. A startup timeout asks the caller to retry and
+opens no tab. The full `resume` replay restarts after a lead has read a submission and a question,
+checks one input with both IDs, then accepts and replies from the recovered pane.

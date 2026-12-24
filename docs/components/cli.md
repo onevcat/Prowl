@@ -325,7 +325,9 @@ prowl agents resume "$agent_id" --timeout 60 --json
 ```
 The command returns when the new pane reports the session of the record (from the
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
-default 30) bounds that wait. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
+default 30) also covers startup. Prowl waits for the worktrees and the terminal layout before
+opening a tab. If startup exhausts the budget, retry once the workspace has loaded. No tab
+opens and the saved record is still available. The data is `agent_id`, `pane` (`id`, `handle`), `runtime`,
 `session_id`, `profile` (`id`, `name`, and `settings: "current"`), and `dispatch_ids`.
 The array lists only dispatches this agent held that moved during this call, including earlier
 successful attempts. It confirms the move, not delivery to the terminal. Giver permissions on
@@ -338,7 +340,7 @@ omit the array.
 `worktree-missing`, or `worktree-changed`. `AGENT_RESUME_FAILED` means that the new pane did
 not host the agent of the record: `.error.details.cause` is `timeout`, `agent-exit`,
 `pane-closed`, `store-failed`, or `launch-failed`, and `.error.details.pane` names the pane
-when one opened. The record stays gone and the pane stays open: read it with `prowl read`
+when one opened. The record stays available under `agents --gone`. If the pane is still open, read it with `prowl read`
 to see why (for example a missing session file, or a runtime that updated itself and quit).
 Prowl does not try again. The cause `dispatches-not-moved` is different: the agent **does** run in
 the new pane, but Prowl could not move the dispatches in `.error.details.dispatch_ids`, which stay
@@ -352,6 +354,18 @@ pointer for each resumed task with its new assignment. A draft or permission pro
 The new pane also takes over the giver's authority on undecided tasks that recorded this agent
 as giver. Legacy tasks without a giver agent ID retain their original pane.
 If the runtime cannot resume, the giver can use `prowl task move` for an eligible task.
+
+A new conversation in the same running agent also gives each pending task a new
+assignment. Prowl waits for a confirmed change of session ID. The first report and
+repeated reports of that ID leave assignments alone. Use the latest number from
+`prowl task read` when answering.
+
+After a resume or a confirmed session change, Prowl combines outstanding work with the
+new task pointers and unread notifications in one input. The `Still open:` section lists
+questions to answer and submissions to review for tasks with `--notify`. Each task pointer
+already identifies the work to finish. Prowl checks again when a draft clears and omits
+resolved and excused work. Reading a notification does not settle the work, and the
+notification stays read. An empty summary sends no input of its own.
 
 ### `prowl agents read <pN|pane-uuid>`
 Immediate, read-only semantic snapshot for a currently active **Codex**,

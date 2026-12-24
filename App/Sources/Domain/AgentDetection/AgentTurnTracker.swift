@@ -45,6 +45,16 @@ nonisolated struct AgentTurnTracker: Sendable {
   private var arrivals: [String: Arrival] = [:]
   /// The last turn left a job or an unread item, and one more turn usually follows.
   private var expectsTurn = false
+  private var recoveredAt: Date?
+
+  /// A recovered line starts a new opportunity to act, including for already-read questions.
+  /// Neither an old hook nor the display settling after the previous turn can count for it.
+  mutating func recovered(at date: Date) {
+    recoveredAt = date
+    expectsTurn = false
+    phase = .resting
+    arrivals.removeAll()
+  }
 
   /// Returns how a turn ended when the display counts it, or `settled` for a pane with a hook.
   mutating func displayed(
@@ -83,6 +93,7 @@ nonisolated struct AgentTurnTracker: Sendable {
   /// before.
   mutating func hookEnded(_ turn: Turn, unread: (Set<String>) -> Set<String>) -> Set<String>? {
     if let id = turn.id, !seenTurns.insert([turn.session, id]).inserted { return nil }
+    if let recoveredAt, turn.hookStartedAt <= recoveredAt { return nil }
     let later = arrivals.filter { $0.value.date >= turn.hookStartedAt }
     let kept = arrivals.filter { $0.value.isDuringTurn && later[$0.key] == nil }
     arrivals = later

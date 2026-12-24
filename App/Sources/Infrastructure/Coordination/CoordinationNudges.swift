@@ -102,7 +102,7 @@ extension CoordinationStore {
     if let firstFailure { throw firstFailure }
   }
 
-  private func obligations(of agent: String, hasBackgroundWork: Bool) throws -> [Obligation] {
+  func obligations(of agent: String, hasBackgroundWork: Bool) throws -> [Obligation] {
     // The agent asked a different one about the task and waits for the reply.
     let asked = """
       EXISTS (SELECT 1 FROM questions q WHERE q.task_id = d.id AND q.asker = ?1 AND q.state = 'open')

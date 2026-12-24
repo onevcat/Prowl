@@ -1,5 +1,6 @@
 import Clocks
 import ConcurrencyExtras
+import DependenciesTestSupport
 import Foundation
 import ProwlCLIShared
 import SQLite3
@@ -228,6 +229,40 @@ struct AgentRecordTests {
     #expect(sleeps.value == 4 && fixture.launchedPanes.count == 1)
   }
 
+  @Test(.dependencies, arguments: [false, true])
+  func resumeWaitsForLayoutBeforeOpeningThePane(repositoriesLoaded: Bool) async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    let sleeps = LockIsolated(0)
+    fixture.layoutReady = {
+      var state = AppFeature.State()
+      state.repositories.isInitialLoadComplete = repositoriesLoaded || sleeps.value >= 2
+      state.isRestoringLaunchLayout = repositoriesLoaded && sleeps.value < 2
+      return state.isLaunchLayoutReady
+    }
+    let handler = fixture.resumeHandler(
+      profile: fixture.profile(), clock: CountingClock(sleeps: sleeps),
+      launched: { pane in
+        #expect(sleeps.value == 2)
+        fixture.reportExactSession("S1", in: pane)
+      })
+    #expect(await handler.handle(envelope: RecordFixture.resume(agentID)).ok)
+    #expect(fixture.launchedPanes.count == 1)
+  }
+
+  @Test func aLayoutTimeoutLeavesTheAgentAvailableForRetry() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    fixture.layoutReady = { false }
+    let handler = fixture.resumeHandler(profile: fixture.profile())
+    let response = await handler.handle(envelope: RecordFixture.resume(agentID, timeout: 1))
+    #expect(response.error?.code == CLIErrorCode.timeout)
+    #expect(response.error?.message.contains("retry") == true)
+    #expect(fixture.launchedPanes.isEmpty)
+    #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
+    #expect(!fixture.manager.agentRecords.isResuming(agentID))
+  }
+
   /// The user can change the Profile, the worktree, or the closed pane while the resume waits.
   @Test func aResumeChecksItsTargetAgainAfterTheWait() async throws {
     enum Change: CaseIterable { case model, profileDeleted, runtime, branch, undoneClose }
@@ -299,6 +334,7 @@ struct AgentRecordTests {
 
     #expect(response.error?.code == CLIErrorCode.agentResumeFailed)
     let cause = try response.error?.details?.decode(as: AgentsResumeErrorDetails.self).cause
+    #expect(response.error?.message.contains("Its record is gone") == false)
     #expect(cause == (closesPane ? "pane-closed" : "agent-exit"))
     #expect(try fixture.owner.agent(id: agentID)?.state == .gone)
     #expect(try fixture.owner.dispatch(id: task)?.record.state == .interrupted)
@@ -372,7 +408,9 @@ struct AgentRecordTests {
     }
     fixture.reportExactSession("S1", in: pane)
     #expect(fixture.owner.inboxOwner(at: pane) == id)
-    #expect(queue.messages(for: pane.uuidString).map(\.id) == ["queued", "delivered"])
+    let pending = queue.messages(for: pane.uuidString)
+    #expect(pending.count == 1)
+    #expect(pending.first?.recovery?.inbox.map(\.id) == ["queued", "delivered"])
     let lines = LockIsolated<[String]>([])
     queue.attempt = { message in
       let text = message.text
@@ -476,7 +514,9 @@ struct AgentRecordTests {
       return
     }
     queue.attempt = { message in
-      if message.isTask && outcome == "unconfirmed" { return .discard(cause: HeldMessageQueue.unconfirmedCause) }
+      if message.recovery?.tasks.first?.id == task && outcome == "unconfirmed" {
+        return .discard(cause: HeldMessageQueue.unconfirmedCause)
+      }
       return .delivered
     }
     await queue.flushAll()
@@ -1075,7 +1115,9 @@ extension AgentRecordTests {
     #expect(response.ok == recovers)
     let resumedPane = try #require(fixture.launchedPanes.first)
     let moved = recovers ? [first, second] : [first]
-    let pointers = fixture.manager.heldMessages.messages(for: resumedPane.uuidString)
+    let waiting = fixture.manager.heldMessages.messages(for: resumedPane.uuidString)
+    #expect(waiting.count == 1)
+    let pointers = try #require(waiting.first?.recovery?.tasks)
     #expect(pointers.map(\.id) == moved)
     #expect(pointers.allSatisfy { $0.isTask && $0.assignment == 2 })
     if recovers {
@@ -1406,6 +1448,7 @@ final class RecordFixture {
 
   // MARK: Resume
 
+  var layoutReady: @MainActor () -> Bool = { true }
   private(set) var launchedPanes: [UUID] = []
   private(set) var launchedPlans: [AgentProfileLaunchPlan] = []
 
@@ -1494,7 +1537,7 @@ final class RecordFixture {
       settleDispatches: { [manager] in manager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { [manager] in manager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
-      clock: clock)
+      layoutReady: layoutReady, clock: clock)
   }
 
   // MARK: Dispatches

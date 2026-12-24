@@ -52,6 +52,7 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let dispatchesSettle: @MainActor (String) -> Bool
   /// True while a process of the gone agent (by ID) still runs: a closed pane does not end its agent at once.
   private let agentProcessRuns: @MainActor (String) -> Bool
+  private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
 
   init(
@@ -65,6 +66,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     settleDispatches: @escaping @MainActor (String) -> Void = { _ in },
     dispatchesSettle: @escaping @MainActor (String) -> Bool = { _ in false },
     agentProcessRuns: @escaping @MainActor (String) -> Bool = { _ in false },
+    layoutReady: @escaping @MainActor () -> Bool = { true },
     clock: any Clock<Duration> = ContinuousClock()
   ) {
     self.records = records
@@ -77,6 +79,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.settleDispatches = settleDispatches
     self.dispatchesSettle = dispatchesSettle
     self.agentProcessRuns = agentProcessRuns
+    self.layoutReady = layoutReady
     self.clock = clock
   }
 
@@ -94,6 +97,17 @@ final class AgentResumeCommandHandler: CommandHandler {
       return failure(
         code: CLIErrorCode.agentsFailed,
         message: "Coordination storage is unavailable in this instance.")
+    }
+    // A restored layout replaces any tabs opened in the meantime. Wait before inspecting
+    // the old pane or resolving its worktree, using the same budget as the new launch.
+    var timeoutMilliseconds = input.timeoutSeconds * 1_000
+    while !layoutReady() {
+      guard timeoutMilliseconds > Self.pollMilliseconds else {
+        return failure(
+          code: CLIErrorCode.timeout, message: "Prowl is still restoring the workspace. Please retry in a moment.")
+      }
+      guard await sleep() else { return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.") }
+      timeoutMilliseconds -= Self.pollMilliseconds
     }
     let record: AgentRecord
     do {
@@ -144,7 +158,6 @@ final class AgentResumeCommandHandler: CommandHandler {
     }
     defer { records.endResume(agentID: record.id) }
 
-    let timeoutMilliseconds = input.timeoutSeconds * 1_000
     let waitedMilliseconds: Int
     switch await waitForOldAgent(record.id, timeoutMilliseconds: timeoutMilliseconds) {
     case .ended(let waited): waitedMilliseconds = waited
@@ -197,7 +210,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       case .failed(let pane, let cause):
         return failed(
           cause: cause.rawValue, pane: pane,
-          message: "The agent did not resume in its session (\(cause.rawValue)). Its record is gone.")
+          message: "The agent did not resume in its session (\(cause.rawValue)). The saved record is still available.")
       case .waiting, nil:
         break
       }

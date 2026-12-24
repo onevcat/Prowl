@@ -10,6 +10,8 @@ final class MessageCommandTests: XCTestCase {
   func testHelpExplainsRecovery() {
     let help = MessageCommand.helpMessage().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     XCTAssertTrue(help.contains("resumed agent regains its inbox"), help)
+    XCTAssertTrue(help.contains("Still open:"), help)
+    XCTAssertTrue(help.contains("questions to answer and submissions to review"), help)
   }
 
   func testQuestionsUseOneActionAndOnlyReadTextWhenNeeded() throws {

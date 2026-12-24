@@ -11,6 +11,9 @@ struct AgentsResumeCommand: ParsableCommand {
       In JSON, dispatch_ids lists only dispatches held by this agent that moved to the new pane. \
       For tasks this agent gave out, its giver permissions follow the saved agent identity \
       even when the list is empty.
+
+      After a resume or a session change, "Still open:" lists any questions to answer and \
+      submissions to review.
       """
   )
 
