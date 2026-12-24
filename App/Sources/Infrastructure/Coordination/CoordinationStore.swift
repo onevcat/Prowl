@@ -123,6 +123,8 @@ final class CoordinationStore {
 
   /// The workflow runs that this launch marked as interrupted.
   private(set) var interruptedRuns: [UUID] = []
+  /// The agents that this launch found live: they stopped when the previous app process ended.
+  private(set) var stoppedAgents: [String] = []
 
   init(baseDirectory: URL) throws {
     storage = WorkflowHistoryStorage(baseURL: baseDirectory)
@@ -134,7 +136,7 @@ final class CoordinationStore {
     try database.migrate()
     try interruptPending()
     try dropHeldMessages()
-    try retireLiveAgents()
+    stoppedAgents = try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
     database.waitForLocks(CoordinationDatabase.writeWait)
   }
@@ -172,9 +174,9 @@ final class CoordinationStore {
   }
 
   /// No agent survives a quit, and a restored pane is a new surface (A6a).
-  private func retireLiveAgents() throws {
+  private func retireLiveAgents() throws -> [String] {
     let rows = try database.run("SELECT id FROM agents WHERE state = 'live' ORDER BY rowid")
-    guard !rows.isEmpty else { return }
+    guard !rows.isEmpty else { return [] }
     let time = Date()
     try database.transaction {
       try database.run(
@@ -184,6 +186,7 @@ final class CoordinationStore {
         try event("agent.gone", id: row[0], actor: AgentRecord.GoneReason.restart.actor, at: time)
       }
     }
+    return rows.map { $0[0] }
   }
 
   func event(_ kind: String, id: String, actor: String, at time: Date = Date()) throws {

@@ -95,6 +95,8 @@ struct TerminalClient {
     case taskStatusChanged(worktreeID: Worktree.ID, status: WorktreeTaskStatus)
     case agentEntryChanged(ActiveAgentEntry)
     case agentEntryRemoved(ActiveAgentEntry.ID)
+    /// How many agents stopped when Prowl last quit and can still be resumed (docs-ai 103.028).
+    case stoppedAgentCountChanged(Int)
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
     /// A remote folder's tab did not start, so it closed (docs-ai 084 C3b).

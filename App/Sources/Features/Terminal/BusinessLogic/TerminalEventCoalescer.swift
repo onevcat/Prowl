@@ -16,6 +16,7 @@ struct TerminalEventCoalescer {
     case taskStatus(Worktree.ID)
     case runScriptStatus(Worktree.ID)
     case agentEntry(UUID)
+    case stoppedAgentCount
   }
 
   private var lastEmitted: [CoalesceKey: TerminalClient.Event] = [:]
@@ -34,6 +35,8 @@ struct TerminalEventCoalescer {
       return .runScriptStatus(worktreeID)
     case .agentEntryChanged(let entry):
       return .agentEntry(entry.id)
+    case .stoppedAgentCountChanged:
+      return .stoppedAgentCount
     case .customCommandSucceeded, .notificationReceived, .notificationIndicatorChanged,
       .tabCreated, .tabClosed, .tabRestored, .agentEntryRemoved, .commandPaletteToggleRequested,
       .setupScriptConsumed, .layoutRestored, .layoutRestoreFailed,
