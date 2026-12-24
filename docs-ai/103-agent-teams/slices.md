@@ -204,7 +204,7 @@ command is useful alone.
 | A5a | Inbox, pointer lines, and notify | M | A4c, A2 | [Merged, #1281, #1287 and #1289](017-inbox.md) |
 | A5b | Questions | S–M | A5a | [Ask, reply and withdraw (#1293), forward and handle no answer (#1301)](019-questions.md) |
 | A5c | The nudge and excused obligations | M | A5b | [Merged, #1307 and #1310](022-nudges.md) |
-| A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md), [suspended agent fix, #1319](024-suspended-agent.md), [startup prompts, #1322](025-resume-startup-prompt.md) |
+| A6a | Durable agent identity and resume | M | A3 | [Merged, #1273 and #1279](011-a6a-agent-resume.md), [suspended agent fix, #1319](024-suspended-agent.md), [startup prompts, #1322 and #1325](025-resume-startup-prompt.md) |
 | A6b | Items follow the agent; the digest | S–M | A6a, A5c | [Merged, #1314 and #1315](023-agent-redelivery.md), [interrupted tasks #1324](026-interrupted-tasks.md) |
 | T3 | Recorder and live acceptance | M | T2, A5a | [Merged, #1292, #1297 and #1312](018-t3-recorder.md) |
 | A9 | Folder trust option for profiles | S–M | — | [Merged, #1258](007-a9-folder-trust.md) |
