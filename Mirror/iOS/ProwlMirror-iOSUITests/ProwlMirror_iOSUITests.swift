@@ -574,6 +574,39 @@ final class ProwlMirror_iOSUITests: XCTestCase {
   }
 
   @MainActor
+  func testOMPChatReplay() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--mirror-ui-conversation-fixture", "omp"]
+    app.launch()
+    XCUIDevice.shared.orientation = .portrait
+    let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The CRLF test now passes."))
+    XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(paneTitle(app, contains: "Oh My Pi"))
+    XCTAssertTrue(paneTitle(app, contains: "Idle"))
+    let steps = app.descendants(matching: .any).matching(identifier: "conversation-steps").firstMatch
+    XCTAssertTrue(steps.waitForExistence(timeout: 5))
+    steps.tap()
+    let calls = app.descendants(matching: .any).matching(identifier: "conversation-tool")
+    let failed = calls.matching(NSPredicate(format: "label CONTAINS %@", "swift test")).firstMatch
+    XCTAssertTrue(failed.waitForExistence(timeout: 5))
+    failed.tap()
+    XCTAssertTrue(app.staticTexts["Expected 1 line, got 2."].waitForExistence(timeout: 5))
+    attach("OMP failed command")
+    app.buttons["Done"].tap()
+    let edit = calls.matching(NSPredicate(format: "label CONTAINS %@", "Parser.swift")).element(boundBy: 1)
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let diff = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "+return stripCR(line)"))
+    XCTAssertTrue(diff.firstMatch.waitForExistence(timeout: 5))
+    app.buttons["Done"].tap()
+    segment(app, "Screen").tap()
+    XCTAssertTrue(app.buttons["mirror-scroll-up"].waitForExistence(timeout: 5))
+    segment(app, "Chat").tap()
+    XCTAssertTrue(reply.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(reply.count, 1)
+  }
+
+  @MainActor
   func testCodexConversationFixtureRendersTools() {
     let app = XCUIApplication()
     app.launchArguments = ["--mirror-ui-conversation-fixture", "codex"]

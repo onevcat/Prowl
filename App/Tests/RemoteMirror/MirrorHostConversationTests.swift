@@ -90,14 +90,15 @@ struct MirrorHostConversationTests {
     #expect(payload.session?.id == "s1")
   }
 
-  @Test(.timeLimit(.minutes(1))) func reconnectResumesBySequenceFromTheRetainedFeed() async throws {
-    let fixture = try await Fixture(transcript: [Self.claudeUser("hello")])
+  @Test(.timeLimit(.minutes(1)), arguments: [DetectedAgent.claude, .omp])
+  func reconnectResumesBySequenceFromTheRetainedFeed(agent: DetectedAgent) async throws {
+    let fixture = try await Fixture(transcript: [Self.user("hello", agent: agent)], agent: agent)
     defer { fixture.tearDown() }
     let lease = try await fixture.subscribeConversation()
     let replay = try await fixture.collect(until: .userMessage, lease: lease)
     let latest = try #require(replay.last?.sequence)
     fixture.peer.connection.close()
-    try fixture.append(Self.claudeUser("after"))
+    try fixture.append(Self.user("after", agent: agent))
     let again = try await Peer(port: fixture.port, key: fixture.host.pairingKey)
     defer { again.connection.close() }
     again.connection.send(
@@ -142,8 +143,69 @@ struct MirrorHostConversationTests {
     #expect(sessionIDs.contains("s2"))
   }
 
-  @Test(.timeLimit(.minutes(1))) func statusChangesBecomeEvents() async throws {
-    let fixture = try await Fixture(transcript: [Self.claudeUser("hello")])
+  @Test(.timeLimit(.minutes(1))) func ompWaitsForPaneEvidenceBeforeReadingARecentFile() async throws {
+    let fixture = try await Fixture(transcript: [Self.user("other pane", agent: .omp)], agent: .omp)
+    defer { fixture.tearDown() }
+    fixture.source.setSession(.init(id: "other", transcriptPath: fixture.transcript, source: .recentFile))
+    #expect(fixture.source.panes().first?.conversation == .pending)
+    let lease = try await fixture.subscribeConversation()
+    let snapshot = try #require(await fixture.next())
+    #expect(snapshot.kind == .conversationSnapshot)
+    #expect(snapshot.conversationEvents?.contains { $0.kind == .sessionPending } == true)
+    #expect(Self.texts(snapshot).isEmpty)
+    fixture.acknowledge(snapshot, lease: lease)
+
+    let own = try Fixture.temporaryTranscript([Self.user("my pane", agent: .omp)])
+    defer { try? FileManager.default.removeItem(at: own) }
+    fixture.source.setSession(.init(id: "own", transcriptPath: own, source: .transcriptMatch, confidence: .high))
+    #expect(fixture.source.panes().first?.conversation == .available)
+    let replay = try await fixture.collect(until: .userMessage, lease: lease)
+    let messages = replay.compactMap { event -> String? in
+      if case .message(let message) = event.payload { return message.text.text }
+      return nil
+    }
+    #expect(messages == ["my pane"])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func ompStreamsToolResultsAndPaneStatus() async throws {
+    let fixture = try await Fixture(
+      transcript: [
+        #"{"type":"session","id":"s","cwd":"/repo"}"#,
+        #"{"type":"message","message":{"role":"user","content":"Where am I?"}}"#,
+        #"{"type":"message","message":{"role":"assistant","stopReason":"toolUse","content":["#
+          + #"{"type":"toolCall","id":"pwd","name":"bash","arguments":{"command":"pwd"}}]}}"#,
+      ], agent: .omp)
+    defer { fixture.tearDown() }
+    let lease = try await fixture.subscribeConversation()
+    let replay = try await fixture.collect(until: .toolStarted, lease: lease)
+    #expect(replay.contains { $0.kind == .userMessage })
+    #expect(
+      replay.contains { event in
+        if case .status(let status) = event.payload { return status.state == .working }
+        return false
+      })
+    try fixture.append(
+      #"{"type":"message","message":{"role":"toolResult","toolCallId":"pwd","toolName":"bash","isError":false,"#
+        + #""content":[{"type":"text","text":"/repo"}]}}"#)
+    let results = try await fixture.collect(until: .toolCompleted, lease: lease)
+    guard case .toolEnd(let end) = try #require(results.last).payload else {
+      Issue.record("expected a tool result")
+      return
+    }
+    #expect(end.id == "pwd" && end.output?.text == "/repo")
+    #expect(!results.contains { $0.kind == .agentStatus })
+    fixture.source.setState(.idle, reason: .programStatus(.idle))
+    let changes = try await fixture.collect(until: .agentStatus, lease: lease)
+    guard case .status(let status) = try #require(changes.last).payload else {
+      Issue.record("expected the pane status")
+      return
+    }
+    #expect(status.state == .idle)
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: [DetectedAgent.claude, .omp])
+  func statusChangesBecomeEvents(agent: DetectedAgent) async throws {
+    let fixture = try await Fixture(transcript: [Self.user("hello", agent: agent)], agent: agent)
     defer { fixture.tearDown() }
     let lease = try await fixture.subscribeConversation()
     _ = try await fixture.collect(until: .userMessage, lease: lease)
@@ -472,6 +534,12 @@ struct MirrorHostConversationTests {
       session: .init(id: "s", transcriptPath: URL(filePath: "/tmp/x.jsonl"), source: .commandLine),
       state: .working)
     #expect(GhosttyMirrorPaneSource.conversationSupport(claude) == .available)
+    var omp = PaneAgentState(detectedAgent: .omp, state: .idle)
+    #expect(GhosttyMirrorPaneSource.conversationSupport(omp) == .pending)
+    omp.session = claude.session
+    #expect(GhosttyMirrorPaneSource.conversationSupport(omp) == .available)
+    #expect(
+      GhosttyMirrorPaneSource.conversationSupport(PaneAgentState(detectedAgent: .pi, state: .idle)) == .unsupported)
     #expect(
       GhosttyMirrorPaneSource.conversationSupport(PaneAgentState(detectedAgent: .codex, state: .idle)) == .pending)
     #expect(
@@ -480,6 +548,11 @@ struct MirrorHostConversationTests {
   }
 
   // MARK: - Fixture
+
+  private static func user(_ text: String, agent: DetectedAgent) -> String {
+    if agent == .omp { return #"{"type":"message","message":{"role":"user","content":"\#(text)"}}"# }
+    return claudeUser(text)
+  }
 
   static func claudeUser(_ text: String, session: String = "s1") -> String {
     #"{"type":"user","sessionId":"\#(session)","cwd":"/repo","timestamp":"2026-11-03T14:18:56.620Z","#
@@ -554,6 +627,10 @@ struct MirrorHostConversationTests {
         detectedAgent: agent,
         session: transcript.map { .init(id: "s", transcriptPath: $0, source: .commandLine, confidence: .exact) },
         state: .working)
+    }
+
+    func setSession(_ session: AgentSession) {
+      state?.session = session
     }
 
     func setTranscript(_ url: URL) {

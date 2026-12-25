@@ -3,14 +3,17 @@ import Testing
 
 @testable import Prowl
 
-/// The sanitized real transcripts under `Mirror/Fixtures/conversation` must keep producing
+/// The transcripts under `Mirror/Fixtures/conversation` must keep producing
 /// the committed event files; `PROWL_UPDATE_FIXTURES=1` rewrites them after an adapter change.
 struct MirrorConversationFixtureTests {
   private static let fixtures = URL(filePath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .appending(path: "Mirror/Fixtures/conversation")
 
-  @Test(arguments: [("claude-review-1038", DetectedAgent.claude), ("codex-review-1038", DetectedAgent.codex)])
+  @Test(arguments: [
+    ("claude-review-1038", DetectedAgent.claude), ("codex-review-1038", DetectedAgent.codex),
+    ("omp-review-1038", DetectedAgent.omp),
+  ])
   func fixturesMatchTheirGoldenEvents(name: String, agent: DetectedAgent) throws {
     var adapter = try #require(MirrorConversationAdapters.make(for: agent))
     var reader = MirrorJSONLineReader()

@@ -276,7 +276,7 @@
       var agent = "codex" {
         didSet {
           pane.agent = agent
-          let label = agent == "claude" ? "Claude Code" : agent.capitalized
+          let label = MirrorAgentIcon.displayName(for: agent)
           pane = MirrorPaneDescriptor(
             id: pane.id, title: "\(pane.projectName ?? "") · \(label)", directory: pane.directory, busy: false,
             projectName: pane.projectName, subtitle: "\(label) · main", agent: agent, agentState: pane.agentState,

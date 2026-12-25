@@ -1,0 +1,22 @@
+{"data":{"cwd":"\/repo","id":"019ae6f4-7810-7000-8000-000000000038","title":"Review PR #1038"},"kind":"session.started","seq":1,"source":"transcript","ts":"2026-12-24T12:00:00.000Z"}
+{"data":{"model":"example\/reviewer"},"kind":"session.updated","seq":2,"source":"transcript","ts":"2026-12-24T12:00:00.100Z"}
+{"data":{"id":"u1","origin":"human"},"kind":"turn.started","seq":3,"source":"transcript","ts":"2026-12-24T12:00:01.000Z"}
+{"data":{"origin":"human","text":{"text":"Review PR #1038. What happens to a partial line?","truncated":false}},"kind":"user.message","seq":4,"source":"transcript","ts":"2026-12-24T12:00:01.000Z"}
+{"data":{"model":"reviewer","phase":"final","text":{"text":"The reader waits for the next line break.","truncated":false}},"kind":"assistant.message","seq":5,"source":"transcript","ts":"2026-12-24T12:00:02.000Z"}
+{"data":{"id":"u1","status":"completed"},"kind":"turn.completed","seq":6,"source":"transcript","ts":"2026-12-24T12:00:02.000Z"}
+{"data":{},"kind":"context.compacted","seq":7,"source":"transcript","ts":"2026-12-24T12:00:03.000Z"}
+{"data":{"id":"u2","origin":"human"},"kind":"turn.started","seq":8,"source":"transcript","ts":"2026-12-24T12:00:04.000Z"}
+{"data":{"origin":"human","text":{"text":"Test CRLF and fix the parser if necessary.","truncated":false}},"kind":"user.message","seq":9,"source":"transcript","ts":"2026-12-24T12:00:04.000Z"}
+{"data":{"model":"reviewer","phase":"commentary","text":{"text":"I will run the parser tests.","truncated":false}},"kind":"assistant.message","seq":10,"source":"transcript","ts":"2026-12-24T12:00:05.000Z"}
+{"data":{"command":"swift test --filter ParserTests","id":"run","kind":"shell","name":"bash","title":"swift test --filter ParserTests"},"kind":"tool.started","seq":11,"source":"transcript","ts":"2026-12-24T12:00:05.000Z"}
+{"data":{"id":"read","kind":"read","name":"read","path":"Parser.swift","title":"Parser.swift"},"kind":"tool.started","seq":12,"source":"transcript","ts":"2026-12-24T12:00:05.000Z"}
+{"data":{"id":"read","name":"read","output":{"text":"return line","truncated":false},"status":"succeeded"},"kind":"tool.completed","seq":13,"source":"transcript","ts":"2026-12-24T12:00:06.000Z"}
+{"data":{"exitCode":1,"id":"run","name":"bash","output":{"text":"Expected 1 line, got 2.","truncated":false},"status":"error"},"kind":"tool.completed","seq":14,"source":"transcript","ts":"2026-12-24T12:00:07.000Z"}
+{"data":{"id":"edit","kind":"edit","name":"edit","path":"Parser.swift","title":"Parser.swift"},"kind":"tool.started","seq":15,"source":"transcript","ts":"2026-12-24T12:00:08.000Z"}
+{"data":{"diff":{"text":"@@ -14,1 +14,1 @@\n-return line\n+return stripCR(line)","truncated":false},"id":"edit","name":"edit","output":{"text":"Updated Parser.swift","truncated":false},"status":"succeeded"},"kind":"tool.completed","seq":16,"source":"transcript","ts":"2026-12-24T12:00:09.000Z"}
+{"data":{"command":"swift test --filter ParserTests.testCRLF","id":"rerun","kind":"shell","name":"bash","title":"swift test --filter ParserTests.testCRLF"},"kind":"tool.started","seq":17,"source":"transcript","ts":"2026-12-24T12:00:10.000Z"}
+{"data":{"command":"git diff --check","id":"diff","kind":"shell","name":"bash","title":"git diff --check"},"kind":"tool.started","seq":18,"source":"transcript","ts":"2026-12-24T12:00:10.000Z"}
+{"data":{"exitCode":0,"id":"diff","name":"bash","status":"succeeded"},"kind":"tool.completed","seq":19,"source":"transcript","ts":"2026-12-24T12:00:11.000Z"}
+{"data":{"exitCode":0,"id":"rerun","name":"bash","output":{"text":"1 test passed.","truncated":false},"status":"succeeded"},"kind":"tool.completed","seq":20,"source":"transcript","ts":"2026-12-24T12:00:12.000Z"}
+{"data":{"model":"reviewer","phase":"final","text":{"text":"The CRLF test now passes.","truncated":false}},"kind":"assistant.message","seq":21,"source":"transcript","ts":"2026-12-24T12:00:13.000Z"}
+{"data":{"id":"u2","status":"completed"},"kind":"turn.completed","seq":22,"source":"transcript","ts":"2026-12-24T12:00:13.000Z"}

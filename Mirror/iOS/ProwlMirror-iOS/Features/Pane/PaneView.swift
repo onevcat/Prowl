@@ -48,7 +48,7 @@ struct PaneView: View {
   /// The agents whose Chat the Host serves (`MirrorConversationAdapters` on the Mac). Another
   /// agent never gets a conversation, so its pane opens on the terminal at once.
   static func startsInChat(agent: String?) -> Bool {
-    agent == "claude" || agent == "codex"
+    agent == "claude" || agent == "codex" || agent == "omp"
   }
 
   /// How long Chat waits for a new agent's transcript. Measured on a Mac (2026-11-21): the Host

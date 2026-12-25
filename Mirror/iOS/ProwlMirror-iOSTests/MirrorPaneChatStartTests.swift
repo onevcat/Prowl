@@ -4,6 +4,11 @@ import Testing
 
 @MainActor
 struct MirrorPaneChatStartTests {
+  @Test func ohMyPiStartsInChatButPiOpensTheTerminal() {
+    #expect(PaneView.startsInChat(agent: "omp"))
+    #expect(!PaneView.startsInChat(agent: "pi"))
+  }
+
   @Test func aKickoffWaitsForTheTranscript() {
     #expect(PaneView.chatIsReady(.available, waitsForFirstMessage: false, status: .live))
     #expect(!PaneView.chatIsReady(.pending, waitsForFirstMessage: false, status: .live))

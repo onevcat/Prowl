@@ -218,7 +218,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
     guard let pane, let agent = pane.detectedAgent, MirrorConversationAdapters.supports(agent) else {
       return .unsupported
     }
-    return pane.session?.transcriptPath != nil ? .available : .pending
+    return MirrorConversationAdapters.transcriptURL(for: pane) != nil ? .available : .pending
   }
 
   /// Answers the screen prompt `id` with `choice` (docs-ai 089 S4). Before every key the mirror

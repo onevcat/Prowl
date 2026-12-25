@@ -24,8 +24,17 @@ nonisolated enum MirrorConversationAdapters {
     switch agent {
     case .claude: ClaudeConversationAdapter()
     case .codex: CodexConversationAdapter()
+    case .omp: OMPConversationAdapter()
     default: nil
     }
+  }
+
+  /// Until OMP writes its first turn, the only recent file can belong to a different
+  /// pane, even in a different project. The roster and the feed must agree on this.
+  static func transcriptURL(for pane: PaneAgentState) -> URL? {
+    guard let session = pane.session else { return nil }
+    if pane.detectedAgent == .omp && session.source == .recentFile { return nil }
+    return session.transcriptPath
   }
 
   static func supports(_ agent: DetectedAgent?) -> Bool {

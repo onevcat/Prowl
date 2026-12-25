@@ -156,7 +156,7 @@ regular expression for the full simulator name. The UI tests also pass on iPhone
 DEBUG-only launch arguments supply deterministic UI data without a Host or an Agent:
 `--mirror-ui-fixture` opens a terminal pane (add `--mirror-ui-scroll-fixture`,
 `--mirror-ui-multiple-fixtures` for long output, `--mirror-ui-large-table-fixture`);
-`--mirror-ui-conversation-fixture [claude|codex]` opens a pane that replays the bundled
+`--mirror-ui-conversation-fixture [claude|codex|omp]` opens a pane that replays the bundled
 `Mirror/Fixtures/conversation/*.events.jsonl` as a chat; `--mirror-ui-connection-fixture`
 shows the Hosts screen with one fake Host whose roster serves the same fixture pane;
 `--mirror-ui-launch-fixture` opens the New Agent Pane form alone. Component and socket

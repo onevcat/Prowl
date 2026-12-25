@@ -20,7 +20,8 @@ nonisolated enum MirrorPushSummary {
 
   /// The start of the agent's last reply near the end of its transcript, or `nil`.
   static func lastReply(transcript url: URL, agent: DetectedAgent) -> String? {
-    guard let pipeline = MirrorTranscriptPipeline(agent: agent),
+    // Adding a Chat adapter must not opt another agent into notification previews.
+    guard agent == .claude || agent == .codex, let pipeline = MirrorTranscriptPipeline(agent: agent),
       let handle = try? FileHandle(forReadingFrom: url)
     else { return nil }
     defer { try? handle.close() }

@@ -1,6 +1,6 @@
 # Conversation fixtures
 
-Real agent transcripts, sanitized, with the `conversation-v1` events the Host derives from
+Sample transcripts with the `conversation-v1` events the Host derives from
 them (docs-ai 087). Both the Mac app tests and the iOS client use them: the Mac test
 `MirrorConversationFixtureTests` runs the adapters over each `<name>.jsonl` and compares
 the result with `<name>.events.jsonl`; the iOS app renders `<name>.events.jsonl` in its
@@ -10,8 +10,9 @@ DEBUG fixture mode without a Host.
 | --- | --- |
 | `claude-review-1038` | Claude Code 2.1.317 reviewing PR #1038 read-only (2026-11-04), including one AskUserQuestion |
 | `codex-review-1038` | Codex 0.166.0 reviewing PR #1038 read-only (2026-11-04) |
+| `omp-review-1038` | Synthetic Oh My Pi v3 session in the same review, with a failed command and an edit. No user transcript. |
 
-`scripts/mirror-fixture-sanitize.py <claude|codex> <in> <out>` produced the raw files: it drops
+`scripts/mirror-fixture-sanitize.py <claude|codex> <in> <out>` produced the Claude Code and Codex files: it drops
 bulky and private records (API request blobs, attachments, developer instructions, token
 counts), truncates long text at 3,000 characters, and replaces the home directory. Claude Code
 2.1.317 wrote its thinking blocks empty; one block in `claude-review-1038.jsonl` has a short

@@ -33,6 +33,11 @@ struct MirrorPushSummaryTests {
     #expect(MirrorPushSummary.lastReply(transcript: URL(fileURLWithPath: "/nonexistent.jsonl"), agent: .claude) == nil)
   }
 
+  @Test func ompChatDoesNotEnablePushPreviews() {
+    let transcript = Self.conversation.appending(path: "omp-review-1038.jsonl")
+    #expect(MirrorPushSummary.lastReply(transcript: transcript, agent: .omp) == nil)
+  }
+
   @Test func aReplyBecomesOneShortLine() {
     #expect(
       MirrorPushSummary.oneLine("## Done\n\nFixed **two** bugs in `Foo.swift`.\n")

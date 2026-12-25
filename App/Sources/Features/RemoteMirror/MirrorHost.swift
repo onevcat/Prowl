@@ -1315,7 +1315,9 @@ final class MirrorHost {
   /// (`/clear`, `/new`, resume) restarts the tail with `session.changed`.
   private func syncConversation(_ feed: MirrorConversationFeed, pane: PaneAgentState?, paneID: UUID) {
     let transcript = pane.flatMap { pane -> MirrorConversationFeed.Transcript? in
-      guard let agent = pane.detectedAgent, let url = pane.session?.transcriptPath else { return nil }
+      guard let agent = pane.detectedAgent, let url = MirrorConversationAdapters.transcriptURL(for: pane) else {
+        return nil
+      }
       return .init(url: url, agent: agent)
     }
     feed.follow(transcript, reason: .switched)
