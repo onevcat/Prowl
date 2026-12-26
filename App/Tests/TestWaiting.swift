@@ -1,4 +1,5 @@
 import Clocks
+import ConcurrencyExtras
 import Testing
 
 /// Waits until `condition` holds, and records an issue once it has failed for both
@@ -83,6 +84,19 @@ nonisolated struct YieldingClock: Clock {
 
   func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
     try Task.checkCancellation()
+    await Task.yield()
+  }
+}
+
+/// Counts the polls of a handler; each one returns after a yield.
+struct CountingClock: Clock {
+  let sleeps: LockIsolated<Int>
+  var now: ContinuousClock.Instant { .now }
+  var minimumResolution: Duration { .zero }
+
+  func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
+    try Task.checkCancellation()
+    sleeps.withValue { $0 += 1 }
     await Task.yield()
   }
 }

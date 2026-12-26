@@ -866,7 +866,8 @@ struct ProwlApp: App {
     terminalManager: WorktreeTerminalManager,
     workflowCoordinatorBox: WorkflowCoordinatorBox = WorkflowCoordinatorBox(),
     workflowReservations: WorkflowPaneReservations = WorkflowPaneReservations(),
-    agentSignalCallerResolver: AgentSignalCommandHandler.ResolveCaller? = nil
+    agentSignalCallerResolver: AgentSignalCommandHandler.ResolveCaller? = nil,
+    clock: any Clock<Duration> = ContinuousClock()
   ) -> CLICommandRouter {
 
     let listHandler = ListCommandHandler(
@@ -1398,6 +1399,8 @@ struct ProwlApp: App {
     #endif
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
+      layoutReady: { appStore.state.isLaunchLayoutReady },
+      clock: clock,
       openHandler: openHandler,
       listHandler: listHandler,
       agentsHandler: agentsHandler,
@@ -1760,7 +1763,7 @@ struct ProwlApp: App {
         }
       },
       isRepositoriesReady: {
-        appStore.state.repositories.isInitialLoadComplete
+        appStore.state.isLaunchLayoutReady
       }
     )
   }

@@ -861,6 +861,7 @@ struct MirrorTerminalIntegrationTests {
       Repository(id: dormantID, rootURL: dormant, name: "Dormant", kind: .plain, worktrees: [])
     ])
     initial.repositories.repositoryRoots = [.local(dormant)]
+    initial.repositories.isInitialLoadComplete = true
     #expect(
       ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: initial.repositories).map(\.id) == [
         dormantID

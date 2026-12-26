@@ -1755,19 +1755,6 @@ final class RecordFixture {
   }
 }
 
-/// Counts the polls of a handler; each one returns after a yield.
-private struct CountingClock: Clock {
-  let sleeps: LockIsolated<Int>
-  var now: ContinuousClock.Instant { .now }
-  var minimumResolution: Duration { .zero }
-
-  func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
-    try Task.checkCancellation()
-    sleeps.withValue { $0 += 1 }
-    await Task.yield()
-  }
-}
-
 @MainActor
 private final class Ticks {
   private var count = 0.0

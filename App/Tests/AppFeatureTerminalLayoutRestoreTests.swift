@@ -176,6 +176,53 @@ struct AppFeatureTerminalLayoutRestoreTests {
     #expect(store.state.repositories.selection == .worktree(worktree.id))
   }
 
+  /// A command that opens a pane waits for `isLaunchLayoutReady`, so each launch must reach it.
+  @Test(
+    .dependencies,
+    arguments: [
+      TerminalClient.Event.layoutRestored(selectedWorktreeID: nil), .layoutRestoreFailed(message: "reset"),
+    ])
+  func theLayoutIsReadyAfterEachResultOfTheRestore(event: TerminalClient.Event) async {
+    var appState = AppFeature.State()
+    appState.repositories.isInitialLoadComplete = true
+    appState.isRestoringLaunchLayout = true
+    let store = TestStore(initialState: appState) {
+      AppFeature()
+    }
+    store.exhaustivity = .off
+    #expect(!store.state.isLaunchLayoutReady)
+
+    await store.send(.terminalEvent(event))
+    #expect(store.state.isLaunchLayoutReady)
+  }
+
+  @Test(.dependencies, arguments: [LaunchRestoreMode.lastFocusedWorktree, .cliOpenPath("/tmp/repo")])
+  func theLayoutIsReadyWithTheRepositoriesWhenNothingIsRestored(mode: LaunchRestoreMode) async {
+    var appState = AppFeature.State()
+    appState.launchRestoreMode = mode
+    let store = launchStore(appState, commands: LockIsolated([]))
+
+    await store.send(.appLaunched)
+    #expect(!store.state.isLaunchLayoutReady)
+    await store.send(loadedNoRepositories)
+    #expect(store.state.isLaunchLayoutReady)
+    await store.skipInFlightEffects(strict: false)
+  }
+
+  /// An empty list equals the initial state, but the first live load must still start the restore.
+  @Test(.dependencies) func aLaunchWithoutRepositoriesStartsTheRestore() async {
+    var settings = SettingsFeature.State()
+    settings.restoreTerminalLayoutOnLaunch = true
+    let commands = LockIsolated<[TerminalClient.Command]>([])
+    let store = launchStore(AppFeature.State(settings: settings), commands: commands)
+
+    await store.send(.appLaunched)
+    await store.send(loadedNoRepositories)
+    await store.skipReceivedActions(strict: false)
+    await store.skipInFlightEffects(strict: false)
+    #expect(commands.value.contains(.restoreLayoutSnapshot(worktrees: [])))
+  }
+
   @Test(.dependencies) func layoutRestoreFailedEndsLaunchRestore() async {
     var appState = AppFeature.State()
     appState.isRestoringLaunchLayout = true
@@ -871,6 +918,28 @@ struct AppFeatureTerminalLayoutRestoreTests {
     }
   }
 }
+
+/// A store for `.appLaunched` without saved repositories. The caller loads them.
+@MainActor
+private func launchStore(
+  _ state: AppFeature.State, commands: LockIsolated<[TerminalClient.Command]>
+) -> TestStoreOf<AppFeature> {
+  let store = TestStore(initialState: state) {
+    AppFeature()
+  } withDependencies: {
+    $0.terminalClient.send = { command in commands.withValue { $0.append(command) } }
+    $0.terminalClient.events = { AsyncStream { $0.finish() } }
+    $0.worktreeInfoWatcher.send = { _ in }
+    $0.worktreeInfoWatcher.events = { AsyncStream { $0.finish() } }
+    $0.dockClient.setNotificationBadge = { _ in }
+    $0.analyticsClient.capture = { _, _ in }
+  }
+  store.exhaustivity = .off
+  return store
+}
+
+private let loadedNoRepositories = AppFeature.Action.repositories(
+  .repositoriesLoaded([], failures: [], roots: [], animated: false))
 
 private func makeWorktree() -> Worktree {
   Worktree(
