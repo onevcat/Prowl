@@ -68,14 +68,6 @@ enum OutputRenderer {
         return
       }
 
-      if response.command == "agents",
-         let data = response.data,
-         let payload = try? data.decode(as: AgentsGonePayload.self)
-      {
-        print(goneAgentsText(payload))
-        return
-      }
-
       if response.command == "agents.resume",
          let data = response.data,
          let payload = try? data.decode(as: AgentsResumePayload.self)
@@ -476,19 +468,6 @@ enum OutputRenderer {
 
   private static func taskCounts(_ counts: AgentTaskCounts) -> String {
     "  tasks: \(counts.given) given, \(counts.held) held"
-  }
-
-  /// `prowl agents --gone`: one line for each record, newest first as the app sends them.
-  static func goneAgentsText(_ payload: AgentsGonePayload) -> String {
-    guard !payload.gone.isEmpty else {
-      return "No gone agents."
-    }
-    return payload.gone.map { record in
-      let profile = record.profile.name ?? "\(record.profile.id) (deleted)"
-      let session = record.sessionID.map { "session=\($0)" } ?? "no session"
-      return "\(record.changed)  \(record.goneReason)  \(profile)  \(record.runtime)  "
-        + "\(record.worktree.branch)  \(session)" + (record.tasks.map(taskCounts) ?? "") + "  agent=\(record.agentID)"
-    }.joined(separator: "\n")
   }
 
   /// `prowl agents resume`: the record and the pane that hosts its agent now.

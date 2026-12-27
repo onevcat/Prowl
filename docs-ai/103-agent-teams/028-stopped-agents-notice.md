@@ -38,3 +38,16 @@ in the record book only, and the place is in `StoppedAgentsNotice` and one line 
 
 - The count does not check the Profile or the worktree of a record. A resume can still be refused for them.
 - If the whole sidebar is collapsed, the panel is not visible and there is no toast.
+
+## Update 2026-12-27: resume from the notice
+
+In the release acceptance, onevcat found the two commands to copy a poor way to resume. The popover now shows
+the three agents that started last, a button for the complete list, **Resume** for each agent, and
+**Resume All**. A person still starts each resume.
+
+- The app calls the same `AgentResumeCommandHandler` as the CLI (`AgentRecordBook.resumeAgent`), so a resume
+  from both sides opens one pane. The resumes of Resume All run at the same time, and a prompt in one tab does
+  not hold back the others.
+- `stoppedAgentsChanged` replaces `stoppedAgentCountChanged` and carries the agents.
+- `AgentResumeFailure` maps the refusal or failure to short text for a person. The CLI messages name commands.
+- The list has the agents of the last quit only, as the count. `prowl agents --gone` lists all gone records.

@@ -189,6 +189,19 @@ final class GhosttySurfaceView: NSView, Identifiable {
     inputGeneration &+= 1
   }
 
+  private(set) var localDraft = TerminalLocalDraft()
+
+  /// Keys that answer an agent's prompt do not reach its input box.
+  func recordLocalDraft(_ change: (inout TerminalLocalDraft) -> Void) {
+    guard isAgentPromptOpen?() != true else { return }
+    change(&localDraft)
+  }
+
+  func recordPaste() {
+    recordEditingActivity()
+    recordLocalDraft { $0.pasted() }
+  }
+
   var keyboardLayoutChangeKeyUpSuppression: KeyboardLayoutChangeKeyUpSuppression?
   var keyTextAccumulator: [String]?
   var cellSize: CGSize = .zero
@@ -251,6 +264,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
   var clipboardConfirmationAlert: NSAlert?
   var onFocusChange: ((Bool) -> Void)?
   var onKeyInput: (() -> Void)?
+  var isAgentPromptOpen: (() -> Bool)?
   var onCommittedText: ((String) -> Void)?
   var onMirroredKey: ((MirroredTerminalKey) -> Void)?
   var onFontSizeShortcut: (() -> Void)?

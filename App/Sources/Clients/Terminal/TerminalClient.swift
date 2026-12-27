@@ -26,6 +26,9 @@ struct TerminalClient {
   var focusSurface: @MainActor @Sendable (Worktree.ID, UUID) -> Bool
   var markNotificationRead: @MainActor @Sendable (Worktree.ID, UUID) -> Void
   var markNotificationsReadForSurface: @MainActor @Sendable (Worktree.ID, UUID) -> Void
+  /// Resumes the agent of a record (by ID) in a new background tab. Returns when the agent is back, nil then,
+  /// or when it is not.
+  var resumeAgent: @MainActor @Sendable (String) async -> AgentResumeFailure? = { _ in .other }
 
   enum Command: Equatable {
     case createTab(Worktree, runSetupScriptIfNew: Bool)
@@ -95,8 +98,8 @@ struct TerminalClient {
     case taskStatusChanged(worktreeID: Worktree.ID, status: WorktreeTaskStatus)
     case agentEntryChanged(ActiveAgentEntry)
     case agentEntryRemoved(ActiveAgentEntry.ID)
-    /// How many agents stopped when Prowl last quit and can still be resumed (docs-ai 103.028).
-    case stoppedAgentCountChanged(Int)
+    /// The agents that stopped when Prowl last quit and can still be resumed (docs-ai 103.028).
+    case stoppedAgentsChanged([StoppedAgent])
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
     /// A remote folder's tab did not start, so it closed (docs-ai 084 C3b).

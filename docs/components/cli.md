@@ -298,9 +298,17 @@ agent of the record.
 
 ```bash
 prowl agents --gone
+prowl agents --gone --all
 prowl agents --gone --json
 ```
-`--gone` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
+The text output groups the agents by the reason why they stopped, newest first in each group, with local
+times and the number of open tasks. Below each agent is the command that resumes it, with a short form of its
+ID, or the reason why it cannot be resumed. It lists the agents that stopped with a quit or ended by
+themselves in the last 7 days, and each agent with open tasks. For the others (a closed pane, or older) it
+shows only the number; `--all` lists them too. A resumed agent leaves the list, and comes back when it stops
+again. Scripts and agents read the JSON, which always has all records.
+
+`--gone --json` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
 (`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or
 `null`), `worktree` (`id`, `path`, `branch`), `last_pane`, `gone_reason` (`pane-closed`,
 `agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
@@ -343,6 +351,10 @@ prowl agents --gone --json | jq -r '.data.gone[] | select(.session_id != null) |
 prowl agents resume "$agent_id"
 prowl agents resume "$agent_id" --timeout 60 --json
 ```
+The ID can be shortened to its first characters (at least 4, in upper or lower case) when no other record
+starts with them: `prowl agents resume b41b5fe2`. When more than one does, the command returns
+`TARGET_NOT_UNIQUE`, names the IDs, and opens no tab.
+
 The command returns when the new pane reports the session of the record (from the
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
 default 30) also covers startup. Prowl waits for the worktrees and the terminal layout before
@@ -597,6 +609,10 @@ agent can take the line immediately. Its runtime decides how to handle it.
 Check `data.status` for `delivered` or `queued` and keep `data.dispatch.id`
 in both cases. An active permission prompt, an input method, a draft or recent
 typing protects the input. The queue holds the pointer until the box is ready.
+Prowl reads the input box of Claude Code, Codex and Devin. For other agents it uses the
+keys: text that you typed or pasted in the pane counts as a draft until you press Return
+or Control-C, or delete what you typed. It cannot see text that the agent itself puts in
+the box, such as a recalled prompt.
 
 Use `--on-draft replace` or `discard` only when you intend to clear a draft.
 Replacement uses Claude Code's stash or Codex's line removal. Discard removes
@@ -759,7 +775,8 @@ Check `data.delivery_mode` and `data.message_id` in the receipt.
 `data.status` is `delivered` once Prowl presses Enter. A `queued` receipt means Prowl accepted
 the message without confirming submission. Neither tells you whether the agent has read it.
 An idle or working agent can receive a line. A question, permission prompt, draft, active
-input method or recent local edit delays it. An unconfirmed paste can block later lines
+input method or recent local edit delays it (see `agents dispatch` for how Prowl finds a
+draft). An unconfirmed paste can block later lines
 (`data.queue_reason` is `unconfirmed_input`). Inspect the pane before intervening.
 Prowl leaves edited text alone. Do not resend a queued message.
 

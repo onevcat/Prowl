@@ -3128,9 +3128,8 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
     guard case .agents(let input) = envelope.command else { return XCTFail("Expected agents command envelope") }
     XCTAssertTrue(input.gone)
-    XCTAssertEqual(
-      result.stdout.trimmingCharacters(in: .newlines),
-      "2026-12-22T03:58:42Z  agent-exit  Reviewer  claude  main  session=8d1f6936  agent=A1")
+    XCTAssertTrue(result.stdout.hasPrefix("Agent ended\n  Reviewer  claude  "), result.stdout)
+    XCTAssertTrue(result.stdout.contains("\n    prowl agents resume A1"), result.stdout)
   }
 
   /// An app from before A6a ignores `gone` and answers with the live roster (docs-ai 103 A6a).

@@ -124,7 +124,7 @@ final class WorktreeTerminalManager {
       // The terminal child can be login, with the interactive shell in a separate group.
       return MirrorShellPrompt.refusal(for: job) != nil
     }
-    agentRecords.stoppedAgentCountChanged = { [weak self] in self?.emit(.stoppedAgentCountChanged($0)) }
+    agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -1087,8 +1087,8 @@ final class WorktreeTerminalManager {
       }
     }
     emitNotificationIndicatorCountIfNeeded()
-    if agentRecords.stoppedAgentCount > 0 {
-      emit(.stoppedAgentCountChanged(agentRecords.stoppedAgentCount))
+    if !agentRecords.stoppedAgents.isEmpty {
+      emit(.stoppedAgentsChanged(agentRecords.stoppedAgents))
     }
     return stream
   }

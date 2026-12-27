@@ -121,6 +121,7 @@ extension WorktreeTerminalState {
     }
     view.onFocusChange = nil
     view.onKeyInput = nil
+    view.isAgentPromptOpen = nil
     view.onFontSizeShortcut = nil
   }
 

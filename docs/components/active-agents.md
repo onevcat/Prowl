@@ -108,10 +108,14 @@ When nothing is running: "New agents will appear here".
 ## Agents that stopped at quit
 
 A quit of Prowl ends the agents in its panes. After the next launch, the top of the panel shows
-**N agents stopped at quit**. Click it for the commands that list these agents (`prowl agents --gone`) and
-resume one of them (`prowl agents resume <agent-id>`), each with a copy button. Prowl does not resume an
-agent by itself.
+**N agents stopped at quit**. Click it to see the three agents that started last, each with its profile,
+folder, branch and start time. **Show All** lists every one of them.
 
+- **Resume** starts one agent again in its conversation, in a new background tab. **Resume All** does this for
+  each agent of the list, also for those that are not shown. An agent that cannot come back stays in the list
+  with the reason, for example a question that waits in its new tab.
+- Prowl does not resume an agent by itself. In a terminal, `prowl agents --gone` and `prowl agents resume` do
+  the same (see [CLI](cli.md#agent-records-and---gone)).
 - The number counts only agents that stopped with the last quit (or crash) and that Prowl can resume:
   agents started from a [profile](agent-profiles.md), with a known session. An idle agent counts too. An
   agent whose pane you closed, or that stopped before an earlier launch, does not count, so

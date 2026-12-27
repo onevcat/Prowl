@@ -56,7 +56,12 @@ public struct AgentsResumeInput: Codable, Sendable, Equatable {
   /// How long the app waits for the new pane to host the agent of the record.
   public static let defaultTimeoutSeconds = 30
   public static let maximumTimeoutSeconds = 300
+  /// A shorter part of an ID is too easy to match by accident.
+  public static let minimumPrefixLength = 4
+  /// The runtimes with a resume form. The app decides; the CLI only tells a person what to expect.
+  public static let resumableRuntimes: Set<String> = ["claude", "codex", "prowl-stub"]
 
+  /// The ID of the record, or its first characters when no other record starts with them.
   public let agentID: String
   public let timeoutSeconds: Int
 

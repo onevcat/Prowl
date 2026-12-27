@@ -39,6 +39,13 @@ extension WorktreeTerminalState {
     if let refusal = dispatchInputProtection(surfaceID: surfaceID, delivering: text, policy: policy) {
       return .refused(refusal)
     }
+    // Only an automatic line yields to the estimate: it can be wrong, and a person who sends
+    // text on purpose must not be locked out by it.
+    if origin == .automated, composerAdapter(for: surfaceID) == nil, surface.localDraft.mayExist {
+      return .refused(
+        AgentInputRefusal(
+          "The input box may hold text typed on Host. Submit or clear it first.", details: .init(reason: .draft)))
+    }
     var replaced: AgentReplacedDraftPayload?
     if policy != .refuse, let adapter = composerAdapter(for: surfaceID),
       case .draft(let draft)? = composerReading(of: surface, adapter: adapter),
@@ -754,6 +761,9 @@ extension WorktreeTerminalState {
       self.recordKeyInput(forSurfaceID: view.id)
       self.wakeAgentDetection(for: view, tabId: tabId)
       self.markNotificationsRead(forSurfaceID: view.id)
+    }
+    view.isAgentPromptOpen = { [weak self, id = view.id] in
+      self?.surfaceAgentStates[id]?.state == .blocked
     }
     view.onFontSizeShortcut = { [weak self] in
       guard let self else { return }

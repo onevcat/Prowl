@@ -21,6 +21,25 @@ import Testing
 )
 @MainActor
 struct AppFeatureTerminalLayoutRestoreTests {
+  /// A save before the launch restore settles has no tabs to write, so it would delete the
+  /// layout that the next launch must restore.
+  @Test func theLayoutIsNotSavedBeforeTheLaunchRestoreSettles() {
+    var settings = SettingsFeature.State()
+    settings.restoreTerminalLayoutOnLaunch = true
+    var state = AppFeature.State(settings: settings)
+    #expect(!state.savesTerminalLayout)
+    state.isRestoringLaunchLayout = true
+    state.launchRestoreMode = .lastFocusedWorktree
+    #expect(!state.savesTerminalLayout)
+    state.isRestoringLaunchLayout = false
+    #expect(state.savesTerminalLayout)
+    state.suppressLayoutSaveUntilRelaunch = true
+    #expect(!state.savesTerminalLayout)
+    state.suppressLayoutSaveUntilRelaunch = false
+    state.settings.restoreTerminalLayoutOnLaunch = false
+    #expect(!state.savesTerminalLayout)
+  }
+
   @Test(.dependencies) func repositoriesChangedRestoresLayoutOnceWhenEnabled() async {
     let worktree = makeWorktree()
     let repository = makeRepository(worktrees: [worktree])

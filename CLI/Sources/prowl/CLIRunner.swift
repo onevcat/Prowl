@@ -9,9 +9,11 @@ enum CLIRunner {
   /// Execute a command envelope by sending it to the running app
   /// and rendering the response. A response validator must throw `ExitError`
   /// so contract failures retain the command's error code instead of becoming transport failures.
+  /// `renderText` prints a success in text mode when the text depends on an option of the command.
   static func execute(
     _ envelope: CommandEnvelope,
-    validateResponse: ((CommandResponse) throws -> Void)? = nil
+    validateResponse: ((CommandResponse) throws -> Void)? = nil,
+    renderText: ((CommandResponse) -> Void)? = nil
   ) throws {
     do {
       let responseData = try SocketTransportClient.send(envelope)
@@ -24,7 +26,11 @@ enum CLIRunner {
       case .json:
         renderJSONData(responseData)
       case .text:
-        OutputRenderer.render(response, mode: .text)
+        if response.ok, let renderText {
+          renderText(response)
+        } else {
+          OutputRenderer.render(response, mode: .text)
+        }
       }
       if !response.ok {
         throw ExitCode.failure

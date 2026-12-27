@@ -119,6 +119,13 @@ final class AgentResumeCommandHandler: CommandHandler {
     await handle(envelope: envelope, context: CLICommandContext())
   }
 
+  /// The resume that a person starts in the app.
+  func resume(_ agentID: String) async -> AgentResumeFailure? {
+    AgentResumeFailure(
+      await handle(
+        envelope: CommandEnvelope(output: .json, command: .agentsResume(AgentsResumeInput(agentID: agentID)))))
+  }
+
   // swiftlint:disable:next cyclomatic_complexity
   func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .agentsResume(let input) = envelope.command else {
@@ -146,13 +153,9 @@ final class AgentResumeCommandHandler: CommandHandler {
       timeoutMilliseconds -= Self.pollMilliseconds
     }
     let record: AgentRecord
-    do {
-      guard let found = try records.record(id: input.agentID) else {
-        return failure(code: CLIErrorCode.agentNotFound, message: "No agent record has the ID '\(input.agentID)'.")
-      }
-      record = found
-    } catch {
-      return failure(code: CLIErrorCode.agentsFailed, message: "Failed to read the agent record.")
+    switch find(input.agentID) {
+    case .found(let value): record = value
+    case .refused(let response): return response
     }
     guard let runtime = AgentProfileRuntime(rawValue: record.runtime), AgentRuntimeAdapterRegistry.canResume(runtime)
     else {
@@ -227,6 +230,36 @@ final class AgentResumeCommandHandler: CommandHandler {
     attempts[record.id] = attempt
     isLaunched = true
     return await wait(for: attempt, timeoutMilliseconds: timeoutMilliseconds - waitedMilliseconds)
+  }
+
+  private enum Lookup {
+    case found(AgentRecord)
+    case refused(CommandResponse)
+  }
+
+  /// The record that `reference` names: its ID, or the first characters of it when they are unique.
+  private func find(_ reference: String) -> Lookup {
+    let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+    do {
+      let matches = try records.recordIDs(matching: reference)
+      guard matches.count < 2 else {
+        return .refused(
+          failure(
+            code: CLIErrorCode.targetNotUnique,
+            message: "More than one agent record starts with '\(reference)': \(matches.joined(separator: ", ")). "
+              + "Give more characters of the ID."))
+      }
+      guard let record = try records.record(id: matches.first ?? reference) else {
+        return .refused(
+          failure(
+            code: CLIErrorCode.agentNotFound,
+            message: "No agent record has the ID '\(reference)'. Give the full ID or at least its first "
+              + "\(AgentsResumeInput.minimumPrefixLength) characters."))
+      }
+      return .found(record)
+    } catch {
+      return .refused(failure(code: CLIErrorCode.agentsFailed, message: "Failed to read the agent record."))
+    }
   }
 
   /// A new caller can see a suspension before the detector or the call that opened the pane.

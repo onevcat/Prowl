@@ -3,7 +3,7 @@
 Current version: `prowl.cli.agents.v1`.
 
 ```bash
-prowl agents [--gone] [--json]
+prowl agents [--gone [--all]] [--json]
 prowl agents resume <agent-id> [--timeout <1...300>] [--json]
 ```
 
@@ -47,6 +47,11 @@ creates a record. If another instance owns the store or opening it fails, `--gon
 ignores the flag and returns the live roster; the CLI then fails with `AGENTS_FAILED` and asks
 to update Prowl.
 
+Text output is for a person and is not a contract: it groups the records by `gone_reason`, with local
+times, and prints the resume command with a short ID or the reason why there is none. Without `--all`,
+records with a closed pane or older than 7 days are only counted, unless they have open tasks. `--all` is
+local to the CLI: the request does not have it, and the JSON always has all records.
+
 Gone and suspended records include `tasks` with two nonnegative integers, including
 zeros. Older apps omit both the counts and the suspended list.
 
@@ -60,6 +65,9 @@ zeros. Older apps omit both the counts and the suspended list.
 ```bash
 prowl agents resume <agent-id> [--timeout <1...300>] [--json]
 ```
+
+`<agent-id>` is the `agent_id` of a record, or its first characters (at least 4, case-insensitive) when
+they are unique among the live and gone records. An exact ID wins. The response has the full ID.
 
 Command `agents.resume`, version `prowl.cli.agents.resume.v1` (docs-ai 103 A6a). The command
 starts the agent of a record again in its native session. It opens a background tab in the
@@ -83,7 +91,8 @@ session, and the Profile with "(current settings)".
 Errors, in the order that Prowl checks them:
 
 - `AGENTS_FAILED`: the coordination store is unavailable (as for `--gone`) or could not be read.
-- `AGENT_NOT_FOUND`: no record has the ID.
+- `TARGET_NOT_UNIQUE`: more than one record starts with the given characters. The message names their IDs.
+- `AGENT_NOT_FOUND`: no record has the ID, or starts with it when it has at least 4 characters.
 - `AGENT_RESUME_UNSUPPORTED`: the runtime of the record has no resume form (every runtime
   except Claude Code, Codex, and the `prowl-stub` of Debug builds, which takes `--resume <id>`).
 - `AGENT_RESUME_REFUSED`, with `details.reason`: `session-unknown` (Prowl never knew the

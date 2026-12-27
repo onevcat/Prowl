@@ -27,16 +27,29 @@ struct AgentsCommand: ParsableCommand {
     help: "List gone Profile agents, newest first, with counts of tasks given and held.")
   var gone = false
 
+  @Flag(
+    name: .long,
+    help: """
+      With --gone: also list the agents whose pane was closed or that stopped more than 7 days ago. \
+      JSON always has all.
+      """)
+  var all = false
+
+  func validate() throws {
+    guard gone || !all else { throw ValidationError("--all requires --gone.") }
+  }
+
   mutating func run() throws {
-    let gone = gone
+    let (gone, all) = (gone, all)
     try CLIExecution.run(command: "agents", output: options.outputMode, colorEnabled: options.colorEnabled) {
       let envelope = CommandEnvelope(
         output: options.outputMode,
         command: .agents(AgentsInput(gone: gone))
       )
-      try CLIRunner.execute(envelope) { response in
-        if gone { try Self.validateGoneResponse(response) }
-      }
+      guard gone else { return try CLIRunner.execute(envelope) }
+      try CLIRunner.execute(
+        envelope, validateResponse: Self.validateGoneResponse,
+        renderText: { OutputRenderer.renderGoneAgents($0, all: all) })
     }
   }
 

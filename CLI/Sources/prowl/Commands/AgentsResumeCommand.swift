@@ -17,7 +17,9 @@ struct AgentsResumeCommand: ParsableCommand {
       """
   )
 
-  @Argument(help: "The agent_id of a record from prowl agents --gone.")
+  @Argument(
+    help:
+      "The agent_id of a record from prowl agents --gone, or its first characters (at least 4) when they are unique.")
   var agentID: String
 
   @Option(
