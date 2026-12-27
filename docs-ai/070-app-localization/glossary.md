@@ -40,6 +40,16 @@ When “profile” and “configuration” meet in one sentence, write 设置 fo
 | Done | 已完成 |
 | Idle | 空闲 |
 
+## Agent recovery and coordination
+
+| English | 中文 |
+| --- | --- |
+| resume (an agent) | 恢复 |
+| stopped at quit | 在退出时停止 |
+| dispatch (n.) / dispatch receipt | 派发 / 派发回执 |
+| coordination storage | 协调存储 |
+| trust (a folder) | 信任 |
+
 ## Interface
 
 | English | 中文 |

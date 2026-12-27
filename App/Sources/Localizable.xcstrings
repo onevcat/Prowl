@@ -147,6 +147,16 @@
         }
       }
     },
+    "%@ already exists and is not an empty folder. Use another name or folder." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已存在，且不是空文件夹。请使用其他名称或文件夹。"
+          }
+        }
+      }
+    },
     "%@ already exists." : {
       "localizations" : {
         "zh-Hans" : {
@@ -739,6 +749,16 @@
         }
       }
     },
+    "%lld agents stopped at quit. Open Active Agents to resume them." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个 Agent 在退出时停止。打开活跃 Agent 面板可恢复它们。"
+          }
+        }
+      }
+    },
     "%lld attempts" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1178,6 +1198,16 @@
     },
     "/" : {
       "shouldTranslate" : false
+    },
+    "1 agent stopped at quit. Open Active Agents to resume it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个 Agent 在退出时停止。打开活跃 Agent 面板可恢复它。"
+          }
+        }
+      }
     },
     "1 clone" : {
       "localizations" : {
@@ -2592,6 +2622,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匿名使用数据有助于改进 Prowl。"
+          }
+        }
+      }
+    },
+    "Another Prowl app is using this history, so only runs from this app appear here, and they cannot be deleted. To see all runs, quit the other app, then reopen this one." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一个 Prowl 应用正在使用此历史，因此这里只显示当前应用的运行记录，且无法删除。要查看所有运行记录，请退出另一个应用，然后重新打开当前应用。"
           }
         }
       }
@@ -6077,6 +6117,16 @@
         }
       }
     },
+    "Continue this conversation in a new background tab" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在新的后台标签页中继续此对话"
+          }
+        }
+      }
+    },
     "Continuously" : {
       "localizations" : {
         "zh-Hans" : {
@@ -6103,6 +6153,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在劝 linter 别那么较真"
+          }
+        }
+      }
+    },
+    "Coordination storage is unavailable. Dispatch receipts will be lost when you quit this instance. Reopen Prowl to try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协调存储不可用。退出此实例后，派发回执将会丢失。请重新打开 Prowl 后重试。"
           }
         }
       }
@@ -6593,6 +6653,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法移除已保存的对 %@ 的访问权限。请重试。"
+          }
+        }
+      }
+    },
+    "Could not resume it. Try again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法恢复。请重试。"
           }
         }
       }
@@ -9859,6 +9929,16 @@
         }
       }
     },
+    "Git could not create the branch, and a branch with this name exists now. It can be from this attempt or from another tool: check it before you use or delete it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git 无法创建分支，但现在已存在同名分支。它可能来自本次尝试，也可能来自其他工具：请先检查，再使用或删除它。"
+          }
+        }
+      }
+    },
     "Git doesn't know your name yet" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10389,6 +10469,16 @@
         }
       }
     },
+    "Hide until the next launch" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏，直到下次启动"
+          }
+        }
+      }
+    },
     "Hiding the force push button" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10715,6 +10805,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“就地”命令暂时无法在远程项目中运行。"
+          }
+        }
+      }
+    },
+    "In a Git repository or worktree that you added to Prowl, the agent starts without asking to trust the folder, also in a new worktree. Other folders still ask. Needs %@ %@ or later." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你添加到 Prowl 的 Git 仓库或 worktree 中（包括新建的 worktree），Agent 启动时不再询问是否信任文件夹。其他文件夹仍会询问。需要 %@ %@ 或更高版本。"
           }
         }
       }
@@ -11209,6 +11309,26 @@
         }
       }
     },
+    "It still runs or is starting. Try again in a moment." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它仍在运行或正在启动。请稍后重试。"
+          }
+        }
+      }
+    },
+    "It stopped in its new tab. Look there for the reason." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它在新标签页中停止了。请到那里查看原因。"
+          }
+        }
+      }
+    },
     "It waits until you finish or undo the pull." : {
       "localizations" : {
         "zh-Hans" : {
@@ -11225,6 +11345,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已达到迭代上限"
+          }
+        }
+      }
+    },
+    "Its profile was deleted or uses another agent now." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的配置已被删除，或现在使用其他 Agent。"
+          }
+        }
+      }
+    },
+    "Its worktree is no longer in Prowl." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的 worktree 已不在 Prowl 中。"
+          }
+        }
+      }
+    },
+    "Its worktree is on another branch now." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的 worktree 现在位于其他分支。"
           }
         }
       }
@@ -15933,6 +16083,16 @@
         }
       }
     },
+    "Prowl could not open its run history, so only runs from this session appear here, and they cannot be deleted. Reopen Prowl to try again. If this continues, install the latest version." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法打开运行历史，因此这里只显示本次会话的运行记录，且无法删除。请重新打开 Prowl 后重试。如果问题持续，请安装最新版本。"
+          }
+        }
+      }
+    },
     "Prowl could not parse the pull request URL (%@)." : {
       "localizations" : {
         "zh-Hans" : {
@@ -15989,6 +16149,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prowl 无法保存主机，请重试。"
+          }
+        }
+      }
+    },
+    "Prowl could not save the result of this run. After you reopen Prowl, it appears as interrupted." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prowl 无法保存此次运行的结果。重新打开 Prowl 后，它会显示为已中断。"
           }
         }
       }
@@ -18254,12 +18424,82 @@
         }
       }
     },
+    "Resume" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复"
+          }
+        }
+      }
+    },
+    "Resume %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复 %@"
+          }
+        }
+      }
+    },
+    "Resume All" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部恢复"
+          }
+        }
+      }
+    },
     "Resume Automatic Sync" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复自动同步"
+          }
+        }
+      }
+    },
+    "Resume an agent to continue its conversation in a new tab." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复 Agent 后，可在新标签页中继续它的对话。"
+          }
+        }
+      }
+    },
+    "Resume each of these agents in a new background tab" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在新的后台标签页中逐一恢复这些 Agent"
+          }
+        }
+      }
+    },
+    "Resume…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复…"
+          }
+        }
+      }
+    },
+    "Resuming %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在恢复 %@"
           }
         }
       }
@@ -18760,6 +19000,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法获取运行详情：%@"
+          }
+        }
+      }
+    },
+    "Run history is not available." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行历史不可用。"
           }
         }
       }
@@ -20336,6 +20586,16 @@
         }
       }
     },
+    "Show All" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示全部"
+          }
+        }
+      }
+    },
     "Show Conflict" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20362,6 +20622,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示 Diff"
+          }
+        }
+      }
+    },
+    "Show Fewer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
           }
         }
       }
@@ -20536,6 +20806,16 @@
         }
       }
     },
+    "Show each agent that stopped when Prowl quit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示 Prowl 退出时停止的每个 Agent"
+          }
+        }
+      }
+    },
     "Show folders whose names start with a dot" : {
       "localizations" : {
         "zh-Hans" : {
@@ -20612,6 +20892,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在程序坞图标上显示通知标记"
+          }
+        }
+      }
+    },
+    "Show only the last started agents" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只显示最后启动的几个 Agent"
           }
         }
       }
@@ -20742,6 +21032,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示没有打开标签页的 worktree"
+          }
+        }
+      }
+    },
+    "Show these agents and resume them" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示并恢复这些 Agent"
           }
         }
       }
@@ -21013,6 +21313,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当通知来自你正在查看的窗格时，跳过横幅、声音和程序坞弹跳。"
+          }
+        }
+      }
+    },
+    "Skip the folder trust prompt of the runtime in your Prowl projects" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你的 Prowl 项目中跳过运行时的文件夹信任提示框"
           }
         }
       }
@@ -21443,6 +21753,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当无需任何决策时，不显示表单直接开始此工作流。"
+          }
+        }
+      }
+    },
+    "Started %@ in %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "于 %@ 在 %@ 中启动"
           }
         }
       }
@@ -22613,6 +22933,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作答所需的步骤过多。请在 Mac 上作答。"
+          }
+        }
+      }
+    },
+    "The base ref %@ does not name a commit." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "基线引用 %@ 没有指向任何提交。"
           }
         }
       }
@@ -24284,6 +24614,16 @@
         }
       }
     },
+    "Trust Project Folders" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "信任项目文件夹"
+          }
+        }
+      }
+    },
     "Try Again" : {
       "localizations" : {
         "zh-Hans" : {
@@ -24610,16 +24950,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不可用"
-          }
-        }
-      }
-    },
-    "Unavailable Run" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "运行不可用"
           }
         }
       }
@@ -25405,6 +25735,16 @@
         }
       }
     },
+    "Waiting in its new tab. Look there for a question." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在新标签页中等待。请到那里查看它提出的问题。"
+          }
+        }
+      }
+    },
     "Warming up shells" : {
       "localizations" : {
         "zh-Hans" : {
@@ -26144,6 +26484,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "[调试] Toast：成功"
+          }
+        }
+      }
+    },
+    "^[%lld agent](inflect: true) stopped at quit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个 Agent 在退出时停止"
+          }
+        }
+      }
+    },
+    "^[%lld agent](inflect: true) stopped when Prowl quit" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个 Agent 在 Prowl 退出时停止"
           }
         }
       }
