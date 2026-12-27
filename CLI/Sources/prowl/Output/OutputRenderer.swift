@@ -34,7 +34,7 @@ enum OutputRenderer {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     if let data = try? encoder.encode(response),
-      let jsonString = String(data: data, encoding: .utf8)
+       let jsonString = String(data: data, encoding: .utf8)
     {
       print(jsonString)
     }
@@ -45,56 +45,56 @@ enum OutputRenderer {
   private static func renderText(_ response: CommandResponse) {
     if response.ok {
       if response.command == "list",
-        let data = response.data,
-        let payload = try? data.decode(as: ListCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ListCommandPayload.self)
       {
         print(renderList(payload))
         return
       }
 
       if response.command == "send",
-        let data = response.data,
-        let payload = try? data.decode(as: SendCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: SendCommandPayload.self)
       {
         print(renderSend(payload))
         return
       }
 
       if response.command == "agents",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentsCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentsCommandPayload.self)
       {
         print(renderAgents(payload))
         return
       }
 
       if response.command == "agents",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentsGonePayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentsGonePayload.self)
       {
         print(goneAgentsText(payload))
         return
       }
 
       if response.command == "agents.resume",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentsResumePayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentsResumePayload.self)
       {
         print(resumeText(payload))
         return
       }
 
       if response.command == "agents.read",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentReadCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentReadCommandPayload.self)
       {
         renderAgentsRead(payload)
         return
       }
 
       if response.command == "agents.signal",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentSignalCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentSignalCommandPayload.self)
       {
         print(agentSignalText(payload))
         for line in agentSignalWarningLines(payload) {
@@ -104,15 +104,14 @@ enum OutputRenderer {
       }
 
       if response.command == "agents.dispatch",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentDispatchCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentDispatchCommandPayload.self)
       {
         print(dispatchText(payload))
         return
       }
 
-      if ["task.read", "task.accept", "task.return", "task.cancel", "task.move"].contains(response.command),
-        let data = response.data,
+      if ["task.read", "task.accept", "task.return", "task.cancel", "task.move"].contains(response.command), let data = response.data,
         let task = try? data.decode(as: TaskReadPayload.self)
       {
         print(taskReadText(task))
@@ -120,35 +119,35 @@ enum OutputRenderer {
       }
 
       if ["agents.dispatch-complete", "task.done", "task.fail"].contains(response.command),
-        let data = response.data,
-        let payload = try? data.decode(as: DispatchCompleteCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: DispatchCompleteCommandPayload.self)
       {
         print(dispatchCompleteText(payload))
         return
       }
 
       if response.command == "agents.dispatch-abandon",
-        let data = response.data,
-        let payload = try? data.decode(as: DispatchAbandonCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: DispatchAbandonCommandPayload.self)
       {
         print(dispatchAbandonText(payload))
         return
       }
 
       if response.command == "inbox", let data = response.data,
-        let payload = try? data.decode(as: InboxListPayload.self)
+         let payload = try? data.decode(as: InboxListPayload.self)
       {
         print(inboxText(payload))
         return
       }
       if response.command == "inbox.read", let data = response.data,
-        let payload = try? data.decode(as: InboxReadPayload.self)
+         let payload = try? data.decode(as: InboxReadPayload.self)
       {
         print(inboxReadText(payload))
         return
       }
       if response.command == "events.export", let data = response.data,
-        let payload = try? data.decode(as: EventsExportPayload.self)
+         let payload = try? data.decode(as: EventsExportPayload.self)
       {
         print(eventsText(payload))
         return
@@ -158,72 +157,72 @@ enum OutputRenderer {
         return
       }
       if response.command == "message",
-        let data = response.data,
-        let payload = try? data.decode(as: MessageCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: MessageCommandPayload.self)
       {
         print(messageText(payload))
         return
       }
 
       if response.command == "agents.wait",
-        let data = response.data,
-        let payload = try? data.decode(as: AgentWaitCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: AgentWaitCommandPayload.self)
       {
         print(agentWaitText(payload))
         return
       }
 
       if response.command == "profiles",
-        let data = response.data,
-        let payload = try? data.decode(as: ProfilesCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ProfilesCommandPayload.self)
       {
         print(renderProfiles(payload))
         return
       }
 
       if response.command == "profiles.runtimes",
-        let data = response.data,
-        let payload = try? data.decode(as: ProfilesRuntimesCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ProfilesRuntimesCommandPayload.self)
       {
         print(renderProfileRuntimes(payload))
         return
       }
 
       if response.command == "profiles.add" || response.command == "profiles.update",
-        let data = response.data,
-        let payload = try? data.decode(as: ProfilesWriteCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ProfilesWriteCommandPayload.self)
       {
         print(renderProfileWrite(payload, command: response.command))
         return
       }
 
       if response.command == "projects.suggest",
-        let data = response.data,
-        let payload = try? data.decode(as: ProjectsSuggestCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsSuggestCommandPayload.self)
       {
         print(renderProjectSuggestions(payload))
         return
       }
 
       if response.command == "projects.resolve" || response.command == "projects.add",
-        let data = response.data,
-        let payload = try? data.decode(as: ProjectsCommandProject.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ProjectsCommandProject.self)
       {
         print(renderProject(payload, command: response.command))
         return
       }
 
       if response.command == "folders.list",
-        let data = response.data,
-        let payload = try? data.decode(as: FoldersListCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: FoldersListCommandPayload.self)
       {
         print(renderFolders(payload))
         return
       }
 
       if response.command == "worktree.create",
-        let data = response.data,
-        let payload = try? data.decode(as: WorktreeCreateCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeCreateCommandPayload.self)
       {
         print(renderWorktreeCreate(payload))
         for line in worktreeWarningLines(payload.warnings) {
@@ -233,8 +232,8 @@ enum OutputRenderer {
       }
 
       if response.command == "worktree.archive",
-        let data = response.data,
-        let payload = try? data.decode(as: WorktreeArchiveCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeArchiveCommandPayload.self)
       {
         print(renderWorktreeArchive(payload))
         for line in worktreeWarningLines(payload.warnings) {
@@ -244,72 +243,72 @@ enum OutputRenderer {
       }
 
       if response.command == "worktree.list",
-        let data = response.data,
-        let payload = try? data.decode(as: WorktreeListCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: WorktreeListCommandPayload.self)
       {
         print(renderWorktreeList(payload))
         return
       }
 
       if response.command == "canvas",
-        let data = response.data,
-        let payload = try? data.decode(as: CanvasCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: CanvasCommandPayload.self)
       {
         print(renderCanvas(payload))
         return
       }
 
       if response.command == "skills",
-        let data = response.data,
-        let payload = try? data.decode(as: SkillsCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: SkillsCommandPayload.self)
       {
         renderSkills(payload)
         return
       }
 
       if response.command == "sync",
-        let data = response.data,
-        let payload = try? data.decode(as: SyncCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: SyncCommandPayload.self)
       {
         print(syncText(payload))
         return
       }
 
       if response.command == "workflow",
-        let data = response.data,
-        let payload = try? data.decode(as: WorkflowCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: WorkflowCommandPayload.self)
       {
         renderWorkflow(payload)
         return
       }
 
       if response.command == "focus",
-        let data = response.data,
-        let payload = try? data.decode(as: FocusCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: FocusCommandPayload.self)
       {
         print(renderFocus(payload))
         return
       }
 
       if response.command == "key",
-        let data = response.data,
-        let payload = try? data.decode(as: KeyCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: KeyCommandPayload.self)
       {
         print(renderKey(payload))
         return
       }
 
       if response.command == "read",
-        let data = response.data,
-        let payload = try? data.decode(as: ReadCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: ReadCommandPayload.self)
       {
         print(renderRead(payload))
         return
       }
 
       if response.command == "create" || response.command == "close",
-        let data = response.data,
-        let payload = try? data.decode(as: LifecycleCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: LifecycleCommandPayload.self)
       {
         print(renderLifecycle(payload, command: response.command))
         renderLifecycleWarnings(payload)
@@ -317,16 +316,16 @@ enum OutputRenderer {
       }
 
       if response.command == "tab",
-        let data = response.data,
-        let payload = try? data.decode(as: TabCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: TabCommandPayload.self)
       {
         print(renderTab(payload))
         return
       }
 
       if response.command == "pane",
-        let data = response.data,
-        let payload = try? data.decode(as: PaneCommandPayload.self)
+         let data = response.data,
+         let payload = try? data.decode(as: PaneCommandPayload.self)
       {
         print(renderPane(payload))
         return
@@ -524,13 +523,9 @@ enum OutputRenderer {
 
   static func taskReadText(_ task: TaskReadPayload) -> String {
     let warning = task.state == .pending ? "" : " Do not start this task."
-    var lines = [
-      "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"
-    ]
+    var lines = ["Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"]
     if let n = task.submission {
-      lines.append(
-        "HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")"
-      )
+      lines.append("HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")")
       lines.append("Submission \(n) (\(task.outcome?.rawValue ?? "unknown")): \(task.summary ?? "")")
     }
     if let parent = task.serves { lines.append("Serves: \(parent)") }
@@ -617,9 +612,7 @@ enum OutputRenderer {
       if let parent = receipt.parentID { text += "\nYou still owe the answer to \(parent)." }
       text += "\nEnd your turn if you have nothing else to do. A reply or no answer will wake you."
     case .withdrawn, .noAnswer:
-      if receipt.sentAsMessage == true {
-        text += "\nYour reply was stored as a plain message. The question stays closed."
-      }
+      if receipt.sentAsMessage == true { text += "\nYour reply was stored as a plain message. The question stays closed." }
     case .answered:
       break
     }
@@ -870,8 +863,7 @@ enum OutputRenderer {
   /// E.g. `archived: Prowl:swift-otter  /Users/me/Projects/Prowl-worktrees/swift-otter/`.
   static func renderWorktreeArchive(_ payload: WorktreeArchiveCommandPayload) -> String {
     let worktree = payload.worktree
-    return
-      "archived: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)"
+    return "archived: \(projectName(from: worktree.rootPath).cyan.bold)\(":".dim)\(worktree.name)  \(worktree.displayPath)"
   }
 
   /// One line per worktree, e.g. `Prowl:main  /Users/me/Projects/Prowl/  main`. An archived
@@ -1145,7 +1137,7 @@ enum OutputRenderer {
     var lines: [String] = []
     lines.append(
       "\(verb) \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(tab.title.yellow)"
-        + "  \(tab.id.dim)"
+      + "  \(tab.id.dim)"
     )
     lines.append("  \("pane:".dim) \(pane.title.green)  \(pane.id.dim)")
     if let cwd = pane.cwd {
@@ -1213,7 +1205,7 @@ enum OutputRenderer {
     var lines: [String] = []
     lines.append(
       "\(verb) \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(pane.title.green)"
-        + "  \(pane.id.dim)"
+      + "  \(pane.id.dim)"
     )
     if let cwd = pane.cwd {
       lines.append("  \("cwd:".dim) \(cwd)")
@@ -1231,15 +1223,15 @@ enum OutputRenderer {
 
     lines.append(
       "Sent to \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(pane.title.green)"
-        + "  \(pane.id.dim)"
+      + "  \(pane.id.dim)"
     )
 
     let enterLabel = input.trailingEnterSent ? "yes".green : "no".dim
     lines.append(
       "  \("source:".dim) \(input.source)"
-        + "  \("chars:".dim) \(input.characters)"
-        + "  \("bytes:".dim) \(input.bytes)"
-        + "  \("enter:".dim) \(enterLabel)"
+      + "  \("chars:".dim) \(input.characters)"
+      + "  \("bytes:".dim) \(input.bytes)"
+      + "  \("enter:".dim) \(enterLabel)"
     )
 
     if let wait = payload.wait {
@@ -1259,7 +1251,7 @@ enum OutputRenderer {
       let truncLabel = capture.truncated ? " (truncated)".yellow : ""
       lines.append(
         "  \("capture:".dim) \(capture.lineCount) lines"
-          + " (\(capture.source.rawValue)\(truncLabel))"
+        + " (\(capture.source.rawValue)\(truncLabel))"
       )
       if !capture.text.isEmpty {
         lines.append("  \("--- output ---".dim)")
@@ -1289,12 +1281,12 @@ enum OutputRenderer {
     var lines: [String] = []
     lines.append(
       "Focused \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(pane.title.green)"
-        + "  \(pane.id.dim)"
+      + "  \(pane.id.dim)"
     )
     lines.append(
       "  \("requested:".dim) \(payload.requested.selector.rawValue)=\(requestedValue)"
-        + "  \("resolved:".dim) \(payload.resolvedVia.rawValue)"
-        + "  \("front:".dim) \(frontLabel)"
+      + "  \("resolved:".dim) \(payload.resolvedVia.rawValue)"
+      + "  \("front:".dim) \(frontLabel)"
     )
     lines.append("  \("tab:".dim) \(tab.title)  \(tab.id.dim)")
     if let cwd = pane.cwd {
@@ -1312,7 +1304,7 @@ enum OutputRenderer {
 
     lines.append(
       "Key sent to \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(pane.title.green)"
-        + "  \(pane.id.dim)"
+      + "  \(pane.id.dim)"
     )
 
     let categoryLabel = payload.key.category.rawValue
@@ -1322,9 +1314,9 @@ enum OutputRenderer {
       : "\(payload.delivery.delivered)".red.bold
     lines.append(
       "  \("token:".dim) \(payload.key.normalized)"
-        + "  \("category:".dim) \(categoryLabel)"
-        + "  \("repeat:".dim) \(payload.requested.repeat)"
-        + "  \("delivered:".dim) \(deliveredLabel)/\(payload.delivery.attempted)"
+      + "  \("category:".dim) \(categoryLabel)"
+      + "  \("repeat:".dim) \(payload.requested.repeat)"
+      + "  \("delivered:".dim) \(deliveredLabel)/\(payload.delivery.attempted)"
     )
 
     return lines.joined(separator: "\n")
@@ -1346,22 +1338,22 @@ enum OutputRenderer {
     var lines: [String] = []
     lines.append(
       "Read from \(projectName.cyan.bold)\(":".dim)\(wt.name) → \(pane.title.green)"
-        + "  \(pane.id.dim)"
+      + "  \(pane.id.dim)"
     )
     lines.append(
       "  \("mode:".dim) \(payload.mode.rawValue)"
-        + " (\(requestedLabel))"
-        + "  \("source:".dim) \(payload.source.rawValue)"
-        + "  \("truncated:".dim) \(truncatedLabel)"
-        + "  \("lines:".dim) \(payload.lineCount)"
+      + " (\(requestedLabel))"
+      + "  \("source:".dim) \(payload.source.rawValue)"
+      + "  \("truncated:".dim) \(truncatedLabel)"
+      + "  \("lines:".dim) \(payload.lineCount)"
     )
 
     if let stabilized = payload.stabilized {
       let stableLabel = stabilized ? "yes".green : "timed out".yellow
       lines.append(
         "  \("stable:".dim) \(stableLabel)"
-          + "  \("waited:".dim) \(formatDurationMs(payload.waitedMs ?? 0))"
-          + "  \("samples:".dim) \(payload.samples ?? 0)"
+        + "  \("waited:".dim) \(formatDurationMs(payload.waitedMs ?? 0))"
+        + "  \("samples:".dim) \(payload.samples ?? 0)"
       )
     }
 
