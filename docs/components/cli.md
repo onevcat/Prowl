@@ -597,6 +597,10 @@ agent can take the line immediately. Its runtime decides how to handle it.
 Check `data.status` for `delivered` or `queued` and keep `data.dispatch.id`
 in both cases. An active permission prompt, an input method, a draft or recent
 typing protects the input. The queue holds the pointer until the box is ready.
+Prowl reads the input box of Claude Code, Codex and Devin. For other agents it uses the
+keys: text that you typed or pasted in the pane counts as a draft until you press Return
+or Control-C, or delete what you typed. It cannot see text that the agent itself puts in
+the box, such as a recalled prompt.
 
 Use `--on-draft replace` or `discard` only when you intend to clear a draft.
 Replacement uses Claude Code's stash or Codex's line removal. Discard removes
@@ -759,7 +763,8 @@ Check `data.delivery_mode` and `data.message_id` in the receipt.
 `data.status` is `delivered` once Prowl presses Enter. A `queued` receipt means Prowl accepted
 the message without confirming submission. Neither tells you whether the agent has read it.
 An idle or working agent can receive a line. A question, permission prompt, draft, active
-input method or recent local edit delays it. An unconfirmed paste can block later lines
+input method or recent local edit delays it (see `agents dispatch` for how Prowl finds a
+draft). An unconfirmed paste can block later lines
 (`data.queue_reason` is `unconfirmed_input`). Inspect the pane before intervening.
 Prowl leaves edited text alone. Do not resend a queued message.
 

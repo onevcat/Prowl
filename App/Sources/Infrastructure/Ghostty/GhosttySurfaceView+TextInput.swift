@@ -130,6 +130,7 @@ extension GhosttySurfaceView: NSTextInputClient {
     guard let surface else { return }
     guard !text.isEmpty else { return }
     recordEditingActivity(origin: origin)
+    if origin == .interactive { recordLocalDraft { $0.typed(text) } }
     unmarkText()
     let len = text.utf8CString.count
     guard len > 0 else { return }

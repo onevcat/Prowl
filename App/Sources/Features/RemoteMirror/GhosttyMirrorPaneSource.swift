@@ -435,6 +435,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
       throw MirrorProtocolError.invalidMessage
     }
     view.recordEditingActivity()
+    view.recordLocalDraft { $0.wrote(bytes) }
     // The text action accepts a length-delimited byte buffer. Its escape parser
     // UTF-8-encodes \xNN, so preserve bytes (even split UTF-8) and escape only '\'.
     // The surface text API is unsuitable here because it applies paste encoding again.

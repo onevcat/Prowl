@@ -495,13 +495,22 @@ extension GhosttySurfaceView {
     let finalText = text ?? ghosttyCharacters(resolvedEvent)
     // Bound keys can close a pane synchronously inside ghostty_surface_key.
     // Never let the close shortcut itself create editing activity.
-    if action != GHOSTTY_ACTION_RELEASE,
-      TerminalEditingActivity.isEditingKey(
-        keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText
-      ),
-      bindingFlags(for: event, surface: surface) == nil
-    {
-      recordEditingActivity()
+    if action != GHOSTTY_ACTION_RELEASE, bindingFlags(for: event, surface: surface) == nil {
+      if TerminalEditingActivity.isEditingKey(
+        keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText)
+      {
+        recordEditingActivity()
+        switch event.keyCode {
+        case 51: recordLocalDraft { $0.deletedBackward() }
+        case 117: break
+        default: recordLocalDraft { $0.typed(finalText ?? "") }
+        }
+      } else if !composing,
+        TerminalLocalDraft.endsLine(
+          keyCode: event.keyCode, modifiers: event.modifierFlags, characters: event.charactersIgnoringModifiers)
+      {
+        recordLocalDraft { $0.ended() }
+      }
     }
     if let finalText, !finalText.isEmpty,
       let codepoint = finalText.utf8.first, codepoint >= 0x20

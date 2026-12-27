@@ -39,6 +39,9 @@ The target follows the readiness rule of `agents.input`:
 - An agent on a question or a permission, or a pane where someone is typing (a draft, an input
   method, a local edit in the last 2 seconds, or an input box Prowl cannot read), gets it later;
   the command returns `queued`. Prowl never types into a draft and never replaces one.
+  For an agent without a composer adapter, a draft is an estimate from the local input: typed or
+  pasted text counts until Return, Control-C, or the deletion of the typed text. Text that the
+  agent itself puts in the box is not seen.
 - A pane without a detected agent is `AGENT_NOT_FOUND`; a closed pane is `AGENT_GONE`.
 
 Queued lines wait in order for each target. A newer line never passes an older one. Prowl tries

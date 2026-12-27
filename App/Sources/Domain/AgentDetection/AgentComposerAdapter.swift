@@ -151,7 +151,8 @@ nonisolated enum AgentComposerEcho {
 
 nonisolated enum AgentComposerAdapters {
   /// The adapter for an agent whose input box Prowl can read, or nil: such an agent's lines are
-  /// typed and entered directly, and its box is not checked for drafts.
+  /// typed and entered directly. Automatic lines wait while `TerminalLocalDraft` says that the box
+  /// may hold a draft.
   static func adapter(for agent: DetectedAgent) -> (any AgentComposerAdapter)? {
     switch agent {
     #if DEBUG

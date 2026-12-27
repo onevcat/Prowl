@@ -1,0 +1,125 @@
+import AppKit
+import Foundation
+import GhosttyKit
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+@MainActor
+struct TerminalLocalDraftTests {
+  @Test func typedTextIsADraftUntilItIsSubmittedOrDeleted() {
+    var draft = TerminalLocalDraft()
+    #expect(!draft.mayExist)
+    draft.typed("你好")
+    draft.deletedBackward()
+    #expect(draft.mayExist)
+    draft.deletedBackward()
+    #expect(!draft.mayExist)
+    draft.deletedBackward()
+    draft.typed("a")
+    #expect(draft.mayExist)
+    draft.ended()
+    #expect(!draft.mayExist)
+  }
+
+  /// The size of a paste in the box is unknown (it can collapse to a marker), so deletions do
+  /// not prove that it is gone.
+  @Test func aPasteStaysADraftUntilTheLineEnds() {
+    var draft = TerminalLocalDraft()
+    draft.pasted()
+    draft.deletedBackward()
+    #expect(draft.mayExist)
+    draft.ended()
+    #expect(!draft.mayExist)
+  }
+
+  @Test func rawBytesFromAMirrorFollowTheSameRules() {
+    var draft = TerminalLocalDraft()
+    draft.wrote(Data("ls".utf8))
+    #expect(draft.mayExist)
+    draft.wrote(Data([0x7F]))
+    draft.wrote(Data([0x7F]))
+    #expect(!draft.mayExist)
+    draft.wrote(Data([0x1B, 0x5B, 0x41]))
+    #expect(!draft.mayExist)
+    draft.wrote(Data("ls\r".utf8))
+    #expect(!draft.mayExist)
+    draft.wrote(Data("ls".utf8))
+    draft.wrote(Data([0x03]))
+    #expect(!draft.mayExist)
+  }
+
+  @Test func onlyPlainReturnAndControlCEndTheLine() {
+    #expect(TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [], characters: "\r"))
+    #expect(TerminalLocalDraft.endsLine(keyCode: 76, modifiers: [.numericPad], characters: "\u{3}"))
+    #expect(TerminalLocalDraft.endsLine(keyCode: 8, modifiers: [.control], characters: "c"))
+    #expect(!TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [.shift], characters: "\r"))
+    #expect(!TerminalLocalDraft.endsLine(keyCode: 36, modifiers: [.option], characters: "\r"))
+    #expect(!TerminalLocalDraft.endsLine(keyCode: 8, modifiers: [.command], characters: "c"))
+    #expect(!TerminalLocalDraft.endsLine(keyCode: 53, modifiers: [], characters: "\u{1b}"))
+  }
+
+  @Test func automaticLinesWaitForADraftInAnAgentWhoseBoxProwlCannotRead() async {
+    let (state, surface) = makePane(agent: .pi)
+    surface.recordLocalDraft { $0.typed("half a thought") }
+
+    let held = await state.deliverAgentInput(
+      "[Prowl] hello", surfaceID: surface.id, policy: .refuse, origin: .automated)
+    guard case .refused(let refusal) = held else {
+      Issue.record("Expected a refusal, got \(held)")
+      return
+    }
+    #expect(refusal.details?.reason == .draft)
+
+    surface.recordLocalDraft { $0.ended() }
+    let sent = await state.deliverAgentInput(
+      "[Prowl] hello", surfaceID: surface.id, policy: .refuse, origin: .automated)
+    #expect(!isRefused(sent))
+  }
+
+  /// A person who sends a line on purpose is not held back by an estimate.
+  @Test func aPersonCanStillSendOverTheEstimate() async {
+    let (state, surface) = makePane(agent: .pi)
+    surface.recordLocalDraft { $0.typed("x") }
+    let sent = await state.deliverAgentInput("hello", surfaceID: surface.id, policy: .refuse)
+    #expect(!isRefused(sent))
+  }
+
+  /// "1" in a permission prompt answers it and never reaches the input box.
+  @Test func answersToAPromptAreNotADraft() {
+    let (state, surface) = makePane(agent: .pi)
+    state.surfaceAgentStates[surface.id]?.state = .blocked
+    surface.recordLocalDraft { $0.typed("1") }
+    #expect(!surface.localDraft.mayExist)
+    state.surfaceAgentStates[surface.id]?.state = .idle
+    surface.recordLocalDraft { $0.typed("1") }
+    #expect(surface.localDraft.mayExist)
+  }
+
+  private func isRefused(_ outcome: AgentLineOutcome) -> Bool {
+    if case .refused = outcome { return true }
+    return false
+  }
+
+  private func makePane(agent: DetectedAgent) -> (WorktreeTerminalState, GhosttySurfaceView) {
+    let state = WorktreeTerminalState(
+      runtime: GhosttyRuntime(),
+      worktree: Worktree(
+        id: "/tmp/repo/worktree", name: "worktree", detail: "",
+        workingDirectory: URL(fileURLWithPath: "/tmp/repo/worktree"),
+        repositoryRootURL: URL(fileURLWithPath: "/tmp/repo")),
+      skipsSurfaceCreationForTesting: true)
+    let tabID = state.tabManager.createTab(title: "worktree 1", icon: "terminal")
+    let surface = GhosttySurfaceView(
+      runtime: state.runtime, workingDirectory: URL(fileURLWithPath: "/tmp"), fontSize: nil,
+      context: GHOSTTY_SURFACE_CONTEXT_TAB, skipsSurfaceCreationForTesting: true)
+    state.configureSurfaceCallbacks(for: surface, tabId: tabID)
+    state.surfaces[surface.id] = surface
+    state.surfaceAgentStates[surface.id] = PaneAgentState(
+      detectedAgent: agent, state: .idle, lastChangedAt: Date())
+    // Stops the detection loop from replacing the state above.
+    state.agentDetectionTasks[surface.id] = Task {}
+    return (state, surface)
+  }
+}

@@ -299,7 +299,7 @@ extension GhosttyRuntime {
     if payload.contents.isEmpty, !list {
       return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
     }
-    if payload.hasText { bridge.surfaceView?.recordEditingActivity() }
+    if payload.hasText { bridge.surfaceView?.recordPaste() }
     completeClipboardRequest(surface, payload: payload, state: state)
     return GHOSTTY_CLIPBOARD_READ_STARTED
   }
@@ -335,7 +335,7 @@ extension GhosttyRuntime {
         ghostty_surface_deny_clipboard_request(surface, state)
         return
       }
-      if kind == .paste, payload.hasText { bridge.surfaceView?.recordEditingActivity() }
+      if kind == .paste, payload.hasText { bridge.surfaceView?.recordPaste() }
       completeClipboardRequest(surface, payload: payload, state: state, confirmed: true, remember: remember)
     }
     view.requestClipboardConfirmation(confirmation)
