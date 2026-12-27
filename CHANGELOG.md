@@ -1,5 +1,28 @@
 # Changelog
 
+## [2026.12.27](https://github.com/onevcat/Prowl/releases/tag/v2026.12.27)
+
+Prowl now lets agents coordinate tasks, exchange messages, and pick up interrupted work after a restart.
+
+### New
+
+- Resume Claude Code and Codex sessions launched from Agent Profiles. After restarting Prowl, choose **Resume** or **Resume All** in the Active Agents panel to continue their conversations in new tabs, with their inboxes and outstanding tasks. This works for agents that you start with this version or later.
+- Agents can handle multiple tasks in one pane, review submissions, request revisions, and reassign work. Add `--notify` to `prowl agents dispatch` to receive results in the agent’s inbox.
+- With the experimental `prowl message` command, agents can send updates or ask another agent a question. They read messages with `prowl inbox` and get reminders about unanswered questions and pending work.
+- Manage worktrees from the CLI with the experimental `prowl worktree create`, `list`, and `archive` commands. Creating a worktree in the background keeps your current tab focused.
+- Install bundled skills into dedicated Claude Code and Codex profile homes with `prowl skills install --profile <name>`. Pi profiles also have an optional **Trust Project Folders** setting for Pi 0.79.0 or later.
+
+### Improved
+
+- Workflow History now identifies interrupted runs. After upgrading, runs recorded by older versions disappear from the list, but their files remain in `~/.prowl/logs/workflow-runs/` for up to three days after each run ended.
+
+### Fixed
+
+- Automatic messages and task assignments now wait while you have an unsent draft.
+- Copying text in terminal apps that manage their own selection, such as Claude Code, now works with ⌘C. Clipboard tools such as PopClip no longer replace the copied text with the old clipboard contents.
+- Quitting during startup no longer clears your saved layout or leaves shell processes behind. Deleting many worktrees at once no longer stalls the app.
+- Remote Mirror and other `prowl` commands stay responsive while `prowl close` waits for your confirmation.
+
 ## [2026.12.20](https://github.com/onevcat/Prowl/releases/tag/v2026.12.20)
 
 ### New
