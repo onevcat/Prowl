@@ -1900,6 +1900,10 @@ Follow the returned self-initiated delivery instruction to submit the briefing.
 | `DISPATCH_CONTEXT_REQUIRED` | Run the task command or `dispatch-complete` from the assigned Prowl pane. |
 | `TASK_ID_REQUIRED` | For `agents dispatch-complete`, find the task you worked on in `.error.details.tasks` and use `task done` or `task fail` with its assignment. For `agents dispatch` or a prompted `create`, pass `--serves <id>` to name the parent task. These commands omit the list. |
 | `TASK_STALE_ASSIGNMENT` | Read the current assignment again before acting. The old answer changed nothing. |
+| `TASK_STALE_SUBMISSION` | `task accept`, `return`, `cancel` or `move`: the submission is not the current one. Read the task again and review the current answer. |
+| `TASK_INVALID_DECISION` | The task was already decided, its answer is a failure that cannot be accepted, or its state does not allow the decision. |
+| `TASK_RETURN_LIMIT` | The task has already been returned twice. Accept or cancel it. |
+| `TASK_HOLDER_GONE` | The holder is gone. Use `task move` or `task cancel`. |
 | `DISPATCH_TARGET_BUSY` | Another input delivery is in flight, or interactive input is protected. Check the pane before retrying. |
 | `DISPATCH_ALREADY_COMPLETED` | The answer differs from the stored receipt. Check the result by ID. |
 | `DISPATCH_SOURCE_MISMATCH` | The caller does not hold the task, or `dispatch-abandon` targeted a pending workflow step. Use `workflow cancel <run-id>` to stop the run. Interrupted steps can still be abandoned by ID. |
