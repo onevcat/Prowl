@@ -34,6 +34,13 @@ struct AppFeature {
     var isRestoringLaunchLayout = false
     var isLaunchLayoutReady: Bool { repositories.isInitialLoadComplete && !isRestoringLaunchLayout }
 
+    /// Before the launch restore settles there are no tabs to save, and a save without tabs
+    /// deletes the layout on disk.
+    var savesTerminalLayout: Bool {
+      settings.restoreTerminalLayoutOnLaunch && !suppressLayoutSaveUntilRelaunch
+        && !isRestoringLaunchLayout && launchRestoreMode != .restoreLayout
+    }
+
     var hasAppliedInitialViewMode = false
     var suppressLayoutSaveUntilRelaunch = false
     var launchedAt: Date?
@@ -204,10 +211,7 @@ struct AppFeature {
       case .appActivityChanged(let isActive):
         guard isActive else {
           var effects: [Effect<Action>] = [.send(.repositories(.setRemoteRefreshActive(false)))]
-          if state.settings.restoreTerminalLayoutOnLaunch,
-            !state.suppressLayoutSaveUntilRelaunch,
-            state.launchRestoreMode != .restoreLayout
-          {
+          if state.savesTerminalLayout {
             appLogger.info("[LayoutRestore] app resigned active, saving layout snapshot")
             effects.append(.run { _ in await terminalClient.send(.saveLayoutSnapshot) })
           }

@@ -118,8 +118,7 @@ final class ProwlAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func saveTerminalLayout() {
-    guard appStore?.state.settings.restoreTerminalLayoutOnLaunch == true else { return }
-    guard appStore?.state.suppressLayoutSaveUntilRelaunch != true else { return }
+    guard appStore?.state.savesTerminalLayout == true else { return }
     terminalManager?.persistLayoutSnapshotSync()
   }
 
