@@ -441,7 +441,10 @@ extension GhosttySurfaceView {
     let raw = flags.rawValue
     let isAll = (raw & GHOSTTY_BINDING_FLAGS_ALL.rawValue) != 0
     let isConsumed = (raw & GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue) != 0
-    return !isAll && isConsumed
+    // A menu item always consumes the key. A performable binding that cannot run must pass
+    // the key to the program: Cmd+C without a terminal selection copies the program's own.
+    let isPerformable = (raw & GHOSTTY_BINDING_FLAGS_PERFORMABLE.rawValue) != 0
+    return !isAll && !isPerformable && isConsumed
   }
 
   @IBAction func copy(_ sender: Any?) {
@@ -522,4 +525,14 @@ extension GhosttySurfaceView {
     }
   }
 
+}
+
+extension GhosttySurfaceView: NSMenuItemValidation {
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    guard menuItem.action == #selector(copy(_:)) else { return true }
+    // Match Ghostty.app. Clipboard tools such as PopClip use an enabled Copy item to read the
+    // selection and then restore the old clipboard, which discards what a program just copied.
+    guard let surface else { return false }
+    return ghostty_surface_has_selection(surface)
+  }
 }
