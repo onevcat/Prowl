@@ -298,11 +298,15 @@ agent of the record.
 
 ```bash
 prowl agents --gone
+prowl agents --gone --all
 prowl agents --gone --json
 ```
 The text output groups the agents by the reason why they stopped, newest first in each group, with local
 times and the number of open tasks. Below each agent is the command that resumes it, with a short form of its
-ID, or the reason why it cannot be resumed. Scripts and agents read the JSON.
+ID, or the reason why it cannot be resumed. It lists the agents that stopped with a quit or ended by
+themselves in the last 7 days, and each agent with open tasks. For the others (a closed pane, or older) it
+shows only the number; `--all` lists them too. A resumed agent leaves the list, and comes back when it stops
+again. Scripts and agents read the JSON, which always has all records.
 
 `--gone --json` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
 (`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or

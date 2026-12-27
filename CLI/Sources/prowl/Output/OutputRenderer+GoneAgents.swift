@@ -2,26 +2,54 @@ import Foundation
 import ProwlCLIShared
 
 extension OutputRenderer {
+  static func renderGoneAgents(_ response: CommandResponse, all: Bool) {
+    guard let payload = try? response.data?.decode(as: AgentsGonePayload.self) else { return }
+    print(goneAgentsText(payload, all: all))
+  }
+
   /// `prowl agents --gone`: the records under the reason why they stopped, each with the command that
-  /// resumes it. Within a reason, newest first as the app sends them.
+  /// resumes it. Within a reason, newest first as the app sends them. Without `all`, only the number of the
+  /// agents that a person closed or that stopped long ago, unless they have open tasks.
   static func goneAgentsText(
-    _ payload: AgentsGonePayload, now: Date = Date(), timeZone: TimeZone = .current
+    _ payload: AgentsGonePayload, all: Bool, now: Date = Date(), timeZone: TimeZone = .current
   ) -> String {
     guard !payload.gone.isEmpty else {
       return "No gone agents."
     }
+    let listed = all ? payload.gone : payload.gone.filter { isCurrent($0, now: now) }
+    let hidden = payload.gone.count - listed.count
+    var parts = listed.isEmpty ? ["No agents were interrupted in the last 7 days."] : []
+    // A short ID must be unique among all records, not only the listed ones.
+    parts += goneGroups(listed, ids: payload.gone.map(\.agentID), now: now, timeZone: timeZone)
+    if hidden > 0 {
+      parts.append(
+        "\(hidden) more \(hidden == 1 ? "agent" : "agents") with a closed pane, or stopped more than 7 days ago.\n"
+          + "To list all: prowl agents --gone --all")
+    }
+    return parts.joined(separator: "\n\n")
+  }
+
+  private static func isCurrent(_ record: AgentsGoneAgent, now: Date) -> Bool {
+    if let tasks = record.tasks, tasks.given > 0 || tasks.held > 0 { return true }
+    guard record.goneReason != "pane-closed" else { return false }
+    guard let changed = try? Date(record.changed, strategy: .iso8601) else { return true }
+    return now.timeIntervalSince(changed) <= 7 * 24 * 3_600
+  }
+
+  private static func goneGroups(
+    _ gone: [AgentsGoneAgent], ids: [String], now: Date, timeZone: TimeZone
+  ) -> [String] {
     let titles = [
       ("restart", "Stopped when Prowl quit"), ("agent-exit", "Agent ended"), ("pane-closed", "Pane closed"),
     ]
     let known = Set(titles.map(\.0))
-    let others = Set(payload.gone.map(\.goneReason)).subtracting(known).sorted().map { ($0, $0) }
-    let names = payload.gone.map(goneProfileName)
+    let others = Set(gone.map(\.goneReason)).subtracting(known).sorted().map { ($0, $0) }
+    let names = gone.map(goneProfileName)
     let nameWidth = names.map(\.count).max() ?? 0
-    let runtimeWidth = payload.gone.map(\.runtime.count).max() ?? 0
-    let ids = payload.gone.map(\.agentID)
+    let runtimeWidth = gone.map(\.runtime.count).max() ?? 0
 
     return (titles + others).compactMap { reason, title in
-      let records = payload.gone.filter { $0.goneReason == reason }
+      let records = gone.filter { $0.goneReason == reason }
       guard !records.isEmpty else { return nil }
       let lines = records.flatMap { record in
         [
@@ -32,7 +60,7 @@ extension OutputRenderer {
         ]
       }
       return ([title] + lines).joined(separator: "\n")
-    }.joined(separator: "\n\n")
+    }
   }
 
   private static func goneProfileName(_ record: AgentsGoneAgent) -> String {

@@ -29,7 +29,7 @@ final class AgentsGoneCommandTests: XCTestCase {
   }
 
   func testTextOutputGroupsGoneRecordsAndNamesTheResumeCommand() throws {
-    XCTAssertEqual(OutputRenderer.goneAgentsText(AgentsGonePayload(count: 0, gone: [])), "No gone agents.")
+    XCTAssertEqual(OutputRenderer.goneAgentsText(AgentsGonePayload(count: 0, gone: []), all: false), "No gone agents.")
     let ids = (
       near: "B41B5FE2-AFCA-4948-BB47-505E5BA21F05", twin: "B41B5FE2-0FCA-4948-BB47-505E5BA21F05",
       closed: "20F89E79-68D5-47C5-A15B-233FDAC87E7B"
@@ -46,7 +46,7 @@ final class AgentsGoneCommandTests: XCTestCase {
     // At UTC+9, 23:30Z of the day before is already today.
     let tokyo = try XCTUnwrap(TimeZone(secondsFromGMT: 9 * 3_600))
     XCTAssertEqual(
-      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 6, gone: gone), now: now, timeZone: tokyo),
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 6, gone: gone), all: true, now: now, timeZone: tokyo),
       """
       Stopped when Prowl quit
         Reviewer           claude  today 12:58  main
@@ -68,8 +68,51 @@ final class AgentsGoneCommandTests: XCTestCase {
       """)
     let later = try Date("2026-12-23T05:00:00Z", strategy: .iso8601)
     XCTAssertTrue(
-      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 1, gone: [record]), now: later, timeZone: tokyo)
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 1, gone: [record]), all: true, now: later, timeZone: tokyo)
         .contains("2026-12-22 12:58"))
+  }
+
+  func testTextOutputHidesClosedAndOldAgentsWithoutOpenTasks() throws {
+    let now = try Date("2026-12-22T05:00:00Z", strategy: .iso8601)
+    let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+    func text(_ gone: [AgentsGoneAgent], all: Bool = false) -> String {
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: gone.count, gone: gone), all: all, now: now, timeZone: utc)
+    }
+    let quit = gone("AAAAAAAA-1", reason: "restart")
+    // It is not listed, but the short ID of the listed agent must not match it.
+    let closed = gone("AAAAAAAA-2", reason: "pane-closed", tasks: .init())
+    let old = gone("CCCCCCCC-3", reason: "agent-exit", changed: "2026-12-15T04:59:59Z")
+    let oldWithTask = gone(
+      "DDDDDDDD-4", reason: "pane-closed", changed: "2026-11-01T00:00:00Z", tasks: .init(given: 1))
+    XCTAssertEqual(
+      text([quit, closed, old, oldWithTask]),
+      """
+      Stopped when Prowl quit
+        Reviewer  claude  today 03:58  main
+          prowl agents resume AAAAAAAA-1
+
+      Pane closed
+        Reviewer  claude  2026-11-01 00:00  main  1 task given
+          prowl agents resume DDDDDDDD
+
+      2 more agents with a closed pane, or stopped more than 7 days ago.
+      To list all: prowl agents --gone --all
+      """)
+    XCTAssertEqual(
+      text([closed]),
+      """
+      No agents were interrupted in the last 7 days.
+
+      1 more agent with a closed pane, or stopped more than 7 days ago.
+      To list all: prowl agents --gone --all
+      """)
+    XCTAssertTrue(text([quit, closed, old], all: true).contains("prowl agents resume CCCCCCCC"))
+    XCTAssertFalse(text([quit, closed, old], all: true).contains("--all"))
+  }
+
+  func testAllNeedsGone() throws {
+    XCTAssertTrue(try AgentsCommand.parse(["--gone", "--all"]).all)
+    XCTAssertThrowsError(try AgentsCommand.parse(["--all"]))
   }
 
   private func gone(

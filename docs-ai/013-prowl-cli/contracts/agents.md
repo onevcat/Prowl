@@ -3,7 +3,7 @@
 Current version: `prowl.cli.agents.v1`.
 
 ```bash
-prowl agents [--gone] [--json]
+prowl agents [--gone [--all]] [--json]
 prowl agents resume <agent-id> [--timeout <1...300>] [--json]
 ```
 
@@ -48,7 +48,9 @@ ignores the flag and returns the live roster; the CLI then fails with `AGENTS_FA
 to update Prowl.
 
 Text output is for a person and is not a contract: it groups the records by `gone_reason`, with local
-times, and prints the resume command with a short ID or the reason why there is none.
+times, and prints the resume command with a short ID or the reason why there is none. Without `--all`,
+records with a closed pane or older than 7 days are only counted, unless they have open tasks. `--all` is
+local to the CLI: the request does not have it, and the JSON always has all records.
 
 Gone and suspended records include `tasks` with two nonnegative integers, including
 zeros. Older apps omit both the counts and the suspended list.

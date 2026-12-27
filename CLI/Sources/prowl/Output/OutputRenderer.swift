@@ -68,14 +68,6 @@ enum OutputRenderer {
         return
       }
 
-      if response.command == "agents",
-         let data = response.data,
-         let payload = try? data.decode(as: AgentsGonePayload.self)
-      {
-        print(goneAgentsText(payload))
-        return
-      }
-
       if response.command == "agents.resume",
          let data = response.data,
          let payload = try? data.decode(as: AgentsResumePayload.self)
