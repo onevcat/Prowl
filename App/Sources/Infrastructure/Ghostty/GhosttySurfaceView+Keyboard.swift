@@ -500,16 +500,11 @@ extension GhosttySurfaceView {
         keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText)
       {
         recordEditingActivity()
-        switch event.keyCode {
-        case 51: recordLocalDraft { $0.deletedBackward() }
-        case 117: break
-        default: recordLocalDraft { $0.typed(finalText ?? "") }
-        }
-      } else if !composing,
-        TerminalLocalDraft.endsLine(
-          keyCode: event.keyCode, modifiers: event.modifierFlags, characters: event.charactersIgnoringModifiers)
-      {
-        recordLocalDraft { $0.ended() }
+      }
+      recordLocalDraft {
+        $0.pressed(
+          keyCode: event.keyCode, modifiers: event.modifierFlags, text: finalText,
+          characters: event.charactersIgnoringModifiers, composing: composing)
       }
     }
     if let finalText, !finalText.isEmpty,

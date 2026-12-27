@@ -11,6 +11,23 @@ nonisolated struct TerminalLocalDraft: Equatable, Sendable {
 
   var mayExist: Bool { typedCharacters > 0 || hasPaste }
 
+  /// `text` is what the key sends to the program, `characters` the key without modifiers. A key
+  /// that builds a composition changes only the preedit; its committed text comes later.
+  mutating func pressed(
+    keyCode: UInt16, modifiers: NSEvent.ModifierFlags, text: String?, characters: String?, composing: Bool
+  ) {
+    guard !composing else { return }
+    if TerminalEditingActivity.isEditingKey(keyCode: keyCode, modifiers: modifiers, text: text) {
+      switch keyCode {
+      case 51: deletedBackward()
+      case 117: break
+      default: typed(text ?? "")
+      }
+    } else if Self.endsLine(keyCode: keyCode, modifiers: modifiers, characters: characters) {
+      ended()
+    }
+  }
+
   mutating func typed(_ text: String) {
     typedCharacters += text.count
   }

@@ -23,6 +23,33 @@ struct TerminalLocalDraftTests {
     #expect(!draft.mayExist)
   }
 
+  /// Keys that build a composition go to the input method. Only the committed text reaches the
+  /// program, so it takes one deletion for each committed character.
+  @Test func compositionKeysDoNotCount() {
+    var draft = TerminalLocalDraft()
+    for key in ["n", "i", "h", "a", "o"] {
+      draft.pressed(keyCode: 45, modifiers: [], text: key, characters: key, composing: true)
+    }
+    #expect(!draft.mayExist)
+    draft.pressed(keyCode: 49, modifiers: [], text: "你好", characters: " ", composing: false)
+    draft.pressed(keyCode: 45, modifiers: [], text: "n", characters: "n", composing: true)
+    draft.pressed(keyCode: 51, modifiers: [], text: "\u{7F}", characters: "\u{7F}", composing: true)
+    #expect(draft.mayExist)
+    draft.pressed(keyCode: 51, modifiers: [], text: "\u{7F}", characters: "\u{7F}", composing: false)
+    #expect(draft.mayExist)
+    draft.pressed(keyCode: 51, modifiers: [], text: "\u{7F}", characters: "\u{7F}", composing: false)
+    #expect(!draft.mayExist)
+  }
+
+  /// Return can commit a composition; the key event then carries the committed text.
+  @Test func returnThatCommitsACompositionKeepsTheDraft() {
+    var draft = TerminalLocalDraft()
+    draft.pressed(keyCode: 36, modifiers: [], text: "nihao", characters: "\r", composing: false)
+    #expect(draft.mayExist)
+    draft.pressed(keyCode: 36, modifiers: [], text: nil, characters: "\r", composing: false)
+    #expect(!draft.mayExist)
+  }
+
   /// The size of a paste in the box is unknown (it can collapse to a marker), so deletions do
   /// not prove that it is gone.
   @Test func aPasteStaysADraftUntilTheLineEnds() {
