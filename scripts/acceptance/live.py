@@ -11,12 +11,14 @@ import argparse
 from contextlib import contextmanager
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,16 +70,19 @@ def check_command_line(runtime, command):
 
 
 def snapshot(folder):
-    """The path, size and time of each file. The live run must not change the data of the person."""
+    """The state of each file. The live run must not change the data of the person. The installed app can rewrite
+    a file with the same content while it runs, so a small file counts by its content and not by its time."""
     result = {}
     for base, _, files in os.walk(folder):
         for name in files:
             path = Path(base) / name
             try:
                 status = path.lstat()
+                small = stat.S_ISREG(status.st_mode) and status.st_size <= 1 << 20
+                result[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest() if small else (
+                    status.st_size, status.st_mtime_ns)
             except FileNotFoundError:
                 continue
-            result[str(path)] = (status.st_size, status.st_mtime_ns)
     return result
 
 
@@ -173,8 +178,14 @@ class LiveInstance(run.Instance):
         (root / "bin/prowl").symlink_to(self.cli)
         self.env.update(HOME=home, PROWL_ACCEPTANCE_RECORD="1",
                         PATH=f"{root}/bin:{home}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
-        for name in ("ZDOTDIR", "CFFIXED_USER_HOME"):
-            self.env.pop(name, None)
+        self.env.pop("CFFIXED_USER_HOME", None)
+        # A login shell puts /usr/local/bin first, where the installed `prowl` can be. These startup files
+        # read the ones of the person, then put the link of this copy in front again.
+        for name in (".zshenv", ".zprofile", ".zshrc", ".zlogin"):
+            (root / "home" / name).write_text(
+                f'[[ -f "$HOME/{name}" ]] && source "$HOME/{name}"\n'
+                f'export PATH={shlex.quote(str(root / "bin"))}:"$PATH"\n')
+        self.env["ZDOTDIR"] = str(root / "home")
 
     def agent(self, pane):
         return next((a for a in self.run("agents")["agents"] if a["id"] == pane), None)
