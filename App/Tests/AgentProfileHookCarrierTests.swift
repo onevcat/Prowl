@@ -5,6 +5,15 @@ import Testing
 @testable import Prowl
 
 struct AgentProfileHookCarrierTests {
+  /// Released Mirror clients fold the text from this opening on, so it is a wire contract
+  /// (`MirrorInjectedText` on iOS, `splitInjectedText` on Android).
+  @Test func theLaunchPromptKeepsTheOpeningThatMirrorClientsFold() {
+    let prompt = AgentDispatchPrompt.render(userPrompt: "Pick a color.", id: "j0123456789ab")
+    #expect(prompt.hasPrefix("Pick a color.\n\n---\nProwl dispatch completion protocol v"))
+    #expect(prompt.contains("prowl task read j0123456789ab"))
+    #expect(prompt.contains("prowl task done j0123456789ab --assignment 1"))
+  }
+
   @Test func managedHookValuesUseChildOnlyCarriersAndNeverTerminalInput() throws {
     let base = makePlan(
       invocation: AgentInvocation(executable: "claude", arguments: ["-p", "Prompt"]),

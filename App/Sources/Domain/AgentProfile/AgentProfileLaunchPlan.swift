@@ -819,8 +819,11 @@ nonisolated enum AgentDispatchPrompt {
       + "Only start work if the state is pending. " + answer(id: id, assignment: assignment)
   }
 
+  /// Mirror clients fold the text from "Prowl dispatch completion protocol v" on, also the
+  /// released ones, so the opening must not change.
   static func render(userPrompt: String, id: String) -> String {
-    "\(userPrompt)\n\n---\nProwl task \(id). Check with prowl task read \(id).\n" + answer(id: id)
+    "\(userPrompt)\n\n---\nProwl dispatch completion protocol v2:\nTask \(id). Check with prowl task read \(id).\n"
+      + answer(id: id)
   }
 
   static func answer(id: String, assignment: Int = 1) -> String {
