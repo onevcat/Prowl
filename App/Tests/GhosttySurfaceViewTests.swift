@@ -182,6 +182,25 @@ struct GhosttySurfaceViewTests {
     #expect(GhosttySurfaceView.mainMenuHasMatchingItem(for: event, in: menu))
   }
 
+  @Test func performableBindingsDoNotGoToTheMenuFirst() {
+    let surface = makeFocusTestSurface(runtime: GhosttyRuntime())
+    let consumed = GHOSTTY_BINDING_FLAGS_CONSUMED.rawValue
+    let performable = GHOSTTY_BINDING_FLAGS_PERFORMABLE.rawValue
+
+    #expect(surface.shouldAttemptMenu(for: ghostty_binding_flags_e(consumed)))
+    #expect(!surface.shouldAttemptMenu(for: ghostty_binding_flags_e(consumed | performable)))
+  }
+
+  @Test func copyMenuItemNeedsATerminalSelection() {
+    let surface = makeFocusTestSurface(runtime: GhosttyRuntime())
+    let copy = NSMenuItem(title: "Copy", action: #selector(GhosttySurfaceView.copy(_:)), keyEquivalent: "c")
+    let paste = NSMenuItem(title: "Paste", action: #selector(GhosttySurfaceView.paste(_:)), keyEquivalent: "v")
+
+    let validator = surface as Any as? NSMenuItemValidation
+    #expect(validator?.validateMenuItem(copy) == false)
+    #expect(validator?.validateMenuItem(paste) == true)
+  }
+
   @Test func keyEquivalentFocusOwnershipRequiresActualFirstResponder() {
     #expect(GhosttySurfaceView.hasKeyEquivalentFocusOwnership(cachedFocused: true, isActualFirstResponder: true))
     #expect(!GhosttySurfaceView.hasKeyEquivalentFocusOwnership(cachedFocused: true, isActualFirstResponder: false))
