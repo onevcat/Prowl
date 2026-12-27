@@ -28,14 +28,58 @@ final class AgentsGoneCommandTests: XCTestCase {
     XCTAssertEqual(input, AgentsInput(gone: true))
   }
 
-  func testTextOutputListsGoneRecordsNewestFirst() {
+  func testTextOutputGroupsGoneRecordsAndNamesTheResumeCommand() throws {
     XCTAssertEqual(OutputRenderer.goneAgentsText(AgentsGonePayload(count: 0, gone: [])), "No gone agents.")
+    let ids = (
+      near: "B41B5FE2-AFCA-4948-BB47-505E5BA21F05", twin: "B41B5FE2-0FCA-4948-BB47-505E5BA21F05",
+      closed: "20F89E79-68D5-47C5-A15B-233FDAC87E7B"
+    )
+    let gone = [
+      gone(ids.closed, reason: "pane-closed", tasks: .init(given: 2, held: 1)),
+      gone(ids.near, reason: "restart", tasks: .init()),
+      gone(ids.twin, reason: "restart", changed: "2026-12-21T23:30:00Z", tasks: .init(held: 1)),
+      gone("C1", runtime: "pi", reason: "restart"),
+      gone("C2", session: nil, reason: "agent-exit"),
+      gone("C3", profile: nil, reason: "agent-exit"),
+    ]
+    let now = try Date("2026-12-22T05:00:00Z", strategy: .iso8601)
+    // At UTC+9, 23:30Z of the day before is already today.
+    let tokyo = try XCTUnwrap(TimeZone(secondsFromGMT: 9 * 3_600))
     XCTAssertEqual(
-      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 2, gone: [record, deleted])),
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 6, gone: gone), now: now, timeZone: tokyo),
       """
-      2026-12-22T03:58:42Z  pane-closed  Reviewer  claude  feature/a6a  session=8d1f6936  tasks: 2 given, 0 held  agent=A1
-      2026-12-22T03:00:00Z  restart  P2 (deleted)  codex  main  no session  agent=A2
+      Stopped when Prowl quit
+        Reviewer           claude  today 12:58  main
+          prowl agents resume B41B5FE2-A
+        Reviewer           claude  today 08:30  main  1 task held
+          prowl agents resume B41B5FE2-0
+        Reviewer           pi      today 12:58  main
+          cannot be resumed: Prowl does not support it for pi
+
+      Agent ended
+        Reviewer           claude  today 12:58  main
+          cannot be resumed: its session is unknown
+        (deleted Profile)  claude  today 12:58  main
+          cannot be resumed: its Profile was deleted
+
+      Pane closed
+        Reviewer           claude  today 12:58  main  2 tasks given, 1 task held
+          prowl agents resume 20F89E79
       """)
+    let later = try Date("2026-12-23T05:00:00Z", strategy: .iso8601)
+    XCTAssertTrue(
+      OutputRenderer.goneAgentsText(AgentsGonePayload(count: 1, gone: [record]), now: later, timeZone: tokyo)
+        .contains("2026-12-22 12:58"))
+  }
+
+  private func gone(
+    _ id: String, profile: String? = "Reviewer", runtime: String = "claude", session: String? = "S1", reason: String,
+    changed: String = "2026-12-22T03:58:42Z", tasks: AgentTaskCounts? = nil
+  ) -> AgentsGoneAgent {
+    AgentsGoneAgent(
+      agentID: id, profile: .init(id: "P1", name: profile), runtime: runtime, sessionID: session,
+      worktree: .init(id: "/repo", path: "/repo", branch: "main"), lastPane: "pane", goneReason: reason,
+      changed: changed, tasks: tasks)
   }
 
   func testOldPayloadsDoNotInventCountsOrProcesses() throws {

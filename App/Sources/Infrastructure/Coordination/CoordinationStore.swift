@@ -650,6 +650,13 @@ extension CoordinationStore {
       lastPane: body.lastPane)
   }
 
+  /// The IDs of the records in either state that start with `prefix`, without regard to case.
+  func agentIDs(withPrefix prefix: String) throws -> [String] {
+    try database.run(
+      "SELECT id FROM agents WHERE substr(id, 1, length(?1)) = ?1 COLLATE NOCASE ORDER BY rowid", [prefix]
+    ).map { $0[0] }
+  }
+
   /// A gone record is live again in its new pane. The resume confirms after the call that asked
   /// for it returns to the router, so the caller passes its actor (`pane:`, `cli:`, or `app`).
   func resumeAgent(

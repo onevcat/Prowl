@@ -63,9 +63,12 @@ struct ActiveAgentsPanel: View {
       .animation(.easeInOut(duration: 0.15), value: isCommandKeyPressed)
 
       if store.showsStoppedAgentsNotice {
-        StoppedAgentsNotice(count: store.stoppedAgentCount) {
-          store.send(.stoppedAgentsNoticeDismissed)
-        }
+        StoppedAgentsNotice(
+          agents: store.stoppedAgents,
+          resumes: store.agentResumes,
+          onResume: { store.send(.resumeStoppedAgentsTapped($0)) },
+          onDismiss: { store.send(.stoppedAgentsNoticeDismissed) }
+        )
         .padding(.horizontal, 6)
         .padding(.bottom, 4)
       }

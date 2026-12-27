@@ -878,6 +878,55 @@ struct AgentRecordTests {
     #expect(missing.error?.code == CLIErrorCode.agentNotFound)
   }
 
+  @Test func theFirstCharactersOfAnIDFindItsRecordWhenTheyAreUnique() async throws {
+    let fixture = try RecordFixture()
+    for id in ["AB12CD34-1", "AB12EF56-2", "AB12"] {
+      let record = AgentRecord(
+        id: id, created: Date(), changed: Date(), state: .live, profileID: fixture.profileID.uuidString,
+        runtime: "claude", sessionID: "S1",
+        worktree: .init(id: "/tmp/repo/records", path: "/tmp/repo/records", root: "/tmp/repo", branch: "records"),
+        lastPane: UUID().uuidString)
+      try fixture.owner.startAgent(record)
+      try fixture.owner.retireAgent(id: id, reason: .restart)
+    }
+    let book = fixture.manager.agentRecords
+    #expect(try book.recordIDs(matching: "ab12c") == ["AB12CD34-1"])
+    #expect(try book.recordIDs(matching: "AB12") == ["AB12"])
+    #expect(try book.recordIDs(matching: "AB1") == [])
+    #expect(try book.recordIDs(matching: "AB%_") == [])
+
+    let handler = fixture.resumeHandler(profile: fixture.profile(), clock: YieldingClock())
+    let resumed = await handler.handle(envelope: RecordFixture.resume("ab12e", timeout: 1))
+    #expect(resumed.error?.code == CLIErrorCode.agentResumeFailed)
+    #expect(fixture.launchedPanes.count == 1)
+    #expect(book.isResuming("AB12EF56-2"))
+  }
+
+  @Test func anAmbiguousPrefixOpensNoPane() async throws {
+    let fixture = try RecordFixture()
+    for id in ["AB12CD34-1", "AB12EF56-2"] {
+      let record = AgentRecord(
+        id: id, created: Date(), changed: Date(), state: .live, profileID: fixture.profileID.uuidString,
+        runtime: "claude", sessionID: "S1",
+        worktree: .init(id: "/tmp/repo/records", path: "/tmp/repo/records", root: "/tmp/repo", branch: "records"),
+        lastPane: UUID().uuidString)
+      try fixture.owner.startAgent(record)
+      try fixture.owner.retireAgent(id: id, reason: .restart)
+    }
+    let response = await fixture.resumeHandler(profile: fixture.profile()).handle(
+      envelope: RecordFixture.resume("AB12"))
+    #expect(response.error?.code == CLIErrorCode.targetNotUnique)
+    #expect(response.error?.message.contains("AB12CD34-1, AB12EF56-2") == true)
+    #expect(fixture.launchedPanes.isEmpty)
+  }
+
+  /// The CLI text of `agents --gone` tells which agents can be resumed.
+  @Test func theCLIKnowsTheRuntimesWithAResumeForm() {
+    let resumable = AgentProfileRuntime.allCases.filter(AgentRuntimeAdapterRegistry.canResume).map(\.rawValue)
+    #expect(AgentsResumeInput.resumableRuntimes.isSuperset(of: resumable))
+    #expect(AgentsResumeInput.resumableRuntimes.subtracting(resumable).isSubset(of: ["prowl-stub"]))
+  }
+
   @Test func aRuntimeWithoutAResumeFormIsRefused() async throws {
     let fixture = try RecordFixture()
     let record = AgentRecord(

@@ -300,7 +300,11 @@ agent of the record.
 prowl agents --gone
 prowl agents --gone --json
 ```
-`--gone` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
+The text output groups the agents by the reason why they stopped, newest first in each group, with local
+times and the number of open tasks. Below each agent is the command that resumes it, with a short form of its
+ID, or the reason why it cannot be resumed. Scripts and agents read the JSON.
+
+`--gone --json` lists the gone records, newest first, as `.data.gone[]`: `agent_id`, `profile`
 (`id`, and `name` while the Profile exists, else `null`), `runtime`, `session_id` (or
 `null`), `worktree` (`id`, `path`, `branch`), `last_pane`, `gone_reason` (`pane-closed`,
 `agent-exit`, or `restart`), and `changed` (when it went gone). Prowl does not delete
@@ -343,6 +347,10 @@ prowl agents --gone --json | jq -r '.data.gone[] | select(.session_id != null) |
 prowl agents resume "$agent_id"
 prowl agents resume "$agent_id" --timeout 60 --json
 ```
+The ID can be shortened to its first characters (at least 4, in upper or lower case) when no other record
+starts with them: `prowl agents resume b41b5fe2`. When more than one does, the command returns
+`TARGET_NOT_UNIQUE`, names the IDs, and opens no tab.
+
 The command returns when the new pane reports the session of the record (from the
 detector or the managed hook), not when the pane is first idle. `--timeout` (1–300 seconds,
 default 30) also covers startup. Prowl waits for the worktrees and the terminal layout before

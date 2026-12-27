@@ -133,7 +133,7 @@ stdin up to 256 KiB, CRLF-normalized, trailing newlines dropped, non-empty, and 
 control characters other than newline and tab. `--on-draft` defaults to `refuse`; only
 `replace` or `discard` is sent on the wire (`on_draft`). `dispatch-complete` takes no id; it forwards
 a launch-scoped `PROWL_DISPATCH_ID` only when present. See [agents-wait.md](agents-wait.md).
-`agents resume` takes the `agent_id` of a record (`agent_id`, `timeout_seconds` on the wire;
+`agents resume` takes the `agent_id` of a record or a unique prefix of it (`agent_id`, `timeout_seconds` on the wire;
 the timeout defaults to 30). See [agents.md](agents.md#resume).
 
 ## Message grammar (experimental)

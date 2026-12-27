@@ -36,10 +36,12 @@ struct ActiveAgentsFeature {
     var projectIDsByEntryID: [ActiveAgentEntry.ID: Repository.ID] = [:]
     var projectOrder: [Repository.ID] = []
     /// The agents that stopped when Prowl last quit and were not resumed yet (docs-ai 103.028).
-    var stoppedAgentCount = 0
+    var stoppedAgents: [StoppedAgent] = []
+    /// The resumes that a person started here, by agent ID, until the agent is back.
+    var agentResumes: [StoppedAgent.ID: AgentResumeStatus] = [:]
     var isStoppedAgentsNoticeDismissed = false
 
-    var showsStoppedAgentsNotice: Bool { stoppedAgentCount > 0 && !isStoppedAgentsNoticeDismissed }
+    var showsStoppedAgentsNotice: Bool { !stoppedAgents.isEmpty && !isStoppedAgentsNoticeDismissed }
 
     /// The rows of the panel, in display order.
     var sections: [ActiveAgentSection] {
@@ -60,11 +62,18 @@ struct ActiveAgentsFeature {
     }
   }
 
+  enum AgentResumeStatus: Equatable {
+    case running
+    case failed(AgentResumeFailure)
+  }
+
   enum Action: Equatable {
     case agentEntryChanged(ActiveAgentEntry, autoShowPanel: Bool)
     case agentEntryRemoved(ActiveAgentEntry.ID)
-    case stoppedAgentCountChanged(Int)
+    case stoppedAgentsChanged([StoppedAgent])
     case stoppedAgentsNoticeDismissed
+    case resumeStoppedAgentsTapped([StoppedAgent.ID])
+    case agentResumeFinished(StoppedAgent.ID, AgentResumeFailure?)
     case entryTapped(ActiveAgentEntry.ID)
     /// Context-menu "Run Workflow ▸": parents select the entry (Repositories) and open the
     /// start sheet with this entry's pane fixed as the source (App, docs-ai 063 C2).
@@ -93,6 +102,8 @@ struct ActiveAgentsFeature {
     case panelHeightChanged(Double)
   }
 
+  @Dependency(TerminalClient.self) private var terminalClient
+
   var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
@@ -116,8 +127,19 @@ struct ActiveAgentsFeature {
         }
         return .none
 
-      case .stoppedAgentCountChanged(let count):
-        state.stoppedAgentCount = count
+      case .stoppedAgentsChanged(let agents):
+        state.stoppedAgents = agents
+        let ids = Set(agents.map(\.id))
+        state.agentResumes = state.agentResumes.filter { ids.contains($0.key) }
+        return .none
+
+      case .resumeStoppedAgentsTapped(let ids):
+        return resumeStoppedAgents(ids, state: &state)
+
+      case .agentResumeFinished(let id, let failure):
+        // An agent that is back left the list with `stoppedAgentsChanged`, or leaves it soon.
+        guard let failure, state.agentResumes[id] != nil else { return .none }
+        state.agentResumes[id] = .failed(failure)
         return .none
 
       case .stoppedAgentsNoticeDismissed:
@@ -219,6 +241,19 @@ struct ActiveAgentsFeature {
         return .none
       }
     }
+  }
+
+  /// Each resume runs on its own: one that waits for an answer in its tab does not hold back the others.
+  private func resumeStoppedAgents(_ ids: [StoppedAgent.ID], state: inout State) -> Effect<Action> {
+    let known = Set(state.stoppedAgents.map(\.id))
+    let startable = ids.filter { known.contains($0) && state.agentResumes[$0] != .running }
+    for id in startable { state.agentResumes[id] = .running }
+    return .merge(
+      startable.map { id in
+        .run { [terminalClient] send in
+          await send(.agentResumeFinished(id, await terminalClient.resumeAgent(id)))
+        }
+      })
   }
 
   /// Moves the keyboard anchor to the neighbouring entry and reuses `entryTapped`

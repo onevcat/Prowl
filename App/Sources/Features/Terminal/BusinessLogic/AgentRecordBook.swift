@@ -89,10 +89,13 @@ final class AgentRecordBook {
   var restoreInbox: (String, UUID, [InboxItem.TaskVersion]) throws -> Void = { _, _, _ in }
   /// The pane of a resume hosts the agent of the record (by ID), or cannot host it any more.
   var resumeSettled: (String) -> Void = { _ in }
-  var stoppedAgentCountChanged: (Int) -> Void = { _ in }
+  var stoppedAgentsChanged: ([StoppedAgent]) -> Void = { _ in }
+  /// Resumes the agent of a record (by ID) as `agents resume` does, in the same handler: a call from the app
+  /// and one from the CLI share a resume that waits.
+  var resumeAgent: (String) async -> AgentResumeFailure? = { _ in .other }
   /// The agents that stopped when Prowl last quit and that `agents resume` can still bring back
-  /// (docs-ai 103.028). In memory only: the next launch counts its own.
-  private var stoppedAgentIDs: Set<String> = []
+  /// (docs-ai 103.028), the last started first. In memory only: the next launch has its own.
+  private(set) var stoppedAgents: [StoppedAgent] = []
   private var live: [UUID: Live] = [:]
   private var resuming: [String: Resume] = [:]
   /// The last local processes of each gone record, in memory only: a restart outlives none of them.
@@ -110,10 +113,13 @@ final class AgentRecordBook {
     self.now = now
     self.makeID = makeID
     self.processStartDate = processStartDate
-    stoppedAgentIDs = Set((store?.stoppedAgents ?? []).filter(canResume))
+    stoppedAgents = (store?.stoppedAgents ?? []).filter(canResume).compactMap { id in
+      guard let record = try? store?.agent(id: id) else { return nil }
+      return StoppedAgent(
+        id: id, profileID: record.profileID, runtime: record.runtime, worktreePath: record.worktree.path,
+        branch: record.worktree.branch, started: record.created)
+    }.sorted { $0.started > $1.started }
   }
-
-  var stoppedAgentCount: Int { stoppedAgentIDs.count }
 
   /// False in a second instance: it keeps no records.
   var isDurable: Bool { store != nil }
@@ -299,6 +305,15 @@ final class AgentRecordBook {
     return try store?.agent(id: id)
   }
 
+  /// The record IDs that `reference` can mean: the record with exactly this ID, else each one that starts
+  /// with it.
+  func recordIDs(matching reference: String) throws -> [String] {
+    guard let store else { return [] }
+    if try store.agent(id: reference) != nil { return [reference] }
+    guard reference.count >= AgentsResumeInput.minimumPrefixLength else { return [] }
+    return try store.agentIDs(withPrefix: reference)
+  }
+
   func isResuming(_ id: String) -> Bool {
     resuming[id] != nil
   }
@@ -389,7 +404,10 @@ final class AgentRecordBook {
     record.awaitingDispatches = true
     live[surfaceID] = record
     lastProcesses.removeValue(forKey: agentID)
-    if stoppedAgentIDs.remove(agentID) != nil { stoppedAgentCountChanged(stoppedAgentCount) }
+    if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
+      stoppedAgents.remove(at: index)
+      stoppedAgentsChanged(stoppedAgents)
+    }
     resuming[agentID]?.processes = []
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
     resumeSettled(agentID)

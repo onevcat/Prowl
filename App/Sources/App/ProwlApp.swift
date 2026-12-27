@@ -500,6 +500,9 @@ struct ProwlApp: App {
       },
       markNotificationsReadForSurface: { worktreeID, surfaceID in
         terminalManager.markNotificationsRead(worktreeID: worktreeID, surfaceID: surfaceID)
+      },
+      resumeAgent: { agentID in
+        await terminalManager.agentRecords.resumeAgent(agentID)
       }
     )
   }
@@ -1396,6 +1399,11 @@ struct ProwlApp: App {
     #else
       let eventsHandler = EventsCommandHandler(store: coordination)
     #endif
+    let agentResumeHandler = makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager)
+    terminalManager.agentRecords.resumeAgent = { [weak agentResumeHandler] agentID in
+      guard let agentResumeHandler else { return .other }
+      return await agentResumeHandler.resume(agentID)
+    }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
       layoutReady: { appStore.state.isLaunchLayoutReady },
@@ -1410,7 +1418,7 @@ struct ProwlApp: App {
       agentsDispatchCompleteHandler: dispatchCompleteHandler,
       agentsDispatchAbandonHandler: dispatchAbandonHandler,
       agentsWaitHandler: agentWaitHandler,
-      agentsResumeHandler: makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager),
+      agentsResumeHandler: agentResumeHandler,
       taskHandler: taskHandler,
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
