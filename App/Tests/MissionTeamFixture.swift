@@ -38,6 +38,7 @@ final class MissionTeamFixture {
 
   private var makers: [UUID: PaneMaker] = [:]
   private var shells: [UUID] = []
+  private var titles: [UUID: String] = [:]
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
@@ -79,8 +80,9 @@ final class MissionTeamFixture {
   }
 
   /// A shell that an agent made with `prowl create tab`.
-  func openShell(by pane: UUID) -> UUID {
+  func openShell(by pane: UUID, title: String = "") -> UUID {
     let shell = UUID()
+    titles[shell] = title
     makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
     shells.append(shell)
     return shell
@@ -338,7 +340,9 @@ final class MissionTeamFixture {
     MissionCloser(
       tasks: dispatches,
       panes: { [unowned self] in
-        (openPanes + shells).map { .init(id: $0, maker: makers[$0], reasons: protected[$0] ?? []) }
+        (openPanes + shells).map {
+          .init(id: $0, title: titles[$0] ?? "", maker: makers[$0], reasons: protected[$0] ?? [])
+        }
       },
       runs: { [unowned self] in workflowRuns },
       cancelRun: { [unowned self] in ended.append($0) },

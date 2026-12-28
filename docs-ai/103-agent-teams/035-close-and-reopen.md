@@ -50,8 +50,9 @@ The context menu of a worktree has **Close Missions…** while the worktree has 
 Missions is on. It opens the dialog that an archive or a delete of the worktree also opens
 ([030](030-b13a-worktree-guard.md)).
 
-- The dialog lists the Missions, the protected panes with their members and reasons, and the number of tasks, questions
-  and runs that end.
+- The dialog lists the Missions, each terminal that a member made with its title, the protected panes with their members
+  and reasons, and the number of tasks, questions and runs that end. The terminals are there also when nothing protects
+  them: a build that reports no progress shows only in this list.
 - The person confirms what the dialog shows. When a Mission, a pane or a piece of open work is new at that moment,
   nothing closes: the dialog shows the current list and says why. Work that ended in the meantime needs no new
   confirmation, because the close then ends less than the person agreed to.

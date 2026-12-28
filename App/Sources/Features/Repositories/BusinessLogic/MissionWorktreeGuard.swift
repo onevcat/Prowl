@@ -5,10 +5,18 @@ import ProwlCLIShared
 /// What the person saw before a forced close: the Missions in close order, also the children in other worktrees, and
 /// the work that ends with them.
 nonisolated struct MissionProtection: Equatable, Sendable {
+  /// A terminal that a member made. It closes with the Mission, also when nothing protects it.
+  struct Shell: Equatable, Sendable {
+    let id: UUID
+    var member: String?
+    var title = ""
+  }
+
   var worktreeIDs: [Worktree.ID] = []
   var missions: [MissionRecord] = []
   /// The open panes that close, by the ID of the Mission.
   var panes: [String: [UUID]] = [:]
+  var shells: [String: [Shell]] = [:]
   var openWork: [String: [MissionOpenWorkItem]] = [:]
   /// The list shows again, because something is new after the person read it.
   var isUpdated = false
@@ -56,7 +64,10 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
     var result = MissionProtection(worktreeIDs: ids, missions: missions)
     for mission in missions {
       let scope = try closer.scope(of: mission)
-      result.panes[mission.id] = scope.openPanes
+      result.panes[mission.id] = scope.openPanes.map(\.pane.id)
+      result.shells[mission.id] = scope.openPanes.filter(\.isShell).map {
+        .init(id: $0.pane.id, member: $0.member, title: $0.pane.title)
+      }
       // The list has the child Missions themselves.
       result.openWork[mission.id] = try closer.openWork(of: mission, in: scope).filter { $0.kind != .child }
     }

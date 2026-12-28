@@ -10,6 +10,7 @@ struct MissionCloser {
     let id: UUID
     /// False for a closed pane that Undo Close can bring back.
     var isOpen = true
+    var title = ""
     var maker: PaneMaker?
     /// Why the close confirmation protects the pane. Empty for a pane that can close.
     var reasons: [WorktreeProtectedPane.Reason] = []
@@ -22,12 +23,19 @@ struct MissionCloser {
   var cancelRun: (UUID) -> Void = { _ in }
   var closePane: (UUID) -> Void = { _ in }
 
+  struct ScopedPane {
+    let pane: Pane
+    let member: String?
+    /// A pane that a member made and that is not a place of the Mission.
+    var isShell = false
+  }
+
   /// The panes and the workflow runs that end with a Mission.
   struct Scope {
-    var panes: [(pane: Pane, member: String?)] = []
+    var panes: [ScopedPane] = []
     var runs: [UUID] = []
 
-    var openPanes: [UUID] { panes.map(\.pane).filter(\.isOpen).map(\.id) }
+    var openPanes: [ScopedPane] { panes.filter(\.pane.isOpen) }
   }
 
   private func store() throws -> CoordinationStore {
@@ -53,13 +61,13 @@ struct MissionCloser {
         case .other(_, let detail): name(MissionWorkflowPane(detail: detail)?.startedBy)
         case .coordinator, .none: nil
         }
-      scope.panes.append((pane, member))
+      scope.panes.append(.init(pane: pane, member: member))
     }
     func isMember(_ maker: PaneMaker?) -> Bool {
       maker.map { name($0.agentID) != nil || own.contains($0.surfaceID) } == true
     }
     for pane in all where !own.contains(pane.id) && isMember(pane.maker) {
-      scope.panes.append((pane, name(pane.maker?.agentID)))
+      scope.panes.append(.init(pane: pane, member: name(pane.maker?.agentID), isShell: true))
     }
     let closing = Set(scope.panes.map(\.pane.id))
     scope.runs = runs().filter { session in
@@ -73,8 +81,8 @@ struct MissionCloser {
   func openWork(of mission: MissionRecord, in scope: Scope) throws -> [MissionOpenWorkItem] {
     try store().openWorkBeforeClose(of: mission.id)
       + scope.runs.map { .init(kind: .workflow, id: $0.uuidString) }
-      + scope.panes.filter { !$0.pane.reasons.isEmpty }.map { pane, member in
-        .init(kind: .pane, member: member, id: pane.id.uuidString, reasons: pane.reasons)
+      + scope.panes.filter { !$0.pane.reasons.isEmpty }.map {
+        .init(kind: .pane, member: $0.member, id: $0.pane.id.uuidString, reasons: $0.pane.reasons)
       }
   }
 
@@ -121,8 +129,8 @@ struct MissionCloser {
     let scopes = try missions.map(scope)
     try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
     scopes.flatMap(\.runs).forEach(cancelRun)
-    for (pane, _) in scopes.flatMap(\.panes) { closePane(pane.id) }
-    return scopes.flatMap(\.openPanes)
+    for entry in scopes.flatMap(\.panes) { closePane(entry.pane.id) }
+    return scopes.flatMap(\.openPanes).map(\.pane.id)
   }
 
   private static let advice =

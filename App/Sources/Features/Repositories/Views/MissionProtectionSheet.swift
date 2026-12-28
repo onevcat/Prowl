@@ -56,6 +56,7 @@ struct MissionProtectionSheet: ViewModifier {
         ForEach(protection.missions, id: \.id) { mission in
           MissionProtectionRow(
             mission: mission, paneCount: protection.panes[mission.id, default: []].count,
+            shells: protection.shells[mission.id, default: []],
             openWork: protection.openWork[mission.id, default: []])
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -68,6 +69,7 @@ struct MissionProtectionSheet: ViewModifier {
 private struct MissionProtectionRow: View {
   let mission: MissionRecord
   let paneCount: Int
+  let shells: [MissionProtection.Shell]
   let openWork: [MissionOpenWorkItem]
 
   var body: some View {
@@ -78,12 +80,21 @@ private struct MissionProtectionRow: View {
       } else {
         Text("Panes: \(paneCount)")
       }
+      ForEach(shells, id: \.id) { shell in
+        Label(shellText(shell), systemImage: "terminal").lineLimit(1).truncationMode(.middle)
+      }
       ForEach(openWork.filter { $0.kind == .pane }, id: \.id) { pane in
         Label(paneText(pane), systemImage: "exclamationmark.triangle")
       }
       if let cancelled { Text(cancelled) }
       Text(verbatim: "\(mission.id) · \(mission.worktree.path)").foregroundStyle(.secondary)
     }
+  }
+
+  private func shellText(_ shell: MissionProtection.Shell) -> String {
+    let member = shell.member ?? String(localized: "a member")
+    guard !shell.title.isEmpty else { return String(localized: "Terminal of \(member)") }
+    return String(localized: "Terminal of \(member): \(shell.title)")
   }
 
   private func paneText(_ pane: MissionOpenWorkItem) -> String {

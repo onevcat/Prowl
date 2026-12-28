@@ -238,11 +238,12 @@ struct MissionCloseTests {
     let seen = try #require(try guardClient.protection(for: [worktree]))
     #expect(seen.panes == [team.mission: [team.lead, team.dev]] && !seen.isUpdated)
 
-    let shell = fixture.openShell(by: team.dev)
+    let shell = fixture.openShell(by: team.dev, title: "npm run build")
     fixture.protected[shell] = [.longRunningCommand]
     let updated = try #require(try guardClient.close(seen))
     #expect(updated.isUpdated && fixture.ended.isEmpty)
     #expect(updated.openWork[team.mission]?.last?.member == "dev-1")
+    #expect(updated.shells == [team.mission: [.init(id: shell, member: "dev-1", title: "npm run build")]])
 
     // Work that ended, or a different reason for the same pane, is no surprise.
     fixture.protected = [shell: [.recentInput]]

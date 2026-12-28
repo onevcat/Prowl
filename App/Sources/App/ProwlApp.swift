@@ -385,7 +385,8 @@ struct ProwlApp: App {
           let protected = state.archiveCloseCheck().protectedPanes.map(cliProtectedPane)
           return state.surfaces.values.map { surface in
             MissionCloser.Pane(
-              id: surface.id, maker: surface.maker,
+              id: surface.id, title: state.paneTitle(surfaceID: surface.id, fallbackTabTitle: ""),
+              maker: surface.maker,
               reasons: protected.first { $0.id == surface.id.uuidString }?.reasons ?? [])
           }
         }
