@@ -46,6 +46,26 @@ struct MissionTeamTests {
       ])
   }
 
+  @Test func aStartNamesEachSeatThatCanStopAtATrustQuestion() async throws {
+    let team = try MissionTeamFixture(runtime: .claude)
+    #expect(try await team.start(from: team.person).warnings.isEmpty)
+    let other = try MissionTeamFixture(runtime: .claude)
+    other.trustQuestion = .oncePerRepository(root: "/work/repo")
+    let payload = try await other.start(from: other.person)
+    // Both seats use one Profile. The question does not stop the start.
+    let warning = try #require(payload.warnings.first)
+    #expect(payload.warnings.count == 1 && payload.mission.state == .running)
+    #expect(warning.code == "FOLDER_NOT_TRUSTED")
+    #expect(warning.message.contains("seats: lead, dev") && warning.message.contains("/work/repo"))
+  }
+
+  @Test func eachMemberLaunchIsMarked() async throws {
+    let team = try MissionTeamFixture()
+    let payload = try await team.start(from: team.person)
+    _ = try await team.assign("dev", "Fix it", from: team.pane(of: "lead", in: payload.mission.id))
+    #expect(team.launches.count == 2 && team.launches.allSatisfy(\.startsMember))
+  }
+
   @Test func aRuntimeWithASystemPromptOptionGetsTheCardAsAFile() async throws {
     let team = try MissionTeamFixture(runtime: .claude)
     let payload = try await team.start(from: team.person)

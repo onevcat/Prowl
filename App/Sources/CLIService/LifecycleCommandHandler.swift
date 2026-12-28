@@ -29,6 +29,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   let resume: CLIProfileResume?
   /// Only for the launch of a member of a Mission.
   var systemPromptFile: URL?
+  /// The agent becomes a member of a Mission, so Prowl must be able to identify its commands.
+  var startsMember = false
   /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
   var firstText: String?
 

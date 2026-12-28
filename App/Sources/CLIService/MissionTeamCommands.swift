@@ -13,6 +13,8 @@ final class MissionTeamCommands {
     var createWorktree: @MainActor (WorktreeCreateInput, CLICommandContext) async -> CommandResponse
     var resolvePane: @MainActor (UUID) -> TabResolvedTarget?
     var currentBinding: @MainActor (TabResolvedTarget) throws -> AgentDispatchBinding
+    /// The folder trust question that can stop a launch of the Profile in the worktree.
+    var trustQuestion: @MainActor (AgentProfile, MissionWorktree) -> FolderTrustQuestion?
     var assign:
       @MainActor (TabResolvedTarget, () -> Result<AgentDispatchSnapshot, any Error>) async -> Result<
         AgentDispatchCommandPayload, CommandFailure
@@ -90,8 +92,7 @@ final class MissionTeamCommands {
     }
     do {
       let (mission, launchWarnings) = try await startLead(
-        input, parent: parent, seats: profiles.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
-        profile: leadProfile, target: target)
+        input, parent: parent, seats: profiles, profile: leadProfile, target: target)
       return try payload(mission, warnings: warnings + launchWarnings)
     } catch {
       throw keeping(created, Self.failure(error))
@@ -99,7 +100,8 @@ final class MissionTeamCommands {
   }
 
   private func startLead(
-    _ input: MissionStartInput, parent: MissionParent, seats: [MissionSeat], profile: AgentProfile,
+    _ input: MissionStartInput, parent: MissionParent, seats: [(seat: String, profile: AgentProfile)],
+    profile: AgentProfile,
     target: TabResolvedTarget
   ) async throws -> (MissionRecord, [MissionWarning]) {
     guard let worktree = environment.worktree(target.worktreeID) else { throw MissionRefusal.worktreeMissing }
@@ -108,7 +110,8 @@ final class MissionTeamCommands {
     }
     let reservation = try store.registerMission(
       MissionRegistration(
-        id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent, seats: seats,
+        id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
+        seats: seats.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
         protocolText: input.protocolText))
     guard let place = reservation.lead else { return (reservation.mission, []) }
     let mission = reservation.mission
@@ -118,9 +121,10 @@ final class MissionTeamCommands {
     if let brief = input.brief {
       request.task = { [unowned self] in (try self.brief(of: mission), body: brief) }
     }
-    let warnings: [MissionWarning]
+    // Before the launch, because the runtime can write its settings when it starts.
+    var warnings = trustWarnings(seats, in: mission.worktree)
     do {
-      warnings = try await launcher.launch(request).warnings
+      warnings += try await launcher.launch(request).warnings
     } catch {
       store.removeMissionFiles(mission.id)
       throw error
@@ -128,6 +132,28 @@ final class MissionTeamCommands {
     guard let started = try store.mission(id: mission.id) else { throw MissionRefusal.notFound }
     return (started, warnings)
   }
+
+  /// A member that waits for the answer to a folder trust question does no work, and nothing else tells the person.
+  private func trustWarnings(
+    _ seats: [(seat: String, profile: AgentProfile)], in worktree: MissionWorktree
+  ) -> [MissionWarning] {
+    var checked: Set<UUID> = []
+    return seats.map(\.profile).filter { checked.insert($0.id).inserted }.compactMap { profile in
+      guard let question = environment.trustQuestion(profile, worktree) else { return nil }
+      let names = seats.filter { $0.profile.id == profile.id }.map(\.seat).joined(separator: ", ")
+      let runtime = AgentRuntimeAdapterRegistry.profileAdapter(for: profile.runtime)?.displayName ?? profile.name
+      var message = "\(runtime) can stop at its folder trust question (Profile “\(profile.name)”, seats: \(names)). "
+      switch question {
+      case .oncePerRepository(let root):
+        message += "Start it one time in \(root) and trust the folder, or answer in the pane of the member."
+      case .perFolder:
+        message += "It asks in each new worktree. Answer in the pane of the member."
+      }
+      return MissionWarning(code: Self.trustWarningCode, message: message)
+    }
+  }
+
+  private static let trustWarningCode = "FOLDER_NOT_TRUSTED"
 
   /// A failed start does not delete a worktree: it can have the result of a setup script.
   private func keeping(_ worktree: String?, _ failure: CommandFailure) -> CommandFailure {

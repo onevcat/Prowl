@@ -23,6 +23,7 @@ final class MissionTeamFixture {
 
   let person = UUID()
   var fault: Fault?
+  var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
@@ -292,6 +293,7 @@ final class MissionTeamFixture {
         createWorktree: { [unowned self] _, _ in makeNewWorktree() },
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
+        trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1) }))
     router = CLICommandRouter(
