@@ -221,11 +221,12 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
 - **A member that Prowl cannot identify.** A member launch must give a process that Prowl can
   identify. For Codex 0.156 and later this is `--no-daemon`: today Prowl adds it only when the
   version check answers in time, and a member launch fails if Prowl cannot add it. For a
-  runtime whose commands lose their process ancestry, a member has a token in its launch
-  environment. The token names one member and one launch, a new launch revokes it, and it never
-  overrides a caller that Prowl identified. Prowl does not accept it from the shared Codex
-  daemon, because the environment of that process belongs to the terminal that started it. An
-  agent that the person started and that Prowl cannot identify cannot start a Mission; the
+  command that lost its process ancestry, Prowl uses the session of the process. When this shows
+  no pane, a token in the launch environment of a member gives the caller the limits of that
+  member and none of its authority, because each process of the user can read it. The token names
+  one member and one launch, a new launch revokes it, and it never overrides a caller that
+  Prowl identified. Prowl does not accept it from the shared Codex daemon, because the
+  environment of that process belongs to the terminal that started it. An agent that the person started and that Prowl cannot identify cannot start a Mission; the
   error says how to correct this (start it from a profile, or restart it with `--no-daemon`).
 - Prowl does not adapt keys to a runtime and does not wait for a turn end. It records three
   states for each item: queued, delivered, read.
