@@ -2047,13 +2047,6 @@ class MissionReplay(InboxCommands):
         require(before not in [item["pane"]["id"] for item in self.app.run("list")["items"]], "The last pane is open")
         return result, member["pane_id"]
 
-    def end_turn(self, member):
-        self.write_script(member, "end", [["state", "done"]])
-        self.after_local_edit(member)
-        self.app.send(self.panes[member], "end")
-        self.last_send[member] = time.monotonic()
-        self.state(member, "done")
-
     def dismiss(self, name, force):
         """A submission does not keep the member, but nobody can return it then."""
         pane, agent = self.panes[name], self.agent_ids[name]
