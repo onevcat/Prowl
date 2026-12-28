@@ -246,6 +246,37 @@ struct MissionSessionTests {
     #expect(!line.contains("agents --gone"))
   }
 
+  /// The same work for a member and for an agent outside the open Mission. The first try meets a draft.
+  @Test(arguments: [true, false])
+  func onlyAMemberReadsItsMessagesBeforeItsTasks(isMember: Bool) async throws {
+    let setup = try await makeTeam()
+    let (team, giver) = (setup.team, setup.parent)
+    let pane = isMember ? setup.lead : try team.openAgent("peer")
+    let agent = isMember ? "lead" : "peer"
+    let task = try team.holdTask(in: pane, from: giver)
+    _ = try team.store.ask(id: "q1", from: (giver, "root"), to: agent, taskID: nil, text: "Which?")
+    var lines: [String] = []
+    var hasDraft = true
+    team.queue.attempt = { message in
+      defer { hasDraft = false }
+      if hasDraft { return .hold }
+      if message.target == pane.uuidString { lines.append(message.text) }
+      return .delivered
+    }
+    try team.queue.restoreInbox(agent, at: pane, moved: [.init(id: task, assignment: 1, submission: nil)])
+    await team.queue.flushAll()
+    #expect(lines.isEmpty)
+    await team.queue.flushAll()
+    let work =
+      "[Prowl] Task \(task). Read with prowl task read \(task). Only start work if the state is pending. "
+      + "Finish with prowl task done \(task) --assignment 1 --summary \"<result>\" "
+      + "or prowl task fail \(task) --assignment 1 --summary \"<reason>\"."
+    let read = "[Prowl] Run prowl inbox read q1."
+    // The line of the other agent is the one of the released version.
+    let parts = (isMember ? [read, work] : [work, read]) + ["[Prowl] Still open: Answer question q1."]
+    #expect(lines.first == parts.joined(separator: " "))
+  }
+
   @Test func aReplacedWorktreeGetsNoSession() async throws {
     let setup = try await makeTeam()
     let (team, lead) = (setup.team, setup.lead)

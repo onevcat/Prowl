@@ -51,9 +51,11 @@ struct AgentRecovery: Equatable {
     }
   }
 
-  func line(silent: [Message]) -> String? {
-    var parts = tasks.map(\.text)
+  /// A message can change the work of a member of a Mission, so it reads its messages before its tasks. An agent that
+  /// gets them after a task does the task and forgets them. Other agents keep the order of the released version.
+  func line(silent: [Message], readsFirst: Bool) -> String? {
     let reads = (inbox + silent).map(\.id)
+    var parts = tasks.map(\.text)
     var digest: [String] = []
     for item in obligations {
       switch item.kind {
@@ -88,7 +90,11 @@ struct AgentRecovery: Equatable {
           + "Ask before resuming an agent whose pane the user closed.")
     }
     guard !parts.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
-    if !reads.isEmpty { parts.append(InboxPointer.line(reads) + (digest.isEmpty ? "" : ".")) }
+    if !reads.isEmpty {
+      let index = readsFirst ? 0 : parts.count
+      let isLast = index == parts.count && digest.isEmpty
+      parts.insert(InboxPointer.line(reads) + (isLast ? "" : "."), at: index)
+    }
     if !digest.isEmpty { parts.append("[Prowl] Still open: " + digest.joined(separator: " ")) }
     return parts.joined(separator: " ")
   }

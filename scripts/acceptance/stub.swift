@@ -132,6 +132,10 @@ final class Stub {
       commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
     }
     var trigger = String(text.prefix { !$0.isNewline })
+    // A recovered agent gets its unread items before its tasks, in one line.
+    if trigger.hasPrefix("[Prowl] Run prowl inbox read "), let task = trigger.range(of: ". [Prowl] Task ") {
+      trigger = String(trigger[task.lowerBound...].dropFirst(2))
+    }
     // The runner controls when to read. An explicit script can try a forged ID.
     if (trigger.hasPrefix("[Prowl] Run prowl inbox read ") || trigger.hasPrefix("[Prowl] Still open: ")),
       commands[trigger] == nil

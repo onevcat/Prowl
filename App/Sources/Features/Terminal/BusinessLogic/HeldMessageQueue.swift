@@ -512,15 +512,17 @@ final class HeldMessageQueue {
     guard let store else { return false }
     let target = message.target
     let current: AgentRecovery
+    let isMember: Bool
     do {
       current = try pending.pendingAssignments(in: tasks)
         .current(store: store, hasBackgroundWork: background.contains(target))
+      isMember = try store.openMissionMember(agentID: current.owner) != nil
     } catch {
       heldMessageLogger.warning("Could not recheck the agent's obligations.", error: error)
       return false
     }
     let silent = silentNotices(for: target)
-    guard let text = current.line(silent: silent) else {
+    guard let text = current.line(silent: silent, readsFirst: isMember) else {
       removeFirst(of: target)
       return true
     }
