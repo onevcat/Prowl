@@ -81,9 +81,15 @@ private struct MissionProtectionRow: View {
         Text("Panes: \(paneCount)")
       }
       ForEach(shells, id: \.id) { shell in
-        Label(shellText(shell), systemImage: "terminal").lineLimit(1).truncationMode(.middle)
+        let reasons = protectedPanes.first { $0.id == shell.id.uuidString }.map(reasonText)
+        Label {
+          Text(shellText(shell)).lineLimit(1).truncationMode(.middle)
+          if let reasons { Text(reasons).foregroundStyle(.secondary) }
+        } icon: {
+          Image(systemName: reasons == nil ? "terminal" : "exclamationmark.triangle").accessibilityHidden(true)
+        }
       }
-      ForEach(openWork.filter { $0.kind == .pane }, id: \.id) { pane in
+      ForEach(protectedPanes.filter { pane in !shells.contains { $0.id.uuidString == pane.id } }, id: \.id) { pane in
         Label(paneText(pane), systemImage: "exclamationmark.triangle")
       }
       if let cancelled { Text(cancelled) }
@@ -97,14 +103,20 @@ private struct MissionProtectionRow: View {
     return String(localized: "Terminal of \(member): \(shell.title)")
   }
 
-  private func paneText(_ pane: MissionOpenWorkItem) -> String {
-    let reasons = (pane.reasons ?? []).map { reason in
+  private var protectedPanes: [MissionOpenWorkItem] { openWork.filter { $0.kind == .pane } }
+
+  private func reasonText(_ pane: MissionOpenWorkItem) -> String {
+    (pane.reasons ?? []).map { reason in
       switch reason {
       case .recentInput: String(localized: "recent input")
       case .agentActive: String(localized: "an agent is working or waiting")
       case .longRunningCommand: String(localized: "a command is running")
       }
     }.joined(separator: ", ")
+  }
+
+  private func paneText(_ pane: MissionOpenWorkItem) -> String {
+    let reasons = reasonText(pane)
     guard let member = pane.member else { return String(localized: "A pane has unfinished work: \(reasons)") }
     return String(localized: "\(member): \(reasons)")
   }
