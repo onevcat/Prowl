@@ -103,8 +103,8 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeInUse(let missions):
       CommandFailure(
         CLIErrorCode.missionWorktreeInUse,
-        "The worktree belongs to the Mission \(missions.joined(separator: ", ")). A Mission keeps its worktree until it "
-          + "is closed, also when it is completed, and this version of Prowl cannot close one. Use --new-worktree.")
+        "The worktree belongs to the Mission \(missions.joined(separator: ", ")). A Mission keeps its worktree until "
+          + "it is closed, also when it is completed, and this version of Prowl cannot close one. Use --new-worktree.")
     case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
