@@ -46,7 +46,7 @@ looks in this order when the connection opens:
 1. **The process tree** of the caller.
 2. **The session of the caller.** A process keeps its session when its parent ends. The leader of the session of a shell
    is the login process of its pane, so the process tree of the leader shows the pane. The leader must be alive and
-   must be older than the caller. The caller is then in that pane, with the same rights and limits as a command in the tree.
+   must not be younger than the caller. The caller is then in that pane, with the same rights and limits as a command in the tree.
 3. **The member token**, for the limits only.
 
 This order is the same with no Mission: a detached command belongs to the pane that it came from.
