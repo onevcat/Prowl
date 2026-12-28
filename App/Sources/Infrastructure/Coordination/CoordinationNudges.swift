@@ -107,6 +107,12 @@ extension CoordinationStore {
     let asked = """
       EXISTS (SELECT 1 FROM questions q WHERE q.task_id = d.id AND q.asker = ?1 AND q.state = 'open')
       """
+    // The same, about a task that serves this one. The giver of that task holds this one, so one level is sufficient.
+    let askedBelow = """
+      EXISTS (
+        SELECT 1 FROM questions q JOIN dispatches s ON s.id = q.task_id
+        WHERE json_extract(s.binding, '$.task.serves') = d.id AND q.asker = ?1 AND q.state = 'open')
+      """
     return try database.run(
       """
       WITH owed(kind, record, version, excused, position) AS (
@@ -123,7 +129,7 @@ extension CoordinationStore {
           AND json_extract(d.binding, '$.task.decision') IS NULL AND \(Self.followsTask)
         UNION ALL
         SELECT 'held', d.id, json_extract(d.binding, '$.task.assignment'),
-          ?2 = '1' OR \(asked) OR EXISTS (
+          ?2 = '1' OR \(asked) OR \(askedBelow) OR EXISTS (
             SELECT 1 FROM dispatches s
             WHERE s.state = 'pending' AND json_extract(s.binding, '$.task.serves') = d.id
               AND COALESCE(json_extract(s.binding, '$.agent_id'), '') != ?1), d.rowid
@@ -217,7 +223,8 @@ extension CoordinationStore {
         recipient: agent, item: item, body: NudgeText.held(id: id, assignment: task.assignment))
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
-    let submission = TaskChange.submissionBody(id: id, submission: number, answer: answer, summary: summary)
+    let submission = TaskChange.submissionBody(
+      id: id, submission: number, returns: task.returns, answer: answer, summary: summary)
     return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
   }
 

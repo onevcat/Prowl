@@ -321,6 +321,7 @@ holds more than one task, or an agent has more than one open task, the command m
 - **Excused.** An obligation is excused only while a linked thing of a different party is open:
   - a held task, while a task that serves it is held by someone else or is in a gate;
   - a held task or an adjudication, while a question about it is open;
+  - a held task, while a question of its holder about a task that serves it is open;
   - a question to answer, while the forwarded question is open;
   - a held task, while the holder has open background work. Prowl cannot know which task a shell
     job serves, so this excuses all held tasks, but never an adjudication or a reply. The reason
@@ -862,6 +863,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [A5c follow-up](022-nudges.md#follow-up-a-question-about-the-work-below) (#1337). A question
+  about a task also excuses the task that it serves. The return limit counts returns, not submissions.
 - 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a
   decision and a buffered hook from current evidence.
 - 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#1338). The tables, the states, the limits and the
