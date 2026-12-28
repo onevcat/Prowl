@@ -61,6 +61,15 @@ struct MissionStoreTests {
     // The agent of the member ended, and a shell is left.
     store.endMissionLaunch(at: panes.dev, reason: .agentExit, pendingWrites: writes)
     #expect(try store.missionPlace(at: panes.dev)?.party.agentID == "a-dev")
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == true)
+    // The member runs again in a new pane: the old pane keeps the limits and loses the authority.
+    let member = try #require(try store.missionMember(agentID: "a-dev"))
+    let relaunch = try store.reserve([.relaunch(memberID: member.id)], in: "m1")
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == false)
+    let newPane = UUID()
+    try store.bind(relaunch[0], to: newPane, agentID: "a-dev")
+    #expect(try store.missionPlace(at: newPane)?.isItself == true)
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == false)
   }
 
   @Test func aFailedStartLeavesNothing() throws {

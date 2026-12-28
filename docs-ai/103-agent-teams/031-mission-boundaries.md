@@ -17,7 +17,8 @@ side, each command works as before.
 
 1. The connection of Remote Mirror is the person. It has its own origin in `CLICommandContext`. Before,
    it looked the same as a socket caller whose process Prowl could not read.
-2. A pane that is a member speaks for the member, also after its agent stopped.
+2. The current pane of a member speaks for the member, also after its agent stopped. When the member
+   starts again in a new pane, the earlier pane has its limits and none of its authority.
 3. A pane that an agent made speaks for that agent. When that agent is a member, the pane has its limits
    and none of its authority: each checked command is refused there. An agent that a member starts in such
    a pane does not get out of the limits of the member. Other agents do not reach such a pane.

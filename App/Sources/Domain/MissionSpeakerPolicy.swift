@@ -26,8 +26,9 @@ nonisolated struct MissionParty: Sendable, Equatable {
 nonisolated enum MissionCaller: Sendable, Equatable {
   /// The phone, or the CLI in a Prowl pane that has no agent and that no agent made.
   case person
-  /// `isItself` is false in a pane that the agent made. Such a pane of a member has the limits
-  /// of the member and none of its authority: it does not speak, start, or settle anything.
+  /// `isItself` is false in a pane that the agent made, and in the pane of an earlier launch of a
+  /// member. Such a pane of a member has the limits of the member and none of its authority: it
+  /// does not speak, start, or settle anything.
   case agent(MissionParty, isItself: Bool)
   /// Prowl does not assume that an unknown caller is the person.
   case unknown
@@ -90,7 +91,9 @@ nonisolated enum MissionSpeakerPolicy {
     _ action: MissionSpeakerAction, from sender: MissionParty, isItself: Bool, to target: MissionTarget?
   ) -> MissionBoundaryRefusal? {
     if sender.membership != nil, !isItself {
-      return .init(message: "A member of a Mission made this pane. Run the command in the pane of the member itself.")
+      return .init(
+        message: "This pane belongs to a member of a Mission. Run the command in the current pane of the member itself."
+      )
     }
     switch action {
     case .startAgent:

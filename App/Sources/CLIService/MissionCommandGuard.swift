@@ -12,7 +12,7 @@ nonisolated struct PaneMaker: Sendable, Equatable {
   @TaskLocal static var current: PaneMaker?
 }
 
-/// `isItself` is false for a pane that belongs to a Mission and is not the pane of a member.
+/// `isItself` is false for a pane that belongs to a Mission and is not the current pane of a member.
 nonisolated struct MissionPanePlace: Sendable, Equatable {
   let party: MissionParty
   var isItself = true
@@ -162,7 +162,8 @@ extension CoordinationStore {
   func missionPlace(at pane: UUID) throws -> MissionPanePlace? {
     switch try missionPane(at: pane) {
     case .member(let member):
-      return .init(party: try party(of: member))
+      // The pane of an earlier launch keeps the limits of the member, and only its current pane acts for it.
+      return .init(party: try party(of: member), isItself: member.pane == pane)
     case .other(let missionID, _):
       return .init(
         party: .init(agentID: inboxOwner(at: pane), membership: .init(missionID: missionID)), isItself: false)
