@@ -33,6 +33,13 @@ final class AgentResumeCommandHandler: CommandHandler {
   typealias Launch =
     @MainActor (AgentProfile, Worktree, CLIProfileResume) async -> Result<UUID, CLIProfileLaunchFailure>
 
+  /// The parts of a resume that come from the Mission of a member: `prowl mission assign <member> --resume`.
+  struct MemberLaunch {
+    /// A member can change the branch, so the record does not identify the worktree.
+    let worktree: @MainActor () -> WorktreeCheck
+    let launch: Launch
+  }
+
   /// One launch that waits for its agent, and every call that waits for it.
   private final class Attempt {
     let record: AgentRecord
@@ -81,8 +88,9 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let dispatchesSettle: @MainActor (String) -> Bool
   /// True while a process of the gone agent (by ID) still runs: a closed pane does not end its agent at once.
   private let agentProcessRuns: @MainActor (String) -> Bool
-  /// True for a member of a Mission that is not closed. Its pane, its card and its place come from the Mission.
-  private let isMissionMember: @MainActor (String) throws -> Bool
+  /// The place of the agent in a Mission that is not closed. Its pane, its card and its limits come from there, so
+  /// only the Mission resumes it.
+  private let missionMember: @MainActor (String) throws -> MissionMember?
   private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
   /// In memory only, by agent ID: after a restart the record is gone and resumes as usual.
@@ -99,7 +107,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     settleDispatches: @escaping @MainActor (String) -> Void = { _ in },
     dispatchesSettle: @escaping @MainActor (String) -> Bool = { _ in false },
     agentProcessRuns: @escaping @MainActor (String) -> Bool = { _ in false },
-    isMissionMember: @escaping @MainActor (String) throws -> Bool = { _ in false },
+    missionMember: @escaping @MainActor (String) throws -> MissionMember? = { _ in nil },
     layoutReady: @escaping @MainActor () -> Bool = { true },
     clock: any Clock<Duration> = ContinuousClock()
   ) {
@@ -113,7 +121,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.settleDispatches = settleDispatches
     self.dispatchesSettle = dispatchesSettle
     self.agentProcessRuns = agentProcessRuns
-    self.isMissionMember = isMissionMember
+    self.missionMember = missionMember
     self.layoutReady = layoutReady
     self.clock = clock
     records.resumeSettled = { [weak self] in self?.settleWithoutCaller($0) }
@@ -130,11 +138,18 @@ final class AgentResumeCommandHandler: CommandHandler {
         envelope: CommandEnvelope(output: .json, command: .agentsResume(AgentsResumeInput(agentID: agentID)))))
   }
 
-  // swiftlint:disable:next cyclomatic_complexity
   func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .agentsResume(let input) = envelope.command else {
       return failure(code: CLIErrorCode.invalidArgument, message: "Invalid command.")
     }
+    return await resume(input, member: nil, context: context)
+  }
+
+  // Two calls for a member share a resume that waits, as with `agents resume`.
+  // swiftlint:disable:next cyclomatic_complexity
+  func resume(
+    _ input: AgentsResumeInput, member: MemberLaunch?, context: CLICommandContext
+  ) async -> CommandResponse {
     guard (1...AgentsResumeInput.maximumTimeoutSeconds).contains(input.timeoutSeconds) else {
       return failure(
         code: CLIErrorCode.invalidArgument,
@@ -157,7 +172,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       timeoutMilliseconds -= Self.pollMilliseconds
     }
     let record: AgentRecord
-    switch find(input.agentID) {
+    switch find(input.agentID, isMemberResume: member != nil) {
     case .found(let value): record = value
     case .refused(let response): return response
     }
@@ -165,10 +180,14 @@ final class AgentResumeCommandHandler: CommandHandler {
     else {
       return failure(
         code: CLIErrorCode.agentResumeUnsupported,
-        message: "The runtime '\(record.runtime)' of the agent has no resume form. The giver can use prowl task move.")
+        message: "The runtime '\(record.runtime)' of the agent has no resume form. "
+          + (member == nil ? "The giver can use prowl task move." : "Use --new for a new session with its open tasks."))
     }
     guard let sessionID = record.sessionID else {
-      return refused(.sessionUnknown, "Prowl never knew the session of the agent with exact confidence.")
+      return refused(
+        .sessionUnknown,
+        "Prowl never knew the session of the agent with exact confidence."
+          + (member == nil ? "" : " Use --new for a new session with its open tasks."))
     }
     if let attempt = attempts[record.id] {
       if let refusal = suspensionRefusal(for: attempt) { return refusal }
@@ -196,7 +215,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       return refused(.resuming, "Another call resumes this agent now.")
     }
     let found: Worktree
-    switch launchTarget(of: record, runtime: runtime) {
+    switch launchTarget(of: record, runtime: runtime, member: member) {
     case .ready(_, let worktree): found = worktree
     case .refused(let response): return response
     }
@@ -218,13 +237,14 @@ final class AgentResumeCommandHandler: CommandHandler {
     if let response = processRefusal(record, caller: caller) ?? lastPaneRefusal(of: record) { return response }
     let profile: AgentProfile
     let target: Worktree
-    switch launchTarget(of: record, runtime: runtime) {
+    switch launchTarget(of: record, runtime: runtime, member: member) {
     case .ready(let currentProfile, let worktree): (profile, target) = (currentProfile, worktree)
     case .refused(let response): return response
     }
 
     let surfaceID: UUID
-    switch await launch(profile, target, CLIProfileResume(agentID: record.id, sessionID: sessionID)) {
+    let resume = CLIProfileResume(agentID: record.id, sessionID: sessionID)
+    switch await (member?.launch ?? launch)(profile, target, resume) {
     case .success(let value): surfaceID = value
     case .failure(.invalidArgument(let message)), .failure(.createFailed(let message)):
       return failed(cause: "launch-failed", pane: nil, message: message)
@@ -242,7 +262,7 @@ final class AgentResumeCommandHandler: CommandHandler {
   }
 
   /// The record that `reference` names: its ID, or the first characters of it when they are unique.
-  private func find(_ reference: String) -> Lookup {
+  private func find(_ reference: String, isMemberResume: Bool) -> Lookup {
     let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
     do {
       let matches = try records.recordIDs(matching: reference)
@@ -260,11 +280,13 @@ final class AgentResumeCommandHandler: CommandHandler {
             message: "No agent record has the ID '\(reference)'. Give the full ID or at least its first "
               + "\(AgentsResumeInput.minimumPrefixLength) characters."))
       }
-      if try isMissionMember(record.id) {
+      if !isMemberResume, let member = try missionMember(record.id) {
         return .refused(
           failure(
             code: CLIErrorCode.agentResumeUnsupported,
-            message: "The agent is a member of a Mission. This version of Prowl cannot resume a member yet."))
+            message: "The agent is the member \(member.name) of the Mission \(member.missionID). "
+              + (member.isLead ? "Its parent or the person" : "The lead of the Mission")
+              + " can run \(member.assignCommand) --resume."))
       }
       return .found(record)
     } catch {
@@ -301,7 +323,7 @@ final class AgentResumeCommandHandler: CommandHandler {
         return failed(
           cause: "timeout", pane: attempt.surfaceID,
           message: "The new pane did not host the agent of the record in time. Prowl still waits for the agent in "
-            + "that pane, so look there for a prompt. To continue to wait, run prowl agents resume \(agentID) again. "
+            + "that pane, so look there for a prompt. To continue to wait, run \(resumeCommand(agentID)) again. "
             + "To give up, close the pane.")
       }
       guard await sleep() else { return failure(code: CLIErrorCode.timeout, message: "The resume was cancelled.") }
@@ -399,7 +421,12 @@ final class AgentResumeCommandHandler: CommandHandler {
   private func suspensionMessage(_ id: String, pid: pid_t) -> String {
     "The agent process (PID \(pid)) is suspended and has not exited. "
       + "Use fg in its pane to continue the process. This does not restore the agent identity. "
-      + "End the process before running prowl agents resume \(id)."
+      + "End the process before running \(resumeCommand(id))."
+  }
+
+  private func resumeCommand(_ id: String) -> String {
+    // The text only helps, so a store that cannot be read does not change the result.
+    ((try? missionMember(id)) ?? nil).map { $0.assignCommand + " --resume" } ?? "prowl agents resume \(id)"
   }
 
   private func processStillPresent(_ id: String, _ process: LocalProcessGeneration) -> CommandResponse {
@@ -407,7 +434,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       process.isStopped
       ? suspensionMessage(id, pid: process.pid)
       : "The previous agent process (PID \(process.pid)) has not exited. "
-        + "End that process, then run prowl agents resume \(id)."
+        + "End that process, then run \(resumeCommand(id))."
     return failure(
       code: CLIErrorCode.agentResumeRefused, message: message,
       details: AgentsResumeErrorDetails(reason: Refusal.live.rawValue, pid: process.pid))
@@ -425,7 +452,9 @@ final class AgentResumeCommandHandler: CommandHandler {
   }
 
   /// The Profile and the worktree of the record as they are now.
-  private func launchTarget(of record: AgentRecord, runtime: AgentProfileRuntime) -> LaunchTarget {
+  private func launchTarget(
+    of record: AgentRecord, runtime: AgentProfileRuntime, member: MemberLaunch?
+  ) -> LaunchTarget {
     guard let profile = profile(record.profileID) else {
       return .refused(refused(.profileDeleted, "The Profile of the agent no longer exists."))
     }
@@ -433,7 +462,7 @@ final class AgentResumeCommandHandler: CommandHandler {
       return .refused(
         refused(.runtimeChanged, "The Profile now runs '\(profile.runtime.rawValue)', not '\(record.runtime)'."))
     }
-    switch worktree(record.worktree) {
+    switch member?.worktree() ?? worktree(record.worktree) {
     case .ready(let worktree):
       return .ready(profile, worktree)
     case .missing:

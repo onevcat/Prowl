@@ -129,7 +129,7 @@ final class MissionCommandTests: XCTestCase {
     for text in [
       try encoded("mission.start", started),
       try encoded("mission.start", MissionStartPayload(mission: mission(parent: nil), brief: nil)),
-      try encoded("mission.assign", assigned), try encoded("mission.report", reported),
+      try encoded("mission.assign", assigned), try encoded("mission.assign", resumed), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
     ] {
       XCTAssertTrue(try schema.validate(instance: text).isValid, text)
@@ -137,6 +137,10 @@ final class MissionCommandTests: XCTestCase {
       XCTAssertNotEqual(extra, text)
       XCTAssertFalse(try schema.validate(instance: extra).isValid)
     }
+    let assignment = try encoded("mission.assign", assigned)
+    let partial = assignment.replacingOccurrences(of: #""status":"delivered","#, with: "")
+    XCTAssertNotEqual(partial, assignment)
+    XCTAssertFalse(try schema.validate(instance: partial).isValid)
     let failure = CommandResponse(
       ok: false, command: "mission.status", schemaVersion: "prowl.cli.mission.status.v1",
       error: CommandError(code: CLIErrorCode.missionsDisabled, message: "off"))
@@ -159,12 +163,41 @@ final class MissionCommandTests: XCTestCase {
       ])
   }
 
-  private let assigned = MissionAssignPayload(
-    mission: "m1", member: "dev-1", started: true,
-    target: TabTarget(
-      worktree: .init(id: "/w", name: "w", path: "/w", rootPath: "/w", kind: "git"),
-      tab: .init(id: "T", title: "Tab", selected: true),
-      pane: .init(id: "P", title: "Pane", cwd: "/w", focused: false)), task: "t1", status: .delivered)
+  private let target = TabTarget(
+    worktree: .init(id: "/w", name: "w", path: "/w", rootPath: "/w", kind: "git"),
+    tab: .init(id: "T", title: "Tab", selected: true), pane: .init(id: "P", title: "Pane", cwd: "/w", focused: false))
+
+  private var assigned: MissionAssignPayload {
+    MissionAssignPayload(
+      mission: "m1", member: "dev-1", started: true, target: target, task: .init(id: "t1", status: .delivered))
+  }
+
+  private var resumed: MissionAssignPayload {
+    MissionAssignPayload(
+      mission: "m1", member: "dev-1", session: .resumed, target: target, task: nil, continued: ["t1", "t2"])
+  }
+
+  func testAssignTakesASessionInsteadOfATask() throws {
+    func input(_ arguments: String...) throws -> MissionAssignInput {
+      let command = try MissionCommand.Assign.parse(["dev-1"] + arguments)
+      return try command.makeInput { value, _ in value }
+    }
+    XCTAssertEqual(try input("--resume"), .init(target: "dev-1", session: .resume))
+    XCTAssertEqual(try input("--new", "--prompt", "Go"), .init(target: "dev-1", prompt: "Go", session: .new))
+    XCTAssertThrowsError(try input())
+    XCTAssertThrowsError(try input("--new", "--resume"))
+  }
+
+  func testAssignTextSaysWhatHappenedToTheMember() {
+    XCTAssertEqual(
+      OutputRenderer.missionAssignText(assigned), "Started dev-1 with task t1\n  status: delivered\n  pane: P")
+    XCTAssertEqual(OutputRenderer.missionAssignText(resumed), "Resumed dev-1\n  pane: P\n  open tasks: t1, t2")
+    let renewed = MissionAssignPayload(
+      mission: "m1", member: "dev-1", session: .new, target: target, task: .init(id: "t1", status: .delivered))
+    XCTAssertEqual(
+      OutputRenderer.missionAssignText(renewed),
+      "dev-1 has a new session with task t1\n  status: delivered\n  pane: P")
+  }
 
   private let reported = MissionReportPayload(
     mission: "m1", kind: .result, task: "b1", assignment: 1, submission: 1, outcome: .succeeded, replayed: false)

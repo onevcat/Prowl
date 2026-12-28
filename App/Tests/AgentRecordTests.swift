@@ -930,13 +930,98 @@ struct AgentRecordTests {
   @Test func aMemberOfAMissionIsRefused() async throws {
     let fixture = try RecordFixture()
     let (agentID, _) = try fixture.goneRecord()
-    fixture.isMissionMember = { $0 == agentID }
+    fixture.missionMember = { $0 == agentID ? Self.member("dev", agentID: agentID) : nil }
     let handler = fixture.resumeHandler(profile: fixture.profile())
     let refused = await handler.handle(envelope: RecordFixture.resume(agentID))
     #expect(refused.error?.code == CLIErrorCode.agentResumeUnsupported)
-    #expect(refused.error?.message.contains("member of a Mission") == true)
+    #expect(
+      refused.error?.message.contains("The lead of the Mission can run prowl mission assign dev-1 --resume") == true)
+    fixture.missionMember = { _ in Self.member("lead", agentID: agentID) }
+    let lead = await handler.handle(envelope: RecordFixture.resume(agentID))
+    #expect(lead.error?.message.contains("prowl mission assign lead --mission m1 --resume") == true)
     #expect(await handler.resume(agentID) != nil)
     #expect(fixture.launchedPanes.isEmpty)
+  }
+
+  private static func member(_ seat: String, agentID: String) -> MissionMember {
+    MissionMember(
+      missionID: "m1", id: "x", name: seat == "lead" ? seat : seat + "-1", seat: seat, agentID: agentID,
+      launchID: nil, pane: nil, state: .gone)
+  }
+
+  /// The Mission gives the worktree and the launch. The rest is the same resume.
+  @Test func theMissionResumesItsMember() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    fixture.missionMember = { _ in Self.member("dev", agentID: agentID) }
+    // The record alone would refuse: the member is on a different branch now.
+    let handler = fixture.resumeHandler(profile: fixture.profile(), worktree: .changed)
+    var launches = 0
+    let member = AgentResumeCommandHandler.MemberLaunch(
+      worktree: { .ready(RecordFixture.worktree) },
+      launch: { _, worktree, resume in
+        launches += 1
+        let plan = RecordFixture.prepared(RecordFixture.plan(fixture.profileID))
+        guard
+          case .success(let surface) = fixture.manager.launchPreparedAgentProfile(
+            plan, in: worktree, resuming: resume.agentID)
+        else { return .failure(.createFailed("No pane")) }
+        fixture.reportExactSession(resume.sessionID, in: surface.surfaceID)
+        return .success(surface.surfaceID)
+      })
+    let response = await handler.resume(.init(agentID: agentID), member: member, context: .init())
+    #expect(response.error == nil && launches == 1)
+    #expect(try fixture.owner.agents(state: .live).map(\.id) == [agentID])
+  }
+
+  /// Without a session to continue. The record keeps its ID, and the next session of the agent is its own.
+  @Test func aNewSessionKeepsTheRecordAndItsTasks() async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    fixture.reportExactSession("S1", in: pane)
+    let task = try fixture.dispatch("Fix it", to: pane)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    #expect(fixture.dispatches.snapshot(dispatchID: task)?.record.state == .interrupted)
+    let next = try fixture.manager.launchPreparedAgentProfile(
+      RecordFixture.prepared(RecordFixture.plan(fixture.profileID)), in: RecordFixture.worktree, restarting: agentID
+    ).get().surfaceID
+    #expect(fixture.manager.agentRecords.agentID(surfaceID: next) == agentID)
+    let result = fixture.manager.continueDispatches(agentID: agentID, target: fixture.target(next))
+    #expect(result.isComplete && result.moved == [task])
+    let binding = try #require(fixture.dispatches.snapshot(dispatchID: task)?.binding)
+    #expect(binding.surfaceID == next && binding.task?.assignment == 2)
+    #expect(try fixture.sessionID() == nil)
+    fixture.reportExactSession("S2", in: next)
+    #expect(try fixture.sessionID() == "S2" && fixture.owner.agents(state: .live).map(\.id) == [agentID])
+    // The end of the new session is an ordinary end.
+    #expect(fixture.state.closeSurface(id: next, confirmation: .skip))
+    #expect(try fixture.owner.agents(state: .gone).map(\.id) == [agentID])
+  }
+
+  /// Only a member of a Mission keeps a task that its session cannot continue.
+  @Test(arguments: [false, true])
+  func aLostTaskWithoutASessionIsKeptOnlyForAMember(isMember: Bool) async throws {
+    let clock = TestClock()
+    let fixture = try RecordFixture(clock: clock)
+    let pane = try fixture.launch()
+    let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
+    if isMember {
+      let folder = fixture.root.appending(path: "work", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let place = try fixture.owner.registerMission(
+        .init(
+          id: "m1", name: "m1",
+          worktree: Worktree(name: "w", detail: "", location: .local(folder), repositoryLocation: .local(folder)),
+          parent: .person, seats: [.init(name: "lead", profileID: "P")]))
+      try fixture.owner.bind(#require(place.lead), to: pane, agentID: agentID)
+    }
+    let task = try fixture.dispatch("Fix it", to: pane)
+    #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
+    await RecordFixture.settle(clock)
+    #expect(fixture.dispatches.snapshot(dispatchID: task)?.record.state == (isMember ? .interrupted : .gone))
   }
 
   @Test func aRuntimeWithoutAResumeFormIsRefused() async throws {
@@ -1632,7 +1717,7 @@ final class RecordFixture {
   // MARK: Resume
 
   var layoutReady: @MainActor () -> Bool = { true }
-  var isMissionMember: @MainActor (String) throws -> Bool = { _ in false }
+  var missionMember: @MainActor (String) throws -> MissionMember? = { _ in nil }
   private(set) var launchedPanes: [UUID] = []
   private(set) var launchedPlans: [AgentProfileLaunchPlan] = []
 
@@ -1721,7 +1806,7 @@ final class RecordFixture {
       settleDispatches: { [manager] in manager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { [manager] in manager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
-      isMissionMember: isMissionMember, layoutReady: layoutReady, clock: clock)
+      missionMember: { [unowned self] in try missionMember($0) }, layoutReady: layoutReady, clock: clock)
   }
 
   // MARK: Dispatches

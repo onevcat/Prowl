@@ -176,7 +176,7 @@ struct MissionTeamTests {
     #expect(first.started && first.member == "dev-1" && first.status == .delivered)
     #expect(team.launches.last?.firstText?.contains("You are dev-1") == true)
     let dev = try team.pane(of: "dev-1", in: mission.id)
-    #expect(try await team.read(first.task, from: dev).serves == mission.tasks.first?.id)
+    #expect(try await team.read(#require(first.task), from: dev).serves == mission.tasks.first?.id)
 
     let second = try await team.assign("dev-1", "Test", from: lead)
     #expect(!second.started && second.status == .delivered && team.launches.count == 2)
@@ -198,7 +198,7 @@ struct MissionTeamTests {
     #expect(team.typed.allSatisfy { $0.pane != dev })
     team.undetected = []
     await team.queue.flushAll()
-    #expect(team.typed.last?.pane == dev && team.typed.last?.line.contains(second.task) == true)
+    #expect(team.typed.last?.pane == dev && team.typed.last?.line.contains(second.task ?? "-") == true)
   }
 
   @Test func onlyTheLeadAndTheParentGiveWork() async throws {
@@ -356,7 +356,7 @@ struct MissionTeamTests {
     let payload = try await team.start(from: parent)
     let brief = try #require(payload.brief)
     let lead = try team.pane(of: "lead", in: payload.mission.id)
-    let task = try await team.assign("dev", "Write", from: lead).task
+    let task = try await team.assignTask("dev", "Write", from: lead)
     let dev = try team.pane(of: "dev-1", in: payload.mission.id)
     for action in [TaskInput.Action.done, .fail] {
       let input = TaskInput(action: action, id: brief, assignment: 1, summary: "x")
@@ -382,7 +382,7 @@ struct MissionTeamTests {
     let team = try MissionTeamFixture()
     let payload = try await team.start(from: team.openAgent("root"))
     let lead = try team.pane(of: "lead", in: payload.mission.id)
-    let task = try await team.assign("dev", "Write", from: lead).task
+    let task = try await team.assignTask("dev", "Write", from: lead)
     let denied = TaskInput(action: .cancel, id: task, assignment: 1)
     #expect(await team.run(denied, from: team.person).error?.code == CLIErrorCode.dispatchSourceMismatch)
     let result = try await team.report("Done", from: lead)
@@ -439,8 +439,8 @@ struct MissionTeamTests {
     let parent = try team.openAgent("root")
     let mission = try await team.start(from: parent).mission
     let lead = try team.pane(of: "lead", in: mission.id)
-    let one = try await team.assign("dev", "One", from: lead).task
-    let two = try await team.assign("dev", "Two", from: lead).task
+    let one = try await team.assignTask("dev", "One", from: lead)
+    let two = try await team.assignTask("dev", "Two", from: lead)
     let dev = try team.pane(of: "dev-1", in: mission.id)
     if closes { team.close(dev) } else { team.endAgent(in: dev) }
     team.endAgent(in: dev)
@@ -478,7 +478,7 @@ struct MissionTeamTests {
     let team = try MissionTeamFixture()
     let mission = try await team.start(from: team.person).mission
     let lead = try team.pane(of: "lead", in: mission.id)
-    let task = try await team.assign("dev", "One", from: lead).task
+    let task = try await team.assignTask("dev", "One", from: lead)
     let dev = try team.pane(of: "dev-1", in: mission.id)
     #expect(
       await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)

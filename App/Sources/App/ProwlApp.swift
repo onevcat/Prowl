@@ -758,7 +758,7 @@ struct ProwlApp: App {
   private static func makeMissionTeam(
     store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager,
     tasks: TaskCommandHandler, dispatch: AgentDispatchCommandHandler, worktrees: WorktreeCommandHandler,
-    missionGuard: MissionCommandGuard
+    missionGuard: MissionCommandGuard, resume: AgentResumeCommandHandler
   ) -> MissionTeamCommands {
     let launcher = MissionLauncher(
       store: store, tasks: terminalManager.agentDispatchStore, queue: terminalManager.heldMessages,
@@ -774,7 +774,8 @@ struct ProwlApp: App {
             .rollbackProfileLaunch(.tab, tabID: target.tabID, paneID: target.paneID)
         },
         bindTask: { try terminalManager.bindAgentDispatch(dispatchID: $0, target: $1) },
-        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) }))
+        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+        continueTasks: { terminalManager.continueDispatches(agentID: $0, target: $1) }))
     return MissionTeamCommands(
       store: store, tasks: terminalManager.agentDispatchStore, launcher: launcher,
       environment: .init(
@@ -808,7 +809,17 @@ struct ProwlApp: App {
             folder: URL(filePath: worktree.path), repositoryRoot: URL(filePath: worktree.root))
         },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await tasks.report($0, pane: $1) }))
+        report: { try await tasks.report($0, pane: $1) }),
+      sessions: .init(
+        resume: { await resume.resume($0, member: $1, context: $2) },
+        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+        isResuming: { terminalManager.agentRecords.isResuming($0) },
+        isSettling: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
+        isWorking: { target in
+          appStore.state.repositories.activeAgents.entries
+            .contains { $0.surfaceID.uuidString == target.paneID && $0.displayState == .working }
+        },
+        closePane: { terminalManager.closeReplacedPane($0) }))
   }
 
   /// `prowl agents resume` (docs-ai 103 A6a): the Profile launch path of `create tab --profile`,
@@ -858,10 +869,7 @@ struct ProwlApp: App {
       settleDispatches: { terminalManager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) },
-      isMissionMember: { id in
-        guard let coordination, let member = try coordination.missionMember(agentID: id) else { return false }
-        return try coordination.mission(id: member.missionID).map { $0.state != .closed } ?? false
-      },
+      missionMember: { try coordination?.openMissionMember(agentID: $0) },
       layoutReady: { appStore.state.isLaunchLayoutReady }
     )
   }
@@ -1480,7 +1488,7 @@ struct ProwlApp: App {
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
-        dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard)
+        dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard, resume: agentResumeHandler)
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
@@ -2071,20 +2079,20 @@ struct ProwlApp: App {
     case .failure(let error):
       return .failure(.creation(error, profile: request.profile))
     case .success(let preparation):
-      return .success(
-        CLIProfileLaunchRequest(
-          resource: request.resource,
-          target: request.target,
-          profile: request.profile,
-          prompt: request.prompt,
-          path: request.path,
-          direction: request.direction,
-          background: request.background,
-          dispatchID: nil,
-          preparedLaunch: preparation,
-          resume: request.resume
-        )
+      var prepared = CLIProfileLaunchRequest(
+        resource: request.resource,
+        target: request.target,
+        profile: request.profile,
+        prompt: request.prompt,
+        path: request.path,
+        direction: request.direction,
+        background: request.background,
+        dispatchID: nil,
+        preparedLaunch: preparation,
+        resume: request.resume
       )
+      prepared.restartedAgentID = request.restartedAgentID
+      return .success(prepared)
     }
   }
 
@@ -2139,7 +2147,9 @@ struct ProwlApp: App {
       }
     }
     let launched: LaunchedSurface
-    switch terminalManager.launchPreparedAgentProfile(preparation, in: worktree, resuming: request.resume?.agentID) {
+    let result = terminalManager.launchPreparedAgentProfile(
+      preparation, in: worktree, resuming: request.resume?.agentID, restarting: request.restartedAgentID)
+    switch result {
     case .success(let surface):
       launched = surface
     case .failure(let error):

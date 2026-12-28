@@ -122,7 +122,7 @@ its step.
 
 ### Missions
 
-The `mission` trace of `adhoc-mission`, `manual-start` and `boundaries` runs one team. The first of `roles` is the
+The `mission` trace of `adhoc-mission`, `manual-start`, `boundaries` and `member-sessions` runs one team. The first of `roles` is the
 parent: an agent, or `person`, which is a shell with no agent. A second role is an agent in no Mission. The members are
 new panes, and `scripts` names them.
 
@@ -133,6 +133,9 @@ new panes, and `scripts` names them.
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
 | `["accept", alias]`, `["return", alias]` | The giver decides. |
+| `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
+| `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |
+| `["renew", alias, member]` | The lead gives a live member a new session with a new task. This is refused until the turn of the member ends. The last pane closes. |
 
 The steps of `boundaries` add no event to the log of the team:
 

@@ -22,11 +22,11 @@ nonisolated struct MissionMachine {
     case (.close(let children), _):
       guard children.isEmpty else { throw MissionRefusal.openChildren(children) }
       return .closed
-    case (.leadStarted, .starting), (.newTask, .completed): return .running
+    case (.leadStarted, .starting), (.leadStarted, .interrupted), (.newTask, .completed): return .running
     case (.restart, .running): return .interrupted
     // The person can accept a result while the lead is not resumed. A close stays final.
     case (.accepted, .running), (.accepted, .interrupted): return .completed
-    case (.leadStarted, .running), (.leadStarted, .interrupted), (.leadStarted, .completed),
+    case (.leadStarted, .running), (.leadStarted, .completed),
       (.newTask, .running), (.newTask, .starting), (.accepted, .completed), (.restart, .interrupted),
       (.restart, .completed),
       (.restart, .closed), (.accepted, .closed):
@@ -44,6 +44,7 @@ nonisolated struct MissionMachine {
 /// Fixed defaults. A coordinator uses one level of the tree and is not a live member.
 nonisolated enum MissionLimits {
   static let depth = 3
+  /// Members that start or are live, with the lead. A member that is gone does not count.
   static let members = 6
   static let live = 20
 }
@@ -51,6 +52,8 @@ nonisolated enum MissionLimits {
 nonisolated enum MissionRefusal: Error, Equatable {
   case worktreeInUse([String])
   case worktreeMissing
+  /// The path has a different worktree than at the start of the Mission.
+  case worktreeChanged
   /// Something else holds the worktree, for example an archive.
   case worktreeBusy(String)
   case depthLimit
@@ -165,6 +168,11 @@ nonisolated struct MissionMember: Equatable {
   let state: MissionMemberState
 
   var isLead: Bool { seat == MissionSeat.lead }
+
+  /// The command that gives work to it. The parent and the person must name the Mission.
+  var assignCommand: String {
+    "prowl mission assign \(name)" + (isLead ? " --mission \(missionID)" : "")
+  }
 }
 
 /// What a pane is for the Missions.

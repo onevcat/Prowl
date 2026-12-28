@@ -115,19 +115,31 @@ struct MissionCommand: ParsableCommand {
       discussion: """
         The lead gives tasks to the other seats. The parent gives the next brief to 'lead', after the decision on the \
         last one. The result comes to your inbox; decide with prowl task accept or prowl task return.
+
+        A member that is gone keeps its open tasks. --resume continues its session, and --new gives it a new one. \
+        The parent does the same for 'lead'. --new with a seat adds one more member.
         """)
 
     @Argument(help: "A seat, or a member such as dev-1.") var target: String
     @Option(help: "The Mission. Only its parent needs it.") var mission: String?
-    @Option(help: "A file with the task, or '-' for stdin.") var prompt: String
+    @Option(help: "A file with the task, or '-' for stdin. With --resume or --new it is optional.") var prompt: String?
+    @Flag(help: "Continue the session of a member that is gone.") var resume = false
+    @Flag(help: "Give the member a new session. The pane of its last session closes.") var new = false
     @OptionGroup var options: GlobalOptions
+
+    func validate() throws {
+      guard !resume || !new else { throw ValidationError("Use --resume or --new, not both.") }
+      guard prompt != nil || resume || new else { throw ValidationError("Give the task with --prompt.") }
+    }
 
     func run() throws {
       try MissionCommand.execute("mission.assign", options: options) { .assign(try makeInput()) }
     }
 
     func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionAssignInput {
-      let input = MissionAssignInput(target: target, mission: mission, prompt: try read(prompt, "--prompt"))
+      let input = MissionAssignInput(
+        target: target, mission: mission, prompt: try prompt.map { try read($0, "--prompt") },
+        session: resume ? .resume : new ? .new : nil)
       try MissionText.check(input.validationErrorMessage)
       return input
     }

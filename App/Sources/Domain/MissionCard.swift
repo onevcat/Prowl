@@ -58,6 +58,9 @@ nonisolated enum MissionCard {
           + "Seats: \(seats.joined(separator: ", ")). The first task starts the member.",
         "   The result comes to your inbox. Verify it, then accept it or return it with a reason. The notice "
           + "has the commands. Never skip the decision.",
+        "   A member that is gone keeps its open tasks. Continue its session: prowl mission assign <member> --resume . "
+          + "Give it a new session, also when its last one is full: prowl mission assign <member> --new . One more "
+          + "member of a seat: prowl mission assign <seat> --new --prompt - .",
       ]
     }
     lines += [

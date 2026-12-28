@@ -485,7 +485,7 @@ struct MissionStoreTests {
         let lead = try #require(try store.missionMember(agentID: "a0"))
         let launch = try store.reserve([.relaunch(memberID: lead.id)], in: "m1")[0]
         try store.bind(launch, to: UUID(), agentID: "a0")
-        #expect(try store.mission(id: "m1")?.state == .interrupted)
+        #expect(try store.mission(id: "m1")?.state == .running)
       }
     }
   }

@@ -27,7 +27,9 @@ enum MissionTrace {
 private final class MissionTracePlayer {
   struct Task {
     let holder: String
-    let giver: UUID
+    var giver: UUID
+    /// The name of a member that gave it. The pane of a member can change.
+    var givenBy: String?
     var assignment = 1
     var submissions = 0
   }
@@ -68,8 +70,21 @@ private final class MissionTracePlayer {
     case "assign":
       let lead = try team.pane(of: "lead", in: mission)
       let payload = try await team.assign(step[2], "Do " + step[1], from: lead)
-      try await add(step[1], payload.task, holder: payload.member, giver: lead)
+      try await add(step[1], #require(payload.task), holder: payload.member, giver: lead)
+      tasks[step[1]]?.givenBy = "lead"
     case "type": break
+    case "close":
+      let pane = try team.pane(of: step[1], in: mission)
+      team.close(pane)
+      for id in ids.values {
+        while team.dispatches.snapshot(dispatchID: id)?.binding?.surfaceID == pane,
+          team.dispatches.snapshot(dispatchID: id)?.record.state == .pending
+        {
+          try await Swift.Task.sleep(for: .milliseconds(20))
+        }
+      }
+    case "resume", "renew":
+      try await reopen(step)
     case "done", "report":
       try await submit(step[1], isReport: step[0] == "report")
     case "accept", "return":
@@ -82,6 +97,26 @@ private final class MissionTracePlayer {
       try await read(step[1])
     default: try await playBoundary(step)
     }
+  }
+
+  private func reopen(_ step: [String]) async throws {
+    let member = try #require(step.last)
+    let isLead = member == "lead"
+    let giver = isLead ? parent : try team.pane(of: "lead", in: mission)
+    let payload = try await team.reopen(
+      member, step[0] == "resume" ? .resume : .new, step[0] == "resume" ? nil : "Do " + step[1],
+      mission: isLead ? mission : nil, from: giver)
+    if let task = payload.task {
+      try await add(step[1], task, holder: member, giver: giver)
+      tasks[step[1]]?.givenBy = isLead ? nil : "lead"
+    }
+    for alias in ids.filter({ payload.continued.contains($0.value) }).keys {
+      tasks[alias]?.assignment += 1
+      try await read(alias)
+    }
+    // The tasks of the member name its new pane as their giver.
+    let pane = try team.pane(of: member, in: mission)
+    for alias in tasks.filter({ $0.value.givenBy == member }).keys { tasks[alias]?.giver = pane }
   }
 
   private func playBoundary(_ step: [String]) async throws {
