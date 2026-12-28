@@ -68,6 +68,15 @@ final class MissionTeamFixture {
     connect()
   }
 
+  /// The files of the texts, as after a fault of the disk.
+  func removeBodies() throws {
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+    for case let file as URL in try #require(files)
+    where file.deletingLastPathComponent().lastPathComponent == "coordination-bodies" {
+      try FileManager.default.removeItem(at: file)
+    }
+  }
+
   // MARK: - Panes
 
   /// An agent that Prowl started and that is in no Mission.

@@ -183,19 +183,13 @@ final class MissionCommandHandler: CommandHandler {
   // MARK: - Status and log
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    guard let id else {
-      let needsYou = try store.needsYou()
-      return try store.openMissions().map { try Self.status(of: $0, in: store, needsYou: needsYou) }
-    }
+    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     return [try Self.status(of: mission, in: store)]
   }
 
-  /// `needsYou` has all items of the person when the caller read them already.
-  static func status(
-    of mission: MissionRecord, in store: CoordinationStore, needsYou: [NeedsYouItem]? = nil
-  ) throws -> MissionStatus {
-    let needsYou = try (needsYou ?? store.needsYou()).filter { $0.missionID == mission.id }
+  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+    let needsYou = try store.needsYouWithoutText(in: mission.id)
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(

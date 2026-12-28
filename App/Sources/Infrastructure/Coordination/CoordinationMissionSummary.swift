@@ -3,6 +3,7 @@ import ProwlCLIShared
 
 /// The facts of the summary of a Mission (docs-ai 103.036).
 extension CoordinationStore {
+  /// `needsYou` has the items of this Mission.
   func missionSummary(of mission: MissionRecord, needsYou: [NeedsYouItem]) throws -> MissionSummary? {
     MissionSummary(try missionFacts(of: mission, needsYou: needsYou))
   }
@@ -19,16 +20,29 @@ extension CoordinationStore {
       }
       return agentID == parentID ? .parent : .other
     }
+    func returned(_ task: String) throws -> MissionFacts.ReturnedTask {
+      .init(id: task, holder: try party(dispatch(id: task)?.binding?.agentID))
+    }
     return MissionFacts(
       state: mission.state, parent: try party(parentID), isSeen: mission.isSeen,
-      members: members.map { .init(party: Self.party($0), state: $0.state, activity: activity(of: $0)) },
+      members: members.map {
+        .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity(of: $0))
+      },
       tasks: try missionTaskFacts(of: mission.id, party: party),
       questions: try openQuestions(of: mission.id).map { row in
         .init(
           asker: try party(row[0]), receiver: try party(row[1]),
-          isReturnLimit: row[2] == MissionQuestionKind.returnLimit.rawValue)
+          returned: row[2] == MissionQuestionKind.returnLimit.rawValue ? try returned(row[3]) : nil)
       },
-      items: needsYou.filter { $0.missionID == mission.id }.map(\.kind))
+      items: try needsYou.map { item in
+        switch item.kind {
+        case .question(.judgment): .question(item.id, from: try party(item.agentID))
+        case .question(.approval): .approval(item.id, from: try party(item.agentID))
+        case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
+        case .result: .result
+        }
+      },
+      openWork: try openWork(of: mission.id))
   }
 
   private static func party(_ member: MissionMember) -> MissionSummary.Party {
@@ -53,21 +67,31 @@ extension CoordinationStore {
       guard let binding = item.binding, let task = binding.task, task.decision != .cancelled else { return nil }
       let isBrief = task.mission == missionID && task.isBrief == true
       guard !isBrief || item.record.id == brief?.record.id else { return nil }
-      if task.mission == missionID, !isBrief, let brief, task.serves != brief.record.id { return nil }
+      let isFinished = item.record.state == .completed
+      if task.mission == missionID, !isBrief, isFinished, let brief, task.serves != brief.record.id { return nil }
       let state: MissionFacts.TaskState
       switch item.record.state {
       case .pending: state = .open
       case .interrupted, .gone: state = .interrupted
       case .completed:
         guard case .completed(_, let outcome, _, _, _) = item.record else { throw Failure.invalidRecord }
-        state = task.decision == .accepted ? .accepted : .submitted(outcome)
+        state = task.decision == .accepted ? .accepted : .submitted(try result(outcome, of: task))
       case .abandoned: return nil
       }
       let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
       return .init(
-        isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
+        id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
         giver: try party(task.giverAgentID), state: state)
     }
+  }
+
+  /// The accept of a brief has the same check.
+  private func result(
+    _ outcome: DispatchCompletionOutcome, of task: AgentDispatchBinding.Assignment
+  ) throws -> MissionFacts.Result {
+    guard outcome == .succeeded else { return .failed }
+    guard task.isBrief == true, let mission = task.mission else { return .acceptable }
+    return try openWork(of: mission).isEmpty ? .acceptable : .blocked
   }
 
   /// A question that somebody passed on waits at the last party of its chain, which can be in a different Mission.
@@ -86,7 +110,8 @@ extension CoordinationStore {
         SELECT c.last, c.receiver, q.id, q.parent_id, q.asker, c.depth + 1
         FROM chain c JOIN questions q ON c.parent_id != '' AND q.id = c.parent_id AND q.state = 'open'
       )
-      SELECT c.asker, c.receiver, coalesce(json_extract(i.header, '$.question_kind'), ''), min(c.depth)
+      SELECT c.asker, c.receiver, coalesce(json_extract(i.header, '$.question_kind'), ''),
+        coalesce(json_extract(i.header, '$.task.id'), ''), min(c.depth)
       FROM chain c JOIN inbox_items i ON i.id = c.last
       WHERE c.asker IN members
         OR (c.depth = 0 AND c.receiver IN members

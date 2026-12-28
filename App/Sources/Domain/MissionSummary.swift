@@ -23,10 +23,12 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case other
   }
 
-  enum Reason: Equatable, Sendable {
+  indirect enum Reason: Equatable, Sendable {
     // Needs you
-    case item(NeedsYouItem.Kind, others: Int)
+    case question(String, from: Party)
+    case approval(String, from: Party)
     case prompt([Party])
+    case several(Reason, others: Int)
     // Problem
     case interrupted
     case leadGone
@@ -40,11 +42,15 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     // Waiting
     case held(Party, messages: Int)
     case answer(asker: Party, receiver: Party)
-    case returnLimit(Party)
-    case decision(holder: Party, giver: Party, DispatchCompletionOutcome)
+    case returnLimit(MissionFacts.ReturnedTask, receiver: Party)
+    case decision(holder: Party, giver: Party, MissionFacts.Result)
+    case unread(Party)
     case child(Party, mission: Party)
     case result(Party)
-    case resultDecision(Party, DispatchCompletionOutcome)
+    /// `blocker` is the open work that stops the accept.
+    case resultDecision(Party, MissionFacts.Result, blocker: Reason? = nil)
+    /// Only as a blocker: a different member asked.
+    case unanswered(Party)
     case noTask(Party)
     // Completed
     case accepted
@@ -72,49 +78,74 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   typealias Party = MissionSummary.Party
 
   struct Member: Equatable, Sendable {
+    var agentID: String?
     let party: Party
     var state = MissionMemberState.live
     var activity = MemberActivity()
+  }
+
+  /// A result with no decision.
+  enum Result: Equatable, Sendable {
+    case acceptable
+    /// Prowl refuses the accept while the Mission has open work.
+    case blocked
+    /// Its giver can only return or cancel it.
+    case failed
   }
 
   enum TaskState: Equatable, Sendable {
     case open
     /// Its holder lost it with its pane.
     case interrupted
-    /// It has a result with no decision. A failed one cannot be accepted.
-    case submitted(DispatchCompletionOutcome)
+    case submitted(Result)
     case accepted
   }
 
   /// The brief, a task of a member, or the brief of a child Mission.
   struct Task: Equatable, Sendable {
+    var id = ""
     var isBrief = false
     let holder: Party
     var giver = Party.lead
     var state = TaskState.open
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
-    fileprivate var outcome: DispatchCompletionOutcome? {
-      if case .submitted(let outcome) = state { outcome } else { nil }
-    }
+    fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
+  }
+
+  struct ReturnedTask: Equatable, Sendable {
+    let id: String
+    let holder: Party
   }
 
   /// An open question that a member asked, passed on, or got. The receiver is the party that must answer now.
   struct Question: Equatable, Sendable {
     let asker: Party
     let receiver: Party
-    var isReturnLimit = false
+    /// Only for a question at the return limit.
+    var returned: ReturnedTask?
+  }
+
+  /// Something that only the person can settle. It has no text of the question, because any caller can read the line.
+  enum Item: Equatable, Sendable {
+    case question(String, from: Party)
+    case approval(String, from: Party)
+    case returnLimit(ReturnedTask)
+    /// The result of the brief.
+    case result
   }
 
   var state = MissionState.running
   var parent = Party.person
   var isSeen = false
   var members: [Member] = []
-  /// Without the cancelled ones. A task of an earlier brief is not here.
+  /// Without the cancelled ones. A task of an earlier brief is here only while it is not finished.
   var tasks: [Task] = []
   var questions: [Question] = []
   /// The items of this Mission for the person, the oldest first.
-  var items: [NeedsYouItem.Kind] = []
+  var items: [Item] = []
+  /// What stops the result of this Mission, and its accept.
+  var openWork: [MissionOpenWork] = []
 }
 
 nonisolated extension MissionFacts {
@@ -127,20 +158,65 @@ nonisolated extension MissionFacts {
     members.filter { $0.state == .live && condition($0.activity) }.map(\.party)
   }
 
+  private var acceptedCount: Int { parts.count { $0.state == .accepted } }
+
   fileprivate var needsYou: Reason? {
-    if let item = items.first { return .item(item, others: items.count - 1) }
-    let blocked = parties(where: \.isBlocked)
-    return blocked.isEmpty ? nil : .prompt(blocked)
+    guard let item = items.first else {
+      let blocked = parties(where: \.isBlocked)
+      return blocked.isEmpty ? nil : .prompt(blocked)
+    }
+    let reason: Reason =
+      switch item {
+      case .question(let id, let asker): .question(id, from: asker)
+      case .approval(let id, let asker): .approval(id, from: asker)
+      case .returnLimit(let task): .returnLimit(task, receiver: .person)
+      case .result: resultDecision(of: .person, brief?.result ?? .acceptable)
+      }
+    return items.count == 1 ? reason : .several(reason, others: items.count - 1)
+  }
+
+  private func resultDecision(of party: Party, _ result: Result) -> Reason {
+    .resultDecision(party, result, blocker: result == .blocked ? openWork.first.map(blocker) : nil)
+  }
+
+  private func blocker(_ work: MissionOpenWork) -> Reason {
+    func party(_ agentID: String) -> Party { members.first { $0.agentID == agentID }?.party ?? .other }
+    switch work {
+    case .task(let id, _, _): return tasks.first { $0.id == id }.map(missing) ?? .result(.other)
+    case .question(_, let receiver): return .unanswered(party(receiver))
+    case .unread(_, let agentID): return .unread(party(agentID))
+    case .working(let agentID): return .working([party(agentID)], accepted: acceptedCount, tasks: parts.count)
+    case .background(let agentID): return .background([party(agentID)])
+    }
+  }
+
+  /// Why this task is not accepted.
+  private func missing(_ task: Task) -> Reason {
+    if let result = task.result { return .decision(holder: task.holder, giver: task.giver, result) }
+    if task.isOfChildMission { return .child(task.giver, mission: task.holder) }
+    if let gone = gone(task.holder) { return gone }
+    if task.state == .interrupted { return .taskInterrupted(task.holder) }
+    let member = members.first { $0.party == task.holder }
+    if member?.state == .starting { return .starting([task.holder]) }
+    if member?.activity.isWorking == true {
+      return .working([task.holder], accepted: acceptedCount, tasks: parts.count)
+    }
+    return member?.activity.hasBackgroundWork == true ? .background([task.holder]) : .result(task.holder)
+  }
+
+  private func gone(_ party: Party) -> Reason? {
+    guard members.contains(where: { $0.party == party && $0.state == .gone }) else { return nil }
+    let open = parts.count { $0.holder == party && [.open, .interrupted].contains($0.state) }
+    return open > 0 ? .memberGone(party, tasks: open) : nil
   }
 
   fileprivate var problem: Reason? {
     if state == .interrupted { return .interrupted }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
-    if gone.contains(.lead), brief?.outcome == nil { return .leadGone }
+    if gone.contains(.lead), brief?.result == nil { return .leadGone }
     for party in gone {
-      let open = parts.count { $0.holder == party && [.open, .interrupted].contains($0.state) }
-      if open > 0 { return .memberGone(party, tasks: open) }
+      if let reason = self.gone(party) { return reason }
       if let question = questions.first(where: { $0.receiver == party }) {
         return .memberGoneWithQuestion(party, asker: question.asker)
       }
@@ -151,7 +227,7 @@ nonisolated extension MissionFacts {
   fileprivate var running: Reason? {
     let working = parties(where: \.isWorking)
     if !working.isEmpty {
-      return .working(working, accepted: parts.count { $0.state == .accepted }, tasks: parts.count)
+      return .working(working, accepted: acceptedCount, tasks: parts.count)
     }
     let starting = members.filter { $0.state == .starting }.map(\.party)
     if !starting.isEmpty { return .starting(starting) }
@@ -166,16 +242,16 @@ nonisolated extension MissionFacts {
       return .held(member.party, messages: member.activity.heldMessages)
     }
     if let question = questions.first {
-      return question.isReturnLimit
-        ? .returnLimit(question.receiver) : .answer(asker: question.asker, receiver: question.receiver)
+      return question.returned.map { .returnLimit($0, receiver: question.receiver) }
+        ?? .answer(asker: question.asker, receiver: question.receiver)
     }
-    for task in tasks where !task.isBrief {
-      if let outcome = task.outcome { return .decision(holder: task.holder, giver: task.giver, outcome) }
-    }
+    if let task = tasks.first(where: { !$0.isBrief && $0.result != nil }) { return missing(task) }
+    let unread = openWork.first { if case .unread = $0 { true } else { false } }
+    if let unread { return blocker(unread) }
     if let task = parts.first(where: { $0.state == .open }) { return .result(task.holder) }
     if let task = tasks.first(where: \.isOfChildMission) { return .child(task.giver, mission: task.holder) }
     switch brief?.state {
-    case .submitted(let outcome): return .resultDecision(parent, outcome)
+    case .submitted(let result): return resultDecision(of: parent, result)
     case .open, .interrupted: return .result(.lead)
     case .accepted, nil: return .noTask(parent)
     }
@@ -217,7 +293,11 @@ nonisolated extension MissionSummary {
 nonisolated extension MissionSummary.Reason {
   var text: String {
     switch self {
-    case .item(let kind, let others): Self.text(kind) + Self.more(others)
+    case .question(let id, let asker):
+      String(localized: "\(asker.start) asks you a question (\(id)). Read it in Needs You.")
+    case .approval(let id, let asker):
+      String(localized: "\(asker.start) asks for your approval (question \(id)). Read it in Needs You.")
+    case .several(let reason, let others): reason.text + Self.more(others)
     case .prompt(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) shows a prompt in its pane and waits for your answer.")
@@ -227,14 +307,15 @@ nonisolated extension MissionSummary.Reason {
     case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted: problemText
     case .starting(let members):
       if members.count == 1 {
-        String(localized: "\(members[0].start) starts.")
+        String(localized: "\(members[0].start) is starting.")
       } else {
-        String(localized: "\(Self.list(members)) start.")
+        String(localized: "\(Self.list(members)) are starting.")
       }
     case .working(let members, let accepted, let tasks):
       (members.count == 1
-        ? String(localized: "\(members[0].start) works.") : String(localized: "\(Self.list(members)) work."))
-        + (tasks == 0 ? "" : " " + Self.progress(accepted, of: tasks))
+        ? String(localized: "\(members[0].start) is working.")
+        : String(localized: "\(Self.list(members)) are working."))
+        + (tasks == 0 ? "" : " " + String(localized: "\(accepted) of \(tasks) tasks accepted."))
     case .background(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) waits for its background job.")
@@ -271,37 +352,37 @@ nonisolated extension MissionSummary.Reason {
         ? String(localized: "1 message for \(member.name) waits.")
         : String(localized: "\(messages) messages for \(member.name) wait.")) + " "
         + String(localized: "If its input field has text, send or delete that text.")
-    case .answer(let asker, .person): String(localized: "\(asker.start) asked a question and waits for your answer.")
+    case .answer(let asker, .person):
+      String(localized: "\(asker.start) asked a question and waits for your answer.")
     case .answer(let asker, let receiver):
       String(localized: "\(asker.start) asked a question and waits for the answer of \(receiver.name).")
-    case .returnLimit(let party):
-      String(localized: "A task was returned too many times. \(party.start) must decide what to do with it.")
+    case .returnLimit(let task, let receiver):
+      String(localized: "The task \(task.id) of \(task.holder.name) was returned too many times.") + " "
+        + String(localized: "\(receiver.start) must decide what to do with it.")
     case .decision(let holder, let giver, .failed):
       String(localized: "\(holder.start) could not do its task. \(giver.start) must return or cancel it.")
-    case .decision(let holder, let giver, .succeeded):
+    case .decision(let holder, let giver, .blocked):
+      String(localized: "\(holder.start) sent its result, but \(giver.name) cannot accept it yet.") + " "
+        + String(localized: "That Mission has open work.")
+    case .unread(let member): String(localized: "\(member.start) did not read a message.")
+    case .unanswered(let member):
+      String(localized: "\(member.start) did not answer a question of another member.")
+    case .decision(let holder, let giver, .acceptable):
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
     case .result(let party):
       String(localized: "\(party.start) stopped and did not send its result. The Mission waits for it.")
-    case .resultDecision(let party, .failed):
+    case .resultDecision(let party, .failed, _):
       String(localized: "The lead could not do the work. \(party.start) must return or cancel it.")
-    case .resultDecision(let party, .succeeded):
+    case .resultDecision(let party, .blocked, let blocker):
+      String(localized: "The lead sent the result, but \(party.name) cannot accept it yet.") + " "
+        + (blocker?.text ?? String(localized: "The Mission has open work."))
+    case .resultDecision(let party, .acceptable, _):
       String(localized: "The lead sent the result. \(party.start) must accept or return it.")
     case .noTask(.person): String(localized: "The lead has no task. Type your request into its pane.")
     case .noTask(let party): String(localized: "The lead has no task. It waits for work from \(party.name).")
     default: ""
-    }
-  }
-
-  private static func text(_ kind: NeedsYouItem.Kind) -> String {
-    switch kind {
-    case .question(.judgment): String(localized: "A question waits for your answer.")
-    case .question(.approval): String(localized: "The lead asks for your approval.")
-    case .question(.returnLimit):
-      String(localized: "A task was returned too many times. You must decide what to do with it.")
-    case .result(.succeeded): String(localized: "The lead sent the result. You must accept or return it.")
-    case .result(.failed): String(localized: "The lead could not do the work. You must return or cancel it.")
     }
   }
 
@@ -311,12 +392,6 @@ nonisolated extension MissionSummary.Reason {
     case 1: " " + String(localized: "1 more item waits for you.")
     default: " " + String(localized: "\(count) more items wait for you.")
     }
-  }
-
-  private static func progress(_ accepted: Int, of tasks: Int) -> String {
-    tasks == 1
-      ? String(localized: "\(accepted) of 1 task is accepted.")
-      : String(localized: "\(accepted) of \(tasks) tasks are accepted.")
   }
 
   private static func list(_ parties: [MissionSummary.Party]) -> String {

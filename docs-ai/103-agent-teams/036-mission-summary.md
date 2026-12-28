@@ -9,7 +9,9 @@ Part 1 is the summary and `prowl mission status`. Part 2 is the rows of the side
   function, so a unit test can give each state.
 - The reason is an enum with its values, and `text` makes the line. The app and the CLI use the same line. A person that
   read no documentation must understand it, so it names who must act, and what is missing.
-- `mission status` adds the summary, and the open items of the person with no text of them.
+- `mission status` adds the summary, and the open items of the person. It has no text of a question, and it does not
+  read the file: a question is for its receiver, and any caller can run this command. The line names the party that asks
+  and the ID of the question. The sidebar of part 2 is for the person, so it can show the first line.
 
 ## The states
 
@@ -27,17 +29,21 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 
 - **`waiting` names the cause that stops the others.** In this order: messages that cannot go into the pane of a member
   (usually because of a forgotten draft); a question or a decision at the return limit; a result without a decision,
-  also the one of a child Mission; a member that stopped before its result; a child Mission; the lead that stopped before
-  its result; a lead with no task.
+  also the one of a child Mission; a member that did not read a message; a member that stopped before its result; a
+  child Mission; the lead that stopped before its result; a lead with no task.
 - **A question waits at the last party of its chain.** A question can go up from a child Mission to the person. Each
   Mission on the way names the party that must answer now. The Mission of a member that got a question from a child
   Mission has this question too, so it is a problem there when that member is gone.
-- **A failed result cannot be accepted.** The line says that the party must return or cancel it.
+- **The line asks for an accept only when Prowl allows it.** A result that the lead sent with force can have open work.
+  Then the line says that the party cannot accept it yet, and gives the first open work of the
+  [check of the accept](032-reports-and-needs-you.md). For a child Mission it says only that the Mission has open work:
+  the summary of that Mission names it. A failed result can only be returned or cancelled.
 - **A task at the return limit is not a problem.** The slice said so before B2 made it a question to the party above.
   When the person has the question, it is `needs_you`. When an agent has it, the Mission is `waiting` for the decision
   of that agent: somebody has the work, so a problem would call the person for nothing.
 - A result with a lead that is gone is no problem: its parent can still decide.
-- The count "2 of 5 tasks are accepted" has only the tasks of the current brief, without the cancelled ones.
+- The count "2 of 5 tasks accepted" has the tasks of the current brief, without the cancelled ones, and the tasks of an
+  earlier brief that are not finished.
 - A coordinator has no summary, because it is not a Mission.
 
 ## Seen

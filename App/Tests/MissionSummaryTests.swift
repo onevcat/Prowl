@@ -30,9 +30,9 @@ struct MissionSummaryTests {
         .init(party: .member("dev-1"), state: .gone),
       ],
       tasks: [.init(isBrief: true, holder: .lead), .init(holder: .member("dev-1"))],
-      items: [.question(.judgment)])
+      items: [.question("q", from: .lead)])
     func state() -> MissionSummaryState? { MissionSummary(facts)?.state }
-    #expect(MissionSummary(facts)?.reason == .item(.question(.judgment), others: 0))
+    #expect(MissionSummary(facts)?.reason == .question("q", from: .lead))
     facts.items = []
     #expect(MissionSummary(facts)?.reason == .prompt([.lead]))
     facts.members[0].activity.isBlocked = false
@@ -45,16 +45,54 @@ struct MissionSummaryTests {
     #expect(state() == .waiting)
     facts.state = .completed
     #expect(state() == .completed)
-    facts.items = [.result(.succeeded)]
+    facts.items = [.result]
     #expect(state() == .needsYou)
     facts.state = .closed
     #expect(state() == nil)
   }
 
   @Test func theOldestItemIsTheReason() throws {
-    let result = try Self.summary { $0.items = [.question(.approval), .result(.failed), .question(.judgment)] }
-    #expect(result.state == .needsYou && result.reason == .item(.question(.approval), others: 2))
-    #expect(result.reason.text == "The lead asks for your approval. 2 more items wait for you.")
+    var result = try Self.summary {
+      $0.items = [.approval("a", from: .lead), .result, .question("q", from: .lead)]
+    }
+    #expect(result.state == .needsYou && result.reason == .several(.approval("a", from: .lead), others: 2))
+    #expect(
+      result.reason.text
+        == "The lead asks for your approval (question a). Read it in Needs You. 2 more items wait for you.")
+    result = try Self.summary { $0.items = [.question("q", from: .parent)] }
+    #expect(
+      result.reason.text == "The agent that started this Mission asks you a question (q). Read it in Needs You.")
+  }
+
+  /// The same check as the accept, so the line never asks for an accept that Prowl refuses.
+  @Test func aResultThatCannotBeAcceptedNamesWhatStopsIt() throws {
+    let dev = MissionSummary.Party.member("dev-1")
+    var facts = MissionFacts(
+      members: [.init(agentID: "lead", party: .lead), .init(agentID: "dev", party: dev)],
+      tasks: [.init(id: "b", isBrief: true, holder: .lead, state: .submitted(.blocked)), .init(id: "t", holder: dev)],
+      items: [.result],
+      openWork: [.task(id: "t", assignment: 1, submission: nil), .unread(itemID: "m", agentID: "dev")])
+    func expect(_ cause: String, line: Int = #line) {
+      let summary = MissionSummary(facts)
+      #expect(summary?.state == .needsYou)
+      #expect(summary?.text == "The lead sent the result, but you cannot accept it yet. " + cause)
+    }
+    expect("dev-1 stopped and did not send its result. The Mission waits for it.")
+    facts.members[1].activity.isWorking = true
+    expect("dev-1 is working. 0 of 1 tasks accepted.")
+    facts.members[1].activity = .init(hasBackgroundWork: true)
+    expect("dev-1 waits for its background job.")
+    facts.members[1].state = .gone
+    expect("dev-1 is gone and did not finish its task.")
+    facts.members[1] = .init(agentID: "dev", party: dev)
+    facts.tasks[1].state = .submitted(.acceptable)
+    expect("dev-1 sent its result. The lead must accept or return it.")
+    facts.openWork = [.question(id: "q", receiver: "lead")]
+    expect("The lead did not answer a question of another member.")
+    facts.openWork = [.unread(itemID: "m", agentID: "dev")]
+    expect("dev-1 did not read a message.")
+    facts.openWork = [.working(agentID: "dev")]
+    expect("dev-1 is working. 0 of 1 tasks accepted.")
   }
 
   @Test func aProblemNamesWhatCannotContinue() throws {
@@ -64,9 +102,9 @@ struct MissionSummaryTests {
     result = try Self.summary {
       $0.parent = .parent
       $0.members[0].state = .gone
-      $0.tasks[0].state = .submitted(.succeeded)
+      $0.tasks[0].state = .submitted(.acceptable)
     }
-    #expect(result.state == .waiting && result.reason == .resultDecision(.parent, .succeeded))
+    #expect(result.state == .waiting && result.reason == .resultDecision(.parent, .acceptable))
     result = try Self.summary {
       $0.members[1].state = .gone
       $0.members[0].activity = Self.working
@@ -79,7 +117,7 @@ struct MissionSummaryTests {
     result = try Self.summary {
       $0.members[1].state = .gone
       $0.members[0].activity = Self.working
-      $0.tasks.append(.init(holder: .member("dev-1"), state: .submitted(.succeeded)))
+      $0.tasks.append(.init(holder: .member("dev-1"), state: .submitted(.acceptable)))
     }
     #expect(result.state == .running)
   }
@@ -92,14 +130,14 @@ struct MissionSummaryTests {
         .init(holder: .mission("Child")),
       ]
     }
-    #expect(result.state == .running && result.reason.text == "dev-1 works. 1 of 2 tasks are accepted.")
+    #expect(result.state == .running && result.reason.text == "dev-1 is working. 1 of 2 tasks accepted.")
     result = try Self.summary {
       $0.members[0].activity = Self.working
       $0.members[1].activity = Self.working
     }
-    #expect(result.reason.text == "The lead and dev-1 work.")
+    #expect(result.reason.text == "The lead and dev-1 are working.")
     result = try Self.summary { $0.members[1].state = .starting }
-    #expect(result.state == .running && result.reason.text == "dev-1 starts.")
+    #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
     result = try Self.summary { $0.members[1].activity.hasBackgroundWork = true }
     #expect(result.state == .running && result.reason.text == "dev-1 waits for its background job.")
   }
@@ -112,10 +150,13 @@ struct MissionSummaryTests {
       parent: parent,
       members: [.init(party: .lead), .init(party: dev, activity: .init(heldMessages: 2))],
       tasks: [
-        .init(isBrief: true, holder: .lead), .init(holder: dev, state: .submitted(.succeeded)), .init(holder: dev),
+        .init(isBrief: true, holder: .lead), .init(holder: dev, state: .submitted(.acceptable)), .init(holder: dev),
         .init(holder: .mission("Docs")),
       ],
-      questions: [.init(asker: .lead, receiver: parent), .init(asker: .lead, receiver: parent, isReturnLimit: true)])
+      questions: [
+        .init(asker: .lead, receiver: parent),
+        .init(asker: .lead, receiver: parent, returned: .init(id: "t", holder: dev)),
+      ])
     func expect(_ text: String, line: Int = #line) {
       let summary = MissionSummary(facts)
       #expect(summary?.state == .waiting)
@@ -125,7 +166,10 @@ struct MissionSummaryTests {
     facts.members[1].activity.heldMessages = 0
     expect("The lead asked a question and waits for the answer of the lead of the Mission “Release”.")
     facts.questions.removeFirst()
-    expect("A task was returned too many times. The lead of the Mission “Release” must decide what to do with it.")
+    expect(
+      "The task t of dev-1 was returned too many times. "
+        + "The lead of the Mission “Release” must decide what to do with it."
+    )
     facts.questions = []
     expect("dev-1 sent its result. The lead must accept or return it.")
     facts.tasks[1].state = .accepted
@@ -134,7 +178,7 @@ struct MissionSummaryTests {
     expect("The lead waits for the result of the Mission “Docs”.")
     facts.tasks.removeLast()
     expect("The lead stopped and did not send its result. The Mission waits for it.")
-    facts.tasks[0].state = .submitted(.succeeded)
+    facts.tasks[0].state = .submitted(.acceptable)
     facts.parent = .parent
     expect("The lead sent the result. The agent that started this Mission must accept or return it.")
     facts.tasks = []
@@ -147,7 +191,8 @@ struct MissionSummaryTests {
 
   private func summary(_ fixture: MissionTeamFixture, _ mission: String) throws -> MissionSummary {
     let record = try #require(try fixture.store.mission(id: mission))
-    return try #require(try fixture.store.missionSummary(of: record, needsYou: fixture.store.needsYou()))
+    let needsYou = try fixture.store.needsYouWithoutText(in: mission)
+    return try #require(try fixture.store.missionSummary(of: record, needsYou: needsYou))
   }
 
   @Test func theStoreGivesTheFactsOfATeam() async throws {
@@ -164,7 +209,7 @@ struct MissionSummaryTests {
     activity = [:]
     #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
     #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: dev).ok)
-    #expect(try summary(fixture, mission).reason == .decision(holder: .member("dev-1"), giver: .lead, .succeeded))
+    #expect(try summary(fixture, mission).reason == .decision(holder: .member("dev-1"), giver: .lead, .acceptable))
     for number in 1...2 {
       try await fixture.decide(.return, task, assignment: number, submission: number, from: lead)
       let done = TaskInput(action: .done, id: task, assignment: number + 1, summary: "Try \(number)")
@@ -172,10 +217,13 @@ struct MissionSummaryTests {
     }
     // The party above decides about the third return: first the parent, and then the person.
     try await fixture.decide(.return, task, assignment: 3, submission: 3, from: lead)
-    #expect(try summary(fixture, mission).reason == .returnLimit(.parent))
+    let returned = MissionFacts.ReturnedTask(id: task, holder: .member("dev-1"))
+    #expect(try summary(fixture, mission).reason == .returnLimit(returned, receiver: .parent))
     let question = try #require(try fixture.store.returnQuestions(about: task).first)
     _ = try fixture.store.forwardQuestion(id: question.id, by: "root", sender: "root")
-    #expect(try summary(fixture, mission).reason == .item(.question(.returnLimit), others: 0))
+    #expect(
+      try summary(fixture, mission).text
+        == "The task \(task) of dev-1 was returned too many times. You must decide what to do with it.")
     try await fixture.decide(.accept, task, assignment: 3, submission: 3, from: root)
 
     _ = try fixture.store.reportQuestion(
@@ -184,7 +232,7 @@ struct MissionSummaryTests {
     // An unread item is open work, and Prowl refuses the result.
     for item in try fixture.store.unreadInbox(for: "lead") { _ = try fixture.store.readInbox(id: item.id, for: "lead") }
     _ = try await fixture.report("Shipped", from: lead)
-    #expect(try summary(fixture, mission).reason == .resultDecision(.parent, .succeeded))
+    #expect(try summary(fixture, mission).reason == .resultDecision(.parent, .acceptable))
   }
 
   /// Prowl does not accept a failed result, so the line must not ask for it.
@@ -203,6 +251,68 @@ struct MissionSummaryTests {
     #expect(
       try summary(fixture, mission).text
         == "The lead could not do the work. The agent that started this Mission must return or cancel it.")
+  }
+
+  /// The line changes with each step that settles the open work, and the accept agrees with it.
+  @Test func aForcedResultAsksForTheAcceptOnlyWhenProwlAllowsIt() async throws {
+    let fixture = try MissionTeamFixture()
+    let mission = try await fixture.start(from: fixture.person, brief: "Ship it").mission.id
+    let lead = try fixture.pane(of: "lead", in: mission)
+    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let dev = try fixture.pane(of: "dev-1", in: mission)
+    let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done", force: true)
+    let brief = try await fixture.run(.report(result), from: lead).get(MissionReportPayload.self).task
+    let blocked = "The lead sent the result, but you cannot accept it yet. "
+    func accept() async -> CommandResponse {
+      await fixture.run(TaskInput(action: .accept, id: brief, assignment: 1, submission: 1), from: fixture.person)
+    }
+    #expect(
+      try summary(fixture, mission).text == blocked
+        + "dev-1 stopped and did not send its result. The Mission waits for it.")
+    #expect(await accept().error?.code == CLIErrorCode.missionOpenWork)
+    #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: dev).ok)
+    try fixture.store.enqueueInbox(
+      .init(id: "m", kind: .message, sender: "lead", wake: true), for: "dev", body: "Look")
+    try await fixture.decide(.accept, task, assignment: 1, submission: 1, from: lead)
+    #expect(try summary(fixture, mission).text == blocked + "dev-1 did not read a message.")
+    #expect(await accept().error?.code == CLIErrorCode.missionOpenWork)
+    _ = try fixture.store.readInbox(id: "m", for: "dev")
+    #expect(try summary(fixture, mission).text == "The lead sent the result. You must accept or return it.")
+    #expect(await accept().ok)
+  }
+
+  /// Only an item that wakes a live member stops the others.
+  @Test func aMemberThatDidNotReadAMessageIsNamed() async throws {
+    let fixture = try MissionTeamFixture()
+    let mission = try await fixture.start(from: fixture.openAgent("root")).mission.id
+    let lead = try fixture.pane(of: "lead", in: mission)
+    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let dev = try fixture.pane(of: "dev-1", in: mission)
+    #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: dev).ok)
+    try await fixture.decide(.accept, task, assignment: 1, submission: 1, from: lead)
+    try fixture.store.enqueueInbox(
+      .init(id: "quiet", kind: .message, sender: "lead", wake: false), for: "dev", body: "Note")
+    #expect(try summary(fixture, mission).reason == .result(.lead))
+    try fixture.store.enqueueInbox(
+      .init(id: "m", kind: .message, sender: "lead", wake: true), for: "dev", body: "Look")
+    #expect(try summary(fixture, mission).text == "dev-1 did not read a message.")
+    fixture.close(dev)
+    #expect(try summary(fixture, mission).reason == .result(.lead))
+  }
+
+  /// `mission status` shows no text of a question, so it must not need the file.
+  @Test func theTextOfAQuestionIsNotNecessaryForTheStatus() async throws {
+    let fixture = try MissionTeamFixture()
+    let first = try await fixture.start(from: fixture.person).mission.id
+    let lead = try fixture.pane(of: "lead", in: first)
+    _ = try fixture.store.reportQuestion(
+      id: "q", kind: .approval, from: (lead, "lead"), taskID: nil, text: "Which one?")
+    try fixture.removeBodies()
+    #expect(throws: (any Error).self) { try fixture.store.needsYou() }
+    #expect(
+      try summary(fixture, first).text == "The lead asks for your approval (question q). Read it in Needs You.")
+    let second = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
+    #expect(await fixture.run(.status(id: second), from: fixture.person).ok)
   }
 
   /// A Mission that a lead started is a part of its work.
@@ -253,7 +363,7 @@ struct MissionSummaryTests {
         == "The lead of the Mission “\(child.name)” asked a question and waits for the answer of the lead.")
     let third = try fixture.store.forwardQuestion(id: second.id, by: agentID(lead), sender: "lead")
     #expect(try summary(fixture, child.id).text == "The lead asked a question and waits for your answer.")
-    #expect(try summary(fixture, parent.id).state == .needsYou)
+    #expect(try summary(fixture, parent.id).text == "The lead asks you a question (\(third.id)). Read it in Needs You.")
     // The answer goes back one step at a time.
     _ = try fixture.store.replyToQuestion(
       id: third.id, by: CoordinationStore.personID, sender: "The person", text: "Blue")

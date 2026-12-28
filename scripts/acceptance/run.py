@@ -1935,6 +1935,8 @@ class MissionReplay(InboxCommands):
         line = text if action == "send" else "[Prowl] Run prowl inbox read "
         wait_for(f"{action} did not reach {target}", lambda: line.encode() in received.read_bytes()[start:])
         self.state(target, "working")
+        if action == "message":
+            self.line(target, "message")  # An unread message is open work.
 
     def run_workflow(self, member, outcome):
         app = self.app

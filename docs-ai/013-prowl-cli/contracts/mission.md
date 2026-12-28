@@ -14,7 +14,7 @@ any state. Any caller can read.
   "missions": [
     {
       "id": "…", "name": "…", "state": "running", "created": "2026-12-28T00:00:00.000Z",
-      "summary": { "state": "needs_you", "reason": "The lead asks for your approval." },
+      "summary": { "state": "needs_you", "reason": "The lead asks for your approval (question …). Read it in Needs You." },
       "needs_you": [
         { "kind": "approval", "id": "…", "member": "lead", "task": "…", "time": "2026-12-28T00:00:00.000Z" }
       ],
@@ -35,7 +35,8 @@ any state. Any caller can read.
 - `state` is `starting`, `running`, `interrupted`, `completed` or `closed`.
 - `summary` is what each surface of the app shows. Its `state` is `needs_you`, `problem`, `running`, `waiting` or
   `completed`. `reason` is one line for a reader: do not parse it, because its words can change. `seen` is present only
-  for `completed`, and is `false` until the person saw it. A closed Mission has no `summary`. The rules are in [103.036](../../103-agent-teams/036-mission-summary.md).
+  for `completed`, and is `false` until the person saw it. No text of a question is here, because any caller can read
+  it. A closed Mission has no `summary`. The rules are in [103.036](../../103-agent-teams/036-mission-summary.md).
 - `needs_you` has the open questions and results that only the person can settle, in the app, the oldest first. `kind`
   is `judgment`, `approval`, `return_limit` or `result`. `id` is the question, or the brief of a result. `member` is
   absent when the parent passed the question on, and `task` when the question names none.
