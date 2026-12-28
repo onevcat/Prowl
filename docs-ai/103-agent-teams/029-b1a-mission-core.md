@@ -175,8 +175,7 @@ ended is never the person.
 
 | Hook | Use |
 | --- | --- |
-| `CoordinationStore.willAssign` | A refusal before a new task (B13a) |
-| `checkResult`, `checkAccept` | A gate before a result or an acceptance (B3a) |
+| `CoordinationStore.willAssign`, `checkResult`, `checkAccept` | The rules of a team before a new task, a result and an acceptance (B2). A throw refuses the command before a write |
 | The environment of `firstText` in `ProwlApp` | The token of the member (B1b) |
 
 ## Checks
