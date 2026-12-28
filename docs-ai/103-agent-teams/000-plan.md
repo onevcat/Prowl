@@ -867,6 +867,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [Close](035-close-and-reopen.md) (B3a, part 1). `mission close` and **Close Missions…** end a Mission with
+  its panes and release its worktree. Only the person can close one that has open work.
 - 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
   Only the person can close the listed Missions in the app. Cleanup needs a new request.
   The Release switch moves to a separate PR for the person to decide on at K4.
