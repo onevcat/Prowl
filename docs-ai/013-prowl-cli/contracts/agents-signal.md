@@ -110,9 +110,11 @@ JSON:
 
 `binding` is required. An unbound receipt carries `"binding": "unbound"` together with
 exactly one `"warnings": [{"code": "signal_unbound", "message": "…"}]` entry under `data`; a
-`current` receipt never carries `warnings`, and the schema enforces that pairing. Managed
-native-hook receipts are always `current`. Text mode prints `warning: [signal_unbound] …` on
-stderr after the receipt line.
+`current` receipt never carries `warnings`, and the schema enforces that pairing. The silent
+native-hook bridge receives `unbound` with a buffering warning while the app waits for
+process or session confirmation. It receives `current` for an accepted event. A rejected
+event still fails at the socket. Later confirmation does not rewrite an earlier receipt.
+Public text mode prints `warning: [signal_unbound] …` on stderr after the receipt line.
 
 Optional fields are omitted rather than encoded as `null`. The executable schema is
 `#/$defs/agentsSignalResponse` in

@@ -4,7 +4,7 @@ import ProwlCLIShared
 @MainActor
 final class AgentNativeHookCommandHandler: CommandHandler {
   typealias ResolveCaller = @MainActor (CLICommandContext) -> CallerPane?
-  typealias RecordHook = @MainActor (CallerPane, AgentNativeHookInput) -> Bool
+  typealias RecordHook = @MainActor (CallerPane, AgentNativeHookInput) -> AgentSignalBinding?
 
   private let resolveCaller: ResolveCaller
   private let recordHook: RecordHook
@@ -40,7 +40,7 @@ final class AgentNativeHookCommandHandler: CommandHandler {
     }
     guard context.callerProcessID != nil,
       let caller = resolveCaller(context),
-      recordHook(caller, input)
+      let binding = recordHook(caller, input)
     else {
       return failure(code: CLIErrorCode.sourceRequired)
     }
@@ -54,12 +54,20 @@ final class AgentNativeHookCommandHandler: CommandHandler {
         progress: nil,
         source: "hook_\(input.runtime.rawValue)",
         confidence: AgentSignal.Confidence.exact.rawValue,
-        binding: .current,
+        binding: binding,
         timestamp: dateFormatter.string(from: now()),
         sessionID: input.signal.sessionID,
         detail: input.signal.detail,
         claimedOrigin: nil
-      )
+      ),
+      warnings: binding == .current
+        ? []
+        : [
+          AgentSignalWarning(
+            code: .signalUnbound,
+            message: "Hook buffered pending process or session confirmation. It is not current evidence."
+          )
+        ]
     )
     do {
       return try CommandResponse(

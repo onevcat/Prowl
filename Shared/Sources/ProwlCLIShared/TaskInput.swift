@@ -90,6 +90,12 @@ public enum TaskDecision: String, Codable, Sendable {
 }
 
 public struct TaskReadPayload: Codable, Sendable {
+  public enum Viewer: String, Codable, Sendable {
+    case giver, holder
+  }
+
+  public var viewer: Viewer?
+  public var awaitingDecision: Bool?
   public let id: String
   public let assignment: Int
   public let giver: String
@@ -109,7 +115,8 @@ public struct TaskReadPayload: Codable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts
-    case decision, reason, replayed, serves, status
+    case decision, reason, replayed, serves, status, viewer
+    case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"
   }
 

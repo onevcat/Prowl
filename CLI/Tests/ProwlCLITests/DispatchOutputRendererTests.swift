@@ -22,6 +22,43 @@ final class DispatchOutputRendererTests: XCTestCase {
     XCTAssertTrue(text.contains("queue reason: unconfirmed_input"))
   }
 
+  func testTaskReadShowsWhoDecidesAndWhatAnInterruptionMeans() {
+    func render(_ state: DispatchRecordState, viewer: TaskReadPayload.Viewer, failed: Bool = false) -> String {
+      var task = TaskReadPayload(
+        id: "j1", assignment: 1, giver: "driver", target: Self.target, prompt: "Check.", state: state)
+      if state == .completed {
+        task.submission = 1
+        task.outcome = failed ? .failed : .succeeded
+      }
+      task.viewer = viewer
+      task.awaitingDecision = state == .completed
+      return OutputRenderer.taskReadText(task)
+    }
+    let submitted = render(.completed, viewer: .giver)
+    XCTAssertTrue(submitted.contains("Awaiting your decision"))
+    XCTAssertFalse(submitted.contains("Do not start"))
+    XCTAssertTrue(render(.completed, viewer: .giver, failed: true).contains("cannot be accepted"))
+    let held = render(.completed, viewer: .holder)
+    XCTAssertTrue(held.contains("Awaiting the giver"))
+    XCTAssertTrue(held.contains("Do not start"))
+    let interrupted = render(.interrupted, viewer: .giver)
+    XCTAssertTrue(interrupted.contains("task move"))
+    XCTAssertFalse(interrupted.contains("Do not start"))
+  }
+
+  func testTaskHelpExplainsDecisionsAndVersions() {
+    for command in ["read", "done", "fail", "accept", "return", "cancel", "move"] {
+      let lines = TaskCommand.helpMessage().split(separator: "\n")
+      XCTAssertTrue(
+        lines.contains {
+          $0.split(separator: " ").first.map(String.init) == command && $0.split(separator: " ").count > 1
+        })
+    }
+    XCTAssertTrue(TaskCommand.Done.helpMessage().contains("assignment number"))
+    XCTAssertTrue(TaskCommand.Done.helpMessage().contains("summary of"))
+    XCTAssertTrue(TaskCommand.Accept.helpMessage().contains("submission number"))
+  }
+
   func testOnlyPendingTasksCanStart() {
     for state: DispatchRecordState in [.pending, .abandoned, .completed, .gone, .interrupted] {
       let task = TaskReadPayload(

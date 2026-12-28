@@ -526,10 +526,24 @@ enum OutputRenderer {
   }
 
   static func taskReadText(_ task: TaskReadPayload) -> String {
-    let warning = task.state == .pending ? "" : " Do not start this task."
-    var lines = ["Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"]
+    let warning = task.state == .pending || task.viewer == .giver ? "" : " Do not start this task."
+    var lines = [
+      "Task \(task.id) (\(task.state.rawValue)), assignment \(task.assignment), from \(task.giver)\(warning)"
+    ]
+    if task.awaitingDecision == true {
+      if task.viewer == .giver {
+        lines.append(
+          "Awaiting your decision." + (task.outcome == .failed ? " A failed submission cannot be accepted." : ""))
+      } else if task.viewer == .holder {
+        lines.append("Awaiting the giver's decision.")
+      }
+    } else if task.viewer == .giver, task.decision == nil, task.state == .interrupted || task.state == .gone {
+      lines.append("Inspect existing work before recovery, task move or task cancel.")
+    }
     if let n = task.submission {
-      lines.append("HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")")
+      lines.append(
+        "HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")"
+      )
       lines.append("Submission \(n) (\(task.outcome?.rawValue ?? "unknown")): \(task.summary ?? "")")
     }
     if let parent = task.serves { lines.append("Serves: \(parent)") }
@@ -626,7 +640,8 @@ enum OutputRenderer {
   static func inboxText(_ payload: InboxListPayload) -> String {
     if payload.items.isEmpty { return "No unread items." }
     return payload.items.map { item in
-      readableText("\(item.id)  \(item.kind.rawValue) from \(item.sender) (\(item.state.rawValue))")
+      let note = item.historical == true ? " (historical)" : ""
+      return readableText("\(item.id)  \(item.kind.rawValue) from \(item.sender) (\(item.state.rawValue))\(note)")
     }.joined(separator: "\n")
   }
 
@@ -641,6 +656,9 @@ enum OutputRenderer {
       lines.append("Question \(question.id) (\(question.state.rawValue))")
       if let parent = question.parentID, item.kind == .reply || item.kind == .noAnswer {
         lines.append("Check the original question with prowl inbox read \(parent) before replying.")
+      }
+      if item.kind == .question || item.kind == .reminder, question.state == .withdrawn {
+        lines.append("No reply needed. The original text below is historical.")
       }
       if item.kind == .question || item.kind == .reminder, question.state == .open {
         lines.append("Reply with prowl message --reply \(question.id) --text -")

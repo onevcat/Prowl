@@ -654,8 +654,8 @@ final class WorktreeTerminalManager {
   }
 
   @discardableResult
-  func recordAgentNativeHook(_ input: AgentNativeHookInput, caller: CallerPane) -> Bool {
-    guard containsSurface(caller.surfaceID) else { return false }
+  func recordAgentNativeHook(_ input: AgentNativeHookInput, caller: CallerPane) -> AgentSignalBinding? {
+    guard containsSurface(caller.surfaceID) else { return nil }
     let evidence = refreshEvidenceEpoch(surfaceID: caller.surfaceID)
     switch agentObservationStore.recordManagedHook(
       input,
@@ -663,18 +663,18 @@ final class WorktreeTerminalManager {
       surfaceID: caller.surfaceID
     ) {
     case .rejected:
-      return false
+      return nil
     case .pending:
       terminalLogger.debug(
         "Managed hook deferred runtime=\(input.runtime.rawValue) pane=\(caller.surfaceID) "
           + "hookSession=\(input.signal.sessionID) detectedSession=\(evidence.sessionID ?? "unknown")"
       )
-      return true
+      return .unbound
     case .accepted(let signal, let evidenceEpoch):
       agentRecords.hookReported(sessionID: signal.sessionID, surfaceID: caller.surfaceID)
       noteDispatchEvidence(signal, surfaceID: caller.surfaceID, evidenceEpoch: evidenceEpoch)
       if signal.kind == .turnEnded { noteTurnEnd(input.signal, caller.processAncestry, surfaceID: caller.surfaceID) }
-      return true
+      return .current
     }
   }
 

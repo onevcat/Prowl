@@ -3966,6 +3966,7 @@
         "state"
       ],
       "properties": {
+        "historical": { "type": "boolean" },
         "id": {
           "type": "string"
         },
@@ -8383,6 +8384,8 @@
         }
       },
       "properties": {
+        "viewer": { "enum": ["giver", "holder"] },
+        "awaiting_decision": { "type": "boolean" },
         "serves": { "type": "string" },
         "status": { "enum": ["delivered", "queued"] },
         "queue_reason": { "const": "unconfirmed_input" },

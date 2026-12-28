@@ -19,6 +19,15 @@ final class InboxCommandTests: XCTestCase {
     XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["inbox", "read", "i1", "i2"]))
   }
 
+  func testWithdrawnQuestionIsHistoricalEvenWhenTheOldPointerArrives() {
+    var item = InboxItem(id: "q", kind: .question, sender: "peer", wake: true)
+    item.question = QuestionReceipt(id: "q", state: .withdrawn)
+    let read = OutputRenderer.inboxReadText(.init(item: item, body: "Where?"))
+    XCTAssertTrue(read.contains("No reply needed"))
+    XCTAssertFalse(read.contains("--reply"))
+    XCTAssertTrue(read.contains("Where?"))
+  }
+
   func testWireCommandsAndText() throws {
     for input in [InboxInput.list, .read("i1")] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .inbox(input)))
@@ -52,6 +61,11 @@ final class InboxCommandTests: XCTestCase {
         ok: true, command: command, schemaVersion: "prowl.cli.\(command).v1", data: try RawJSON(encoding: payload))
       return String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
     }
+    var old = InboxItem(
+      id: "old", kind: .submission, sender: "Worker", wake: true, task: .init(id: "j1", assignment: 1, submission: 1))
+    old.historical = true
+    XCTAssertTrue(try schema.validate(instance: encoded("inbox", InboxListPayload(items: [old]))).isValid)
+    XCTAssertTrue(OutputRenderer.inboxText(.init(items: [old])).contains("historical"))
     let moved = InboxItem(
       id: "i2", kind: .moved, sender: "Prowl", wake: true, task: .init(id: "j2", assignment: 1, submission: nil))
     let beforeAnswer = try encoded("inbox", InboxListPayload(items: [moved]))

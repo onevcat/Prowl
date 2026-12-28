@@ -259,7 +259,7 @@ struct CLISocketServerTests {
       recordHook: { caller, received in
         #expect(caller == pane)
         recordedInput = received
-        return true
+        return .current
       }
     )
     let server = CLISocketServer(
@@ -311,7 +311,7 @@ struct CLISocketServerTests {
       recordHook: { _, received in
         recordedInput = received
         routeRecorded.signal()
-        return true
+        return .current
       }
     )
     let accepted = DispatchSemaphore(value: 0)
