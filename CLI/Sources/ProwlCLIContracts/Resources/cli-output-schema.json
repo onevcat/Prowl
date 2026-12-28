@@ -4354,6 +4354,7 @@
         "seats",
         "members",
         "tasks",
+        "workflow_panes",
         "needs_you"
       ],
       "properties": {
@@ -4606,6 +4607,38 @@
                   "accepted",
                   "cancelled"
                 ]
+              }
+            }
+          }
+        },
+        "workflow_panes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "run_id",
+              "role",
+              "state"
+            ],
+            "properties": {
+              "run_id": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "member": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "starting",
+                  "live"
+                ]
+              },
+              "pane_id": {
+                "type": "string"
               }
             }
           }
