@@ -1,0 +1,66 @@
+import Foundation
+
+/// The state of a Mission at one moment, from the store and from the live panes.
+nonisolated struct MissionWorkSnapshot: Sendable, Equatable {
+  struct Member: Sendable, Equatable {
+    let agentID: String
+    var isLead = false
+    var isWorking = false
+    var hasBackgroundWork = false
+    /// The items that need an action and that the member did not read.
+    var unreadItemIDs: [String] = []
+  }
+
+  /// A task that a member gave, to a member or to a child Mission. The brief is not one of them.
+  struct Task: Sendable, Equatable {
+    let id: String
+    let assignment: Int
+    var submission: Int?
+    var isSettled = false
+  }
+
+  struct Question: Sendable, Equatable {
+    let id: String
+    let asker: String
+    let receiver: String
+  }
+
+  var members: [Member] = []
+  var tasks: [Task] = []
+  /// The questions with no answer.
+  var openQuestions: [Question] = []
+}
+
+/// One reason to refuse the `result` report of a Mission, and its accept (docs-ai 103, "Open work").
+nonisolated enum MissionOpenWork: Sendable, Hashable {
+  case task(id: String, assignment: Int, submission: Int?)
+  case question(id: String, receiver: String)
+  case unread(itemID: String, agentID: String)
+  case working(agentID: String)
+  case background(agentID: String)
+
+  /// The list has a stable order: first the work that a person or an agent must settle, then the
+  /// work that can end by itself.
+  static func list(in mission: MissionWorkSnapshot) -> [MissionOpenWork] {
+    let agents = Set(mission.members.map(\.agentID))
+    // A question to the party above the lead does not stop the report.
+    let questions = mission.openQuestions.filter { agents.contains($0.asker) && agents.contains($0.receiver) }
+    return mission.tasks.filter { !$0.isSettled }
+      .map { .task(id: $0.id, assignment: $0.assignment, submission: $0.submission) }
+      + questions.map { .question(id: $0.id, receiver: $0.receiver) }
+      + mission.members.flatMap { member in
+        member.unreadItemIDs.map { .unread(itemID: $0, agentID: member.agentID) }
+      }
+      // The lead works while it sends the report.
+      + mission.members.filter { $0.isWorking && !$0.isLead }.map { .working(agentID: $0.agentID) }
+      + mission.members.filter(\.hasBackgroundWork).map { .background(agentID: $0.agentID) }
+  }
+
+  /// A member often works for some seconds after its submission. Only then is a short wait useful.
+  static func endsWithTurns(_ work: [MissionOpenWork]) -> Bool {
+    !work.isEmpty
+      && work.allSatisfy {
+        if case .working = $0 { true } else { false }
+      }
+  }
+}
