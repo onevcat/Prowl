@@ -105,7 +105,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
   its lead the Mission stands still. After the accept there is none.
 - A turn that ends with an error counts as stopped. The person gets one notice for one assignment, also when an error
   and a normal end follow each other, or when several results wait for the decision of the lead. When the lead gives
-  work to others and stops again later, the count starts again.
+  work to others and stops again later, the count starts again. It also starts again when the last open result comes in
+  and the lead stops again after the new reminder.
 - The settings for system notifications, the sound and the Dock bounce apply. "Mute for the active pane" does not,
   because the item is not text that the person sees in the pane.
 
