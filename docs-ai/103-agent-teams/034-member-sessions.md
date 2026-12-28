@@ -7,7 +7,7 @@ has the commands.
 
 | | Part 1 | Part 2 |
 | --- | --- | --- |
-| Scope | `mission assign --resume` and `--new`, the return of the lead, the notice to the parent, the limit of six | `mission dismiss`, `task move --to <seat or member>`, "the lead is gone" in Needs You |
+| Scope | `mission assign --resume` and `--new`, the return of the lead, the notice to the parent, the limit of six | `mission dismiss`, `task move --to <seat or member>` |
 | Accepted when | The scenario `member-sessions` passes in the harness and with stub agents, and one live run closes and resumes a member | The scenario also has the steps for a dismissal and a move |
 
 ## Shape
@@ -64,7 +64,8 @@ has the commands.
 - **`task move` starts no member.** A new member needs a place, a Profile and a folder that is trusted, and each of them can
   fail after the task left its holder. The lead starts the member first.
 - **The parent agent hears about its lead one time**, also when the brief is submitted. It hears nothing for a completed
-  Mission. The person sees the state in `mission status`, until part 2.
+  Mission. The person sees the state in `mission status`. The item "the lead is gone" in Needs You follows after the
+  list has its first form (B2).
 
 ## Limits
 
