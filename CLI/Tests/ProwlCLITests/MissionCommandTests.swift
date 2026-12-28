@@ -173,8 +173,11 @@ final class MissionCommandTests: XCTestCase {
         progress (2026-12-28T00:00:00.000Z): Half
       """)
     XCTAssertTrue(
-      OutputRenderer.missionStartText(.init(mission: mission(parent: nil), brief: "b1"))
+      OutputRenderer.missionStartText(.init(mission: mission(parent: "a9"), brief: "b1"))
         .hasSuffix("The lead has the brief b1. Its result comes to your inbox."))
+    XCTAssertTrue(
+      OutputRenderer.missionStartText(.init(mission: mission(parent: nil), brief: "b1"))
+        .hasSuffix("The lead has the brief b1. Read its result with: prowl task read b1"))
     XCTAssertTrue(
       OutputRenderer.missionStartText(
         .init(mission: mission(parent: nil), brief: nil, warnings: [.init(code: "W", message: "slow\u{1b}")])

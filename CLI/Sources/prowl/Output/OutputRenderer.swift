@@ -750,8 +750,12 @@ enum OutputRenderer {
   static func missionStartText(_ payload: MissionStartPayload) -> String {
     var lines = [
       "Started the Mission.", missionStatusText(.init(missions: [payload.mission])),
-      payload.brief.map { "The lead has the brief \($0). Its result comes to your inbox." }
-        ?? "The lead waits for you. Type into its pane.",
+      payload.brief.map { brief in
+        "The lead has the brief \(brief). "
+          // The person has no inbox.
+          + (payload.mission.parent.kind == .person
+            ? "Read its result with: prowl task read \(brief)" : "Its result comes to your inbox.")
+      } ?? "The lead waits for you. Type into its pane.",
     ]
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))

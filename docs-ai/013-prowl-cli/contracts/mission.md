@@ -120,9 +120,10 @@ with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `t
   seconds.
 - `--force` sends the report. `data.open_work` and the facts of the submission then have the list.
 - `prowl task accept` of the result makes the same check at that moment and has no `--force`.
-- A new task after the report makes the report void. The brief is open again with a new assignment number, so an
-  accept of the old report fails with `TASK_STALE_ASSIGNMENT`. A parent agent gets one inbox item of the kind
-  `result_void`, which does not wake it.
+- A new task after the report makes the report void when it reaches the member. The brief is open again with a new
+  assignment number, so an accept of the old report fails with `TASK_STALE_ASSIGNMENT`. A parent agent gets one
+  inbox item of the kind `result_void`, which does not wake it. An open question about one more return of the brief
+  is withdrawn.
 
 ## `prowl mission report --kind question|progress --text <file or -> [--task <id>] [--approval]`
 

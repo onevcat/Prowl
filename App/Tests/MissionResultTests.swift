@@ -187,6 +187,105 @@ struct MissionResultTests {
     #expect(await accept(team).ok)
   }
 
+  /// The task is saved, and then its delivery or the start of its member fails.
+  @Test(arguments: [MissionTeamFixture.Fault.deliver, .bindTask, .noRecord])
+  func aTaskThatFailsAfterItsBindingKeepsTheResult(fault: MissionTeamFixture.Fault) async throws {
+    let fixture = try MissionTeamFixture()
+    let root = try fixture.openAgent("root")
+    let started = try await fixture.start(from: root)
+    let (mission, brief) = (started.mission.id, try #require(started.brief))
+    let lead = try fixture.pane(of: "lead", in: mission)
+    if fault == .deliver {
+      let task = try await fixture.assign("dev", "Write it", from: lead).task
+      let dev = try fixture.pane(of: "dev-1", in: mission)
+      #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Written"), from: dev).ok)
+      try await fixture.decide(.accept, task, assignment: 1, submission: 1, from: lead)
+    }
+    _ = try await fixture.report("Shipped", from: lead)
+    fixture.fault = fault
+    let assign = MissionAssignInput(target: "dev", prompt: "One more")
+    #expect(await fixture.run(.assign(assign), from: lead).error != nil)
+    #expect(try fixture.store.unreadInbox(for: "root").allSatisfy { $0.kind != .resultVoid })
+    #expect(try !fixture.log(mission).contains("dispatch.voided"))
+
+    // A later failure does not bring back a result that other work made void.
+    fixture.fault = nil
+    _ = try await fixture.assign("dev", "One more", from: lead)
+    fixture.fault = .deliver
+    #expect(await fixture.run(.assign(assign), from: lead).error != nil)
+    let current = try #require(try fixture.store.dispatch(id: brief))
+    #expect(current.record.state == .pending && current.binding?.task?.assignment == 2)
+  }
+
+  @Test func aFailedTaskLeavesTheResultForTheAccept() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    _ = try await report(team).get(MissionReportPayload.self)
+    team.fixture.fault = .deliver
+    #expect(await team.fixture.run(.assign(.init(target: "dev", prompt: "More")), from: team.lead).error != nil)
+    #expect(await accept(team).ok)
+  }
+
+  @Test func aQueuedTaskMakesTheResultVoidAtItsDelivery() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    _ = try await report(team).get(MissionReportPayload.self)
+    team.fixture.undetected = [team.dev]
+    let next = try await team.fixture.assign("dev", "One more", from: team.lead)
+    #expect(next.status == .queued)
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .completed)
+    #expect(try openWork(await accept(team)) == [.init(kind: .task, id: next.task, assignment: 1)])
+    team.fixture.undetected = []
+    await team.fixture.queue.flushAll()
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .pending)
+  }
+
+  /// The report listed this task as open work, so its later delivery is not new work.
+  @Test func theDeliveryOfAnOlderTaskKeepsAForcedResult() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    team.fixture.undetected = [team.dev]
+    let queued = try await team.fixture.assign("dev", "One more", from: team.lead)
+    #expect(queued.status == .queued)
+    _ = try await report(team, force: true).get(MissionReportPayload.self)
+    team.fixture.undetected = []
+    await team.fixture.queue.flushAll()
+    #expect(try team.fixture.log(team.mission).filter { $0 == "task.delivered" }.count == 3)
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .completed)
+  }
+
+  @Test func newWorkWithdrawsTheQuestionAboutTheOldResult() async throws {
+    let parent = try await makeTeam()
+    let child = try await makeTeam(in: parent.fixture, from: parent.lead)
+    let (fixture, store) = (parent.fixture, parent.fixture.store)
+    try await settle(child, child.task)
+    for number in 1...3 {
+      _ = try await report(child).get(MissionReportPayload.self)
+      guard number < 3 else { break }
+      try await fixture.decide(.return, child.brief, assignment: number, submission: number, from: child.root)
+    }
+    func decide(_ action: TaskInput.Action, _ number: Int, from pane: UUID) async -> CommandResponse {
+      let input = TaskInput(
+        action: action, id: child.brief, assignment: number, submission: action == .cancel && number > 3 ? 3 : number,
+        reason: action == .return ? "Still wrong" : nil)
+      return await fixture.run(input, from: pane)
+    }
+    let asked = try await decide(.return, 3, from: child.root).get(TaskReadPayload.self).question
+    let first = try #require(asked)
+    let second = try store.forwardQuestion(id: first.id, by: "root", sender: "root")
+    #expect(try store.needsYou().map(\.id) == [second.id])
+
+    let task = try await fixture.assign("dev", "One more", from: child.lead).task
+    #expect(try [first.id, second.id].map { try store.question(id: $0).state } == [.withdrawn, .withdrawn])
+    #expect(try store.needsYou().isEmpty)
+    #expect(try store.unreadInbox(for: "lead").allSatisfy { $0.kind != .withdrawal })
+    #expect(await decide(.cancel, 4, from: parent.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    try await settle(child, task)
+    _ = try await report(child).get(MissionReportPayload.self)
+    #expect(await decide(.accept, 4, from: parent.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(await decide(.accept, 4, from: child.root).ok)
+  }
+
   // MARK: - The return limit
 
   /// `dev` submits, and `lead` returns the submission two times. The third submission waits.
@@ -227,6 +326,13 @@ struct MissionResultTests {
     #expect(throws: QuestionFailure.needsDecision(taskID: team.task)) {
       try store.replyToQuestion(id: question.id, by: "root", sender: "root", text: "Yes")
     }
+
+    // The parent can answer the question, and it cannot give the task to a different agent.
+    let move = TaskInput(
+      action: .move, id: team.task, assignment: 3, submission: 3,
+      destination: try team.fixture.openAgent("other").uuidString)
+    #expect(await team.fixture.run(move, from: team.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(try store.question(id: question.id).state == .open)
 
     // The parent did not give the task. It decides only because the question is open.
     let returned = try await returnAgain(team, 3, from: team.root).get(TaskReadPayload.self)

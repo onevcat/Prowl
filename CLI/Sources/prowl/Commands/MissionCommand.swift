@@ -114,7 +114,8 @@ struct MissionCommand: ParsableCommand {
       abstract: "Give a task to a member. Its first task starts the member.",
       discussion: """
         The lead gives tasks to the other seats. The parent gives the next brief to 'lead', after the decision on the \
-        last one. The result comes to your inbox; decide with prowl task accept or prowl task return.
+        last one. The result comes to the inbox of an agent. The person reads it with prowl task read. Decide with \
+        prowl task accept or prowl task return.
         """)
 
     @Argument(help: "A seat, or a member such as dev-1.") var target: String

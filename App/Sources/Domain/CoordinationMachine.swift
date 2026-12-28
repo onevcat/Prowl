@@ -253,12 +253,14 @@ nonisolated struct TaskChange {
 }
 
 extension CoordinationMachine {
-  /// `isAsked` is true for a party that has an open question of the giver about the return limit.
+  /// `isAsked` is true for a party that has an open question of the giver about the return limit. The question does
+  /// not let it choose a different holder.
   func review(
     _ input: TaskInput, caller: TaskParty, isAsked: Bool = false, previousReason: String?, at now: Date,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget }
   ) throws -> TaskChange? {
-    guard var binding = snapshot.binding, var task = binding.task, isAsked || caller.decides(on: task)
+    guard var binding = snapshot.binding, var task = binding.task,
+      (isAsked && input.action != .move) || caller.decides(on: task)
     else { throw AgentDispatchStoreError.sourceMismatch }
     guard input.action != .move || task.isBrief != true else { throw TaskReviewFailure.brief }
     let record = snapshot.record

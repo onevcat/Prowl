@@ -392,7 +392,7 @@ final class HeldMessageQueue {
   func taskDelivered(_ id: String, to target: String) {
     turns[target]?.delivered(id, at: .now)
     guard let task = tasks?.snapshot(dispatchID: id)?.binding?.task, task.mission != nil else { return }
-    record("task.delivered", of: id, actor: "app")
+    tasks?.recordTaskEvent("task.delivered", of: id, actor: "app")
   }
 
   /// The holder read the task. Only the first read of an assignment is an event, and only in a Mission.
@@ -400,15 +400,7 @@ final class HeldMessageQueue {
     guard let binding = item.binding, binding.surfaceID == pane, binding.task?.mission != nil,
       item.record.state == .pending
     else { return }
-    record("task.read", of: item.record.id, actor: TaskParty.pane(pane).stored)
-  }
-
-  /// The log of a Mission shows these. A lock must not stop the delivery or the read.
-  private func record(_ kind: String, of id: String, actor: String) {
-    guard let store else { return }
-    pendingWrites.save(id: kind + ":" + UUID().uuidString, onFailure: "Could not record the event of a task.") {
-      try store.missionTaskEvent(kind, id: id, actor: actor)
-    }
+    tasks?.recordTaskEvent("task.read", of: item.record.id, actor: TaskParty.pane(pane).stored)
   }
 
   /// A task line is not an inbox item, so it stays unread here.

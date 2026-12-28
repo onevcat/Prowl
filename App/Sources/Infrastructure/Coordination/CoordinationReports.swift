@@ -143,8 +143,9 @@ extension CoordinationStore {
     return .init(time: Date(timeIntervalSinceReferenceDate: time), text: try readBody(row[1]))
   }
 
-  /// Runs in the transaction of the new task.
-  func void(_ result: VoidResult) throws {
+  /// Runs in the transaction that records the start of the new task. The party above cannot decide about a version
+  /// that it did not see, so the question about the old one ends. The giver has the notice of the void result.
+  func void(_ result: VoidResult) throws -> [TaskNotice] {
     guard let binding = String(data: try JSONEncoder().encode(result.brief.binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
@@ -157,6 +158,9 @@ extension CoordinationStore {
     try requireChange()
     try event("dispatch.voided", id: id, actor: Self.actor)
     if let notice = result.notice { try insertInbox(notice.item, for: notice.recipient, name: "", actor: "app") }
+    return try returnQuestions(about: id).first.map {
+      try withdrawChain(from: $0, actor: Self.actor, caller: result.notice?.recipient)
+    } ?? []
   }
 
   /// The oldest item is first.

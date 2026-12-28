@@ -257,9 +257,7 @@ final class CoordinationStore {
     try !database.run("SELECT 1 FROM events WHERE record_id = ? LIMIT 1", [id]).isEmpty
   }
 
-  func bind(
-    id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil, voiding result: VoidResult? = nil
-  ) throws {
+  func bind(id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil) throws {
     guard let target = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
@@ -273,7 +271,6 @@ final class CoordinationStore {
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
       if let mission = binding.task?.mission { try advanceMission(mission, .newTask, actor: Self.actor) }
-      if let result { try void(result) }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }

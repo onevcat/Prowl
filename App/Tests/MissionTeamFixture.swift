@@ -9,7 +9,7 @@ import Testing
 @MainActor
 final class MissionTeamFixture {
   enum Fault: String, Sendable {
-    case prepare, launch, bindTask, noRecord
+    case prepare, launch, bindTask, noRecord, deliver
   }
 
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -266,7 +266,7 @@ final class MissionTeamFixture {
     }
     let deliver: @MainActor (TabResolvedTarget, String) -> AgentLineOutcome = { [unowned self] target, line in
       if let pane = UUID(uuidString: target.paneID) { typed.append((pane, line)) }
-      return .submitted(replacedDraft: nil)
+      return fault == .deliver ? .notSubmitted : .submitted(replacedDraft: nil)
     }
     let messages = MessageCommandHandler(
       queue: queue, resolveTarget: resolvePane, resolveCaller: resolveCaller,

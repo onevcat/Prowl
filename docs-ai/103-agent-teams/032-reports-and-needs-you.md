@@ -57,9 +57,12 @@ above it: a question of the kind `return_limit`, with the reason and each earlie
   count. An item that repeats a listed task or question is not listed again.
 - **A short wait.** A member often works for some seconds after its submission. When only the turns of members are
   open, the report waits for their end, and at most 10 seconds.
-- **A new task makes the result void**, in the transaction that saves the task. The brief gets a new assignment
-  number and not a new kind of state, so each old command is stale by the existing rule. This is not a return and
-  does not count as one.
+- **A new task makes the result void** when its line reaches the member, in the transaction that records the delivery
+  or an earlier read. A task that does not reach its member goes away, and the result stays as it was. Until then the
+  task is open work, so nobody can accept the result. A task that is older than the result does not make it void.
+- The brief gets a new assignment number and not a new kind of state, so each old command is stale by the existing
+  rule. This is not a return and does not count as one. An open question about one more return ends in the same
+  transaction, because the party above did not see the new version.
 - The facts of each submission in a Mission name the other members that worked at that moment.
 
 ## Progress

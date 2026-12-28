@@ -1752,8 +1752,8 @@ def mission_effects(steps):
             # New work makes a result void that has no decision.
             void = [brief for brief in briefs if tasks[brief] == "completed"]
             tasks.update(dict.fromkeys(void, "pending"))
-            events += [["bound", alias], *(["voided", brief] for brief in void), *started,
-                       ["task.delivered", alias], ["task.read", alias]]
+            events += [["bound", alias], *started, ["task.delivered", alias],
+                       *(["voided", brief] for brief in void), ["task.read", alias]]
         elif op in ("done", "report", "force"):
             alias, *work = args
             require(bool(work) == (op == "force"), args)

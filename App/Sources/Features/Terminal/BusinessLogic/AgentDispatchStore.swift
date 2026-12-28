@@ -480,13 +480,7 @@ final class AgentDispatchStore {
     }
     let occupied = binding.task == nil && pendingSnapshot(surfaceID: binding.surfaceID, purpose: binding.purpose) != nil
     guard case .bind(let binding) = try machine.apply(.bind(binding, occupied: occupied), at: now()) else { return }
-    var void: VoidResult?
-    if let task = binding.task, let mission = task.mission, let coordination {
-      try coordination.admitTask(in: mission)
-      if task.isBrief != true {
-        void = try coordination.currentBrief(of: mission).flatMap { VoidResult(of: $0, at: now()) }
-      }
-    }
+    if let mission = binding.task?.mission { try coordination?.admitTask(in: mission) }
     // A later step can be the first use of this pane after the disk recovers.
     for (id, settlement) in deferred
     where settlement.releasesPane && settlement.retry == nil
@@ -495,13 +489,20 @@ final class AgentDispatchStore {
       retrySettlement(id, remaining: 0)
     }
     try persist {
-      try $0.bind(
-        id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding, prompt: entry.prompt, voiding: void)
+      try $0.bind(id: dispatchID, created: entry.snapshot.record.createdAt, binding: binding, prompt: entry.prompt)
     }
     if coordination != nil { entry.prompt = nil }
     entry.snapshot = AgentDispatchSnapshot(record: entry.snapshot.record, binding: binding)
     entries[dispatchID] = entry
-    if let void {
+  }
+
+  /// The log of a Mission shows these. A lock must not stop the delivery or the read.
+  func recordTaskEvent(_ kind: String, of id: String, actor: String) {
+    guard let coordination else { return }
+    let time = now()
+    pendingWrites.save(id: kind + ":" + UUID().uuidString, onFailure: "Could not record the event of a task.") {
+      [weak self] in
+      guard let void = try coordination.missionTaskEvent(kind, id: id, actor: actor, at: time), let self else { return }
       adopt(void.brief)
       if let notice = void.notice { offerNotice(notice) }
     }
