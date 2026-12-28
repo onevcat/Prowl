@@ -40,14 +40,15 @@ extension CoordinationStore {
   }
 
   /// The items that a member did not read are about work that ended. A later session must not get them as news.
+  /// `inbox.read` means that a member got the text, so the close has its own event.
   func endInbox(of agentIDs: Set<String>, actor: String) throws {
     for agentID in agentIDs.sorted() {
-      let read = try database.run(
+      let ended = try database.run(
         """
         UPDATE inbox_items SET header = json_set(header, '$.state', 'read')
         WHERE agent_id = ? AND json_extract(header, '$.state') != 'read' RETURNING id
         """, [agentID])
-      for row in read { try event("inbox.read", id: row[0], actor: actor) }
+      for row in ended { try event("inbox.closed", id: row[0], actor: actor) }
     }
   }
 }

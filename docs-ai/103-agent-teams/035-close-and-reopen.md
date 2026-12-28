@@ -79,7 +79,8 @@ has no row before B5.
 - **The state is `interrupted` until the lead has its pane.** A quit in the middle leaves a Mission that the resume of
   the tree (B12) can continue.
 - **The old work does not come back.** The close cancelled the tasks. It also ends the items that a member did not
-  read, because they are about that work. So a session that continues gets no line, and waits for the new brief.
+  read, because they are about that work. So a session that continues gets no line, and waits for the new brief. The
+  log has `inbox.closed` for such an item, because `inbox.read` means that the member got the text.
 - **No second session.** After a close, the person can resume an agent with `agents resume`. While it runs, the reopen
   is refused and names its pane.
 - `MissionTeamCommands.resumeTeam` starts the members of one Mission in places that are reserved. B12 uses it for each
