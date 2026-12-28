@@ -24,7 +24,7 @@ struct WorkflowRuntimeCoordinatorTests {
     let requestID = UUID()
     /// What the reducer would answer to a `.deliver`, applied synchronously inside `send`.
     var answer: WorkflowRequestResolution?
-    let world = MissionCommandGuardTests.World()
+    let world = MissionGuardWorld()
     private(set) var coordinator: WorkflowRuntimeCoordinator!
 
     init() throws {
@@ -387,7 +387,7 @@ struct WorkflowRuntimeCoordinatorTests {
     fixture.sessions = [session]
     fixture.answer = try delivered(session)
     fixture.pendingByPane = [:]
-    let context = CLICommandContext(callerProcessID: MissionCommandGuardTests.World.caller)
+    let context = CLICommandContext(callerProcessID: MissionGuardWorld.caller)
     func deliver(from pane: UUID?, as caller: CallerPane? = nil) async -> CommandResponse {
       fixture.world.pane = pane
       return await fixture.coordinator.deliver(
