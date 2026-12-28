@@ -236,5 +236,6 @@ level is sufficient: the giver of X holds B, and a different agent gave B. A que
 agent about X excuses nothing for the lead.
 
 The return limit now counts the submissions that the giver sent back, not the submission number. The
-two values are equal today, because only a return or a move makes a new submission possible. In B2 a
+two checks agree today: only a return or a move makes a new submission possible, so a submission that
+waits for a decision always has one number more than the task has returns. In B2 a
 new task makes a `result` report old, and the next report is then a new submission with no return.
