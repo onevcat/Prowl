@@ -163,6 +163,8 @@ final class MissionCommandTests: XCTestCase {
       OutputRenderer.missionStatusText(.init(missions: [mission(parent: "a9")])),
       """
       m1  Work\\u{1B} (running)
+        needs you: The lead asks for your approval.
+        waits for the person: approval q1 from lead, since 2026-12-28T00:00:00.000Z
         worktree: /w (started on main)
         parent: agent a9
         seats: lead, dev
@@ -258,7 +260,9 @@ final class MissionCommandTests: XCTestCase {
       tasks: [
         .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
         .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
-      ], progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"))
+      ], progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"),
+      summary: .init(state: .needsYou, reason: "The lead asks for your approval."),
+      needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")])
   }
 
   private let assigned = MissionAssignPayload(

@@ -50,5 +50,6 @@
   "restarts": {
     "completed brief 2": "A forced result waits for a decision, and the Mission has open work."
   },
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

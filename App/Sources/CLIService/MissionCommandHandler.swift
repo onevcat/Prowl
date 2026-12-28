@@ -183,12 +183,19 @@ final class MissionCommandHandler: CommandHandler {
   // MARK: - Status and log
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
+    guard let id else {
+      let needsYou = try store.needsYou()
+      return try store.openMissions().map { try Self.status(of: $0, in: store, needsYou: needsYou) }
+    }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
     return [try Self.status(of: mission, in: store)]
   }
 
-  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+  /// `needsYou` has all items of the person when the caller read them already.
+  static func status(
+    of mission: MissionRecord, in store: CoordinationStore, needsYou: [NeedsYouItem]? = nil
+  ) throws -> MissionStatus {
+    let needsYou = try (needsYou ?? store.needsYou()).filter { $0.missionID == mission.id }
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
@@ -213,7 +220,25 @@ final class MissionCommandHandler: CommandHandler {
       },
       progress: try store.latestProgress(of: mission.id).map {
         .init(time: CoordinationStore.eventTime($0.time), text: $0.text)
+      },
+      summary: try store.missionSummary(of: mission, needsYou: needsYou).map {
+        .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
+      },
+      needsYou: needsYou.map { item in
+        .init(
+          kind: need(item.kind), id: item.id,
+          member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
+          time: CoordinationStore.eventTime(item.time))
       })
+  }
+
+  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {
+    switch kind {
+    case .question(.judgment): .judgment
+    case .question(.approval): .approval
+    case .question(.returnLimit): .returnLimit
+    case .result: .result
+    }
   }
 
   private func log(_ input: MissionLogInput, from store: CoordinationStore) throws -> MissionLogPayload {

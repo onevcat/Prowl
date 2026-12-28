@@ -43,5 +43,6 @@
   "restarts": {
     "completed one": "The team works. The brief is open and one result waits for the lead."
   },
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

@@ -730,6 +730,16 @@ enum OutputRenderer {
     return payload.missions.map { mission in
       var lines = [
         "\(mission.id)  \(mission.name) (\(mission.state.rawValue))",
+      ]
+      if let summary = mission.summary {
+        let state = summary.state.rawValue.replacingOccurrences(of: "_", with: " ")
+        lines.append("  \(state)\(summary.seen == false ? " (not seen)" : ""): \(summary.reason)")
+      }
+      lines += mission.needsYou.map { need in
+        "  waits for the person: \(need.kind.rawValue.replacingOccurrences(of: "_", with: " ")) \(need.id)"
+          + (need.member.map { " from \($0)" } ?? "") + ", since \(need.time)"
+      }
+      lines += [
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
         "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
         "  seats: \(mission.seats.map(\.name).joined(separator: ", "))",

@@ -2052,7 +2052,8 @@ class MissionReplay(InboxCommands):
         require(path.read_bytes().count(pointer) == 1, "The line came more than once")
         return item, body
 
-    def end_turn(self, role):
+    def end_turn(self, role, news=None):
+        """`news` is the one item, (owner, kind, task), that the end of this turn must make."""
         pane, (_, inbox, questions) = self.panes[role], self.inspect()
         if self.states[role] != "working":
             self.write_script(role, "work", [["state", "working"]])
@@ -2061,9 +2062,35 @@ class MissionReplay(InboxCommands):
         self.write_script(role, "end", [["state", "done"]])
         self.app.send(pane, "end")
         self.last_send[role] = time.monotonic()
-        self.state(role, "done")
+        # The line of a reminder can start the next turn before the runner sees the end of this one.
+        if news:
+            wait_for(f"The end of the turn of {role} made no {news[1]}", lambda: len(self.inspect()[1]) > len(inbox))
+        else:
+            self.state(role, "done")
         time.sleep(1)  # A reminder or a "no answer" would come with the end of the turn.
-        require(self.inspect()[1:] == (inbox, questions), "The end of the turn made an item")
+        found = self.inspect()
+        new = [(owner, item["kind"], item["task"]["id"]) for owner, item in found[1][len(inbox):]]
+        require(new == ([news] if news else []), new)
+        if not news:
+            require(found[1:] == (inbox, questions), "The end of the turn changed an item")
+
+    def end_turns(self):
+        """Nobody in the Mission works after this. The lead is the last one."""
+        status = self.status()
+        for member in sorted(status["members"], key=lambda member: member["lead"]):
+            name = member["name"]
+            if member["state"] != "live" or not (member["lead"] or self.states[name] == "working"):
+                continue
+            held = [task["id"] for task in status["tasks"] if task["member"] == name and task["state"] == "pending"]
+            for task in held:
+                self.end_turn(name, (self.agent_ids[name], "reminder", task))
+                self.line(name, "reminder")
+                giver = self.parent if member["lead"] else "lead"
+                self.end_turn(name, (self.agent_ids[giver], "no_action", task))
+            if held:
+                self.state(name, "done")
+            else:
+                self.end_turn(name)
 
     def question(self, op, alias, *args):
         if op == "ask":
@@ -2258,6 +2285,17 @@ class MissionReplay(InboxCommands):
             # One command can make several events, so a stop is at the end of its step.
             if stop and len(self.expected) >= stop:
                 break
+        if not stop:
+            self.end_turns()
+
+            def summary():
+                found = self.status()["summary"]
+                return [found["state"], found["reason"]]
+
+            try:
+                wait_for("The summary did not settle", lambda: summary() == self.case["summary"])
+            except TimeoutError:
+                require(False, (summary(), self.case["summary"]))
         before, log = self.status(), self.log()
         self.check_person()
         self.app.stop()
@@ -2270,6 +2308,9 @@ class MissionReplay(InboxCommands):
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
+        require(after["needs_you"] == before["needs_you"], (after, before))
+        state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
+        require(after["summary"]["state"] == state, after)
         self.check_person()
 
 

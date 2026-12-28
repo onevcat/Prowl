@@ -110,6 +110,8 @@ final class HeldMessageQueue {
   private var turns: [String: AgentTurnTracker] = [:]
   private var background: Set<String> = []
   private var working: Set<String> = []
+  /// They show a prompt. The turn did not end, so they are also in `working`.
+  private var blocked: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
@@ -346,6 +348,7 @@ final class HeldMessageQueue {
       if end == .settled { background.remove(target) }
       turnEnded(target, end)
     }
+    if state == .blocked { blocked.insert(target) } else { blocked.remove(target) }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -360,7 +363,9 @@ final class HeldMessageQueue {
 
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
   func activity(in target: String) -> MemberActivity {
-    .init(isWorking: working.contains(target), hasBackgroundWork: background.contains(target))
+    .init(
+      isWorking: working.contains(target), hasBackgroundWork: background.contains(target),
+      isBlocked: blocked.contains(target), heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
   /// The hook of a runtime that names its turns reports the end of one.
@@ -723,6 +728,7 @@ final class HeldMessageQueue {
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
     working.remove(target)
+    blocked.remove(target)
     let hadBackgroundWork = background.remove(target) != nil
     awaitingTurnEnd[target] = nil
     collectingNotices.remove(target)

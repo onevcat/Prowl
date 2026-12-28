@@ -49,5 +49,6 @@
     ["accepted", "one"]
   ],
   "restarts": {},
+  "summary": ["waiting", "The lead stopped and did not send its result. The Mission waits for it."],
   "receipts": {}
 }

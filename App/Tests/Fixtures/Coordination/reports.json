@@ -69,5 +69,6 @@
   "restarts": {
     "mission.progress mission": "The parent passed a question up, and it waits for the person."
   },
+  "summary": ["waiting", "The lead sent the result. The agent that started this Mission must accept or return it."],
   "receipts": {}
 }

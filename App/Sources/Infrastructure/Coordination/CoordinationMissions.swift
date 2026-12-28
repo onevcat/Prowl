@@ -7,6 +7,8 @@ nonisolated private struct MissionBody: Codable {
   let worktree: MissionWorktree
   let seats: [MissionSeat]
   var protocolBody: String?
+  /// Set at each accept. A new task leaves it.
+  var isSeen: Bool?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -127,6 +129,18 @@ extension CoordinationStore {
       [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
     try requireChange()
     try event("mission." + (state == .running ? "started" : state.rawValue), id: id, actor: actor, at: now)
+  }
+
+  /// The person saw the end of a completed Mission. It stays seen after a quit.
+  func markMissionSeen(_ id: String) throws {
+    guard let mission = try mission(id: id), mission.state == .completed, !mission.isSeen else { return }
+    try setSeen(true, of: id)
+  }
+
+  func setSeen(_ isSeen: Bool, of id: String) throws {
+    try database.run(
+      "UPDATE missions SET body = json_set(body, '$.isSeen', json(?)) WHERE id = ?", [isSeen ? "true" : "false", id])
+    try requireChange()
   }
 
   /// No pane survives a quit. A Mission whose lead never got a pane was not started: nobody got an answer.
@@ -397,7 +411,7 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody)
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true)
     }
   }
 
