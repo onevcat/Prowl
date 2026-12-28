@@ -49,12 +49,14 @@ final class MissionTeamCommands {
     guard parent == .person || input.brief != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "An agent must give the lead a brief. Use --brief.")
     }
-    guard starting.insert(input.id).inserted else {
-      throw CommandFailure(CLIErrorCode.missionStateConflict, "This start is not complete. Try again in a moment.")
-    }
+    let incomplete = CommandFailure(
+      CLIErrorCode.missionStateConflict, "This start is not complete. Try again in a moment.")
+    guard starting.insert(input.id).inserted else { throw incomplete }
     defer { starting.remove(input.id) }
     if let mission = try store.mission(id: input.id) {
       guard mission.parent == parent else { throw MissionRefusal.duplicateID }
+      // A lock can delay the removal of a failed start.
+      guard mission.state != .starting else { throw incomplete }
       return try payload(mission)
     }
     let profiles = try input.seats.map { seat in (seat: seat.name, profile: try profile(seat.profile)) }
@@ -191,15 +193,17 @@ final class MissionTeamCommands {
     let seat = mission.seats.first { $0.name == (member?.seat ?? input.target) }
     guard let seat else { throw MissionRefusal.unknownSeat(input.target) }
     try store.admitTask(in: mission.id)
-    let task = { [unowned self] in try self.memberTask(of: mission, lead: lead, pane: pane) }
+    let task = { [unowned self] brief in
+      { try self.memberTask(of: mission, brief: brief, lead: lead, pane: pane) }
+    }
     if let member {
       guard let target = livePane(of: member) else { throw unavailable(member.name, state: member.state) }
-      return try await withBrief(of: mission, lead: lead, pane: pane) {
-        try await self.give(input.prompt, to: member, at: target, in: mission, task: task)
+      return try await withBrief(of: mission, lead: lead, pane: pane) { brief in
+        try await self.give(input.prompt, to: member, at: target, in: mission, task: task(brief))
       }
     }
-    return try await withBrief(of: mission, lead: lead, pane: pane) {
-      try await self.startMember(seat, of: mission, prompt: input.prompt, task: task)
+    return try await withBrief(of: mission, lead: lead, pane: pane) { brief in
+      try await self.startMember(seat, of: mission, prompt: input.prompt, task: task(brief))
     }
   }
 
@@ -277,20 +281,22 @@ final class MissionTeamCommands {
     return held.first { $0.binding?.task?.isBrief == true }?.record.id
   }
 
-  private func memberTask(of mission: MissionRecord, lead: MissionMember, pane: UUID) throws -> MissionTask {
-    // The parent can cancel the brief while the member starts.
-    guard let brief = try store.currentBrief(of: mission.id) else {
+  private func memberTask(
+    of mission: MissionRecord, brief: String, lead: MissionMember, pane: UUID
+  ) throws -> MissionTask {
+    // The parent can cancel the brief and give a different one while the member starts.
+    guard try store.currentBrief(of: mission.id)?.record.id == brief else {
       throw CommandFailure(CLIErrorCode.missionStateConflict, "The brief of the Mission ended, so the task has no use.")
     }
     return MissionTask(
-      missionID: mission.id, giver: .pane(pane), giverAgentID: lead.agentID, serves: brief.record.id)
+      missionID: mission.id, giver: .pane(pane), giverAgentID: lead.agentID, serves: brief)
   }
 
   /// The person can give work to the lead by typing. The first action of the lead then opens a brief with no text,
   /// so its result has the same decision as each other result. When each action that uses the brief fails, the brief
   /// goes away again.
   private func withBrief<Value>(
-    of mission: MissionRecord, lead: MissionMember, pane: UUID, _ action: () async throws -> Value
+    of mission: MissionRecord, lead: MissionMember, pane: UUID, _ action: (_ brief: String) async throws -> Value
   ) async throws -> Value {
     let id: String
     if let open = try store.currentBrief(of: mission.id) {
@@ -303,7 +309,7 @@ final class MissionTeamCommands {
     briefUsers[id, default: 0] += 1
     defer { briefUsers[id] = briefUsers[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     do {
-      let value = try await action()
+      let value = try await action(id)
       unusedBriefs.remove(id)
       return value
     } catch {
@@ -357,9 +363,8 @@ final class MissionTeamCommands {
         mission: mission.id, kind: input.kind, task: last.record.id, assignment: task.assignment,
         submission: task.number ?? 1, outcome: outcome, replayed: true)
     }
-    return try await withBrief(of: mission, lead: lead, pane: surface) {
-      guard let open = try store.currentBrief(of: mission.id) else { throw MissionRefusal.notFound }
-      return try await answer(open.record.id, 1)
+    return try await withBrief(of: mission, lead: lead, pane: surface) { brief in
+      try await answer(brief, 1)
     }
   }
 

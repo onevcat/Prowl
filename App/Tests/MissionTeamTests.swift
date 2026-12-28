@@ -1,6 +1,7 @@
 import Clocks
 import Foundation
 import ProwlCLIShared
+import SQLite3
 import Testing
 
 @testable import Prowl
@@ -124,6 +125,27 @@ struct MissionTeamTests {
     #expect(again.mission.state == .running && team.launches.count == 1)
   }
 
+  @Test func aFailedStartIsNoAnswerWhileALockDelaysItsRemoval() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let request = team.request()
+    team.holdsPreparations = true
+    let first = await team.runToPreparation(.start(request), from: parent)
+    var other: OpaquePointer?
+    #expect(sqlite3_open(team.root.appending(path: "state/coordination.sqlite").path, &other) == SQLITE_OK)
+    defer { sqlite3_close(other) }
+    #expect(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+    team.finishPreparation(succeeds: false)
+    #expect(await first.value.error != nil)
+    #expect(sqlite3_exec(other, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+    team.holdsPreparations = false
+    #expect(try team.store.mission(id: request.id)?.state == .starting)
+    #expect(await team.run(.start(request), from: parent).error?.code == CLIErrorCode.missionStateConflict)
+    team.dispatches.pendingWrites.retry()
+    let again = try await team.run(.start(request), from: parent).get(MissionStartPayload.self)
+    #expect(again.mission.state == .running)
+  }
+
   // MARK: - Assign
 
   @Test func theFirstTaskStartsAMemberAndTheNextOneGoesToIt() async throws {
@@ -220,7 +242,8 @@ struct MissionTeamTests {
     #expect(tasks.filter { $0.isBrief != true }.map(\.serves) == results.filter(\.self).map { _ in brief })
   }
 
-  @Test func aTaskIsRefusedWhenItsBriefEndsDuringTheStart() async throws {
+  @Test(arguments: [false, true])
+  func aTaskIsRefusedWhenItsBriefEndsDuringTheStart(hasNextBrief: Bool) async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")
     let payload = try await team.start(from: parent)
@@ -229,9 +252,14 @@ struct MissionTeamTests {
     let assign = await team.runToPreparation(.assign(.init(target: "dev", prompt: "Write")), from: lead)
     let cancel = TaskInput(action: .cancel, id: try #require(payload.brief), assignment: 1)
     #expect(await team.run(cancel, from: parent).error == nil)
+    if hasNextBrief {
+      let next = MissionAssignInput(target: "lead", mission: payload.mission.id, prompt: "Other work")
+      #expect(await team.run(.assign(next), from: parent).error == nil)
+    }
     team.finishPreparation(succeeds: true)
     #expect(await assign.value.error?.code == CLIErrorCode.missionStateConflict)
-    #expect(try team.tasks(payload.mission.id).count == 1 && team.launches.count == 1)
+    #expect(try team.tasks(payload.mission.id).map(\.brief) == (hasNextBrief ? [true, true] : [true]))
+    #expect(team.launches.count == 1)
     #expect(try team.store.missionMembers(of: payload.mission.id).map(\.name) == ["lead"])
   }
 
