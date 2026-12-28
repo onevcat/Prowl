@@ -300,6 +300,27 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, mission).reason == .result(.lead))
   }
 
+  /// The member ended its turn, but the agent of its workflow still works for it.
+  @Test func aMemberWaitsForTheAgentOfItsWorkflow() async throws {
+    let fixture = try MissionTeamFixture()
+    let mission = try await fixture.start(from: fixture.openAgent("root")).mission.id
+    let lead = try fixture.pane(of: "lead", in: mission)
+    _ = try await fixture.assign("dev", "Write it", from: lead)
+    let dev = try fixture.pane(of: "dev-1", in: mission)
+    let launch = try #require(
+      try fixture.store.reserve(
+        MissionWorkflowPane(runID: UUID(), role: "reviewer"), startedBy: .init(surfaceID: dev, agentID: "dev")))
+    let waits = MissionSummary.Reason.background([.member("dev-1")])
+    #expect(try summary(fixture, mission).reason == waits)
+    let reviewer = UUID()
+    try fixture.store.bind(launch, to: reviewer, agentID: nil)
+    fixture.store.memberActivity = { .init(isWorking: $0 == reviewer) }
+    #expect(try summary(fixture, mission).reason == waits)
+    // The pane can stay open after the run.
+    fixture.store.memberActivity = { _ in .init() }
+    #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+  }
+
   /// `mission status` shows no text of a question, so it must not need the file.
   @Test func theTextOfAQuestionIsNotNecessaryForTheStatus() async throws {
     let fixture = try MissionTeamFixture()

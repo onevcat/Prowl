@@ -23,10 +23,19 @@ extension CoordinationStore {
     func returned(_ task: String) throws -> MissionFacts.ReturnedTask {
       .init(id: task, holder: try party(dispatch(id: task)?.binding?.agentID))
     }
+    // A member that started a workflow can end its turn while the agent of a role works.
+    let helped = Set(
+      try missionWorkflowPanes(of: mission.id).filter { $0.surfaceID.map(memberActivity)?.isWorking ?? true }
+        .compactMap(\.pane.startedBy))
+    func activity(_ member: MissionMember) -> MemberActivity {
+      var activity = self.activity(of: member)
+      if let id = member.agentID, helped.contains(id) { activity.hasBackgroundWork = true }
+      return activity
+    }
     return MissionFacts(
       state: mission.state, parent: try party(parentID), isSeen: mission.isSeen,
       members: members.map {
-        .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity(of: $0))
+        .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
       },
       tasks: try missionTaskFacts(of: mission.id, party: party),
       questions: try openQuestions(of: mission.id).map { row in
