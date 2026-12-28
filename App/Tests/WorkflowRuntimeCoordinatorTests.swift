@@ -24,6 +24,7 @@ struct WorkflowRuntimeCoordinatorTests {
     let requestID = UUID()
     /// What the reducer would answer to a `.deliver`, applied synchronously inside `send`.
     var answer: WorkflowRequestResolution?
+    let world = MissionGuardWorld()
     private(set) var coordinator: WorkflowRuntimeCoordinator!
 
     init() throws {
@@ -32,30 +33,31 @@ struct WorkflowRuntimeCoordinatorTests {
         .appending(path: "workflow-coordinator-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         .standardizedFileURL
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      coordinator = WorkflowRuntimeCoordinator(
-        dependencies: WorkflowRuntimeCoordinator.Dependencies(
-          admissionEnvironment: { fatalError("admission is covered by WorkflowRunAdmissionTests") },
-          sessions: { [self] in sessions },
-          send: { [self] action in
-            sent.append(action)
-            if case .deliver(let request) = action, let answer {
-              coordinator.resolve(request.requestID, answer)
-            }
-            if case .userAction(let runID, .cancel) = action,
-              let index = sessions.firstIndex(where: { $0.run.id == runID })
-            {
-              var machine = sessions[index].machine(now: { WorkflowRuntimeCoordinatorTests.now }, makeToken: { "T" })
-              _ = machine.apply(.user(.cancel))
-              sessions[index].run = machine.run
-            }
-          },
-          pendingDispatchID: { [self] surfaceID in pendingByPane[surfaceID] },
-          worktreeRoots: { [self] in [root] },
-          paneOwner: { [self] pane in
-            contentOwner ?? sessions.last(where: { $0.boundSurfaceIDs.contains(pane) })?.run.id
-          },
-          rendezvous: rendezvous,
-          makeRequestID: { [self] in requestID }))
+      var dependencies = WorkflowRuntimeCoordinator.Dependencies(
+        admissionEnvironment: { fatalError("admission is covered by WorkflowRunAdmissionTests") },
+        sessions: { [self] in sessions },
+        send: { [self] action in
+          sent.append(action)
+          if case .deliver(let request) = action, let answer {
+            coordinator.resolve(request.requestID, answer)
+          }
+          if case .userAction(let runID, .cancel) = action,
+            let index = sessions.firstIndex(where: { $0.run.id == runID })
+          {
+            var machine = sessions[index].machine(now: { WorkflowRuntimeCoordinatorTests.now }, makeToken: { "T" })
+            _ = machine.apply(.user(.cancel))
+            sessions[index].run = machine.run
+          }
+        },
+        pendingDispatchID: { [self] surfaceID in pendingByPane[surfaceID] },
+        worktreeRoots: { [self] in [root] },
+        paneOwner: { [self] pane in
+          contentOwner ?? sessions.last(where: { $0.boundSurfaceIDs.contains(pane) })?.run.id
+        },
+        rendezvous: rendezvous,
+        makeRequestID: { [self] in requestID })
+      dependencies.missionGuard = world.commandGuard
+      coordinator = WorkflowRuntimeCoordinator(dependencies: dependencies)
     }
 
     func cleanUp() {
@@ -375,6 +377,39 @@ struct WorkflowRuntimeCoordinatorTests {
     let unknown = await fixture.coordinator.deliver(
       WorkflowInput(action: .deliver, runID: UUID().uuidString, stepID: "brief", body: "x"), callerPane: nil)
     #expect(unknown.error?.code == CLIErrorCode.runNotFound)
+  }
+
+  @Test func onlyThePersonOrTheRoleDeliversAStepOfAMission() async throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    var session = try fixture.waitingSession()
+    session.maker = PaneMaker(surfaceID: fixture.world.dev, agentID: "dev")
+    fixture.sessions = [session]
+    fixture.answer = try delivered(session)
+    fixture.pendingByPane = [:]
+    let context = CLICommandContext(callerProcessID: MissionGuardWorld.caller)
+    func deliver(from pane: UUID?, as caller: CallerPane? = nil) async -> CommandResponse {
+      fixture.world.pane = pane
+      return await fixture.coordinator.deliver(
+        WorkflowInput(
+          action: .deliver, runID: session.run.id.uuidString, stepID: "brief", body: "## Scope\nx\n## Claims\ny"),
+        callerPane: caller, context: context)
+    }
+    let cancel = WorkflowInput(action: .cancel, runID: session.run.id.uuidString)
+
+    for pane in [fixture.world.dev, fixture.world.outsider, fixture.world.lead, nil] {
+      #expect(await deliver(from: pane).error?.code == CLIErrorCode.missionBoundary)
+    }
+    fixture.world.pane = fixture.world.outsider
+    #expect(
+      fixture.coordinator.cancel(cancel, callerPane: nil, context: context).error?.code
+        == CLIErrorCode.missionBoundary)
+    #expect(fixture.sent.isEmpty)
+
+    #expect(await deliver(from: fixture.world.shell).ok)
+    #expect(await deliver(from: fixture.world.dev, as: Self.authorCaller).ok)
+    fixture.world.pane = fixture.world.dev
+    #expect(fixture.coordinator.cancel(cancel, callerPane: nil, context: context).ok)
   }
 
   @Test func deliverOutsideAnyPaneIsAttributedByTheWaitingActivationsToken() async throws {

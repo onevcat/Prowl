@@ -163,8 +163,7 @@ final class Stub {
         try command(["task", "return"] + Array(action.dropFirst(2)) + ["--reason", "-", "--json"],
           input: Data(action[1].utf8), expectFailure: action.first == "refuse-return")
       } else if ["input", "refuse-input"].contains(action.first ?? ""), action.count >= 3 {
-        try command(
-          Array(action.dropFirst(2)) + ["--json"], input: Data(action[1].utf8),
+        try command(Array(action.dropFirst(2)) + ["--json"], input: Data(action[1].utf8),
           expectFailure: action.first == "refuse-input")
       } else if action.first == "message", action.count >= 3 {
         try command(["message"] + Array(action.dropFirst(2)) + ["--text", "-", "--json"], input: Data(action[1].utf8))

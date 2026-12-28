@@ -865,8 +865,11 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-29 — [Reports and Needs You](032-reports-and-needs-you.md) (B2). The lead reports progress and questions,
+- 2026-12-29 — [Reports and Needs You](032-reports-and-needs-you.md) (B2, #1344). The lead reports progress and questions,
   and the tree of Missions gives the next party. Requests move to B4b.
+- 2026-12-29 — [Mission boundaries, part 2](031-mission-boundaries.md#the-member-token) (#1343). A member has a token for
+  a caller that the process tree does not show, and a Codex member runs with no shared daemon. The policy covers
+  workflow runs, and their panes count for the limit. `mission start` warns about folder trust questions.
 - 2026-12-29 — [B1a, part 2](029-b1a-mission-core.md#part-2-ad-hoc-teams) (#1342). Ad hoc teams: `mission start`,
   `assign`, `report --kind result` and `card`. The giver of a task can be the person. The acceptance of a brief
   completes the Mission.

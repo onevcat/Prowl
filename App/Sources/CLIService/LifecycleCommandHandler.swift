@@ -29,6 +29,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   let resume: CLIProfileResume?
   /// Only for the launch of a member of a Mission.
   var systemPromptFile: URL?
+  /// The agent becomes a member of a Mission, so Prowl must be able to identify its commands.
+  var startsMember = false
   /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
   var firstText: String?
 
@@ -119,6 +121,9 @@ enum CLIProfileLaunchFailure: Error, Equatable, Sendable {
         "The terminal surface for Agent Profile “\(profile.name)” could not be created."
       case .preparationCancelled:
         "Agent Profile “\(profile.name)” launch preparation was cancelled."
+      case .memberNeedsCodexOptOut:
+        "Agent Profile “\(profile.name)” cannot run a member of a Mission: Prowl could not check that this Codex "
+          + "accepts --no-daemon (0.156 or later). Try again, or add --no-daemon to the arguments of the profile."
       case .unavailable:
         "Agent Profile “\(profile.name)” cannot launch in a remote folder yet."
       }

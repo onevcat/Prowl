@@ -37,6 +37,8 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
     case remoteMirror
   }
 
+  static let memberTokenVariable = "PROWL_MEMBER_TOKEN"
+
   static let remoteMirror: Self = {
     var context = Self()
     context.origin = .remoteMirror
@@ -47,6 +49,9 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
   let callerProcessID: pid_t?
   let callerProcessAncestry: [CallerProcessIdentity]
   var codexDaemonCaller: CodexDaemonCaller?
+  /// Names one launch of a member of a Mission. It counts only when the process tree shows no
+  /// pane. The server reads it from the environment of the caller; the client never sends it.
+  private(set) var memberToken: String?
 
   /// Only the socket peer itself, never a parent in the same pane.
   var callerGeneration: LocalProcessGeneration? {
@@ -60,6 +65,21 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
     self.callerProcessID = callerProcessID
     callerProcessAncestry = []
     codexDaemonCaller = nil
+  }
+
+  /// The facts of a socket caller at the time of its connection.
+  init(
+    peer: pid_t?, walk: CallerProcessWalk?,
+    environmentValue: (pid_t, String) -> String? = ProcessDetection.processEnvironmentValue
+  ) {
+    self.init(
+      callerProcessID: peer,
+      callerProcessAncestry: walk?.ancestry ?? [],
+      codexDaemonCaller: walk?.codexDaemon.map { daemon in
+        CodexDaemonCaller(daemon: daemon, threadID: peer.flatMap { environmentValue($0, "CODEX_THREAD_ID") })
+      })
+    // The environment below the shared daemon belongs to the terminal that started the daemon.
+    if codexDaemonCaller == nil { memberToken = peer.flatMap { environmentValue($0, Self.memberTokenVariable) } }
   }
 
   init(
@@ -179,7 +199,14 @@ nonisolated enum CallerPaneResolver {
   /// The one resolution every caller-scoped command uses. A Codex daemon caller resolves
   /// only through its mapped thread pane; it never falls back to ancestry or to the pane
   /// named by its inherited `PROWL_PANE_ID`.
-  static func pane(for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane]) -> CallerPane? {
+  static func pane(
+    for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane],
+    paneByMemberToken: (String) -> CallerPane? = { _ in nil }
+  ) -> CallerPane? {
+    pane(for: context, paneByShellPID: paneByShellPID) ?? context.memberToken.flatMap(paneByMemberToken)
+  }
+
+  private static func pane(for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane]) -> CallerPane? {
     if let codex = context.codexDaemonCaller {
       guard let mapped = codex.pane,
         let pane = paneByShellPID.values.first(where: { $0.surfaceID == mapped.surfaceID })
