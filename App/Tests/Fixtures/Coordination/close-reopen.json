@@ -17,6 +17,15 @@
     ["accept", "brief"],
     ["end", "lead"],
     ["close-mission", "parent"],
+    ["reopen", "parent", "lead", "dev-1"],
+    ["brief", "next"],
+    ["assign", "two", "dev-1"],
+    ["done", "two"],
+    ["accept", "two"],
+    ["report", "next"],
+    ["accept", "next"],
+    ["end", "lead"],
+    ["close-mission", "parent"],
     ["archive"]
   ],
   "events": [
@@ -35,8 +44,26 @@
     ["completed", "brief"],
     ["accepted", "brief"],
     ["mission.completed", "mission"],
+    ["mission.closed", "mission"],
+    ["mission.reopened", "mission"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["member.started", "dev-1"],
+    ["bound", "next"],
+    ["task.delivered", "next"],
+    ["task.read", "next"],
+    ["bound", "two"],
+    ["task.delivered", "two"],
+    ["task.read", "two"],
+    ["completed", "two"],
+    ["accepted", "two"],
+    ["completed", "next"],
+    ["accepted", "next"],
+    ["mission.completed", "mission"],
     ["mission.closed", "mission"]
   ],
-  "restarts": {},
+  "restarts": {
+    "mission.closed mission": "The list of the members to reopen is saved."
+  },
   "receipts": {}
 }

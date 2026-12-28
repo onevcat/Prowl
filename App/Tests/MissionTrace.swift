@@ -127,6 +127,17 @@ private final class MissionTracePlayer {
       #expect(members.isDisjoint(with: team.openPanes))
       #expect(try team.store.missionMembers(of: mission).allSatisfy { $0.state == .gone })
       #expect(try team.store.needsYou().isEmpty)
+    case "reopen":
+      let pane = try pane(step[1])
+      let payload = try await team.run(.reopen(id: mission), from: pane).get(MissionReopenPayload.self)
+      #expect(
+        payload.members.map(\.name) == Array(step.dropFirst(2)) && payload.members.allSatisfy { $0.problem == nil })
+      #expect(try team.store.missionMembers(of: mission).filter { $0.state == .live }.count == step.count - 2)
+      #expect(try team.store.currentBrief(of: mission) == nil)
+    case "brief":
+      let input = MissionAssignInput(target: "lead", mission: mission, prompt: "Do " + step[1])
+      let payload = try await team.run(.assign(input), from: parent).get(MissionAssignPayload.self)
+      try await add(step[1], #require(payload.task), holder: "lead", giver: parent)
     default: try await playSilent(step)
     }
   }

@@ -100,7 +100,9 @@ struct MissionCloser {
           CLIErrorCode.missionNotPermitted, "Only the agent that started this Mission, or the person, closes it.")
       }
       guard mission.state != .closed else { return [] }
-      guard mission.state != .starting else { throw MissionRefusal.wrongState(.starting) }
+      // Also a lead that starts again, for example at a reopen.
+      let isStarting = try store.missionMembers(of: id).contains { $0.isLead && $0.state == .starting }
+      guard mission.state != .starting, !isStarting else { throw MissionRefusal.wrongState(.starting) }
       return try self.openWork(of: mission, in: scope(of: mission))
     }
     // The lead often works for some seconds after its report.

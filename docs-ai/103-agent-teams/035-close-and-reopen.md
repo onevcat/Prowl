@@ -1,7 +1,7 @@
 # 103.035 — B3a: Close and reopen a Mission
 
 The plan has the rules ([000](000-plan.md#mission-lifecycle)), and the [contract](../013-prowl-cli/contracts/mission.md)
-has the wire format. This record has the decisions of the implementation. Reopen comes with the next pull request.
+has the wire format. This record has the decisions of the implementation.
 
 ## Close
 
@@ -62,10 +62,37 @@ Missions is on. It opens the dialog that an archive or a delete of the worktree 
 - After a restart, a pane that Prowl restored is an ordinary shell. It is not a pane of the Mission, so it stays,
   and the dialog says so.
 
+## Reopen
+
+`prowl mission reopen <id>` is for the parent agent and the person. The app has no menu item for it: a closed Mission
+has no row before B5.
+
+- **Who comes back.** The close saves the members that ran at that moment in the JSON of the Mission
+  (`membersAtClose`). They come back, and the lead always. The others stay gone, and the lead can start them with
+  `mission assign`.
+- **All places or none.** One transaction opens the Mission and reserves the places. When a member does not fit, the
+  Mission stays closed.
+- **The lead is first.** The others start together when the lead has its pane, because nobody else gives them work.
+  After that, a failure is only that of its member, and the result gives the command for a new try.
+- **A lead that does not start leaves the Mission `interrupted`**, with no other member. A return to `closed` would be a
+  dead end for a lead whose session cannot continue: a new session needs an open Mission.
+- **The state is `interrupted` until the lead has its pane.** A quit in the middle leaves a Mission that the resume of
+  the tree (B12) can continue.
+- **The old work does not come back.** The close cancelled the tasks. It also ends the items that a member did not
+  read, because they are about that work. So a session that continues gets no line, and waits for the new brief.
+- **No second session.** After a close, the person can resume an agent with `agents resume`. While it runs, the reopen
+  is refused and names its pane.
+- `MissionTeamCommands.resumeTeam` starts the members of one Mission in places that are reserved. B12 uses it for each
+  Mission of a tree.
+- When the person reopens the Mission of an agent, that agent gets no item. The lead has no work, so nothing waits for
+  the agent.
+
 ## Verification
 
 - `MissionCloseTests`: the list of open work, the wait, the close of a tree with its work, a launch in progress, and
   what needs a new confirmation.
+- `MissionReopenTests`: who comes back, each refusal, and a start that fails for the lead or for a member.
 - The scenario `close-reopen` runs in the Swift harness, which restarts after each step, and in real panes with stub
-  agents. It archives the worktree after the close, so the guard of B13a holds nothing.
+  agents. It closes the team, reopens it and gives a new brief. It archives the worktree after the last close, so the
+  guard of B13a holds nothing. In real panes, the person also reopens the Mission after a quit.
 - The runs of `merged-while-working` pass with no change.

@@ -33,6 +33,8 @@ final class MissionTeamFixture {
   private(set) var launches: [CLIProfileLaunchRequest] = []
   /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
   var isWaitingForAgent = false
+  /// The agents whose sessions cannot continue.
+  var failingResumes: Set<String> = []
   var working: Set<UUID> = []
   var background: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
@@ -467,6 +469,13 @@ final class MissionTeamFixture {
     agents.append((pane, id))
   }
 
+  /// The person resumes the agent of a closed Mission with `prowl agents resume`.
+  func resumeOutside(_ id: String) throws -> UUID {
+    let pane = UUID()
+    try restart(id, in: pane)
+    return pane
+  }
+
   /// As in the app: the interrupted tasks move, and one line has them with the unread items.
   private func continueTasks(of id: String, at target: TabResolvedTarget) throws -> AgentDispatchResumption {
     let pane = try #require(UUID(uuidString: target.paneID))
@@ -482,6 +491,7 @@ final class MissionTeamFixture {
     }
     while dispatches.isSettlingLoss(agentID: id) { try? await Task.sleep(for: .milliseconds(20)) }
     if waiting[id] == nil {
+      guard !failingResumes.contains(id) else { return refused(CLIErrorCode.agentResumeUnsupported) }
       guard case .ready(let worktree) = member.worktree() else { return refused("WORKTREE") }
       guard AgentRuntimeAdapterRegistry.canResume(profile.runtime) else {
         return refused(CLIErrorCode.agentResumeUnsupported)

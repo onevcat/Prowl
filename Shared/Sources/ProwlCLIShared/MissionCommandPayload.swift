@@ -471,6 +471,33 @@ public struct MissionClosePayload: Codable, Sendable, Equatable {
   }
 }
 
+public struct MissionReopenPayload: Codable, Sendable, Equatable {
+  /// A member that the command started. The lead is first.
+  public struct Member: Codable, Sendable, Equatable {
+    public let name: String
+    /// Absent when the member did not start.
+    public let target: TabTarget?
+    /// Why Prowl did not confirm the session, and what to do. Absent when the member runs.
+    public let problem: String?
+
+    public init(name: String, target: TabTarget?, problem: String? = nil) {
+      self.name = name
+      self.target = target
+      self.problem = problem
+    }
+  }
+
+  public let mission: String
+  public let members: [Member]
+  public let warnings: [MissionWarning]
+
+  public init(mission: String, members: [Member], warnings: [MissionWarning] = []) {
+    self.mission = mission
+    self.members = members
+    self.warnings = warnings
+  }
+}
+
 /// The answer to a `mission report` that is not a result.
 public struct MissionMessagePayload: Codable, Sendable, Equatable {
   public let mission: String
