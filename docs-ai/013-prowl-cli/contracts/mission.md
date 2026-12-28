@@ -36,6 +36,7 @@ any state. Any caller can read.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
   (`accepted` or `cancelled`) are absent until they exist.
+- `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
@@ -104,6 +105,29 @@ returns the first receipt with `replayed: true`.
 with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `task move` refuse a brief with
 `TASK_IS_BRIEF`.
 
+## `prowl mission report --kind question|progress --text <file or -> [--task <id>] [--approval]`
+
+The lead reports to the parent of the Mission. The caller is the lead, so the command names no Mission. The text
+has the limits of `prowl message`.
+
+- `progress` is information and wakes nobody.
+- `question` goes to the parent: an agent or the person. `--approval` sends it to the person from each depth.
+  `--task` names a task that the lead holds or gave. Without it, Prowl uses the only open task that the lead
+  holds, if there is exactly one. The reply wakes the lead.
+
+```json
+{ "mission": "…", "kind": "question", "question": { "id": "…", "state": "open" } }
+```
+
+`question` is absent for `progress`. In the inbox of a parent agent the item has `mission`. Its `kind` is
+`progress`, or `question` with a `question_kind` of `judgment` or `approval`.
+
+## `prowl mission reply <question> --text <file or ->`
+
+The parent agent answers a question of the lead. The data is the question receipt of
+[`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
+person answers in the app and not with this command.
+
 ## `prowl mission card`
 
 Prints the rules and commands of the calling member again. `data` has `mission`, `member` and `text`.
@@ -114,10 +138,11 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | --- | --- |
 | `MISSIONS_DISABLED` | The switch is off |
 | `MISSION_NOT_FOUND` | No Mission has this ID |
-| `INVALID_ARGUMENT` | An option is wrong, or an agent starts a team without a brief |
-| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, an agent made it, it is not a member, or `--mission` is missing |
+| `INVALID_ARGUMENT` | An option, a text or a combination of options is wrong, an agent starts a team without a brief, or the question is closed |
+| `INBOX_NOT_FOUND` | The caller of `reply` did not get this question |
+| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, an agent made it, it is not a member, it is not the lead (`report`), it is not an agent (`reply`), or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
-| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report` |
+| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start` or `assign`, an agent that is not the lead uses `report`, or an agent that is not the parent uses `reply` |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
 | `MISSION_WORKTREE_IN_USE` | An open Mission uses this worktree |
 | `MISSION_LIMIT` | The depth, the members of the Mission or the live members of the app are at the limit |

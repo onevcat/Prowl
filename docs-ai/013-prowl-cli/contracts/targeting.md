@@ -90,7 +90,10 @@ that command and has no effect. The message names the command to use instead.
 | `create --profile`, `agents resume` | From a member |
 | `close`, `tab close`, `pane close` | From an agent, when a pane that closes is a member and the agent did not make that pane |
 | `task move` | From a member, when the destination is not in the same Mission; from another agent to a member |
-| Each command of this table, `task` (all actions but `read`), `mission start`, `assign` and `report`, and `agents dispatch-complete` | From a pane that a member made. It has the limits of the member and none of its authority |
+| `mission report` | From each caller but the lead itself |
+| `mission reply` | From each agent but the parent of the Mission that asks |
+| `agents dispatch-abandon` | When a member holds or gave the task: from each agent but the giver |
+| Each command of this table, `task` (all actions but `read`), `mission start` and `assign`, and `agents dispatch-complete` | From a pane that a member made. It has the limits of the member and none of its authority |
 
 A pane that a member made is a part of the Mission, also when it holds only a shell.
 The person is never refused here: the connection of Remote Mirror, or the CLI in a Prowl pane

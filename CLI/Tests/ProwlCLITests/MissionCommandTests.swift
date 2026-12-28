@@ -36,10 +36,7 @@ final class MissionCommandTests: XCTestCase {
       ]) as? MissionCommand.Report)
     XCTAssertEqual(
       try report.makeInput { _, _ in "No" },
-      .init(kind: .result, outcome: .failed, summary: "No", task: "b1", assignment: 2))
-    let progress = try XCTUnwrap(
-      ProwlCommand.parseAsRoot(["mission", "report", "--kind", "progress", "--summary", "-"]) as? MissionCommand.Report)
-    XCTAssertThrowsError(try progress.makeInput { _, _ in "Half" })
+      .report(.init(kind: .result, outcome: .failed, summary: "No", task: "b1", assignment: 2)))
     XCTAssertNotNil(try ProwlCommand.parseAsRoot(["mission", "card"]) as? MissionCommand.Card)
     for arguments in [
       ["start", "--seat", "lead=A"], ["start", "--adhoc", "--branch", "x"],
@@ -49,6 +46,44 @@ final class MissionCommandTests: XCTestCase {
     ] {
       XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission"] + arguments))
     }
+  }
+
+  func testQuestionsProgressAndRepliesParse() throws {
+    func report(_ arguments: [String]) throws -> MissionInput {
+      let command = try ProwlCommand.parseAsRoot(["mission", "report", "--kind"] + arguments)
+      return try XCTUnwrap(command as? MissionCommand.Report).makeInput { value, option in option + value }
+    }
+    XCTAssertEqual(
+      try report(["question", "--task", "t", "--approval", "--text", "-"]),
+      .message(.init(kind: .question, approval: true, task: "t", text: "--text-")))
+    XCTAssertEqual(try report(["progress", "--text", "a.md"]), .message(.init(kind: .progress, text: "--texta.md")))
+    let reply = try XCTUnwrap(
+      ProwlCommand.parseAsRoot(["mission", "reply", "q", "--text", "-"]) as? MissionCommand.Reply)
+    XCTAssertEqual(try reply.makeInput { _, _ in "Blue" }, .init(id: "q", text: "Blue"))
+    XCTAssertThrowsError(try reply.makeInput { _, _ in " " })
+    for arguments in [
+      ["progress"], ["progress", "--summary", "-"], ["other", "--text", "-"], ["result", "--text", "-"],
+      ["result", "--summary", "-", "--approval"], ["question", "--text", "-", "--failed"],
+      ["question", "--text", "-", "--task", "t", "--assignment", "1"],
+      ["progress", "--approval", "--text", "-"], ["progress", "--task", "t", "--text", "-"],
+    ] {
+      XCTAssertThrowsError(try report(arguments), "\(arguments)")
+    }
+  }
+
+  func testAQuestionOfAMissionNamesItsReplyCommand() {
+    var item = InboxItem(id: "q", kind: .question, sender: "Lead", wake: true)
+    item.question = .init(id: "q", state: .open)
+    item.missionID = "m1"
+    item.questionKind = .judgment
+    XCTAssertEqual(
+      OutputRenderer.inboxReadText(.init(item: item, body: "Which one?")),
+      """
+      q  question from Lead
+      Question q (open)
+      Reply with prowl mission reply q --text -, or pass it up with prowl message --forward q
+      Which one?
+      """)
   }
 
   func testWireCommandsAndText() throws {
@@ -65,6 +100,8 @@ final class MissionCommandTests: XCTestCase {
       (
         .report(.init(kind: .result, outcome: .failed, summary: "s", task: "t", assignment: 1)), "mission.report"
       ),
+      (.message(.init(kind: .question, approval: true, task: "t", text: "Which one?")), "mission.report"),
+      (.reply(.init(id: "q", text: "Blue")), "mission.reply"),
     ] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .mission(input)))
       let command = try JSONDecoder().decode(CommandEnvelope.self, from: data).command
@@ -84,6 +121,7 @@ final class MissionCommandTests: XCTestCase {
         dev-1: starting
         brief b1: accepted, lead, assignment 2, submission 3
         task t1: pending, assignment 1
+        progress (2026-12-28T00:00:00.000Z): Half
       """)
     XCTAssertTrue(
       OutputRenderer.missionStartText(.init(mission: mission(parent: nil), brief: "b1"))
@@ -124,6 +162,15 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: events).isValid)
     let body = events.replacingOccurrences(of: #""kind":"#, with: #""body":"text","kind":"#)
     XCTAssertFalse(try schema.validate(instance: body).isValid)
+    let question = QuestionReceipt(id: "q", state: .open)
+    var item = InboxItem(id: "q", kind: .question, sender: "Lead", senderAgentID: "a", wake: true)
+    (item.question, item.missionID, item.questionKind) = (question, "m1", .approval)
+    var progress = InboxItem(id: "p", kind: .progress, sender: "Lead", senderAgentID: "a", wake: false)
+    progress.missionID = "m1"
+    let asked = try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question))
+    let mixed = asked.replacingOccurrences(of: #""kind":"question""#, with: #""kind":"progress""#)
+    XCTAssertNotEqual(mixed, asked)
+    XCTAssertFalse(try schema.validate(instance: mixed).isValid)
     let started = MissionStartPayload(
       mission: mission(parent: nil), brief: "b1", warnings: [.init(code: "W", message: "w")])
     for text in [
@@ -131,6 +178,9 @@ final class MissionCommandTests: XCTestCase {
       try encoded("mission.start", MissionStartPayload(mission: mission(parent: nil), brief: nil)),
       try encoded("mission.assign", assigned), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
+      try encoded("mission.report", MissionMessagePayload(mission: "m1")),
+      try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
+      try encoded("mission.reply", question), try encoded("inbox", InboxListPayload(items: [item, progress])),
     ] {
       XCTAssertTrue(try schema.validate(instance: text).isValid, text)
       let extra = text.replacingOccurrences(of: #""data":{"#, with: #""data":{"extra":1,"#)
@@ -156,7 +206,7 @@ final class MissionCommandTests: XCTestCase {
       tasks: [
         .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
         .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
-      ])
+      ], progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"))
   }
 
   private let assigned = MissionAssignPayload(

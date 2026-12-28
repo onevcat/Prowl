@@ -125,7 +125,17 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
   }
 }
 
-/// A Mission never contains the text of a task or a message.
+public struct MissionStatusProgress: Codable, Sendable, Equatable {
+  public let time: String
+  public let text: String
+
+  public init(time: String, text: String) {
+    self.time = time
+    self.text = text
+  }
+}
+
+/// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
   public let name: String
@@ -137,12 +147,13 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let members: [MissionStatusMember]
   /// The briefs and the tasks of the members, the oldest first.
   public let tasks: [MissionStatusTask]
+  public let progress: MissionStatusProgress?
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
-    tasks: [MissionStatusTask] = []
+    tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil
   ) {
     self.id = id
     self.name = name
@@ -153,6 +164,7 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.seats = seats
     self.members = members
     self.tasks = tasks
+    self.progress = progress
   }
 }
 
@@ -286,5 +298,19 @@ public struct MissionCardPayload: Codable, Sendable, Equatable {
     self.mission = mission
     self.member = member
     self.text = text
+  }
+}
+
+/// The answer to a `mission report` that is not a result.
+public struct MissionMessagePayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let kind: MissionMessageInput.Kind
+  /// Only for a question.
+  public let question: QuestionReceipt?
+
+  public init(mission: String, question: QuestionReceipt? = nil) {
+    self.mission = mission
+    kind = question == nil ? .progress : .question
+    self.question = question
   }
 }

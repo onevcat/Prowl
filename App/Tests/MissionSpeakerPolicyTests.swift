@@ -106,6 +106,20 @@ struct MissionSpeakerPolicyTests {
     }
   }
 
+  @Test func onlyTheGiverCancelsATaskOfAMission() {
+    let action = MissionSpeakerAction.cancelTask
+    let task = MissionTarget(party: Self.dev, giverAgentID: Self.lead.agentID)
+    #expect(refusal(action, Self.lead, task) == nil)
+    #expect(Policy.refusal(action, from: .person, to: task) == nil)
+    #expect(Policy.refusal(action, from: .unknown, to: task) != nil)
+    #expect(refusal(action, Self.lead, task, isItself: false) != nil)
+    for other in [Self.dev, Self.coordinator, Self.outsider, MissionParty(agentID: nil)] {
+      #expect(refusal(action, other, task) != nil)
+    }
+    // The person gave it.
+    #expect(refusal(action, MissionParty(agentID: nil), .init(party: Self.dev)) != nil)
+  }
+
   @Test func anUnknownParentIsNotAMatchForAnUnknownAgent() {
     let lead = Self.member("lead", isLead: true, parent: nil)
     #expect(!MissionParty(agentID: nil).isParent(of: lead))

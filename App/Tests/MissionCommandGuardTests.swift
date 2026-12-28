@@ -234,7 +234,10 @@ struct MissionCommandGuardTests {
       #expect(commandGuard.refusal(for: .list(ListInput()), context: context) == nil)
     }
     #expect(commandGuard.refusal(for: .task(TaskInput(action: .read, id: "t")), context: context) == nil)
-    for command in Self.input(world.dev) + Self.close(world.dev) {
+    commandGuard.missionTask = { _ in throw Unreadable() }
+    let abandon = Command.agentsDispatchAbandon(DispatchAbandonInput(dispatchID: "t", reason: "Stop"))
+    #expect(commandGuard.refusal(for: abandon, context: context) != nil)
+    for command in Self.input(world.dev) + Self.close(world.dev) + [abandon] {
       #expect(commandGuard.refusal(for: command, context: .remoteMirror) == nil, "\(command.name)")
     }
   }

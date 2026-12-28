@@ -212,24 +212,9 @@ final class MessageCommandHandler: CommandHandler {
     } catch let error as TargetResolverError {
       return targetFailure(error)
     } catch let error as QuestionFailure {
-      return questionFailure(error)
+      return failure(code: error.commandError.code, message: error.commandError.message)
     } catch {
       return failure(code: CLIErrorCode.messageFailed, message: "Could not store the question or its result.")
-    }
-  }
-
-  private func questionFailure(_ error: QuestionFailure) -> CommandResponse {
-    switch error {
-    case .notFound:
-      return failure(code: CLIErrorCode.inboxNotFound, message: "No such question for this action in your inbox.")
-    case .noGiver:
-      return failure(
-        code: CLIErrorCode.invalidArgument,
-        message: "Forwarding needs a linked task with a live giver outside the question chain.")
-    case .invalidTask:
-      return failure(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
-    case .conflict:
-      return failure(code: CLIErrorCode.invalidArgument, message: "This question is already closed.")
     }
   }
 

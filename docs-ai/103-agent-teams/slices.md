@@ -541,7 +541,7 @@ release.
 | B13a | The worktree guard | S–M | B1a, A1b | Planned |
 | B1b | Mission boundaries | M | B1a, A9 | [In progress, part 1 #1339](031-mission-boundaries.md) |
 | B1c | Member sessions | M | B1b | Planned |
-| B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | Planned |
+| B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | [In progress](032-reports-and-needs-you.md) |
 | B12 | Resume a tree after a restart | M | B1c, B2 | Planned |
 | B3a | Close and reopen | M | B1c, B2, B13a | Planned |
 | B4a | Pause, wake breaker, blocked panes | M | B1c, B2 | Planned |
@@ -690,7 +690,7 @@ B1b → B1c → B12 → C3a → C3b.
   the same check again and is refused with the list; a new task in the Mission after the report
   makes the report old. The facts of A4c on the submission also name the members that work. The
   third return goes up the tree as a question (the plan). Needs You items in the store:
-  questions and results for the person, a third return at the root, and requests. Each kind has
+  questions and results for the person, and a third return at the root. B4b adds requests. Each kind has
   its answers, and an item stays open until it is answered. A system notification for each new
   item. A minimal list in the bell popover with a reply field and the answers as buttons; each
   button sends the version numbers that the list showed. B10 makes the full UI.

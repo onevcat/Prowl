@@ -168,6 +168,12 @@ enum OutputRenderer {
         print(missionReportText(payload))
         return
       }
+      if response.command == "mission.report", let data = response.data,
+        let payload = try? data.decode(as: MissionMessagePayload.self)
+      {
+        print(payload.question.map(questionText) ?? readableText("Reported progress of the Mission \(payload.mission)."))
+        return
+      }
       if response.command == "mission.card", let data = response.data,
         let payload = try? data.decode(as: MissionCardPayload.self)
       {
@@ -180,7 +186,7 @@ enum OutputRenderer {
         print(missionLogText(payload))
         return
       }
-      if response.command == "message", let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
+      if ["message", "mission.reply"].contains(response.command), let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
         print(questionText(receipt))
         return
       }
@@ -685,7 +691,13 @@ enum OutputRenderer {
         lines.append("No reply needed. The original text below is historical.")
       }
       if item.kind == .question || item.kind == .reminder, question.state == .open {
-        lines.append("Reply with prowl message --reply \(question.id) --text -")
+        if item.questionKind == nil {
+          lines.append("Reply with prowl message --reply \(question.id) --text -")
+        } else {
+          lines.append(
+            "Reply with prowl mission reply \(question.id) --text -, "
+              + "or pass it up with prowl message --forward \(question.id)")
+        }
       }
     }
     lines.append(payload.body)
@@ -717,6 +729,7 @@ enum OutputRenderer {
           + (task.member.map { ", \($0)" } ?? "") + ", assignment \(task.assignment)"
           + (task.submission.map { ", submission \($0)" } ?? "")
       }
+      if let progress = mission.progress { lines.append("  progress (\(progress.time)): \(progress.text)") }
       return readableText(lines.joined(separator: "\n"))
     }.joined(separator: "\n\n")
   }

@@ -1495,7 +1495,8 @@ struct ProwlApp: App {
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
       missionHandler: MissionCommandHandler(
-        store: coordination, isEnabled: FeatureFlags.liveValue.missions, team: missionTeam),
+        store: coordination, isEnabled: FeatureFlags.liveValue.missions, team: missionTeam,
+        resolveCaller: resolveAgentSignalCaller, senderLabel: senderLabel),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
@@ -1660,6 +1661,8 @@ struct ProwlApp: App {
       resolveCaller: resolveCaller,
       place: { try missions?.missionPlace(at: $0) },
       memberWithID: { try missions?.missionParty(agentID: $0) },
+      missionTask: { try missions?.missionTask(id: $0) },
+      questionAsker: { try missions?.missionQuestionAsker(id: $0) },
       agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
       hasAgent: { pane in
         // An agent can run a command before Prowl detects it.
