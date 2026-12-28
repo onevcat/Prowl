@@ -653,7 +653,8 @@ nonisolated enum AgentProfileLaunchPlanner {
     for profile: AgentProfile,
     intent: AgentStartIntent = .interactive,
     homeBaseDirectory: URL,
-    dispatchID: String? = nil
+    dispatchID: String? = nil,
+    systemPromptFile: URL? = nil
   ) throws -> AgentProfileLaunchPlan {
     guard let adapter = AgentRuntimeAdapterRegistry.profileAdapter(for: profile.runtime) else {
       throw AgentProfileLaunchPlanError.runtimeUnavailable(profile.runtime)
@@ -710,7 +711,8 @@ nonisolated enum AgentProfileLaunchPlanner {
         runtime: profile.runtime,
         intent: effectiveIntent,
         configuration: configuration,
-        dedicatedHome: dedicatedHome
+        dedicatedHome: dedicatedHome,
+        systemPromptFile: systemPromptFile
       )
     )
     if let prompt = effectiveIntent.promptText {
@@ -750,6 +752,15 @@ nonisolated enum AgentProfileLaunchPlanner {
       sessionConfigRoot: sessionConfigRoot,
       pendingProjectTrustArguments: pendingProjectTrustArguments
     )
+  }
+
+  /// False also when the Profile adds text to the system prompt itself: the runtime takes one such option,
+  /// and the option of the person must win.
+  static func acceptsSystemPromptFile(_ profile: AgentProfile) -> Bool {
+    guard let option = AgentRuntimeAdapterRegistry.profileAdapter(for: profile.runtime)?.systemPromptFileOption
+    else { return false }
+    let family = option.replacing(/-file$/, with: "")
+    return !ShellWordSplitter.split(profile.extraArguments).contains { $0.hasPrefix(family) }
   }
 
   /// Homes derive from the UUID alone — never from the display name or any
@@ -824,6 +835,26 @@ nonisolated enum AgentDispatchPrompt {
   static func render(userPrompt: String, id: String) -> String {
     "\(userPrompt)\n\n---\nProwl dispatch completion protocol v2:\nTask \(id). Check with prowl task read \(id).\n"
       + answer(id: id)
+  }
+
+  static func pointer(id: String, task: AgentDispatchBinding.Assignment) -> String {
+    pointer(id: id, assignment: task.assignment, isBrief: task.isBrief == true)
+  }
+
+  static func answer(id: String, task: AgentDispatchBinding.Assignment) -> String {
+    answer(id: id, assignment: task.assignment, isBrief: task.isBrief == true)
+  }
+
+  static func pointer(id: String, assignment: Int = 1, isBrief: Bool) -> String {
+    guard isBrief else { return pointer(id: id, assignment: assignment) }
+    return "\(injectedPrefix)Task \(id). Read with prowl task read \(id). Only start work if the state is pending. "
+      + answer(id: id, assignment: assignment, isBrief: true)
+  }
+
+  private static func answer(id: String, assignment: Int, isBrief: Bool) -> String {
+    guard isBrief else { return answer(id: id, assignment: assignment) }
+    return "Submit the result with prowl mission report --kind result --task \(id) --assignment \(assignment) "
+      + "--summary - (add --failed when the work failed)."
   }
 
   static func answer(id: String, assignment: Int = 1) -> String {

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import shutil
 import signal
@@ -145,6 +146,7 @@ class Instance(ProwlInstance):
         self.stub = root / "prowl-stub"
         self.signal_before_input = {}
         self.inline_panes = set()
+        self.person_shell, self.typed = None, 0
         super().__init__(app, root, environment=dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
             ZDOTDIR=str(home),
@@ -283,6 +285,18 @@ class Instance(ProwlInstance):
         require(result.returncode == 0 and payload["ok"], payload)
         return payload["data"]
 
+    def run_as_person(self, *args, text):
+        """Run a command in a shell pane. Prowl does not let a caller outside its panes reach a member of a Mission."""
+        self.typed += 1
+        path = self.root / f"person-{self.typed}.json"
+        command = shlex.join([str(self.cli), *args, "--json"])
+        self.run("send", "--no-wait", "--pane", self.person_shell,
+                 text=f"printf %s {shlex.quote(text)} | {command} > {path}.tmp; mv {path}.tmp {path}")
+        wait_for(f"The person got no answer: {args}", path.exists)
+        result = json.loads(path.read_text())
+        require(result["ok"], result)
+        return result["data"]
+
     def launch_inline_stub(self, worktree):
         # A resumed Profile has an inbox too. Only an unmanaged launch exercises inline delivery.
         pane = self.run("create", "tab", "--worktree", worktree)["target"]["pane"]["id"]
@@ -338,7 +352,8 @@ class Instance(ProwlInstance):
     def send(self, pane, text):
         if pane not in self.inline_panes:
             self.signal_before_input[pane] = self.signal_time(pane)
-        sent = self.run("send", "--no-wait", "--pane", pane, text=text)
+        run = self.run_as_person if self.person_shell else self.run
+        sent = run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
     def dispatch(self, pane, prompt, *, protected=False):
@@ -407,6 +422,8 @@ def validate(case):
         return validate_questions(case)
     if case.get("trace") == "nudges":
         return validate_nudges(case)
+    if case.get("trace") == "mission":
+        return validate_mission(case)
     if "deliveryStops" in case:
         return validate_inbox(case)
     scripts = case["scripts"]
@@ -1706,6 +1723,244 @@ class NudgeReplay(QuestionReplay):
         require(before == self.inspect()[1:] and self.events() == self.expected, "The restart changed an obligation")
 
 
+def mission_effects(steps):
+    """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
+    briefs, tasks, completed = set(), {}, False
+    for op, *args in steps:
+        events = []
+        if op == "start":
+            _, place, brief = args
+            require(place in ("new", "current"), args)
+            events.append(["mission.registered", "mission"])
+            if brief:
+                briefs.add(brief)
+                tasks[brief] = "pending"
+                events.append(["bound", brief])
+            events += [["member.started", "lead"], ["mission.started", "mission"]]
+            if brief:
+                events += [["task.delivered", brief], ["task.read", brief]]
+        elif op == "assign":
+            alias, target = args
+            require(alias not in tasks, args)
+            tasks[alias] = "pending"
+            # The scenarios name a seat only for its first task.
+            started = [] if target[-1].isdigit() else [["member.started", f"{target}-1"]]
+            events += [["bound", alias], *started, ["task.delivered", alias], ["task.read", alias]]
+        elif op in ("done", "report"):
+            alias, = args
+            if op == "report" and alias not in tasks:
+                briefs.add(alias)
+                tasks[alias] = "pending"
+                events.append(["bound", alias])
+                if completed:
+                    events.append(["mission.started", "mission"])
+                    completed = False
+            require(tasks[alias] == "pending" and (alias in briefs) == (op == "report"), args)
+            tasks[alias] = "completed"
+            events.append(["completed", alias])
+        elif op in ("accept", "return"):
+            alias, = args
+            require(tasks[alias] == "completed", args)
+            if op == "accept":
+                tasks[alias] = "accepted"
+                events.append(["accepted", alias])
+                if alias in briefs:
+                    completed = True
+                    events.append(["mission.completed", "mission"])
+            else:
+                tasks[alias] = "pending"
+                events += [["returned", alias], ["task.delivered", alias], ["task.read", alias]]
+        else:
+            require(op == "type" and args == ["lead"], (op, args))
+        yield events
+
+
+def validate_mission(case):
+    require(len(case["roles"]) == 1 and not case["receipts"], case)
+    events = [event for step in mission_effects(case["steps"]) for event in step]
+    require(events == case["events"], events)
+
+
+class MissionReplay(InboxCommands):
+    """Run one team. The parent is a stub agent, or a person who uses a shell. Each member is a new pane."""
+
+    def setup(self):
+        app = self.app
+        app.env["PROWL_MISSIONS"] = "1"
+        require(not app.start(), "The test instance must start empty")
+        self.repo = app.root / "repo"
+        subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+        self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
+        app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
+        self.parent, = self.case["roles"]
+        app.person_shell = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+        if self.parent == "person":
+            self.panes["person"] = app.person_shell
+        else:
+            self.panes[self.parent] = app.launch_stub(self.worktree, "Acceptance")
+            self.agent_ids[self.parent], = [a["agent_id"] for a in app.run("agents")["agents"]]
+            self.write_script(self.parent)
+        self.mission, self.briefs = None, set()
+        # The assignment and the submissions of each task.
+        self.tasks = {}
+
+    def ask(self, role, text, *args):
+        """Run a command in the pane of the role, with `text` on stdin."""
+        if role != "person":
+            self.after_local_edit(role)
+            return self.command(role, ["input", text, *args])
+        return self.app.run_as_person(*args, text=text)
+
+    def status(self):
+        mission, = self.app.run("mission", "status", self.mission)["missions"]
+        return mission
+
+    def log(self):
+        names = {key: alias for alias, key in self.ids.items()}
+        return [[event["kind"].removeprefix("dispatch."),
+                 names.get(event["task"], event["task"]) if "task" in event else event.get("member", "mission")]
+                for event in self.app.run("mission", "log", self.mission)["events"]]
+
+    def add_member(self, name):
+        member, = [m for m in self.status()["members"] if m["name"] == name]
+        require(member["state"] == "live" and member["pane_id"] not in self.panes.values(), member)
+        self.panes[name], self.agent_ids[name] = member["pane_id"], member["agent_id"]
+        self.write_script(name)
+        self.app.signal_before_input[self.panes[name]] = ""
+        path = self.app.logs / self.panes[name] / "first-text"
+        wait_for(f"{name} got no first text", path.exists)
+        text = path.read_text()
+        require(f"You are {name}" in text and "prowl mission card" in text, text)
+        return text
+
+    def add_task(self, alias, key, holder, giver, first_text=None):
+        self.ids[alias], self.owners[alias], self.senders[alias] = key, holder, giver
+        self.tasks[alias] = [1, 0]
+        self.task_read(alias, first_text)
+
+    def task_read(self, alias, first_text=None):
+        role, key, number = self.owners[alias], self.ids[alias], self.tasks[alias][0]
+        path = self.app.logs / self.panes[role] / "tasks.jsonl"
+        task, = wait_for(f"{alias} was not read", lambda: path.exists() and [
+            r for r in command_results(path) if r.get("id") == key and r.get("assignment") == number])
+        require(task["mission"] == self.mission and task.get("brief", False) == (alias in self.briefs), task)
+        line = (f"prowl mission report --kind result --task {key} --assignment {number} " if alias in self.briefs
+                else f"prowl task done {key} --assignment {number} ")
+        if first_text is None:
+            raw = (path.parent / "input").read_text()
+            require(raw.count(line) == 1 and "Your rules: prowl mission card\x1b[201~" in raw, raw)
+        else:
+            require(first_text.count(line) == 1, first_text)
+        self.state(role, "working")
+
+    def notice(self, alias):
+        """The submission reaches an agent as one line. The person has no inbox."""
+        giver = self.senders[alias]
+        if giver == "person":
+            return
+        def delivered():
+            return [item for owner, item in self.inspect()[1]
+                    if owner == self.agent_ids[giver] and item["kind"] == "submission"
+                    and item["task"]["id"] == self.ids[alias] and item["state"] == "delivered"]
+        item, = wait_for(f"{giver} got no notice of {alias}", delivered)
+        require(item["task"]["submission"] == self.tasks[alias][1], item)
+        self.state(giver, "working")
+        body = self.ask(giver, "", "inbox", "read", item["id"])["body"]
+        require(f"prowl task accept {self.ids[alias]} " in body, body)
+
+    def action(self, op, *args):
+        if op == "start":
+            role, place, brief = args
+            flags = ["--seat", "lead=Acceptance", "--seat", "dev=Acceptance"]
+            if place == "new":
+                flags += ["--new-worktree", str(self.repo), "--branch", "team"]
+            if brief:
+                self.briefs.add(brief)
+                flags += ["--brief", "-"]
+            result = self.ask(role, f"Do {brief}", "mission", "start", "--adhoc", *flags)
+            self.mission = result["mission"]["id"]
+            require((result["mission"]["worktree"]["id"] == self.worktree.rstrip("/")) == (place == "current"), result)
+            text = self.add_member("lead")
+            if brief:
+                self.add_task(brief, result["brief"], "lead", role, text)
+            else:
+                require("brief" not in result and "No task is open" in text, text)
+                self.state("lead", "done")
+        elif op == "type":
+            # The person uses the pane of the lead directly, so no command of Prowl runs.
+            self.write_script("lead", "Fix the bug", [["state", "working"]])
+            self.app.send(self.panes["lead"], "Fix the bug")
+            self.last_send["lead"] = time.monotonic()
+            self.state("lead", "working")
+        elif op == "assign":
+            alias, target = args
+            if target in self.panes:
+                self.after_local_edit(target)
+            result = self.ask("lead", f"Do {alias}", "mission", "assign", target, "--prompt", "-")
+            require(result["started"] == (target not in self.panes), result)
+            text = self.add_member(result["member"]) if result["started"] else None
+            self.add_task(alias, result["task"], result["member"], "lead", text)
+        elif op in ("done", "report"):
+            alias, = args
+            if op == "done":
+                role, key = self.owners[alias], self.ids[alias]
+                self.after_local_edit("lead")
+                self.command(role, ["prowl", "task", "done", key, "--assignment", str(self.tasks[alias][0]),
+                                    "--summary", "Done"])
+            else:
+                if self.parent != "person":
+                    self.after_local_edit(self.parent)
+                result = self.ask("lead", f"Done {alias}", "mission", "report", "--kind", "result", "--summary", "-")
+                if alias not in self.ids:
+                    self.briefs.add(alias)
+                    self.ids[alias], self.owners[alias], self.senders[alias] = result["task"], "lead", self.parent
+                    self.tasks[alias] = [1, 0]
+                require(result["task"] == self.ids[alias] and result["assignment"] == self.tasks[alias][0], result)
+            self.tasks[alias][1] += 1
+            self.notice(alias)
+        else:
+            alias, = args
+            number, submission = map(str, self.tasks[alias])
+            version = [self.ids[alias], "--assignment", number, "--submission", submission]
+            giver = self.senders[alias]
+            if op == "accept":
+                self.ask(giver, "", "task", "accept", *version)
+            else:
+                self.after_local_edit(self.owners[alias])
+                self.ask(giver, "Add a test", "task", "return", *version, "--reason", "-")
+                self.tasks[alias][0] += 1
+                self.task_read(alias)
+
+    def play(self, stop):
+        self.setup()
+        for step, events in zip(self.case["steps"], mission_effects(self.case["steps"])):
+            self.action(*step)
+            start = len(self.expected)
+            self.expected += events
+            wait_for("Missing event", lambda: len(self.log()) >= len(self.expected))
+            log = self.log()
+            # A fast agent can read its task before the app records the delivery.
+            require(log[:start] == self.seen_log[:start] if start else True, log)
+            require(sorted(log[start:]) == sorted(events), (step, log))
+            self.seen_log = log
+            # One command can make several events, so a stop is at the end of its step.
+            if stop and len(self.expected) >= stop:
+                break
+        before, log = self.status(), self.log()
+        self.app.stop()
+        self.app.start()
+        self.app.run("open", str(self.repo))
+        require(not self.app.run("agents")["agents"], "A stub survived restart")
+        after = self.status()
+        require(after["state"] == ("completed" if before["state"] == "completed" else "interrupted"), after)
+        require(all(member["state"] == "gone" for member in after["members"]), after)
+        expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
+        require(after["tasks"] == expected, (after, expected))
+        require(self.log()[:len(log)] == log, (self.log(), log))
+
+
 def validate_inbox(case):
     """The inbox trace uses a single role. Each action lists its aliases in FIFO order."""
     require(case["roles"] == ["worker"] and case["deliveryStops"] == ["pasted", "submitted"], case)
@@ -1984,8 +2239,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            if case.get("trace") in ("questions", "nudges"):
-                runner = QuestionReplay if case["trace"] == "questions" else NudgeReplay
+            traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay}
+            runner = traces.get(case.get("trace"), runner)
             if label == "resume":
                 runner = RecoveryReplay
             replay = runner(instance, case)
@@ -2013,7 +2268,7 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume", "inbox-states", "questions", "nudges"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

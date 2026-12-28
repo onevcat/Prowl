@@ -18,7 +18,9 @@
         return AgentInvocation(executable: runtime.rawValue, arguments: arguments)
       case .resume(let sessionID):
         return AgentInvocation(executable: runtime.rawValue, arguments: arguments + ["--resume", sessionID])
-      case .prompt, .headless:
+      case .prompt(let prompt):
+        return AgentInvocation(executable: runtime.rawValue, arguments: arguments + [prompt])
+      case .headless:
         throw AgentRuntimeError.unsupportedStartIntent(runtime, request.intent)
       }
     }

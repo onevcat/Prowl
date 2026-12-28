@@ -21,6 +21,14 @@ struct GhosttySurfaceViewTests {
     )
   }
 
+  @Test func aPaneKeepsTheAgentThatMadeIt() {
+    let runtime = GhosttyRuntime()
+    let maker = PaneMaker(surfaceID: UUID(), agentID: "agent")
+    let made = PaneMaker.$current.withValue(maker) { makeFocusTestSurface(runtime: runtime) }
+    #expect(made.maker == maker)
+    #expect(makeFocusTestSurface(runtime: runtime).maker == nil)
+  }
+
   @Test func newerFocusRequestCancelsAnOlderRequestThatIsStillRetrying() async {
     let runtime = GhosttyRuntime()
     let clock = TestClock()

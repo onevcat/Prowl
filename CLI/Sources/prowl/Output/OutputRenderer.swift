@@ -150,6 +150,30 @@ enum OutputRenderer {
         print(missionStatusText(payload))
         return
       }
+      if response.command == "mission.start", let data = response.data,
+        let payload = try? data.decode(as: MissionStartPayload.self)
+      {
+        print(missionStartText(payload))
+        return
+      }
+      if response.command == "mission.assign", let data = response.data,
+        let payload = try? data.decode(as: MissionAssignPayload.self)
+      {
+        print(missionAssignText(payload))
+        return
+      }
+      if response.command == "mission.report", let data = response.data,
+        let payload = try? data.decode(as: MissionReportPayload.self)
+      {
+        print(missionReportText(payload))
+        return
+      }
+      if response.command == "mission.card", let data = response.data,
+        let payload = try? data.decode(as: MissionCardPayload.self)
+      {
+        print(readableText(payload.text))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -688,13 +712,44 @@ enum OutputRenderer {
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
       }
+      lines += mission.tasks.map { task in
+        "  \(task.brief ? "brief" : "task") \(task.id): \(task.decision?.rawValue ?? task.state.rawValue)"
+          + (task.member.map { ", \($0)" } ?? "") + ", assignment \(task.assignment)"
+          + (task.submission.map { ", submission \($0)" } ?? "")
+      }
       return readableText(lines.joined(separator: "\n"))
     }.joined(separator: "\n\n")
   }
 
+  static func missionStartText(_ payload: MissionStartPayload) -> String {
+    var lines = [
+      "Started the Mission.", missionStatusText(.init(missions: [payload.mission])),
+      payload.brief.map { "The lead has the brief \($0). Its result comes to your inbox." }
+        ?? "The lead waits for you. Type into its pane.",
+    ]
+    lines += payload.warnings.map { "Warning: \($0.message)" }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func missionAssignText(_ payload: MissionAssignPayload) -> String {
+    var lines = [
+      "\(payload.started ? "Started \(payload.member) with" : "Gave \(payload.member)") task \(payload.task)",
+      "  status: \(payload.status.rawValue)", "  pane: \(payload.target.pane.id)",
+    ]
+    if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
+    lines += payload.warnings.map { "Warning: \($0.message)" }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func missionReportText(_ payload: MissionReportPayload) -> String {
+    "\(payload.replayed ? "Already sent" : "Sent") the result as submission \(payload.submission) of the brief "
+      + "\(payload.task) (assignment \(payload.assignment)). Your parent decides. End your turn."
+  }
+
   static func missionLogText(_ payload: MissionLogPayload) -> String {
     var lines = payload.events.map { event in
-      "\(event.sequence)  \(event.time)  \(event.kind)" + (event.member.map { "  " + $0 } ?? "") + "  \(event.actor)"
+      "\(event.sequence)  \(event.time)  \(event.kind)" + (event.member.map { "  " + $0 } ?? "")
+        + (event.task.map { "  " + $0 } ?? "") + "  \(event.actor)"
     }
     if lines.isEmpty { lines = ["No events."] }
     if let next = payload.next { lines.append("More events: use --after \(next)") }

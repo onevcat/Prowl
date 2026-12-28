@@ -48,6 +48,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case submission
     case accepted
     case moved
+    /// A member of a Mission is gone, and it still held tasks of the recipient.
+    case memberGone = "member_gone"
   }
 
   public enum State: String, Codable, Sendable {

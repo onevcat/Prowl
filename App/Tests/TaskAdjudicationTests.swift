@@ -698,7 +698,8 @@ struct TaskAdjudicationTests {
 
     let request = TaskInput(action: .return, id: id, assignment: 2, submission: 3, reason: "again")
     let change = try #require(
-      try CoordinationMachine(snapshot: third).review(request, caller: giver, previousReason: nil, at: .now))
+      try CoordinationMachine(snapshot: third)
+        .review(request, caller: .pane(giver), previousReason: nil, at: .now))
     let task = try #require(change.snapshot.binding?.task)
     #expect(task.assignment == 3)
     #expect(task.returns == CoordinationMachine.returnLimit)

@@ -15,8 +15,8 @@ struct MissionMachineTests {
     let table: [(MissionMachine.Event, [Outcome])] = [
       (.leadStarted, [.state(.running), .replay, .replay, .replay, .refused]),
       (.restart, [.refused, .state(.interrupted), .replay, .replay, .replay]),
-      (.accepted, [.refused, .state(.completed), .refused, .replay, .refused]),
-      (.newTask, [.refused, .replay, .refused, .state(.running), .refused]),
+      (.accepted, [.refused, .state(.completed), .state(.completed), .replay, .replay]),
+      (.newTask, [.replay, .replay, .refused, .state(.running), .refused]),
       (.close(openChildren: []), [.state(.closed), .state(.closed), .state(.closed), .state(.closed), .replay]),
       (.close(openChildren: ["c"]), [.refused, .refused, .refused, .refused, .replay]),
     ]

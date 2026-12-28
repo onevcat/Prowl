@@ -31,7 +31,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 
 | Field | Meaning |
 | --- | --- |
-| `trace` | Optional replay mode. `inline` launches a single worker without a Profile. `questions` and `nudges` use dedicated drivers. |
+| `trace` | Optional replay mode. `inline` launches a single worker without a Profile. `questions`, `nudges` and `mission` use dedicated drivers. |
 | `roles` | Pane names in launch order. The last one has focus. The reserved role `driver` runs outside all panes. |
 | `scripts` | A map from role to input line to ordered actions. A delivery triggers its worker's `[Prowl] Task` line. |
 | `steps` | Ordered pairs of role and input line. Each line releases one turn. The runner waits for the preceding effect before sending the next line. |
@@ -119,6 +119,22 @@ compares the whole log. The agent reads its items before it ends the turn.
 is not empty, `--serves`. `submit`, `accept`, `ask` and `message` are the commands of
 the same names. One turn can write two events, so a restart point stops at the end of
 its step.
+
+### Missions
+
+The `mission` trace of `adhoc-mission` and `manual-start` runs one team. `roles` has only the parent: an agent, or
+`person`, which is a shell with no agent. The members are new panes, and `scripts` names them.
+
+| Step | Meaning |
+| --- | --- |
+| `["start", parent, place, brief]` | Start a team with the seats `lead` and `dev`. `place` is `new` or `current`. An empty `brief` starts the lead with no task. |
+| `["assign", alias, target]` | The lead gives a task. A seat starts its member, and a member name uses the live one. |
+| `["type", "lead"]` | The person types into the pane of the lead. No event. |
+| `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
+| `["accept", alias]`, `["return", alias]` | The giver decides. |
+
+A task is read at once after each delivery. `events` is the complete `prowl mission log`. One step can make
+several events, so a restart point stops at the end of its step.
 
 ### Questions
 

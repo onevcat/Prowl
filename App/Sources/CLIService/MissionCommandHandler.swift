@@ -1,79 +1,168 @@
 import Foundation
 import ProwlCLIShared
 
-/// Shows Missions and their logs (docs-ai 103.029).
+/// `prowl mission` (docs-ai 103.029). `MissionTeamCommands` has the commands that change a team.
 @MainActor
 final class MissionCommandHandler: CommandHandler {
   private let store: CoordinationStore?
   private let isEnabled: Bool
+  private let team: MissionTeamCommands?
 
-  init(store: CoordinationStore?, isEnabled: Bool) {
+  init(store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil) {
     self.store = store
     self.isEnabled = isEnabled
+    self.team = team
   }
 
-  // swiftlint:disable:next async_without_await
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     let name = envelope.command.name
     let schema = "prowl.cli.\(name).v1"
-    func failure(_ code: String, _ message: String) -> CommandResponse {
-      CommandResponse(
-        ok: false, command: name, schemaVersion: schema, error: CommandError(code: code, message: message))
-    }
-    guard isEnabled else {
-      return failure(
-        CLIErrorCode.missionsDisabled,
-        "Missions are off. Turn on Enable Missions in Settings > Advanced, then restart Prowl.")
-    }
-    guard case .mission(let input) = envelope.command else {
-      return failure(CLIErrorCode.invalidArgument, "Expected a mission command.")
-    }
-    guard let store else {
-      return failure(CLIErrorCode.missionFailed, "Coordination storage is unavailable in this instance.")
-    }
     do {
-      let data: RawJSON
-      switch input {
-      case .status(let id):
-        data = try RawJSON(encoding: MissionStatusPayload(missions: status(of: id, in: store)))
-      case .log(let input):
-        guard input.isValid else {
-          return failure(CLIErrorCode.invalidArgument, "Expected a sequence number and a limit from 1 to 5000.")
-        }
-        data = try RawJSON(encoding: log(input, from: store))
+      guard isEnabled else {
+        throw CommandFailure(
+          CLIErrorCode.missionsDisabled,
+          "Missions are off. Turn on Enable Missions in Settings > Advanced, then restart Prowl.")
       }
+      guard case .mission(let input) = envelope.command else {
+        throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a mission command.")
+      }
+      guard let store else {
+        throw CommandFailure(CLIErrorCode.missionFailed, "Coordination storage is unavailable in this instance.")
+      }
+      let data = try await execute(input, store: store, context: context)
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
-    } catch MissionRefusal.notFound {
-      return failure(CLIErrorCode.missionNotFound, "No Mission has this ID. Run prowl mission status to list them.")
     } catch {
-      return failure(CLIErrorCode.missionFailed, "Could not read the Missions.")
+      return CommandResponse(ok: false, command: name, schemaVersion: schema, error: Self.failure(error).error)
     }
   }
 
+  private func execute(
+    _ input: MissionInput, store: CoordinationStore, context: CLICommandContext
+  ) async throws -> RawJSON {
+    switch input {
+    case .status(let id):
+      return try RawJSON(encoding: MissionStatusPayload(missions: status(of: id, in: store)))
+    case .log(let input):
+      guard input.isValid else {
+        throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a sequence number and a limit from 1 to 5000.")
+      }
+      return try RawJSON(encoding: log(input, from: store))
+    case .start, .assign, .report, .card:
+      break
+    }
+    guard let team else {
+      throw CommandFailure(CLIErrorCode.missionFailed, "This instance cannot run a team.")
+    }
+    switch input {
+    case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
+    case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
+    case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
+    case .card, .status, .log: return try RawJSON(encoding: team.card(context: context))
+    }
+  }
+
+  // MARK: - Failures
+
+  static func failure(_ error: any Error) -> CommandFailure {
+    switch error {
+    case let error as CommandFailure: error
+    case let error as MissionRefusal: failure(error)
+    case CLIProfileLaunchFailure.invalidArgument(let message):
+      CommandFailure(CLIErrorCode.invalidArgument, message)
+    case CLIProfileLaunchFailure.createFailed(let message):
+      CommandFailure(CLIErrorCode.createFailed, message)
+    case TargetResolverError.notFound(let message): CommandFailure(CLIErrorCode.targetNotFound, message)
+    case TargetResolverError.notUnique(let message): CommandFailure(CLIErrorCode.targetNotUnique, message)
+    case AgentDispatchStoreError.alreadyCompleted:
+      CommandFailure(
+        CLIErrorCode.dispatchAlreadyCompleted, "A different result of this brief waits for the decision of your parent."
+      )
+    case AgentDispatchStoreError.alreadyTerminal:
+      CommandFailure(CLIErrorCode.dispatchAlreadyTerminal, "The task is no longer open.")
+    case AgentDispatchStoreError.sourceMismatch:
+      CommandFailure(CLIErrorCode.dispatchSourceMismatch, "This pane does not hold the task.")
+    case AgentDispatchStoreError.notFound:
+      CommandFailure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
+    case TaskReviewFailure.stale:
+      CommandFailure(
+        CLIErrorCode.taskStaleAssignment, "The assignment number is old. Read the task again with prowl task read.")
+    default: CommandFailure(CLIErrorCode.missionFailed, "The Mission could not be read or changed.")
+    }
+  }
+
+  private static func failure(_ refusal: MissionRefusal) -> CommandFailure {
+    switch refusal {
+    case .notFound:
+      CommandFailure(
+        CLIErrorCode.missionNotFound,
+        "No Mission has this ID. prowl mission status lists only those that are not closed.")
+    case .worktreeInUse(let missions):
+      CommandFailure(
+        CLIErrorCode.missionWorktreeInUse,
+        "The worktree has the open Mission \(missions.joined(separator: ", ")). Use --new-worktree.")
+    case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
+    case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
+    case .depthLimit:
+      CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
+    case .memberLimit:
+      CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) members, the maximum.")
+    case .liveLimit:
+      CommandFailure(CLIErrorCode.missionLimit, "All Missions have \(MissionLimits.live) live members, the maximum.")
+    case .parentNotDurable:
+      CommandFailure(
+        CLIErrorCode.missionParentNotDurable,
+        "Prowl does not know the session of this agent, so a restart would lose the parent of the Mission. "
+          + "Start the agent from an Agent Profile, and try again after its first turn.")
+    case .unknownSeat(let seat): CommandFailure(CLIErrorCode.missionSeatNotFound, "The team has no seat '\(seat)'.")
+    case .duplicateID:
+      CommandFailure(CLIErrorCode.missionStateConflict, "A different request already used this Mission ID.")
+    case .wrongState(let state):
+      CommandFailure(CLIErrorCode.missionStateConflict, "The Mission is \(state.rawValue), so this is not possible.")
+    case .openChildren(let missions):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict, "Child Missions are open: \(missions.joined(separator: ", ")).")
+    case .launchEnded: CommandFailure(CLIErrorCode.missionStateConflict, "The start ended before the member was ready.")
+    case .memberNotGone: CommandFailure(CLIErrorCode.missionStateConflict, "The member is not gone.")
+    case .memberNotDurable:
+      CommandFailure(CLIErrorCode.missionFailed, "Prowl could not save the record of the new agent.")
+    }
+  }
+
+  // MARK: - Status and log
+
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    let missions: [MissionRecord]
-    if let id {
-      guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-      missions = [mission]
-    } else {
-      missions = try store.openMissions()
-    }
-    return try missions.map { mission in
-      let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
-      return MissionStatus(
-        id: mission.id, name: mission.name, state: mission.state,
-        created: CoordinationStore.eventTime(mission.created),
-        worktree: .init(
-          id: mission.worktree.id, path: mission.worktree.path, root: mission.worktree.root,
-          branch: mission.worktree.branch),
-        parent: .init(agentID: agentID),
-        seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
-        members: try store.missionMembers(of: mission.id).map {
-          .init(
-            name: $0.name, seat: $0.seat, lead: $0.isLead, state: $0.state, agentID: $0.agentID,
-            paneID: $0.state == .live ? $0.pane?.uuidString : nil)
-        })
-    }
+    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
+    guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
+    return [try Self.status(of: mission, in: store)]
+  }
+
+  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+    let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
+    let members = try store.missionMembers(of: mission.id)
+    return MissionStatus(
+      id: mission.id, name: mission.name, state: mission.state,
+      created: CoordinationStore.eventTime(mission.created),
+      worktree: .init(
+        id: mission.worktree.id, path: mission.worktree.path, root: mission.worktree.root,
+        branch: mission.worktree.branch),
+      parent: .init(agentID: agentID),
+      seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
+      members: members.map {
+        .init(
+          name: $0.name, seat: $0.seat, lead: $0.isLead, state: $0.state, agentID: $0.agentID,
+          paneID: $0.state == .live ? $0.pane?.uuidString : nil)
+      },
+      tasks: try store.missionTasks(of: mission.id).compactMap { item in
+        guard let binding = item.binding, let task = binding.task else { return nil }
+        return .init(
+          id: item.record.id, brief: task.isBrief == true,
+          member: members.first { $0.agentID != nil && $0.agentID == binding.agentID }?.name, state: item.record.state,
+          assignment: task.assignment, submission: task.number, decision: task.decision)
+      })
   }
 
   private func log(_ input: MissionLogInput, from store: CoordinationStore) throws -> MissionLogPayload {

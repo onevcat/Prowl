@@ -927,6 +927,18 @@ struct AgentRecordTests {
     #expect(AgentsResumeInput.resumableRuntimes.subtracting(resumable).isSubset(of: ["prowl-stub"]))
   }
 
+  @Test func aMemberOfAMissionIsRefused() async throws {
+    let fixture = try RecordFixture()
+    let (agentID, _) = try fixture.goneRecord()
+    fixture.isMissionMember = { $0 == agentID }
+    let handler = fixture.resumeHandler(profile: fixture.profile())
+    let refused = await handler.handle(envelope: RecordFixture.resume(agentID))
+    #expect(refused.error?.code == CLIErrorCode.agentResumeUnsupported)
+    #expect(refused.error?.message.contains("member of a Mission") == true)
+    #expect(await handler.resume(agentID) != nil)
+    #expect(fixture.launchedPanes.isEmpty)
+  }
+
   @Test func aRuntimeWithoutAResumeFormIsRefused() async throws {
     let fixture = try RecordFixture()
     let record = AgentRecord(
@@ -1620,6 +1632,7 @@ final class RecordFixture {
   // MARK: Resume
 
   var layoutReady: @MainActor () -> Bool = { true }
+  var isMissionMember: @MainActor (String) throws -> Bool = { _ in false }
   private(set) var launchedPanes: [UUID] = []
   private(set) var launchedPlans: [AgentProfileLaunchPlan] = []
 
@@ -1708,7 +1721,7 @@ final class RecordFixture {
       settleDispatches: { [manager] in manager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { [manager] in manager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: agentProcessRuns ?? { [manager] in manager.agentRecords.agentProcessRuns(agentID: $0) },
-      layoutReady: layoutReady, clock: clock)
+      isMissionMember: isMissionMember, layoutReady: layoutReady, clock: clock)
   }
 
   // MARK: Dispatches

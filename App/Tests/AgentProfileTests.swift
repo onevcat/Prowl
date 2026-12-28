@@ -263,6 +263,35 @@ struct AgentProfileTests {
     }
   }
 
+  @Test func onlyARuntimeWithTheOptionGetsASystemPromptFile() throws {
+    let base = URL(fileURLWithPath: "/base", isDirectory: true)
+    let file = URL(fileURLWithPath: "/base/card.md")
+    var claude = AgentProfile(name: "Claude", runtime: .claude)
+    claude.extraArguments = "--verbose"
+    #expect(AgentProfileLaunchPlanner.acceptsSystemPromptFile(claude))
+    let plan = try AgentProfileLaunchPlanner.plan(
+      for: claude, intent: .prompt("Go"), homeBaseDirectory: base, systemPromptFile: file)
+    let arguments = plan.invocation.arguments
+    let index = try #require(arguments.firstIndex(of: "--append-system-prompt-file"))
+    #expect(arguments[index + 1] == "/base/card.md")
+    #expect(try #require(arguments.firstIndex(of: "--verbose")) < index)
+    #expect(try #require(arguments.firstIndex(of: "Go")) > index)
+
+    let codex = AgentProfile(name: "Codex", runtime: .codex)
+    #expect(!AgentProfileLaunchPlanner.acceptsSystemPromptFile(codex))
+    let other = try AgentProfileLaunchPlanner.plan(for: codex, homeBaseDirectory: base, systemPromptFile: file)
+    #expect(!other.invocation.arguments.contains("/base/card.md"))
+  }
+
+  @Test(arguments: [
+    "--append-system-prompt 'Be brief'", "--append-system-prompt=x", "--append-system-prompt-file a.md",
+  ])
+  func theSystemPromptOfThePersonStays(_ extraArguments: String) {
+    var claude = AgentProfile(name: "Claude", runtime: .claude)
+    claude.extraArguments = extraArguments
+    #expect(!AgentProfileLaunchPlanner.acceptsSystemPromptFile(claude))
+  }
+
   @Test func unsupportedDedicatedHomesAreRejectedWithoutAFalseIsolationClaim() {
     let unsupported: [AgentProfileRuntime] = [.cursor, .opencode, .kimi, .droid, .amp, .grok]
 

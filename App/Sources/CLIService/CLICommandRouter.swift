@@ -10,6 +10,7 @@ final class CLICommandRouter {
   private static let layoutPollInterval = Duration.milliseconds(100)
 
   private let resolveDispatchCaller: AgentSignalCommandHandler.ResolveCaller
+  private let missionGuard: MissionCommandGuard?
   private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
   private let openHandler: any CommandHandler
@@ -48,6 +49,7 @@ final class CLICommandRouter {
 
   init(
     resolveDispatchCaller: @escaping AgentSignalCommandHandler.ResolveCaller = { _ in nil },
+    missionGuard: MissionCommandGuard? = nil,
     layoutReady: @escaping @MainActor () -> Bool = { true },
     clock: any Clock<Duration> = ContinuousClock(),
     openHandler: any CommandHandler = StubCommandHandler(command: "open"),
@@ -81,6 +83,7 @@ final class CLICommandRouter {
     canvasHandler: any CommandHandler = StubCommandHandler(command: "canvas")
   ) {
     self.resolveDispatchCaller = resolveDispatchCaller
+    self.missionGuard = missionGuard
     self.layoutReady = layoutReady
     self.clock = clock
     self.openHandler = openHandler
@@ -160,6 +163,15 @@ final class CLICommandRouter {
         )
       )
     }
+    // No suspension follows before the handler resolves the same target.
+    if let refusal = missionGuard?.refusal(for: envelope.command, context: context) {
+      return CommandResponse(
+        ok: false,
+        command: envelope.command.name,
+        schemaVersion: "prowl.cli.\(envelope.command.name).v1",
+        error: CommandError(code: CLIErrorCode.missionBoundary, message: refusal.message)
+      )
+    }
     let handler: any CommandHandler
     switch envelope.command {
     case .open: handler = openHandler
@@ -192,9 +204,18 @@ final class CLICommandRouter {
     case .workflow: handler = workflowHandler
     case .canvas: handler = canvasHandler
     }
+    let paneMaker = envelope.command.canMakePane ? missionGuard?.paneMaker(context) : nil
+    return await PaneMaker.$current.withValue(paneMaker) {
+      await handle(envelope, context: context, handler: handler)
+    }
+  }
+
+  private func handle(
+    _ envelope: CommandEnvelope, context: CLICommandContext, handler: any CommandHandler
+  ) async -> CommandResponse {
     switch envelope.command {
     case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message, .inbox,
-      .task:
+      .task, .mission:
       return await CoordinationStore.$actor.withValue(actor(for: context)) {
         await handler.handle(envelope: envelope, context: context)
       }
@@ -211,6 +232,15 @@ extension Command {
     case .create: true
     case .tab(let input): input.action == .create
     case .workflow(let input): input.action == .run
+    default: false
+    }
+  }
+}
+
+extension Command {
+  fileprivate var canMakePane: Bool {
+    switch self {
+    case .open, .create, .tab, .agentsResume, .worktreeCreate, .workflow: true
     default: false
     }
   }

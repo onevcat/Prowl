@@ -27,6 +27,10 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   let preparedLaunch: PreparedAgentProfileLaunch?
   /// Present only for `prowl agents resume`; the launch has no prompt then.
   let resume: CLIProfileResume?
+  /// Only for the launch of a member of a Mission.
+  var systemPromptFile: URL?
+  /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
+  var firstText: String?
 
   init(
     resource: LifecycleResource,
@@ -53,7 +57,7 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   }
 }
 
-private enum CLIProfileLookupError: Error {
+enum CLIProfileLookupError: Error {
   case notFound(String)
   case notUnique(String)
 }
@@ -406,7 +410,7 @@ final class LifecycleCommandHandler: CommandHandler {
     path: String?
   ) async -> CommandResponse {
     let profile: AgentProfile
-    switch resolveProfile(launch.profile) {
+    switch Self.resolveProfile(launch.profile, in: profiles()) {
     case .success(let resolved):
       profile = resolved
     case .failure(.notFound(let message)):
@@ -557,8 +561,9 @@ final class LifecycleCommandHandler: CommandHandler {
     }
   }
 
-  private func resolveProfile(_ reference: String) -> Result<AgentProfile, CLIProfileLookupError> {
-    let allProfiles = profiles()
+  static func resolveProfile(
+    _ reference: String, in allProfiles: [AgentProfile]
+  ) -> Result<AgentProfile, CLIProfileLookupError> {
     if let id = UUID(uuidString: reference),
       let profile = allProfiles.first(where: { $0.id == id })
     {

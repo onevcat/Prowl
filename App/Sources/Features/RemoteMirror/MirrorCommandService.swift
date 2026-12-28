@@ -124,7 +124,7 @@ final class MirrorCommandService {
           Task { @MainActor in self?.onRemoteChange?(change, device) }
         }
         let response = await RemoteChangeReceiver.$current.withValue(receiver) {
-          await router.route(envelope)
+          await router.route(envelope, context: .remoteMirror)
         }
         if let change = Self.remoteChange(for: message.request.command, response: response) {
           self?.onRemoteChange?(change, device)
