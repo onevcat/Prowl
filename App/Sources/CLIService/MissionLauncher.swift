@@ -58,6 +58,7 @@ final class MissionLauncher {
       var launch = CLIProfileLaunchRequest(
         resource: .tab, target: request.worktree, profile: request.profile,
         prompt: hasFirstText ? Self.placeholder : nil, path: nil, direction: nil, background: true, dispatchID: nil)
+      launch.startsMember = true
       if isInSystemPrompt {
         launch.systemPromptFile = try store.writeMissionCard(
           card, missionID: request.mission.id, member: request.member.name)

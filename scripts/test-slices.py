@@ -14,7 +14,8 @@ import re
 SUPPORT = {
     "CoordinationStore+TestSupport.swift", "GitExecutable+Testing.swift", "HeldLookup.swift",
     "MirrorTestDefaults.swift",
-    "MirrorTestPort.swift", "MissionTeamFixture.swift", "MissionTrace.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
+    "MirrorTestPort.swift", "MissionGuardWorld.swift", "MissionTeamFixture.swift", "MissionTrace.swift",
+    "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
     "SkillInstallFixture.swift", "TemporaryProfileFolder.swift", "TemporaryProjectDirectory.swift",
     "TestDefaultsSuite.swift", "TestStoreRealWork.swift", "TestWaiting.swift",
     "WorkflowRunStore+TestSupport.swift", "WritableKeyPath+Sendable.swift",
@@ -68,7 +69,7 @@ GROUPS = (
         "AppFeaturePlainFolderTerminalTests", "BatchedPullRequestRefreshReducerTests", "GithubRateLimitTests",
         "AgentRecordTests", "AgentRecoveryTests", "AgentResumeWaitTests", "CoordinationLockTests",
         "StoppedAgentsNoticeTests",  # Share RecordFixture.
-        "CoordinationMachineTests", "NudgeTests", "QuestionTests", "TaskAdjudicationTests",
+        "CoordinationMachineTests", "MissionReportTests", "NudgeTests", "QuestionTests", "TaskAdjudicationTests",
         "MirrorTerminalIntegrationTests", "PullRequestRefreshCadenceTests", "PullRequestRefreshCoordinatorTests",
         "RepositorySettingsFeatureTests", "RepositorySettingsKeyTests", "UserRepositorySettingsKeyTests",
         "WorkflowStatusCenterPresentationTests",

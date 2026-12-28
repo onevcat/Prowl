@@ -77,7 +77,10 @@ struct WorkflowCommandHandlerTests {
       return WorkflowRuntimeSnapshot(
         resolution: TargetResolutionSnapshot(
           worktrees: [worktree], focusedWorktreeID: focused ? "wt-1" : nil, remoteFolders: remoteFolders),
-        paneByShellPID: [shellPID: CallerPane(worktreeID: "wt-1", surfaceID: paneID)],
+        callerPane: { [paneID] in
+          CallerPaneResolver.pane(
+            for: $0, paneByShellPID: [shellPID: CallerPane(worktreeID: "wt-1", surfaceID: paneID)])
+        },
         bundleWorkflowsURL: nil,
         userWorkflowsURL: userWorkflows,
         disabledWorkflowIDs: disabled,
@@ -168,7 +171,7 @@ struct WorkflowCommandHandlerTests {
     // With no selector and no caller, a focused remote folder is the chosen source.
     let focusedRemote = WorkflowRuntimeSnapshot(
       resolution: TargetResolutionSnapshot(worktrees: [], focusedWorktreeID: remote.id, remoteFolders: [remote]),
-      paneByShellPID: [:], bundleWorkflowsURL: nil, userWorkflowsURL: snapshot.userWorkflowsURL,
+      callerPane: { _ in nil }, bundleWorkflowsURL: nil, userWorkflowsURL: snapshot.userWorkflowsURL,
       disabledWorkflowIDs: [], bundledSkillIDs: [], knownAgents: [], installedAgents: nil, enabledProfiles: [])
     guard case .failure(let focused) = handler.resolveSource(.none, snapshot: focusedRemote, callerPane: nil) else {
       Issue.record("A focused remote folder must be refused")

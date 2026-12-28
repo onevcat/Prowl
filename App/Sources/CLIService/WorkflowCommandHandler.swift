@@ -9,7 +9,7 @@ import ProwlCLIShared
 
 struct WorkflowRuntimeSnapshot {
   let resolution: TargetResolutionSnapshot
-  let paneByShellPID: [pid_t: CallerPane]
+  let callerPane: @MainActor (CLICommandContext) -> CallerPane?
   let bundleWorkflowsURL: URL?
   let userWorkflowsURL: URL
   /// `<scope>/<id>` keys of definitions the user switched off.
@@ -42,7 +42,7 @@ final class WorkflowCommandHandler: CommandHandler {
       return failure(code: CLIErrorCode.invalidArgument, message: "Expected a workflow command.")
     }
     let snapshot = snapshotProvider()
-    let callerPane = callerPane(context: context, paneByShellPID: snapshot.paneByShellPID)
+    let callerPane = snapshot.callerPane(context)
     switch input.action {
     case .list:
       switch resolveWorktree(input.target, snapshot: snapshot, callerPane: callerPane) {
@@ -67,7 +67,7 @@ final class WorkflowCommandHandler: CommandHandler {
     case .run, .status, .deliver, .cancel, .read:
       guard let runtime else { return notConfigured() }
       return await handleRuntime(
-        input, runtime: runtime, snapshot: snapshot, callerPane: callerPane)
+        input, runtime: runtime, snapshot: snapshot, context: context)
     }
   }
 
@@ -75,8 +75,9 @@ final class WorkflowCommandHandler: CommandHandler {
     _ input: WorkflowInput,
     runtime: WorkflowRuntimeCoordinator,
     snapshot: WorkflowRuntimeSnapshot,
-    callerPane: CallerPane?
+    context: CLICommandContext
   ) async -> CommandResponse {
+    let callerPane = snapshot.callerPane(context)
     switch input.action {
     case .list:
       return failure(
@@ -86,16 +87,16 @@ final class WorkflowCommandHandler: CommandHandler {
       case .failure(let refusal):
         return refusal.response
       case .success(let source):
-        return await runtime.run(input, source: source, snapshot: snapshot)
+        return await runtime.run(input, source: source, snapshot: snapshot, context: context)
       }
     case .read:
       return await runtime.read(input, callerPane: callerPane)
     case .status:
       return runtime.status(input, callerPane: callerPane)
     case .deliver:
-      return await runtime.deliver(input, callerPane: callerPane)
+      return await runtime.deliver(input, callerPane: callerPane, context: context)
     case .cancel:
-      return runtime.cancel(input, callerPane: callerPane)
+      return runtime.cancel(input, callerPane: callerPane, context: context)
     }
   }
 
@@ -211,12 +212,6 @@ final class WorkflowCommandHandler: CommandHandler {
     return resolver.resolve(selector).map { resolved in
       snapshot.resolution.worktrees.first { $0.id == resolved.worktreeID }
     }
-  }
-
-  private func callerPane(context: CLICommandContext, paneByShellPID: [pid_t: CallerPane])
-    -> CallerPane?
-  {
-    CallerPaneResolver.pane(for: context, paneByShellPID: paneByShellPID)
   }
 
   // MARK: - Listing

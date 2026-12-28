@@ -122,12 +122,13 @@ its step.
 
 ### Missions
 
-The `mission` trace runs one team. `roles` has only the parent: an agent, or `person`, which is a shell with no
-agent. The members are new panes, and `scripts` names them.
+The `mission` trace runs one team. The first of `roles` is the parent: an agent, or `person`, which is a shell with no
+agent. A second role is an agent in no Mission. The members are new panes, and `scripts` names them.
 
 - `adhoc-mission` and `manual-start` start a team, give work and settle it.
 - `reports` sends questions up and answers down, and refuses a result for each kind of open work.
 - `forced-result` sends a result with open work, and gives new work after a result.
+- `boundaries` tries commands from inside and outside of the team.
 
 | Step | Meaning |
 | --- | --- |
@@ -152,6 +153,20 @@ or the lead. `events` is the complete `prowl mission log`, which has no question
 questions itself. One step can make several events, so a restart point stops at the end of its step.
 
 The person answers a question only in the app, so `reports` leaves it open. `MissionReportTests` has the answer.
+
+The steps of `boundaries` add no event to the log of the team:
+
+| Step | Meaning |
+| --- | --- |
+| `["refuse", caller, action, target]` | The command fails with `MISSION_BOUNDARY`, opens no pane, and writes nothing into the target. `caller` can also be `unknown` (outside all panes) or `shell`. |
+| `["allow", caller, action, target]` | The command works, and the target gets the text. |
+| `["shell", member]` | The member makes a shell pane, with the name `shell`. |
+| `["other", role]` | The second role starts a team of its own. The name of its lead is `other`. |
+| `["workflow", member, outcome]` | The member runs a workflow on its own pane: a step for itself, and a step for a role that it launches. At the limit of live panes, `outcome` is `stopped`. |
+| `["fill"]` | Adds records of live panes up to the limit. No pane opens. |
+
+`action` is `message`, `send`, `dispatch`, `launch` (a new agent), `accept` (the target is a task) or `workflow` (the
+target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
 
 ### Questions
 

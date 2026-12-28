@@ -18,12 +18,14 @@ final class MissionTeamFixture {
   private(set) var queue: HeldMessageQueue
   /// As in the app, so a command passes the boundaries of Missions first.
   private var router: CLICommandRouter?
+  private var missionGuard: MissionCommandGuard?
   private var worktrees: [Worktree] = []
   private let profile: AgentProfile
 
   let person = UUID()
   let clock = TestClock()
   var fault: Fault?
+  var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
   /// Holds each preparation until `finishPreparation`.
   var holdsPreparations = false
@@ -53,7 +55,7 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, messages, taskHandler) = (nil, nil, nil)
+    (router, missionGuard, messages, taskHandler) = (nil, nil, nil, nil)
     agents = []
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -169,6 +171,18 @@ final class MissionTeamFixture {
       ?? .init(ok: false, command: command.name, schemaVersion: "")
   }
 
+  /// The answer of the boundaries to a command. A command that they allow does not run.
+  func refusal(_ command: Command, from pane: UUID?) throws -> MissionBoundaryRefusal? {
+    caller = pane
+    return try #require(missionGuard).refusal(for: command, context: .init(callerProcessID: pane == nil ? nil : 1))
+  }
+
+  /// The answer of the boundaries to the use of a pane in `workflow run`.
+  func refusal(_ use: MissionWorkflowUse, from pane: UUID) throws -> MissionBoundaryRefusal? {
+    caller = pane
+    return try #require(missionGuard).refusal(use, context: .init(callerProcessID: 1))
+  }
+
   /// Runs a command until its launch waits in the preparation.
   func runToPreparation(_ input: MissionInput, from pane: UUID) async -> Task<CommandResponse, Never> {
     let count = preparations.count
@@ -239,7 +253,10 @@ final class MissionTeamFixture {
       agentID: { [unowned self] in agentID($0) },
       hasAgent: { [unowned self] in agentID($0) != nil },
       maker: { [unowned self] in makers[$0] },
-      resolve: { _ in nil },
+      resolve: { selector in
+        guard case .pane(let id) = selector, let pane = UUID(uuidString: id) else { return nil }
+        return (pane, [pane])
+      },
       resolveClose: { _ in [] })
   }
 
@@ -255,6 +272,7 @@ final class MissionTeamFixture {
       caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
     }
     let missionGuard = makeGuard(resolveCaller)
+    self.missionGuard = missionGuard
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
       moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
@@ -296,6 +314,7 @@ final class MissionTeamFixture {
         createWorktree: { [unowned self] _, _ in makeNewWorktree() },
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
+        trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
     router = CLICommandRouter(

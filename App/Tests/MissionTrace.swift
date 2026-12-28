@@ -33,14 +33,16 @@ private final class MissionTracePlayer {
     var submissions = 0
   }
 
-  /// The Mission log has no event for these steps.
+  /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "limit",
+    "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
   ]
 
   let team: MissionTeamFixture
   let parent: UUID
+  /// An agent in no Mission, the lead of its team, and the shell of a member.
+  var others: [String: UUID] = [:]
   var mission = ""
   var ids: [String: String] = [:]
   /// The briefs that a report opened. They have no text of the person.
@@ -142,6 +144,37 @@ private final class MissionTracePlayer {
         }
       }
       #expect(try team.tasks(mission) == before)
+    default: try await playBoundary(step)
+    }
+  }
+
+  private func playBoundary(_ step: [String]) async throws {
+    switch step[0] {
+    case "allow", "refuse":
+      let caller = step[1] == "unknown" ? nil : try pane(step[1])
+      let refusal =
+        step[2] == "workflow"
+        ? try team.refusal(.source(pane(step[3])), from: #require(caller))
+        : try team.refusal(command(step[2], step[3]), from: caller)
+      #expect((refusal == nil) == (step[0] == "allow"), "\(step)")
+    case "shell":
+      others["shell"] = team.openShell(by: try pane(step[1]))
+    case "other":
+      let other = try await team.start(from: pane(step[1]), brief: "Do other work")
+      others["other"] = try team.pane(of: "lead", in: other.mission.id)
+    case "workflow":
+      let member = try pane(step[1])
+      #expect(try team.refusal(.source(member), from: member) == nil)
+      let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+      let maker = PaneMaker(surfaceID: member, agentID: nil)
+      guard step[2] == "completed" else {
+        #expect(throws: MissionRefusal.liveLimit) { try team.store.reserve(role, startedBy: maker) }
+        return
+      }
+      let place = try #require(try team.store.reserve(role, startedBy: maker))
+      try team.store.bind(place, to: UUID(), agentID: nil)
+    case "fill":
+      while (try? team.store.reserve([.pane(detail: "")], in: mission)) != nil {}
     default: Issue.record("Unexpected step \(step)")
     }
   }
@@ -174,8 +207,6 @@ private final class MissionTracePlayer {
       ids[step[2]] = item.id
     }
   }
-
-  private func pane(_ role: String) throws -> UUID { role == "parent" ? parent : try team.pane(of: role, in: mission) }
 
   private func agent(_ role: String) throws -> String {
     guard role != "parent" else { return role }
@@ -212,6 +243,37 @@ private final class MissionTracePlayer {
     items?.map { item in
       "\(item.kind.rawValue) " + (item.member ?? ids.first { $0.value == item.id }?.key ?? item.id ?? "")
     }.sorted()
+  }
+
+  private func pane(_ name: String) throws -> UUID {
+    switch name {
+    case "person": return team.person
+    case "parent": return parent
+    default:
+      if let other = others[name] { return other }
+      guard name == "outsider" else { return try team.pane(of: name, in: mission) }
+      let outsider = try team.openAgent(name)
+      others[name] = outsider
+      return outsider
+    }
+  }
+
+  private func command(_ action: String, _ target: String) throws -> Command {
+    switch action {
+    case "launch":
+      return .create(CreateInput(resource: .tab, selector: .none, launch: .init(profile: "P")))
+    case "accept":
+      let (id, task) = (try #require(ids[target]), try #require(tasks[target]))
+      return .task(TaskInput(action: .accept, id: id, assignment: task.assignment, submission: task.submissions))
+    default: break
+    }
+    let id = try pane(target).uuidString
+    switch action {
+    case "send": return .send(SendInput(selector: .pane(id), text: "Hello"))
+    case "message": return .message(MessageInput(pane: id, text: "Hello"))
+    case "dispatch": return .agentsDispatch(DispatchInput(pane: id, prompt: "Hello"))
+    default: throw MissionRefusal.notFound
+    }
   }
 
   private func add(_ alias: String, _ id: String, holder: String, giver: UUID) async throws {
