@@ -862,7 +862,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#PR). The tables, the states, the limits and the
+- 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#1338). The tables, the states, the limits and the
   registration of Missions, with `mission status` and `mission log`, behind a switch that is off. No command
   starts a Mission yet.
 - 2026-12-28 — Release 1 is accepted (G1), and the size estimate is made again from its real cost. See
