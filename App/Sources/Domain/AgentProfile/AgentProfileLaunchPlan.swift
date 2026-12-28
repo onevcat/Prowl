@@ -162,6 +162,7 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
         ? nil : AgentProfileLaunchPlanner.hookSocketCarrierName,
       surfaceEnvironment[AgentProfileLaunchPlanner.hookForwardCarrierName] == nil
         ? nil : AgentProfileLaunchPlanner.hookForwardCarrierName,
+      isMemberLaunch ? AgentProfileLaunchPlanner.memberCarrierName : nil,
     ].compactMap { $0 }
     let carrierNames = Set(knownCarriers + Array(argumentCarriers.values) + environmentCarriers).sorted()
     for carrier in carrierNames.reversed() {
@@ -309,6 +310,36 @@ nonisolated struct AgentProfileLaunchPlan: Equatable, Sendable {
       trustedLaunchFolder: trustedFolder
     )
   }
+
+  /// The launch of a member of a Mission. It gives the agent a token that names this launch, and
+  /// `prepareAgentProfileLaunch` refuses it when Prowl could not identify the agent later.
+  func attachingMember(token: String = UUID().uuidString) -> AgentProfileLaunchPlan {
+    var environment = surfaceEnvironment
+    environment[AgentProfileLaunchPlanner.memberCarrierName] = token
+    return AgentProfileLaunchPlan(
+      profileID: profileID,
+      profileName: profileName,
+      runtime: runtime,
+      invocation: invocation,
+      argumentCarriers: argumentCarriers,
+      environmentCarriers: environmentCarriers,
+      hookRegistration: hookRegistration,
+      commandEnvironment: commandEnvironment + [
+        .carrier(
+          name: CLICommandContext.memberTokenVariable, carrier: AgentProfileLaunchPlanner.memberCarrierName)
+      ],
+      placement: placement,
+      splitDirection: splitDirection,
+      surfaceEnvironment: environment,
+      profileEnvironmentOverrides: profileEnvironmentOverrides,
+      dedicatedHome: dedicatedHome,
+      sessionConfigRoot: sessionConfigRoot,
+      pendingProjectTrustArguments: pendingProjectTrustArguments,
+      trustedLaunchFolder: trustedLaunchFolder
+    )
+  }
+
+  var isMemberLaunch: Bool { surfaceEnvironment[AgentProfileLaunchPlanner.memberCarrierName] != nil }
 
   /// A workflow `launch` role (docs-ai 063 B3, decision W6): replaces the placeholder prompt the
   /// frozen plan was compiled with by the rendered kickoff prompt (its own protocol block, not
@@ -486,6 +517,8 @@ nonisolated enum AgentProfileLaunchError: Error, Equatable, Sendable {
   case hookRegistrationFailed
   case surfaceCreationFailed
   case preparationCancelled
+  /// A Codex member could run in the shared daemon, where Prowl cannot identify it.
+  case memberNeedsCodexOptOut
   /// The target cannot run Agent Profiles (docs-ai 084 D3).
   case unavailable(FeatureUnavailableReason)
 }
@@ -644,6 +677,7 @@ nonisolated enum AgentProfileLaunchPlanner {
   static let hookTokenCarrierName = "PROWL_LAUNCH_HOOK_TOKEN"
   static let hookSocketCarrierName = "PROWL_LAUNCH_HOOK_SOCKET"
   static let hookForwardCarrierName = "PROWL_LAUNCH_HOOK_FORWARD"
+  static let memberCarrierName = "PROWL_LAUNCH_MEMBER"
   /// `PROWL_LAUNCH_WORKFLOW_<n>`: one carrier per workflow child-environment value (063 B3).
   static let workflowCarrierPrefix = "PROWL_LAUNCH_WORKFLOW_"
 

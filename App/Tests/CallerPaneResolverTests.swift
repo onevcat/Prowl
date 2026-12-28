@@ -150,6 +150,28 @@ struct CallerPaneResolverTests {
     #expect(CallerPaneResolver.pane(for: unmapped, paneByShellPID: panes) == nil)
   }
 
+  @Test func aMemberTokenCountsOnlyWhenTheProcessTreeShowsNoPane() {
+    let member = CallerPane(worktreeID: "wt", surfaceID: UUID())
+    let other = CallerPane(worktreeID: "wt", surfaceID: UUID())
+    func pane(token: String?, ancestry: [pid_t], daemon: Bool = false) -> UUID? {
+      let context = CLICommandContext(
+        peer: 400,
+        walk: CallerProcessWalk(
+          ancestry: ancestry.map { CallerProcessIdentity(processID: $0, startedAt: nil) },
+          codexDaemon: daemon ? CallerProcessIdentity(processID: 300, startedAt: nil) : nil),
+        environmentValue: { $0 == 400 && $1 == "PROWL_MEMBER_TOKEN" ? token : nil })
+      return CallerPaneResolver.pane(
+        for: context, paneByShellPID: [100: other], paneByMemberToken: { $0 == "member" ? member : nil }
+      )?.surfaceID
+    }
+
+    #expect(pane(token: "member", ancestry: [400, 1]) == member.surfaceID)
+    #expect(pane(token: "earlier launch", ancestry: [400, 1]) == nil)
+    #expect(pane(token: nil, ancestry: [400, 1]) == nil)
+    #expect(pane(token: "member", ancestry: [400, 100]) == other.surfaceID)
+    #expect(pane(token: "member", ancestry: [400], daemon: true) == nil)
+  }
+
   @Test func codexSessionProvesOnlyTheTUIThatStartedIt() {
     let tuiStart = Date(timeIntervalSince1970: 1_000)
     let tui = LocalProcessGeneration(pid: 200, startedAt: tuiStart)

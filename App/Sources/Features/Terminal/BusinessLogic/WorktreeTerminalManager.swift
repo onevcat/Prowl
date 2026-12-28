@@ -67,7 +67,7 @@ final class WorktreeTerminalManager {
         await CodexShellLaunchEnvironmentProbe.resolve(cwd: $0, pathOverride: $1)
       },
     codexVersionQuery: @escaping AgentManagedHookPreparer.CodexVersionQuery = {
-      await CodexVersionProbe.query(executableURL: $0)
+      await CodexVersionProbe.query(executableURL: $0, timeout: $1)
     },
     hookResourcesProvider: @escaping @MainActor () -> AgentHookResources? = {
       guard let url = ProwlPaths.bundledCLIURL else { return nil }
@@ -225,6 +225,9 @@ final class WorktreeTerminalManager {
         }
       )
       guard !Task.isCancelled else { return .failure(.preparationCancelled) }
+      guard canIdentifyMember(fallbackContext(context, preparation).request.plan) else {
+        return .failure(.memberNeedsCodexOptOut)
+      }
       guard terminalState.isAgentProfileLaunchContextValid(context) else {
         if attempt == 0 { continue }
         let warning = LifecycleCommandWarning(
@@ -320,6 +323,14 @@ final class WorktreeTerminalManager {
         warnings: preparation.warning.map { [$0] } ?? []
       )
     )
+  }
+
+  /// The commands of a Codex in the shared daemon do not lead back to its pane.
+  private func canIdentifyMember(_ plan: AgentProfileLaunchPlan) -> Bool {
+    guard plan.isMemberLaunch, plan.runtime == .codex else { return true }
+    let arguments = plan.invocation.arguments
+    let hasPrompt = plan.surfaceEnvironment[AgentProfileLaunchPlanner.promptCarrierName] != nil
+    return !CodexDaemonOptOut.applies(to: arguments, promptArgumentIndex: hasPrompt ? arguments.indices.last : nil)
   }
 
   /// A launch without its managed hook still takes the runtime's fallback invocation.
@@ -1509,6 +1520,22 @@ final class WorktreeTerminalManager {
     return map
   }
 
+  /// The one resolution of a CLI caller to its pane.
+  func callerPane(for context: CLICommandContext) -> CallerPane? {
+    CallerPaneResolver.pane(
+      for: context, paneByShellPID: paneByShellPID(), paneByMemberToken: pane(memberToken:))
+  }
+
+  /// The pane of the launch that a member token names.
+  func pane(memberToken: String) -> CallerPane? {
+    for (worktreeID, state) in states {
+      if let view = state.surfaces.values.first(where: { $0.memberToken == memberToken }) {
+        return CallerPane(worktreeID: worktreeID, surfaceID: view.id)
+      }
+    }
+    return nil
+  }
+
   func stateContaining(tabId: TerminalTabID) -> WorktreeTerminalState? {
     activeWorktreeStates.first { $0.surfaceView(for: tabId) != nil }
   }
@@ -1962,7 +1989,7 @@ final class WorktreeTerminalManager {
       self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()
       self.codexShellEnvironmentResolver = { _, _ in nil }
-      self.codexVersionQuery = { _ in nil }
+      self.codexVersionQuery = { _, _ in nil }
       self.hookResourcesProvider = { nil }
       self.forwardingRecordBaseDirectory = ProwlPaths.agentHookForwardingDirectory
       self.closeUndoStack = TerminalCloseUndoStack(timeout: .zero)

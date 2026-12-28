@@ -930,7 +930,7 @@ struct ProwlApp: App {
 
     let listHandler = ListCommandHandler(
       resolveCaller: { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       },
       snapshotProvider: {
         ListRuntimeSnapshotBuilder.makeSnapshot(
@@ -992,7 +992,7 @@ struct ProwlApp: App {
     }
     let resolveAgentSignalCaller: AgentSignalCommandHandler.ResolveCaller =
       agentSignalCallerResolver ?? { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       }
     let agentSignalHandler = AgentSignalCommandHandler(
       resolveCaller: resolveAgentSignalCaller,
@@ -1379,7 +1379,7 @@ struct ProwlApp: App {
         return settings.agentProfiles
       },
       resolveCaller: { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       },
       prepareAgentProfile: { request in
         await prepareCLIProfileLaunch(

@@ -119,6 +119,9 @@ enum CLIProfileLaunchFailure: Error, Equatable, Sendable {
         "The terminal surface for Agent Profile “\(profile.name)” could not be created."
       case .preparationCancelled:
         "Agent Profile “\(profile.name)” launch preparation was cancelled."
+      case .memberNeedsCodexOptOut:
+        "Agent Profile “\(profile.name)” cannot run a member of a Mission: Prowl could not check that this Codex "
+          + "accepts --no-daemon (0.156 or later). Try again, or add --no-daemon to the arguments of the profile."
       case .unavailable:
         "Agent Profile “\(profile.name)” cannot launch in a remote folder yet."
       }
