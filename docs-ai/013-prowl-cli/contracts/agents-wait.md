@@ -73,6 +73,12 @@ the same move while the new assignment is pending replays it without delivery.
 A pending read, return or move includes `status` (`queued` or `delivered`) and may
 include `queue_reason: unconfirmed_input` while queued.
 
+The read shape includes `viewer` (`giver` or `holder`) and `awaiting_decision`.
+The latter is true precisely when the current assignment has a submission but
+no decision, including a failed submission. Neither field grants authority.
+Older responses may omit both. In that case check for a submission without
+a decision and verify the caller's role separately.
+
 A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
 `head` or `changed_files` in facts means unknown. The changed file count includes
 untracked files. Decisions return the read shape plus `replayed`. A settled task
@@ -111,8 +117,9 @@ An abandoned task leaves the queue before paste. Once a queued pointer is
 pasted, abandonment waits for the submission attempt. On success the app saves
 the abandonment before serving the resulting read. An unconfirmed submission
 abandons the task with its own reason. A conflicting reason then returns
-`DISPATCH_ALREADY_TERMINAL`. Start only when the state is `pending`. For every
-other state, `task read` warns on the first line before printing the body.
+`DISPATCH_ALREADY_TERMINAL`. Start only when the state is `pending`. For any
+other state the holder sees a warning before the body. The giver sees whether
+a decision is due or an interruption needs investigation.
 
 The app that owns the data folder
 retains bound dispatches across restarts without a count limit. When storage is unavailable

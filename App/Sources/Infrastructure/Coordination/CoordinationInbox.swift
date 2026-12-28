@@ -31,6 +31,22 @@ extension CoordinationStore {
     try event("inbox.queued", id: item.id, actor: actor)
   }
 
+  // Project the status at query time. A notice remains in the inbox after its task changes.
+  private static let historicalSubmission = """
+    json_extract(header, '$.kind') IN ('submission', 'reminder')
+      AND json_extract(header, '$.task.submission') IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM dispatches WHERE id = json_extract(inbox_items.header, '$.task.id')
+        AND state = 'completed' AND json_extract(binding, '$.task.decision') IS NULL
+        AND json_extract(binding, '$.task.assignment') = json_extract(inbox_items.header, '$.task.assignment')
+        AND json_array_length(binding, '$.task.submissions') = json_extract(inbox_items.header, '$.task.submission'))
+    """
+
+  private func inboxItem(_ row: [String]) throws -> InboxItem {
+    var item = try JSONDecoder().decode(InboxItem.self, from: Data(row[0].utf8))
+    if row[1] == "1" { item.historical = true }
+    return item
+  }
+
   /// An obsolete submission or report stays readable, but must never wake its reader. A reminder
   /// is obsolete when its obligation ends or starts the rule again.
   func unreadInbox(for agentID: String, forDelivery: Bool = false) throws -> [InboxItem] {
@@ -46,7 +62,7 @@ extension CoordinationStore {
     }
     return try database.run(
       """
-      SELECT header FROM inbox_items
+      SELECT header, \(forDelivery ? "0" : Self.historicalSubmission) FROM inbox_items
       WHERE agent_id = ? AND json_extract(header, '$.state') != 'read'
         AND (json_extract(header, '$.kind') NOT IN ('question', 'reminder')
           OR json_extract(header, '$.question.id') IS NULL
@@ -60,19 +76,33 @@ extension CoordinationStore {
           OR \(isCurrent("task")) AND \(isCurrent("undecided")))
       ORDER BY rowid
       """, [agentID]
-    ).map { try JSONDecoder().decode(InboxItem.self, from: Data($0[0].utf8)) }
+    ).map { try inboxItem($0) }
   }
 
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
-    let body = item.kind == .withdrawal || item.kind == .noAnswer ? "" : try readBody(name)
+    var body = item.kind == .withdrawal || item.kind == .noAnswer ? "" : try readBody(name)
+    if item.historical == true {
+      body = try historicalBody(item)
+    }
     var current = item
     if item.kind == .question || item.kind == .reminder, let receipt = item.question {
       current.question = try question(id: receipt.id).receipt
     }
     let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)
+  }
+
+  private func historicalBody(_ item: InboxItem) throws -> String {
+    let note = "Historical submission. No decision required for this version."
+    guard let version = item.task, let number = version.submission, number > 0,
+      let binding = try database.run("SELECT binding FROM dispatches WHERE id = ?", [version.id]).first?.first,
+      let answers = try JSONDecoder().decode(AgentDispatchBinding.self, from: Data(binding.utf8)).task?.submissions,
+      number <= answers.count, answers[number - 1].assignment == version.assignment
+    else { return note }
+    let answer = answers[number - 1]
+    return "\(note)\n\nWorker summary (\(answer.outcome.rawValue), historical):\n\(try readBody(answer.body))"
   }
 
   func markInboxDelivered(id: String, for agentID: String) throws {
@@ -83,12 +113,13 @@ extension CoordinationStore {
   func inboxEntry(id: String, for agentID: String) throws -> (InboxItem, String)? {
     guard
       let row = try database.run(
-        "SELECT header, body FROM inbox_items WHERE id = ? AND agent_id = ?", [id, agentID]
+        "SELECT header, \(Self.historicalSubmission), body FROM inbox_items WHERE id = ? AND agent_id = ?",
+        [id, agentID]
       ).first
     else { return nil }
-    let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[0].utf8))
+    let item = try inboxItem(row)
     guard item.id == id else { throw Failure.invalidRecord }
-    return (item, row[1])
+    return (item, row[2])
   }
 
   private func advanceInbox(_ item: InboxItem, to state: InboxItem.State, actor: String) throws -> InboxItem {

@@ -132,6 +132,7 @@ struct TaskAdjudicationTests {
         envelope: .init(output: .json, command: .task(input)), context: .init(callerProcessID: 1))
       let value = try #require(response.data).decode(as: TaskReadPayload.self)
       #expect(value.assignment == 2 && value.status == .queued && value.replayed == replay)
+      #expect(value.viewer == .giver && value.awaitingDecision == false && value.submission == nil)
       #expect(queue.messages(for: pane).count == HeldMessageQueue.capacityPerTarget)
     }
     let notice = try #require(try storage.unreadInbox(for: "worker").last)
@@ -367,13 +368,16 @@ struct TaskAdjudicationTests {
     #expect(second.item.task?.submission == 2)
     #expect(!second.body.contains("Git at submission"))
     #expect(!second.body.contains("Decide yourself"))
-    #expect(try database.unreadInbox(for: "lead").count == 2)
+    #expect(try database.unreadInbox(for: "lead").map(\.historical) == [true, nil])
     #expect(try database.unreadInbox(for: "lead", forDelivery: true).map { $0.task?.submission } == [2])
     let original = try #require(try database.readInbox(id: first.item.id, for: "lead"))
-    #expect(original.body == first.body)
-    #expect(original.body.contains("prowl task return \(id) --assignment 1 --submission 1 --reason -\n"))
+    #expect(original.body.contains("answer 1"))
+    #expect(!original.body.contains("awaits your decision"))
+    #expect(!original.body.contains("prowl task return"))
+    #expect(original.item.historical == true)
     let accept = TaskInput(action: .accept, id: id, assignment: 2, submission: 2)
     _ = try store.reviewTask(accept, caller: giver)
+    #expect(try database.unreadInbox(for: "lead").first?.historical == true)
     var lines: [String] = []
     queue.attempt = {
       lines.append($0.text)
@@ -381,6 +385,10 @@ struct TaskAdjudicationTests {
     }
     await queue.flushAll()
     #expect(lines.isEmpty)
+    let decided = try #require(try database.readInbox(id: second.item.id, for: "lead"))
+    #expect(!decided.body.contains("prowl task accept"))
+    #expect(decided.body.contains("done"))
+    #expect(try database.readInbox(id: second.item.id, for: "lead") == decided)
     let silent = try #require(try database.unreadInbox(for: "worker").first)
     #expect(silent.kind == .accepted && !silent.wake && silent.task?.submission == 2)
     let next = InboxItem(id: "ping", kind: .message, sender: "lead", wake: true)
@@ -454,6 +462,34 @@ struct TaskAdjudicationTests {
     #expect(item.kind.rawValue == "moved")
     #expect(item.wake && item.task?.assignment == 1)
     #expect(try database.unreadInbox(for: "new").isEmpty)
+  }
+
+  @Test(arguments: [true, false])
+  func taskReadDistinguishesAReportFromADecision(failed: Bool) async throws {
+    let store = AgentDispatchStore()
+    let id = try bind(store)
+    func read(_ pane: UUID) async throws -> [String: Any] {
+      let handler = TaskCommandHandler(store: store, resolveCaller: { _ in .init(worktreeID: "wt", surfaceID: pane) })
+      let response = await handler.handle(
+        envelope: .init(output: .json, command: .task(.init(action: .read, id: id))),
+        context: .init(callerProcessID: 1))
+      let bytes = try #require(response.data).bytes
+      return try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    }
+    let pending = try await read(giver)
+    #expect(pending["awaiting_decision"] as? Bool == false)
+    try answer(store, id, 1, failed: failed)
+    for (pane, role) in [(giver, "giver"), (worker.surfaceID, "holder")] {
+      let submitted = try await read(pane)
+      #expect(submitted["viewer"] as? String == role)
+      #expect(submitted["awaiting_decision"] as? Bool == true)
+      #expect(submitted["decision"] == nil)
+    }
+    _ = try store.reviewTask(
+      TaskInput(action: failed ? .cancel : .accept, id: id, assignment: 1, submission: 1), caller: giver)
+    let decided = try await read(giver)
+    #expect(decided["awaiting_decision"] as? Bool == false)
+    #expect(decided["decision"] as? String == (failed ? "cancelled" : "accepted"))
   }
 
   @Test func giverCanReadTheSubmissionButCannotAnswerForTheWorker() async throws {

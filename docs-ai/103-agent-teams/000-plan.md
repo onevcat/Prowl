@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | In progress. Release 1 shipped in v2026.12.27 and is accepted (G1). Releases 2 to 5 are planned; the next slice is B1a |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). See also #1336 [coordination receipts](033-coordination-receipts.md). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -865,6 +865,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-29 — [A5c follow-up](022-nudges.md#follow-up-a-question-about-the-work-below) (#1337). A question
   about a task also excuses the task that it serves. The return limit counts returns, not submissions.
+- 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a
+  decision and a buffered hook from current evidence.
 - 2026-12-28 — Release 1 is accepted (G1), and the size estimate is made again from its real cost. See
   [slices.md](slices.md#release-1--building-blocks).
 - 2026-12-27 — Drafts in agents whose input box Prowl cannot read (#1333). Prowl estimates a draft from the

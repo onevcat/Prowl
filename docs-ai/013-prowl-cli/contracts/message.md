@@ -16,6 +16,13 @@ For a question, both agents need live inboxes. The question's ID is the inbox
 item ID. The receiver replies and the sender withdraws. The states and task rules
 are in [103.019](../../103-agent-teams/019-questions.md).
 
+An inbox read refreshes the question state. A withdrawn question or its reminder
+shows the original text as history with no reply instruction. A submission notice
+or submission reminder whose task, assignment or submission no longer matches
+an undecided result has `item.historical: true`. The read body replaces the old
+decision commands with a historical note and the original worker summary when
+available. Listing unread headers also reports `historical` without marking them read.
+
 An ordinary message to an agent with an inbox sends a pointer to
 `prowl inbox read <id>`. Only a target without an inbox gets the inline form:
 
