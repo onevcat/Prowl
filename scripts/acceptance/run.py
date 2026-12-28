@@ -287,15 +287,19 @@ class Instance(ProwlInstance):
 
     def run_as_person(self, *args, text):
         """Run a command in a shell pane. Prowl does not let a caller outside its panes reach a member of a Mission."""
-        self.typed += 1
-        path = self.root / f"person-{self.typed}.json"
-        command = shlex.join([str(self.cli), *args, "--json"])
-        self.run("send", "--no-wait", "--pane", self.person_shell,
-                 text=f"printf %s {shlex.quote(text)} | {command} > {path}.tmp; mv {path}.tmp {path}")
+        line, path = self.shell_line(*args, text=text)
+        self.run("send", "--no-wait", "--pane", self.person_shell, text=line)
         wait_for(f"The person got no answer: {args}", path.exists)
         result = json.loads(path.read_text())
         require(result["ok"], result)
         return result["data"]
+
+    def shell_line(self, *args, text):
+        """A line for a shell pane, and the file that gets the answer."""
+        self.typed += 1
+        path = self.root / f"shell-{self.typed}.json"
+        command = shlex.join([str(self.cli), *args, "--json"])
+        return f"printf %s {shlex.quote(text)} | {command} > {path}.tmp; mv {path}.tmp {path}", path
 
     def launch_inline_stub(self, worktree):
         # A resumed Profile has an inbox too. Only an unmanaged launch exercises inline delivery.
@@ -1297,7 +1301,7 @@ def validate_questions(case):
 class InboxCommands(Replay):
     """Exercise each inbox identity through commands from its actual pane."""
 
-    def command(self, role, action, state="working"):
+    def command(self, role, action, state="working", error=None):
         pane = self.panes[role]
         path = self.app.logs / pane / "commands.jsonl"
         start = len(command_results(path)) if path.exists() else 0
@@ -1305,7 +1309,7 @@ class InboxCommands(Replay):
         self.app.send(pane, "next")
         self.last_send[role] = time.monotonic()
         result = wait_for(str(action), lambda: path.exists() and command_results(path)[start:])[0]
-        require("error" not in result, result)
+        require(result.get("error", {}).get("code") == error, result)
         self.state(role, state)
         return result
 
@@ -1723,6 +1727,38 @@ class NudgeReplay(QuestionReplay):
         require(before == self.inspect()[1:] and self.events() == self.expected, "The restart changed an obligation")
 
 
+# These steps add no event to the log of the team.
+BOUNDARY_STEPS = {"allow", "refuse", "shell", "other", "workflow", "fill"}
+MISSION_LIVE_LIMIT = 20
+PAIR_WORKFLOW = """schema: prowl.workflow/v1
+id: pair
+name: Pair
+roles:
+  author:
+    source: current
+  reviewer:
+    source: launch
+    placement: tab
+    background: true
+steps:
+  - id: brief
+    message: author
+    prompt: Prepare the brief.
+    expect:
+      delivery: brief
+  - id: review
+    launch: reviewer
+    prompt: Review the brief.
+    expect:
+      delivery: review
+"""
+# A workflow cannot launch the stub, so its role is a `claude` that delivers and stays open.
+REVIEWER = """#!/bin/sh
+until {cli} workflow deliver --file {brief} --json; do sleep 0.2; done
+exec cat
+"""
+
+
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
     briefs, tasks, completed = set(), {}, False
@@ -1771,12 +1807,12 @@ def mission_effects(steps):
                 tasks[alias] = "pending"
                 events += [["returned", alias], ["task.delivered", alias], ["task.read", alias]]
         else:
-            require(op == "type" and args == ["lead"], (op, args))
+            require(op in BOUNDARY_STEPS or op == "type" and args == ["lead"], (op, args))
         yield events
 
 
 def validate_mission(case):
-    require(len(case["roles"]) == 1 and not case["receipts"], case)
+    require(1 <= len(case["roles"]) <= 2 and not case["receipts"], case)
     if "mergeAfterRestart" in case:
         require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
@@ -1784,7 +1820,9 @@ def validate_mission(case):
 
 
 class MissionReplay(InboxCommands):
-    """Run one team. The parent is a stub agent, or a person who uses a shell. Each member is a new pane."""
+    """Run one team. The parent is a stub agent, or a person who uses a shell. Each member is a new pane.
+
+    A second role is an agent in no Mission."""
 
     def setup(self):
         app = self.app
@@ -1794,22 +1832,37 @@ class MissionReplay(InboxCommands):
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
+        if any(step[0] == "workflow" for step in self.case["steps"]):
+            self.add_workflow()
         if self.case.get("merge"):
             self.worktree = merged_worktree.open_team(app, self.repo)
         else:
             self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
-        self.parent, = self.case["roles"]
+        self.parent, *outsiders = self.case["roles"]
         app.person_shell = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
         if self.parent == "person":
             self.panes["person"] = app.person_shell
-        else:
-            self.panes[self.parent] = app.launch_stub(self.worktree, "Acceptance")
-            self.agent_ids[self.parent], = [a["agent_id"] for a in app.run("agents")["agents"]]
-            self.write_script(self.parent)
+        for role in ([] if self.parent == "person" else [self.parent]) + outsiders:
+            pane = self.panes[role] = app.launch_stub(self.worktree, "Acceptance")
+            self.agent_ids[role], = [a["agent_id"] for a in app.run("agents")["agents"] if a["id"] == pane]
+            self.write_script(role)
         self.mission, self.briefs = None, set()
         # The assignment and the submissions of each task.
         self.tasks = {}
+
+    def add_workflow(self):
+        app, folder = self.app, self.repo / ".prowl/workflows/pair.pwlworkflow"
+        folder.mkdir(parents=True)
+        (folder / "workflow.yaml").write_text(PAIR_WORKFLOW)
+        (app.root / "brief.md").write_text("Brief verified.")
+        (app.root / "claude").write_text(REVIEWER.format(
+            cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md"))))
+        (app.root / "claude").chmod(0o755)
+        subprocess.run(["git", "-C", self.repo, "add", "."], check=True, env=app.env)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "Add a workflow"], check=True, env=app.env)
+        app.run("profiles", "add", "--runtime", "claude", "--name", "Reviewer")
 
     def ask(self, role, text, *args):
         """Run a command in the pane of the role, with `text` on stdin."""
@@ -1817,6 +1870,91 @@ class MissionReplay(InboxCommands):
             self.after_local_edit(role)
             return self.command(role, ["input", text, *args])
         return self.app.run_as_person(*args, text=text)
+
+    def attempt(self, who, action, target):
+        text = "Hello"
+        if action == "launch":
+            return text, ["create", "tab", "--worktree", self.worktree, "--profile", "Acceptance"]
+        if action == "accept":
+            number, submission = map(str, self.tasks[target])
+            return "", ["task", "accept", self.ids[target], "--assignment", number, "--submission", submission]
+        pane = self.panes[target]
+        return text, {
+            "send": ["send", "--no-wait", "--pane", pane],
+            "message": ["message", pane, "--text", "-"],
+            "dispatch": ["agents", "dispatch", pane, "--prompt", "-"],
+            "workflow": ["workflow", "run", "pair", "--role", "reviewer=Reviewer", "--pane", pane],
+        }[action]
+
+    def refuse(self, who, action, target):
+        text, args = self.attempt(who, action, target)
+        # A shell has no log of its input.
+        received = self.app.logs / self.panes[target] / "input" if target in self.agent_ids else None
+        before = received.read_bytes() if received else None
+        panes = len(self.app.run("list")["items"])
+        code = "MISSION_BOUNDARY"
+        if who == "unknown":
+            self.app.run(*args, text=text, error=code)
+        elif who == "shell":
+            line, path = self.app.shell_line(*args, text=text)
+            self.ask("dev-1", line, "send", "--no-wait", "--pane", self.panes["shell"])
+            wait_for("The shell got no answer", path.exists)
+            result = json.loads(path.read_text())
+            require(not result["ok"] and result["error"]["code"] == code, result)
+        else:
+            self.after_local_edit(who)
+            self.command(who, ["refuse-input", text, *args], error=code)
+        require(len(self.app.run("list")["items"]) == panes, "A refused command opened a pane")
+        require(not received or received.read_bytes() == before, "A refused command reached its target")
+
+    def allow(self, who, action, target):
+        text, args = self.attempt(who, action, target)
+        self.after_local_edit(target)
+        self.write_script(target, text, [["state", "working"]])
+        received = self.app.logs / self.panes[target] / "input"
+        start = len(received.read_bytes()) if received.exists() else 0
+        self.ask(who, text, *args)
+        if action == "send":
+            self.last_send[target] = time.monotonic()
+        line = text if action == "send" else "[Prowl] Run prowl inbox read "
+        wait_for(f"{action} did not reach {target}", lambda: line.encode() in received.read_bytes()[start:])
+        self.state(target, "working")
+
+    def run_workflow(self, member, outcome):
+        app = self.app
+        panes = len(app.run("list")["items"])
+        run = self.ask(member, "", "workflow", "run", "pair", "--role", "reviewer=Reviewer")
+        token = run["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
+        self.ask(member, "", "workflow", "deliver", "--token", token, "--file", str(app.root / "brief.md"))
+
+        def status():
+            return app.run("workflow", "status", run["id"])["status"]
+        if outcome == "completed":
+            wait_for("The run did not complete", lambda: status()["state"] == "completed")
+        else:
+            attention = wait_for("The run did not stop", lambda: status().get("attention"))
+            require(attention["reason"].startswith("launch_failed")
+                    and f"{MISSION_LIVE_LIMIT} live panes" in json.dumps(attention), attention)
+        opened = len(app.run("list")["items"]) - panes
+        require(opened == (outcome == "completed"), f"The workflow opened {opened} panes")
+
+    def fill(self):
+        """Records of live panes up to the limit. Real panes would add only time."""
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite", timeout=5)) as db, db:
+            live, = db.execute("SELECT count(*) FROM mission_panes WHERE state != 'ended'").fetchone()
+            db.executemany("INSERT INTO mission_panes VALUES (?, ?, '', ?, 'live', '')",
+                           [(f"fill-{n}", self.mission, f"fill-{n}") for n in range(live, MISSION_LIVE_LIMIT)])
+
+    def start_other(self, role):
+        """A second team. Its lead is `other`, and its events are not in the log of the first team."""
+        result = self.ask(role, "Do other work", "mission", "start", "--adhoc", "--seat", "lead=Acceptance",
+                          "--brief", "-")
+        mission, = self.app.run("mission", "status", result["mission"]["id"])["missions"]
+        lead, = mission["members"]
+        self.panes["other"], self.agent_ids["other"] = lead["pane_id"], lead["agent_id"]
+        self.write_script("other")
+        self.app.signal_before_input[lead["pane_id"]] = ""
+        self.state("other", "working")
 
     def status(self):
         mission, = self.app.run("mission", "status", self.mission)["missions"]
@@ -1899,6 +2037,17 @@ class MissionReplay(InboxCommands):
             self.app.send(self.panes["lead"], "Fix the bug")
             self.last_send["lead"] = time.monotonic()
             self.state("lead", "working")
+        elif op in ("allow", "refuse"):
+            getattr(self, op)(*args)
+        elif op == "shell":
+            made = self.ask(args[0], "", "create", "tab", "--worktree", self.worktree)
+            self.panes["shell"] = made["target"]["pane"]["id"]
+        elif op == "other":
+            self.start_other(*args)
+        elif op == "workflow":
+            self.run_workflow(*args)
+        elif op == "fill":
+            self.fill()
         elif op == "assign":
             alias, target = args
             if target in self.panes:
@@ -2293,7 +2442,8 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "merged-while-working"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start",
+             "boundaries", "merged-while-working"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

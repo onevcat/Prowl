@@ -1,0 +1,53 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["parent", "outsider"],
+  "scripts": {
+    "parent": {"[Prowl] Task": [["state", "working"]]},
+    "outsider": {"[Prowl] Task": [["state", "working"]]},
+    "lead": {"[Prowl] Task": [["state", "working"]]},
+    "dev-1": {"[Prowl] Task": [["state", "working"]]},
+    "other": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "parent", "new", "brief"],
+    ["assign", "one", "dev"],
+    ["refuse", "dev-1", "message", "outsider"],
+    ["refuse", "dev-1", "message", "parent"],
+    ["refuse", "dev-1", "launch", ""],
+    ["refuse", "outsider", "send", "dev-1"],
+    ["refuse", "outsider", "dispatch", "dev-1"],
+    ["refuse", "outsider", "workflow", "dev-1"],
+    ["refuse", "unknown", "send", "dev-1"],
+    ["allow", "person", "send", "dev-1"],
+    ["allow", "outsider", "message", "parent"],
+    ["allow", "dev-1", "message", "lead"],
+    ["workflow", "dev-1", "completed"],
+    ["done", "one"],
+    ["shell", "dev-1"],
+    ["refuse", "shell", "accept", "one"],
+    ["refuse", "dev-1", "workflow", "shell"],
+    ["other", "outsider"],
+    ["refuse", "dev-1", "message", "other"],
+    ["refuse", "lead", "message", "outsider"],
+    ["fill"],
+    ["workflow", "dev-1", "stopped"],
+    ["accept", "one"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["bound", "one"],
+    ["member.started", "dev-1"],
+    ["task.delivered", "one"],
+    ["task.read", "one"],
+    ["completed", "one"],
+    ["accepted", "one"]
+  ],
+  "restarts": {},
+  "receipts": {}
+}

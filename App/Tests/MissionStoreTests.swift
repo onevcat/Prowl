@@ -268,6 +268,37 @@ struct MissionStoreTests {
     _ = try store.reserve([place], in: "m1")
   }
 
+  @Test func aWorkflowPaneOfAMemberTakesAPlaceInItsMission() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    let lead = UUID()
+    let reviewer = UUID()
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a-lead", lead) }
+    let pane = MissionWorkflowPane(runID: UUID(), role: "second reviewer")
+    #expect(try store.reserve(pane, startedBy: nil) == nil)
+    #expect(try store.reserve(pane, startedBy: .init(surfaceID: UUID(), agentID: "a-outsider")) == nil)
+
+    let maker = PaneMaker(surfaceID: lead, agentID: "a-lead")
+    let place = try #require(try store.reserve(pane, startedBy: maker))
+    try store.bind(place, to: reviewer, agentID: nil)
+    guard case .other("m1", let detail) = try store.missionPane(at: reviewer) else {
+      Issue.record("The pane is not in the Mission.")
+      return
+    }
+    #expect(MissionWorkflowPane(detail: detail) == pane)
+    #expect(MissionWorkflowPane(detail: "gate \(UUID()) lead") == nil)
+
+    _ = try store.reserve(Array(repeating: .pane(detail: ""), count: 18), in: "m1")
+    #expect(throws: MissionRefusal.liveLimit) { try store.reserve(pane, startedBy: maker) }
+    // A start that fails, or a pane that closes, gives the place back.
+    store.release(place, pendingWrites: writes)
+    let next = try #require(try store.reserve(pane, startedBy: maker))
+    // The same after a bind that fails: the pane of the lead has a record already.
+    #expect(throws: (any Error).self) { try store.bind(next, to: lead, agentID: nil) }
+    store.release(next, pendingWrites: writes)
+    #expect(try store.reserve(pane, startedBy: maker) != nil)
+  }
+
   // MARK: - Panes and launches
 
   @Test(arguments: [AgentRecord.GoneReason.paneClosed, .agentExit])

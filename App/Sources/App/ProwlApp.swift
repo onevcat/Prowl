@@ -814,6 +814,13 @@ struct ProwlApp: App {
           return TabResolvedTarget(from: target)
         },
         currentBinding: { try terminalManager.currentTaskBinding($0) },
+        trustQuestion: { profile, worktree in
+          let home = AgentProfileLaunchPlanner.dedicatedHomeDirectory(
+            for: profile.id, base: ProwlPaths.agentProfileHomesDirectory)
+          return FolderTrustCheck().question(
+            for: profile, dedicatedHome: profile.bindsDedicatedHome ? home : nil,
+            folder: URL(filePath: worktree.path), repositoryRoot: URL(filePath: worktree.root))
+        },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await tasks.report($0, pane: $1) }))
   }
@@ -944,7 +951,7 @@ struct ProwlApp: App {
 
     let listHandler = ListCommandHandler(
       resolveCaller: { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       },
       snapshotProvider: {
         ListRuntimeSnapshotBuilder.makeSnapshot(
@@ -1006,7 +1013,7 @@ struct ProwlApp: App {
     }
     let resolveAgentSignalCaller: AgentSignalCommandHandler.ResolveCaller =
       agentSignalCallerResolver ?? { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       }
     let agentSignalHandler = AgentSignalCommandHandler(
       resolveCaller: resolveAgentSignalCaller,
@@ -1393,7 +1400,7 @@ struct ProwlApp: App {
         return settings.agentProfiles
       },
       resolveCaller: { context in
-        CallerPaneResolver.pane(for: context, paneByShellPID: terminalManager.paneByShellPID())
+        terminalManager.callerPane(for: context)
       },
       prepareAgentProfile: { request in
         await prepareCLIProfileLaunch(
@@ -1610,7 +1617,7 @@ struct ProwlApp: App {
         repositoriesState: appStore.state.repositories,
         terminalManager: terminalManager
       ),
-      paneByShellPID: terminalManager.paneByShellPID(),
+      callerPane: terminalManager.callerPane(for:),
       bundleWorkflowsURL: ProwlPaths.bundledWorkflowsURL,
       userWorkflowsURL: ProwlPaths.userWorkflowsDirectory,
       disabledWorkflowIDs: Set(settings.disabledWorkflowIDs),
@@ -1658,7 +1665,7 @@ struct ProwlApp: App {
     return service
   }
 
-  private static func makeMissionCommandGuard(
+  static func makeMissionCommandGuard(
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager,
     resolveCaller: @escaping AgentSignalCommandHandler.ResolveCaller
@@ -1668,8 +1675,7 @@ struct ProwlApp: App {
       let tree = terminalManager.stateIfExists(for: target.worktreeID)?.trees[TerminalTabID(rawValue: tab)]
       return (pane, tree?.leaves().map(\.id) ?? [pane])
     }
-    // No Mission can start in a process with the switch off, and a second instance has no store.
-    let missions = FeatureFlags.liveValue.missions ? terminalManager.agentDispatchStore.coordination : nil
+    let missions = terminalManager.missions
     return MissionCommandGuard(
       resolveCaller: resolveCaller,
       place: { try missions?.missionPlace(at: $0) },
@@ -2048,12 +2054,13 @@ struct ProwlApp: App {
       ?? request.prompt.map(AgentStartIntent.prompt) ?? .interactive
     let plan: AgentProfileLaunchPlan
     do {
-      plan = try AgentProfileLaunchPlanner.plan(
+      let planned = try AgentProfileLaunchPlanner.plan(
         for: request.profile,
         intent: intent,
         homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory,
         systemPromptFile: request.systemPromptFile
       )
+      plan = request.startsMember ? planned.attachingMember() : planned
     } catch {
       return .failure(.planning(error, profile: request.profile))
     }

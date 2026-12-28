@@ -134,7 +134,7 @@ struct CodexDaemonOptOutTests {
         processEnvironment: ["HOME": root.path(percentEncoded: false), "CODEX_HOME": root.path(percentEncoded: false)]
       ),
       codexConfigReadProcess: CodexConfigReadProcess(temporaryBaseDirectory: root, timeout: 15),
-      codexVersionQuery: { _ in
+      codexVersionQuery: { _, _ in
         await versionQueries.increment()
         return version
       }

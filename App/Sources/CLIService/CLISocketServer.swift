@@ -255,18 +255,7 @@ final class CLISocketServer {
         }
         let callerProcessID = peerProcessID(clientFD)
         let walk = callerProcessID.map { CallerPaneResolver.processWalk(forCallerProcess: $0) }
-        let context = CLICommandContext(
-          callerProcessID: callerProcessID,
-          callerProcessAncestry: walk?.ancestry ?? [],
-          codexDaemonCaller: walk?.codexDaemon.map { daemon in
-            CodexDaemonCaller(
-              daemon: daemon,
-              threadID: callerProcessID.flatMap {
-                ProcessDetection.processEnvironmentValue(pid: $0, name: "CODEX_THREAD_ID")
-              }
-            )
-          }
-        )
+        let context = CLICommandContext(peer: callerProcessID, walk: walk)
         onClientAccepted?()
         Task {
           let context = await Self.resolvingCodexThreadPane(context)

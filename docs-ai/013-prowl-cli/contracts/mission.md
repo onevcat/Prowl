@@ -76,7 +76,8 @@ record and a native session. When a start fails, nothing of it stays, except a n
 path for `--worktree`.
 
 `data` has `mission` (as in `status`), `brief` (the task ID, absent without a brief) and `warnings`
-(`[{ "code", "message" }]`).
+(`[{ "code", "message" }]`). `FOLDER_NOT_TRUSTED` names a Profile whose runtime can stop at its folder trust question
+in this worktree, with its seats. The team starts, and the person answers in the pane or trusts the folder before.
 
 ## `prowl mission assign <seat or member> [--mission <id>] --prompt <file or ->`
 

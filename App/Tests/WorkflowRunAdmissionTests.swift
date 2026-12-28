@@ -147,7 +147,7 @@ struct WorkflowRunAdmissionTests {
         rootPath: repoRoot.path(percentEncoded: false), kind: .git, tabs: [tab])
       return WorkflowRuntimeSnapshot(
         resolution: TargetResolutionSnapshot(worktrees: [worktree], focusedWorktreeID: "wt-1"),
-        paneByShellPID: [:],
+        callerPane: { _ in nil },
         bundleWorkflowsURL: nil,
         userWorkflowsURL: userWorkflows,
         disabledWorkflowIDs: disabled,
@@ -217,6 +217,26 @@ struct WorkflowRunAdmissionTests {
   private func code(_ result: Result<WorkflowAdmittedRun, WorkflowAdmissionFailure>) -> String? {
     if case .failure(let failure) = result { return failure.code }
     return nil
+  }
+
+  @Test func aPaneOutsideTheMissionIsRefusedBeforeTheRunIsRecorded() throws {
+    let fixture = try Fixture()
+    defer { fixture.cleanUp() }
+    try fixture.write(Self.review, to: "review")
+    let maker = PaneMaker(surfaceID: fixture.authorPane, agentID: "author")
+    func admit(refusing refused: UUID?) -> Result<WorkflowAdmittedRun, WorkflowAdmissionFailure> {
+      var environment = fixture.environment
+      environment.maker = maker
+      environment.missionRefusal = { use in
+        [.source(refused), refused.map { .role($0) }].contains(use) ? MissionBoundaryRefusal(message: "no") : nil
+      }
+      return WorkflowRunAdmission.admit(
+        WorkflowInput(action: .run, workflow: "review", roleBindings: ["partner=p2", "reviewer=Codex"]),
+        source: fixture.source(pane: fixture.authorPane), snapshot: fixture.snapshot(), environment: environment)
+    }
+    #expect(code(admit(refusing: fixture.authorPane)) == CLIErrorCode.missionBoundary)
+    #expect(code(admit(refusing: fixture.partnerPane)) == CLIErrorCode.missionBoundary)
+    #expect(try admit(refusing: fixture.shellPane).get().session.maker == maker)
   }
 
   @Test(arguments: ["save", "launch"])

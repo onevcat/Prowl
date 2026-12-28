@@ -110,7 +110,8 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
-        "adjudicate", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "merged-while-working",
+        "adjudicate", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start",
+        "boundaries", "merged-while-working",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }

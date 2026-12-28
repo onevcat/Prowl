@@ -355,7 +355,7 @@ struct WorktreeTerminalManagerTests {
         CodexShellLaunchEnvironment(
           executableURL: URL(filePath: "/nonexistent/prowl-test/codex"), processEnvironment: ["HOME": "/tmp"])
       },
-      codexVersionQuery: { _ in "codex-cli 0.162.1" },
+      codexVersionQuery: { _, _ in "codex-cli 0.162.1" },
       hookResourcesProvider: {
         AgentHookResources(bundledCLIPath: "/usr/bin/true", socketPath: "/tmp/prowl-test.sock")
       },
@@ -383,6 +383,61 @@ struct WorktreeTerminalManagerTests {
     #expect(preparation.context.request.plan.terminalInput.contains("'codex' '--no-daemon' "))
   }
 
+  @Test(arguments: ["codex-cli 0.162.1", "codex-cli 0.155.0", nil], [false, true])
+  func aCodexMemberStartsOnlyWithTheDaemonOptOut(version: String?, optsOutItself: Bool) async throws {
+    let arguments = optsOutItself ? ["--no-daemon", "Prompt"] : ["Prompt"]
+    let starts = optsOutItself || version == "codex-cli 0.162.1"
+    let manager = WorktreeTerminalManager(
+      runtime: GhosttyRuntime(),
+      codexShellEnvironmentResolver: { _, _ in
+        CodexShellLaunchEnvironment(
+          executableURL: URL(filePath: "/nonexistent/prowl-test/codex"), processEnvironment: ["HOME": "/tmp"])
+      },
+      codexVersionQuery: { _, timeout in timeout > 1 ? version : nil },
+      hookResourcesProvider: {
+        AgentHookResources(bundledCLIPath: "/usr/bin/true", socketPath: "/tmp/prowl-test.sock")
+      },
+      skipsSurfaceCreationForTesting: true
+    )
+    let worktree = makeWorktree()
+    let plan = AgentProfileLaunchPlan(
+      profileID: UUID(), profileName: "Codex", runtime: .codex,
+      invocation: AgentInvocation(executable: "codex", arguments: arguments), commandEnvironment: [],
+      placement: .tab, splitDirection: .right,
+      surfaceEnvironment: [AgentProfileLaunchPlanner.promptCarrierName: "Prompt"], dedicatedHome: nil
+    )
+    func prepare(_ plan: AgentProfileLaunchPlan) async -> Result<PreparedAgentProfileLaunch, AgentProfileLaunchError> {
+      await manager.prepareAgentProfileLaunch(.init(plan: plan, placement: .tab(background: false)), in: worktree)
+    }
+
+    // An ordinary launch keeps its short wait and starts anyway.
+    _ = try await prepare(plan).get()
+    let member = await prepare(plan.attachingMember(token: "token"))
+    guard starts else {
+      #expect(throws: AgentProfileLaunchError.memberNeedsCodexOptOut) { try member.get() }
+      return
+    }
+    let prepared = try member.get()
+    #expect(prepared.context.request.plan.invocation.arguments == ["--no-daemon", "Prompt"])
+
+    let launched = try manager.launchPreparedAgentProfile(prepared, in: worktree).get()
+    #expect(manager.pane(memberToken: "token")?.surfaceID == launched.surfaceID)
+    #expect(manager.pane(memberToken: "other") == nil)
+    manager.state(for: worktree).cleanupAllAgentDetectionState()
+  }
+
+  @Test func onlyTheAgentOfAMemberLaunchGetsTheToken() {
+    let plan = AgentProfileLaunchPlan(
+      profileID: UUID(), profileName: "Claude", runtime: .claude,
+      invocation: AgentInvocation(executable: "claude", arguments: []), commandEnvironment: [],
+      placement: .tab, splitDirection: .right, surfaceEnvironment: [:], dedicatedHome: nil
+    ).attachingMember(token: "token")
+    #expect(plan.isMemberLaunch)
+    #expect(!plan.terminalInput.contains("token"))
+    #expect(plan.terminalInput.contains("-u PROWL_LAUNCH_MEMBER"))
+    #expect(plan.terminalInput.contains("PROWL_MEMBER_TOKEN=\"$PROWL_LAUNCH_MEMBER\""))
+  }
+
   /// Review R1-002: the second attempt that sees the launch target change fails open without
   /// the managed hook, and must still keep the daemon opt-out.
   @Test func launchTargetChangeDuringPreparationKeepsTheDaemonOptOut() async throws {
@@ -393,7 +448,7 @@ struct WorktreeTerminalManagerTests {
         CodexShellLaunchEnvironment(
           executableURL: URL(filePath: "/nonexistent/prowl-test/codex"), processEnvironment: ["HOME": "/tmp"])
       },
-      codexVersionQuery: { _ in
+      codexVersionQuery: { _, _ in
         await focusChanger.change()
         return "codex-cli 0.162.1"
       },

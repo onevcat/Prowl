@@ -867,6 +867,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
   Only the person can close the listed Missions in the app. Cleanup needs a new request.
+- 2026-12-29 — [Mission boundaries, part 2](031-mission-boundaries.md#the-member-token) (#1343). A member has a token for
+  a caller that the process tree does not show, and a Codex member runs with no shared daemon. The policy covers
+  workflow runs, and their panes count for the limit. `mission start` warns about folder trust questions.
 - 2026-12-29 — [B1a, part 2](029-b1a-mission-core.md#part-2-ad-hoc-teams) (#1342). Ad hoc teams: `mission start`,
   `assign`, `report --kind result` and `card`. The giver of a task can be the person. The acceptance of a brief
   completes the Mission.
