@@ -3,6 +3,8 @@ import ProwlCLIShared
 
 /// What the agent in a live pane does now.
 nonisolated struct MemberActivity: Equatable, Sendable {
+  /// Prowl did not see the agent in its pane yet, so nothing tells what it does.
+  var isStarting = false
   /// Its turn did not end. A permission prompt is a part of the turn.
   var isWorking = false
   var hasBackgroundWork = false

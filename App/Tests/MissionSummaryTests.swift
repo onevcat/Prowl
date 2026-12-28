@@ -138,6 +138,8 @@ struct MissionSummaryTests {
     #expect(result.reason.text == "The lead and dev-1 are working.")
     result = try Self.summary { $0.members[1].state = .starting }
     #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
+    result = try Self.summary { $0.members[1].activity.isStarting = true }
+    #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
     result = try Self.summary { $0.members[1].activity.hasBackgroundWork = true }
     #expect(result.state == .running && result.reason.text == "dev-1 waits for its background job.")
   }
@@ -235,6 +237,27 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, mission).reason == .resultDecision(.parent, .acceptable))
   }
 
+  /// The answer of `mission start` comes before Prowl sees the agent. A repeated start gives the same line as the status.
+  @Test func aMemberThatProwlDidNotSeeYetIsStarting() async throws {
+    let fixture = try MissionTeamFixture()
+    fixture.store.memberActivity = { [weak queue = fixture.queue] in
+      queue?.activity(in: $0.uuidString) ?? .init()
+    }
+    let input = fixture.request(brief: nil)
+    func start() async throws -> String? {
+      let mission = try await fixture.run(.start(input), from: fixture.person).get(MissionStartPayload.self).mission
+      #expect(mission.summary?.reason == (try summary(fixture, mission.id).text))
+      return mission.summary?.reason
+    }
+    #expect(try await start() == "The lead is starting.")
+    #expect(try await start() == "The lead is starting.")
+    let lead = try fixture.pane(of: "lead", in: input.id).uuidString
+    fixture.queue.targetChanged(lead, state: .working)
+    #expect(try await start() == "The lead is working.")
+    fixture.queue.targetChanged(lead, state: .done)
+    #expect(try await start() == "The lead has no task. Type your request into its pane.")
+  }
+
   /// Prowl does not accept a failed result, so the line must not ask for it.
   @Test func aFailedResultCanOnlyBeReturnedOrCancelled() async throws {
     let fixture = try MissionTeamFixture()
@@ -314,8 +337,10 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, mission).reason == waits)
     let reviewer = UUID()
     try fixture.store.bind(launch, to: reviewer, agentID: nil)
-    fixture.store.memberActivity = { .init(isWorking: $0 == reviewer) }
-    #expect(try summary(fixture, mission).reason == waits)
+    for activity in [MemberActivity(isStarting: true), .init(isWorking: true)] {
+      fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
+      #expect(try summary(fixture, mission).reason == waits)
+    }
     fixture.store.memberActivity = { .init(hasBackgroundWork: $0 == reviewer) }
     #expect(try summary(fixture, mission).reason == waits)
     // The pane can stay open after the run.

@@ -2194,6 +2194,7 @@ class MissionReplay(InboxCommands):
                 flags += ["--brief", "-"]
             result = self.ask(role, f"Do {brief}", "mission", "start", "--adhoc", *flags)
             self.mission = result["mission"]["id"]
+            require(result["mission"]["summary"]["state"] == "running", result)
             require((result["mission"]["worktree"]["id"] == self.worktree.rstrip("/")) == (place == "current"), result)
             text = self.add_member("lead")
             if brief:

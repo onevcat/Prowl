@@ -364,8 +364,9 @@ final class HeldMessageQueue {
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
   func activity(in target: String) -> MemberActivity {
     .init(
-      isWorking: working.contains(target), hasBackgroundWork: background.contains(target),
-      isBlocked: blocked.contains(target), heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
+      isStarting: turns[target] == nil, isWorking: working.contains(target),
+      hasBackgroundWork: background.contains(target), isBlocked: blocked.contains(target),
+      heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
   /// The hook of a runtime that names its turns reports the end of one.

@@ -28,7 +28,7 @@ extension CoordinationStore {
       try missionWorkflowPanes(of: mission.id).filter { item in
         // A pane that is not there yet starts its agent.
         guard let activity = item.surfaceID.map(memberActivity) else { return true }
-        return activity.isWorking || activity.hasBackgroundWork
+        return activity.isStarting || activity.isWorking || activity.hasBackgroundWork
       }.compactMap(\.pane.startedBy))
     func activity(_ member: MissionMember) -> MemberActivity {
       var activity = self.activity(of: member)

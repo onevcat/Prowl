@@ -44,6 +44,8 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - A result with a lead that is gone is no problem: its parent can still decide.
 - The count "2 of 5 tasks accepted" has the tasks of the current brief, without the cancelled ones, and the tasks of an
   earlier brief that are not finished.
+- A member starts until Prowl sees the agent in its pane. `mission start` answers before that, and a lead that did not
+  begin is not a lead that stopped.
 - A member that waits for the agent of its workflow has a background job, although its own turn ended.
 - A coordinator has no summary, because it is not a Mission.
 

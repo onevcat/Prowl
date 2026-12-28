@@ -82,6 +82,9 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     let party: Party
     var state = MissionMemberState.live
     var activity = MemberActivity()
+
+    /// The pane is there before Prowl sees its agent.
+    fileprivate var isStarting: Bool { state == .starting || state == .live && activity.isStarting }
   }
 
   /// A result with no decision.
@@ -197,7 +200,7 @@ nonisolated extension MissionFacts {
     if let gone = gone(task.holder) { return gone }
     if task.state == .interrupted { return .taskInterrupted(task.holder) }
     let member = members.first { $0.party == task.holder }
-    if member?.state == .starting { return .starting([task.holder]) }
+    if member?.isStarting == true { return .starting([task.holder]) }
     if member?.activity.isWorking == true {
       return .working([task.holder], accepted: acceptedCount, tasks: parts.count)
     }
@@ -229,7 +232,7 @@ nonisolated extension MissionFacts {
     if !working.isEmpty {
       return .working(working, accepted: acceptedCount, tasks: parts.count)
     }
-    let starting = members.filter { $0.state == .starting }.map(\.party)
+    let starting = members.filter(\.isStarting).map(\.party)
     if !starting.isEmpty { return .starting(starting) }
     let background = parties(where: \.hasBackgroundWork)
     return background.isEmpty ? nil : .background(background)
