@@ -7,15 +7,20 @@ It needs no model, account, Accessibility permission or installed CLI.
 The app opens a window and can take focus.
 
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
-full trace and its listed restarts. Each of the three Mac test slices runs one part of the pack
-(`run.py --shard <index>/3`) on the Debug app that it built for its tests.
-Look for **Run coordination acceptance** in **build (0–2)** and the
-**acceptance-logs-…-shard<index>** artifacts. A scenario and its restarts stay in one
-shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
-workflow. CI allows 8 minutes for each part.
+full trace and its listed restarts. Three Mac jobs also run the App tests. A fourth builds only the
+Debug app, and only when the pack is required. Each job runs one part on its own copy of the app
+(`run.py --shard <index>/4`). Look for **Run coordination acceptance** in **build (0–3)** and the
+**acceptance-logs-…-shard<index>** artifacts.
 
-The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
-to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
+A scenario and its restarts stay together. `scripts/acceptance/shards.py` assigns the longest
+scenario first, then puts each remaining scenario on the lightest shard. `PR_SECONDS` estimates
+the first run and each additional run separately. New scenarios use the default estimate until
+there are CI logs. When extending a trace, check the `PASS` times on the Mac runners and update
+its estimate if needed. Include the time before the first scenario when checking the eight-minute
+limit. Aim for at most seven minutes per shard. The daily run still uses the number of runs.
+
+The **acceptance** job requires all four parts and checks that they cover the pack. Each part writes
+the runs that passed to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
 each part and compares them with the scenario files. **Re-run failed jobs** therefore repeats only
 the failed part. "Shard N did not finish" means that the job **build (N)** has the failure.
 
@@ -30,8 +35,8 @@ restart, and most of them repeat that check.
 2. To add one, name the point and the reason in `restarts` of the scenario file. The reason must be a
    state that only the real app can show and that no listed restart covers.
 3. Extend a scenario before you add one. A new scenario has at most two restarts.
-4. Eight minutes for each part is the budget. When a part comes near it, remove runs. Do not raise
-   the limit or add a part.
+4. Keep the eight-minute limit. Check the estimates and rebalance the four parts before changing
+   coverage. Do not remove a restart just to fit the budget.
 
 If recovery work moves to the quit, these rules are no longer safe: add restarts in the real app again.
 
