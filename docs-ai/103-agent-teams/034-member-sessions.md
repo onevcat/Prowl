@@ -37,6 +37,10 @@ has the commands.
   command. When a seat gets one more member while another one is gone, a warning tells how to bring that one back.
 - **A member that is gone has no place.** The limit of six counts starting and live members, as the limit of 20 does. So
   a return checks both limits again.
+- **A member reads its messages before its tasks.** The line after a resume had the tasks first. In three live runs with
+  an unread message, the Codex member did the task and did not read the message. With the messages first, it read the
+  message first in two runs. An agent that tried to read it in the closed pane, and was refused there, did not try again
+  (one run). Agents outside Missions keep the released order until onevcat decides.
 - **The worktree is the one of the Mission.** Members change the branch, so a resume compares the folder and its creation
   date, not the branch. An unknown date does not stop an explicit command.
 - **A resumed pane is not the member until its session reports.** It has the place and the limits of the member at once.

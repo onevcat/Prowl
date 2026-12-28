@@ -420,8 +420,7 @@ repeated reports of that ID leave assignments alone. Use the latest number from
 `prowl task read` when answering.
 
 After a resume or a confirmed session change, Prowl combines outstanding work with the
-new task pointers and unread notifications in one input. The unread notifications come first,
-because they can change the work. The `Still open:` section lists
+new task pointers and unread notifications in one input. The `Still open:` section lists
 questions to answer and submissions to review for tasks with `--notify`. Each task pointer
 already identifies the work to finish. Prowl checks again when a draft clears and omits
 resolved and excused work. Reading a notification does not settle the work, and the

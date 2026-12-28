@@ -157,6 +157,15 @@ final class MissionTeamFixture {
     return payload
   }
 
+  /// An open task of the agent in the pane, without a line about it.
+  func holdTask(in pane: UUID, from giver: UUID) throws -> String {
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      let id = try dispatches.issue(taskBody: "review", notify: false).record.id
+      try dispatches.bind(dispatchID: id, binding: binding(target(worktrees[0], pane: pane.uuidString)))
+      return id
+    }
+  }
+
   func report(_ summary: String, from pane: UUID) async throws -> MissionReportPayload {
     try await run(.report(.init(kind: .result, outcome: .succeeded, summary: summary)), from: pane)
       .get(MissionReportPayload.self)
