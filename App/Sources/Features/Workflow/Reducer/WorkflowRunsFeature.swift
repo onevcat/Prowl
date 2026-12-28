@@ -19,6 +19,8 @@ nonisolated struct WorkflowRunSession: Equatable, Sendable {
   let bindingMemoryKeys: [String: WorkflowBindingMemoryKey]
   let skills: [String: BundledSkill]
   let limits: WorkflowDeliveryLimits
+  /// The agent that started the run, and thus the maker of each pane that the run opens.
+  var maker: PaneMaker?
 
   init(
     run: WorkflowRun,
@@ -779,7 +781,11 @@ struct WorkflowRunsFeature {
         )
         return .stop
       }
-      switch await runtime.launch(session.worktree, plan, request) {
+      // A later step can run in the task of another caller.
+      let launched = await PaneMaker.$current.withValue(session.maker) {
+        await runtime.launch(session.worktree, plan, request)
+      }
+      switch launched {
       case .success(let result):
         await send(
           .event(

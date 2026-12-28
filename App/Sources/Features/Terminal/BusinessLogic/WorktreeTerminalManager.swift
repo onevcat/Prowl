@@ -1520,6 +1520,11 @@ final class WorktreeTerminalManager {
     return map
   }
 
+  /// Nil when no Mission can start in this process: the switch is off, or a second instance has no store.
+  var missions: CoordinationStore? {
+    FeatureFlags.liveValue.missions ? agentDispatchStore.coordination : nil
+  }
+
   /// The one resolution of a CLI caller to its pane.
   func callerPane(for context: CLICommandContext) -> CallerPane? {
     CallerPaneResolver.pane(

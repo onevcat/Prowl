@@ -56,6 +56,12 @@ nonisolated enum MissionSpeakerAction: Sendable, Equatable {
   case close
   /// `create --profile`, `agents resume`.
   case startAgent
+  /// `workflow run`: the target is the source pane, or a pane that takes a role. Nil when the
+  /// source is only a worktree.
+  case bindWorkflowPane
+  /// `workflow deliver` for a step of another pane.
+  case deliverForRole
+  case cancelWorkflow
   /// A command that uses the authority of the caller for a task.
   case task
   /// `mission report`: the lead to its parent. The target is the lead of the Mission.
@@ -101,6 +107,8 @@ nonisolated enum MissionSpeakerPolicy {
       return .init(
         message: "A member of a Mission does not start agents with this command. "
           + "Use prowl mission assign for a seat, or prowl mission start for a separate piece of work.")
+    case .bindWorkflowPane, .deliverForRole, .cancelWorkflow:
+      return workflowRefusal(action, from: sender, to: target)
     case .task:
       // The task checks who its giver and its holder are.
       return nil
@@ -121,6 +129,26 @@ nonisolated enum MissionSpeakerPolicy {
       guard sender.membership != nil || receiver.membership != nil else { return nil }
       return speechRefusal(action, from: sender, to: receiver)
     }
+  }
+
+  private static func workflowRefusal(
+    _ action: MissionSpeakerAction, from sender: MissionParty, to target: MissionTarget?
+  ) -> MissionBoundaryRefusal? {
+    guard sender.membership != nil || target?.isInMission == true else { return nil }
+    if action == .deliverForRole {
+      return .init(message: "Only the person or the pane of the role delivers a step of this workflow run.")
+    }
+    guard !isMaker(sender, of: target) else { return nil }
+    if action == .cancelWorkflow {
+      return .init(message: "Only the person or the member that started this workflow run cancels it.")
+    }
+    guard sender.membership != nil else {
+      return .init(message: "This pane belongs to a Mission. Only its member starts a workflow with it.")
+    }
+    guard target?.party?.isSame(as: sender) != true else { return nil }
+    return .init(
+      message: "A member of a Mission runs a workflow only with its own pane as the source. "
+        + "The roles are new panes, or panes that it made.")
   }
 
   /// A command that a member types into the shell of the person would run as the person.

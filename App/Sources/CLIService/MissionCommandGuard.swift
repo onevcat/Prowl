@@ -19,7 +19,7 @@ nonisolated struct MissionPanePlace: Sendable, Equatable {
 }
 
 /// Applies `MissionSpeakerPolicy` to the commands that name a pane or use the authority of the
-/// caller. A workflow has its own check at its admission, where its roles are known.
+/// caller. `WorkflowRuntimeCoordinator` asks it about a run, because the panes are known there.
 @MainActor
 struct MissionCommandGuard {
   var resolveCaller: (CLICommandContext) -> CallerPane?
@@ -50,16 +50,34 @@ struct MissionCommandGuard {
   func refusal(for command: Command, context: CLICommandContext) -> MissionBoundaryRefusal? {
     let checks = checks(for: command)
     guard !checks.isEmpty else { return nil }
+    return refusal(context) { try checks.map { ($0, try $1.map(target)) } }
+  }
+
+  /// A role or a source pane of `workflow run`.
+  func refusal(toBind pane: UUID?, context: CLICommandContext) -> MissionBoundaryRefusal? {
+    refusal(context) { [(.bindWorkflowPane, try pane.map(target))] }
+  }
+
+  /// An action on a workflow run. A run belongs to a Mission when a member started it or has a
+  /// role in it.
+  func refusal(
+    _ action: MissionSpeakerAction, onRunOf maker: PaneMaker?, panes: Set<UUID>, context: CLICommandContext
+  ) -> MissionBoundaryRefusal? {
+    refusal(context) {
+      let maker = try maker.flatMap(party(of:))
+      return try [(action, MissionTarget(party: nil, maker: maker))]
+        + panes.map { (action, MissionTarget(party: try target($0).party, maker: maker)) }
+    }
+  }
+
+  private func refusal(
+    _ context: CLICommandContext, _ checks: () throws -> [(MissionSpeakerAction, MissionTarget?)]
+  ) -> MissionBoundaryRefusal? {
     do {
       let caller = try caller(context)
       // The person is never refused, also when the records of the target cannot be read.
       guard caller != .person else { return nil }
-      for (action, pane) in checks {
-        if let refusal = MissionSpeakerPolicy.refusal(action, from: caller, to: try pane.map(target)) {
-          return refusal
-        }
-      }
-      return nil
+      return try checks().lazy.compactMap { MissionSpeakerPolicy.refusal($0, from: caller, to: $1) }.first
     } catch {
       return .init(
         message: "Prowl cannot read its Mission records, so it cannot check this command: "

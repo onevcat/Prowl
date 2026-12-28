@@ -96,6 +96,7 @@ struct WorkflowRunsFeatureTests {
     let worktree: Worktree
     var typed: [WorkflowTypedLineRecord] = []
     var launches: [WorkflowLaunchRequest] = []
+    var launchMakers: [PaneMaker?] = []
     var closed: [UUID] = []
     var notifications: [WorkflowRuntimeNotification] = []
     var opened: [UUID] = []
@@ -152,6 +153,7 @@ struct WorkflowRunsFeatureTests {
         },
         launch: { [self] _, _, request in
           launches.append(request)
+          launchMakers.append(PaneMaker.current)
           if let launchOutcome { return launchOutcome }
           paneCounter += 1
           let pane = WorkflowPaneIdentity(
@@ -444,7 +446,8 @@ struct WorkflowRunsFeatureTests {
     defer { fixture.cleanUp() }
     let storage = SettingsTestStorage()
     let store = makeStore(fixture, queue: WorkflowEffectQueue().client, storage: storage)
-    let (session, effects) = try fixture.session()
+    var (session, effects) = try fixture.session()
+    session.maker = PaneMaker(surfaceID: UUID(), agentID: "author")
     let runID = session.run.id
     let runDirectory = session.store.directory(for: runID)
 
@@ -484,6 +487,7 @@ struct WorkflowRunsFeatureTests {
     // The next step launches the reviewer: skill materialized, plan frozen, pane bound, memory written.
     await store.receive(\.event)
     #expect(fixture.launches.count == 1)
+    #expect(fixture.launchMakers == [session.maker])
     #expect(fixture.launches[0].environment["PROWL_WORKFLOW_TOKEN"] == Self.secondToken)
     #expect(
       FileManager.default.fileExists(

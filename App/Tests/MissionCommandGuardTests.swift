@@ -8,7 +8,7 @@ import Testing
 struct MissionCommandGuardTests {
   /// A root Mission with a lead and a developer, an agent in no Mission, and shells.
   @MainActor
-  private final class World {
+  final class World {
     static let caller: pid_t = 42
     let lead = UUID(), dev = UUID(), outsider = UUID(), shell = UUID()
     let devShell = UUID(), outsiderShell = UUID()
@@ -253,6 +253,22 @@ struct MissionCommandGuardTests {
       world.makers[made] = commandGuard.paneMaker(CLICommandContext(callerProcessID: World.caller))
       #expect(try world.caller(at: made) == .agent(dev, isItself: false))
     }
+  }
+
+  @Test func aRunBelongsToTheMissionOfItsStarterAndOfItsRoles() {
+    let world = World()
+    let context = CLICommandContext(callerProcessID: World.caller)
+    func refused(_ maker: UUID?, _ panes: Set<UUID>, from pane: UUID?) -> Bool {
+      world.pane = pane
+      let maker = maker.map { PaneMaker(surfaceID: $0, agentID: world.agents[$0]) }
+      return world.commandGuard.refusal(.cancelWorkflow, onRunOf: maker, panes: panes, context: context) != nil
+    }
+    #expect(!refused(world.dev, [world.dev], from: world.dev))
+    #expect(refused(world.dev, [], from: world.outsider))
+    #expect(refused(nil, [world.shell, world.dev], from: world.outsider))
+    #expect(refused(nil, [world.dev], from: nil))
+    #expect(!refused(world.dev, [world.dev], from: world.shell))
+    #expect(!refused(world.outsider, [world.outsider], from: nil))
   }
 
   // MARK: - Router

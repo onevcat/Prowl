@@ -1596,7 +1596,7 @@ struct ProwlApp: App {
         repositoriesState: appStore.state.repositories,
         terminalManager: terminalManager
       ),
-      paneByShellPID: terminalManager.paneByShellPID(),
+      callerPane: terminalManager.callerPane(for:),
       bundleWorkflowsURL: ProwlPaths.bundledWorkflowsURL,
       userWorkflowsURL: ProwlPaths.userWorkflowsDirectory,
       disabledWorkflowIDs: Set(settings.disabledWorkflowIDs),
@@ -1644,7 +1644,7 @@ struct ProwlApp: App {
     return service
   }
 
-  private static func makeMissionCommandGuard(
+  static func makeMissionCommandGuard(
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager,
     resolveCaller: @escaping AgentSignalCommandHandler.ResolveCaller
@@ -1654,8 +1654,7 @@ struct ProwlApp: App {
       let tree = terminalManager.stateIfExists(for: target.worktreeID)?.trees[TerminalTabID(rawValue: tab)]
       return (pane, tree?.leaves().map(\.id) ?? [pane])
     }
-    // No Mission can start in a process with the switch off, and a second instance has no store.
-    let missions = FeatureFlags.liveValue.missions ? terminalManager.agentDispatchStore.coordination : nil
+    let missions = terminalManager.missions
     return MissionCommandGuard(
       resolveCaller: resolveCaller,
       place: { try missions?.missionPlace(at: $0) },

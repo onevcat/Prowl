@@ -325,20 +325,29 @@ extension ProwlApp {
     boundary: WorkflowLaunchBoundary
   ) async -> Result<WorkflowLaunchResult, WorkflowLaunchError> {
     let (terminalManager, storeBox, reservations) = (boundary.terminalManager, boundary.storeBox, boundary.reservations)
-    var dispatchID: String?
-    if request.expectsDelivery {
-      do {
-        dispatchID = try terminalManager.issueAgentDispatch().record.id
-      } catch {
-        return .failure(.failed("the launch activation could not be issued: \(error)"))
-      }
+    let missionPlace: MissionWorkflowPlace?
+    switch MissionWorkflowPlace.reserve(for: request, in: terminalManager.missions) {
+    case .failure(let error): return .failure(error)
+    case .success(let value): missionPlace = value
     }
+    var dispatchID: String?
     func rollback(closing surfaceID: UUID?) {
+      if let missionPlace {
+        missions?.release(missionPlace, pendingWrites: terminalManager.agentDispatchStore.pendingWrites)
+      }
       if let dispatchID { terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID) }
       if let surfaceID {
         reservations.release(surfaceID)
         _ = terminalManager.stateIfExists(for: worktree.id)?.closeSurface(
           id: surfaceID, confirmation: .skip)
+      }
+    }
+    if request.expectsDelivery {
+      do {
+        dispatchID = try terminalManager.issueAgentDispatch().record.id
+      } catch {
+        rollback(closing: nil)
+        return .failure(.failed("the launch activation could not be issued: \(error)"))
       }
     }
     let attached: PreparedAgentProfileLaunch
@@ -361,6 +370,10 @@ extension ProwlApp {
     }
     // Reserved until the reducer binds the pane (or a later admission finds it bound / gone).
     reservations.reserve(launched.surfaceID)
+    if let failure = missionPlace?.bind(to: launched.surfaceID) {
+      rollback(closing: launched.surfaceID)
+      return .failure(failure)
+    }
     guard let appStore = storeBox.store else {
       rollback(closing: launched.surfaceID)
       return .failure(.failed("the app store is unavailable"))
@@ -543,25 +556,27 @@ extension ProwlApp {
     rendezvous: WorkflowCLIRendezvous,
     reservations: WorkflowPaneReservations
   ) -> WorkflowRuntimeCoordinator {
-    WorkflowRuntimeCoordinator(
-      dependencies: WorkflowRuntimeCoordinator.Dependencies(
-        admissionEnvironment: {
-          makeWorkflowAdmissionEnvironment(
-            appStore: appStore, terminalManager: terminalManager, reservations: reservations)
-        },
-        sessions: { Array(appStore.state.workflowRuns.sessions.values) },
-        send: { appStore.send(.workflowRuns($0)) },
-        pendingDispatchID: {
-          terminalManager.pendingWorkflowStepID(surfaceID: $0)
-        },
-        worktreeRoots: {
-          workflowRunRoots(of: Array(appStore.state.repositories.repositories)).map {
-            URL(filePath: $0, directoryHint: .isDirectory)
-          }
-        },
-        paneOwner: { appStore.state.workflowRuns.paneOwners[$0] },
-        rendezvous: rendezvous
-      ))
+    var dependencies = WorkflowRuntimeCoordinator.Dependencies(
+      admissionEnvironment: {
+        makeWorkflowAdmissionEnvironment(
+          appStore: appStore, terminalManager: terminalManager, reservations: reservations)
+      },
+      sessions: { Array(appStore.state.workflowRuns.sessions.values) },
+      send: { appStore.send(.workflowRuns($0)) },
+      pendingDispatchID: {
+        terminalManager.pendingWorkflowStepID(surfaceID: $0)
+      },
+      worktreeRoots: {
+        workflowRunRoots(of: Array(appStore.state.repositories.repositories)).map {
+          URL(filePath: $0, directoryHint: .isDirectory)
+        }
+      },
+      paneOwner: { appStore.state.workflowRuns.paneOwners[$0] },
+      rendezvous: rendezvous
+    )
+    dependencies.missionGuard = makeMissionCommandGuard(
+      appStore: appStore, terminalManager: terminalManager, resolveCaller: terminalManager.callerPane(for:))
+    return WorkflowRuntimeCoordinator(dependencies: dependencies)
   }
 
   /// The `WORKFLOW_DELIVERY_REQUIRED` refusal of `agents dispatch-complete` for a pane whose
