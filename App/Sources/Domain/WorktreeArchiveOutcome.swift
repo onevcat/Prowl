@@ -11,6 +11,8 @@ nonisolated enum WorktreeArchiveFailure: Equatable, Sendable {
   /// An archive of the worktree runs, for example its archive script.
   case archiving
   case deleting
+  case missionInUse([String])
+  case missionCheckFailed
   /// A creation for a caller that waits (`prowl worktree create`) has made the worktree,
   /// and has not answered yet: it waits for the load or for the first tab.
   case creating

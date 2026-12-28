@@ -28,7 +28,7 @@ extension CoordinationStore {
     guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
     }
-    let worktree = try currentWorktree(request.worktree)
+    let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
@@ -423,7 +423,7 @@ extension CoordinationStore {
   // MARK: - Worktree
 
   /// Reads the folder now. `Worktree.createdAt` can be the change date, so it does not identify a worktree.
-  private func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {
+  static func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {
     let path = worktree.location.path
     var created: Date?
     if let url = worktree.location.localURL {

@@ -159,6 +159,9 @@ final class WorktreeSchemaTests: XCTestCase {
         code: CLIErrorCode.worktreeBusy, message: "Busy.",
         details: try RawJSON(encoding: WorktreeBusyDetails(reason: .repositoryRemoving))),
       CommandError(
+        code: CLIErrorCode.worktreeBusy, message: "In use by a Mission.",
+        details: try RawJSON(encoding: WorktreeBusyDetails(reason: .mission, missionIDs: ["a", "b"]))),
+      CommandError(
         code: CLIErrorCode.archiveScriptFailed, message: "Failed.",
         details: try RawJSON(encoding: WorktreeOutputTailDetails(outputTail: ["boom"]))),
       CommandError(
@@ -187,6 +190,9 @@ final class WorktreeSchemaTests: XCTestCase {
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeBusyDetails(reason: .repositoryRemoving)), encoding: .utf8),
       #"{"reason":"repository_removing"}"#)
+    XCTAssertEqual(
+      String(data: try encoder.encode(WorktreeBusyDetails(reason: .mission, missionIDs: ["a", "b"])), encoding: .utf8),
+      #"{"mission_ids":["a","b"],"reason":"mission"}"#)
     XCTAssertEqual(
       String(data: try encoder.encode(WorktreeArchivedDetails(id: "/a/wt/", path: "/a/wt/", name: "wt")), encoding: .utf8),
       #"{"archived":true,"id":"/a/wt/","name":"wt","path":"/a/wt/"}"#)

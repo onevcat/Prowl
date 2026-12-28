@@ -310,6 +310,11 @@ struct ProwlApp: App {
       AppFeature()
         .logActions()
     } withDependencies: { values in
+      values[MissionWorktreeGuard.self] = MissionWorktreeGuard.checking(dispatchStore.coordination) { pane in
+        let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
+        owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
+        terminalManager.closeUndoStack.discardSurface(id: pane)
+      }
       values.terminalClient = Self.makeTerminalClient(terminalManager: terminalManager)
       values.worktreeInfoWatcher = WorktreeInfoWatcherClient(
         send: { command in
@@ -332,6 +337,10 @@ struct ProwlApp: App {
 
     _store = State(initialValue: appStore)
     storeBox.store = appStore
+    dispatchStore.coordination?.worktreeRefusal = { [weak appStore] saved in
+      guard let appStore else { return .worktreeMissing }
+      return appStore.state.repositories.missionWorktreeRefusal(saved)
+    }
 
     let (cliServer, cliRouter) = Self.makeCLISocketServer(
       appStore: appStore,
@@ -1678,7 +1687,12 @@ struct ProwlApp: App {
       }
     )
     environment.archiveReadiness = { worktreeID, repositoryID in
-      appStore.state.repositories.worktreeArchiveReadiness(worktreeID: worktreeID, repositoryID: repositoryID)
+      let result = appStore.state.repositories.worktreeArchiveReadiness(
+        worktreeID: worktreeID, repositoryID: repositoryID)
+      let guardClient = MissionWorktreeGuard.checking(
+        terminalManager.agentDispatchStore.coordination, closePane: { _ in })
+      if result == .ready, let failure = guardClient.archiveFailure(for: worktreeID) { return .refused(failure) }
+      return result
     }
     environment.archiveTerminalWork = { worktreeID in
       let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()

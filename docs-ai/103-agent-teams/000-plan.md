@@ -862,6 +862,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [B13a](030-b13a-worktree-guard.md). An open Mission prevents archive and delete.
+  Only the person can close the listed Missions in the app. Cleanup needs a new request.
 - 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a
   decision and a buffered hook from current evidence.
 - 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#1338). The tables, the states, the limits and the

@@ -32,6 +32,8 @@ struct WorktreeArchiveIntegrationTests {
 
   private struct Fixture {
     let store: StoreOf<RepositoriesFeature>
+    let coordination: CoordinationStore
+    let closedPanes: LockIsolated<[UUID]>
     let handler: WorktreeCommandHandler
     let repository: Repository
     let main: Worktree
@@ -78,9 +80,13 @@ struct WorktreeArchiveIntegrationTests {
       ShellClient.live.runStream(executable, arguments, directory)
     }
     let scriptShell = shell
+    let coordination = try CoordinationStore(baseDirectory: URL(filePath: home))
+    let closedPanes = LockIsolated<[UUID]>([])
+    let guardClient = MissionWorktreeGuard.checking(coordination) { pane in closedPanes.withValue { $0.append(pane) } }
     let store = Store(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
+      $0[MissionWorktreeGuard.self] = guardClient
       $0.uuid = .incrementing
       $0.date = .constant(Date(timeIntervalSince1970: 1_000_000))
       $0.shellClient = scriptShell
@@ -133,7 +139,8 @@ struct WorktreeArchiveIntegrationTests {
     }
     environment.isArchiveSaved = { worktreeID in savedLists.value.last?.contains { $0.id == worktreeID } == true }
     return Fixture(
-      store: store, handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
+      store: store, coordination: coordination, closedPanes: closedPanes,
+      handler: WorktreeCommandHandler(environment: environment), repository: repository, main: main,
       savedLists: savedLists, terminalStates: terminalStates, protectedPanes: protectedPanes,
       holdsSave: holdsSave, holdsTerminals: holdsTerminals, polls: polls)
   }
@@ -321,6 +328,137 @@ struct WorktreeArchiveIntegrationTests {
     #expect(fixture.savedLists.value.isEmpty)
     #expect(fixture.terminalStates.value == [topic.id])
     expectTheMacIsAsItWas(fixture)
+  }
+
+  @Test("merged-while-working", .dependencies, arguments: [MergedWorktreeAction.archive, .delete], [false, true])
+  func aMergeCannotRemoveAMissionWorktree(_ action: MergedWorktreeAction, interrupted: Bool) async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran\"")
+    let topic = try fixture.worktree("topic")
+    let mission = try fixture.coordination.registerMission(
+      MissionRegistration(
+        id: "team", name: "Test", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+    try fixture.coordination.bind(#require(mission.lead), to: UUID(), agentID: "lead")
+    if interrupted { try fixture.coordination.interruptMissions() }
+    let pr = GithubPullRequest(
+      number: 1, title: "PR", state: "MERGED", additions: 0, deletions: 0, isDraft: false, reviewDecision: nil,
+      mergeable: nil, mergeStateStatus: nil, updatedAt: nil, url: "https://example.com/pull/1", headRefName: topic.name,
+      baseRefName: "main", commitsCount: 1, authorLogin: "dev", statusCheckRollup: nil)
+    fixture.store.send(.githubIntegration(.setMergedWorktreeAction(action)))
+    await fixture.store.send(
+      .githubIntegration(
+        .repositoryPullRequestsLoaded(repositoryID: fixture.repository.id, pullRequestsByWorktreeID: [topic.id: pr]))
+    ).finish()
+    #expect(fixture.store.state.isWorktreeMerged(topic))
+    #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(fileManager.fileExists(atPath: "\(topic.location.path)/.git"))
+    #expect(fixture.store.state.archivedWorktrees.isEmpty)
+    #expect(fixture.store.state.missionProtection == nil)
+    #expect(fixture.store.state.alert == nil)
+  }
+
+  @Test(.dependencies) func onlyTheConfirmedTreeClosesAndCleanupNeedsAnotherRequest() async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran\"")
+    let topic = try fixture.worktree("topic")
+    let other = try fixture.worktree("other")
+    let store = fixture.store
+    let lead = UUID()
+    let child = UUID()
+    let parent = try fixture.coordination.registerMission(
+      .init(
+        id: "parent", name: "Parent", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+    try fixture.coordination.bind(#require(parent.lead), to: lead, agentID: "leader")
+    let action = RepositoriesFeature.Action.worktreeLifecycle(
+      .deleteWorktreeConfirmed(topic.id, fixture.repository.id, deleteBranch: false))
+    store.send(action)
+    let original = try #require(store.state.missionProtection)
+    let sub = try fixture.coordination.registerMission(
+      .init(
+        id: "child", name: "Child", worktree: other, parent: .agent(agentID: "leader"),
+        seats: [.init(name: "lead", profileID: "p")]))
+    try fixture.coordination.bind(#require(sub.lead), to: child, agentID: "worker")
+    store.send(.worktreeLifecycle(.closeWorktreeMissions(original)))
+    #expect(try fixture.coordination.openMissions().count == 2)
+    #expect(fixture.closedPanes.value.isEmpty)
+    let updated = try #require(store.state.missionProtection)
+    #expect(updated.missions.map(\.id) == ["child", "parent"])
+    let role = UUID()
+    let launch = try #require(try fixture.coordination.reserve([.pane(detail: "review")], in: "child").first)
+    try fixture.coordination.bind(launch, to: role, agentID: nil)
+    store.send(.worktreeLifecycle(.closeWorktreeMissions(updated)))
+    #expect(fixture.closedPanes.value.isEmpty)
+    let current = try #require(store.state.missionProtection)
+    store.send(.worktreeLifecycle(.closeWorktreeMissions(current)))
+    #expect(fixture.closedPanes.value == [child, role, lead])
+    #expect(try fixture.coordination.openMissions().isEmpty)
+    #expect(store.state.missionProtection == nil)
+    #expect(fileManager.fileExists(atPath: "\(topic.location.path)/.git"))
+    #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(store.state.deletingWorktreeIDs.isEmpty)
+  }
+
+  @Test(.dependencies) func cleanupWinsUntilTheWorktreeIsAvailableAgain() async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let request = MissionRegistration(
+      id: "team", name: "Test", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")])
+    var state = fixture.store.state
+    let coordination = fixture.coordination
+    state.deletingWorktreeIDs.insert(topic.id)
+    coordination.worktreeRefusal = { state.missionWorktreeRefusal($0) }
+    #expect(throws: MissionRefusal.worktreeBusy("deleting")) { try coordination.registerMission(request) }
+    state.deletingWorktreeIDs.removeAll()
+    state.archivingWorktreeIDs.insert(topic.id)
+    #expect(throws: MissionRefusal.worktreeBusy("archiving")) { try coordination.registerMission(request) }
+    state.archivingWorktreeIDs.removeAll()
+    state.archivedWorktrees.append(ArchivedWorktree(id: topic.id, archivedAt: Date()))
+    #expect(throws: MissionRefusal.worktreeBusy("archived")) { try coordination.registerMission(request) }
+    #expect(try coordination.openMissions().isEmpty)
+    state.archivedWorktrees.removeAll()
+    let saved = try coordination.registerMission(request).mission.worktree
+    #expect(state.missionWorktreeRefusal(saved) == nil)
+    let unknown = MissionWorktree(id: saved.id, path: saved.path, root: saved.root, branch: saved.branch, created: nil)
+    #expect(state.missionWorktreeRefusal(unknown) == .worktreeMissing)
+    try fileManager.moveItem(atPath: topic.location.path, toPath: "\(home)/previous")
+    try fileManager.createDirectory(atPath: topic.location.path, withIntermediateDirectories: true)
+    #expect(state.missionWorktreeRefusal(saved) == .worktreeMissing)
+  }
+
+  @Test(.dependencies) func mixedCleanupLeavesTheGuardedWorktreeAndSettlesTheSheet() async throws {
+    let fixture = try await makeFixture(script: "")
+    let topic = try fixture.worktree("topic")
+    let other = try fixture.worktree("other")
+    _ = try fixture.coordination.registerMission(
+      .init(id: "team", name: "Test", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
+    let store = fixture.store
+    await store.send(.mergedWorktreeCleanup(.requested(fixture.repository.id))).finish()
+    for item in [topic, other] {
+      store.send(.mergedWorktreeCleanup(.itemSelectionChanged(item.id, true)))
+    }
+    await store.send(.mergedWorktreeCleanup(.archiveSelected)).finish()
+    let cleanup = try #require(store.state.mergedWorktreeCleanup)
+    #expect(cleanup.phase == .finished(.archive))
+    #expect(cleanup.items[id: other.id]?.outcome == .archived)
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(store.state.missionProtection?.missions.map(\.id) == ["team"])
+    store.send(.worktreeLifecycle(.dismissMissionProtection))
+    #expect(try fixture.coordination.openMissions().count == 1)
+  }
+
+  @Test(.dependencies) func archiveForceDoesNotOverrideAMission() async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran\"")
+    let topic = try fixture.worktree("topic")
+    let coordination = fixture.coordination
+    let request = MissionRegistration(
+      id: "team", name: "Review", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")])
+    _ = try coordination.registerMission(request)
+    let result = await send(fixture, "topic", force: true)
+    #expect(result.error?.code == CLIErrorCode.worktreeBusy)
+    #expect(result.error?.message.contains("team") == true)
+    #expect(
+      try #require(result.error?.details).decode(as: WorktreeBusyDetails.self)
+        == .init(reason: .mission, missionIDs: ["team"]))
+    #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(!fixture.store.state.isWorktreeArchived(topic.id))
   }
 
   @Test(.dependencies) func refusalsAndProtectionChangeNothing() async throws {
