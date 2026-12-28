@@ -244,7 +244,7 @@ extension MissionMember {
     let reason =
       switch state {
       case .starting: "is starting. Try again in a moment."
-      case .live:
+      case .live, .unconfirmed:
         "has a pane, but its agent does not run there now. Look at the pane, or give the member a new session: "
           + "\(command) --new"
       case .gone:

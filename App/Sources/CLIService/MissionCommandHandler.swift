@@ -117,7 +117,10 @@ final class MissionCommandHandler: CommandHandler {
     case .memberLimit:
       CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) live members, the maximum.")
     case .liveLimit:
-      CommandFailure(CLIErrorCode.missionLimit, "All Missions have \(MissionLimits.live) live members, the maximum.")
+      CommandFailure(
+        CLIErrorCode.missionLimit,
+        "All Missions together have \(MissionLimits.live) open panes, the maximum. "
+          + "A member or a workflow role must end first.")
     case .parentNotDurable:
       CommandFailure(
         CLIErrorCode.missionParentNotDurable,
@@ -141,12 +144,15 @@ final class MissionCommandHandler: CommandHandler {
   // MARK: - Status and log
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
+    let state = { [team] (member: MissionMember) in team?.shownState(of: member) ?? member.state }
+    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store, state: state) } }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-    return [try Self.status(of: mission, in: store)]
+    return [try Self.status(of: mission, in: store, state: state)]
   }
 
-  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+  static func status(
+    of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state
+  ) throws -> MissionStatus {
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
@@ -159,7 +165,7 @@ final class MissionCommandHandler: CommandHandler {
       seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
       members: members.map {
         .init(
-          name: $0.name, seat: $0.seat, lead: $0.isLead, state: $0.state, agentID: $0.agentID,
+          name: $0.name, seat: $0.seat, lead: $0.isLead, state: state($0), agentID: $0.agentID,
           paneID: $0.state == .live ? $0.pane?.uuidString : nil)
       },
       tasks: try store.missionTasks(of: mission.id).compactMap { item in

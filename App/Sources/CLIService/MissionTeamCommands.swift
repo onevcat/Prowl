@@ -172,7 +172,7 @@ final class MissionTeamCommands {
 
   private func payload(_ mission: MissionRecord, warnings: [MissionWarning] = []) throws -> MissionStartPayload {
     MissionStartPayload(
-      mission: try MissionCommandHandler.status(of: mission, in: store),
+      mission: try MissionCommandHandler.status(of: mission, in: store, state: shownState),
       brief: try store.missionTasks(of: mission.id).first { $0.binding?.task?.isBrief == true }?.record.id,
       warnings: warnings)
   }
@@ -313,10 +313,17 @@ final class MissionTeamCommands {
   /// A brief from the parent. One brief is open at a time.
   private func brief(of mission: MissionRecord) throws -> MissionTask {
     if let open = try store.currentBrief(of: mission.id) {
+      let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
+      let change =
+        if let lead, lead.isAway {
+          "The lead is gone. To continue the brief, use \(lead.assignCommand) --resume, or --new, without --prompt."
+        } else {
+          "To change the work, send the lead a message."
+        }
       throw CommandFailure(
         CLIErrorCode.missionBriefOpen,
         "The brief \(open.record.id) has no decision. Accept, return or cancel its result first "
-          + "(prowl task read \(open.record.id)). To change the work, send the lead a message.")
+          + "(prowl task read \(open.record.id)). \(change)")
     }
     let giver: TaskParty
     var giverID: String?
@@ -472,10 +479,17 @@ final class MissionTeamCommands {
 
   /// Nil also while a resumed pane does not host its agent yet: a task there would belong to no agent.
   private func livePane(of member: MissionMember) -> TabResolvedTarget? {
-    guard member.state == .live, let pane = member.pane, let agentID = sessions.agentID(pane),
-      agentID == member.agentID
-    else { return nil }
+    guard shownState(of: member) == .live, let pane = member.pane else { return nil }
     return environment.resolvePane(pane)
+  }
+
+  /// The store counts a resumed pane as live from its start. Here it is live when Prowl confirmed the session.
+  func shownState(of member: MissionMember) -> MissionMemberState {
+    guard member.state == .live else { return member.state }
+    guard let pane = member.pane, let agentID = member.agentID, sessions.agentID(pane) == agentID else {
+      return .unconfirmed
+    }
+    return .live
   }
 
   func profile(_ reference: String) throws -> AgentProfile {

@@ -31,8 +31,9 @@ any state. Any caller can read.
 - `state` is `starting`, `running`, `interrupted`, `completed` or `closed`.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
-- A member is `starting`, `live`, `gone` or `dismissed`. `agent_id` is absent before its first launch, and `pane_id` is
-  absent when the member is not live.
+- A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
+  Prowl has not confirmed its session there, so it gets no task yet. `agent_id` is absent before the first launch, and
+  `pane_id` is present only for a `live` or `unconfirmed` member.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
   (`accepted` or `cancelled`) are absent until they exist.

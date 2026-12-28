@@ -43,6 +43,7 @@ has the commands.
   Until then no task goes there, because the task would belong to no agent: `mission assign`, `task move` and
   `agents dispatch` refuse the pane (`WorktreeTerminalManager.currentTaskBinding`). Commands from that pane have no authority
   of the member either (`MissionCommandGuard`): the lead assigns, reviews and reports only after the confirmation.
+  `mission status` shows such a member as `unconfirmed`.
 - **A new session gets its first task before the Mission runs again.** An `interrupted` Mission takes the task and stays
   `interrupted` until the lead has its pane. A launch that fails leaves it so.
 - **A dismissal is a state of the member and not its end.** It is in the body of the Mission, so the store keeps its

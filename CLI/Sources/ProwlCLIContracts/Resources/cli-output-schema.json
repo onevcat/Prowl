@@ -4463,6 +4463,7 @@
                 "enum": [
                   "starting",
                   "live",
+                  "unconfirmed",
                   "gone",
                   "dismissed"
                 ]

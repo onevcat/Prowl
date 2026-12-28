@@ -19,6 +19,8 @@ public enum MissionState: String, Codable, Sendable, CaseIterable {
 public enum MissionMemberState: String, Codable, Sendable {
   case starting
   case live
+  /// Its pane is open, but Prowl has not confirmed its session there. It gets no task yet.
+  case unconfirmed
   /// Its pane closed or its agent ended.
   case gone
   /// The lead ended its work. The lead can bring it back.
@@ -83,7 +85,7 @@ public struct MissionStatusMember: Codable, Sendable, Equatable {
   public let state: MissionMemberState
   /// Absent until the agent started for the first time.
   public let agentID: String?
-  /// Absent while the member is not live.
+  /// Absent while the member has no open pane.
   public let paneID: String?
 
   public init(name: String, seat: String, lead: Bool, state: MissionMemberState, agentID: String?, paneID: String?) {
