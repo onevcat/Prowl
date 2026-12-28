@@ -5,6 +5,7 @@ struct ToolbarNotificationsPopoverView: View {
   let groups: [ToolbarNotificationRepositoryGroup]
   /// Nil in the previews.
   let needsYou: StoreOf<NeedsYouFeature>?
+  let isPinned: Bool
   let onEdit: () -> Void
   let onSelectNotification: (Worktree.ID, WorktreeTerminalNotification) -> Void
   let onDismissAll: () -> Void
@@ -14,14 +15,16 @@ struct ToolbarNotificationsPopoverView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         if let needsYou, hasItems {
-          NeedsYouSection(store: needsYou, onEdit: onEdit)
+          NeedsYouSection(store: needsYou, isPinned: isPinned, onEdit: onEdit)
           if !groups.isEmpty { Divider() }
         }
         if !groups.isEmpty || !hasItems { notifications }
       }
+      // The popover takes its height from the ideal size, where a long text without a width is one line.
+      .frame(width: hasItems ? 400 : nil, alignment: .leading)
       .padding()
     }
-    .frame(minWidth: hasItems ? 400 : 320, maxWidth: 520, maxHeight: 440)
+    .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)
   }
 
   @ViewBuilder

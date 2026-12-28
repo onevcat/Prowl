@@ -48,6 +48,7 @@ struct ToolbarNotificationsPopoverButton: View {
       ToolbarNotificationsPopoverView(
         groups: groups,
         needsYou: needsYou,
+        isPinned: popovers.isPinned(.notifications),
         onEdit: { popovers.pin(.notifications) },
         onSelectNotification: { worktreeID, notification in
           onSelectNotification(worktreeID, notification)

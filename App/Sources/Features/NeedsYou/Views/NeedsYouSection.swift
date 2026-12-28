@@ -5,7 +5,9 @@ import SwiftUI
 /// The open items of the person, above the notifications. A view of them closes none.
 struct NeedsYouSection: View {
   let store: StoreOf<NeedsYouFeature>
-  /// The popover opens on hover, so it must stay open while the person writes.
+  /// The popover opens on hover. Until a click pins it, no field can take the keyboard from the terminal.
+  let isPinned: Bool
+  /// Pins the popover, so it stays open while the person writes.
   let onEdit: () -> Void
 
   var body: some View {
@@ -22,6 +24,8 @@ struct NeedsYouSection: View {
               store.send(.draftChanged(version: item.version, text))
             }),
           failure: store.failures[item.version],
+          isPinned: isPinned,
+          onEdit: onEdit,
           canSend: { store.state.canSend($0, to: item) },
           onAnswer: { answer in
             onEdit()
@@ -39,10 +43,13 @@ private struct NeedsYouRow: View {
   let item: NeedsYouItem
   @Binding var draft: String
   let failure: NeedsYouFailure?
+  let isPinned: Bool
+  let onEdit: () -> Void
   let canSend: (NeedsYouAnswer) -> Bool
   let onAnswer: (NeedsYouAnswer) -> Void
   let onOpenPane: () -> Void
   @State private var isExpanded = false
+  @FocusState private var isWriting: Bool
 
   private static let shortLineCount = 6
 
@@ -84,6 +91,16 @@ private struct NeedsYouRow: View {
       TextField(prompt, text: $draft, axis: .vertical)
         .textFieldStyle(.roundedBorder)
         .lineLimit(1...6)
+        .focused($isWriting)
+        .disabled(!isPinned)
+        .overlay {
+          if !isPinned {
+            Color.clear
+              .contentShape(.rect)
+              .onTapGesture(perform: write)
+              .accessibilityHidden(true)
+          }
+        }
         .accessibilityIdentifier("needs-you-text")
       if let failure {
         Text(verbatim: failure.message)
@@ -112,6 +129,12 @@ private struct NeedsYouRow: View {
     } else {
       Button(answer.label, role: answer == .cancel ? .destructive : nil) { onAnswer(answer) }
     }
+  }
+
+  private func write() {
+    onEdit()
+    // The field accepts the focus only after the update that enables it.
+    Task { isWriting = true }
   }
 
   private var prompt: LocalizedStringKey {

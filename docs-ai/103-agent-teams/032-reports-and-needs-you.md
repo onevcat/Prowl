@@ -85,7 +85,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 - `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not
   interpret the answer.
 - A failed result has "Cancel Task" and "Return". Nobody can accept it, so the list must have a way to end it.
-- The popover opens on hover. It stays open from the first edit, so that a move of the pointer does not hide the text.
+- The popover opens on hover, and then no field takes the keyboard from the terminal. A click into a field pins the
+  popover, so a move of the pointer does not hide the text.
   A draft stays when the popover closes, and goes away with its item.
 
 ## Notifications of the person
