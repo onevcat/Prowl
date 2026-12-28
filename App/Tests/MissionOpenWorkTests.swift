@@ -1,3 +1,4 @@
+import Clocks
 import Testing
 
 @testable import Prowl
@@ -62,5 +63,53 @@ struct MissionOpenWorkTests {
     #expect(MissionOpenWork.endsWithTurns(MissionOpenWork.list(in: mission)))
     mission.members[2].hasBackgroundWork = true
     #expect(!MissionOpenWork.endsWithTurns(MissionOpenWork.list(in: mission)))
+  }
+
+  // MARK: - The wait for the end of a turn
+
+  @MainActor
+  @Test func theWaitStopsWhenTheTurnEnds() async throws {
+    let clock = TestClock()
+    var work = [MissionOpenWork.working(agentID: "dev")]
+    let wait = Task { try await MissionOpenWork.afterTurns(clock: clock) { work } }
+    await clock.advance(by: .seconds(3))
+    work = []
+    await clock.advance(by: MissionOpenWork.turnPollInterval)
+    #expect(try await wait.value.isEmpty)
+  }
+
+  @MainActor
+  @Test func theWaitStopsWhenOtherWorkOpens() async throws {
+    let clock = TestClock()
+    let task = MissionOpenWork.task(id: "t", assignment: 1, submission: nil)
+    var work = [MissionOpenWork.working(agentID: "dev")]
+    let wait = Task { try await MissionOpenWork.afterTurns(clock: clock) { work } }
+    await clock.advance(by: .seconds(3))
+    work.append(task)
+    await clock.advance(by: MissionOpenWork.turnPollInterval)
+    #expect(try await wait.value == [.working(agentID: "dev"), task])
+  }
+
+  @MainActor
+  @Test func theWaitHasALimit() async throws {
+    let clock = TestClock()
+    var reads = 0
+    let wait = Task {
+      try await MissionOpenWork.afterTurns(clock: clock) {
+        reads += 1
+        return [.working(agentID: "dev")]
+      }
+    }
+    await clock.advance(by: MissionOpenWork.turnTimeout)
+    #expect(try await wait.value == [.working(agentID: "dev")])
+    #expect(reads == 51)
+  }
+
+  @MainActor
+  @Test func otherWorkDoesNotWait() async throws {
+    for work in [[], [MissionOpenWork.background(agentID: "dev")], [.unread(itemID: "i", agentID: "dev")]] {
+      // This clock fails the test when something waits for it.
+      #expect(try await MissionOpenWork.afterTurns(clock: UnimplementedClock()) { work } == work)
+    }
   }
 }

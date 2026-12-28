@@ -63,4 +63,22 @@ nonisolated enum MissionOpenWork: Sendable, Hashable {
         if case .working = $0 { true } else { false }
       }
   }
+
+  static let turnTimeout = Duration.seconds(10)
+  static let turnPollInterval = Duration.milliseconds(200)
+
+  /// Waits only while turns that end are the last open work, and returns the list of that moment.
+  @MainActor
+  static func afterTurns(
+    clock: any Clock<Duration> = ContinuousClock(), list: () throws -> [MissionOpenWork]
+  ) async throws -> [MissionOpenWork] {
+    var work = try list()
+    var waited = Duration.zero
+    while endsWithTurns(work), waited < turnTimeout {
+      try await clock.sleep(for: turnPollInterval)
+      waited += turnPollInterval
+      work = try list()
+    }
+    return work
+  }
 }
