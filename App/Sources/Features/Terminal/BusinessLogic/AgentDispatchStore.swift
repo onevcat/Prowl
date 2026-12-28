@@ -86,6 +86,9 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
 
     var current: Submission? { submissions?.last.flatMap { $0.assignment == assignment ? $0 : nil } }
     var number: Int? { current == nil ? nil : submissions?.count }
+    /// The submissions that the giver sent back, also with a move. A submission can also be replaced with
+    /// no return, so the submission number does not give this count.
+    var returns: Int { submissions?.count { $0.returnBody != nil } ?? 0 }
   }
 
   var task: Assignment?

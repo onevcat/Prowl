@@ -126,7 +126,7 @@ nonisolated struct TaskChange {
   var body: (name: String, text: String)?
 
   static func submissionBody(
-    id: String, submission: Int, answer: AgentDispatchBinding.Submission, summary: String
+    id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
@@ -148,7 +148,7 @@ nonisolated struct TaskChange {
     if outcome == .succeeded {
       lines += ["If correct, accept it:", "prowl task accept \(version)"]
     }
-    if submission <= CoordinationMachine.returnLimit {
+    if returns < CoordinationMachine.returnLimit {
       lines += [
         "If changes are needed, pipe your reason to this command:",
         "prowl task return \(version) --reason -",
@@ -179,7 +179,8 @@ nonisolated struct TaskChange {
       recipient = giver
       type = .submission
       submission = number
-      text = Self.submissionBody(id: id, submission: number, answer: current, summary: summary)
+      text = Self.submissionBody(
+        id: id, submission: number, returns: task.returns, answer: current, summary: summary)
     case "accepted", "moved":
       guard let worker = previous.agentID else { return nil }
       recipient = worker
@@ -268,7 +269,7 @@ extension CoordinationMachine {
     guard record.state != .abandoned else { throw TaskReviewFailure.invalid }
     if case .completed = record {
       guard let number = task.number else { throw TaskReviewFailure.invalid }
-      guard number <= Self.returnLimit else { throw TaskReviewFailure.limit }
+      guard task.returns < Self.returnLimit else { throw TaskReviewFailure.limit }
       let name = UUID().uuidString
       body = (name, input.reason ?? "Reassigned by the giver.")
       task.submissions?[number - 1].returnBody = name
