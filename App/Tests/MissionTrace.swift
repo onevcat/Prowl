@@ -108,7 +108,7 @@ private final class MissionTracePlayer {
       // The party that passed a question up owes no answer.
       let unread = try team.store.unreadInbox(for: agent(step[1]))
       #expect(!unread.contains { [.reminder, .noAnswer].contains($0.kind) })
-    case "close":
+    case "close-mission":
       let members = try Set(team.store.missionMembers(of: mission).compactMap(\.pane))
       protectWorkingPanes()
       let closed = try await team.run(.close(id: mission), from: pane(step[1])).get(MissionClosePayload.self)

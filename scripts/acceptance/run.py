@@ -1822,7 +1822,7 @@ def mission_effects(steps):
         elif op == "limit":
             require(tasks[args[0]] == "completed", args)
             questions.add(args[1])
-        elif op == "close":
+        elif op == "close-mission":
             require(completed and args, args)
             events.append(["mission.closed", "mission"])
         elif op in ("refuse-accept", "stale", "abandon"):
@@ -2165,7 +2165,7 @@ class MissionReplay(InboxCommands):
     def action(self, op, *args):
         if op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
-        elif op == "close":
+        elif op == "close-mission":
             self.close(*args)
         elif op == "archive":
             # The closed Mission does not hold its worktree.

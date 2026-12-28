@@ -16,7 +16,7 @@
     ["report", "brief"],
     ["accept", "brief"],
     ["end", "lead"],
-    ["close", "parent"],
+    ["close-mission", "parent"],
     ["archive"]
   ],
   "events": [
