@@ -1406,6 +1406,8 @@ struct ProwlApp: App {
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
+      missionGuard: makeMissionCommandGuard(
+        appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller),
       layoutReady: { appStore.state.isLaunchLayoutReady },
       clock: clock,
       openHandler: openHandler,
@@ -1570,6 +1572,43 @@ struct ProwlApp: App {
       appStore.send(.repositories(.showToast(.success(change.message(deviceName: device?.name)))))
     }
     return service
+  }
+
+  private static func makeMissionCommandGuard(
+    appStore: StoreOf<AppFeature>,
+    terminalManager: WorktreeTerminalManager,
+    resolveCaller: @escaping AgentSignalCommandHandler.ResolveCaller
+  ) -> MissionCommandGuard {
+    func panes(of target: TabResolvedTarget) -> (pane: UUID, tab: [UUID])? {
+      guard let pane = UUID(uuidString: target.paneID), let tab = UUID(uuidString: target.tabID) else { return nil }
+      let tree = terminalManager.stateIfExists(for: target.worktreeID)?.trees[TerminalTabID(rawValue: tab)]
+      return (pane, tree?.leaves().map(\.id) ?? [pane])
+    }
+    // No Mission can start in a process with the switch off, and a second instance has no store.
+    let missions = FeatureFlags.liveValue.missions ? terminalManager.agentDispatchStore.coordination : nil
+    return MissionCommandGuard(
+      resolveCaller: resolveCaller,
+      place: { try missions?.missionPlace(at: $0) },
+      memberWithID: { try missions?.missionParty(agentID: $0) },
+      agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+      hasAgent: { pane in
+        appStore.state.repositories.activeAgents.entries.contains { $0.surfaceID == pane }
+      },
+      maker: { pane in
+        terminalManager.activeWorktreeStates.lazy.compactMap { $0.surfaceView(for: pane) }.first?.maker
+      },
+      resolve: { selector in
+        let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+        guard case .success(let target) = resolver.resolve(selector) else { return nil }
+        return panes(of: TabResolvedTarget(from: target))
+      },
+      resolveClose: { selector in
+        let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+        guard case .success(let resolved) = resolver.resolveLifecycleTarget(selector),
+          let panes = panes(of: resolved.target)
+        else { return [] }
+        return resolved.resource == .tab ? panes.tab : [panes.pane]
+      })
   }
 
   private static func makeCLISocketServer(

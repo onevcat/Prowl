@@ -30,6 +30,20 @@ nonisolated struct CodexThreadPane: Sendable, Equatable {
 /// frozen at accept time because a short-lived hook may exit before MainActor
 /// routing begins.
 nonisolated struct CLICommandContext: Sendable, Equatable {
+  enum Origin: Sendable, Equatable {
+    case socket
+    /// The authenticated connection of a paired device, which speaks for the person. A socket
+    /// caller with no readable process ID also has no caller, but it is not the person.
+    case remoteMirror
+  }
+
+  static let remoteMirror: Self = {
+    var context = Self()
+    context.origin = .remoteMirror
+    return context
+  }()
+
+  private(set) var origin = Origin.socket
   let callerProcessID: pid_t?
   let callerProcessAncestry: [CallerProcessIdentity]
   var codexDaemonCaller: CodexDaemonCaller?

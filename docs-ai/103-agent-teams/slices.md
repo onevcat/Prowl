@@ -539,7 +539,7 @@ release.
 | --- | --- | --- | --- | --- |
 | B1a | Mission core and ad hoc teams | L | A1a, A6b | [In progress, part 1 #1338](029-b1a-mission-core.md) |
 | B13a | The worktree guard | S–M | B1a, A1b | Planned |
-| B1b | Mission boundaries | M | B1a, A9 | Planned |
+| B1b | Mission boundaries | M | B1a, A9 | [In progress, part 1](031-mission-boundaries.md) |
 | B1c | Member sessions | M | B1b | Planned |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | Planned |
 | B12 | Resume a tree after a restart | M | B1c, B2 | Planned |
