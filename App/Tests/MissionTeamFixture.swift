@@ -37,6 +37,7 @@ final class MissionTeamFixture {
   private var agents: [(pane: UUID, agentID: String?)] = []
 
   private var makers: [UUID: PaneMaker] = [:]
+  private var shells: [UUID] = []
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
@@ -55,8 +56,8 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, missionGuard, messages) = (nil, nil, nil)
-    agents = []
+    (router, missionGuard, messages, closer) = (nil, nil, nil, nil)
+    (agents, shells) = ([], [])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
     store = try CoordinationStore(baseDirectory: empty)
@@ -81,6 +82,7 @@ final class MissionTeamFixture {
   func openShell(by pane: UUID) -> UUID {
     let shell = UUID()
     makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
+    shells.append(shell)
     return shell
   }
 
@@ -299,6 +301,8 @@ final class MissionTeamFixture {
       conditionSnapshot: { [unowned self] in snapshot($0) },
       deliverPrompt: { target, line, _, _ in deliver(target, line) },
       cancelDispatch: { [unowned self] in dispatches.cancelIssuance(dispatchID: $0) })
+    let closer = makeCloser()
+    self.closer = closer
     let team = MissionTeamCommands(
       store: store, tasks: dispatches,
       launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
@@ -315,7 +319,7 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, closer: closer, clock: clock))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
@@ -323,6 +327,27 @@ final class MissionTeamFixture {
   }
 
   private var messages: MessageCommandHandler?
+  private(set) var closer: MissionCloser?
+  /// The reasons of the close confirmation for a pane.
+  var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]
+  var workflowRuns: [WorkflowRunSession] = []
+  /// The runs that a close cancelled, then the panes that it closed.
+  private(set) var ended: [UUID] = []
+
+  private func makeCloser() -> MissionCloser {
+    MissionCloser(
+      tasks: dispatches,
+      panes: { [unowned self] in
+        (openPanes + shells).map { .init(id: $0, maker: makers[$0], reasons: protected[$0] ?? []) }
+      },
+      runs: { [unowned self] in workflowRuns },
+      cancelRun: { [unowned self] in ended.append($0) },
+      closePane: { [unowned self] pane in
+        ended.append(pane)
+        shells.removeAll { $0 == pane }
+        close(pane)
+      })
+  }
 
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(

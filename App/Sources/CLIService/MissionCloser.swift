@@ -1,0 +1,135 @@
+import Foundation
+import ProwlCLIShared
+
+/// Closes a Mission in the store, then its workflow runs, then its panes (docs-ai 103.035).
+///
+/// No step suspends, so nothing can start between the check and the close.
+@MainActor
+struct MissionCloser {
+  struct Pane {
+    let id: UUID
+    /// False for a closed pane that Undo Close can bring back.
+    var isOpen = true
+    var maker: PaneMaker?
+    /// Why the close confirmation protects the pane. Empty for a pane that can close.
+    var reasons: [WorktreeProtectedPane.Reason] = []
+  }
+
+  let tasks: AgentDispatchStore
+  /// All panes of the app.
+  var panes: () -> [Pane] = { [] }
+  var runs: () -> [WorkflowRunSession] = { [] }
+  var cancelRun: (UUID) -> Void = { _ in }
+  var closePane: (UUID) -> Void = { _ in }
+
+  /// The panes and the workflow runs that end with a Mission.
+  struct Scope {
+    var panes: [(pane: Pane, member: String?)] = []
+    var runs: [UUID] = []
+
+    var openPanes: [UUID] { panes.map(\.pane).filter(\.isOpen).map(\.id) }
+  }
+
+  private func store() throws -> CoordinationStore {
+    guard let store = tasks.coordination else { throw CoordinationStore.Failure.database }
+    return store
+  }
+
+  // MARK: - What a close ends
+
+  /// The panes of the Mission, then the shell panes that its members made.
+  func scope(of mission: MissionRecord) throws -> Scope {
+    let store = try store()
+    let members = try store.missionMembers(of: mission.id)
+    func name(_ agentID: String?) -> String? { members.first { $0.agentID != nil && $0.agentID == agentID }?.name }
+    let own = try store.missionPanes(of: mission.id)
+    let all = panes()
+    var scope = Scope()
+    for id in own {
+      guard let pane = all.first(where: { $0.id == id }) else { continue }
+      let member: String? =
+        switch try store.missionPane(at: id) {
+        case .member(let member): member.name
+        case .other(_, let detail): name(MissionWorkflowPane(detail: detail)?.startedBy)
+        case .coordinator, .none: nil
+        }
+      scope.panes.append((pane, member))
+    }
+    func isMember(_ maker: PaneMaker?) -> Bool {
+      maker.map { name($0.agentID) != nil || own.contains($0.surfaceID) } == true
+    }
+    for pane in all where !own.contains(pane.id) && isMember(pane.maker) {
+      scope.panes.append((pane, name(pane.maker?.agentID)))
+    }
+    let closing = Set(scope.panes.map(\.pane.id))
+    scope.runs = runs().filter { session in
+      !session.run.status.isTerminal
+        && (isMember(session.maker) || !session.boundSurfaceIDs.isDisjoint(with: closing)
+          || session.run.context.sourcePaneID.map(closing.contains) == true)
+    }.map(\.run.id)
+    return scope
+  }
+
+  func openWork(of mission: MissionRecord, in scope: Scope) throws -> [MissionOpenWorkItem] {
+    try store().openWorkBeforeClose(of: mission.id)
+      + scope.runs.map { .init(kind: .workflow, id: $0.uuidString) }
+      + scope.panes.filter { !$0.pane.reasons.isEmpty }.map { pane, member in
+        .init(kind: .pane, member: member, id: pane.id.uuidString, reasons: pane.reasons)
+      }
+  }
+
+  // MARK: - Close
+
+  /// `prowl mission close`. It changes nothing while the Mission has open work.
+  func close(
+    _ id: String, by closer: MissionParent, clock: any Clock<Duration> = ContinuousClock()
+  ) async throws -> MissionClosePayload {
+    let store = try store()
+    func openWork() throws -> [MissionOpenWorkItem] {
+      guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
+      guard closer == .person || closer == mission.parent else {
+        throw CommandFailure(
+          CLIErrorCode.missionNotPermitted, "Only the agent that started this Mission, or the person, closes it.")
+      }
+      guard mission.state != .closed else { return [] }
+      guard mission.state != .starting else { throw MissionRefusal.wrongState(.starting) }
+      return try self.openWork(of: mission, in: scope(of: mission))
+    }
+    // The lead often works for some seconds after its report.
+    try await MissionOpenWork.wait(clock: clock) {
+      let work = try openWork()
+      return !work.isEmpty && work.allSatisfy { $0.kind == .pane && $0.reasons == [.agentActive] }
+    }
+    let work = try openWork()
+    guard work.isEmpty else {
+      throw CommandFailure(.missionOpenWork(work, advice: closer == .person ? Self.advice : Self.agentAdvice))
+    }
+    guard let mission = try store.mission(id: id), mission.state != .closed else {
+      return MissionClosePayload(mission: id, panes: [], replayed: true)
+    }
+    let closed = try end([mission], by: closer, actor: CoordinationStore.actor)
+    return MissionClosePayload(mission: id, panes: closed.map(\.uuidString), replayed: false)
+  }
+
+  /// The person closes the Missions with their open work, in the app. The children are before their parents.
+  func forceClose(_ missions: [MissionRecord]) throws {
+    _ = try end(missions, by: .person, actor: TaskParty.person.stored)
+  }
+
+  /// After the store, no launch that is in progress can open a pane in the Missions.
+  private func end(_ missions: [MissionRecord], by closer: MissionParent, actor: String) throws -> [UUID] {
+    let scopes = try missions.map(scope)
+    try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
+    scopes.flatMap(\.runs).forEach(cancelRun)
+    scopes.flatMap(\.panes).forEach { closePane($0.pane.id) }
+    return scopes.flatMap(\.openPanes)
+  }
+
+  private static let advice =
+    "Settle it first, or close the Mission with this work in Prowl: Close Missions… in the context menu of its worktree."
+
+  private static let agentAdvice =
+    "Settle it first. Decide the brief (prowl task accept, return or cancel) and answer the questions to you "
+    + "(prowl mission reply). The lead settles the other work: ask it with prowl mission assign lead. Only the person "
+    + "can close a Mission with open work, in Prowl: Close Missions… in the context menu of its worktree."
+}

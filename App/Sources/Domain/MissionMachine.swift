@@ -49,7 +49,7 @@ nonisolated enum MissionLimits {
 }
 
 nonisolated enum MissionRefusal: Error, Equatable {
-  case worktreeInUse([String])
+  case worktreeInUse([MissionRecord])
   case worktreeMissing
   /// Something else holds the worktree, for example an archive.
   case worktreeBusy(String)

@@ -61,7 +61,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .report, .card:
+    case .start, .assign, .report, .close, .card:
       break
     }
     guard let team else {
@@ -71,6 +71,7 @@ final class MissionCommandHandler: CommandHandler {
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
+    case .close(let id): return try RawJSON(encoding: await team.close(id, context: context))
     case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
     }
   }
@@ -141,6 +142,17 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
+  private static func worktreeInUse(_ missions: [MissionRecord]) -> String {
+    let users = missions.map { mission in
+      mission.state == .completed
+        ? "The Mission \(mission.id) is completed but not closed yet, so it keeps this worktree."
+        : "The Mission \(mission.id) uses this worktree. It is \(mission.state.rawValue)."
+    }
+    return users.joined(separator: " ")
+      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can choose "
+      + "Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
+  }
+
   private static func failure(_ refusal: MissionRefusal) -> CommandFailure {
     switch refusal {
     case .notFound:
@@ -148,11 +160,7 @@ final class MissionCommandHandler: CommandHandler {
         CLIErrorCode.missionNotFound,
         "No Mission has this ID. prowl mission status lists only those that are not closed.")
     case .worktreeInUse(let missions):
-      CommandFailure(
-        CLIErrorCode.missionWorktreeInUse,
-        "Mission \(missions.joined(separator: ", ")) keeps this worktree even when completed. "
-          + "Use --new-worktree, or ask the person to choose Close Missions in Prowl when archiving or deleting "
-          + "this worktree. Closing the Mission releases the worktree without removing it.")
+      CommandFailure(CLIErrorCode.missionWorktreeInUse, worktreeInUse(missions))
     case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:

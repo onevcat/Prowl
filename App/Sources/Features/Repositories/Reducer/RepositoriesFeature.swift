@@ -238,6 +238,7 @@ struct RepositoriesFeature {
     case requestArchiveWorktree(Worktree.ID, Repository.ID)
     case requestArchiveWorktrees([ArchiveWorktreeTarget])
     case archiveWorktreeConfirmed(Worktree.ID, Repository.ID, automatic: Bool = false)
+    case requestCloseWorktreeMissions([Worktree.ID])
     case closeWorktreeMissions(MissionProtection)
     case dismissMissionProtection
     /// Archives for a caller that waits (docs-ai 013.003): no alert and no toast, an alert

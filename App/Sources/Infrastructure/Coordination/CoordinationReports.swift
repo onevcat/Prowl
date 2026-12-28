@@ -54,13 +54,15 @@ nonisolated enum MissionReportFailure: Error, Equatable {
         code: CLIErrorCode.missionContextRequired,
         message: "Run this command in the pane of the lead of a Mission that is not closed.")
     case .openWork(let items):
-      Self.openWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
+      .missionOpenWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
     case .unsettled(let items):
-      Self.openWork(items, advice: "The result cannot be accepted before this work is settled or cancelled.")
+      .missionOpenWork(items, advice: "The result cannot be accepted before this work is settled or cancelled.")
     }
   }
+}
 
-  private static func openWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
+extension CommandError {
+  nonisolated static func missionOpenWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
     var message = "The Mission has open work: \(items.map(\.text).joined(separator: "; ")). \(advice)"
     if items.contains(where: { $0.kind == .question }) {
       // Nobody else can end it, and these members can be gone.
@@ -290,16 +292,6 @@ extension CoordinationStore {
     }
     // A coordinator is the root of a tree. Its other questions follow the tasks, as they do with no Mission.
     return isReport ? (Self.personID, nil) : nil
-  }
-
-  /// Runs in the transaction that closes the Mission.
-  func withdrawQuestions(ofMission missionID: String, actor: String) throws -> [TaskNotice] {
-    let rows = try database.run(
-      """
-      SELECT q.id FROM questions q JOIN mission_members m ON m.agent_id = q.asker
-      WHERE m.mission_id = ? AND q.state = 'open' ORDER BY q.rowid
-      """, [missionID])
-    return try rows.flatMap { try withdrawChain(from: question(id: $0[0]), actor: actor, caller: nil) }
   }
 
   private func reportingLead(at pane: UUID) throws -> (agentID: String, mission: MissionRecord) {

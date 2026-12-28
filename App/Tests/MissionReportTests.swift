@@ -159,7 +159,7 @@ struct MissionReportTests {
   @Test func aClosedMissionAsksNothing() throws {
     defer { cleanUp() }
     _ = try report(.approval, from: "alone")
-    try store.closeMission(id: "solo", actor: "app")
+    try store.closeMissions(["solo"], actor: "app")
     #expect(try store.needsYou().isEmpty)
     #expect(try store.question(id: "q").state == .withdrawn)
     #expect(throws: MissionReportFailure.notLead) { try report(.judgment, from: "alone", id: "q2") }

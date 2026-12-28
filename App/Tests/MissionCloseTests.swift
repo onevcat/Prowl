@@ -1,0 +1,262 @@
+import Clocks
+import ConcurrencyExtras
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// `prowl mission close` and the forced close of the person, with a real store.
+@MainActor
+struct MissionCloseTests {
+  /// `root` started a Mission whose lead gave `dev-1` a task.
+  private struct Team {
+    let fixture: MissionTeamFixture
+    let root: UUID
+    let lead: UUID
+    let dev: UUID
+    let mission: String
+    let brief: String
+    let task: String
+
+    @MainActor
+    init() async throws {
+      fixture = try MissionTeamFixture()
+      root = try fixture.openAgent("root")
+      let started = try await fixture.start(from: root)
+      (mission, brief) = (started.mission.id, try #require(started.brief))
+      lead = try fixture.pane(of: "lead", in: mission)
+      let assigned = try await fixture.assign("dev", "Write", from: lead)
+      (task, dev) = (assigned.task, try fixture.pane(of: "dev-1", in: mission))
+    }
+
+    @MainActor
+    func close(from pane: UUID?) async -> CommandResponse { await fixture.run(.close(id: mission), from: pane) }
+
+    /// The brief is accepted and no work is open.
+    @MainActor
+    func finish() async throws {
+      try await fixture.decideTask(task, by: dev, giver: lead)
+      _ = try await fixture.report("Done", from: lead)
+      try await fixture.decide(.accept, brief, assignment: 1, submission: 1, from: root)
+    }
+
+    @MainActor
+    func forceClose() throws {
+      let store = fixture.store
+      let missions = try store.missionTrees(of: [#require(try store.mission(id: mission))])
+      try #require(fixture.closer).forceClose(missions)
+    }
+  }
+
+  private func openWork(_ response: CommandResponse) throws -> [MissionOpenWorkItem] {
+    #expect(response.error?.code == CLIErrorCode.missionOpenWork)
+    let details = try #require(response.error?.details).decode(as: [String: [MissionOpenWorkItem]].self)
+    return try #require(details["open_work"])
+  }
+
+  private func run(source: UUID? = nil, maker: PaneMaker? = nil) throws -> WorkflowRunSession {
+    let definition = try #require(WorkflowDocumentParser.parse(WorkflowRunMachineTests.adversarialReview).definition)
+    let started = try WorkflowRunMachine.start(
+      WorkflowRunStartRequest(
+        definition: definition, runID: UUID(),
+        context: WorkflowRunContext(
+          scope: .user, definitionPath: nil,
+          worktree: WorkflowRunWorktree(id: "wt", name: "wt", branch: "b", path: "/w"), sourcePaneID: source),
+        bindings: [
+          "author": .current(WorkflowRunMachineTests.authorPane),
+          "reviewer": .launch(WorkflowRunMachineTests.reviewerProfile, pane: nil),
+        ]),
+      now: { Date(timeIntervalSince1970: 0) }, makeToken: { "T" })
+    let folder = URL(filePath: "/w")
+    var session = WorkflowRunSession(
+      run: started.machine.run,
+      worktree: Worktree(id: "wt", name: "wt", detail: "", workingDirectory: folder, repositoryRootURL: folder),
+      launchPlans: [:])
+    session.maker = maker
+    return session
+  }
+
+  // MARK: - A plain close
+
+  @Test func theParentClosesASettledMissionAndItsPanes() async throws {
+    let team = try await Team()
+    try await team.finish()
+    let shell = team.fixture.openShell(by: team.dev)
+    let other = team.fixture.openShell(by: team.root)
+    let closed = try await team.close(from: team.root).get(MissionClosePayload.self)
+    #expect(closed.panes == [team.lead, team.dev, shell].map(\.uuidString) && !closed.replayed)
+    #expect(team.fixture.ended == [team.lead, team.dev, shell] && !team.fixture.ended.contains(other))
+    #expect(try team.fixture.store.mission(id: team.mission)?.state == .closed)
+    // The parent closed it itself, so it needs no item.
+    #expect(try team.fixture.store.unreadInbox(for: "root").allSatisfy { $0.kind != .missionClosed })
+    let again = try await team.close(from: team.root).get(MissionClosePayload.self)
+    #expect(again.replayed && again.panes.isEmpty)
+    // The worktree is free.
+    _ = try await team.fixture.start(from: team.root)
+  }
+
+  @Test func onlyTheParentAndThePersonClose() async throws {
+    let team = try await Team()
+    try await team.finish()
+    let stranger = try team.fixture.openAgent("stranger")
+    for pane in [team.lead, team.dev, stranger] {
+      #expect(await team.close(from: pane).error?.code == CLIErrorCode.missionNotPermitted)
+    }
+    #expect(await team.close(from: nil).error?.code == CLIErrorCode.missionContextRequired)
+    let shell = team.fixture.openShell(by: team.lead)
+    #expect(await team.close(from: shell).error?.code == CLIErrorCode.missionBoundary)
+    #expect(
+      await team.fixture.run(.close(id: "none"), from: team.root).error?.code == CLIErrorCode.missionNotFound)
+    #expect(team.fixture.ended.isEmpty)
+
+    _ = try await team.close(from: team.fixture.person).get(MissionClosePayload.self)
+    let item = try #require(try team.fixture.store.unreadInbox(for: "root").last)
+    #expect(item.kind == .missionClosed && item.missionID == team.mission && item.wake)
+    #expect(try team.fixture.store.readInbox(id: item.id, for: "root")?.body == "")
+  }
+
+  @Test func aRefusedCloseListsAllOpenWorkAndChangesNothing() async throws {
+    let team = try await Team()
+    let fixture = team.fixture
+    let child = try await fixture.start(from: team.lead, place: .new(.init(repository: "repo"))).mission.id
+    let question = try fixture.store.ask(
+      id: "q", from: (team.lead, "Lead"), to: "dev", taskID: nil, text: "Which one?")
+    let asked = try fixture.store.reportQuestion(
+      id: "up", kind: .judgment, from: (team.lead, "Lead"), taskID: nil, text: "Which one?")
+    let session = try run(maker: PaneMaker(surfaceID: team.dev, agentID: "dev"))
+    fixture.workflowRuns = [session, try run()]
+    let shell = fixture.openShell(by: team.dev)
+    fixture.protected = [team.lead: [.agentActive], shell: [.longRunningCommand], team.root: [.agentActive]]
+
+    let response = await team.close(from: team.root)
+    #expect(
+      try openWork(response) == [
+        .init(kind: .task, id: team.brief, assignment: 1), .init(kind: .task, id: team.task, assignment: 1),
+        .init(kind: .question, member: "dev-1", id: question.id), .init(kind: .question, id: asked.receipt.id),
+        .init(kind: .child, id: child), .init(kind: .workflow, id: session.run.id.uuidString),
+        .init(kind: .pane, member: "lead", id: team.lead.uuidString, reasons: [.agentActive]),
+        .init(kind: .pane, member: "dev-1", id: shell.uuidString, reasons: [.longRunningCommand]),
+      ])
+    let message = try #require(response.error?.message)
+    #expect(message.contains("prowl task accept") && message.contains("Only the person can close"))
+    #expect(try fixture.store.mission(id: team.mission)?.state == .running && fixture.ended.isEmpty)
+    #expect(try fixture.store.question(id: "q").state == .open)
+  }
+
+  @Test func aCloseWaitsOnlyForATurn() async throws {
+    let team = try await Team()
+    try await team.finish()
+    team.fixture.protected = [team.lead: [.agentActive]]
+    let closing = Task { await team.close(from: team.root) }
+    for _ in 0..<3 {
+      await Task.megaYield()
+      await team.fixture.clock.advance(by: MissionOpenWork.turnPollInterval)
+    }
+    #expect(team.fixture.ended.isEmpty)
+    team.fixture.protected = [:]
+    await team.fixture.clock.advance(by: MissionOpenWork.turnPollInterval)
+    #expect(await closing.value.error == nil)
+    #expect(team.fixture.ended == [team.lead, team.dev])
+  }
+
+  // MARK: - A forced close
+
+  @Test func aForcedCloseEndsTheTreeWithItsWork() async throws {
+    let team = try await Team()
+    let fixture = team.fixture
+    let childStart = try await fixture.start(from: team.lead, place: .new(.init(repository: "repo")))
+    let child = childStart.mission.id
+    let childLead = try fixture.pane(of: "lead", in: child)
+    _ = try fixture.store.reportQuestion(
+      id: "up", kind: .judgment, from: (team.lead, "Lead"), taskID: nil, text: "Which one?")
+    let runs = [try run(source: childLead), try run(maker: PaneMaker(surfaceID: team.dev, agentID: "dev"))]
+    fixture.workflowRuns = runs
+    fixture.protected = [team.dev: [.agentActive]]
+    _ = try await fixture.report("Done", from: childLead)
+    let lines = fixture.typed.count
+
+    try team.forceClose()
+    #expect(fixture.ended == runs.map(\.run.id) + [childLead, team.lead, team.dev])
+    #expect(fixture.openPanes == [team.root])
+    for id in [team.mission, child] {
+      #expect(try fixture.store.mission(id: id)?.state == .closed)
+      #expect(try fixture.tasks(id).allSatisfy { $0.decision == .cancelled })
+    }
+    // A result stays the record of its task.
+    let states = try fixture.tasks(child).map(\.state) + fixture.tasks(team.mission).map(\.state)
+    #expect(states == [.completed, .abandoned, .abandoned])
+    #expect(fixture.dispatches.snapshot(dispatchID: team.task)?.binding?.task?.decision == .cancelled)
+    #expect(try fixture.store.question(id: "up").state == .withdrawn)
+    // The parent agent gets one item, and nothing goes to a member that closed.
+    await fixture.queue.flushAll()
+    #expect(try fixture.store.unreadInbox(for: "root").map(\.kind) == [.missionClosed])
+    #expect(fixture.typed.dropFirst(lines).allSatisfy { $0.pane == team.root })
+    // The closed records stay after a restart.
+    try fixture.restart()
+    #expect(try fixture.store.dispatch(id: team.task)?.binding?.task?.decision == .cancelled)
+  }
+
+  @Test func aCloseWithdrawsTheReturnQuestionOfACoordinator() async throws {
+    let team = try await Team()
+    let fixture = team.fixture
+    try await fixture.decideTask(team.task, by: team.dev, giver: team.lead)
+    for number in 1...3 {
+      _ = try await fixture.report("Try \(number)", from: team.lead)
+      try await fixture.decide(.return, team.brief, assignment: number, submission: number, from: team.root)
+    }
+    let asked = try #require(try fixture.store.needsYou().first)
+    #expect(asked.kind == .question(.returnLimit) && asked.agentID == "root")
+    // The question is open work, and nobody in the Mission must answer it.
+    fixture.protected = [:]
+    #expect(try openWork(await team.close(from: team.root)).contains(.init(kind: .question, id: asked.id)))
+    try team.forceClose()
+    #expect(try fixture.store.needsYou().isEmpty)
+    #expect(try fixture.store.question(id: asked.id).state == .withdrawn)
+  }
+
+  @Test func aLaunchInProgressCannotOpenAPaneAfterAForcedClose() async throws {
+    let team = try MissionTeamFixture()
+    let started = try await team.start(from: team.person)
+    let lead = try team.pane(of: "lead", in: started.mission.id)
+    team.holdsPreparations = true
+    let assigning = await team.runToPreparation(.assign(.init(target: "dev", prompt: "Write")), from: lead)
+    try #require(team.closer).forceClose([#require(try team.store.mission(id: started.mission.id))])
+    team.finishPreparation(succeeds: true)
+    #expect(await assigning.value.error != nil)
+    #expect(team.openPanes.isEmpty)
+  }
+
+  // MARK: - The list of the person
+
+  @Test func onlyNewWorkNeedsANewConfirmation() async throws {
+    let team = try await Team()
+    let fixture = team.fixture
+    let guardClient = MissionWorktreeGuard.checking(fixture.closer)
+    let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
+    fixture.protected = [team.lead: [.agentActive]]
+    let seen = try #require(try guardClient.protection(for: [worktree]))
+    #expect(seen.panes == [team.mission: [team.lead, team.dev]] && !seen.isUpdated)
+
+    let shell = fixture.openShell(by: team.dev)
+    fixture.protected[shell] = [.longRunningCommand]
+    let updated = try #require(try guardClient.close(seen))
+    #expect(updated.isUpdated && fixture.ended.isEmpty)
+    #expect(updated.openWork[team.mission]?.last?.member == "dev-1")
+
+    // Work that ended, or a different reason for the same pane, is no surprise.
+    fixture.protected = [shell: [.recentInput]]
+    #expect(try guardClient.close(updated) == nil)
+    #expect(fixture.ended == [team.lead, team.dev, shell])
+    #expect(try guardClient.protection(for: [worktree]) == nil)
+  }
+}
+
+extension MissionTeamFixture {
+  /// The holder answers its first assignment and the giver accepts.
+  fileprivate func decideTask(_ task: String, by holder: UUID, giver: UUID) async throws {
+    _ = try await run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: holder)
+      .get(DispatchCompleteCommandPayload.self)
+    try await decide(.accept, task, assignment: 1, submission: 1, from: giver)
+  }
+}
