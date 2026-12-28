@@ -55,6 +55,10 @@ above it: a question of the kind `return_limit`, with the reason and each earlie
   items have a type, so C3a can add a gate. Force passes only the check of the report.
 - The list comes from the store and from the live panes. A member that is gone does nothing, but its
   tasks and the questions that it asked or did not answer still count: a different member can wait for them. An item that repeats a listed task or question is not listed again.
+- A question whose two members are both gone blocks the result until one of them runs again, or the brief is
+  cancelled. The message of the refusal says so. This depends on B1c (#1345), which starts
+  a member again and comes to `main` before K4.
+- An item that a member did not read counts also for the lead: a reply that it did not read can change the result.
 - **A short wait.** A member often works for some seconds after its submission. When only the turns of members are
   open, the report waits for their end, and at most 10 seconds.
 - **A new task makes the result void** when its line reaches the member, in the transaction that records the delivery

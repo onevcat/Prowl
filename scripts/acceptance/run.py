@@ -2047,7 +2047,9 @@ class MissionReplay(InboxCommands):
         # The line to a member of a Mission also names its card.
         pointer = f"\x1b[200~[Prowl] Run prowl inbox read {item['id']}".encode()
         path = self.app.logs / self.panes[role] / "input"
-        wait_for(f"{role} got no {kind}", lambda: pointer in path.read_bytes())
+        # Prowl does not press Enter when the runner types after the paste, so wait for both.
+        line = re.compile(re.escape(pointer) + rb"[^\x1b]*\x1b\[201~\r")
+        wait_for(f"{role} got no {kind}", lambda: line.search(path.read_bytes()))
         self.state(role, "working")
         body = self.ask(role, "", "inbox", "read", item["id"])["body"]
         require(path.read_bytes().count(pointer) == 1, "The line came more than once")

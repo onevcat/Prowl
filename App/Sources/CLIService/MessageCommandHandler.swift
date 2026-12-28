@@ -180,7 +180,12 @@ final class MessageCommandHandler: CommandHandler {
       "Tracking a reply requires two inboxes. Use ordinary prowl message without --ask for information."
     guard context.callerProcessID != nil, let caller = resolveCaller(context),
       let agent = store.inboxOwner(at: caller.surfaceID)
-    else { return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox) }
+    else {
+      guard case .reply = action else { return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox) }
+      return failure(
+        code: CLIErrorCode.inboxContextRequired,
+        message: "Run this command in the pane of the agent that got the question. The person answers in the app.")
+    }
     let sender = AgentMessageLine.sender(senderLabel(caller))
     do {
       let receipt: QuestionReceipt

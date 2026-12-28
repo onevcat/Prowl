@@ -1,4 +1,6 @@
+import ComposableArchitecture
 import Foundation
+import GhosttyKit
 import ProwlCLIShared
 import Testing
 
@@ -314,5 +316,25 @@ struct MissionReportTests {
       #expect(try await !isRefused(id, from: nil))
     }
     #expect(try await !isRefused("x", from: "alone"))
+  }
+
+  /// The router of the app. Tests have the switch off, and the store has the records of an earlier launch with it on.
+  @Test(arguments: ["root", "lead", "dev", "alone"])
+  func withTheSwitchOffEachAgentCancelsATask(agent: String) async throws {
+    defer { cleanUp() }
+    try #require(!FeatureFlags.liveValue.missions)
+    let task = try give("lead", to: "dev")
+    let caller = CallerPane(worktreeID: "wt", surfaceID: try #require(panes[agent]))
+    let router = ProwlApp.makeCLICommandRouter(
+      appStore: Store(initialState: AppFeature.State()) { AppFeature() },
+      terminalManager: WorktreeTerminalManager(
+        runtime: GhosttyRuntime(), agentDispatchStore: AgentDispatchStore(coordination: store),
+        skipsSurfaceCreationForTesting: true),
+      agentSignalCallerResolver: { _ in caller })
+    let abandon = Command.agentsDispatchAbandon(DispatchAbandonInput(dispatchID: task, reason: "Stop"))
+    let response = await router.route(
+      CommandEnvelope(output: .json, command: abandon), context: CLICommandContext(callerProcessID: 42))
+    #expect(response.ok, "\(response.error?.message ?? "")")
+    #expect(try store.dispatch(id: task)?.record.state == .abandoned)
   }
 }

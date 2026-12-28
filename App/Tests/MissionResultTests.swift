@@ -105,7 +105,9 @@ struct MissionResultTests {
     _ = try store.ask(id: "up", from: (team.lead, "lead"), to: "root", taskID: nil, text: "Which place?")
     team.fixture.close(team.dev)
     let open = [MissionOpenWorkItem(kind: .question, member: "lead", id: "q")]
-    #expect(try openWork(await report(team)) == open)
+    let refused = await report(team)
+    #expect(try openWork(refused) == open)
+    #expect(refused.error?.message.contains("prowl message --withdraw <question-id>") == true)
     #expect(try await report(team, force: true).get(MissionReportPayload.self).openWork == open)
     #expect(try openWork(await accept(team)) == open)
     _ = try store.replyToQuestion(id: "q", by: "lead", sender: "lead", text: "Blue")
@@ -174,7 +176,9 @@ struct MissionResultTests {
     _ = try await report(team).get(MissionReportPayload.self)
     let next = try await team.fixture.assign("dev", "One more", from: team.lead).task
     // The old command changes nothing, and the parent has one notice that does not wake it.
-    #expect(await accept(team).error?.code == CLIErrorCode.taskStaleAssignment)
+    let stale = await accept(team).error
+    #expect(stale?.code == CLIErrorCode.taskStaleAssignment)
+    #expect(stale?.message.contains("This result is void") == true)
     let brief = try #require(try team.fixture.store.dispatch(id: team.brief))
     #expect(brief.record.state == .pending && brief.binding?.task?.assignment == 2)
     #expect(brief.binding?.task?.returns == 0)
@@ -187,8 +191,12 @@ struct MissionResultTests {
     try await settle(team, next)
     let second = try await report(team).get(MissionReportPayload.self)
     #expect(second.assignment == 2 && second.submission == 2)
-    #expect(await accept(team).error?.code == CLIErrorCode.taskStaleAssignment)
-    #expect(await accept(team, assignment: 2, submission: 2).ok)
+    #expect(await accept(team).error?.message.contains("This result is void") == true)
+    // A result that the parent returned is old, but not void.
+    try await team.fixture.decide(.return, team.brief, assignment: 2, submission: 2, from: team.root)
+    #expect(await accept(team, assignment: 2, submission: 2).error?.message.contains("void") == false)
+    _ = try await report(team).get(MissionReportPayload.self)
+    #expect(await accept(team, assignment: 3, submission: 3).ok)
   }
 
   @Test func aTaskThatDoesNotStartKeepsTheResult() async throws {
