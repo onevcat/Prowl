@@ -121,5 +121,8 @@ person, because only the app gives it.
   job, so the list does not have it.
 - The person answers questions and approvals only in the app. There is no CLI command, because an agent can
   type a command into a shell.
+- When a person types into a pane right after Prowl pasted the line of an item, Prowl does not press Enter and does not
+  paste that line again in this pane ([017](017-inbox.md#delivery)). If the person then clears the input box, a lead that
+  waits for a reply does not learn about it. The reply is still in its inbox.
 - An agent outside Missions can use a shell pane of the person to accept a result. The
   [boundaries](031-mission-boundaries.md#limits) do not restrict such an agent.
