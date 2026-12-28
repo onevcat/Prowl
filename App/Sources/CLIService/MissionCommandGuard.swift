@@ -1,0 +1,188 @@
+import Foundation
+import ProwlCLIShared
+
+/// The agent that made a pane with a command. A pane keeps it for its life, because the pane
+/// can outlive the agent. A pane that opens again after a restart has none: its ID is new, and
+/// the agents of the earlier process are gone.
+nonisolated struct PaneMaker: Sendable, Equatable {
+  let surfaceID: UUID
+  let agentID: String?
+
+  /// The agent whose command runs now. A new pane reads it.
+  @TaskLocal static var current: PaneMaker?
+}
+
+/// `isItself` is false for a pane that belongs to a Mission and is not the current pane of a member.
+nonisolated struct MissionPanePlace: Sendable, Equatable {
+  let party: MissionParty
+  var isItself = true
+}
+
+/// Applies `MissionSpeakerPolicy` to the commands that name a pane or use the authority of the
+/// caller. A workflow has its own check at its admission, where its roles are known.
+@MainActor
+struct MissionCommandGuard {
+  var resolveCaller: (CLICommandContext) -> CallerPane?
+  /// The place of a pane in a Mission. A member keeps its place when only the shell is left.
+  var place: (UUID) throws -> MissionPanePlace? = { _ in nil }
+  var memberWithID: (String) throws -> MissionParty? = { _ in nil }
+  var agentID: (UUID) -> String? = { _ in nil }
+  var hasAgent: (UUID) -> Bool
+  var maker: (UUID) -> PaneMaker? = { _ in nil }
+  /// The pane that a selector names, and all panes of its tab.
+  var resolve: (TargetSelector) -> (pane: UUID, tab: [UUID])?
+  /// The panes that `close` ends: one pane, or all panes of a tab.
+  var resolveClose: (TargetSelector) -> [UUID]
+
+  func caller(_ context: CLICommandContext) throws -> MissionCaller {
+    try identify(context).caller
+  }
+
+  /// The agent to record on the panes that this command makes.
+  func paneMaker(_ context: CLICommandContext) -> PaneMaker? {
+    if let identity = try? identify(context) { return identity.maker }
+    // The Mission records cannot be read. This pane can be the shell that a member left, so the new
+    // pane must not become a pane of the person.
+    guard let pane = resolveCaller(context)?.surfaceID else { return nil }
+    return maker(pane) ?? PaneMaker(surfaceID: pane, agentID: agentID(pane))
+  }
+
+  func refusal(for command: Command, context: CLICommandContext) -> MissionBoundaryRefusal? {
+    let checks = checks(for: command)
+    guard !checks.isEmpty else { return nil }
+    do {
+      let caller = try caller(context)
+      // The person is never refused, also when the records of the target cannot be read.
+      guard caller != .person else { return nil }
+      for (action, pane) in checks {
+        if let refusal = MissionSpeakerPolicy.refusal(action, from: caller, to: try pane.map(target)) {
+          return refusal
+        }
+      }
+      return nil
+    } catch {
+      return .init(
+        message: "Prowl cannot read its Mission records, so it cannot check this command: "
+          + error.localizedDescription)
+    }
+  }
+
+  // MARK: - Who
+
+  private func identify(_ context: CLICommandContext) throws -> (caller: MissionCaller, maker: PaneMaker?) {
+    if context.origin == .remoteMirror { return (.person, nil) }
+    guard let pane = resolveCaller(context)?.surfaceID else { return (.unknown, nil) }
+    let place = try place(pane)
+    if let place, place.isItself { return itself(place.party, at: pane) }
+    let maker = maker(pane)
+    // An agent that a member started in its own shell pane is still inside the limits of that member.
+    if let maker, let party = try party(of: maker), party.membership != nil {
+      return (.agent(party, isItself: false), maker)
+    }
+    if let place { return (.agent(place.party, isItself: false), PaneMaker(surfaceID: pane, agentID: nil)) }
+    if hasAgent(pane) { return itself(.init(agentID: agentID(pane)), at: pane) }
+    if let maker, let party = try party(of: maker) { return (.agent(party, isItself: false), maker) }
+    return (.person, nil)
+  }
+
+  private func itself(_ party: MissionParty, at pane: UUID) -> (MissionCaller, PaneMaker?) {
+    (.agent(party, isItself: true), PaneMaker(surfaceID: pane, agentID: party.agentID))
+  }
+
+  private func party(of maker: PaneMaker) throws -> MissionParty? {
+    try place(maker.surfaceID)?.party ?? maker.agentID.flatMap(memberWithID) ?? MissionParty(agentID: maker.agentID)
+  }
+
+  private func target(_ pane: UUID) throws -> MissionTarget {
+    let maker = try maker(pane).flatMap(party(of:))
+    if let place = try place(pane) { return .init(party: place.party, maker: maker) }
+    guard hasAgent(pane) else { return .init(party: nil, maker: maker) }
+    // An agent in a pane that a member made, for example a role of its workflow.
+    let mission = maker?.membership.map { MissionMembership(missionID: $0.missionID) }
+    return .init(party: .init(agentID: agentID(pane), membership: mission), maker: maker)
+  }
+
+  // MARK: - What
+
+  /// The switch has no default: a new command must state what it does to a Mission.
+  private func checks(for command: Command) -> [(MissionSpeakerAction, UUID?)] {
+    switch command {
+    case .send(let input):
+      return on(input.selector, .type)
+    case .key(let input):
+      return on(input.selector, .type)
+    case .agentsInput(let input):
+      return on(.pane(input.pane), .type)
+    case .agentsDispatch(let input):
+      return on(.pane(input.pane), .dispatch)
+    case .message(let input):
+      return checks(for: input)
+    case .create(let input):
+      return input.launch == nil ? [] : [(.startAgent, nil)]
+    case .agentsResume:
+      return [(.startAgent, nil)]
+    case .close(let input):
+      return resolveClose(input.selector).map { (.close, $0) }
+    case .tab(let input):
+      return input.action == .close ? (resolve(input.selector)?.tab ?? []).map { (.close, $0) } : []
+    case .pane(let input):
+      return on(input.selector, .close)
+    case .agentsDispatchComplete:
+      return [(.task, nil)]
+    case .task(let input):
+      return checks(for: input)
+    case .mission, .open, .list, .agents, .agentsRead, .agentsSignal, .agentsHook, .agentsDispatchAbandon, .agentsWait,
+      .inbox, .eventsExport, .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate, .projectsSuggest,
+      .projectsResolve, .projectsAdd, .foldersList, .worktreeCreate, .worktreeArchive, .worktreeList, .focus,
+      .read, .workflow, .canvas:
+      return []
+    }
+  }
+
+  private func checks(for input: MessageInput) -> [(MissionSpeakerAction, UUID?)] {
+    switch input.question {
+    case nil: on(.pane(input.pane), .message)
+    case .ask(let pane, _): on(.pane(pane), .message)
+    case .reply, .withdraw, .forward: []
+    }
+  }
+
+  private func checks(for input: TaskInput) -> [(MissionSpeakerAction, UUID?)] {
+    switch input.action {
+    case .read: []
+    case .done, .fail, .accept, .return, .cancel: [(.task, nil)]
+    case .move: [(.task, nil)] + on(input.destination.map { .pane($0) }, .moveTask)
+    }
+  }
+
+  /// The command itself reports a target that does not exist.
+  private func on(_ selector: TargetSelector?, _ action: MissionSpeakerAction) -> [(MissionSpeakerAction, UUID?)] {
+    selector.flatMap(resolve).map { [(action, $0.pane)] } ?? []
+  }
+}
+
+extension CoordinationStore {
+  func missionPlace(at pane: UUID) throws -> MissionPanePlace? {
+    switch try missionPane(at: pane) {
+    case .member(let member):
+      // The pane of an earlier launch keeps the limits of the member, and only its current pane acts for it.
+      return .init(party: try party(of: member), isItself: member.pane == pane)
+    case .other(let missionID, _):
+      return .init(
+        party: .init(agentID: inboxOwner(at: pane), membership: .init(missionID: missionID)), isItself: false)
+    case .coordinator, .none:
+      return nil
+    }
+  }
+
+  func missionParty(agentID: String) throws -> MissionParty? {
+    try missionMember(agentID: agentID).map(party(of:))
+  }
+
+  private func party(of member: MissionMember) throws -> MissionParty {
+    let parentAgentID: String? = if case .agent(let id) = try missionParent(of: member.missionID) { id } else { nil }
+    return .init(
+      agentID: member.agentID,
+      membership: .init(missionID: member.missionID, isLead: member.isLead, parentAgentID: parentAgentID))
+  }
+}

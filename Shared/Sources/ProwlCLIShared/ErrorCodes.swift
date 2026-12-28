@@ -54,6 +54,8 @@ nonisolated public enum CLIErrorCode {
   public static let dispatchPending = "DISPATCH_PENDING"
   /// Another delivery is in flight, or interactive input is protected.
   public static let dispatchTargetBusy = "DISPATCH_TARGET_BUSY"
+  /// The caller cannot act on this pane, because one of them is in a Mission.
+  public static let missionBoundary = "MISSION_BOUNDARY"
   public static let blockerUnreadable = "BLOCKER_UNREADABLE"
   public static let sessionUnresolved = "SESSION_UNRESOLVED"
   public static let resultNotFound = "RESULT_NOT_FOUND"

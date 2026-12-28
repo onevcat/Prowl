@@ -190,8 +190,7 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   the target is a member. It covers each path: `prowl send`, `prowl key`, `prowl agents
   dispatch`, the socket command `agents.input`, messages, tasks, reports, and a workflow that
   names a pane as a role. `prowl read` and `prowl agents read` stay open for diagnosis, and
-  `prowl mission notes` reads the notes of each Mission of the same tree (see Notes). A shell
-  pane with no agent is not in the policy.
+  `prowl mission notes` reads the notes of each Mission of the same tree (see Notes).
 
   | Sender → target | Result |
   | --- | --- |
@@ -202,7 +201,10 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   | The parent → the lead, and the lead → the parent (a coordinator too) | Tasks and replies down, reports up; nothing else |
   | A member → each other agent: a member of another Mission, a different coordinator, an agent in no Mission | Refused |
   | Each other agent, or a caller that Prowl cannot identify → a member | Refused. Prowl does not assume that an unknown caller is the person |
-  | A member starts an agent with `prowl create` | Refused; the error names `mission assign` and `mission start`. Otherwise the limits and the close of the Mission do not see that agent |
+  | A member → a shell pane with no agent, with `prowl send` or `prowl key` | Allowed only into a pane that the member made. A command that it types into a shell of the person would run as the person |
+  | A member starts an agent with `prowl create` or `prowl agents resume` | Refused; the error names `mission assign` and `mission start`. Otherwise the limits and the close of the Mission do not see that agent |
+  | A pane that a member made, with or without an agent → each target | The limits of the member, and none of its authority: it does not speak, start an agent, or settle a task. A pane of a workflow uses `workflow deliver` and the read commands |
+  | The person, with the CLI in a Prowl pane that has no agent → a task | `task accept` and `task return` of a result are allowed. An answer to a Needs You item, an approval, and the answer after a third return are not: they are in the app and on the phone, and no CLI command does them |
 
 - **A pane has the identity of its maker.** A pane that an agent makes (a tab, a split, a pane
   of a workflow) acts for that agent in the policy, also when it holds only a shell. Otherwise a
@@ -867,6 +869,8 @@ Mission runs normally; a drill-down does not leave the view.
   about a task also excuses the task that it serves. The return limit counts returns, not submissions.
 - 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a
   decision and a buffered hook from current evidence.
+- 2026-12-29 — [Mission boundaries](031-mission-boundaries.md) (B1b, #1339). The policy table has the rows for a shell
+  pane, a pane that a member made, and the CLI of the person.
 - 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#1338). The tables, the states, the limits and the
   registration of Missions, with `mission status` and `mission log`, behind a switch that is off. No command
   starts a Mission yet.
