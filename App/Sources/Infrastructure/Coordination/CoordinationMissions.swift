@@ -36,7 +36,8 @@ extension CoordinationStore {
     if let refusal = worktreeRefusal(worktree) { throw refusal }
 
     let now = Date()
-    let lead = MissionLaunch(id: UUID().uuidString, missionID: request.id, memberID: UUID().uuidString)
+    let lead = MissionLaunch(
+      id: UUID().uuidString, missionID: request.id, memberID: UUID().uuidString, memberName: MissionSeat.lead)
     let protocolBody = request.protocolText.map { _ in UUID().uuidString }
     guard
       let body = String(
@@ -160,18 +161,20 @@ extension CoordinationStore {
       for place in places {
         try requireLivePlace()
         let memberID: String?
+        var memberName: String?
         var detail = ""
         switch place {
-        case .member(let seat): memberID = try addMember(seat: seat, to: mission)
+        case .member(let seat): (memberID, memberName) = try addMember(seat: seat, to: mission)
         case .relaunch(let id):
           guard let member = try missionMembers(of: missionID).first(where: { $0.id == id }) else {
             throw MissionRefusal.notFound
           }
           guard member.state == .gone else { throw MissionRefusal.memberNotGone }
-          memberID = id
+          (memberID, memberName) = (id, member.name)
         case .pane(let text): (memberID, detail) = (nil, text)
         }
-        let launch = MissionLaunch(id: UUID().uuidString, missionID: missionID, memberID: memberID)
+        let launch = MissionLaunch(
+          id: UUID().uuidString, missionID: missionID, memberID: memberID, memberName: memberName)
         try insertLaunch(launch, detail: detail)
         launches.append(launch)
       }
@@ -271,7 +274,7 @@ extension CoordinationStore {
     guard live < MissionLimits.live else { throw MissionRefusal.liveLimit }
   }
 
-  private func addMember(seat: String, to mission: MissionRecord) throws -> String {
+  private func addMember(seat: String, to mission: MissionRecord) throws -> (id: String, name: String) {
     guard seat != MissionSeat.lead, mission.seats.contains(where: { $0.name == seat }) else {
       throw MissionRefusal.unknownSeat(seat)
     }
@@ -279,9 +282,9 @@ extension CoordinationStore {
     guard names.count < MissionLimits.members else { throw MissionRefusal.memberLimit }
     var number = 1
     while names.contains("\(seat)-\(number)") { number += 1 }
-    let id = UUID().uuidString
-    try insertMember(id: id, of: mission.id, name: "\(seat)-\(number)", seat: seat)
-    return id
+    let (id, name) = (UUID().uuidString, "\(seat)-\(number)")
+    try insertMember(id: id, of: mission.id, name: name, seat: seat)
+    return (id, name)
   }
 
   private func insertMember(id: String, of missionID: String, name: String, seat: String, agentID: String = "") throws {

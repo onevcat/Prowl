@@ -47,6 +47,15 @@ extension CoordinationStore {
     try setState(state, of: id, actor: actor)
   }
 
+  /// A task that never reached its member goes away. When it had started a completed Mission again, the Mission is
+  /// completed as before: its last brief is then an accepted one.
+  func undoMissionTask(in missionID: String, actor: String) throws {
+    guard try mission(id: missionID)?.state == .running,
+      try lastBrief(of: missionID)?.binding?.task?.decision == .accepted
+    else { return }
+    try setState(.completed, of: missionID, actor: actor)
+  }
+
   /// Records the first delivery or the first read of each assignment.
   func missionTaskEvent(_ kind: String, id: String, actor: String) throws {
     let last = try database.run(

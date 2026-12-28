@@ -124,8 +124,8 @@ the identity of the person. The person can decide on each brief, also on one tha
 that a lead gave.
 
 **The empty brief.** The person can start a team with no brief and type into the pane of the lead. The first
-`assign` or `report` of the lead then opens a brief with a fixed text. If that command fails, the brief goes away
-again. So the result has the same submissions and decisions as each other result, and a wait of the lead holds no
+`assign` or `report` of the lead then opens a brief with a fixed text. Two commands can share it. If all commands
+that use it fail, the brief goes away again, and a completed Mission stays completed. So the result has the same submissions and decisions as each other result, and a wait of the lead holds no
 task.
 
 A repeated `report` after the acceptance returns the first receipt. Without this rule, a retry with a lost answer
@@ -137,9 +137,11 @@ would open a new brief.
 
 1. Prepare the Profile launch. This step can suspend.
 2. Make the task. The open brief can change during step 1, so this is after it.
+   A brief that ended meanwhile refuses the start.
 3. Open the pane, bind the task, then bind the place of the member.
 
-A failure in any step removes the pane, the task and the place. A failed start of a Mission keeps a new worktree,
+A repeated `mission start` with the same ID is refused until the first one has its answer. A failure in any step
+removes the pane, the task and the place. A failed start of a Mission keeps a new worktree,
 because a setup script can have left work in it. The message names its path.
 
 ## The protocol card

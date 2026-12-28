@@ -97,7 +97,7 @@ final class MissionCommandHandler: CommandHandler {
   private static func failure(_ refusal: MissionRefusal) -> CommandFailure {
     switch refusal {
     case .notFound:
-      CommandFailure(CLIErrorCode.missionNotFound, "No Mission has this ID. Run prowl mission status to list them.")
+      CommandFailure(CLIErrorCode.missionNotFound, "No Mission has this ID. prowl mission status lists only those that are not closed.")
     case .worktreeInUse(let missions):
       CommandFailure(
         CLIErrorCode.missionWorktreeInUse,

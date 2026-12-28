@@ -26,8 +26,12 @@ final class MissionTeamCommands {
   private let tasks: AgentDispatchStore
   private let launcher: MissionLauncher
   private let environment: Environment
-  /// Requests that did not register their Mission yet.
+  /// Starts without an answer. Each of them can still fail and remove its Mission.
   private var starting: Set<String> = []
+  /// The number of actions of a lead that need a brief now.
+  private var briefUsers: [String: Int] = [:]
+  /// Briefs that an action opened, while no action with them succeeded.
+  private var unusedBriefs: Set<String> = []
 
   init(store: CoordinationStore, tasks: AgentDispatchStore, launcher: MissionLauncher, environment: Environment) {
     self.store = store
@@ -45,12 +49,14 @@ final class MissionTeamCommands {
     guard parent == .person || input.brief != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "An agent must give the lead a brief. Use --brief.")
     }
+    guard starting.insert(input.id).inserted else {
+      throw CommandFailure(CLIErrorCode.missionStateConflict, "This start is not complete. Try again in a moment.")
+    }
+    defer { starting.remove(input.id) }
     if let mission = try store.mission(id: input.id) {
       guard mission.parent == parent else { throw MissionRefusal.duplicateID }
       return try payload(mission)
     }
-    guard starting.insert(input.id).inserted else { throw MissionRefusal.duplicateID }
-    defer { starting.remove(input.id) }
     let profiles = try input.seats.map { seat in (seat: seat.name, profile: try profile(seat.profile)) }
     guard let leadProfile = profiles.first(where: { $0.seat == MissionSeat.lead })?.profile else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
@@ -202,10 +208,9 @@ final class MissionTeamCommands {
   ) async throws -> MissionAssignPayload {
     let profile = try profile(seat.profileID)
     let worktree = try environment.resolveWorktree(mission.worktree.id).get()
-    guard let place = try store.reserve([.member(seat: seat.name)], in: mission.id).first else {
-      throw MissionRefusal.launchEnded
-    }
-    let name = try store.missionMembers(of: mission.id).first { $0.id == place.memberID }?.name ?? seat.name
+    guard let place = try store.reserve([.member(seat: seat.name)], in: mission.id).first,
+      let name = place.memberName
+    else { throw MissionRefusal.launchEnded }
     let launched = try await launcher.launch(
       .init(
         place: place, mission: mission, member: .init(name: name, seat: seat.name), profile: profile,
@@ -273,25 +278,36 @@ final class MissionTeamCommands {
   }
 
   private func memberTask(of mission: MissionRecord, lead: MissionMember, pane: UUID) throws -> MissionTask {
-    MissionTask(
-      missionID: mission.id, giver: .pane(pane), giverAgentID: lead.agentID,
-      serves: try store.currentBrief(of: mission.id)?.record.id)
+    // The parent can cancel the brief while the member starts.
+    guard let brief = try store.currentBrief(of: mission.id) else {
+      throw CommandFailure(CLIErrorCode.missionStateConflict, "The brief of the Mission ended, so the task has no use.")
+    }
+    return MissionTask(
+      missionID: mission.id, giver: .pane(pane), giverAgentID: lead.agentID, serves: brief.record.id)
   }
 
   /// The person can give work to the lead by typing. The first action of the lead then opens a brief with no text,
-  /// so its result has the same decision as each other result. When the action fails, the brief goes away again.
+  /// so its result has the same decision as each other result. When each action that uses the brief fails, the brief
+  /// goes away again.
   private func withBrief<Value>(
     of mission: MissionRecord, lead: MissionMember, pane: UUID, _ action: () async throws -> Value
   ) async throws -> Value {
-    guard try store.currentBrief(of: mission.id) == nil else { return try await action() }
-    guard let target = livePane(of: lead) else { throw unavailable(lead.name, state: lead.state) }
-    let opened = try issue(try brief(of: mission), body: Self.emptyBrief, at: target)
+    let id: String
+    if let open = try store.currentBrief(of: mission.id) {
+      id = open.record.id
+    } else {
+      guard let target = livePane(of: lead) else { throw unavailable(lead.name, state: lead.state) }
+      id = try issue(try brief(of: mission), body: Self.emptyBrief, at: target).record.id
+      unusedBriefs.insert(id)
+    }
+    briefUsers[id, default: 0] += 1
+    defer { briefUsers[id] = briefUsers[id].flatMap { $0 > 1 ? $0 - 1 : nil } }
     do {
-      return try await action()
+      let value = try await action()
+      unusedBriefs.remove(id)
+      return value
     } catch {
-      // Another action of the lead can use the brief already.
-      let isUsed = try store.missionTasks(of: mission.id).contains { $0.binding?.task?.serves == opened.record.id }
-      if !isUsed { tasks.cancelIssuance(dispatchID: opened.record.id) }
+      if briefUsers[id] == 1, unusedBriefs.remove(id) != nil { tasks.cancelIssuance(dispatchID: id) }
       throw error
     }
   }

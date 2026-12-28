@@ -132,6 +132,8 @@ nonisolated struct MissionLaunch: Equatable {
   let missionID: String
   /// Nil for a pane that is not of a member.
   let memberID: String?
+  /// The name of the member, such as `dev-1`.
+  var memberName: String?
 }
 
 nonisolated enum MissionPlace: Equatable {

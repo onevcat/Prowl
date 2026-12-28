@@ -293,9 +293,13 @@ final class CoordinationStore {
   private func removeCancelledDispatch(id: String, body: String?) throws {
     var withdrawals: [TaskNotice] = []
     try database.transaction {
+      let mission = try database.run(
+        "SELECT coalesce(json_extract(binding, '$.task.mission'), '') FROM dispatches WHERE id = ?", [id]
+      ).first?.first
       try database.run("DELETE FROM dispatches WHERE id = ? AND state = 'pending'", [id])
       try requireChange()
       try event("dispatch.cancelled", id: id, actor: Self.actor)
+      if let mission, !mission.isEmpty { try undoMissionTask(in: mission, actor: Self.actor) }
       withdrawals = try withdrawQuestions(taskID: id, actor: Self.actor)
     }
     cancelledDispatches.remove(id)

@@ -109,6 +109,21 @@ struct MissionTeamTests {
     #expect(await team.run(.start(request), from: team.person).error?.code == CLIErrorCode.missionStateConflict)
   }
 
+  @Test(arguments: [true, false])
+  func aRepeatedStartGetsNoAnswerBeforeTheFirstOne(succeeds: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let request = team.request()
+    team.holdsPreparations = true
+    let first = await team.runToPreparation(.start(request), from: parent)
+    #expect(await team.run(.start(request), from: parent).error?.code == CLIErrorCode.missionStateConflict)
+    team.finishPreparation(succeeds: succeeds)
+    #expect(await first.value.ok == succeeds)
+    team.holdsPreparations = false
+    let again = try await team.run(.start(request), from: parent).get(MissionStartPayload.self)
+    #expect(again.mission.state == .running && team.launches.count == 1)
+  }
+
   // MARK: - Assign
 
   @Test func theFirstTaskStartsAMemberAndTheNextOneGoesToIt() async throws {
@@ -184,6 +199,56 @@ struct MissionTeamTests {
     team.fault = nil
     _ = try await team.assign("dev", "Write", from: lead)
     #expect(try team.tasks(mission.id).map(\.brief) == [true, false])
+  }
+
+  @Test(arguments: [[false, true], [true, false], [false, false]])
+  func twoStartsShareTheEmptyBrief(results: [Bool]) async throws {
+    let team = try MissionTeamFixture()
+    let request = team.request(seats: ["lead": "P", "dev": "P", "tester": "P"], brief: nil)
+    let mission = try await team.run(.start(request), from: team.person).get(MissionStartPayload.self).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    team.holdsPreparations = true
+    let dev = await team.runToPreparation(.assign(.init(target: "dev", prompt: "Write")), from: lead)
+    let tester = await team.runToPreparation(.assign(.init(target: "tester", prompt: "Test")), from: lead)
+    team.finishPreparation(succeeds: results[0])
+    #expect(await dev.value.ok == results[0])
+    team.finishPreparation(succeeds: results[1])
+    #expect(await tester.value.ok == results[1])
+    let tasks = try team.store.missionTasks(of: mission).compactMap { $0.binding?.task }
+    let brief = try team.store.currentBrief(of: mission)?.record.id
+    #expect((brief != nil) == results.contains(true))
+    #expect(tasks.filter { $0.isBrief != true }.map(\.serves) == results.filter(\.self).map { _ in brief })
+  }
+
+  @Test func aTaskIsRefusedWhenItsBriefEndsDuringTheStart() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let payload = try await team.start(from: parent)
+    let lead = try team.pane(of: "lead", in: payload.mission.id)
+    team.holdsPreparations = true
+    let assign = await team.runToPreparation(.assign(.init(target: "dev", prompt: "Write")), from: lead)
+    let cancel = TaskInput(action: .cancel, id: try #require(payload.brief), assignment: 1)
+    #expect(await team.run(cancel, from: parent).error == nil)
+    team.finishPreparation(succeeds: true)
+    #expect(await assign.value.error?.code == CLIErrorCode.missionStateConflict)
+    #expect(try team.tasks(payload.mission.id).count == 1 && team.launches.count == 1)
+    #expect(try team.store.missionMembers(of: payload.mission.id).map(\.name) == ["lead"])
+  }
+
+  @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch, .bindTask])
+  func aFailedTaskLeavesACompletedMissionCompleted(_ fault: MissionTeamFixture.Fault) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let result = try await team.report("Done", from: lead)
+    try await team.decide(.accept, result.task, assignment: 1, submission: 1, from: team.person)
+    team.fault = fault
+    #expect(await team.run(.assign(.init(target: "dev", prompt: "More")), from: lead).error != nil)
+    #expect(try team.store.mission(id: mission)?.state == .completed)
+    #expect(try team.tasks(mission).count == 1)
+    team.fault = nil
+    _ = try await team.assign("dev", "More", from: lead)
+    #expect(try team.store.mission(id: mission)?.state == .running)
   }
 
   // MARK: - Report

@@ -24,6 +24,9 @@ final class MissionTeamFixture {
   let person = UUID()
   var fault: Fault?
   var undetected: Set<UUID> = []
+  /// Holds each preparation until `finishPreparation`.
+  var holdsPreparations = false
+  private var preparations: [CheckedContinuation<Bool, Never>] = []
   private(set) var launches: [CLIProfileLaunchRequest] = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
@@ -158,6 +161,18 @@ final class MissionTeamFixture {
     }
   }
 
+  /// Runs a command until its launch waits in the preparation.
+  func runToPreparation(_ input: MissionInput, from pane: UUID) async -> Task<CommandResponse, Never> {
+    let count = preparations.count
+    let task = Task { await run(input, from: pane) }
+    for _ in 0..<1_000 where preparations.count == count { await Task.yield() }
+    #expect(preparations.count == count + 1)
+    return task
+  }
+
+  /// Ends the oldest preparation.
+  func finishPreparation(succeeds: Bool) { preparations.removeFirst().resume(returning: succeeds) }
+
   // MARK: - State
 
   func tasks(_ mission: String) throws -> [MissionStatusTask] {
@@ -274,7 +289,11 @@ final class MissionTeamFixture {
 
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(
-      prepare: { [unowned self] in fault == .prepare ? .failure(.createFailed("No home")) : .success($0) },
+      prepare: { [unowned self] request in
+        var succeeds = fault != .prepare
+        if holdsPreparations { succeeds = await withCheckedContinuation { preparations.append($0) } }
+        return succeeds ? .success(request) : .failure(.createFailed("No home"))
+      },
       launch: { [unowned self] request in
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
