@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| **Status** | Planned |
+| **Status** | In progress. Release 1 shipped in v2026.12.27 and is accepted (G1). Releases 2 to 5 are planned; the next slice is B1a |
 | **Anchor date** | 2026-12-20 |
-| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place), #1257 (A3), #1258 (A9), #1262 (T2), #1264 (A4a), #1267 (A1c), #1268 (scenario harness), #1272 (A4b), #1274 (A8), #1275 (A4c part 1), #1277 (A7), #1278 (A4c part 2), #1281 (A5a part 1), #1287 (A5a part 2), #1289 (A5a part 3), #1292 (T3 part 1), #1293 (A5b part 1), #1299 (submission notices), #1301 (A5b part 2), #1304 (review evidence), #1307 (A5c part 1), #1310 (A5c part 2), #1314 (A6b part 1), #1315 (A6b part 2), #1319 (suspended agents), #1324 (interrupted tasks), #1327 (recovery counts); slices in [slices.md](slices.md) |
+| **Primary PRs** | #1251 (this plan), #1256 (a team as a lasting place). The PRs of each slice are in the **Status** column of [slices.md](slices.md) |
 | **Related** | [053-agent-profiles](../053-agent-profiles/000-plan.md), [063-agent-workflows](../063-agent-workflows/000-plan.md), [064-agent-completion-signals](../064-agent-completion-signals/000-plan.md), [090-agent-composer-adapters](../090-agent-composer-adapters/000-plan.md), [100-merged-worktree-cleanup](../100-merged-worktree-cleanup/000-plan.md), [101-portable-config-directory](../101-portable-config-directory/000-plan.md), [102-config-sync-command](../102-config-sync-command/000-plan.md), `docs/components/cli.md`, `docs/components/workflows.md` |
 
 This entry has four more files:
@@ -847,7 +847,9 @@ Mission runs normally; a drill-down does not leave the view.
 - How a workflow role binds to a member of the Mission (for example the reviewer seat) and
   not to a new pane. See slice C3d in [slices.md](slices.md).
 - How does each runtime show a turn that ends with an error (a usage limit), and can Prowl
-  tell it from a normal end?
+  tell it from a normal end? Answered for Claude Code in
+  [022](022-nudges.md#what-each-runtime-shows). Codex showed no such signal, and most other
+  runtimes are not measured.
 - The exact table schema. The slice that adds the store defines it.
 - Do members write and read notes with only the card as their guide? The live run of release 3
   records how often they do, and the card and the guide change from that.
@@ -860,6 +862,11 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-28 — Release 1 is accepted (G1), and the size estimate is made again from its real cost. See
+  [slices.md](slices.md#release-1--building-blocks).
+- 2026-12-27 — Drafts in agents whose input box Prowl cannot read (#1333). Prowl estimates a draft from the
+  local input, and automatic lines wait in the queue while there is one. The rule and its limits are in the
+  [message contract](../013-prowl-cli/contracts/message.md).
 - 2026-12-24 — [Agents that stopped at quit](028-stopped-agents-notice.md) (#1326). After a launch, the Active
   Agents panel tells how many agents stopped with the last quit. Since 2026-12-27 a person can resume them there.
 - 2026-12-24 — [Startup prompts, part 2](025-resume-startup-prompt.md#part-2-a-resume-that-timed-out-keeps-its-pane) (#1325).
