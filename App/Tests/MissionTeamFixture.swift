@@ -1,0 +1,330 @@
+import Clocks
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// The commands of a team in one process. The launcher makes a pane ID and the record of its agent.
+@MainActor
+final class MissionTeamFixture {
+  enum Fault: String, Sendable {
+    case prepare, launch, bindTask, noRecord
+  }
+
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  private(set) var store: CoordinationStore
+  private(set) var dispatches: AgentDispatchStore
+  private(set) var queue: HeldMessageQueue
+  private var missions: MissionCommandHandler?
+  private var taskHandler: TaskCommandHandler?
+  private var worktrees: [Worktree] = []
+  private let profile: AgentProfile
+
+  let person = UUID()
+  var fault: Fault?
+  var undetected: Set<UUID> = []
+  private(set) var launches: [CLIProfileLaunchRequest] = []
+  private(set) var typed: [(pane: UUID, line: String)] = []
+  private(set) var createdWorktrees: [String] = []
+  /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
+  private var agents: [(pane: UUID, agentID: String?)] = []
+
+  var openPanes: [UUID] { agents.map(\.pane) }
+
+  init(runtime: AgentProfileRuntime = .stub) throws {
+    profile = AgentProfile(name: "P", runtime: runtime)
+    store = try CoordinationStore(baseDirectory: root)
+    dispatches = AgentDispatchStore(coordination: store)
+    queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
+    worktrees = [try makeWorktree("one")]
+    connect()
+  }
+
+  deinit {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  /// Quits and starts the app: no pane survives.
+  func restart() throws {
+    (missions, taskHandler, messages) = (nil, nil, nil)
+    agents = []
+    // The store is the owner of the folder, so the old one must go first.
+    let empty = root.appending(path: "none")
+    store = try CoordinationStore(baseDirectory: empty)
+    dispatches = AgentDispatchStore(coordination: store)
+    queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
+    store = try CoordinationStore(baseDirectory: root)
+    dispatches = AgentDispatchStore(coordination: store)
+    queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
+    connect()
+  }
+
+  // MARK: - Panes
+
+  /// An agent that Prowl started and that is in no Mission.
+  func openAgent(_ id: String, sessionID: String? = "session") throws -> UUID {
+    let pane = UUID()
+    try record(id, in: pane, sessionID: sessionID)
+    return pane
+  }
+
+  func close(_ pane: UUID) { end(pane, reason: .paneClosed) }
+  func endAgent(in pane: UUID) { end(pane, reason: .agentExit) }
+
+  func pane(of member: String, in mission: String) throws -> UUID {
+    let members = try store.missionMembers(of: mission)
+    return try #require(members.first { $0.name == member && $0.state == .live }?.pane)
+  }
+
+  private func record(_ id: String, in pane: UUID, sessionID: String?) throws {
+    try store.startAgent(
+      AgentRecord(
+        id: id, created: Date(), changed: Date(), state: .live, profileID: profile.id.uuidString,
+        runtime: profile.runtime.rawValue, sessionID: sessionID,
+        worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), lastPane: pane.uuidString))
+    store.locateInbox(agentID: id, at: pane)
+    agents.append((pane, id))
+  }
+
+  private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
+    store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
+    guard let index = agents.firstIndex(where: { $0.pane == pane }) else { return }
+    if let id = agents[index].agentID { store.locateInbox(agentID: id, at: nil) }
+    if reason == .paneClosed { agents.remove(at: index) } else { agents[index].agentID = nil }
+  }
+
+  private func agentID(_ pane: UUID) -> String? { agents.first { $0.pane == pane }?.agentID }
+
+  // MARK: - Commands
+
+  func request(
+    place: MissionStartInput.Place = .current, seats: [String: String] = ["lead": "P", "dev": "P"],
+    brief: String? = "Ship it", protocolText: String? = nil
+  ) -> MissionStartInput {
+    MissionStartInput(
+      seats: seats.sorted { $0.key > $1.key }.map { .init(name: $0.key, profile: $0.value) }, place: place,
+      brief: brief, protocolText: protocolText)
+  }
+
+  /// The person gives no brief by default.
+  func start(
+    from pane: UUID, place: MissionStartInput.Place = .current, brief: String? = nil, protocolText: String? = nil
+  ) async throws -> MissionStartPayload {
+    let brief = brief ?? (pane == person ? nil : "Ship it")
+    return try await run(.start(request(place: place, brief: brief, protocolText: protocolText)), from: pane)
+      .get(MissionStartPayload.self)
+  }
+
+  func assign(_ target: String, _ prompt: String, from pane: UUID) async throws -> MissionAssignPayload {
+    try await run(.assign(.init(target: target, prompt: prompt)), from: pane).get(MissionAssignPayload.self)
+  }
+
+  func report(_ summary: String, from pane: UUID) async throws -> MissionReportPayload {
+    try await run(.report(.init(kind: .result, outcome: .succeeded, summary: summary)), from: pane)
+      .get(MissionReportPayload.self)
+  }
+
+  func read(_ task: String, from pane: UUID) async throws -> TaskReadPayload {
+    try await run(TaskInput(action: .read, id: task), from: pane).get(TaskReadPayload.self)
+  }
+
+  func decide(
+    _ action: TaskInput.Action, _ task: String, assignment: Int, submission: Int, from pane: UUID
+  ) async throws {
+    let input = TaskInput(
+      action: action, id: task, assignment: assignment, submission: submission,
+      reason: action == .return ? "Add a test" : nil)
+    _ = try await run(input, from: pane).get(TaskReadPayload.self)
+    await queue.flushAll()
+  }
+
+  func run(_ input: MissionInput, from pane: UUID?) async -> CommandResponse {
+    await run(.mission(input), by: missions, from: pane)
+  }
+
+  func run(_ input: TaskInput, from pane: UUID?) async -> CommandResponse {
+    await run(.task(input), by: taskHandler, from: pane)
+  }
+
+  private var caller: UUID?
+
+  private func run(_ command: Command, by handler: (any CommandHandler)?, from pane: UUID?) async -> CommandResponse {
+    caller = pane
+    return await CoordinationStore.$actor.withValue(pane.map { "pane:" + $0.uuidString } ?? "cli") {
+      await handler?.handle(
+        envelope: .init(output: .json, command: command), context: .init(callerProcessID: pane == nil ? nil : 1))
+        ?? .init(ok: false, command: command.name, schemaVersion: "")
+    }
+  }
+
+  // MARK: - State
+
+  func tasks(_ mission: String) throws -> [MissionStatusTask] {
+    let record = try #require(try store.mission(id: mission))
+    return try MissionCommandHandler.status(of: record, in: store).tasks
+  }
+
+  func log(_ mission: String) throws -> [String] {
+    try store.missionEvents(of: mission, after: 0, limit: 1_000).map(\.kind)
+  }
+
+  // MARK: - Parts
+
+  private func makeWorktree(_ name: String) throws -> Worktree {
+    let url = root.appending(path: "worktrees/\(name)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return Worktree(
+      name: name, detail: "", location: .local(url),
+      repositoryLocation: .local(root.appending(path: "repo", directoryHint: .isDirectory)))
+  }
+
+  private func target(_ worktree: Worktree, pane: String = "") -> TabResolvedTarget {
+    TabResolvedTarget(
+      worktreeID: worktree.id, worktreeName: worktree.name, worktreePath: worktree.location.path,
+      worktreeRootPath: worktree.repositoryLocation.path, worktreeKind: "git", tabID: pane, tabTitle: "",
+      tabSelected: true, paneID: pane, paneTitle: "", paneCWD: nil, paneFocused: false)
+  }
+
+  private func binding(_ target: TabResolvedTarget) throws -> AgentDispatchBinding {
+    let pane = try #require(UUID(uuidString: target.paneID))
+    return AgentDispatchBinding(
+      surfaceID: pane, target: TabTarget(from: target), evidenceEpoch: UUID(), agentID: agentID(pane))
+  }
+
+  private func snapshot(_ target: TabResolvedTarget) -> AgentConditionSnapshot {
+    guard let pane = UUID(uuidString: target.paneID), agentID(pane) != nil, !undetected.contains(pane) else {
+      return AgentConditionSnapshot(agent: nil, signal: nil, revision: 1, isLive: true, signals: .empty)
+    }
+    let agent = ActiveAgentEntry(
+      id: pane, worktreeID: worktrees[0].id, worktreeName: "one", workingDirectory: root,
+      tabID: TerminalTabID(rawValue: UUID()), paneTitle: "Agent", surfaceID: pane, paneIndex: 0,
+      iconLookupToken: "claude", agent: .claude, rawState: .idle, displayState: .idle,
+      lastChangedAt: Date(timeIntervalSince1970: 1_000))
+    return AgentConditionSnapshot(agent: agent, signal: nil, revision: 1, isLive: true, signals: .empty)
+  }
+
+  private func missionCaller(_ pane: UUID?) throws -> MissionCaller {
+    try MissionCaller(
+      pane: pane, store: store, agentID: { self.agentID($0) },
+      hostsAgent: { id in self.agents.contains { $0.pane == id && $0.agentID != nil } })
+  }
+
+  private func connect() {
+    dispatches.liveAgentID = { [unowned self] in agentID($0) }
+    dispatches.offerNotice = { [weak queue] in queue?.offerNotice($0) }
+    store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
+    queue.reminder = { [unowned self] target in
+      guard let pane = UUID(uuidString: target), case .member = try? store.missionPane(at: pane) else { return "" }
+      return MissionCard.reminder
+    }
+    let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] _ in
+      caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
+    }
+    let taskHandler = TaskCommandHandler(
+      store: dispatches, resolveCaller: resolveCaller, queue: queue,
+      moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
+      available: { [unowned self] in agentID($0.surfaceID) != nil },
+      isPerson: { [unowned self] pane in
+        if case .person = try? missionCaller(pane.surfaceID) { return true }
+        return false
+      })
+    self.taskHandler = taskHandler
+    let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
+      openPanes.contains { $0.uuidString == pane }
+        ? .success(target(worktrees[0], pane: pane)) : .failure(.notFound(pane))
+    }
+    let deliver: @MainActor (TabResolvedTarget, String) -> AgentLineOutcome = { [unowned self] target, line in
+      if let pane = UUID(uuidString: target.paneID) { typed.append((pane, line)) }
+      return .submitted(replacedDraft: nil)
+    }
+    let messages = MessageCommandHandler(
+      queue: queue, resolveTarget: resolvePane, resolveCaller: resolveCaller,
+      readiness: { [unowned self] target, _ in
+        undetected.contains { $0.uuidString == target.paneID } ? .noAgent : .ready
+      },
+      deliver: { target, line, _, _ in deliver(target, line) })
+    // The queue keeps only a weak reference to it.
+    self.messages = messages
+    let dispatch = AgentDispatchCommandHandler(
+      resolveTarget: resolvePane, queue: queue,
+      conditionSnapshot: { [unowned self] in snapshot($0) },
+      deliverPrompt: { target, line, _, _ in deliver(target, line) },
+      cancelDispatch: { [unowned self] in dispatches.cancelIssuance(dispatchID: $0) })
+    let team = MissionTeamCommands(
+      store: store, tasks: dispatches,
+      launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
+      environment: .init(
+        caller: { [unowned self] context in (try missionCaller(caller), resolveCaller(context)) },
+        profiles: { [unowned self] in [profile] },
+        resolveWorktree: { [unowned self] reference in
+          worktrees.first { [$0.id, $0.name, $0.location.path].contains(reference) || $0.id.hasPrefix(reference) }
+            .map { .success(target($0)) } ?? .failure(.notFound(reference))
+        },
+        worktree: { [unowned self] id in worktrees.first { $0.id == id } },
+        createWorktree: { [unowned self] _ in makeNewWorktree() },
+        resolvePane: { try? resolvePane($0.uuidString).get() },
+        currentBinding: { [unowned self] in try binding($0) },
+        assign: { await dispatch.assign($0, issue: $1) },
+        report: { try await taskHandler.report($0, pane: $1) }))
+    missions = MissionCommandHandler(store: store, isEnabled: true, team: team)
+  }
+
+  private var messages: MessageCommandHandler?
+
+  private func launchEnvironment() -> MissionLauncher.Environment {
+    .init(
+      prepare: { [unowned self] in fault == .prepare ? .failure(.createFailed("No home")) : .success($0) },
+      launch: { [unowned self] request in
+        guard fault != .launch else { return .failure(.createFailed("No tab")) }
+        launches.append(request)
+        let pane = UUID()
+        let name = request.firstText?.contains("You are dev") == true ? "dev" : "lead"
+        if fault == .noRecord {
+          agents.append((pane, nil))
+        } else {
+          let id = ((try? store.agent(id: name)) ?? nil) == nil ? name : name + "-" + pane.uuidString
+          guard (try? record(id, in: pane, sessionID: "session")) != nil else {
+            return .failure(.createFailed("No record"))
+          }
+        }
+        return .success(target(worktrees[0], pane: pane.uuidString))
+      },
+      cancelPreparation: { _ in },
+      rollback: { [unowned self] target in
+        if let pane = UUID(uuidString: target.paneID) { close(pane) }
+      },
+      bindTask: { [unowned self] id, target in
+        guard fault != .bindTask else { throw AgentDispatchStoreError.storageFailed }
+        try dispatches.bind(dispatchID: id, binding: binding(target))
+      },
+      agentID: { [unowned self] in agentID($0) })
+  }
+
+  private func makeNewWorktree() -> CommandResponse {
+    do {
+      let worktree = try makeWorktree("new-\(createdWorktrees.count)")
+      worktrees.append(worktree)
+      createdWorktrees.append(worktree.location.path)
+      return CommandResponse(
+        ok: true, command: "worktree.create", schemaVersion: "",
+        data: try RawJSON(
+          encoding: WorktreeCreateCommandPayload(
+            worktree: .init(
+              id: worktree.id, name: worktree.name, path: worktree.location.path,
+              rootPath: worktree.repositoryLocation.path, kind: .git),
+            baseRef: nil, warnings: [])))
+    } catch {
+      return CommandResponse(
+        ok: false, command: "worktree.create", schemaVersion: "", error: .init(code: "X", message: "x"))
+    }
+  }
+}
+
+extension CommandResponse {
+  /// The data of a success. A failure shows its code and message in the test.
+  func get<Payload: Decodable>(_ type: Payload.Type) throws -> Payload {
+    try #require(error == nil, "\(error?.code ?? "") \(error?.message ?? "")")
+    return try #require(data).decode(as: type)
+  }
+}

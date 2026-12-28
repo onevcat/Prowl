@@ -76,7 +76,7 @@ A new launch of a member gets a new launch ID. The old ID cannot bind again.
 | --- | --- |
 | The lead has its pane | `starting` → `running` |
 | Prowl starts | `running` → `interrupted`; `starting` → removed |
-| The parent accepts the result (part 2) | `running` → `completed` |
+| The parent accepts the result (part 2) | `running` or `interrupted` → `completed` |
 | A new task (part 2) | `completed` → `running` |
 | Close | Each state → `closed`. Refused while a child Mission is open |
 
@@ -99,3 +99,89 @@ is gone does not count as live, but it keeps its place among the six, because it
 | B13a | `missions(using:)`, `worktreeRefusal`, `childMissions(of:)`, `missionPanes(of:)`, `closeMission` |
 | B1b | `missionPane(at:)`, `missionParent(of:)`, `reserve` with `MissionPlace.pane` for the panes of a workflow |
 | B2 | `missionMember(agentID:)`, `missionMembers(of:)` |
+
+# Part 2: ad hoc teams
+
+The commands and their output are in the [contract](../013-prowl-cli/contracts/mission.md). This part records
+the decisions.
+
+## A brief is a task
+
+A brief is an ordinary task with two more fields: the ID of its Mission and `isBrief`. The tasks that the lead gives
+have the Mission too, and their `serves` is the open brief. So return, accept, the return limit, the notices and
+the restart rules of tasks apply with no second copy.
+
+Three rules are different for a brief:
+
+- Only `mission report --kind result` submits it. `task done`, `task fail`, the old
+  `agents dispatch-complete` and `task move` refuse it. B2 and B1b can then check the open work in one place.
+- One brief is open at a time. The next one needs a decision on the last one.
+- The acceptance of a brief completes the Mission in the same transaction, also when the Mission is interrupted. A
+  new task after that starts the Mission again.
+
+**The person is a giver.** The giver of a task was always a pane. It can now be `person`, because no pane is
+the identity of the person. The person can decide on each brief, also on one that an agent gave, but not on a task
+that a lead gave.
+
+**The empty brief.** The person can start a team with no brief and type into the pane of the lead. The first
+`assign` or `report` of the lead then opens a brief with a fixed text. If that command fails, the brief goes away
+again. So the result has the same submissions and decisions as each other result, and a wait of the lead holds no
+task.
+
+A repeated `report` after the acceptance returns the first receipt. Without this rule, a retry with a lost answer
+would open a new brief.
+
+## A launch
+
+`MissionLauncher` is the only code that opens the pane of a member:
+
+1. Prepare the Profile launch. This step can suspend.
+2. Make the task. The open brief can change during step 1, so this is after it.
+3. Open the pane, bind the task, then bind the place of the member.
+
+A failure in any step removes the pane, the task and the place. A failed start of a Mission keeps a new worktree,
+because a setup script can have left work in it. The message names its path.
+
+## The protocol card
+
+The card has the rules and the commands of one seat, and the text of `--protocol`. Prowl freezes that text
+at the start, so a member that starts later gets the same one.
+
+| Runtime | Where the card is |
+| --- | --- |
+| Claude Code | `--append-system-prompt-file`, so it stays after a compaction of the context |
+| Claude Code with an own `--append-system-prompt…` in the Profile | The first text. The option of the person wins |
+| Others | The first text, before the line of the first task |
+
+Each line that Prowl types to a member ends with `Your rules: prowl mission card`. A lead without a brief gets
+its card and no task. In Claude Code it then starts with no turn at all.
+
+## A member is gone
+
+When a pane closes or an agent ends, each agent that gave this member a task without a result gets one inbox item
+`member_gone`. It lists the tasks with the commands to move or cancel them. The item is in the transaction
+that ends the launch, so a second signal of the same end makes no second item. The person has no inbox:
+`mission status` and `mission log` show it. B2 decides on Needs You.
+
+`agents resume` refuses a member of a Mission that is not closed, also in the app. B1c adds that resume.
+
+## Who calls
+
+`MissionCaller` is the only place that turns a pane into a caller: a member, a different agent, the person, a pane
+whose member ended, or outside Prowl. The identity of the pane comes first. So a shell that stays after its member
+ended is never the person.
+
+## Hooks for the next slices
+
+| Hook | Use |
+| --- | --- |
+| `CoordinationStore.willAssign` | A refusal before a new task (B13a) |
+| `checkResult`, `checkAccept` | A gate before a result or an acceptance (B3a) |
+| The environment of `firstText` in `ProwlApp` | The token of the member (B1b) |
+
+## Checks
+
+- `MissionTeamTests` runs all commands with a real store and a launcher without panes. It covers each failure of a
+  launch, the refusals and the notices.
+- The scenarios `adhoc-mission` and `manual-start` run in the Swift harness, which restarts after each step, and in
+  the real app with stub agents.

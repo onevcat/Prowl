@@ -753,9 +753,65 @@ struct ProwlApp: App {
     return formatter
   }
 
+  private static func missionCaller(_ pane: UUID?, terminalManager: WorktreeTerminalManager) throws -> MissionCaller {
+    guard let store = terminalManager.agentDispatchStore.coordination else { return .outside }
+    return try MissionCaller(
+      pane: pane, store: store, agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+      hostsAgent: { terminalManager.paneHostsAgent($0) == true })
+  }
+
+  // The team commands of `prowl mission` (docs-ai 103.029), on the Profile launch path of `create tab`.
+  // swiftlint:disable:next function_parameter_count
+  private static func makeMissionTeam(
+    store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager,
+    tasks: TaskCommandHandler, dispatch: AgentDispatchCommandHandler, worktrees: WorktreeCommandHandler,
+    caller: @escaping @MainActor (CLICommandContext) throws -> (MissionCaller, CallerPane?)
+  ) -> MissionTeamCommands {
+    let launcher = MissionLauncher(
+      store: store, tasks: terminalManager.agentDispatchStore, queue: terminalManager.heldMessages,
+      environment: .init(
+        prepare: { await prepareCLIProfileLaunch($0, appStore: appStore, terminalManager: terminalManager) },
+        launch: { launchCLIProfile($0, appStore: appStore, terminalManager: terminalManager) },
+        cancelPreparation: { request in
+          guard let preparation = request.preparedLaunch else { return }
+          terminalManager.discardPreparedAgentProfileLaunch(preparation)
+        },
+        rollback: { target in
+          terminalManager.stateIfExists(for: target.worktreeID)?
+            .rollbackProfileLaunch(.tab, tabID: target.tabID, paneID: target.paneID)
+        },
+        bindTask: { try terminalManager.bindAgentDispatch(dispatchID: $0, target: $1) },
+        agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) }))
+    return MissionTeamCommands(
+      store: store, tasks: terminalManager.agentDispatchStore, launcher: launcher,
+      environment: .init(
+        caller: caller,
+        profiles: {
+          @Shared(.userGlobalSettings) var settings
+          return settings.agentProfiles
+        },
+        resolveWorktree: { reference in
+          let contexts = ListRuntimeSnapshotBuilder.orderedWorktreeContexts(from: appStore.state.repositories)
+          return resolveCLITabCreationTarget(reference, worktrees: contexts)
+        },
+        worktree: { resolveCLITerminalWorktree(id: $0, repositories: Array(appStore.state.repositories.repositories)) },
+        createWorktree: { input in
+          await worktrees.handle(envelope: CommandEnvelope(output: .json, command: .worktreeCreate(input)))
+        },
+        resolvePane: { pane in
+          let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+          guard case .success(let target) = resolver.resolve(.pane(pane.uuidString)) else { return nil }
+          return TabResolvedTarget(from: target)
+        },
+        currentBinding: { try terminalManager.currentTaskBinding($0) },
+        assign: { await dispatch.assign($0, issue: $1) },
+        report: { try await tasks.report($0, pane: $1) }))
+  }
+
   /// `prowl agents resume` (docs-ai 103 A6a): the Profile launch path of `create tab --profile`,
   /// in a background tab, with the resume form of the runtime and the record of the agent.
   static func makeAgentResumeHandler(
+    coordination: CoordinationStore?,
     appStore: StoreOf<AppFeature>,
     terminalManager: WorktreeTerminalManager
   ) -> AgentResumeCommandHandler {
@@ -799,6 +855,10 @@ struct ProwlApp: App {
       settleDispatches: { terminalManager.agentDispatchStore.agentEnded(agentID: $0) },
       dispatchesSettle: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
       agentProcessRuns: { terminalManager.agentRecords.agentProcessRuns(agentID: $0) },
+      isMissionMember: { id in
+        guard let coordination, let member = try coordination.missionMember(agentID: id) else { return false }
+        return try coordination.mission(id: member.missionID).map { $0.state != .closed } ?? false
+      },
       layoutReady: { appStore.state.isLaunchLayoutReady }
     )
   }
@@ -1170,6 +1230,10 @@ struct ProwlApp: App {
       let pane = handle.map { "p\($0)" } ?? caller.surfaceID.uuidString
       return name.map { "\($0) (\(pane))" } ?? pane
     }
+    let missionCaller: @MainActor (CLICommandContext) throws -> (MissionCaller, CallerPane?) = { context in
+      let pane = context.callerProcessID == nil ? nil : resolveAgentSignalCaller(context)
+      return (try Self.missionCaller(pane?.surfaceID, terminalManager: terminalManager), pane)
+    }
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
       senderLabel: senderLabel, queue: terminalManager.heldMessages,
@@ -1196,7 +1260,17 @@ struct ProwlApp: App {
           return .init()
         }
         return await factReader.read(url)
+      },
+      isPerson: { pane in
+        if case .person = try? Self.missionCaller(pane.surfaceID, terminalManager: terminalManager) { return true }
+        return false
       })
+    terminalManager.heldMessages.reminder = { [weak terminalManager] target in
+      guard let pane = UUID(uuidString: target),
+        case .member = try? terminalManager?.agentDispatchStore.coordination?.missionPane(at: pane)
+      else { return "" }
+      return MissionCard.reminder
+    }
     let dispatchHandler = AgentDispatchCommandHandler(
       resolveTarget: { pane in
         resolveTabTarget(.pane(pane))
@@ -1399,10 +1473,16 @@ struct ProwlApp: App {
     #else
       let eventsHandler = EventsCommandHandler(store: coordination)
     #endif
-    let agentResumeHandler = makeAgentResumeHandler(appStore: appStore, terminalManager: terminalManager)
+    let agentResumeHandler = makeAgentResumeHandler(
+      coordination: coordination, appStore: appStore, terminalManager: terminalManager)
     terminalManager.agentRecords.resumeAgent = { [weak agentResumeHandler] agentID in
       guard let agentResumeHandler else { return .other }
       return await agentResumeHandler.resume(agentID)
+    }
+    let missionTeam = coordination.map { coordination in
+      makeMissionTeam(
+        store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
+        dispatch: dispatchHandler, worktrees: worktreeHandler, caller: missionCaller)
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
@@ -1423,7 +1503,7 @@ struct ProwlApp: App {
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
       missionHandler: MissionCommandHandler(
-        store: coordination, isEnabled: FeatureFlags.liveValue.missions),
+        store: coordination, isEnabled: FeatureFlags.liveValue.missions, team: missionTeam),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),
@@ -1921,7 +2001,8 @@ struct ProwlApp: App {
       plan = try AgentProfileLaunchPlanner.plan(
         for: request.profile,
         intent: intent,
-        homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory
+        homeBaseDirectory: ProwlPaths.agentProfileHomesDirectory,
+        systemPromptFile: request.systemPromptFile
       )
     } catch {
       return .failure(.planning(error, profile: request.profile))
@@ -2006,6 +2087,15 @@ struct ProwlApp: App {
           ),
           warnings: preparation.warnings
         )
+      } catch {
+        return .failure(.planning(error, profile: request.profile))
+      }
+    }
+    if let text = request.firstText {
+      do {
+        let plan = try preparation.context.request.plan.attachingWorkflow(prompt: text, environment: [:])
+        preparation = PreparedAgentProfileLaunch(
+          context: preparation.context.replacingPlan(plan), warnings: preparation.warnings)
       } catch {
         return .failure(.planning(error, profile: request.profile))
       }

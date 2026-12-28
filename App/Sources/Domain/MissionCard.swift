@@ -1,0 +1,72 @@
+import Foundation
+
+/// The rules and the commands of one seat (docs-ai 103.029). A member has no other guide: it needs no skill.
+nonisolated enum MissionCard {
+  static let command = "prowl mission card"
+  /// The end of each line that Prowl types to a member.
+  static let reminder = " Your rules: \(command)"
+
+  struct Member: Equatable {
+    let name: String
+    let seat: String
+  }
+
+  static func text(mission: MissionRecord, member: Member, protocolText: String?) -> String {
+    let isLead = member.seat == MissionSeat.lead
+    var lines = [
+      "# Prowl Mission \(mission.id): \(mission.name)",
+      "You are \(member.name), \(isLead ? "the lead of the team" : "a member with the seat \(member.seat)").",
+      "All members work in one worktree: \(mission.worktree.path)", "",
+    ]
+    lines += isLead ? lead(mission) : worker
+    lines += [
+      "",
+      "Rules:",
+      "- A request for work is always a task. A message never asks for work.",
+      "- Send information with: prowl message <pane> --text - . Ask about a task with: "
+        + "prowl message <pane> --ask --task <id> --text -",
+      "- Use no other prowl command on other panes. Do not start, type into, or close them.",
+      "- Do not poll and do not wait in a loop. When you have nothing to do, end your turn. Prowl types a line "
+        + "into your pane when something needs you.",
+      "- A line that starts with [Prowl] names the next command. Run it.",
+      "- Show this text again with: \(command)",
+    ]
+    if let protocolText { lines += ["", "Instructions of this team:", protocolText] }
+    return lines.joined(separator: "\n")
+  }
+
+  private static let worker = [
+    "You get your tasks from the lead. For each task:",
+    "1. Read it: prowl task read <id>",
+    "2. Do the work.",
+    "3. Submit the result: prowl task done <id> --assignment <n> --summary \"<result>\" , "
+      + "or prowl task fail with the reason. Then end your turn.",
+    "The lead accepts the result, or returns it and you do the task again with a new assignment number.",
+  ]
+
+  private static func lead(_ mission: MissionRecord) -> [String] {
+    let seats = mission.seats.map(\.name).filter { $0 != MissionSeat.lead }
+    var lines = [
+      "Your parent gives you the work of the Mission as a task, the brief. The person can also type to you.",
+      "1. Read a brief: prowl task read <id>",
+    ]
+    if seats.isEmpty {
+      lines.append("2. Do the work. The team has no other seat.")
+    } else {
+      lines += [
+        "2. Give parts of the work to your seats: prowl mission assign <seat> --prompt - (the task on stdin). "
+          + "Seats: \(seats.joined(separator: ", ")). The first task starts the member.",
+        "   The result comes to your inbox. Verify it, then accept it or return it with a reason. The notice "
+          + "has the commands. Never skip the decision.",
+      ]
+    }
+    lines += [
+      "3. When the brief is complete, submit the result: prowl mission report --kind result --summary - "
+        + "(the report on stdin; add --failed when the work failed). Only this command submits a brief. "
+        + "Then end your turn.",
+      "Your parent accepts the result, or returns it with a reason.",
+      "See the members and the tasks: prowl mission status \(mission.id)",
+    ]
+    return lines
+  }
+}

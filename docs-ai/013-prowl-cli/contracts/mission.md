@@ -14,11 +14,14 @@ any state. Any caller can read.
   "missions": [
     {
       "id": "…", "name": "…", "state": "running", "created": "2026-12-28T00:00:00.000Z",
-      "worktree": { "id": "/path/", "path": "/path/", "root": "/repo/", "branch": "fix-login" },
+      "worktree": { "id": "/path", "path": "/path/", "root": "/repo/", "branch": "fix-login" },
       "parent": { "kind": "agent", "agent_id": "…" },
       "seats": [{ "name": "lead", "profile_id": "…" }],
       "members": [
         { "name": "lead", "seat": "lead", "lead": true, "state": "live", "agent_id": "…", "pane_id": "…" }
+      ],
+      "tasks": [
+        { "id": "…", "brief": true, "member": "lead", "state": "completed", "assignment": 1, "submission": 1 }
       ]
     }
   ]
@@ -30,6 +33,9 @@ any state. Any caller can read.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live` or `gone`. `agent_id` is absent before its first launch, and `pane_id` is
   absent when the member is not live.
+- `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
+  parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
+  (`accepted` or `cancelled`) are absent until they exist.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
@@ -47,7 +53,60 @@ message.
 ```
 
 `member` is absent for an event of the Mission, and for the `member.start_failed` of a new member, which the
-failure removes. The sequence numbers are those of `prowl events export`, so they have gaps. `--limit` is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
+failure removes. An event of a task has `task` and the holder in `member`. `task.delivered` and `task.read` occur
+once for each assignment. The sequence numbers are those of `prowl events export`, so they have gaps. `--limit`
+is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
+
+## `prowl mission start --adhoc --seat <seat>=<profile>… [options]`
+
+Starts the lead. The other members start with their first task.
+
+| Option | Meaning |
+| --- | --- |
+| `--seat <seat>=<profile>` | A seat and the name or ID of its Agent Profile. One to six. `lead` is required. A name uses `a-z`, `0-9` and `-`, and does not end with `-` and a number |
+| `--worktree <worktree>` | The worktree, by ID, path or name. The default is the worktree of the calling pane |
+| `--new-worktree <repository>` | Create the worktree first, with `--branch`, `--base` and `--fetch` as in `worktree create` |
+| `--brief <file or ->` | The first task of the lead. An agent must give it |
+| `--protocol <file or ->` | Instructions of this team, at most 32 KiB. Each member gets the same text |
+| `--name <name>` | One line. The default is the name of the worktree |
+
+The parent is the agent of the calling pane, or the person when that pane has no agent. An agent needs a live
+record and a native session. When a start fails, nothing of it stays, except a new worktree: its message gives the
+path for `--worktree`.
+
+`data` has `mission` (as in `status`), `brief` (the task ID, absent without a brief) and `warnings`
+(`[{ "code", "message" }]`).
+
+## `prowl mission assign <seat or member> [--mission <id>] --prompt <file or ->`
+
+- The lead gives a task to a seat or a member. The first task of a seat starts its member (`dev-1`). In this
+  version a seat has one member.
+- The parent, or the person, gives the next brief: `prowl mission assign lead --mission <id> --prompt -`. It is
+  refused while the last brief has no decision.
+
+```json
+{
+  "mission": "…", "member": "dev-1", "started": true, "target": { "worktree": {}, "tab": {}, "pane": {} },
+  "task": "…", "assignment": 1, "status": "delivered", "warnings": []
+}
+```
+
+`status` and `queue_reason` are those of `agents dispatch`. The task then uses `prowl task`: the member sends its
+result with `done` or `fail`, and the giver decides with `accept` or `return`.
+
+## `prowl mission report --kind result --summary <file or -> [--failed] [--task <id> --assignment <n>]`
+
+The lead sends the result of its brief to the parent. Without `--task` it answers the open brief. When the person
+typed the work and there is no brief, the command opens one with no text and submits it. The same result again
+returns the first receipt with `replayed: true`.
+
+`data` has `mission`, `kind`, `task`, `assignment`, `submission`, `outcome` and `replayed`. The parent decides
+with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `task move` refuse a brief with
+`TASK_IS_BRIEF`.
+
+## `prowl mission card`
+
+Prints the rules and commands of the calling member again. `data` has `mission`, `member` and `text`.
 
 ## Errors
 
@@ -55,5 +114,14 @@ failure removes. The sequence numbers are those of `prowl events export`, so the
 | --- | --- |
 | `MISSIONS_DISABLED` | The switch is off |
 | `MISSION_NOT_FOUND` | No Mission has this ID |
-| `INVALID_ARGUMENT` | The range of `log` is wrong |
+| `INVALID_ARGUMENT` | An option is wrong, or an agent starts a team without a brief |
+| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, it is not a member, or `--mission` is missing |
+| `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
+| `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
+| `MISSION_WORKTREE_IN_USE` | An open Mission uses this worktree |
+| `MISSION_LIMIT` | The depth, the members of the Mission or the live members of the app are at the limit |
+| `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
+| `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone |
+| `MISSION_BRIEF_OPEN` | The last brief has no decision |
+| `MISSION_STATE_CONFLICT` | The state of the Mission does not permit it, or a different request used the same ID |
 | `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |

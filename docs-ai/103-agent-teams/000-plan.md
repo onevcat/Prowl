@@ -863,6 +863,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [B1a, part 2](029-b1a-mission-core.md#part-2-ad-hoc-teams) (#PRNUM). Ad hoc teams: `mission start`,
+  `assign`, `report --kind result` and `card`. The giver of a task can be the person. The acceptance of a brief
+  completes the Mission.
 - 2026-12-29 — [A5c follow-up](022-nudges.md#follow-up-a-question-about-the-work-below) (#1337). A question
   about a task also excuses the task that it serves. The return limit counts returns, not submissions.
 - 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a

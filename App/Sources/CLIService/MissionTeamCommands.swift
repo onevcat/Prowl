@@ -1,0 +1,415 @@
+import Foundation
+import ProwlCLIShared
+
+/// `mission start`, `assign`, `report` and `card` (docs-ai 103.029).
+@MainActor
+final class MissionTeamCommands {
+  struct Environment {
+    var caller: @MainActor (CLICommandContext) throws -> (MissionCaller, CallerPane?)
+    var profiles: @MainActor () -> [AgentProfile]
+    /// A worktree by its ID, path or name.
+    var resolveWorktree: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
+    var worktree: @MainActor (Worktree.ID) -> Worktree?
+    var createWorktree: @MainActor (WorktreeCreateInput) async -> CommandResponse
+    var resolvePane: @MainActor (UUID) -> TabResolvedTarget?
+    var currentBinding: @MainActor (TabResolvedTarget) throws -> AgentDispatchBinding
+    var assign:
+      @MainActor (TabResolvedTarget, () -> Result<AgentDispatchSnapshot, any Error>) async -> Result<
+        AgentDispatchCommandPayload, CommandFailure
+      >
+    var report: @MainActor (TaskInput, CallerPane) async throws -> DispatchCompleteCommandPayload
+  }
+
+  private typealias MissionTask = AgentDispatchStore.MissionTask
+
+  private let store: CoordinationStore
+  private let tasks: AgentDispatchStore
+  private let launcher: MissionLauncher
+  private let environment: Environment
+  /// Requests that did not register their Mission yet.
+  private var starting: Set<String> = []
+
+  init(store: CoordinationStore, tasks: AgentDispatchStore, launcher: MissionLauncher, environment: Environment) {
+    self.store = store
+    self.tasks = tasks
+    self.launcher = launcher
+    self.environment = environment
+  }
+
+  // MARK: - Start
+
+  func start(_ input: MissionStartInput, context: CLICommandContext) async throws -> MissionStartPayload {
+    try check(input.validationErrorMessage)
+    let (caller, pane) = try environment.caller(context)
+    let parent = try parent(caller)
+    guard parent == .person || input.brief != nil else {
+      throw CommandFailure(CLIErrorCode.invalidArgument, "An agent must give the lead a brief. Use --brief.")
+    }
+    if let mission = try store.mission(id: input.id) {
+      guard mission.parent == parent else { throw MissionRefusal.duplicateID }
+      return try payload(mission)
+    }
+    guard starting.insert(input.id).inserted else { throw MissionRefusal.duplicateID }
+    defer { starting.remove(input.id) }
+    let profiles = try input.seats.map { seat in (seat: seat.name, profile: try profile(seat.profile)) }
+    guard let leadProfile = profiles.first(where: { $0.seat == MissionSeat.lead })?.profile else {
+      throw MissionRefusal.unknownSeat(MissionSeat.lead)
+    }
+    // Before a new worktree is made. The registration checks all of it again.
+    try store.checkStart(parent: parent)
+
+    var warnings: [MissionWarning] = []
+    var created: String?
+    let target: TabResolvedTarget
+    switch input.place {
+    case .current:
+      guard let pane else { throw MissionRefusal.worktreeMissing }
+      target = try environment.resolveWorktree(pane.worktreeID).get()
+    case .existing(let reference): target = try environment.resolveWorktree(reference).get()
+    case .new(let request):
+      let response = await environment.createWorktree(request)
+      if let error = response.error { throw CommandFailure(error) }
+      guard let data = response.data, let value = try? data.decode(as: WorktreeCreateCommandPayload.self) else {
+        throw CommandFailure(CLIErrorCode.worktreeCreateFailed, "The new worktree has no usable result.")
+      }
+      created = value.worktree.path
+      warnings = (value.warnings ?? []).map { .init(code: $0.code.rawValue, message: $0.message) }
+      do {
+        target = try environment.resolveWorktree(value.worktree.id).get()
+      } catch {
+        throw keeping(created, Self.failure(error))
+      }
+    }
+    do {
+      let (mission, launchWarnings) = try await startLead(
+        input, parent: parent, seats: profiles.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
+        profile: leadProfile, target: target)
+      return try payload(mission, warnings: warnings + launchWarnings)
+    } catch {
+      throw keeping(created, Self.failure(error))
+    }
+  }
+
+  private func startLead(
+    _ input: MissionStartInput, parent: MissionParent, seats: [MissionSeat], profile: AgentProfile,
+    target: TabResolvedTarget
+  ) async throws -> (MissionRecord, [MissionWarning]) {
+    guard let worktree = environment.worktree(target.worktreeID) else { throw MissionRefusal.worktreeMissing }
+    guard worktree.location.localURL != nil else {
+      throw CommandFailure(CLIErrorCode.invalidArgument, "A Mission cannot use a remote folder.")
+    }
+    let reservation = try store.registerMission(
+      MissionRegistration(
+        id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent, seats: seats,
+        protocolText: input.protocolText))
+    guard let place = reservation.lead else { return (reservation.mission, []) }
+    let mission = reservation.mission
+    var request = MissionLauncher.Request(
+      place: place, mission: mission, member: .init(name: MissionSeat.lead, seat: MissionSeat.lead), profile: profile,
+      worktree: target)
+    if let brief = input.brief {
+      request.task = { [unowned self] in (try self.brief(of: mission), body: brief) }
+    }
+    let warnings: [MissionWarning]
+    do {
+      warnings = try await launcher.launch(request).warnings
+    } catch {
+      store.removeMissionFiles(mission.id)
+      throw error
+    }
+    guard let started = try store.mission(id: mission.id) else { throw MissionRefusal.notFound }
+    return (started, warnings)
+  }
+
+  /// A failed start does not delete a worktree: it can have the result of a setup script.
+  private func keeping(_ worktree: String?, _ failure: CommandFailure) -> CommandFailure {
+    guard let worktree else { return failure }
+    return CommandFailure(
+      CommandError(
+        code: failure.error.code,
+        message: failure.error.message + " The new worktree stays at \(worktree). Use it with --worktree.",
+        details: failure.error.details))
+  }
+
+  private func payload(_ mission: MissionRecord, warnings: [MissionWarning] = []) throws -> MissionStartPayload {
+    MissionStartPayload(
+      mission: try MissionCommandHandler.status(of: mission, in: store),
+      brief: try store.missionTasks(of: mission.id).first { $0.binding?.task?.isBrief == true }?.record.id,
+      warnings: warnings)
+  }
+
+  // MARK: - Assign
+
+  func assign(_ input: MissionAssignInput, context: CLICommandContext) async throws -> MissionAssignPayload {
+    try check(input.validationErrorMessage)
+    let (caller, _) = try environment.caller(context)
+    if case .member(let member, let pane) = caller, input.mission == nil || input.mission == member.missionID {
+      guard member.isLead else {
+        throw CommandFailure(
+          CLIErrorCode.missionNotPermitted, "Only the lead gives tasks. Send your result with prowl task done.")
+      }
+      guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
+      return try await assign(input, to: mission, lead: member, pane: pane)
+    }
+    guard let id = input.mission else {
+      throw CommandFailure(CLIErrorCode.missionContextRequired, "Name the Mission with --mission <id>.")
+    }
+    guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
+    try checkParent(caller, of: mission)
+    guard input.target == MissionSeat.lead else {
+      throw CommandFailure(
+        CLIErrorCode.missionNotPermitted, "The parent gives work only to the lead. The lead gives it to its team.")
+    }
+    return try await assignBrief(input.prompt, to: mission)
+  }
+
+  /// The next brief, from the parent to the lead.
+  private func assignBrief(_ prompt: String, to mission: MissionRecord) async throws -> MissionAssignPayload {
+    let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
+    guard let lead, let target = livePane(of: lead) else {
+      throw unavailable(lead?.name ?? MissionSeat.lead, state: lead?.state ?? .gone)
+    }
+    return try await give(prompt, to: lead, at: target, in: mission) { [unowned self] in
+      try self.brief(of: mission)
+    }
+  }
+
+  private func assign(
+    _ input: MissionAssignInput, to mission: MissionRecord, lead: MissionMember, pane: UUID
+  ) async throws -> MissionAssignPayload {
+    guard input.target != MissionSeat.lead else {
+      throw CommandFailure(CLIErrorCode.missionNotPermitted, "The lead cannot give a task to itself.")
+    }
+    let members = try store.missionMembers(of: mission.id)
+    let member = members.first { $0.name == input.target } ?? members.first { $0.seat == input.target }
+    let seat = mission.seats.first { $0.name == (member?.seat ?? input.target) }
+    guard let seat else { throw MissionRefusal.unknownSeat(input.target) }
+    try store.admitTask(in: mission.id)
+    let task = { [unowned self] in try self.memberTask(of: mission, lead: lead, pane: pane) }
+    if let member {
+      guard let target = livePane(of: member) else { throw unavailable(member.name, state: member.state) }
+      return try await withBrief(of: mission, lead: lead, pane: pane) {
+        try await self.give(input.prompt, to: member, at: target, in: mission, task: task)
+      }
+    }
+    return try await withBrief(of: mission, lead: lead, pane: pane) {
+      try await self.startMember(seat, of: mission, prompt: input.prompt, task: task)
+    }
+  }
+
+  private func startMember(
+    _ seat: MissionSeat, of mission: MissionRecord, prompt: String, task: @escaping () throws -> MissionTask
+  ) async throws -> MissionAssignPayload {
+    let profile = try profile(seat.profileID)
+    let worktree = try environment.resolveWorktree(mission.worktree.id).get()
+    guard let place = try store.reserve([.member(seat: seat.name)], in: mission.id).first else {
+      throw MissionRefusal.launchEnded
+    }
+    let name = try store.missionMembers(of: mission.id).first { $0.id == place.memberID }?.name ?? seat.name
+    let launched = try await launcher.launch(
+      .init(
+        place: place, mission: mission, member: .init(name: name, seat: seat.name), profile: profile,
+        worktree: worktree, task: { (try task(), body: prompt) }))
+    guard let id = launched.task?.record.id else { throw MissionRefusal.launchEnded }
+    return MissionAssignPayload(
+      mission: mission.id, member: name, started: true, target: TabTarget(from: launched.target), task: id,
+      status: .delivered, warnings: launched.warnings)
+  }
+
+  private func give(
+    _ prompt: String, to member: MissionMember, at target: TabResolvedTarget, in mission: MissionRecord,
+    task: @escaping () throws -> MissionTask
+  ) async throws -> MissionAssignPayload {
+    let payload = try await environment.assign(target) { [unowned self] in
+      Result { try self.issue(task(), body: prompt, at: target) }
+    }.get()
+    return MissionAssignPayload(
+      mission: mission.id, member: member.name, started: false, target: payload.target, task: payload.dispatch.id,
+      status: payload.status ?? .queued, queueReason: payload.queueReason)
+  }
+
+  private func issue(_ task: MissionTask, body: String, at target: TabResolvedTarget) throws -> AgentDispatchSnapshot {
+    let binding = try environment.currentBinding(target)
+    let issued = try tasks.issue(task, body: body)
+    do {
+      try tasks.bind(dispatchID: issued.record.id, binding: binding)
+    } catch {
+      tasks.cancelIssuance(dispatchID: issued.record.id)
+      throw error
+    }
+    return tasks.snapshot(dispatchID: issued.record.id) ?? issued
+  }
+
+  // MARK: - Briefs
+
+  /// A brief from the parent. One brief is open at a time.
+  private func brief(of mission: MissionRecord) throws -> MissionTask {
+    if let open = try store.currentBrief(of: mission.id) {
+      throw CommandFailure(
+        CLIErrorCode.missionBriefOpen,
+        "The brief \(open.record.id) has no decision. Accept, return or cancel its result first "
+          + "(prowl task read \(open.record.id)). To change the work, send the lead a message.")
+    }
+    let giver: TaskParty
+    var giverID: String?
+    switch mission.parent {
+    case .person: giver = .person
+    case .agent(let id):
+      // The parent can be suspended. A resume moves the giver to the new pane.
+      let last = try store.inboxPane(for: id) ?? store.agent(id: id).flatMap { UUID(uuidString: $0.lastPane) }
+      guard let last else { throw MissionRefusal.parentNotDurable }
+      (giver, giverID) = (.pane(last), id)
+    }
+    return MissionTask(
+      missionID: mission.id, isBrief: true, giver: giver, giverAgentID: giverID, serves: try servedTask(by: giver))
+  }
+
+  /// The task that the parent agent does with this Mission, when only one is possible.
+  private func servedTask(by giver: TaskParty) throws -> String? {
+    guard case .pane(let pane) = giver else { return nil }
+    let held = tasks.pendingDispatches(surfaceID: pane).filter { $0.binding?.task != nil }
+    if held.count == 1 { return held[0].record.id }
+    return held.first { $0.binding?.task?.isBrief == true }?.record.id
+  }
+
+  private func memberTask(of mission: MissionRecord, lead: MissionMember, pane: UUID) throws -> MissionTask {
+    MissionTask(
+      missionID: mission.id, giver: .pane(pane), giverAgentID: lead.agentID,
+      serves: try store.currentBrief(of: mission.id)?.record.id)
+  }
+
+  /// The person can give work to the lead by typing. The first action of the lead then opens a brief with no text,
+  /// so its result has the same decision as each other result. When the action fails, the brief goes away again.
+  private func withBrief<Value>(
+    of mission: MissionRecord, lead: MissionMember, pane: UUID, _ action: () async throws -> Value
+  ) async throws -> Value {
+    guard try store.currentBrief(of: mission.id) == nil else { return try await action() }
+    guard let target = livePane(of: lead) else { throw unavailable(lead.name, state: lead.state) }
+    let opened = try issue(try brief(of: mission), body: Self.emptyBrief, at: target)
+    do {
+      return try await action()
+    } catch {
+      // Another action of the lead can use the brief already.
+      let isUsed = try store.missionTasks(of: mission.id).contains { $0.binding?.task?.serves == opened.record.id }
+      if !isUsed { tasks.cancelIssuance(dispatchID: opened.record.id) }
+      throw error
+    }
+  }
+
+  private static let emptyBrief =
+    "This brief has no text. The lead got its work directly in its pane."
+
+  // MARK: - Report
+
+  func report(_ input: MissionReportInput, context: CLICommandContext) async throws -> MissionReportPayload {
+    try check(input.validationErrorMessage)
+    let (caller, pane) = try environment.caller(context)
+    guard case .member(let lead, let surface) = caller, let pane else {
+      throw CommandFailure(
+        CLIErrorCode.missionContextRequired, "Run this command in the pane of the lead of a Mission.")
+    }
+    guard lead.isLead else {
+      throw CommandFailure(
+        CLIErrorCode.missionNotPermitted, "Only the lead reports to the parent. Send your result with prowl task done.")
+    }
+    guard let mission = try store.mission(id: lead.missionID) else { throw MissionRefusal.notFound }
+    func answer(_ id: String, _ assignment: Int) async throws -> MissionReportPayload {
+      let payload = try await environment.report(
+        TaskInput(
+          action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment, summary: input.summary),
+        pane)
+      return MissionReportPayload(
+        mission: mission.id, kind: input.kind, task: id, assignment: assignment, submission: payload.submission ?? 1,
+        outcome: input.outcome, replayed: payload.replayed)
+    }
+    if let id = input.task, let assignment = input.assignment {
+      guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.mission == mission.id, task.isBrief == true
+      else {
+        throw CommandFailure(CLIErrorCode.dispatchNotFound, "The task \(id) is not a brief of this Mission.")
+      }
+      return try await answer(id, assignment)
+    }
+    if let open = try store.currentBrief(of: mission.id), let task = open.binding?.task {
+      return try await answer(open.record.id, task.assignment)
+    }
+    // A retry can arrive after the decision. Without this it would open a new brief.
+    if let last = try store.lastBrief(of: mission.id), let task = last.binding?.task, task.decision == .accepted,
+      case .completed(_, let outcome, let summary, _, _) = last.record, outcome == input.outcome,
+      summary == input.summary
+    {
+      return MissionReportPayload(
+        mission: mission.id, kind: input.kind, task: last.record.id, assignment: task.assignment,
+        submission: task.number ?? 1, outcome: outcome, replayed: true)
+    }
+    return try await withBrief(of: mission, lead: lead, pane: surface) {
+      guard let open = try store.currentBrief(of: mission.id) else { throw MissionRefusal.notFound }
+      return try await answer(open.record.id, 1)
+    }
+  }
+
+  // MARK: - Card
+
+  func card(context: CLICommandContext) throws -> MissionCardPayload {
+    guard case .member(let member, _) = try environment.caller(context).0 else {
+      throw CommandFailure(CLIErrorCode.missionContextRequired, "Run this command in the pane of a member.")
+    }
+    guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
+    return MissionCardPayload(
+      mission: mission.id, member: member.name,
+      text: MissionCard.text(
+        mission: mission, member: .init(name: member.name, seat: member.seat),
+        protocolText: try mission.protocolBody.map(store.readBody)))
+  }
+
+  // MARK: - Helpers
+
+  private func check(_ problem: String?) throws {
+    if let problem { throw CommandFailure(CLIErrorCode.invalidArgument, problem) }
+  }
+
+  private func parent(_ caller: MissionCaller) throws -> MissionParent {
+    switch caller {
+    case .person: return .person
+    case .agent, .member:
+      guard let id = caller.agentID else { throw MissionRefusal.parentNotDurable }
+      return .agent(agentID: id)
+    case .ended, .outside:
+      throw CommandFailure(
+        CLIErrorCode.missionContextRequired,
+        "Run this command in a pane of Prowl that has no ended member of a Mission.")
+    }
+  }
+
+  /// The person can do each action of a parent.
+  private func checkParent(_ caller: MissionCaller, of mission: MissionRecord) throws {
+    let parent = try parent(caller)
+    guard parent == .person || parent == mission.parent else {
+      throw CommandFailure(CLIErrorCode.missionNotPermitted, "Only the parent of this Mission can give it a brief.")
+    }
+  }
+
+  private func livePane(of member: MissionMember) -> TabResolvedTarget? {
+    guard member.state == .live, let pane = member.pane else { return nil }
+    return environment.resolvePane(pane)
+  }
+
+  private func unavailable(_ member: String, state: MissionMemberState) -> CommandFailure {
+    CommandFailure(
+      CLIErrorCode.missionMemberUnavailable,
+      state == .starting
+        ? "The member \(member) is starting. Try again in a moment."
+        : "The member \(member) is gone, and this version of Prowl cannot start it again.")
+  }
+
+  private func profile(_ reference: String) throws -> AgentProfile {
+    switch LifecycleCommandHandler.resolveProfile(reference, in: environment.profiles()) {
+    case .success(let profile): return profile
+    case .failure(.notFound(let message)): throw CommandFailure(CLIErrorCode.profileNotFound, message)
+    case .failure(.notUnique(let message)): throw CommandFailure(CLIErrorCode.profileNotUnique, message)
+    }
+  }
+}
+
+extension MissionTeamCommands {
+  static func failure(_ error: any Error) -> CommandFailure { MissionCommandHandler.failure(error) }
+}

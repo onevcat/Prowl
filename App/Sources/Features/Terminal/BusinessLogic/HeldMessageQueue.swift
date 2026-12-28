@@ -44,6 +44,8 @@ final class HeldMessageQueue {
   // Task pointers share FIFO and capacity with messages. The bound task is already
   // durable; restart interrupts it, so no second held-message row is needed.
   weak var tasks: AgentDispatchStore?
+  /// The end of each line for a pane. A member of a Mission can forget its card in a compaction.
+  var reminder: (String) -> String = { _ in "" }
   #if DEBUG
     var checkpoint = InboxCheckpoint.privateInstance()
   #endif
@@ -62,7 +64,7 @@ final class HeldMessageQueue {
       else { return nil }
       return Message(
         id: id, sender: task.giver, target: target,
-        text: AgentDispatchPrompt.pointer(id: id, assignment: task.assignment),
+        text: AgentDispatchPrompt.pointer(id: id, task: task),
         isTask: true, assignment: task.assignment, isRedelivery: true)
     }
     for item in unread where item.wake {
@@ -384,6 +386,24 @@ final class HeldMessageQueue {
   /// The agent has the line of a task. The line is not an inbox item, so nothing records a read.
   func taskDelivered(_ id: String, to target: String) {
     turns[target]?.delivered(id, at: .now)
+    guard let task = tasks?.snapshot(dispatchID: id)?.binding?.task, task.mission != nil else { return }
+    record("task.delivered", of: id, actor: "app")
+  }
+
+  /// The holder read the task. Only the first read of an assignment is an event, and only in a Mission.
+  func taskRead(_ item: AgentDispatchSnapshot, by pane: UUID) {
+    guard let binding = item.binding, binding.surfaceID == pane, binding.task?.mission != nil,
+      item.record.state == .pending
+    else { return }
+    record("task.read", of: item.record.id, actor: TaskParty.pane(pane).stored)
+  }
+
+  /// The log of a Mission shows these. A lock must not stop the delivery or the read.
+  private func record(_ kind: String, of id: String, actor: String) {
+    guard let store else { return }
+    pendingWrites.save(id: kind + ":" + UUID().uuidString, onFailure: "Could not record the event of a task.") {
+      try store.missionTaskEvent(kind, id: id, actor: actor)
+    }
   }
 
   /// A task line is not an inbox item, so it stays unread here.

@@ -31,6 +31,9 @@ nonisolated protocol AgentRuntimeAdapter: Sendable {
   var projectTrust: AgentProjectTrustMapping? { get }
   var accountIsolation: AgentProfileHomeRelocation? { get }
   var signalHooks: AgentSignalHookCapability? { get }
+  /// The option that adds the text of a file to the system prompt. Such text stays after a context
+  /// compaction. Nil when the runtime has none.
+  var systemPromptFileOption: String? { get }
   var reasoningEffortSuggestions: [String] { get }
   var modelSuggestions: [String] { get }
 
@@ -47,6 +50,7 @@ nonisolated extension AgentRuntimeAdapter {
   var projectTrust: AgentProjectTrustMapping? { nil }
   var accountIsolation: AgentProfileHomeRelocation? { nil }
   var signalHooks: AgentSignalHookCapability? { nil }
+  var systemPromptFileOption: String? { nil }
   var reasoningEffortSuggestions: [String] { [] }
   var modelSuggestions: [String] { [] }
 
@@ -55,6 +59,9 @@ nonisolated extension AgentRuntimeAdapter {
   /// extra arguments must not silently redirect state outside the UUID home.
   func finalizedOptions(_ generated: [String], request: AgentStartRequest) -> [String] {
     var options = generated + request.configuration.extraArguments
+    if let file = request.systemPromptFile, let option = systemPromptFileOption {
+      options += [option, AgentProfileLaunchPlanner.pathString(file)]
+    }
     if let home = request.dedicatedHome, let accountIsolation {
       options += accountIsolation.arguments(for: home)
     }
@@ -204,6 +211,8 @@ nonisolated struct AgentStartRequest: Equatable, Sendable {
   /// Set only by Agent Profile planning. Handoff and ordinary starts are pure
   /// invocations and therefore leave this nil.
   let dedicatedHome: URL?
+  /// Only a runtime with `systemPromptFileOption` uses it.
+  let systemPromptFile: URL?
 
   var agent: DetectedAgent { runtime.agent }
 
@@ -211,12 +220,14 @@ nonisolated struct AgentStartRequest: Equatable, Sendable {
     runtime: AgentProfileRuntime,
     intent: AgentStartIntent,
     configuration: AgentLaunchConfiguration = .init(),
-    dedicatedHome: URL? = nil
+    dedicatedHome: URL? = nil,
+    systemPromptFile: URL? = nil
   ) {
     self.runtime = runtime
     self.intent = intent
     self.configuration = configuration
     self.dedicatedHome = dedicatedHome
+    self.systemPromptFile = systemPromptFile
   }
 
   init(
@@ -485,6 +496,7 @@ nonisolated private struct ClaudeCodeRuntimeAdapter: AgentRuntimeAdapter {
     runtime: .claude,
     nativeEvents: AgentNativeHookDecoder.nativeEvents(for: .claude)
   )
+  let systemPromptFileOption: String? = "--append-system-prompt-file"
   let reasoningEffortSuggestions = ["low", "medium", "high", "xhigh", "max"]
   let modelSuggestions = [
     "claude-fable-5-2",

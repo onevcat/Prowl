@@ -12,6 +12,8 @@ final class TaskCommandHandler: CommandHandler {
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
   private let facts: @MainActor (TabTarget) async -> TaskFacts
+  /// True when a command from this pane is an action of the person.
+  private let isPerson: @MainActor (CallerPane) -> Bool
 
   init(
     store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
@@ -21,8 +23,10 @@ final class TaskCommandHandler: CommandHandler {
       throw TaskReviewFailure.invalidTarget
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
-    facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() }
+    facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
+    isPerson: @escaping @MainActor (CallerPane) -> Bool = { _ in false }
   ) {
+    self.isPerson = isPerson
     self.senderLabel = senderLabel
     self.queue = queue
     queue.tasks = store
@@ -116,22 +120,45 @@ final class TaskCommandHandler: CommandHandler {
         code: CLIErrorCode.invalidArgument, message: "Choose a different pane with a live local agent.")
     case .holderGone:
       return CommandError(
-        code: CLIErrorCode.taskHolderGone, message: "The holder is gone. Use task move or task cancel.")
+        code: CLIErrorCode.taskHolderGone,
+        message: store.snapshot(dispatchID: input.id)?.binding?.task?.isBrief == true
+          ? "The lead of the Mission is gone. Use task cancel to end the brief."
+          : "The holder is gone. Use task move or task cancel.")
+    case .brief:
+      return CommandError(
+        code: CLIErrorCode.taskIsBrief,
+        message: input.action == .move
+          ? "This task is the brief of a Mission. It belongs to the lead and cannot move."
+          : "This task is the brief of a Mission. Submit it with prowl mission report --kind result.")
     case .full:
       return CommandError(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
     }
   }
 
+  /// A pane that has a part in the task acts for itself, also when a person types in it.
+  private func party(_ pane: CallerPane, in id: String) throws -> TaskParty {
+    let party = TaskParty.pane(pane.surfaceID)
+    do {
+      _ = try store.readableTask(id: id, party: party)
+      return party
+    } catch AgentDispatchStoreError.sourceMismatch where isPerson(pane) {
+      return .person
+    }
+  }
+
   private func execute(_ input: TaskInput, caller pane: CallerPane) async throws -> RawJSON {
-    let caller = pane.surfaceID
     switch input.action {
     case .read:
-      let item = try store.ownedTask(id: input.id, caller: caller, allowGiver: true)
-      return try read(
-        item, caller: caller, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
+      let caller = try party(pane, in: input.id)
+      let item = try store.readableTask(id: input.id, party: caller)
+      let payload = try read(
+        item, caller: caller, prompt: store.taskBody(id: input.id, party: caller), reason: store.returnReason(item))
+      if case .pane(let surface) = caller { queue.taskRead(item, by: surface) }
+      return payload
     case .done, .fail:
-      return try await answer(input, pane: pane)
+      return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
+      let caller = try party(pane, in: input.id)
       let result = try await queue.afterSubmission(input.id) { [self] in
         try queue.deferringNotices { try decide(input, caller: caller) }
       }
@@ -146,15 +173,16 @@ final class TaskCommandHandler: CommandHandler {
     }
   }
 
-  private func read(_ item: AgentDispatchSnapshot, caller: UUID, prompt: String, reason: String?, replayed: Bool? = nil)
-    throws
-    -> RawJSON
-  {
+  private func read(
+    _ item: AgentDispatchSnapshot, caller: TaskParty, prompt: String, reason: String?, replayed: Bool? = nil
+  ) throws -> RawJSON {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
     var payload = TaskReadPayload(
       id: item.record.id, assignment: task.assignment, giver: task.giver,
       target: binding.target, prompt: prompt, state: item.record.state)
     payload.serves = task.serves
+    payload.mission = task.mission
+    payload.brief = task.isBrief
     if item.record.state == .pending {
       // A later decision or a drop may have won while the first delivery suspended.
       // In that case report the enqueue, never infer success from an absent pointer.
@@ -176,17 +204,25 @@ final class TaskCommandHandler: CommandHandler {
       payload.outcome = outcome
       payload.summary = summary
     }
-    payload.viewer = binding.surfaceID == caller ? .holder : .giver
+    payload.viewer = caller == .pane(binding.surfaceID) ? .holder : .giver
     payload.awaitingDecision = payload.submission != nil && task.decision == nil
     return try RawJSON(encoding: payload)
   }
 
-  private func answer(_ input: TaskInput, pane: CallerPane) async throws -> RawJSON {
+  /// The `result` report of a lead: the only way to submit a brief.
+  func report(_ input: TaskInput, pane: CallerPane) async throws -> DispatchCompleteCommandPayload {
+    try await answer(input, pane: pane, isReport: true)
+  }
+
+  private func answer(
+    _ input: TaskInput, pane: CallerPane, isReport: Bool = false
+  ) async throws -> DispatchCompleteCommandPayload {
     let caller = pane.surfaceID
     let item = try store.ownedTask(id: input.id, caller: caller)
     guard let binding = item.binding, let version = input.assignment, let summary = input.summary,
       version == binding.task?.assignment
     else { throw TaskReviewFailure.stale }
+    guard (binding.task?.isBrief == true) == isReport else { throw TaskReviewFailure.brief }
     // A close during Git sampling can retire the caller before the answer commits.
     let label = binding.task?.notify == true ? AgentMessageLine.sender(senderLabel(pane)) : nil
     let submitter = store.submitter(in: caller, label: label)
@@ -202,17 +238,17 @@ final class TaskCommandHandler: CommandHandler {
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
       id: input.id, submitter: submitter, assignment: version,
-      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured)
+      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured, isReport: isReport)
     guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
       throw AgentDispatchStoreError.storageFailed
     }
     var payload = DispatchCompleteCommandPayload(target: binding.target, receipt: receipt, replayed: result.replayed)
     payload.submission = result.snapshot.binding?.task?.number
-    return try RawJSON(encoding: payload)
+    return payload
   }
 
-  private func decide(_ input: TaskInput, caller: UUID) throws -> AgentDispatchStore.TaskReviewResult {
-    let result = try store.reviewTask(input, caller: caller, moveTarget: moveTarget) { binding in
+  private func decide(_ input: TaskInput, caller: TaskParty) throws -> AgentDispatchStore.TaskReviewResult {
+    let result = try store.reviewTask(input, party: caller, moveTarget: moveTarget) { binding in
       guard available(binding) else {
         throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
       }
@@ -229,7 +265,7 @@ final class TaskCommandHandler: CommandHandler {
       try queue.enqueue(
         .init(
           id: input.id, sender: task.giver, target: pane,
-          text: AgentDispatchPrompt.pointer(id: input.id, assignment: task.assignment),
+          text: AgentDispatchPrompt.pointer(id: input.id, task: task),
           isTask: true, assignment: task.assignment))
     }
     return result
@@ -247,8 +283,11 @@ final class TaskCommandHandler: CommandHandler {
       code: tasks.isEmpty ? CLIErrorCode.dispatchNotFound : CLIErrorCode.taskIDRequired,
       message: tasks.isEmpty
         ? "This pane has no open tasks."
-        : "Use prowl task read <id>, then task done or fail with --assignment. Open tasks: "
-          + tasks.map(\.id).joined(separator: ", "),
+        : pending.contains { $0.binding?.task?.isBrief == true }
+          ? "Submit the brief of the Mission with prowl mission report --kind result. Open tasks: "
+            + tasks.map(\.id).joined(separator: ", ")
+          : "Use prowl task read <id>, then task done or fail with --assignment. Open tasks: "
+            + tasks.map(\.id).joined(separator: ", "),
       details: try? RawJSON(encoding: ["tasks": tasks]))
   }
 }

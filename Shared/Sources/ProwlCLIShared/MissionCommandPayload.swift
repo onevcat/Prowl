@@ -5,26 +5,6 @@ public enum MissionSwitch {
   public static let name = "PROWL_MISSIONS"
 }
 
-public enum MissionInput: Codable, Sendable, Equatable {
-  /// Each Mission that is not closed, or the one with this ID in any state.
-  case status(id: String?)
-  case log(MissionLogInput)
-}
-
-public struct MissionLogInput: Codable, Sendable, Equatable {
-  public let id: String
-  public let after: Int
-  public let limit: Int
-
-  public init(id: String, after: Int = 0, limit: Int = EventsExportInput.defaultLimit) {
-    self.id = id
-    self.after = after
-    self.limit = limit
-  }
-
-  public var isValid: Bool { EventsExportInput(after: after, limit: limit).isValid }
-}
-
 public enum MissionState: String, Codable, Sendable, CaseIterable {
   /// Registered. Its lead has no pane yet.
   case starting
@@ -120,6 +100,31 @@ public struct MissionStatusMember: Codable, Sendable, Equatable {
   }
 }
 
+public struct MissionStatusTask: Codable, Sendable, Equatable {
+  public let id: String
+  /// True for the task that the parent gave to the lead.
+  public let brief: Bool
+  /// The holder. Absent when the holder is not a member.
+  public let member: String?
+  public let state: DispatchRecordState
+  public let assignment: Int
+  public let submission: Int?
+  public let decision: TaskDecision?
+
+  public init(
+    id: String, brief: Bool, member: String?, state: DispatchRecordState, assignment: Int, submission: Int?,
+    decision: TaskDecision?
+  ) {
+    self.id = id
+    self.brief = brief
+    self.member = member
+    self.state = state
+    self.assignment = assignment
+    self.submission = submission
+    self.decision = decision
+  }
+}
+
 /// A Mission never contains the text of a task or a message.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
@@ -130,11 +135,14 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let parent: MissionStatusParent
   public let seats: [MissionStatusSeat]
   public let members: [MissionStatusMember]
+  /// The briefs and the tasks of the members, the oldest first.
+  public let tasks: [MissionStatusTask]
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
-    seats: [MissionStatusSeat], members: [MissionStatusMember]
+    seats: [MissionStatusSeat], members: [MissionStatusMember],
+    tasks: [MissionStatusTask] = []
   ) {
     self.id = id
     self.name = name
@@ -144,6 +152,7 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.parent = parent
     self.seats = seats
     self.members = members
+    self.tasks = tasks
   }
 }
 
@@ -160,15 +169,18 @@ public struct MissionLogEvent: Codable, Sendable, Equatable {
   public let time: String
   public let actor: String
   public let kind: String
-  /// The member that the event is about. Absent for an event of the Mission.
+  /// The member that the event is about, or the holder of the task. Absent for an event of the Mission.
   public let member: String?
+  /// Present for an event of a task.
+  public let task: String?
 
-  public init(sequence: Int, time: String, actor: String, kind: String, member: String?) {
+  public init(sequence: Int, time: String, actor: String, kind: String, member: String?, task: String? = nil) {
     self.sequence = sequence
     self.time = time
     self.actor = actor
     self.kind = kind
     self.member = member
+    self.task = task
   }
 }
 
@@ -182,5 +194,97 @@ public struct MissionLogPayload: Codable, Sendable, Equatable {
     self.id = id
     self.events = events
     self.next = next
+  }
+}
+
+public struct MissionWarning: Codable, Sendable, Equatable {
+  public let code: String
+  public let message: String
+
+  public init(code: String, message: String) {
+    self.code = code
+    self.message = message
+  }
+}
+
+public struct MissionStartPayload: Codable, Sendable, Equatable {
+  public let mission: MissionStatus
+  /// The first brief. Absent when the person started the Mission without one.
+  public let brief: String?
+  public let warnings: [MissionWarning]
+
+  public init(mission: MissionStatus, brief: String?, warnings: [MissionWarning] = []) {
+    self.mission = mission
+    self.brief = brief
+    self.warnings = warnings
+  }
+}
+
+public struct MissionAssignPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let member: String
+  /// True when this task started the member.
+  public let started: Bool
+  public let target: TabTarget
+  public let task: String
+  public let assignment: Int
+  public let status: MessageDeliveryStatus
+  public let queueReason: DeliveryQueueReason?
+  public let warnings: [MissionWarning]
+
+  public init(
+    mission: String, member: String, started: Bool, target: TabTarget, task: String, assignment: Int = 1,
+    status: MessageDeliveryStatus, queueReason: DeliveryQueueReason? = nil, warnings: [MissionWarning] = []
+  ) {
+    self.mission = mission
+    self.member = member
+    self.started = started
+    self.target = target
+    self.task = task
+    self.assignment = assignment
+    self.status = status
+    self.queueReason = queueReason
+    self.warnings = warnings
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case mission, member, started, target, task, assignment, status, warnings
+    case queueReason = "queue_reason"
+  }
+}
+
+public struct MissionReportPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let kind: MissionReportInput.Kind
+  /// The brief that the result answers.
+  public let task: String
+  public let assignment: Int
+  public let submission: Int
+  public let outcome: DispatchCompletionOutcome
+  public let replayed: Bool
+
+  public init(
+    mission: String, kind: MissionReportInput.Kind, task: String, assignment: Int, submission: Int,
+    outcome: DispatchCompletionOutcome, replayed: Bool
+  ) {
+    self.mission = mission
+    self.kind = kind
+    self.task = task
+    self.assignment = assignment
+    self.submission = submission
+    self.outcome = outcome
+    self.replayed = replayed
+  }
+}
+
+public struct MissionCardPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let member: String
+  public let text: String
+
+  public init(mission: String, member: String, text: String) {
+    self.mission = mission
+    self.member = member
+    self.text = text
   }
 }

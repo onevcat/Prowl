@@ -110,12 +110,15 @@ public struct TaskReadPayload: Codable, Sendable {
   public var reason: String?
   public var replayed: Bool?
   public var serves: String?
+  /// The Mission of the task. `brief` is true for the task that the parent gave to its lead.
+  public var mission: String?
+  public var brief: Bool?
   public var status: MessageDeliveryStatus?
   public var queueReason: DeliveryQueueReason?
 
   enum CodingKeys: String, CodingKey {
     case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts
-    case decision, reason, replayed, serves, status, viewer
+    case decision, reason, replayed, serves, status, viewer, mission, brief
     case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"
   }

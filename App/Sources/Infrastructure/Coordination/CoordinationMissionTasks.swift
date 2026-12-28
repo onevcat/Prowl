@@ -1,0 +1,130 @@
+import Foundation
+import ProwlCLIShared
+
+/// The tasks of a Mission (docs-ai 103.029). A brief is the task that the parent gives to the lead. All other
+/// tasks of the Mission serve one.
+extension CoordinationStore {
+  /// All tasks of the Mission, the oldest first.
+  func missionTasks(of missionID: String) throws -> [AgentDispatchSnapshot] {
+    try dispatches(where: "json_extract(binding, '$.task.mission') = ?", [missionID])
+  }
+
+  /// The brief that the lead works on or that waits for a decision. A Mission has at most one.
+  func currentBrief(of missionID: String) throws -> AgentDispatchSnapshot? {
+    try dispatches(
+      where: """
+        json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.task.isBrief') = 1
+          AND json_extract(binding, '$.task.decision') IS NULL AND state != 'abandoned'
+        """, [missionID]
+    ).last
+  }
+
+  /// The last brief in any state, for the retry of a report.
+  func lastBrief(of missionID: String) throws -> AgentDispatchSnapshot? {
+    try dispatches(
+      where: """
+        json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.task.isBrief') = 1
+        """, [missionID]
+    ).last
+  }
+
+  private func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
+    try database.run("SELECT id FROM dispatches WHERE \(condition) ORDER BY rowid", values)
+      .compactMap { try dispatch(id: $0[0]) }
+  }
+
+  /// The checks of a new task, before anything is written.
+  func admitTask(in missionID: String) throws {
+    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
+    _ = try MissionMachine(state: mission.state).apply(.newTask)
+    try willAssign(missionID)
+  }
+
+  /// Changes the state of the Mission in the transaction of the task that causes it.
+  func advanceMission(_ id: String, _ event: MissionMachine.Event, actor: String) throws {
+    guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
+    guard let state = try MissionMachine(state: mission.state).apply(event) else { return }
+    try setState(state, of: id, actor: actor)
+  }
+
+  /// Records the first delivery or the first read of each assignment.
+  func missionTaskEvent(_ kind: String, id: String, actor: String) throws {
+    let last = try database.run(
+      """
+      SELECT kind FROM events WHERE record_id = ?1 AND (kind = ?2 OR kind IN
+        ('dispatch.bound', 'dispatch.returned', 'dispatch.moved', 'dispatch.resumed', 'dispatch.renewed'))
+      ORDER BY sequence DESC LIMIT 1
+      """, [id, kind]
+    ).first?.first
+    guard let last, last != kind else { return }
+    try event(kind, id: id, actor: actor)
+  }
+
+  // MARK: - A member is gone
+
+  /// One notice for each agent that gave this member a task without a result. The person has no inbox:
+  /// the log and the status show it.
+  func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
+    guard
+      let member = try database.run(
+        "SELECT mission_id, name, agent_id FROM mission_members WHERE id = ?", [memberID]
+      ).first, !member[2].isEmpty
+    else { return [] }
+    let tasks = try dispatches(
+      where: """
+        json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
+          AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
+          AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
+        """, [member[0], member[2]])
+    var givers: [String] = []
+    for giver in tasks.compactMap({ $0.binding?.task?.giverAgentID }) where !givers.contains(giver) {
+      givers.append(giver)
+    }
+    return givers.map { giver in
+      TaskNotice(
+        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true),
+        body: Self.memberGoneText(
+          member: member[1], mission: member[0], reason: reason,
+          tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
+    }
+  }
+
+  private static func memberGoneText(
+    member: String, mission: String, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
+  ) -> String {
+    let cause = reason == .paneClosed ? "Its pane closed." : "Its agent ended."
+    var lines = ["Member \(member) of Mission \(mission) is gone. \(cause)", "These tasks have no result:"]
+    for item in tasks {
+      guard let task = item.binding?.task else { continue }
+      let version = "\(item.record.id) --assignment \(task.assignment)"
+      // A brief belongs to the lead, so it cannot move.
+      if task.isBrief != true { lines.append("prowl task move \(version) --to <pane>") }
+      lines.append("prowl task cancel \(version)")
+    }
+    lines.append("Examine the worktree before you give the work to a different agent: a part of it can be there.")
+    return lines.joined(separator: "\n")
+  }
+
+  // MARK: - Files
+
+  /// The runtime reads the card from this file at each start of the member.
+  func writeMissionCard(_ text: String, missionID: String, member: String) throws -> URL {
+    let directory = missionDirectory(missionID)
+    try storage.prepare(directory)
+    let url = directory.appending(path: "card-\(member).md")
+    try storage.validate(url, allowMissing: true)
+    try Data(text.utf8).write(to: url, options: .atomic)
+    return url
+  }
+
+  /// Only for a Mission that did not start.
+  func removeMissionFiles(_ missionID: String) {
+    let directory = missionDirectory(missionID)
+    guard (try? storage.validate(directory)) != nil else { return }
+    try? FileManager.default.removeItem(at: directory)
+  }
+
+  private func missionDirectory(_ missionID: String) -> URL {
+    storage.baseURL.appending(path: "state/missions").appending(path: missionID)
+  }
+}

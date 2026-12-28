@@ -88,6 +88,8 @@ final class CoordinationStore {
     var isReminder = false
     var hasNudge = false
     var isRedelivery = false
+    /// The agent started a moment ago, so its pane can have no detected agent yet.
+    var waitsForAgent = false
     var recovery: AgentRecovery?
   }
 
@@ -100,12 +102,16 @@ final class CoordinationStore {
 
   @TaskLocal static var actor = "app"
   let database: CoordinationDatabase
-  private let storage: WorkflowHistoryStorage
+  let storage: WorkflowHistoryStorage
   private let bodies: URL
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
   var worktreeRefusal: (MissionWorktree) -> MissionRefusal? = { _ in nil }
+  /// Sync checks for the rules of a team (B2). A throw refuses the action before anything is written.
+  var willAssign: (_ missionID: String) throws -> Void = { _ in }
+  var checkResult: (_ missionID: String) throws -> Void = { _ in }
+  var checkAccept: (_ missionID: String) throws -> Void = { _ in }
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
@@ -229,7 +235,7 @@ final class CoordinationStore {
   }
 
   /// A task and its notice can need two files but must commit in one transaction.
-  private func stageBody(_ text: String, name: String, commit: () throws -> Void) throws {
+  func stageBody(_ text: String, name: String, commit: () throws -> Void) throws {
     let url = bodies.appending(path: name)
     try storage.validate(url, allowMissing: true)
     try Data(text.utf8).write(to: url, options: .withoutOverwriting)
@@ -265,6 +271,7 @@ final class CoordinationStore {
         """,
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
+      if let mission = binding.task?.mission { try advanceMission(mission, .newTask, actor: Self.actor) }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }
@@ -455,6 +462,9 @@ final class CoordinationStore {
         ])
       try requireChange()
       try event("dispatch." + change.kind, id: record.id, actor: actor)
+      if change.kind == "accepted", task.isBrief == true, let mission = task.mission {
+        try advanceMission(mission, .accepted, actor: actor)
+      }
       withdrawals = try withdrawQuestions(
         taskID: record.id, actor: actor, agentID: agentID, submitting: change.kind == "completed")
       if let notice {

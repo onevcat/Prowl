@@ -6,6 +6,7 @@ nonisolated private struct MissionBody: Codable {
   let name: String
   let worktree: MissionWorktree
   let seats: [MissionSeat]
+  var protocolBody: String?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -21,7 +22,8 @@ extension CoordinationStore {
   func registerMission(_ request: MissionRegistration) throws -> MissionReservation {
     if let mission = try mission(id: request.id) {
       guard mission.name == request.name, mission.parent == request.parent, mission.seats == request.seats,
-        mission.worktree.id == Self.missionWorktreeID(request.worktree.id)
+        mission.worktree.id == Self.missionWorktreeID(request.worktree.id),
+        try mission.protocolBody.map(readBody) == request.protocolText
       else { throw MissionRefusal.duplicateID }
       return MissionReservation(mission: mission, lead: nil)
     }
@@ -35,13 +37,15 @@ extension CoordinationStore {
 
     let now = Date()
     let lead = MissionLaunch(id: UUID().uuidString, missionID: request.id, memberID: UUID().uuidString)
+    let protocolBody = request.protocolText.map { _ in UUID().uuidString }
     guard
       let body = String(
-        data: try JSONEncoder().encode(MissionBody(name: request.name, worktree: worktree, seats: request.seats)),
+        data: try JSONEncoder().encode(
+          MissionBody(name: request.name, worktree: worktree, seats: request.seats, protocolBody: protocolBody)),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
     var registered: MissionRecord?
-    try database.transaction {
+    func save() throws {
       let parentMission: String
       let parentAgent: String
       switch request.parent {
@@ -69,8 +73,33 @@ extension CoordinationStore {
       registered = try mission(id: request.id)
       guard registered != nil else { throw Failure.invalidRecord }
     }
+    if let protocolBody, let text = request.protocolText {
+      try stageBody(text, name: protocolBody) { try database.transaction(save) }
+    } else {
+      try database.transaction(save)
+    }
     guard let registered else { throw Failure.invalidRecord }
     return MissionReservation(mission: registered, lead: lead)
+  }
+
+  /// The refusals of a start that do not depend on the worktree. It writes nothing, so a start can ask before it
+  /// makes a worktree. `registerMission` decides.
+  func checkStart(parent: MissionParent) throws {
+    try requireLivePlace()
+    guard case .agent(let agentID) = parent else { return }
+    let row = try database.run(
+      """
+      SELECT m.id, m.state FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
+      """, [agentID]
+    ).first
+    guard let row else {
+      guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil else {
+        throw MissionRefusal.parentNotDurable
+      }
+      return
+    }
+    guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
   /// Ends the use of the worktree and frees all places. It does not close a pane.
@@ -87,7 +116,7 @@ extension CoordinationStore {
     }
   }
 
-  private func setState(_ state: MissionState, of id: String, actor: String) throws {
+  func setState(_ state: MissionState, of id: String, actor: String) throws {
     let now = Date()
     try database.run(
       "UPDATE missions SET state = ?, changed = ? WHERE id = ?",
@@ -174,13 +203,13 @@ extension CoordinationStore {
   /// also the Mission. Safe to repeat.
   func release(_ launch: MissionLaunch, pendingWrites: CoordinationPendingWrites) {
     pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
+      let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first?.first
+      guard let state else { return }
+      guard state == "starting" else {
+        try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
+        return
+      }
       try self.database.transaction {
-        guard let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first
-        else { return }
-        guard state == ["starting"] else {
-          try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
-          return
-        }
         if try self.mission(id: launch.missionID)?.state == .starting {
           try self.removeStartingMission(launch.missionID, actor: Self.actor)
           return
@@ -208,17 +237,32 @@ extension CoordinationStore {
           "SELECT id, member_id FROM mission_panes WHERE surface_id = ? AND state = 'live'", [surfaceID.uuidString]
         ).first
       else { return }
-      try self.database.transaction {
-        try self.end(launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason)
-      }
+      try self.end(launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason)
     }
   }
 
   private func end(launchID: String, memberID: String?, reason: AgentRecord.GoneReason) throws {
-    let ended = try database.run(
-      "UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live' RETURNING id", [launchID])
-    guard !ended.isEmpty, let memberID else { return }
-    try event("member.gone", id: memberID, actor: reason.actor)
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launchID]) == [["live"]] else { return }
+    let notices = try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? []
+    let files = notices.map { (notice: $0, name: UUID().uuidString) }
+    // Each text is a file, and all notices commit with the end of the launch.
+    func commit(_ remaining: ArraySlice<(notice: TaskNotice, name: String)>) throws {
+      if let next = remaining.first {
+        try stageBody(next.notice.body, name: next.name) { try commit(remaining.dropFirst()) }
+        return
+      }
+      try database.transaction {
+        try database.run("UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live'", [launchID])
+        try requireChange()
+        guard let memberID else { return }
+        try event("member.gone", id: memberID, actor: reason.actor)
+        for (notice, name) in files {
+          try insertInbox(notice.item, for: notice.recipient, name: name, actor: reason.actor)
+        }
+      }
+    }
+    try commit(files[...])
+    notices.forEach(offerQuestion)
   }
 
   private func requireLivePlace() throws {
@@ -347,7 +391,7 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats)
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody)
     }
   }
 
@@ -407,16 +451,19 @@ extension CoordinationStore {
   func missionEvents(of missionID: String, after sequence: Int, limit: Int) throws -> [MissionLogEvent] {
     try database.run(
       """
-      SELECT e.sequence, e.time, e.actor, e.kind, coalesce(m.name, '') FROM events e
+      SELECT e.sequence, e.time, e.actor, e.kind, coalesce(m.name, holder.name, ''), coalesce(d.id, '') FROM events e
       LEFT JOIN mission_members m ON m.id = e.record_id AND m.mission_id = ?1
-      WHERE e.sequence > CAST(?2 AS INTEGER) AND (e.record_id = ?1 OR m.id IS NOT NULL)
+      LEFT JOIN dispatches d ON d.id = e.record_id AND json_extract(d.binding, '$.task.mission') = ?1
+      LEFT JOIN mission_members holder
+        ON holder.mission_id = ?1 AND holder.agent_id != '' AND holder.agent_id = json_extract(d.binding, '$.agent_id')
+      WHERE e.sequence > CAST(?2 AS INTEGER) AND (e.record_id = ?1 OR m.id IS NOT NULL OR d.id IS NOT NULL)
       ORDER BY e.sequence LIMIT CAST(?3 AS INTEGER)
       """, [missionID, String(sequence), String(limit)]
     ).map { row in
       guard let sequence = Int(row[0]), let time = Double(row[1]) else { throw Failure.invalidRecord }
       return MissionLogEvent(
         sequence: sequence, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)), actor: row[2],
-        kind: row[3], member: row[4].isEmpty ? nil : row[4])
+        kind: row[3], member: row[4].isEmpty ? nil : row[4], task: row[5].isEmpty ? nil : row[5])
     }
   }
 

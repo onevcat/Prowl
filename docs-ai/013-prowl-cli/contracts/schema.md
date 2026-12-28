@@ -23,6 +23,10 @@ The bundle has one versioned success-or-error response schema for every wire com
 | `agents.resume` | `#/$defs/agentsResumeResponse` (errors may carry `#/$defs/agentsResumeErrorDetails`) |
 | `mission.status` (experimental) | `#/$defs/missionStatusResponse` |
 | `mission.log` (experimental) | `#/$defs/missionLogResponse` |
+| `mission.start` (experimental) | `#/$defs/missionStartResponse` |
+| `mission.assign` (experimental) | `#/$defs/missionAssignResponse` |
+| `mission.report` (experimental) | `#/$defs/missionReportResponse` |
+| `mission.card` (experimental) | `#/$defs/missionCardResponse` |
 | `message` (experimental) | `#/$defs/messageResponse` |
 | `profiles` | `#/$defs/profilesResponse` |
 | `profiles.runtimes` | `#/$defs/profilesRuntimesResponse` |

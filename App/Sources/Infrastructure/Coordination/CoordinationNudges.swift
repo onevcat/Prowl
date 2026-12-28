@@ -220,7 +220,7 @@ extension CoordinationStore {
       task: .init(id: id, assignment: task.assignment, submission: task.number))
     guard case .completed(_, _, let summary, _, _) = snapshot.record else {
       return TaskNotice(
-        recipient: agent, item: item, body: NudgeText.held(id: id, assignment: task.assignment))
+        recipient: agent, item: item, body: NudgeText.held(id: id, task: task))
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
     let submission = TaskChange.submissionBody(
@@ -241,7 +241,7 @@ extension CoordinationStore {
       let row = try database.run(
         """
         SELECT d.id, json_extract(d.binding, '$.task.assignment'), json_extract(d.binding, '$.surfaceID'),
-          json_extract(d.binding, '$.task.giverAgentID')
+          json_extract(d.binding, '$.task.giverAgentID'), coalesce(json_extract(d.binding, '$.task.isBrief'), 0)
         FROM dispatches d
         WHERE d.id = \(task) AND d.state = 'pending' AND \(Self.holder) = ?2 AND \(Self.followsTask)
           AND json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
@@ -261,7 +261,7 @@ extension CoordinationStore {
       if failed { .runtimeError } else if obligation.kind == .held { .noResult } else { .undecided(obligation.record) }
     return TaskNotice(
       recipient: row[3], item: item,
-      body: NudgeText.report(cause, id: row[0], assignment: assignment, pane: row[2]))
+      body: NudgeText.report(cause, id: row[0], assignment: assignment, pane: row[2], isBrief: row[4] == "1"))
   }
 }
 
@@ -274,15 +274,15 @@ nonisolated private enum NudgeText {
 
   static let undecided = "You ended your turn, and this submission still waits for your decision."
 
-  static func held(id: String, assignment: Int) -> String {
+  static func held(id: String, task: AgentDispatchBinding.Assignment) -> String {
     """
     You ended your turn, and you still hold task \(id). Read it with prowl task read \(id).
-    \(AgentDispatchPrompt.answer(id: id, assignment: assignment))
+    \(AgentDispatchPrompt.answer(id: id, task: task))
     To wait for help, ask about the task with prowl message <pane> --ask --task \(id) --text -
     """
   }
 
-  static func report(_ cause: Cause, id: String, assignment: Int, pane: String) -> String {
+  static func report(_ cause: Cause, id: String, assignment: Int, pane: String, isBrief: Bool) -> String {
     let reason =
       switch cause {
       case .noResult: "Its holder got a reminder and ended one more turn with no result."
@@ -290,11 +290,18 @@ nonisolated private enum NudgeText {
         "Its holder got a reminder and ended one more turn with no decision on the submission of task \(submission)."
       case .runtimeError: "The runtime of its holder ended a turn with an error, for example a usage limit."
       }
+    // A brief stays with the lead of its Mission.
+    let choice =
+      isBrief
+      ? "Then send it a message, or cancel the brief:"
+      : """
+      Then send it a message, give the task to a different agent, or cancel the task:
+      prowl task move \(id) --assignment \(assignment) --to <pane>
+      """
     return """
       Task \(id) is still open. \(reason)
       Look at the holder: prowl read --pane \(pane)
-      Then send it a message, give the task to a different agent, or cancel the task:
-      prowl task move \(id) --assignment \(assignment) --to <pane>
+      \(choice)
       prowl task cancel \(id) --assignment \(assignment)
       """
   }

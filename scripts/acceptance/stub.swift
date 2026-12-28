@@ -124,9 +124,9 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     turn += 1
-    // A recovered pointer can arrive before the runner learns the new pane ID.
+    // A recovered pointer, or the first text of a member, can arrive before the runner learns the new pane ID.
     let commands: [String: [[String]]]
-    if CommandLine.arguments.contains("--resume") && !FileManager.default.fileExists(atPath: script.path) {
+    if CommandLine.arguments.count > 1 && !FileManager.default.fileExists(atPath: script.path) {
       commands = ["[Prowl] Task": [["state", "working"]]]
     } else {
       commands = try JSONDecoder().decode([String: [[String]]].self, from: Data(contentsOf: script))
@@ -143,9 +143,12 @@ final class Stub {
     if trigger.hasPrefix("[Prowl] Task "), let id = trigger.split(separator: " ").dropFirst(2).first?.dropLast() {
       guard !text.contains("\n"), trigger.contains("prowl task read \(id)."),
         let number = trigger.components(separatedBy: "--assignment ").dropFirst().first?.split(separator: " ").first,
-        let assignment = Int(number), assignment > 0,
-        trigger.contains("prowl task done \(id) --assignment \(assignment) "),
-        trigger.contains("prowl task fail \(id) --assignment \(assignment) ") else { throw StubError.unexpectedInput(text) }
+        let assignment = Int(number), assignment > 0 else { throw StubError.unexpectedInput(text) }
+      let answers =
+        trigger.contains("prowl mission report ")
+        ? ["prowl mission report --kind result --task \(id) --assignment \(assignment) "]
+        : ["done", "fail"].map { "prowl task \($0) \(id) --assignment \(assignment) " }
+      guard answers.allSatisfy(trigger.contains) else { throw StubError.unexpectedInput(text) }
       try command(["task", "read", String(id), "--json"], output: "tasks.jsonl")
       trigger = "[Prowl] Task"
     }
@@ -159,6 +162,8 @@ final class Stub {
       } else if ["return", "refuse-return"].contains(action.first ?? ""), action.count == 7 {
         try command(["task", "return"] + Array(action.dropFirst(2)) + ["--reason", "-", "--json"],
           input: Data(action[1].utf8), expectFailure: action.first == "refuse-return")
+      } else if action.first == "input", action.count >= 3 {
+        try command(Array(action.dropFirst(2)) + ["--json"], input: Data(action[1].utf8))
       } else if action.first == "message", action.count >= 3 {
         try command(["message"] + Array(action.dropFirst(2)) + ["--text", "-", "--json"], input: Data(action[1].utf8))
       } else if action.first == "refusal" {
@@ -218,6 +223,17 @@ final class Stub {
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
+    // The first text of a member of a Mission: its card, and the line of its first task or a line to wait.
+    if let text = CommandLine.arguments.dropFirst().last, text.hasPrefix("# Prowl Mission ") {
+      try text.write(to: log.appendingPathComponent("first-text"), atomically: true, encoding: .utf8)
+      if let line = text.split(separator: "\n").last(where: { $0.hasPrefix("[Prowl] Task ") }) {
+        guard try play(String(line)) else { return }
+      } else {
+        render("working")
+        try signal("end")
+        render("done")
+      }
+    }
 
     // Keep the paste and Enter separate even when they arrive in one read.
     let begin = Array("\u{1b}[200~".utf8)

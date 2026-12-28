@@ -1,0 +1,373 @@
+import Clocks
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// The team commands with a real store, a real queue and a launcher that opens no pane.
+@MainActor
+struct MissionTeamTests {
+  private struct RefusedStart {
+    let pane: UUID?
+    let request: MissionStartInput
+    let code: String
+  }
+
+  private struct RefusedTask {
+    let pane: UUID
+    let target: String
+    var mission: String?
+    let code: String
+  }
+
+  // MARK: - Start
+
+  @Test func anAgentStartsALeadWithItsBrief() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let payload = try await team.start(from: parent, brief: "Ship it", protocolText: "Be kind")
+    let mission = payload.mission
+    #expect(mission.state == .running && mission.parent.agentID == "root")
+    #expect(mission.members.map(\.name) == ["lead"])
+    let brief = try #require(mission.tasks.first)
+    #expect(brief.brief && brief.member == "lead" && brief.state == .pending && brief.id == payload.brief)
+    // The stub runtime has no option for the system prompt, so the card is in the first text.
+    let text = try #require(team.launches.last?.firstText)
+    #expect(text.contains("You are lead") && text.contains("Be kind"))
+    #expect(text.contains("prowl mission report --kind result --task \(brief.id) --assignment 1"))
+    #expect(!text.contains("Ship it"))
+    let lead = try team.pane(of: "lead", in: mission.id)
+    #expect(try await team.read(brief.id, from: lead).prompt == "Ship it")
+    #expect(
+      try team.log(mission.id) == [
+        "mission.registered", "dispatch.bound", "member.started", "mission.started", "task.delivered", "task.read",
+      ])
+  }
+
+  @Test func aRuntimeWithASystemPromptOptionGetsTheCardAsAFile() async throws {
+    let team = try MissionTeamFixture(runtime: .claude)
+    let payload = try await team.start(from: team.person)
+    let launch = try #require(team.launches.last)
+    let file = try #require(launch.systemPromptFile)
+    #expect(try String(contentsOf: file, encoding: .utf8).contains("You are lead"))
+    // A lead without a brief waits: it gets no first turn.
+    #expect(launch.prompt == nil && launch.firstText == nil)
+    #expect(payload.brief == nil && payload.mission.tasks.isEmpty)
+    let lead = try team.pane(of: "lead", in: payload.mission.id)
+    let card = try await team.run(.card, from: lead).get(MissionCardPayload.self)
+    let text = try String(contentsOf: file, encoding: .utf8)
+    #expect(card.member == "lead" && card.text == text)
+  }
+
+  @Test func aStartIsRefusedBeforeItChangesSomething() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let stranger = try team.openAgent("new", sessionID: nil)
+    let cases: [RefusedStart] = [
+      .init(pane: parent, request: team.request(brief: nil), code: CLIErrorCode.invalidArgument),
+      .init(pane: nil, request: team.request(), code: CLIErrorCode.missionContextRequired),
+      .init(pane: stranger, request: team.request(), code: CLIErrorCode.missionParentNotDurable),
+      .init(pane: parent, request: team.request(seats: ["dev": "P"]), code: CLIErrorCode.invalidArgument),
+      .init(pane: parent, request: team.request(seats: ["lead": "none"]), code: CLIErrorCode.profileNotFound),
+      .init(
+        pane: parent, request: team.request(seats: ["lead": "P", "dev-1": "P"]), code: CLIErrorCode.invalidArgument),
+      .init(pane: parent, request: team.request(place: .existing("none")), code: CLIErrorCode.targetNotFound),
+    ]
+    for item in cases {
+      #expect(await team.run(.start(item.request), from: item.pane).error?.code == item.code)
+    }
+    #expect(team.launches.isEmpty && team.createdWorktrees.isEmpty)
+    #expect(try team.store.database.run("SELECT * FROM missions").isEmpty)
+  }
+
+  @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch, .bindTask, .noRecord])
+  func aFailedStartLeavesOnlyTheNewWorktree(_ fault: MissionTeamFixture.Fault) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    team.fault = fault
+    let request = team.request(place: .new(.init(repository: "repo")))
+    let error = try #require(await team.run(.start(request), from: parent).error)
+    #expect(error.message.contains("The new worktree stays at"))
+    #expect(team.openPanes == [parent])
+    for table in ["missions", "mission_members", "mission_panes", "dispatches"] {
+      #expect(try team.store.database.run("SELECT * FROM \(table)").isEmpty, "\(table)")
+    }
+    team.fault = nil
+    let path = try #require(team.createdWorktrees.first)
+    _ = try await team.start(from: parent, place: .existing(path))
+  }
+
+  @Test func aRepeatedStartOpensOneLead() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let request = team.request(place: .new(.init(repository: "repo")))
+    let first = try await team.run(.start(request), from: parent).get(MissionStartPayload.self)
+    let second = try await team.run(.start(request), from: parent).get(MissionStartPayload.self)
+    #expect(first == second)
+    #expect(team.launches.count == 1 && team.createdWorktrees.count == 1)
+    #expect(await team.run(.start(request), from: team.person).error?.code == CLIErrorCode.missionStateConflict)
+  }
+
+  // MARK: - Assign
+
+  @Test func theFirstTaskStartsAMemberAndTheNextOneGoesToIt() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    let first = try await team.assign("dev", "Write", from: lead)
+    #expect(first.started && first.member == "dev-1" && first.status == .delivered)
+    #expect(team.launches.last?.firstText?.contains("You are dev-1") == true)
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    #expect(try await team.read(first.task, from: dev).serves == mission.tasks.first?.id)
+
+    let second = try await team.assign("dev-1", "Test", from: lead)
+    #expect(!second.started && second.status == .delivered && team.launches.count == 2)
+    #expect(team.typed.last?.pane == dev)
+    #expect(team.typed.last?.line.hasSuffix("Your rules: prowl mission card") == true)
+    #expect(try team.tasks(mission.id).map(\.member) == ["lead", "dev-1", "dev-1"])
+  }
+
+  @Test func aMemberThatIsNotDetectedYetGetsItsTaskLater() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    _ = try await team.assign("dev", "Write", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    team.undetected = [dev]
+    let second = try await team.assign("dev", "Test", from: lead)
+    #expect(second.status == .queued)
+    await team.queue.flushAll()
+    #expect(team.typed.allSatisfy { $0.pane != dev })
+    team.undetected = []
+    await team.queue.flushAll()
+    #expect(team.typed.last?.pane == dev && team.typed.last?.line.contains(second.task) == true)
+  }
+
+  @Test func onlyTheLeadAndTheParentGiveWork() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let other = try team.openAgent("other")
+    let mission = try await team.start(from: parent).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    _ = try await team.assign("dev", "Write", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    let cases: [RefusedTask] = [
+      .init(pane: dev, target: "dev", code: CLIErrorCode.missionNotPermitted),
+      .init(pane: lead, target: "lead", code: CLIErrorCode.missionNotPermitted),
+      .init(pane: lead, target: "tester", code: CLIErrorCode.missionSeatNotFound),
+      .init(pane: parent, target: "lead", code: CLIErrorCode.missionContextRequired),
+      .init(pane: parent, target: "dev", mission: mission.id, code: CLIErrorCode.missionNotPermitted),
+      .init(pane: other, target: "lead", mission: mission.id, code: CLIErrorCode.missionNotPermitted),
+      .init(pane: parent, target: "lead", mission: mission.id, code: CLIErrorCode.missionBriefOpen),
+      .init(pane: team.person, target: "lead", mission: mission.id, code: CLIErrorCode.missionBriefOpen),
+      .init(pane: parent, target: "lead", mission: "m000000000000", code: CLIErrorCode.missionNotFound),
+    ]
+    let before = try team.tasks(mission.id)
+    for item in cases {
+      let input = MissionAssignInput(target: item.target, mission: item.mission, prompt: "More")
+      #expect(await team.run(.assign(input), from: item.pane).error?.code == item.code, "\(item)")
+    }
+    #expect(try team.tasks(mission.id) == before)
+  }
+
+  @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch, .bindTask])
+  func aFailedMemberStartRemovesItsPlaceAndTheEmptyBrief(_ fault: MissionTeamFixture.Fault) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    team.fault = fault
+    let input = MissionAssignInput(target: "dev", prompt: "Write")
+    #expect(await team.run(.assign(input), from: lead).error != nil)
+    #expect(try team.tasks(mission.id).isEmpty)
+    #expect(try team.store.missionMembers(of: mission.id).map(\.name) == ["lead"])
+    team.fault = nil
+    _ = try await team.assign("dev", "Write", from: lead)
+    #expect(try team.tasks(mission.id).map(\.brief) == [true, false])
+  }
+
+  // MARK: - Report
+
+  @Test func aResultIsReturnedThenAcceptedAndTheNextOneIsANewBrief() async throws {
+    let team = try MissionTeamFixture()
+    let person = team.person
+    let mission = try await team.start(from: person).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    let first = try await team.report("Draft", from: lead)
+    #expect(first.submission == 1 && !first.replayed)
+    #expect(try await team.report("Draft", from: lead).replayed)
+    let other = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Other")
+    #expect(await team.run(.report(other), from: lead).error?.code == CLIErrorCode.dispatchAlreadyCompleted)
+
+    try await team.decide(.return, first.task, assignment: 1, submission: 1, from: person)
+    #expect(team.typed.last?.line.contains("prowl mission report --kind result --task \(first.task)") == true)
+    // The line of the first assignment cannot answer the second one.
+    let stale = MissionReportInput(
+      kind: .result, outcome: .succeeded, summary: "Draft", task: first.task, assignment: 1)
+    #expect(await team.run(.report(stale), from: lead).error?.code == CLIErrorCode.taskStaleAssignment)
+    let second = try await team.report("Final", from: lead)
+    #expect(second.task == first.task && second.assignment == 2 && second.submission == 2)
+    try await team.decide(.accept, first.task, assignment: 2, submission: 2, from: person)
+    #expect(try team.store.mission(id: mission.id)?.state == .completed)
+    #expect(try team.tasks(mission.id).count == 1)
+
+    // A late retry gives the first answer again.
+    let retry = try await team.report("Final", from: lead)
+    #expect(retry.replayed && retry.task == first.task && retry.submission == 2)
+    #expect(try team.store.mission(id: mission.id)?.state == .completed)
+    let next = try await team.report("More", from: lead)
+    #expect(next.task != first.task && next.submission == 1)
+    #expect(try team.store.mission(id: mission.id)?.state == .running)
+  }
+
+  @Test func theParentAgentGetsTheResultAndGivesTheNextBrief() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let payload = try await team.start(from: parent)
+    let (mission, brief) = (payload.mission.id, try #require(payload.brief))
+    let lead = try team.pane(of: "lead", in: mission)
+    _ = try await team.report("Done", from: lead)
+    #expect(try team.store.unreadInbox(for: "root").map(\.kind) == [.submission])
+    #expect(try await team.read(brief, from: parent).mission == mission)
+    try await team.decide(.accept, brief, assignment: 1, submission: 1, from: parent)
+    let input = MissionAssignInput(target: "lead", mission: mission, prompt: "Next")
+    let next = try await team.run(.assign(input), from: parent).get(MissionAssignPayload.self)
+    #expect(next.member == "lead" && !next.started && next.status == .delivered)
+    #expect(try team.store.mission(id: mission)?.state == .running)
+    #expect(try team.tasks(mission).last?.brief == true)
+  }
+
+  @Test func onlyAReportSubmitsABrief() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let payload = try await team.start(from: parent)
+    let brief = try #require(payload.brief)
+    let lead = try team.pane(of: "lead", in: payload.mission.id)
+    let task = try await team.assign("dev", "Write", from: lead).task
+    let dev = try team.pane(of: "dev-1", in: payload.mission.id)
+    for action in [TaskInput.Action.done, .fail] {
+      let input = TaskInput(action: action, id: brief, assignment: 1, summary: "x")
+      #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.taskIsBrief)
+    }
+    let move = TaskInput(action: .move, id: brief, assignment: 1, destination: dev.uuidString)
+    #expect(await team.run(move, from: parent).error?.code == CLIErrorCode.taskIsBrief)
+    let refusal = TaskCommandHandler.legacyRefusal(store: team.dispatches, caller: lead)
+    #expect(refusal?.message.contains("prowl mission report --kind result") == true)
+    // The task of a member is no brief, and a member is no lead.
+    for (pane, id, code) in [
+      (lead, task, CLIErrorCode.dispatchNotFound), (dev, task, CLIErrorCode.missionNotPermitted),
+      (parent, brief, CLIErrorCode.missionContextRequired),
+    ] {
+      let input = MissionReportInput(kind: .result, outcome: .succeeded, summary: "x", task: id, assignment: 1)
+      #expect(await team.run(.report(input), from: pane).error?.code == code)
+    }
+    #expect(try team.tasks(payload.mission.id).allSatisfy { $0.state == .pending })
+  }
+
+  @Test func thePersonCanDecideForAParentAgentButNotForAMember() async throws {
+    let team = try MissionTeamFixture()
+    let payload = try await team.start(from: team.openAgent("root"))
+    let lead = try team.pane(of: "lead", in: payload.mission.id)
+    let task = try await team.assign("dev", "Write", from: lead).task
+    let denied = TaskInput(action: .cancel, id: task, assignment: 1)
+    #expect(await team.run(denied, from: team.person).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    let result = try await team.report("Done", from: lead)
+    try await team.decide(.accept, result.task, assignment: 1, submission: 1, from: team.person)
+    #expect(
+      try team.store.events(after: 0, limit: 100).contains { $0.kind == "dispatch.accepted" && $0.actor == "person" })
+  }
+
+  // MARK: - Members that end
+
+  @Test func anEndedMemberPaneIsNeverThePerson() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    team.endAgent(in: lead)
+    let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "x")
+    for input in [MissionInput.start(team.request()), .report(result), .card] {
+      #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.missionContextRequired)
+    }
+    let brief = try #require(mission.tasks.first?.id)
+    let cancel = TaskInput(action: .cancel, id: brief, assignment: 1)
+    #expect(await team.run(cancel, from: lead).error?.code == CLIErrorCode.dispatchSourceMismatch)
+  }
+
+  @Test(arguments: [true, false])
+  func theGiverGetsOneNoticeForAGoneMember(closes: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let mission = try await team.start(from: parent).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    let one = try await team.assign("dev", "One", from: lead).task
+    let two = try await team.assign("dev", "Two", from: lead).task
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    if closes { team.close(dev) } else { team.endAgent(in: dev) }
+    team.endAgent(in: dev)
+    let items = try team.store.unreadInbox(for: "lead").filter { $0.kind == .memberGone }
+    #expect(items.count == 1 && items.first?.wake == true)
+    let body = try #require(try team.store.readInbox(id: items[0].id, for: "lead")?.body)
+    #expect(body.contains("dev-1") && body.contains(closes ? "pane closed" : "agent ended"))
+    #expect(body.contains("prowl task move \(one)") && body.contains("prowl task cancel \(two)"))
+    #expect(try team.store.unreadInbox(for: "root").isEmpty)
+    let input = MissionAssignInput(target: "dev", prompt: "More")
+    #expect(await team.run(.assign(input), from: lead).error?.code == CLIErrorCode.missionMemberUnavailable)
+
+    // The brief cannot move, so its notice names only the cancel.
+    team.close(lead)
+    let last = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
+    let text = try #require(try team.store.readInbox(id: last.id, for: "root")?.body)
+    #expect(text.contains("prowl task cancel") && !text.contains("prowl task move"))
+  }
+
+  @Test func aReportAboutABriefDoesNotNameAMove() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.openAgent("root")).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    #expect(try await team.read(try #require(mission.tasks.first?.id), from: lead).brief == true)
+    for _ in 0..<2 {
+      try team.store.turnEnded(for: "lead")
+      for item in try team.store.unreadInbox(for: "lead") { _ = try team.store.readInbox(id: item.id, for: "lead") }
+    }
+    let report = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .noAction })
+    let body = try #require(try team.store.readInbox(id: report.id, for: "root")?.body)
+    #expect(body.contains("or cancel the brief:\nprowl task cancel") && !body.contains("prowl task move"))
+  }
+
+  @Test func aMemberWithoutOpenTasksGivesNoNotice() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    let task = try await team.assign("dev", "One", from: lead).task
+    let dev = try team.pane(of: "dev-1", in: mission.id)
+    #expect(
+      await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)
+    team.close(dev)
+    team.close(lead)
+    #expect(try team.store.database.run("SELECT 1 FROM inbox_items WHERE header LIKE '%member_gone%'").isEmpty)
+    #expect(try team.log(mission.id).filter { $0 == "member.gone" }.count == 2)
+  }
+
+  // MARK: - Checks of later slices
+
+  @Test func aRefusedCheckChangesNothing() async throws {
+    let team = try MissionTeamFixture()
+    let payload = try await team.start(from: team.openAgent("root"))
+    let lead = try team.pane(of: "lead", in: payload.mission.id)
+    struct Refusal: Error {}
+    team.store.willAssign = { _ in throw Refusal() }
+    team.store.checkResult = { _ in throw Refusal() }
+    let before = try team.tasks(payload.mission.id)
+    let assign = MissionAssignInput(target: "dev", prompt: "Write")
+    #expect(await team.run(.assign(assign), from: lead).error != nil)
+    let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done")
+    #expect(await team.run(.report(result), from: lead).error != nil)
+    #expect(try team.tasks(payload.mission.id) == before && team.launches.count == 1)
+    team.store.checkResult = { _ in }
+    team.store.checkAccept = { _ in throw Refusal() }
+    let task = try await team.report("Done", from: lead).task
+    let accept = TaskInput(action: .accept, id: task, assignment: 1, submission: 1)
+    #expect(await team.run(accept, from: team.person).error != nil)
+    #expect(try team.store.mission(id: payload.mission.id)?.state == .running)
+  }
+}
