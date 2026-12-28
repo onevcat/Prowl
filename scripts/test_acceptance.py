@@ -65,6 +65,19 @@ class TestAcceptanceSignals(unittest.TestCase):
         result = self.send_and_wait("fail", "error", self.before, self.after)
         self.assertEqual(result["signals"]["last"]["at"], self.after)
 
+    def test_a_first_turn_can_end_before_the_app_sees_the_agent(self):
+        # The daily run of 2026-12-29: the turn ended before the first detection, so the pane never showed `done`.
+        self.app.signal_before_input["worker"] = self.before
+        for event, ended in (("turn-ended", True), ("session-start", False)):
+            idle = roster(self.after, event=event)
+            idle["agents"][0]["status"] = "idle"
+            with self.subTest(event=event), patch.object(self.app, "run", lambda *args, **kwargs: (
+                    idle if args == ("agents",) else {"text": "Stub>"})):
+                if ended:
+                    self.app.state("worker", ("done", "idle"), "done", "turn-ended")
+                with self.assertRaises(TimeoutError):
+                    self.app.state("worker", "done" if ended else ("done", "idle"), "done", "turn-ended")
+
     def test_missing_timestamp_is_not_a_new_signal(self):
         with self.assertRaises(TimeoutError):
             self.send_and_wait("job", "done", None, None)
