@@ -339,14 +339,15 @@ struct WorktreeArchiveIntegrationTests {
         id: "team", name: "Test", worktree: topic, parent: .person, seats: [.init(name: "lead", profileID: "p")]))
     try fixture.coordination.bind(#require(mission.lead), to: UUID(), agentID: "lead")
     if interrupted { try fixture.coordination.interruptMissions() }
-    let pr = GithubPullRequest(
+    let pullRequest = GithubPullRequest(
       number: 1, title: "PR", state: "MERGED", additions: 0, deletions: 0, isDraft: false, reviewDecision: nil,
       mergeable: nil, mergeStateStatus: nil, updatedAt: nil, url: "https://example.com/pull/1", headRefName: topic.name,
       baseRefName: "main", commitsCount: 1, authorLogin: "dev", statusCheckRollup: nil)
     fixture.store.send(.githubIntegration(.setMergedWorktreeAction(action)))
     await fixture.store.send(
       .githubIntegration(
-        .repositoryPullRequestsLoaded(repositoryID: fixture.repository.id, pullRequestsByWorktreeID: [topic.id: pr]))
+        .repositoryPullRequestsLoaded(
+          repositoryID: fixture.repository.id, pullRequestsByWorktreeID: [topic.id: pullRequest]))
     ).finish()
     #expect(fixture.store.state.isWorktreeMerged(topic))
     #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
