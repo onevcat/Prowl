@@ -16,8 +16,8 @@ final class MissionTeamFixture {
   private(set) var store: CoordinationStore
   private(set) var dispatches: AgentDispatchStore
   private(set) var queue: HeldMessageQueue
-  private var missions: MissionCommandHandler?
-  private var taskHandler: TaskCommandHandler?
+  /// As in the app, so a command passes the boundaries of Missions first.
+  private var router: CLICommandRouter?
   private var worktrees: [Worktree] = []
   private let profile: AgentProfile
 
@@ -32,6 +32,8 @@ final class MissionTeamFixture {
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
   private var agents: [(pane: UUID, agentID: String?)] = []
+
+  private var makers: [UUID: PaneMaker] = [:]
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
@@ -50,7 +52,7 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (missions, taskHandler, messages) = (nil, nil, nil)
+    (router, messages) = (nil, nil)
     agents = []
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -70,6 +72,13 @@ final class MissionTeamFixture {
     let pane = UUID()
     try record(id, in: pane, sessionID: sessionID)
     return pane
+  }
+
+  /// A shell that an agent made with `prowl create tab`.
+  func openShell(by pane: UUID) -> UUID {
+    let shell = UUID()
+    makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
+    return shell
   }
 
   func close(_ pane: UUID) { end(pane, reason: .paneClosed) }
@@ -143,22 +152,20 @@ final class MissionTeamFixture {
   }
 
   func run(_ input: MissionInput, from pane: UUID?) async -> CommandResponse {
-    await run(.mission(input), by: missions, from: pane)
+    await run(.mission(input), from: pane)
   }
 
   func run(_ input: TaskInput, from pane: UUID?) async -> CommandResponse {
-    await run(.task(input), by: taskHandler, from: pane)
+    await run(.task(input), from: pane)
   }
 
   private var caller: UUID?
 
-  private func run(_ command: Command, by handler: (any CommandHandler)?, from pane: UUID?) async -> CommandResponse {
+  func run(_ command: Command, from pane: UUID?) async -> CommandResponse {
     caller = pane
-    return await CoordinationStore.$actor.withValue(pane.map { "pane:" + $0.uuidString } ?? "cli") {
-      await handler?.handle(
-        envelope: .init(output: .json, command: command), context: .init(callerProcessID: pane == nil ? nil : 1))
-        ?? .init(ok: false, command: command.name, schemaVersion: "")
-    }
+    return await router?.route(
+      .init(output: .json, command: command), context: .init(callerProcessID: pane == nil ? nil : 1))
+      ?? .init(ok: false, command: command.name, schemaVersion: "")
   }
 
   /// Runs a command until its launch waits in the preparation.
@@ -219,10 +226,18 @@ final class MissionTeamFixture {
     return AgentConditionSnapshot(agent: agent, signal: nil, revision: 1, isLive: true, signals: .empty)
   }
 
-  private func missionCaller(_ pane: UUID?) throws -> MissionCaller {
-    try MissionCaller(
-      pane: pane, store: store, agentID: { self.agentID($0) },
-      hostsAgent: { id in self.agents.contains { $0.pane == id && $0.agentID != nil } })
+  private func makeGuard(
+    _ resolveCaller: @escaping @MainActor (CLICommandContext) -> CallerPane?
+  ) -> MissionCommandGuard {
+    MissionCommandGuard(
+      resolveCaller: resolveCaller,
+      place: { [unowned self] in try store.missionPlace(at: $0) },
+      memberWithID: { [unowned self] in try store.missionParty(agentID: $0) },
+      agentID: { [unowned self] in agentID($0) },
+      hasAgent: { [unowned self] in agentID($0) != nil },
+      maker: { [unowned self] in makers[$0] },
+      resolve: { _ in nil },
+      resolveClose: { _ in [] })
   }
 
   private func connect() {
@@ -236,15 +251,12 @@ final class MissionTeamFixture {
     let resolveCaller: @MainActor (CLICommandContext) -> CallerPane? = { [unowned self] _ in
       caller.map { CallerPane(worktreeID: worktrees[0].id, surfaceID: $0) }
     }
+    let missionGuard = makeGuard(resolveCaller)
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
       moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
-      isPerson: { [unowned self] pane in
-        if case .person = try? missionCaller(pane.surfaceID) { return true }
-        return false
-      })
-    self.taskHandler = taskHandler
+      isPerson: { (try? missionGuard.caller($0)) == .person })
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }
         ? .success(target(worktrees[0], pane: pane)) : .failure(.notFound(pane))
@@ -270,19 +282,21 @@ final class MissionTeamFixture {
       store: store, tasks: dispatches,
       launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
       environment: .init(
-        caller: { [unowned self] context in (try missionCaller(caller), resolveCaller(context)) },
+        caller: { (try missionGuard.caller($0), resolveCaller($0)) },
         profiles: { [unowned self] in [profile] },
         resolveWorktree: { [unowned self] reference in
           worktrees.first { [$0.id, $0.name, $0.location.path].contains(reference) || $0.id.hasPrefix(reference) }
             .map { .success(target($0)) } ?? .failure(.notFound(reference))
         },
         worktree: { [unowned self] id in worktrees.first { $0.id == id } },
-        createWorktree: { [unowned self] _ in makeNewWorktree() },
+        createWorktree: { [unowned self] _, _ in makeNewWorktree() },
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
         assign: { await dispatch.assign($0, issue: $1) },
         report: { try await taskHandler.report($0, pane: $1) }))
-    missions = MissionCommandHandler(store: store, isEnabled: true, team: team)
+    router = CLICommandRouter(
+      resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
+      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team))
   }
 
   private var messages: MessageCommandHandler?

@@ -169,9 +169,10 @@ that ends the launch, so a second signal of the same end makes no second item. T
 
 ## Who calls
 
-`MissionCaller` is the only place that turns a pane into a caller: a member, a different agent, the person, a pane
-whose member ended, or outside Prowl. The identity of the pane comes first. So a shell that stays after its member
-ended is never the person.
+`MissionCommandGuard.caller` ([031](031-mission-boundaries.md)) decides who runs a command, for `mission`, for `task`
+and for the boundaries. So a shell that stays after its member ended is never the person, and neither is a shell that an
+agent made. `start` and `assign` need the person or the current pane of an agent. `report` and `card` need the pane of a
+live member.
 
 ## Hooks for the next slices
 

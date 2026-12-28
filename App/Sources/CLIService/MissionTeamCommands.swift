@@ -10,7 +10,7 @@ final class MissionTeamCommands {
     /// A worktree by its ID, path or name.
     var resolveWorktree: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError>
     var worktree: @MainActor (Worktree.ID) -> Worktree?
-    var createWorktree: @MainActor (WorktreeCreateInput) async -> CommandResponse
+    var createWorktree: @MainActor (WorktreeCreateInput, CLICommandContext) async -> CommandResponse
     var resolvePane: @MainActor (UUID) -> TabResolvedTarget?
     var currentBinding: @MainActor (TabResolvedTarget) throws -> AgentDispatchBinding
     var assign:
@@ -45,7 +45,7 @@ final class MissionTeamCommands {
   func start(_ input: MissionStartInput, context: CLICommandContext) async throws -> MissionStartPayload {
     try check(input.validationErrorMessage)
     let (caller, pane) = try environment.caller(context)
-    let parent = try parent(caller)
+    let parent = try parent(caller, pane: pane)
     guard parent == .person || input.brief != nil else {
       throw CommandFailure(CLIErrorCode.invalidArgument, "An agent must give the lead a brief. Use --brief.")
     }
@@ -75,7 +75,7 @@ final class MissionTeamCommands {
       target = try environment.resolveWorktree(pane.worktreeID).get()
     case .existing(let reference): target = try environment.resolveWorktree(reference).get()
     case .new(let request):
-      let response = await environment.createWorktree(request)
+      let response = await environment.createWorktree(request, context)
       if let error = response.error { throw CommandFailure(error) }
       guard let data = response.data, let value = try? data.decode(as: WorktreeCreateCommandPayload.self) else {
         throw CommandFailure(CLIErrorCode.worktreeCreateFailed, "The new worktree has no usable result.")
@@ -150,20 +150,24 @@ final class MissionTeamCommands {
 
   func assign(_ input: MissionAssignInput, context: CLICommandContext) async throws -> MissionAssignPayload {
     try check(input.validationErrorMessage)
-    let (caller, _) = try environment.caller(context)
-    if case .member(let member, let pane) = caller, input.mission == nil || input.mission == member.missionID {
+    let (caller, pane) = try environment.caller(context)
+    if let pane, let member = try member(at: pane), input.mission == nil || input.mission == member.missionID {
       guard member.isLead else {
         throw CommandFailure(
           CLIErrorCode.missionNotPermitted, "Only the lead gives tasks. Send your result with prowl task done.")
       }
       guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
-      return try await assign(input, to: mission, lead: member, pane: pane)
+      return try await assign(input, to: mission, lead: member, pane: pane.surfaceID)
     }
     guard let id = input.mission else {
       throw CommandFailure(CLIErrorCode.missionContextRequired, "Name the Mission with --mission <id>.")
     }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-    try checkParent(caller, of: mission)
+    // The person can do each action of a parent.
+    let parent = try parent(caller, pane: pane)
+    guard parent == .person || parent == mission.parent else {
+      throw CommandFailure(CLIErrorCode.missionNotPermitted, "Only the parent of this Mission can give it a brief.")
+    }
     guard input.target == MissionSeat.lead else {
       throw CommandFailure(
         CLIErrorCode.missionNotPermitted, "The parent gives work only to the lead. The lead gives it to its team.")
@@ -325,8 +329,7 @@ final class MissionTeamCommands {
 
   func report(_ input: MissionReportInput, context: CLICommandContext) async throws -> MissionReportPayload {
     try check(input.validationErrorMessage)
-    let (caller, pane) = try environment.caller(context)
-    guard case .member(let lead, let surface) = caller, let pane else {
+    guard let pane = try environment.caller(context).1, let lead = try member(at: pane) else {
       throw CommandFailure(
         CLIErrorCode.missionContextRequired, "Run this command in the pane of the lead of a Mission.")
     }
@@ -363,7 +366,7 @@ final class MissionTeamCommands {
         mission: mission.id, kind: input.kind, task: last.record.id, assignment: task.assignment,
         submission: task.number ?? 1, outcome: outcome, replayed: true)
     }
-    return try await withBrief(of: mission, lead: lead, pane: surface) { brief in
+    return try await withBrief(of: mission, lead: lead, pane: pane.surfaceID) { brief in
       try await answer(brief, 1)
     }
   }
@@ -371,7 +374,7 @@ final class MissionTeamCommands {
   // MARK: - Card
 
   func card(context: CLICommandContext) throws -> MissionCardPayload {
-    guard case .member(let member, _) = try environment.caller(context).0 else {
+    guard let pane = try environment.caller(context).1, let member = try member(at: pane) else {
       throw CommandFailure(CLIErrorCode.missionContextRequired, "Run this command in the pane of a member.")
     }
     guard let mission = try store.mission(id: member.missionID) else { throw MissionRefusal.notFound }
@@ -388,25 +391,28 @@ final class MissionTeamCommands {
     if let problem { throw CommandFailure(CLIErrorCode.invalidArgument, problem) }
   }
 
-  private func parent(_ caller: MissionCaller) throws -> MissionParent {
-    switch caller {
-    case .person: return .person
-    case .agent, .member:
-      guard let id = caller.agentID else { throw MissionRefusal.parentNotDurable }
-      return .agent(agentID: id)
-    case .ended, .outside:
-      throw CommandFailure(
-        CLIErrorCode.missionContextRequired,
-        "Run this command in a pane of Prowl that has no ended member of a Mission.")
-    }
+  /// The member whose agent runs in this pane now. It is nil in the shell that a member left.
+  private func member(at pane: CallerPane) throws -> MissionMember? {
+    guard case .member(let member) = try store.missionPane(at: pane.surfaceID),
+      member.state == .live, member.pane == pane.surfaceID
+    else { return nil }
+    return member
   }
 
-  /// The person can do each action of a parent.
-  private func checkParent(_ caller: MissionCaller, of mission: MissionRecord) throws {
-    let parent = try parent(caller)
-    guard parent == .person || parent == mission.parent else {
-      throw CommandFailure(CLIErrorCode.missionNotPermitted, "Only the parent of this Mission can give it a brief.")
+  private func parent(_ caller: MissionCaller, pane: CallerPane?) throws -> MissionParent {
+    switch caller {
+    case .person: return .person
+    case .agent(let party, isItself: true):
+      if party.membership != nil {
+        guard let pane, try member(at: pane) != nil else { break }
+      }
+      guard let id = party.agentID else { throw MissionRefusal.parentNotDurable }
+      return .agent(agentID: id)
+    case .agent, .unknown: break
     }
+    throw CommandFailure(
+      CLIErrorCode.missionContextRequired,
+      "Run this command in the Prowl pane of the agent that gives the work, or in a pane that no agent made.")
   }
 
   private func livePane(of member: MissionMember) -> TabResolvedTarget? {

@@ -12,8 +12,8 @@ final class TaskCommandHandler: CommandHandler {
   private let moveTarget: @MainActor (String) throws -> AgentDispatchBinding
   private let available: @MainActor (AgentDispatchBinding) -> Bool
   private let facts: @MainActor (TabTarget) async -> TaskFacts
-  /// True when a command from this pane is an action of the person.
-  private let isPerson: @MainActor (CallerPane) -> Bool
+  /// True when the command is an action of the person.
+  private let isPerson: @MainActor (CLICommandContext) -> Bool
 
   init(
     store: AgentDispatchStore, resolveCaller: @escaping AgentDispatchCompleteCommandHandler.ResolveCaller,
@@ -24,7 +24,7 @@ final class TaskCommandHandler: CommandHandler {
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
-    isPerson: @escaping @MainActor (CallerPane) -> Bool = { _ in false }
+    isPerson: @escaping @MainActor (CLICommandContext) -> Bool = { _ in false }
   ) {
     self.isPerson = isPerson
     self.senderLabel = senderLabel
@@ -63,7 +63,7 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.dispatchContextRequired, callerHint)
     }
     do {
-      let data = try await execute(input, caller: caller)
+      let data = try await execute(input, caller: caller, context: context)
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
     } catch let error as TaskReviewFailure {
       return CommandResponse(ok: false, command: name, schemaVersion: schema, error: reviewError(error, input: input))
@@ -136,20 +136,22 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   /// A pane that has a part in the task acts for itself, also when a person types in it.
-  private func party(_ pane: CallerPane, in id: String) throws -> TaskParty {
+  private func party(_ pane: CallerPane, in id: String, context: CLICommandContext) throws -> TaskParty {
     let party = TaskParty.pane(pane.surfaceID)
     do {
       _ = try store.readableTask(id: id, party: party)
       return party
-    } catch AgentDispatchStoreError.sourceMismatch where isPerson(pane) {
+    } catch AgentDispatchStoreError.sourceMismatch where isPerson(context) {
       return .person
     }
   }
 
-  private func execute(_ input: TaskInput, caller pane: CallerPane) async throws -> RawJSON {
+  private func execute(
+    _ input: TaskInput, caller pane: CallerPane, context: CLICommandContext
+  ) async throws -> RawJSON {
     switch input.action {
     case .read:
-      let caller = try party(pane, in: input.id)
+      let caller = try party(pane, in: input.id, context: context)
       let item = try store.readableTask(id: input.id, party: caller)
       let payload = try read(
         item, caller: caller, prompt: store.taskBody(id: input.id, party: caller), reason: store.returnReason(item))
@@ -158,7 +160,7 @@ final class TaskCommandHandler: CommandHandler {
     case .done, .fail:
       return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
-      let caller = try party(pane, in: input.id)
+      let caller = try party(pane, in: input.id, context: context)
       let result = try await queue.afterSubmission(input.id) { [self] in
         try queue.deferringNotices { try decide(input, caller: caller) }
       }

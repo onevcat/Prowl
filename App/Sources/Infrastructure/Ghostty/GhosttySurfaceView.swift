@@ -136,6 +136,8 @@ final class GhosttySurfaceView: NSView, Identifiable {
 
   let runtime: GhosttyRuntime
   let id: UUID
+  /// The agent whose command made this pane.
+  let maker = PaneMaker.current
   private var debugID: String {
     String(id.uuidString.prefix(8))
   }

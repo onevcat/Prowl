@@ -753,19 +753,12 @@ struct ProwlApp: App {
     return formatter
   }
 
-  private static func missionCaller(_ pane: UUID?, terminalManager: WorktreeTerminalManager) throws -> MissionCaller {
-    guard let store = terminalManager.agentDispatchStore.coordination else { return .outside }
-    return try MissionCaller(
-      pane: pane, store: store, agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
-      hostsAgent: { terminalManager.paneHostsAgent($0) == true })
-  }
-
   // The team commands of `prowl mission` (docs-ai 103.029), on the Profile launch path of `create tab`.
   // swiftlint:disable:next function_parameter_count
   private static func makeMissionTeam(
     store: CoordinationStore, appStore: StoreOf<AppFeature>, terminalManager: WorktreeTerminalManager,
     tasks: TaskCommandHandler, dispatch: AgentDispatchCommandHandler, worktrees: WorktreeCommandHandler,
-    caller: @escaping @MainActor (CLICommandContext) throws -> (MissionCaller, CallerPane?)
+    missionGuard: MissionCommandGuard
   ) -> MissionTeamCommands {
     let launcher = MissionLauncher(
       store: store, tasks: terminalManager.agentDispatchStore, queue: terminalManager.heldMessages,
@@ -785,7 +778,7 @@ struct ProwlApp: App {
     return MissionTeamCommands(
       store: store, tasks: terminalManager.agentDispatchStore, launcher: launcher,
       environment: .init(
-        caller: caller,
+        caller: { (try missionGuard.caller($0), missionGuard.resolveCaller($0)) },
         profiles: {
           @Shared(.userGlobalSettings) var settings
           return settings.agentProfiles
@@ -795,8 +788,11 @@ struct ProwlApp: App {
           return resolveCLITabCreationTarget(reference, worktrees: contexts)
         },
         worktree: { resolveCLITerminalWorktree(id: $0, repositories: Array(appStore.state.repositories.repositories)) },
-        createWorktree: { input in
-          await worktrees.handle(envelope: CommandEnvelope(output: .json, command: .worktreeCreate(input)))
+        createWorktree: { input, context in
+          // The first tab is a shell. As with `worktree create`, it belongs to the caller. The panes of members do not.
+          await PaneMaker.$current.withValue(missionGuard.paneMaker(context)) {
+            await worktrees.handle(envelope: CommandEnvelope(output: .json, command: .worktreeCreate(input)))
+          }
         },
         resolvePane: { pane in
           let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
@@ -1230,10 +1226,8 @@ struct ProwlApp: App {
       let pane = handle.map { "p\($0)" } ?? caller.surfaceID.uuidString
       return name.map { "\($0) (\(pane))" } ?? pane
     }
-    let missionCaller: @MainActor (CLICommandContext) throws -> (MissionCaller, CallerPane?) = { context in
-      let pane = context.callerProcessID == nil ? nil : resolveAgentSignalCaller(context)
-      return (try Self.missionCaller(pane?.surfaceID, terminalManager: terminalManager), pane)
-    }
+    let missionGuard = makeMissionCommandGuard(
+      appStore: appStore, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller)
     let taskHandler = TaskCommandHandler(
       store: terminalManager.agentDispatchStore, resolveCaller: resolveAgentSignalCaller,
       senderLabel: senderLabel, queue: terminalManager.heldMessages,
@@ -1261,10 +1255,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
-      isPerson: { pane in
-        if case .person = try? Self.missionCaller(pane.surfaceID, terminalManager: terminalManager) { return true }
-        return false
-      })
+      isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
         case .member = try? terminalManager?.agentDispatchStore.coordination?.missionPane(at: pane)
@@ -1482,10 +1473,11 @@ struct ProwlApp: App {
     let missionTeam = coordination.map { coordination in
       makeMissionTeam(
         store: coordination, appStore: appStore, terminalManager: terminalManager, tasks: taskHandler,
-        dispatch: dispatchHandler, worktrees: worktreeHandler, caller: missionCaller)
+        dispatch: dispatchHandler, worktrees: worktreeHandler, missionGuard: missionGuard)
     }
     let router = CLICommandRouter(
       resolveDispatchCaller: resolveAgentSignalCaller,
+      missionGuard: missionGuard,
       layoutReady: { appStore.state.isLaunchLayoutReady },
       clock: clock,
       openHandler: openHandler,
@@ -1650,6 +1642,45 @@ struct ProwlApp: App {
       appStore.send(.repositories(.showToast(.success(change.message(deviceName: device?.name)))))
     }
     return service
+  }
+
+  private static func makeMissionCommandGuard(
+    appStore: StoreOf<AppFeature>,
+    terminalManager: WorktreeTerminalManager,
+    resolveCaller: @escaping AgentSignalCommandHandler.ResolveCaller
+  ) -> MissionCommandGuard {
+    func panes(of target: TabResolvedTarget) -> (pane: UUID, tab: [UUID])? {
+      guard let pane = UUID(uuidString: target.paneID), let tab = UUID(uuidString: target.tabID) else { return nil }
+      let tree = terminalManager.stateIfExists(for: target.worktreeID)?.trees[TerminalTabID(rawValue: tab)]
+      return (pane, tree?.leaves().map(\.id) ?? [pane])
+    }
+    // No Mission can start in a process with the switch off, and a second instance has no store.
+    let missions = FeatureFlags.liveValue.missions ? terminalManager.agentDispatchStore.coordination : nil
+    return MissionCommandGuard(
+      resolveCaller: resolveCaller,
+      place: { try missions?.missionPlace(at: $0) },
+      memberWithID: { try missions?.missionParty(agentID: $0) },
+      agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
+      hasAgent: { pane in
+        // An agent can run a command before Prowl detects it.
+        terminalManager.agentRecords.agentID(surfaceID: pane) != nil
+          || appStore.state.repositories.activeAgents.entries.contains { $0.surfaceID == pane }
+      },
+      maker: { pane in
+        terminalManager.activeWorktreeStates.lazy.compactMap { $0.surfaceView(for: pane) }.first?.maker
+      },
+      resolve: { selector in
+        let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+        guard case .success(let target) = resolver.resolve(selector) else { return nil }
+        return panes(of: TabResolvedTarget(from: target))
+      },
+      resolveClose: { selector in
+        let resolver = makeTargetResolver(appStore: appStore, terminalManager: terminalManager)
+        guard case .success(let resolved) = resolver.resolveLifecycleTarget(selector),
+          let panes = panes(of: resolved.target)
+        else { return [] }
+        return resolved.resource == .tab ? panes.tab : [panes.pane]
+      })
   }
 
   private static func makeCLISocketServer(

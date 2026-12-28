@@ -31,6 +31,47 @@ struct MissionStoreTests {
     #expect(try events(store) == ["mission.registered", "member.started", "mission.started"])
   }
 
+  @Test func thePolicyGetsThePlaceOfAPane() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    try startAgent("a-root", in: store)
+    let coordinator = UUID()
+    store.locateInbox(agentID: "a-root", at: coordinator)
+    let panes = (lead: UUID(), dev: UUID(), reviewer: UUID(), childLead: UUID())
+    try launch(registration("m1", makeWorktree("one"), parent: .agent(agentID: "a-root")), in: store) {
+      ("a-lead", panes.lead)
+    }
+    let places = try store.reserve([.member(seat: "dev"), .pane(detail: "run")], in: "m1")
+    try store.bind(places[0], to: panes.dev, agentID: "a-dev")
+    try store.bind(places[1], to: panes.reviewer, agentID: nil)
+    try launch(registration("m2", makeWorktree("two"), parent: .agent(agentID: "a-lead")), in: store) {
+      ("a-child", panes.childLead)
+    }
+
+    let lead = MissionParty(
+      agentID: "a-lead", membership: .init(missionID: "m1", isLead: true, parentAgentID: "a-root"))
+    #expect(try store.missionPlace(at: panes.lead) == .init(party: lead))
+    #expect(try store.missionParty(agentID: "a-lead") == lead)
+    #expect(try store.missionPlace(at: panes.dev)?.party.membership?.isLead == false)
+    #expect(try store.missionPlace(at: panes.childLead)?.party.membership?.parentAgentID == "a-lead")
+    let reviewer = try #require(try store.missionPlace(at: panes.reviewer))
+    #expect(!reviewer.isItself && reviewer.party.membership?.missionID == "m1")
+    #expect(try store.missionPlace(at: coordinator) == nil)
+    #expect(try store.missionParty(agentID: "a-root") == nil)
+    // The agent of the member ended, and a shell is left.
+    store.endMissionLaunch(at: panes.dev, reason: .agentExit, pendingWrites: writes)
+    #expect(try store.missionPlace(at: panes.dev)?.party.agentID == "a-dev")
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == true)
+    // The member runs again in a new pane: the old pane keeps the limits and loses the authority.
+    let member = try #require(try store.missionMember(agentID: "a-dev"))
+    let relaunch = try store.reserve([.relaunch(memberID: member.id)], in: "m1")
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == false)
+    let newPane = UUID()
+    try store.bind(relaunch[0], to: newPane, agentID: "a-dev")
+    #expect(try store.missionPlace(at: newPane)?.isItself == true)
+    #expect(try store.missionPlace(at: panes.dev)?.isItself == false)
+  }
+
   @Test func aFailedStartLeavesNothing() throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)

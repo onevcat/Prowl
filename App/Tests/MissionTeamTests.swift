@@ -386,6 +386,32 @@ struct MissionTeamTests {
     #expect(await team.run(cancel, from: lead).error?.code == CLIErrorCode.dispatchSourceMismatch)
   }
 
+  @Test func aShellThatAnAgentMadeIsNeverThePerson() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    let mission = try await team.start(from: parent).mission
+    let brief = try #require(mission.tasks.first?.id)
+    let lead = try team.pane(of: "lead", in: mission.id)
+    _ = try await team.report("Done", from: lead)
+    let context = CLIErrorCode.missionContextRequired
+    let commands: [(command: Command, code: String)] = [
+      (.mission(.start(team.request())), context),
+      (.mission(.assign(.init(target: "lead", mission: mission.id, prompt: "More"))), context),
+      (
+        .task(TaskInput(action: .accept, id: brief, assignment: 1, submission: 1)),
+        CLIErrorCode.dispatchSourceMismatch
+      ),
+    ]
+    let before = try team.tasks(mission.id)
+    for (command, code) in commands {
+      #expect(
+        await team.run(command, from: team.openShell(by: lead)).error?.code == CLIErrorCode.missionBoundary,
+        "\(command.name)")
+      #expect(await team.run(command, from: team.openShell(by: parent)).error?.code == code, "\(command.name)")
+    }
+    #expect(try team.tasks(mission.id) == before && team.launches.count == 1)
+  }
+
   @Test(arguments: [true, false])
   func theGiverGetsOneNoticeForAGoneMember(closes: Bool) async throws {
     let team = try MissionTeamFixture()

@@ -146,6 +146,7 @@ class Instance(ProwlInstance):
         self.stub = root / "prowl-stub"
         self.signal_before_input = {}
         self.inline_panes = set()
+        self.person_shell, self.typed = None, 0
         super().__init__(app, root, environment=dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
             ZDOTDIR=str(home),
@@ -284,6 +285,18 @@ class Instance(ProwlInstance):
         require(result.returncode == 0 and payload["ok"], payload)
         return payload["data"]
 
+    def run_as_person(self, *args, text):
+        """Run a command in a shell pane. Prowl does not let a caller outside its panes reach a member of a Mission."""
+        self.typed += 1
+        path = self.root / f"person-{self.typed}.json"
+        command = shlex.join([str(self.cli), *args, "--json"])
+        self.run("send", "--no-wait", "--pane", self.person_shell,
+                 text=f"printf %s {shlex.quote(text)} | {command} > {path}.tmp; mv {path}.tmp {path}")
+        wait_for(f"The person got no answer: {args}", path.exists)
+        result = json.loads(path.read_text())
+        require(result["ok"], result)
+        return result["data"]
+
     def launch_inline_stub(self, worktree):
         # A resumed Profile has an inbox too. Only an unmanaged launch exercises inline delivery.
         pane = self.run("create", "tab", "--worktree", worktree)["target"]["pane"]["id"]
@@ -339,7 +352,8 @@ class Instance(ProwlInstance):
     def send(self, pane, text):
         if pane not in self.inline_panes:
             self.signal_before_input[pane] = self.signal_time(pane)
-        sent = self.run("send", "--no-wait", "--pane", pane, text=text)
+        run = self.run_as_person if self.person_shell else self.run
+        sent = run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
 
     def dispatch(self, pane, prompt, *, protected=False):
@@ -1781,13 +1795,14 @@ class MissionReplay(InboxCommands):
         self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
         self.parent, = self.case["roles"]
+        app.person_shell = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
         if self.parent == "person":
-            self.panes["person"] = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+            self.panes["person"] = app.person_shell
         else:
             self.panes[self.parent] = app.launch_stub(self.worktree, "Acceptance")
             self.agent_ids[self.parent], = [a["agent_id"] for a in app.run("agents")["agents"]]
             self.write_script(self.parent)
-        self.typed, self.mission, self.briefs = 0, None, set()
+        self.mission, self.briefs = None, set()
         # The assignment and the submissions of each task.
         self.tasks = {}
 
@@ -1796,15 +1811,7 @@ class MissionReplay(InboxCommands):
         if role != "person":
             self.after_local_edit(role)
             return self.command(role, ["input", text, *args])
-        self.typed += 1
-        path = self.app.root / f"person-{self.typed}.json"
-        command = shlex.join(["prowl-cli", *args, "--json"]).replace("prowl-cli", shlex.quote(str(self.app.cli)), 1)
-        self.app.run("send", "--no-wait", "--pane", self.panes[role],
-                     text=f"printf %s {shlex.quote(text)} | {command} > {path}.tmp; mv {path}.tmp {path}")
-        wait_for(f"The person got no answer: {args}", path.exists)
-        result = json.loads(path.read_text())
-        require(result["ok"], result)
-        return result["data"]
+        return self.app.run_as_person(*args, text=text)
 
     def status(self):
         mission, = self.app.run("mission", "status", self.mission)["missions"]
