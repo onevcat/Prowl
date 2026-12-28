@@ -168,11 +168,18 @@ extension CoordinationStore {
     return launches
   }
 
+  /// The person can close the Mission while a launch prepares. Check this directly before the pane opens, because
+  /// its agent starts at that moment.
+  func requirePlace(_ launch: MissionLaunch) throws {
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]] else {
+      throw MissionRefusal.launchEnded
+    }
+  }
+
   /// The launch has its pane. For the lead of a new Mission this completes the start.
   func bind(_ launch: MissionLaunch, to surfaceID: UUID, agentID: String?) throws {
-    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]],
-      let mission = try mission(id: launch.missionID)
-    else { throw MissionRefusal.launchEnded }
+    try requirePlace(launch)
+    guard let mission = try mission(id: launch.missionID) else { throw MissionRefusal.launchEnded }
     try database.transaction {
       try database.run(
         "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])

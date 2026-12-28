@@ -22,13 +22,19 @@ nonisolated struct MissionProtection: Equatable, Sendable {
   var isUpdated = false
   var error: String?
 
+  /// What the person agreed to end with one item. Recent input alone is no work that runs.
+  private static func facts(of item: MissionOpenWorkItem) -> [String] {
+    let name = "\(item.kind.rawValue) \(item.id ?? "") \(item.assignment ?? 0) \(item.submission ?? 0)"
+    return [name] + (item.reasons ?? []).filter { $0 != .recentInput }.map { "\(name) \($0.rawValue)" }
+  }
+
   /// Work that ended does not need a new confirmation.
   func isCovered(by confirmed: MissionProtection) -> Bool {
     func isSubset<Value: Hashable>(_ values: (MissionProtection) -> [Value]) -> Bool {
       Set(values(self)).isSubset(of: values(confirmed))
     }
     return isSubset { $0.missions.map(\.id) } && isSubset { $0.panes.values.flatMap(\.self) }
-      && isSubset { $0.openWork.values.joined().map { "\($0.kind.rawValue) \($0.id ?? "") \($0.submission ?? 0)" } }
+      && isSubset { $0.openWork.values.joined().flatMap(Self.facts) }
   }
 }
 

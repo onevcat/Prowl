@@ -36,7 +36,9 @@ Only the person does this, in the app. No command does it.
 2. The workflow runs of the Missions are cancelled.
 3. The panes close, with no undo. A pane of the Missions that Undo Close still keeps is discarded too.
 
-After step 1, `reserve` and `bind` refuse, so a launch that was in progress cannot open a pane later. No step suspends.
+After step 1, `reserve` and `bind` refuse, so a launch that was in progress cannot open a pane later. A launch also
+checks its place directly before the pane opens (`requirePlace`), because the agent starts with the pane. No step
+suspends.
 A quit between two steps leaves closed Missions with panes that the quit closes.
 
 - A question goes away when a member asked it, or when it is about a task of the Mission. The second rule finds the
@@ -54,8 +56,9 @@ Missions is on. It opens the dialog that an archive or a delete of the worktree 
   and reasons, and the number of tasks, questions and runs that end. The terminals are there also when nothing protects
   them: a build that reports no progress shows only in this list.
 - The person confirms what the dialog shows. When a Mission, a pane or a piece of open work is new at that moment,
-  nothing closes: the dialog shows the current list and says why. Work that ended in the meantime needs no new
-  confirmation, because the close then ends less than the person agreed to.
+  nothing closes: the dialog shows the current list and says why. A task that moved, and a pane of the list where a
+  command or an agent now runs, are new too. Work that ended in the meantime needs no new confirmation, because the
+  close then ends less than the person agreed to.
 - After a restart, a pane that Prowl restored is an ordinary shell. It is not a pane of the Mission, so it stays,
   and the dialog says so.
 

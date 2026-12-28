@@ -222,9 +222,33 @@ struct MissionCloseTests {
     team.holdsPreparations = true
     let assigning = await team.runToPreparation(.assign(.init(target: "dev", prompt: "Write")), from: lead)
     try #require(team.closer).forceClose([#require(try team.store.mission(id: started.mission.id))])
+    let launches = team.launches.count
     team.finishPreparation(succeeds: true)
     #expect(await assigning.value.error != nil)
-    #expect(team.openPanes.isEmpty)
+    #expect(team.openPanes.isEmpty && team.launches.count == launches)
+  }
+
+  @Test func aLeadWithNoBriefDoesNotStartAfterAForcedClose() async throws {
+    let team = try MissionTeamFixture()
+    team.holdsPreparations = true
+    let starting = await team.runToPreparation(.start(team.request(brief: nil)), from: team.person)
+    let mission = try #require(try team.store.openMissions().first)
+    try #require(team.closer).forceClose([mission])
+    team.finishPreparation(succeeds: true)
+    #expect(await starting.value.error != nil)
+    // Not only its pane must go away: the agent must never run.
+    #expect(team.openPanes.isEmpty && team.launches.isEmpty)
+  }
+
+  @Test func aWorkflowRoleDoesNotStartAfterAForcedClose() async throws {
+    let team = try await Team()
+    let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+    let maker = PaneMaker(surfaceID: team.dev, agentID: "dev")
+    let launch = try #require(try team.fixture.store.reserve(role, startedBy: maker))
+    let place = MissionWorkflowPlace(store: team.fixture.store, launch: launch)
+    #expect(place.launchFailure() == nil)
+    try team.forceClose()
+    #expect(place.launchFailure() != nil)
   }
 
   // MARK: - The list of the person
@@ -245,11 +269,23 @@ struct MissionCloseTests {
     #expect(updated.openWork[team.mission]?.last?.member == "dev-1")
     #expect(updated.shells == [team.mission: [.init(id: shell, member: "dev-1", title: "npm run build")]])
 
-    // Work that ended, or a different reason for the same pane, is no surprise.
+    // The same pane runs something new.
+    fixture.protected[shell] = [.longRunningCommand, .agentActive]
+    let busier = try #require(try guardClient.close(updated))
+    #expect(busier.isUpdated && fixture.ended.isEmpty)
+
+    // Work that ended, or less protection of the same pane, is no surprise.
     fixture.protected = [shell: [.recentInput]]
-    #expect(try guardClient.close(updated) == nil)
+    #expect(try guardClient.close(busier) == nil)
     #expect(fixture.ended == [team.lead, team.dev, shell])
     #expect(try guardClient.protection(for: [worktree]) == nil)
+  }
+
+  @Test func aTaskThatMovedIsNewWork() {
+    func list(_ assignment: Int) -> MissionProtection {
+      .init(openWork: ["m": [.init(kind: .task, id: "t", assignment: assignment)]])
+    }
+    #expect(list(1).isCovered(by: list(1)) && !list(2).isCovered(by: list(1)))
   }
 }
 
