@@ -17,6 +17,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     case runtimeChanged = "runtime-changed"
     case worktreeMissing = "worktree-missing"
     case worktreeChanged = "worktree-changed"
+    case missionMember = "mission-member"
   }
 
   /// The worktree at the path of the record, as Prowl knows it now.
@@ -286,7 +287,8 @@ final class AgentResumeCommandHandler: CommandHandler {
             code: CLIErrorCode.agentResumeUnsupported,
             message: "The agent is the member \(member.name) of the Mission \(member.missionID). "
               + (member.isLead ? "Its parent or the person" : "The lead of the Mission")
-              + " can run \(member.assignCommand) --resume."))
+              + " can run \(member.assignCommand) --resume.",
+            details: AgentsResumeErrorDetails(reason: Refusal.missionMember.rawValue)))
       }
       return .found(record)
     } catch {

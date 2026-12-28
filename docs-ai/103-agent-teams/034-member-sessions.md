@@ -40,12 +40,16 @@ has the commands.
 - **The worktree is the one of the Mission.** Members change the branch, so a resume compares the folder and its creation
   date, not the branch. An unknown date does not stop an explicit command.
 - **A resumed pane is not the member until its session reports.** It has the place and the limits of the member at once.
-  Until then no task goes there, because the task would belong to no agent.
+  Until then no task goes there, because the task would belong to no agent. Commands from that pane have no authority
+  of the member either (`MissionCommandGuard`): the lead assigns, reviews and reports only after the confirmation.
+- **A new session gets its first task before the Mission runs again.** An `interrupted` Mission takes the task and stays
+  `interrupted` until the lead has its pane. A launch that fails leaves it so.
 - **The parent agent hears about its lead one time**, also when the brief is submitted. It hears nothing for a completed
   Mission. The person sees the state in `mission status`, until part 2.
 
 ## Limits
 
-- The Active Agents panel offers Resume for each agent that stopped at the last quit. For a member it fails now: B12
-  resumes the tree.
+- The Active Agents panel offers Resume for each agent that stopped at the last quit. A member does not resume there
+  before B12, which resumes the tree. The panel says which member it is and gives the command: the parent or the person
+  resumes the lead, and only the lead resumes its team.
 - When the giver uses `--new` for a live member and the launch then fails, the member is gone and keeps its tasks.

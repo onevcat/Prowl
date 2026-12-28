@@ -9,7 +9,8 @@ nonisolated struct MissionMachine {
     case restart
     /// The parent accepted the result.
     case accepted
-    /// The parent or the lead gave a new task. The first brief comes before the start is complete.
+    /// The parent or the lead gave a new task. The first brief comes before the start is complete, and the first task
+    /// of a new session comes before the lead is back.
     case newTask
     case close(openChildren: [String])
   }
@@ -27,7 +28,8 @@ nonisolated struct MissionMachine {
     // The person can accept a result while the lead is not resumed. A close stays final.
     case (.accepted, .running), (.accepted, .interrupted): return .completed
     case (.leadStarted, .running), (.leadStarted, .completed),
-      (.newTask, .running), (.newTask, .starting), (.accepted, .completed), (.restart, .interrupted),
+      (.newTask, .running), (.newTask, .starting), (.newTask, .interrupted), (.accepted, .completed),
+      (.restart, .interrupted),
       (.restart, .completed),
       (.restart, .closed), (.accepted, .closed):
       return nil

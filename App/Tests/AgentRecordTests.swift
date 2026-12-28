@@ -939,7 +939,9 @@ struct AgentRecordTests {
     fixture.missionMember = { _ in Self.member("lead", agentID: agentID) }
     let lead = await handler.handle(envelope: RecordFixture.resume(agentID))
     #expect(lead.error?.message.contains("prowl mission assign lead --mission m1 --resume") == true)
-    #expect(await handler.resume(agentID) != nil)
+    #expect(try lead.error?.details?.decode(as: AgentsResumeErrorDetails.self).reason == "mission-member")
+    // The Active Agents panel shows the same sentence.
+    #expect(try await handler.resume(agentID)?.message == #require(lead.error?.message))
     #expect(fixture.launchedPanes.isEmpty)
   }
 

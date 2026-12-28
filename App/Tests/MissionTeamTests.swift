@@ -399,12 +399,13 @@ struct MissionTeamTests {
     let lead = try team.pane(of: "lead", in: mission.id)
     team.endAgent(in: lead)
     let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "x")
-    for input in [MissionInput.start(team.request()), .report(result), .card] {
-      #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.missionContextRequired)
+    for input in [MissionInput.start(team.request()), .report(result)] {
+      #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.missionBoundary)
     }
+    #expect(await team.run(.card, from: lead).error?.code == CLIErrorCode.missionContextRequired)
     let brief = try #require(mission.tasks.first?.id)
     let cancel = TaskInput(action: .cancel, id: brief, assignment: 1)
-    #expect(await team.run(cancel, from: lead).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(await team.run(cancel, from: lead).error?.code == CLIErrorCode.missionBoundary)
   }
 
   @Test func aShellThatAnAgentMadeIsNeverThePerson() async throws {

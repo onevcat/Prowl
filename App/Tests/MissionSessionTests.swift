@@ -247,4 +247,44 @@ struct MissionSessionTests {
     let more = MissionAssignInput(target: "lead", mission: setup.mission, prompt: "More", session: .new)
     #expect(await code(more, from: team.person, in: team) == CLIErrorCode.missionBriefOpen)
   }
+  @Test func aNewSessionWithABriefStartsAnInterruptedMission() async throws {
+    let setup = try await makeTeam(parent: false)
+    let team = setup.team
+    try team.restart()
+    let input = MissionAssignInput(target: "lead", mission: setup.mission, prompt: "Ship it", session: .new)
+    team.fault = .bindTask
+    #expect(await team.run(.assign(input), from: team.person).error != nil)
+    #expect(try team.store.mission(id: setup.mission)?.state == .interrupted)
+    #expect(try team.store.missionMembers(of: setup.mission).first?.state == .gone)
+    #expect(try team.store.currentBrief(of: setup.mission) == nil)
+    team.fault = nil
+    let payload = try await team.reopen("lead", .new, "Ship it", mission: setup.mission, from: team.person)
+    #expect(payload.task != nil && payload.status == .delivered)
+    #expect(try team.store.mission(id: setup.mission)?.state == .running)
+  }
+
+  @Test func aLeadHasNoAuthorityBeforeItsSessionIsConfirmed() async throws {
+    let setup = try await makeTeam()
+    let team = setup.team
+    let task = try await team.assignTask("dev", "One", from: setup.lead)
+    let dev = try team.pane(of: "dev-1", in: setup.mission)
+    #expect(await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)
+    team.close(setup.lead)
+    team.isWaitingForAgent = true
+    let resume = MissionAssignInput(target: "lead", mission: setup.mission, session: .resume)
+    #expect(await code(resume, from: setup.parent, in: team) == CLIErrorCode.agentResumeFailed)
+    let lead = try team.pane(of: "lead", in: setup.mission)
+    let commands: [Command] = [
+      .mission(.assign(.init(target: "dev-1", prompt: "Two"))),
+      .mission(.report(.init(kind: .result, outcome: .succeeded, summary: "Done"))),
+      .task(.init(action: .accept, id: task, assignment: 1, submission: 1)),
+    ]
+    for command in commands {
+      #expect(await team.run(command, from: lead).error?.code == CLIErrorCode.missionBoundary)
+    }
+    #expect(try team.tasks(setup.mission).count == 2)
+    team.isWaitingForAgent = false
+    _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
+    for command in commands { #expect(await team.run(command, from: lead).error == nil) }
+  }
 }

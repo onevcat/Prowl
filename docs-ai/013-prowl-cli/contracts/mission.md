@@ -132,9 +132,9 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSIONS_DISABLED` | The switch is off |
 | `MISSION_NOT_FOUND` | No Mission has this ID |
 | `INVALID_ARGUMENT` | An option is wrong, or an agent starts a team without a brief |
-| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, an agent made it, it is not a member, or `--mission` is missing |
+| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, an agent made it, it is not a member, or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
-| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report` |
+| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report`, its member ended, or Prowl did not confirm the resumed session there yet |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
 | `MISSION_WORKTREE_IN_USE` | A Mission that is not closed uses this worktree. A completed Mission is not closed, and this version cannot close one |
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |
