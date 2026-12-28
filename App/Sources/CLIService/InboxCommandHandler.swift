@@ -33,7 +33,11 @@ final class InboxCommandHandler: CommandHandler {
     guard context.callerProcessID != nil, let pane = resolveCaller(context),
       let agentID = store.inboxOwner(at: pane.surfaceID)
     else {
-      return failure(CLIErrorCode.inboxContextRequired, "Run this command from the receiving agent's pane.")
+      // A closed pane keeps its process for some seconds. An agent that was refused there remembers it after a resume.
+      return failure(
+        CLIErrorCode.inboxContextRequired,
+        "Run this command from the receiving agent's pane. If that pane closed, the item is still unread: "
+          + "run the command again when Prowl continues your session.")
     }
     do {
       let data: RawJSON

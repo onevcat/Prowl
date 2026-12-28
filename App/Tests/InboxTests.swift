@@ -140,6 +140,7 @@ struct InboxTests {
     let unknown = await request(.list, pid: 8)
     #expect(outside.error?.code == CLIErrorCode.inboxContextRequired)
     #expect(unknown.error?.code == CLIErrorCode.inboxContextRequired)
+    #expect(unknown.error?.message.contains("still unread") == true)
     store.locateInbox(agentID: "b", at: pane)
     let wrong = await request(.read(item.id))
     let fake = await request(.read("fake"))
