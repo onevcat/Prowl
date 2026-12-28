@@ -1117,30 +1117,6 @@ stop, list again and look at each worktree with the branch:
 
 A request does not join a creation that runs.
 
-### `prowl mission`
-
-Missions are experimental and off by default. Turn on **Settings → Advanced → Experiments →
-Enable Missions** and restart Prowl. To turn them off, clear the same setting and restart.
-This does not close existing Missions or release their worktrees.
-
-From a pane in the worktree, start a team with an Agent Profile for each seat. For example,
-if you have a profile called `Developer`, run:
-
-```bash
-prowl mission start --adhoc --seat lead=Developer --seat dev=Developer --brief brief.txt
-```
-
-The lead starts now. The first task for `dev` starts its member. An agent must supply a brief.
-You can omit it if you want to type directly into the lead's pane.
-
-- The lead assigns work with `prowl mission assign dev --prompt task.txt` and sends the result
-  to the parent with `prowl mission report --kind result --summary result.txt`.
-- `prowl mission card` shows a member its instructions again.
-- `prowl mission status` lists open Missions and their members. Add a Mission ID to inspect
-  a specific Mission, even after it closes.
-- `prowl mission log <id>` shows its events in order. Use `--after <sequence>` to continue
-  after the last event you read, or `--limit <count>` to change the page size.
-
 ### `prowl worktree archive`
 
 This command is experimental. Its contract can change.
@@ -1159,8 +1135,6 @@ prowl worktree archive "$id" --json     # the id from `worktree create` or `list
   fails with `TARGET_NOT_UNIQUE`; `.error.details.candidates[]` gives the ids. A remote
   folder is `alias:/path`. The command never takes the focused worktree or your own pane as
   a default.
-- An open Mission prevents the archive. The error is `WORKTREE_BUSY` with `reason: mission`
-  and the Mission IDs in `details.mission_ids`. `--force` cannot override it.
 - The archive runs the archive script of the repository, as in the app, with no time limit.
   When the script fails, nothing is archived and the terminals stay
   (`ARCHIVE_SCRIPT_FAILED`, with the end of its output in `.error.details.output_tail`).

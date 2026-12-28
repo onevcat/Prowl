@@ -7,12 +7,8 @@ import XCTest
 @testable import prowl
 
 final class MissionCommandTests: XCTestCase {
-  func testRootHelpListsMissionsAsAnOptInExperiment() {
-    let help = ProwlCommand.helpMessage().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    XCTAssertTrue(help.contains("mission Start and run Missions (experimental, off by default)"), help)
-  }
-
-  func testCommandsParse() throws {
+  func testCommandsParseAndStayOutOfTheRootHelp() throws {
+    XCTAssertFalse(ProwlCommand.helpMessage().contains("mission"))
     let all = try XCTUnwrap(ProwlCommand.parseAsRoot(["mission", "status", "--json"]) as? MissionCommand.Status)
     XCTAssertNil(all.id)
     let one = try XCTUnwrap(ProwlCommand.parseAsRoot(["mission", "status", "m1"]) as? MissionCommand.Status)

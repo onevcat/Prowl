@@ -5,16 +5,15 @@ import ProwlCLIShared
 /// Process-scoped switches.
 nonisolated struct FeatureFlags: Equatable, Sendable {
   let workflowUI: Bool
-  /// A process keeps its choice until the next launch, like the workflow switch.
-  static let missionsKey = "missionsEnabled"
+  /// Off by default. A Release build ignores the variable until the experiment ships (docs-ai 103 K4).
   let missions: Bool
 
-  init(environment: [String: String], missionsEnabled: Bool = false) {
+  init(environment: [String: String]) {
     workflowUI = environment["PROWL_WORKFLOW_UI"].map { $0 == "1" } ?? true
     #if DEBUG
-      missions = environment[MissionSwitch.name].map { $0 == "1" } ?? missionsEnabled
+      missions = environment[MissionSwitch.name] == "1"
     #else
-      missions = missionsEnabled
+      missions = false
     #endif
   }
 
@@ -24,8 +23,7 @@ nonisolated struct FeatureFlags: Equatable, Sendable {
 }
 
 extension FeatureFlags: DependencyKey {
-  static let liveValue = FeatureFlags(
-    environment: ProcessInfo.processInfo.environment, missionsEnabled: UserDefaults.standard.bool(forKey: missionsKey))
+  static let liveValue = FeatureFlags(environment: ProcessInfo.processInfo.environment)
   // Workflow feature tests exercise the default UI; switch tests inject off.
   static let testValue = FeatureFlags(environment: ["PROWL_WORKFLOW_UI": "1"])
 }

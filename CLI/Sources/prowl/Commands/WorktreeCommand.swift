@@ -111,7 +111,7 @@ struct WorktreeArchiveCommand: ParsableCommand {
     name: .long,
     help: """
       Archive also when a pane of the worktree has work that Prowl protects. The panes \
-      close, also your own pane when it is in the worktree. This flag cannot override an open Mission.
+      close, also your own pane when it is in the worktree.
       """
   )
   var force = false

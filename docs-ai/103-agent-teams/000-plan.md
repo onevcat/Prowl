@@ -867,6 +867,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
   Only the person can close the listed Missions in the app. Cleanup needs a new request.
+  The Release switch moves to a separate PR for the person to decide on at K4.
 - 2026-12-29 — [Mission boundaries, part 2](031-mission-boundaries.md#the-member-token) (#1343). A member has a token for
   a caller that the process tree does not show, and a Codex member runs with no shared daemon. The policy covers
   workflow runs, and their panes count for the limit. `mission start` warns about folder trust questions.
