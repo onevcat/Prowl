@@ -89,7 +89,8 @@ struct AgentRecoveryTests {
       #expect(text.components(separatedBy: "prowl task read \(task)").count == 2)
       #expect(text.contains("--assignment 2"))
       #expect(text.components(separatedBy: "prowl inbox read question").count == 2)
-      #expect(text.contains("prowl inbox read question. [Prowl] Still open:"))
+      #expect(text.hasPrefix("[Prowl] Run prowl inbox read question. [Prowl] Task \(task)."))
+      #expect(text.contains(" [Prowl] Still open:"))
     }
     let delivered = result == "delivered"
     #expect(try fixture.events(kinds: "agent.redelivered").count == (delivered ? 2 : 0))

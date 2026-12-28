@@ -52,8 +52,9 @@ struct AgentRecovery: Equatable {
   }
 
   func line(silent: [Message]) -> String? {
-    var parts = tasks.map(\.text)
     let reads = (inbox + silent).map(\.id)
+    let work = tasks.map(\.text)
+    var parts: [String] = []
     var digest: [String] = []
     for item in obligations {
       switch item.kind {
@@ -84,8 +85,10 @@ struct AgentRecovery: Equatable {
           + "Check for work still running. If authorized, resume the agent or move the task. "
           + "Ask before resuming an agent whose pane the user closed.")
     }
-    guard !parts.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
-    if !reads.isEmpty { parts.append(InboxPointer.line(reads) + (digest.isEmpty ? "" : ".")) }
+    guard !work.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
+    // The messages can change the work. An agent that gets them after a task does the task and forgets them.
+    if !reads.isEmpty { parts.append(InboxPointer.line(reads) + (work.isEmpty && digest.isEmpty ? "" : ".")) }
+    parts += work
     if !digest.isEmpty { parts.append("[Prowl] Still open: " + digest.joined(separator: " ")) }
     return parts.joined(separator: " ")
   }

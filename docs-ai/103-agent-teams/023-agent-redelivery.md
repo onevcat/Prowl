@@ -73,7 +73,9 @@ cancellation, decision or reassignment while a draft blocks the pane can make th
 unnecessary. An unread message keeps its inbox ID. A read question or submission can still
 require an answer or decision. Neither changes back to unread.
 
-One paste and one Enter carry the task pointers, inbox reads and remaining obligations together.
+One paste and one Enter carry the inbox reads, task pointers and remaining obligations together, in this
+order. The inbox reads came after the tasks at first. In both live runs of [034](034-member-sessions.md) with an
+unread message, the resumed Codex agent did the task and did not read the message.
 A task pointer counts as the entry for that assignment. The queue records one event per task
 and one per inbox batch whether Enter succeeds or the delivery is dropped. A digest on its own
 counts as one batch. A failed paste after insertion has the same effects as in part 1. Waiting
