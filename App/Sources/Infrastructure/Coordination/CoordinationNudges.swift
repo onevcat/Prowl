@@ -230,7 +230,8 @@ extension CoordinationStore {
       """
       SELECT 1 FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
       WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') = 'no_action'
-        AND json_extract(i.header, '$.task.id') = ?2 AND json_extract(i.header, '$.task.assignment') = CAST(?3 AS INTEGER)
+        AND json_extract(i.header, '$.task.id') = ?2
+        AND json_extract(i.header, '$.task.assignment') = CAST(?3 AS INTEGER)
         AND CAST(e.time AS REAL) > (
           SELECT coalesce(max(coalesce(json_extract(d.binding, '$.task.assignedAt'), CAST(d.created AS REAL))), 0)
           FROM dispatches d WHERE json_extract(d.binding, '$.task.serves') = ?2)
