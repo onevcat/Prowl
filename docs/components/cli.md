@@ -148,6 +148,7 @@ Codex launched from an Agent Profile, or with `--no-daemon`, runs commands insid
 and is not affected. For Codex 0.156 and later, Prowl adds `--no-daemon` to every
 interactive profile launch, also when it cannot prepare its managed notifier; it skips the
 flag only when the login shell or `codex --version` does not answer within one second.
+The launch of a member of a Mission waits up to five seconds, and fails when Prowl cannot add the flag.
 `prowl workflow read` and `deliver` accept the step token in place of a mapped pane;
 an explicit source can start the run (see [workflow fallback](#workflow-fallback-when-caller-identity-is-unavailable)).
 

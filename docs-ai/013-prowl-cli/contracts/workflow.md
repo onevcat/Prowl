@@ -143,6 +143,9 @@ be valid (`WORKFLOW_INVALID`, `details` = the validate payload) and enabled
    activation has that token receives the delivery (`source=token`); no match is
    `TOKEN_INVALID`.
 
+In a Mission, `run`, the manual path, and `cancel` have more limits (`MISSION_BOUNDARY`): see
+[targeting](targeting.md#mission-boundaries).
+
 The response is sent only after the output reached the run directory (decision W1): a cancel
 or skip that lands while it is being written answers `STEP_NOT_EXPECTING`, a write failure
 `WORKFLOW_FAILED`; a client that disconnects first sees `REQUEST_CANCELLED` while the run

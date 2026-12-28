@@ -79,8 +79,8 @@ bare-number positionals, UI-focus fallback, and mixed positional/flag targeting.
 ## Mission boundaries
 
 When the caller or the target pane is a member of a Mission, the app checks the command before
-its handler runs. A refused command returns `MISSION_BOUNDARY` in the common error envelope of
-that command and has no effect. The message names the command to use instead.
+it has an effect. A refused command returns `MISSION_BOUNDARY` in the common error envelope of
+that command. The message names the command to use instead.
 
 | Command | Refused |
 | --- | --- |
@@ -90,9 +90,13 @@ that command and has no effect. The message names the command to use instead.
 | `create --profile`, `agents resume` | From a member |
 | `close`, `tab close`, `pane close` | From an agent, when a pane that closes is a member and the agent did not make that pane |
 | `task move` | From a member, when the destination is not in the same Mission; from another agent to a member |
+| `workflow run` | With the pane of a member as the source or as a role, from another agent; from a member, with a source or a role that is not its own pane or a pane that it made |
+| `workflow deliver --run --step` | For a run of a member, from an agent that is not in the pane of the role |
+| `workflow cancel` | For a run of a member, from an agent that did not start it |
 | Each command of this table, `task` (all actions but `read`), `mission start`, `assign` and `report`, and `agents dispatch-complete` | From a pane that a member made. It has the limits of the member and none of its authority |
 
-A pane that a member made is a part of the Mission, also when it holds only a shell.
+A pane that a member made is a part of the Mission, also when it holds only a shell. The agent that
+started a member did not make its pane in this sense.
 The person is never refused here: the connection of Remote Mirror, or the CLI in a Prowl pane
 that has no agent and that no agent made. A caller that Prowl cannot identify is not the person
 and does not reach a member. If the app cannot read its Mission records, it refuses the commands
