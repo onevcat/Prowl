@@ -1553,18 +1553,17 @@ final class WorktreeTerminalManager {
 
   /// The one resolution of a CLI caller to its pane.
   func callerPane(for context: CLICommandContext) -> CallerPane? {
-    CallerPaneResolver.pane(
-      for: context, paneByShellPID: paneByShellPID(), paneByMemberToken: pane(memberToken:))
+    CallerPaneResolver.pane(for: context, paneByShellPID: paneByShellPID())
   }
 
-  /// The pane of the launch that a member token names.
-  func pane(memberToken: String) -> CallerPane? {
-    for (worktreeID, state) in states {
-      if let view = state.surfaces.values.first(where: { $0.memberToken == memberToken }) {
-        return CallerPane(worktreeID: worktreeID, surfaceID: view.id)
-      }
-    }
-    return nil
+  /// The pane of the launch that the member token of the caller names. The caller has the limits of that member; it is
+  /// not in the pane and does not act for it, so only `MissionCommandGuard` asks.
+  func paneOfMemberToken(for context: CLICommandContext) -> UUID? {
+    context.memberToken.flatMap(pane(memberToken:))
+  }
+
+  func pane(memberToken token: String) -> UUID? {
+    states.values.lazy.flatMap(\.surfaces.values).first { $0.memberToken == token }?.id
   }
 
   func stateContaining(tabId: TerminalTabID) -> WorktreeTerminalState? {

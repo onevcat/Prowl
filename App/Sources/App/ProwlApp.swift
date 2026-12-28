@@ -1678,6 +1678,7 @@ struct ProwlApp: App {
     let missions = terminalManager.missions
     return MissionCommandGuard(
       resolveCaller: resolveCaller,
+      tokenPane: terminalManager.paneOfMemberToken(for:),
       place: { try missions?.missionPlace(at: $0) },
       memberWithID: { try missions?.missionParty(agentID: $0) },
       missionTask: { try missions?.missionTask(id: $0) },
