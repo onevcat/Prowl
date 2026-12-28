@@ -22,6 +22,9 @@ any state. Any caller can read.
       ],
       "tasks": [
         { "id": "…", "brief": true, "member": "lead", "state": "completed", "assignment": 1, "submission": 1 }
+      ],
+      "workflow_panes": [
+        { "run_id": "…", "role": "reviewer", "member": "dev-1", "state": "live", "pane_id": "…" }
       ]
     }
   ]
@@ -36,6 +39,9 @@ any state. Any caller can read.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
   (`accepted` or `cancelled`) are absent until they exist.
+- `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a
+  pane counts for the limit of 20 live panes until it closes, also when its run ended or was cancelled. It is `starting`,
+  with no `pane_id`, or `live`.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 

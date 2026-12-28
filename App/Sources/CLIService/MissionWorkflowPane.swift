@@ -6,10 +6,13 @@ import ProwlCLIShared
 nonisolated struct MissionWorkflowPane: Equatable, Sendable {
   let runID: UUID
   let role: String
+  /// The agent ID of the member that started the run.
+  var startedBy: String?
 
-  init(runID: UUID, role: String) {
+  init(runID: UUID, role: String, startedBy: String? = nil) {
     self.runID = runID
     self.role = role
+    self.startedBy = startedBy
   }
 
   /// A launch gives its run to the pane in the environment.
@@ -21,12 +24,12 @@ nonisolated struct MissionWorkflowPane: Equatable, Sendable {
   }
 
   init?(detail: String) {
-    let parts = detail.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-    guard parts.count == 3, parts[0] == Self.prefix, let runID = UUID(uuidString: String(parts[1])) else { return nil }
-    self.init(runID: runID, role: String(parts[2]))
+    let parts = detail.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: false)
+    guard parts.count == 4, parts[0] == Self.prefix, let runID = UUID(uuidString: String(parts[1])) else { return nil }
+    self.init(runID: runID, role: String(parts[3]), startedBy: parts[2].isEmpty ? nil : String(parts[2]))
   }
 
-  var detail: String { "\(Self.prefix) \(runID.uuidString) \(role)" }
+  var detail: String { "\(Self.prefix) \(runID.uuidString) \(startedBy ?? "") \(role)" }
 
   private static let prefix: Substring = "workflow"
 }
@@ -66,7 +69,9 @@ struct MissionWorkflowPlace {
   private static func failure(_ error: Error) -> WorkflowLaunchError {
     switch error as? MissionRefusal {
     case .liveLimit:
-      .failed("the Missions already have \(MissionLimits.live) live panes. Close one, then relaunch the role")
+      .failed(
+        "the Missions already have \(MissionLimits.live) live panes. "
+          + "prowl mission status shows them. Close one, then relaunch the role")
     case .wrongState(let state):
       .failed("the Mission of this run is \(state.rawValue)")
     default:
@@ -82,6 +87,8 @@ extension CoordinationStore {
       let party = try missionPlace(at: maker.surfaceID)?.party ?? maker.agentID.flatMap(missionParty(agentID:)),
       let mission = party.membership
     else { return nil }
+    var pane = pane
+    pane.startedBy = party.agentID
     return try reserve([.pane(detail: pane.detail)], in: mission.missionID).first
   }
 }
