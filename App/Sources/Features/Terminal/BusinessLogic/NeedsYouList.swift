@@ -57,9 +57,13 @@ final class NeedsYouList {
     switch decision {
     case .text(let question, let text):
       guard let store else { return .other }
+      guard MessageInput(question: .reply(id: question), text: text).validationErrorMessage == nil else {
+        return .invalidText
+      }
       do {
         let person = TaskParty.person.stored
-        // A question that ended meanwhile sends the text as a message. Its item goes away in both cases.
+        // The store sends a late reply as a message. But an approval of a question that ended is not for an agent.
+        guard try store.question(id: question).state == .open else { return .changed }
         _ = try CoordinationStore.$actor.withValue(person) {
           try store.replyToQuestion(id: question, by: CoordinationStore.personID, sender: person, text: text)
         }

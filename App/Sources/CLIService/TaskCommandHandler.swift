@@ -176,6 +176,8 @@ final class TaskCommandHandler: CommandHandler {
 
   /// The answer of the person in the app. No command can give each of these answers.
   func decideInApp(_ input: TaskInput) async -> NeedsYouFailure? {
+    // The app makes all other values, so only the reason of the person can break a rule.
+    guard input.validationErrorMessage == nil else { return .invalidText }
     do {
       _ = try await settle(input, caller: .person, sender: TaskParty.person.stored, isInApp: true)
       return nil

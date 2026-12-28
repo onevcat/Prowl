@@ -30,6 +30,25 @@ struct NeedsYouFeatureTests {
     }
   }
 
+  /// The answer ends when the test says so.
+  private func makeSlowStore(
+    _ item: NeedsYouItem, draft: String? = nil
+  ) -> (TestStoreOf<NeedsYouFeature>, AsyncStream<NeedsYouFailure?>.Continuation) {
+    var state = NeedsYouFeature.State()
+    state.items = [item]
+    if let draft { state.drafts = [item.version: draft] }
+    let (answers, answer) = AsyncStream.makeStream(of: NeedsYouFailure?.self)
+    let store = TestStore(initialState: state) {
+      NeedsYouFeature()
+    } withDependencies: {
+      $0.terminalClient.answerNeedsYou = { _ in
+        for await failure in answers { return failure }
+        return nil
+      }
+    }
+    return (store, answer)
+  }
+
   @Test func anAnswerSendsTheVersionThatTheListShowed() async {
     let sent = LockIsolated<[NeedsYouDecision]>([])
     let item = Self.item(.result(.succeeded), id: "t", submission: 2)
@@ -76,6 +95,65 @@ struct NeedsYouFeatureTests {
       $0.drafts = [:]
       $0.failures = [:]
     }
+  }
+
+  /// The store ends the item, and the failure of the answer comes before or after the new list.
+  @Test(arguments: [true, false])
+  func anAnswerToAnItemThatEndedIsNotLost(listIsFirst: Bool) async {
+    let item = Self.item(.question(.approval))
+    let other = Self.item(.question(.judgment), id: "p")
+    let (store, answer) = makeSlowStore(item, draft: "Only today")
+    await store.send(.answerTapped(.approve, version: "q")) { $0.sending = ["q"] }
+    if listIsFirst {
+      await store.send(.itemsChanged([other])) {
+        $0.items = [item, other]
+        $0.ended = ["q"]
+      }
+      // The answer is on its way.
+      #expect(!store.state.isLost(item) && !store.state.canSend(.approve, to: item))
+    }
+    answer.yield(.changed)
+    await store.receive(.answerFinished(version: "q", .changed)) {
+      $0.sending = []
+      $0.failures = ["q": .changed]
+    }
+    if !listIsFirst {
+      await store.send(.itemsChanged([other])) {
+        $0.items = [item, other]
+        $0.ended = ["q"]
+      }
+    }
+    #expect(store.state.isLost(item) && !store.state.canSend(.approve, to: item))
+    // The next change keeps it. Only the person removes it.
+    await store.send(.itemsChanged([])) { $0.items = [item] }
+    await store.send(.dismissTapped(version: "q")) {
+      $0.items = []
+      $0.ended = []
+      $0.drafts = [:]
+      $0.failures = [:]
+    }
+  }
+
+  @Test func anAnswerThatWorkedLeavesNothing() async {
+    let (store, answer) = makeSlowStore(Self.item(.question(.approval)))
+    await store.send(.answerTapped(.approve, version: "q")) { $0.sending = ["q"] }
+    await store.send(.itemsChanged([])) { $0.ended = ["q"] }
+    answer.yield(nil)
+    await store.receive(.answerFinished(version: "q", nil)) {
+      $0.sending = []
+      $0.items = []
+      $0.ended = []
+    }
+  }
+
+  @Test func aTextIsLongByItsLinesOnTheScreen() {
+    func isLong(_ text: String) -> Bool { NeedsYouText.isLong(text, width: NeedsYouSection.width) }
+    #expect(isLong(String(repeating: "汉", count: 300)))
+    #expect(!isLong(String(repeating: "汉", count: 150)))
+    #expect(isLong(String(repeating: "wide words ", count: 60)))
+    #expect(!isLong("Which one?\nBlue\nGreen\n\nRed\nNone"))
+    #expect(isLong("Which one?\nBlue\nGreen\n\nRed\nNone\nAll"))
+    #expect(isLong(String(repeating: "i", count: 5_000)))
   }
 
   @Test func theAnswersFitTheItem() {

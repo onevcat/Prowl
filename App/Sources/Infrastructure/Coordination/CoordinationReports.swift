@@ -156,14 +156,15 @@ extension CoordinationStore {
 
   /// The person has no inbox to read, so the app shows these.
   func missionNotice(_ notice: TaskNotice) throws -> MissionNotice? {
+    let task = try notice.item.task.flatMap { try dispatch(id: $0.id) }?.binding?.task
+    guard let mission = try (notice.item.missionID ?? task?.mission).flatMap(mission(id:)) else { return nil }
     let kind: MissionNotice.Kind
     switch notice.item.kind {
-    case .memberGone: kind = .leadGone
+    case .memberGone:
+      kind = .leadGone(hasResult: try resultsForThePerson().contains { $0.missionID == mission.id })
     case .noAction: kind = .noResult
     default: return nil
     }
-    let task = try notice.item.task.flatMap { try dispatch(id: $0.id) }?.binding?.task
-    guard let mission = try (notice.item.missionID ?? task?.mission).flatMap(mission(id:)) else { return nil }
     return MissionNotice(kind: kind, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 

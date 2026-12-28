@@ -10,6 +10,8 @@ struct NeedsYouSection: View {
   /// Pins the popover, so it stays open while the person writes.
   let onEdit: () -> Void
 
+  static let width: CGFloat = 400
+
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("Needs You")
@@ -24,6 +26,7 @@ struct NeedsYouSection: View {
               store.send(.draftChanged(version: item.version, text))
             }),
           failure: store.failures[item.version],
+          isLost: store.state.isLost(item),
           isPinned: isPinned,
           onEdit: onEdit,
           canSend: { store.state.canSend($0, to: item) },
@@ -31,7 +34,8 @@ struct NeedsYouSection: View {
             onEdit()
             store.send(.answerTapped(answer, version: item.version))
           },
-          onOpenPane: { store.send(.openPaneTapped(version: item.version)) }
+          onOpenPane: { store.send(.openPaneTapped(version: item.version)) },
+          onDismiss: { store.send(.dismissTapped(version: item.version)) }
         )
         if item.version != store.items.last?.version { Divider() }
       }
@@ -43,20 +47,15 @@ private struct NeedsYouRow: View {
   let item: NeedsYouItem
   @Binding var draft: String
   let failure: NeedsYouFailure?
+  let isLost: Bool
   let isPinned: Bool
   let onEdit: () -> Void
   let canSend: (NeedsYouAnswer) -> Bool
   let onAnswer: (NeedsYouAnswer) -> Void
   let onOpenPane: () -> Void
+  let onDismiss: () -> Void
   @State private var isExpanded = false
   @FocusState private var isWriting: Bool
-
-  private static let shortLineCount = 6
-
-  private var isLong: Bool {
-    item.text.count > 400
-      || item.text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.shortLineCount
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -77,10 +76,10 @@ private struct NeedsYouRow: View {
       Text(verbatim: item.text)
         .font(.callout)
         .textSelection(.enabled)
-        .lineLimit(isExpanded ? nil : Self.shortLineCount)
+        .lineLimit(isExpanded ? nil : NeedsYouText.shortLineCount)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if isLong {
+      if NeedsYouText.isLong(item.text, width: NeedsYouSection.width) {
         Button(isExpanded ? "Show Less" : "Show More") {
           isExpanded.toggle()
         }
@@ -88,36 +87,62 @@ private struct NeedsYouRow: View {
         .font(.caption)
         .help(isExpanded ? "Show the first lines only" : "Show the complete text")
       }
-      TextField(prompt, text: $draft, axis: .vertical)
-        .textFieldStyle(.roundedBorder)
-        .lineLimit(1...6)
-        .focused($isWriting)
-        .disabled(!isPinned)
-        .overlay {
-          if !isPinned {
-            Color.clear
-              .contentShape(.rect)
-              .onTapGesture(perform: write)
-              .accessibilityHidden(true)
-          }
+      if isLost { lostAnswer } else { answer }
+    }
+  }
+
+  @ViewBuilder
+  private var answer: some View {
+    TextField(prompt, text: $draft, axis: .vertical)
+      .textFieldStyle(.roundedBorder)
+      .lineLimit(1...6)
+      .focused($isWriting)
+      .disabled(!isPinned)
+      .overlay {
+        if !isPinned {
+          Color.clear
+            .contentShape(.rect)
+            .onTapGesture(perform: write)
+            .accessibilityHidden(true)
         }
-        .accessibilityIdentifier("needs-you-text")
-      if let failure {
-        Text(verbatim: failure.message)
-          .font(.caption)
-          .foregroundStyle(.red)
-          .fixedSize(horizontal: false, vertical: true)
       }
-      HStack {
-        Spacer(minLength: 0)
-        ForEach(item.answers, id: \.self) { answer in
-          button(answer)
-            .disabled(!canSend(answer))
-            .help(answer.help)
-            .accessibilityIdentifier("needs-you-\(answer)")
-        }
+      .accessibilityIdentifier("needs-you-text")
+    if let failure { warning(failure.message) }
+    HStack {
+      Spacer(minLength: 0)
+      ForEach(item.answers, id: \.self) { answer in
+        button(answer)
+          .disabled(!canSend(answer))
+          .help(answer.help)
+          .accessibilityIdentifier("needs-you-\(answer)")
       }
     }
+  }
+
+  /// The person can copy the text, because the answer went to nobody.
+  @ViewBuilder
+  private var lostAnswer: some View {
+    if !draft.isEmpty {
+      Text(verbatim: draft)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    warning(String(localized: "This item ended or changed before your answer. Nothing was sent."))
+    HStack {
+      Spacer(minLength: 0)
+      Button("Dismiss", action: onDismiss)
+        .help("Remove this item from the list")
+        .accessibilityIdentifier("needs-you-dismiss")
+    }
+  }
+
+  private func warning(_ message: String) -> some View {
+    Text(verbatim: message)
+      .font(.caption)
+      .foregroundStyle(.red)
+      .fixedSize(horizontal: false, vertical: true)
   }
 
   @ViewBuilder
@@ -143,6 +168,26 @@ private struct NeedsYouRow: View {
     case .question(.approval): "Add a condition or a reason (optional)"
     case .question(.returnLimit), .result: "What must change (for Return)"
     }
+  }
+}
+
+/// Whether the row must cut a text. A wide character needs more lines than a narrow one, so the text is measured.
+enum NeedsYouText {
+  static let shortLineCount = 6
+
+  static func isLong(_ text: String, width: CGFloat) -> Bool {
+    // More than six lines of the narrowest letters need no measure.
+    guard text.utf16.count < 2_000 else { return true }
+    let font = NSFont.preferredFont(forTextStyle: .callout)
+    // SwiftUI can break a line a little earlier. A button too many is better than a hidden line.
+    let size = NSSize(width: width - 12, height: .greatestFiniteMagnitude)
+    func height(_ text: String) -> CGFloat {
+      (text as NSString).boundingRect(
+        with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+      ).height
+    }
+    let short = height(Array(repeating: "汉", count: shortLineCount).joined(separator: "\n"))
+    return height(text) > short + 1
   }
 }
 

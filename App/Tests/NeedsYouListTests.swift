@@ -84,6 +84,35 @@ struct NeedsYouListTests {
     #expect(try team.fixture.store.readInbox(id: reply.id, for: "lead")?.body == text)
   }
 
+  /// A late text is a message for the CLI. But the person decided about something that the list no longer has.
+  @Test func anApprovalOfAQuestionThatEndedSendsNothing() async throws {
+    let team = try await makeTeam()
+    try ask(.approval, team, id: "q")
+    team.list.refresh()
+    _ = try team.fixture.store.withdrawQuestion(id: "q", by: "lead")
+    #expect(try await answer(.approve, "", team) == .changed)
+    #expect(try team.fixture.store.unreadInbox(for: "lead").isEmpty)
+  }
+
+  /// The limits of `prowl message` and of `prowl task return`.
+  @Test func aTextThatTheAgentCannotGetIsRefused() async throws {
+    let team = try await makeTeam()
+    try ask(.judgment, team, id: "q")
+    team.list.refresh()
+    for text in [String(repeating: "a", count: MessageInput.maximumCharacterCount + 1), "\u{1B}[2J"] {
+      #expect(try await answer(.reply, text, team) == .invalidText)
+    }
+    // The refused answers did not end the question.
+    #expect(try await answer(.reply, "Blue", team) == nil)
+    for item in try team.fixture.store.unreadInbox(for: "lead") {
+      _ = try team.fixture.store.readInbox(id: item.id, for: "lead")
+    }
+    let brief = try await team.fixture.report("Shipped", from: team.lead).task
+    team.list.refresh()
+    #expect(try await answer(.return, String(repeating: "a", count: 32769), team) == .invalidText)
+    #expect(try team.fixture.store.dispatch(id: brief)?.binding?.task?.assignment == 1)
+  }
+
   @Test func aResultGoesBackAndThenEndsTheMission() async throws {
     let team = try await makeTeam()
     let changes = Changes()
@@ -159,32 +188,48 @@ struct NeedsYouListTests {
 
   private final class Received { var notices: [TaskNotice] = [] }
 
-  @Test func thePersonLearnsThatTheLeadIsGone() async throws {
+  private func makeStoppedTeam(brief: String? = "Ship it") async throws -> (team: Team, name: String) {
     let fixture = try MissionTeamFixture()
-    let started = try await fixture.start(from: fixture.person, brief: "Ship it")
+    let started = try await fixture.start(from: fixture.person, brief: brief)
     let team = Team(
       fixture: fixture, mission: started.mission.id, lead: try fixture.pane(of: "lead", in: started.mission.id),
       list: makeList(fixture))
-    let received = notices(team)
-    fixture.endAgent(in: team.lead)
-    let name = try #require(try fixture.store.mission(id: team.mission)?.name)
-    #expect(received() == [.init(kind: .leadGone, missionName: name, agentID: "lead")])
+    return (team, try #require(try fixture.store.mission(id: team.mission)?.name))
   }
 
-  @Test func thePersonLearnsOnceThatTheLeadStopped() async throws {
-    let fixture = try MissionTeamFixture()
-    let started = try await fixture.start(from: fixture.person, brief: "Ship it")
-    let team = Team(
-      fixture: fixture, mission: started.mission.id, lead: try fixture.pane(of: "lead", in: started.mission.id),
-      list: makeList(fixture))
-    let received = notices(team)
-    for _ in 0..<4 {
-      try fixture.store.turnEnded(for: "lead")
-      for item in try fixture.store.unreadInbox(for: "lead") {
-        _ = try fixture.store.readInbox(id: item.id, for: "lead")
-      }
+  private enum Work: CaseIterable { case none, brief, result, accepted }
+
+  /// A Mission without its lead stands still, also when no task is open.
+  @Test(arguments: Work.allCases)
+  private func thePersonLearnsOnceThatTheLeadIsGone(work: Work) async throws {
+    let (team, name) = try await makeStoppedTeam(brief: work == .none ? nil : "Ship it")
+    if work == .result || work == .accepted {
+      _ = try await team.fixture.report("Shipped", from: team.lead)
     }
-    let name = try #require(try fixture.store.mission(id: team.mission)?.name)
+    if work == .accepted {
+      team.list.refresh()
+      #expect(try await answer(.accept, "", team) == nil)
+    }
+    let received = notices(team)
+    team.fixture.endAgent(in: team.lead)
+    team.fixture.close(team.lead)
+    let notice = MissionNotice(kind: .leadGone(hasResult: work == .result), missionName: name, agentID: "lead")
+    #expect(received() == (work == .accepted ? [] : [notice]))
+  }
+
+  /// A stop with an error and a stop without a result are the same for the person.
+  @Test(arguments: [
+    [AgentTurnEnd.finished, .finished, .finished, .finished], [.finished, .failed, .finished, .failed],
+    [.failed, .finished, .finished, .failed], [.failed, .failed],
+  ])
+  func thePersonLearnsOnceThatTheLeadStopped(ends: [AgentTurnEnd]) async throws {
+    let (team, name) = try await makeStoppedTeam()
+    let store = team.fixture.store
+    let received = notices(team)
+    for end in ends {
+      try store.turnEnded(for: "lead", end)
+      for item in try store.unreadInbox(for: "lead") { _ = try store.readInbox(id: item.id, for: "lead") }
+    }
     #expect(received() == [.init(kind: .noResult, missionName: name, agentID: "lead")])
   }
 }

@@ -21,7 +21,7 @@ struct ToolbarNotificationsPopoverView: View {
         if !groups.isEmpty || !hasItems { notifications }
       }
       // The popover takes its height from the ideal size, where a long text without a width is one line.
-      .frame(width: hasItems ? 400 : nil, alignment: .leading)
+      .frame(width: hasItems ? NeedsYouSection.width : nil, alignment: .leading)
       .padding()
     }
     .frame(minWidth: 320, maxWidth: 520, maxHeight: 440)

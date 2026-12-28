@@ -97,12 +97,13 @@ extension CoordinationStore {
 
   // MARK: - A member is gone
 
-  /// One notice for each party that gave this member a task without a result.
+  /// One notice for each party that gave this member a task without a result. The person gets one for each lead that
+  /// is gone.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
       let member = try database.run(
-        "SELECT mission_id, name, agent_id FROM mission_members WHERE id = ?", [memberID]
-      ).first, !member[2].isEmpty
+        "SELECT mission_id, name, agent_id, seat FROM mission_members WHERE id = ?", [memberID]
+      ).first, !member[2].isEmpty, let mission = try self.mission(id: member[0])
     else { return [] }
     let tasks = try dispatches(
       where: """
@@ -110,6 +111,10 @@ extension CoordinationStore {
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [member[0], member[2]])
     var givers: [String] = []
+    // Without its lead a Mission stands still, also when no task is open. A completed one has nothing to do.
+    if member[3] == MissionSeat.lead, mission.parent == .person, ![.completed, .closed].contains(mission.state) {
+      givers.append(Self.personID)
+    }
     for giver in tasks.compactMap({ $0.binding?.task?.giverID }) where !givers.contains(giver) {
       givers.append(giver)
     }
@@ -131,7 +136,9 @@ extension CoordinationStore {
     member: String, mission: String, reason: AgentRecord.GoneReason, tasks: [AgentDispatchSnapshot]
   ) -> String {
     let cause = reason == .paneClosed ? "Its pane closed." : "Its agent ended."
-    var lines = ["Member \(member) of Mission \(mission) is gone. \(cause)", "These tasks have no result:"]
+    var lines = ["Member \(member) of Mission \(mission) is gone. \(cause)"]
+    guard !tasks.isEmpty else { return lines[0] }
+    lines.append("These tasks have no result:")
     for item in tasks {
       guard let task = item.binding?.task else { continue }
       let version = "\(item.record.id) --assignment \(task.assignment)"

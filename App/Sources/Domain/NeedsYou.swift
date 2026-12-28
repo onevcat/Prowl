@@ -81,6 +81,8 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
   case openWork([String])
   case holderGone
   case queueFull
+  /// The text breaks a limit of the command that sends it.
+  case invalidText
   case other
 
   init(_ error: any Error) {
@@ -104,6 +106,8 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
       String(localized: "The Mission still has open work: \(items.formatted(.list(type: .and))).")
     case .holderGone: String(localized: "The agent that did this work is gone, so it cannot continue.")
     case .queueFull: String(localized: "Too many messages wait for this agent. Try again later.")
+    case .invalidText:
+      String(localized: "Your text is too long, or it has control characters. Change it and try again.")
     case .other: String(localized: "Prowl could not save your answer. Try again.")
     }
   }
@@ -116,7 +120,11 @@ nonisolated struct AgentPane: Equatable, Sendable {
 
 /// A Mission of the person stopped, and nothing waits for an answer. The person gets it one time.
 nonisolated struct MissionNotice: Equatable, Sendable {
-  enum Kind: Equatable, Sendable { case leadGone, noResult }
+  enum Kind: Equatable, Sendable {
+    /// With a result, the Needs You list still has its item.
+    case leadGone(hasResult: Bool)
+    case noResult
+  }
 
   let kind: Kind
   let missionName: String
@@ -143,10 +151,12 @@ nonisolated extension NeedsYouItem {
 nonisolated extension MissionNotice {
   var notification: (title: String, body: String) {
     switch kind {
-    case .leadGone:
+    case .leadGone(let hasResult):
       (
         String(localized: "The lead of \(missionName) is gone"),
-        String(localized: "It ended without a result. A part of its work can be in the worktree.")
+        hasResult
+          ? String(localized: "Its result still waits for your decision.")
+          : String(localized: "It ended without a result. A part of its work can be in the worktree.")
       )
     case .noResult:
       (

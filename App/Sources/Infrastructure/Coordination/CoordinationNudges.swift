@@ -172,7 +172,7 @@ extension CoordinationStore {
     let id = obligation.record
     var progress = obligation.progress ?? .init()
     let event: String
-    let notice: TaskNotice?
+    var notice: TaskNotice?
     switch step {
     case .clear:
       try clearNudge(id)
@@ -187,7 +187,7 @@ extension CoordinationStore {
       return try expireQuestion(id)
     case .nudge:
       let reminder = try taskReminder(id, for: agent)
-      progress = .init(nudge: reminder.item.id)
+      progress = .init(nudge: reminder.item.id, isReported: progress.isReported)
       (event, notice) = ("task.nudged", reminder)
     case .report:
       progress.isReported = true
@@ -196,6 +196,11 @@ extension CoordinationStore {
     case .reportFailure:
       progress.hasFailed = true
       (event, notice) = ("task.turn_failed", try taskReport(obligation, failed: true, holder: agent, excused: excused))
+      if notice?.recipient == Self.personID {
+        // The person sees the same notification for both reports, so it comes one time.
+        if progress.isReported { notice = nil }
+        progress.isReported = true
+      }
     }
     func commit() throws {
       try save(progress, of: obligation)
