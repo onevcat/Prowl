@@ -1,11 +1,22 @@
 import Foundation
 import ProwlCLIShared
 
+/// A member and the place that is reserved for its next session.
+nonisolated struct MissionMemberPlace {
+  let member: MissionMember
+  let launch: MissionLaunch
+}
+
 /// The reopen of a closed Mission (docs-ai 103.035).
 extension CoordinationStore {
   /// Holds the worktree again and reserves the places of all members that start, the lead first, or changes nothing.
-  func reopenMission(_ mission: MissionRecord, in worktree: Worktree, actor: String) throws -> [MissionLaunch] {
-    guard let state = try MissionMachine(state: mission.state).apply(.reopen) else { return [] }
+  /// The result has all that the starts need: a read that fails after the commit would leave places with no owner.
+  func reopenMission(
+    _ mission: MissionRecord, in worktree: Worktree, actor: String
+  ) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
+    guard let state = try MissionMachine(state: mission.state).apply(.reopen) else {
+      throw MissionRefusal.wrongState(mission.state)
+    }
     try checkWorktree(worktree, of: mission)
     if let parent = mission.parentMissionID, try self.mission(id: parent)?.state == .closed {
       throw MissionRefusal.parentClosed(parent)
@@ -13,16 +24,21 @@ extension CoordinationStore {
     let users = try missions(using: mission.worktree.id)
     guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
     let members = try membersToReopen(mission)
-    var launches: [MissionLaunch] = []
+    guard members.first?.isLead == true else { throw MissionRefusal.neverStarted }
+    var opened = mission
+    var places: [MissionMemberPlace] = []
     try database.transaction {
       try setState(state, of: mission.id, event: "reopened", actor: actor)
-      launches = try insertPlaces(members.map { .relaunch(memberID: $0.id) }, in: mission)
+      let launches = try insertPlaces(members.map { .relaunch(memberID: $0.id) }, in: mission)
+      places = zip(members, launches).map(MissionMemberPlace.init)
+      guard let record = try self.mission(id: mission.id) else { throw MissionRefusal.notFound }
+      opened = record
     }
-    return launches
+    return (opened, places)
   }
 
   /// The lead, then the members that ran at the close. A member that was gone before that stays gone.
-  func membersToReopen(_ mission: MissionRecord) throws -> [MissionMember] {
+  private func membersToReopen(_ mission: MissionRecord) throws -> [MissionMember] {
     let members = try missionMembers(of: mission.id)
     return members.filter(\.isLead) + members.filter { !$0.isLead && mission.membersAtClose.contains($0.id) }
   }

@@ -72,6 +72,8 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case openChildren([String])
   /// The Mission of the parent agent is closed.
   case parentClosed(String)
+  /// The Mission closed before its lead had a session, so a reopen has nothing to continue.
+  case neverStarted
   /// The launch was released, or another launch replaced it.
   case launchEnded
   case memberNotGone

@@ -194,6 +194,10 @@ final class MissionCommandHandler: CommandHandler {
     case .parentClosed(let id):
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The parent Mission \(id) is closed. Reopen that Mission first.")
+    case .neverStarted:
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission closed before its lead started, so no session can continue. Start a new Mission.")
     case .launchEnded: CommandFailure(CLIErrorCode.missionStateConflict, "The start ended before the member was ready.")
     case .memberNotGone: CommandFailure(CLIErrorCode.missionStateConflict, "The member is not gone.")
     case .memberNotDurable:

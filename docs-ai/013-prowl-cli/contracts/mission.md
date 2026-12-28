@@ -247,7 +247,8 @@ Missions stay closed.
 
 The rules are those of a start. The worktree must exist, must be the same one, and no other Mission can use it. All
 members that start need a free place, or none starts. When the parent is in a Mission, that Mission must be open. An
-agent that runs outside of the Mission since the close must end first. Each of these refusals leaves the Mission closed.
+agent of a member that runs or resumes outside of the Mission since the close must end first. A Mission whose lead never
+started cannot open again. Each of these refusals leaves the Mission closed.
 
 ```json
 {

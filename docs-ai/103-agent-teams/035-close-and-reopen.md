@@ -71,7 +71,9 @@ has no row before B5.
   (`membersAtClose`). They come back, and the lead always. The others stay gone, and the lead can start them with
   `mission assign`.
 - **All places or none.** One transaction opens the Mission and reserves the places. When a member does not fit, the
-  Mission stays closed.
+  Mission stays closed. The start needs no read of the store after that, so each place has an owner that gives it back.
+- **A lead that never started** has no session. The person can close a Mission while its lead starts, and such a Mission
+  stays closed.
 - **The lead is first.** The others start together when the lead has its pane, because nobody else gives them work.
   After that, a failure is only that of its member, and the result gives the command for a new try.
 - **A lead that does not start leaves the Mission `interrupted`**, with no other member. A return to `closed` would be a
@@ -81,8 +83,9 @@ has no row before B5.
 - **The old work does not come back.** The close cancelled the tasks. It also ends the items that a member did not
   read, because they are about that work. So a session that continues gets no line, and waits for the new brief. The
   log has `inbox.closed` for such an item, because `inbox.read` means that the member got the text.
-- **No second session.** After a close, the person can resume an agent with `agents resume`. While it runs, the reopen
-  is refused and names its pane.
+- **No second session.** After a close, the person can resume an agent with `agents resume`. While it runs or waits for
+  its agent, the reopen is refused and names the member. This is true for all members, also for one that stays gone: the
+  lead could give it a second session later.
 - `MissionTeamCommands.resumeTeam` starts the members of one Mission in places that are reserved. B12 uses it for each
   Mission of a tree.
 - When the person reopens the Mission of an agent, that agent gets no item. The lead has no work, so nothing waits for
@@ -94,6 +97,7 @@ has no row before B5.
   what needs a new confirmation.
 - `MissionReopenTests`: who comes back, each refusal, and a start that fails for the lead or for a member.
 - The scenario `close-reopen` runs in the Swift harness, which restarts after each step, and in real panes with stub
-  agents. It closes the team, reopens it and gives a new brief. It archives the worktree after the last close, so the
-  guard of B13a holds nothing. In real panes, the person also reopens the Mission after a quit.
+  agents. The CI of a pull request runs it once, and the daily pack also quits after each step. The scenario closes
+  the team, reopens it and gives a new brief. It archives the worktree after the last close, so the guard of B13a holds
+  nothing. In real panes, the person also reopens the Mission after a quit.
 - The runs of `merged-while-working` pass with no change.

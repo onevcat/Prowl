@@ -62,8 +62,6 @@
     ["mission.completed", "mission"],
     ["mission.closed", "mission"]
   ],
-  "restarts": {
-    "mission.closed mission": "The list of the members to reopen is saved."
-  },
+  "restarts": {},
   "receipts": {}
 }

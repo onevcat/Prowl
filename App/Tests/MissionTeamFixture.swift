@@ -469,10 +469,16 @@ final class MissionTeamFixture {
     agents.append((pane, id))
   }
 
-  /// The person resumes the agent of a closed Mission with `prowl agents resume`.
-  func resumeOutside(_ id: String) throws -> UUID {
+  /// The person resumes the agent of a closed Mission with `prowl agents resume`. With `waits`, its pane is open and
+  /// Prowl did not see the agent there yet.
+  func resumeOutside(_ id: String, waits: Bool = false) throws -> UUID {
     let pane = UUID()
-    try restart(id, in: pane)
+    if waits {
+      waiting[id] = pane
+      agents.append((pane, nil))
+    } else {
+      try restart(id, in: pane)
+    }
     return pane
   }
 

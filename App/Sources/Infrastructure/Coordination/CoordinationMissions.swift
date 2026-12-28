@@ -209,12 +209,13 @@ extension CoordinationStore {
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
-  /// also the Mission. Safe to repeat.
-  func release(_ launch: MissionLaunch, pendingWrites: CoordinationPendingWrites) {
+  /// also the Mission. Safe to repeat. With `onlyUnstarted`, a launch that has its pane keeps its place.
+  func release(_ launch: MissionLaunch, onlyUnstarted: Bool = false, pendingWrites: CoordinationPendingWrites) {
     pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
       let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first?.first
       guard let state else { return }
       guard state == "starting" else {
+        guard !onlyUnstarted else { return }
         try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
         return
       }
