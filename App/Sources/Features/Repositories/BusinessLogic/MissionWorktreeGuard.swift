@@ -13,14 +13,26 @@ nonisolated struct MissionProtection: Equatable, Sendable {
 /// (or between the lookup and setting the archive/delete bit in the reducer).
 enum MissionWorktreeGuard: DependencyKey, Sendable {
   case empty
-  case checking(CoordinationStore?, closePane: @MainActor @Sendable (UUID) -> Void)
+  case checking(CoordinationStore, closePane: @MainActor @Sendable (UUID) -> Void)
+  case unavailable(MissionCheckFailure)
 
-  nonisolated static let liveValue = Self.checking(nil, closePane: { _ in })
+  init(
+    dispatch: AgentDispatchStore, missionsEnabled: Bool,
+    closePane: @escaping @MainActor @Sendable (UUID) -> Void
+  ) {
+    if let store = dispatch.coordination {
+      self = .checking(store, closePane: closePane)
+    } else {
+      self = .unavailable(dispatch.isStoreOccupied ? .occupied : .openFailed(missionsEnabled: missionsEnabled))
+    }
+  }
+
+  nonisolated static let liveValue = Self.unavailable(.readFailed)
   nonisolated static let testValue = Self.empty
 
   func protection(for ids: [Worktree.ID]) throws -> MissionProtection? {
+    if case .unavailable(let failure) = self { throw failure }
     guard case .checking(let store, _) = self else { return nil }
-    guard let store else { throw CoordinationStore.Failure.database }
     var seen: Set<String> = []
     var result = MissionProtection(worktreeIDs: ids)
     func include(_ mission: MissionRecord) throws {
@@ -39,13 +51,13 @@ enum MissionWorktreeGuard: DependencyKey, Sendable {
     do {
       return try protection(for: [id]).map { .missionInUse($0.missions.map(\.id)) }
     } catch {
-      return .missionCheckFailed
+      return .missionCheckFailed(error as? MissionCheckFailure ?? .readFailed)
     }
   }
 
   /// A prompt cannot authorize the close of a team that started after it appeared.
   func close(_ confirmed: MissionProtection) throws -> MissionProtection? {
-    guard case .checking(let store?, let closePane) = self, confirmed.error == nil else { return nil }
+    guard case .checking(let store, let closePane) = self, confirmed.error == nil else { return nil }
     let current = try protection(for: confirmed.worktreeIDs)
     guard current == confirmed else { return current }
     for mission in confirmed.missions {
@@ -75,6 +87,8 @@ extension RepositoriesFeature {
   /// Automatic cleanup drops the request. A manual batch still settles each row, even if
   /// the user dismisses the dialog without closing a single Mission.
   func blocksCleanup(_ id: Worktree.ID, automatic: Bool, state: inout State) -> Bool {
+    // Only a person in the app may proceed without a store. CLI requests use archiveFailure instead.
+    if !automatic, case .unavailable(.openFailed(missionsEnabled: false)) = missionGuard { return false }
     let problem: MissionProtection
     do {
       guard let blocked = try missionGuard.protection(for: [id]) else { return false }
@@ -86,8 +100,19 @@ extension RepositoriesFeature {
       }
     } catch {
       guard !automatic else { return true }
-      problem = MissionProtection(
-        error: String(localized: "Could not check which Missions use this worktree. Try again."))
+      let message: String =
+        switch error as? MissionCheckFailure {
+        case .occupied:
+          String(
+            localized: "Another Prowl instance owns the coordination data. Use that instance to clean up this worktree."
+          )
+        case .openFailed:
+          String(
+            localized: "Could not open coordination data. Repair the storage and restart Prowl before trying again.")
+        case .readFailed, nil:
+          String(localized: "Could not check which Missions use this worktree. Try again.")
+        }
+      problem = MissionProtection(error: message)
     }
     state.missionProtection = problem
     state.recordMergedWorktreeCleanupOutcome(

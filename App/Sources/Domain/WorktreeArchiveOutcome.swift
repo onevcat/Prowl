@@ -1,5 +1,11 @@
 import Foundation
 
+nonisolated enum MissionCheckFailure: Error, Equatable {
+  case occupied
+  case openFailed(missionsEnabled: Bool)
+  case readFailed
+}
+
 /// Why an archive did not archive a worktree. A caller maps the case to its error code; the
 /// localized text of an alert is not a contract (docs-ai 013.003).
 nonisolated enum WorktreeArchiveFailure: Equatable, Sendable {
@@ -12,7 +18,7 @@ nonisolated enum WorktreeArchiveFailure: Equatable, Sendable {
   case archiving
   case deleting
   case missionInUse([String])
-  case missionCheckFailed
+  case missionCheckFailed(MissionCheckFailure)
   /// A creation for a caller that waits (`prowl worktree create`) has made the worktree,
   /// and has not answered yet: it waits for the load or for the first tab.
   case creating
