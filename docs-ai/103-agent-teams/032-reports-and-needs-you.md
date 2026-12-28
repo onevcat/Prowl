@@ -53,8 +53,8 @@ above it: a question of the kind `return_limit`, with the reason and each earlie
 
 - **One check.** The report and its accept use one list of [open work](../013-prowl-cli/contracts/mission.md). The
   items have a type, so C3a can add a gate. Force passes only the check of the report.
-- The list comes from the store and from the live panes. A member that is gone cannot act, so only its tasks
-  count. An item that repeats a listed task or question is not listed again.
+- The list comes from the store and from the live panes. A member that is gone does nothing, but its
+  tasks and the questions that it asked or did not answer still count: a different member can wait for them. An item that repeats a listed task or question is not listed again.
 - **A short wait.** A member often works for some seconds after its submission. When only the turns of members are
   open, the report waits for their end, and at most 10 seconds.
 - **A new task makes the result void** when its line reaches the member, in the transaction that records the delivery

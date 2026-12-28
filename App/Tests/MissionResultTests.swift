@@ -96,6 +96,22 @@ struct MissionResultTests {
     #expect(await report(team).ok)
   }
 
+  /// The lead can still answer it. A question to the party above is not open work.
+  @Test func aQuestionOfAMemberThatIsGoneStaysOpenWork() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    let store = team.fixture.store
+    _ = try store.ask(id: "q", from: (team.dev, "dev"), to: "lead", taskID: nil, text: "Which one?")
+    _ = try store.ask(id: "up", from: (team.lead, "lead"), to: "root", taskID: nil, text: "Which place?")
+    team.fixture.close(team.dev)
+    let open = [MissionOpenWorkItem(kind: .question, member: "lead", id: "q")]
+    #expect(try openWork(await report(team)) == open)
+    #expect(try await report(team, force: true).get(MissionReportPayload.self).openWork == open)
+    #expect(try openWork(await accept(team)) == open)
+    _ = try store.replyToQuestion(id: "q", by: "lead", sender: "lead", text: "Blue")
+    #expect(await accept(team).ok)
+  }
+
   @Test func aReportWaitsForTheEndOfTheLastTurn() async throws {
     let team = try await makeTeam()
     try await settle(team, team.task)
