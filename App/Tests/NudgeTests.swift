@@ -252,10 +252,12 @@ struct NudgeTests {
     for _ in 0..<2 { #expect(try agents.endTurn("lead").isEmpty) }
     // The receiver owes the answers now.
     #expect(summary(try agents.endTurn("b")) == ["b reminder q1", "b reminder q2"])
-    _ = try storage.replyToQuestion(id: "q1", by: "b", sender: "B", text: "Because")
+    // `given` serves `held`, so q2 excuses both. Thus q2 ends first.
+    _ = try storage.replyToQuestion(id: "q2", by: "b", sender: "B", text: "Because")
+    #expect(summary(try agents.endTurn("lead")) == ["lead reminder \(given)"])
+    #expect(summary(try agents.endTurn("b")) == ["lead no_answer q1"])
     #expect(summary(try agents.endTurn("lead")) == ["lead reminder \(held)"])
-    #expect(summary(try agents.endTurn("b")) == ["lead no_answer q2"])
-    #expect(summary(try agents.endTurn("lead")) == ["lead reminder \(given)", "top no_action \(held)"])
+    #expect(summary(try agents.endTurn("lead")) == ["top no_action \(held)"])
   }
 
   /// `lead` cannot finish its task before it gets the answer about the work that serves it.
