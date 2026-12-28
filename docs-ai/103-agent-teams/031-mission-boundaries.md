@@ -49,7 +49,8 @@ looks in this order when the connection opens:
    must not be younger than the caller. The caller is then in that pane, with the same rights and limits as a command in the tree.
 3. **The member token**, for the limits only.
 
-This order is the same with no Mission: a detached command belongs to the pane that it came from.
+Steps 2 and 3 follow the switch for Missions. With the switch on, step 2 also applies to a pane that is in no Mission: a
+detached command belongs to the pane that it came from. With the switch off, a detached process has no pane, as before.
 The rule for the shared Codex daemon applies to the process tree and to the session.
 
 ## The member token
@@ -117,7 +118,10 @@ command with the token of a different member, detached and in a new session.
     gives that shell its own session.
 
   With the token, the process has the limits of the member, and the refusal says that the agent must run the command.
-- The step for the session follows the switch for Missions. With the switch off, a detached process has no pane, as before.
-- A process in a new session, with no parent and with no token, is an unknown caller, as a command from a different
-  terminal app is. It does not reach a member, but it can type into a shell pane of the person.
+- **A member can act as the person in this way.** It starts a process in a new session (`setsid`), whose parent ends, and
+  removes the token from its environment. That process is an unknown caller, as a command from a different terminal app
+  is. An unknown caller does not reach a member, but it can type into a shell pane of the person. A command that it types
+  there runs as the person, for example `prowl message <lead>` or `prowl task read <brief>`. The check in real panes
+  did this from the shell of a member and from its agent process.
+- A pane that an unknown caller makes counts as a pane of the person.
 - The policy prevents wrong use. It is not a security boundary against a process that attacks the app.
