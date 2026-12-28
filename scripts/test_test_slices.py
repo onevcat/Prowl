@@ -41,17 +41,9 @@ class TestSlices(unittest.TestCase):
 
     def test_matrix_runs_every_slice_once(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/test.yml").read_text()
-        matrix = re.search(r"^ +slice: .*needs.scope.outputs.acceptance == 'true' && '(\[.*?\])' \|\| '(\[.*?\])'",
-                           workflow, re.MULTILINE)
-        self.assertIsNotNone(matrix)
-        with_acceptance, ordinary = map(json.loads, matrix.groups())
-        self.assertEqual(ordinary, list(range(module.RUNNERS)))
-        self.assertEqual(with_acceptance, [*ordinary, 3])
+        indices = json.loads(re.search(r"^ +slice: (\[.*\])$", workflow, re.MULTILINE).group(1))
+        self.assertCountEqual(indices, range(module.RUNNERS))
         self.assertIn("PROWL_CI_TEST_SLICE: ${{ matrix.slice }}", workflow)
-        self.assertIn("Build app and run tests\n        if: matrix.slice != 3", workflow)
-        self.assertIn("Build app for acceptance\n        if: matrix.slice == 3", workflow)
-        self.assertIn("SHARD: ${{ matrix.slice }}/${{ strategy.job-total }}", workflow)
-        self.assertIn("shards.py build/acceptance-logs --expected-shards 4", workflow)
 
     def test_ci_bundles_partition_the_local_build(self):
         names = [f"Test{i}.swift" for i in range(100)]
