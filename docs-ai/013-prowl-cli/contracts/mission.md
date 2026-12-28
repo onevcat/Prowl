@@ -117,6 +117,8 @@ with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `t
 | `working` | A member other than the lead is in a turn | `member` |
 | `background` | A member, also the lead, has a background job | `member` |
 
+- A `question` ends when its receiver answers it, or when its sender withdraws it with `prowl message --withdraw`. It
+  stays open work when one or both of them are gone.
 - When the list has only `working`, the command waits. It continues when the turns end, and is refused after 10
   seconds.
 - `--force` sends the report. `data.open_work` and the facts of the submission then have the list.

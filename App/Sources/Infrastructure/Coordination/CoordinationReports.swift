@@ -43,9 +43,15 @@ nonisolated enum MissionReportFailure: Error, Equatable {
   }
 
   private static func openWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
-    .init(
-      code: CLIErrorCode.missionOpenWork,
-      message: "The Mission has open work: \(items.map(\.text).joined(separator: "; ")). \(advice)",
+    var message = "The Mission has open work: \(items.map(\.text).joined(separator: "; ")). \(advice)"
+    if items.contains(where: { $0.kind == .question }) {
+      // Nobody else can end it, and these members can be gone.
+      message +=
+        " A question ends when its receiver answers it, or when its sender withdraws it with"
+        + " prowl message --withdraw <question-id>. If both are gone, start one of them again."
+    }
+    return .init(
+      code: CLIErrorCode.missionOpenWork, message: message,
       details: try? RawJSON(encoding: ["open_work": items]))
   }
 }

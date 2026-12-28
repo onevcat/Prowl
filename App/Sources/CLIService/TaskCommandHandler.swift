@@ -102,9 +102,12 @@ final class TaskCommandHandler: CommandHandler {
       let details = Current(
         assignment: task.assignment, submission: task.number, decision: task.decision,
         record: current.payload(using: formatter))
+      let isVoid = input.assignment.map(task.isVoidResult) == true
+      let reason = isVoid ? "This result is void: the lead gave a new task after it. Review the next result. " : ""
       return CommandError(
         code: input.assignment == task.assignment ? CLIErrorCode.taskStaleSubmission : CLIErrorCode.taskStaleAssignment,
-        message: "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
+        message: reason
+          + "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
         details: try? RawJSON(encoding: details))
     case .alreadyDecided(let decision):
       return CommandError(

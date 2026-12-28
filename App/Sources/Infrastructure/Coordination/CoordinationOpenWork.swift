@@ -44,6 +44,7 @@ extension CoordinationStore {
       guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
       return MissionWorkSnapshot.Task(id: row[0], assignment: assignment, submission: Int(row[2]))
     }
+    // A question to the party above the lead does not stop the report.
     let questions = try database.run(
       """
       SELECT id, asker, receiver FROM questions
@@ -52,7 +53,6 @@ extension CoordinationStore {
     ).map { MissionWorkSnapshot.Question(id: $0[0], asker: $0[1], receiver: $0[2]) }
     return MissionWorkSnapshot(
       members: try missionMembers(of: missionID).compactMap { member in
-        // A member that is gone cannot act. Its tasks stay in the list.
         guard member.state == .live, let agentID = member.agentID else { return nil }
         let activity = activity(of: member)
         return .init(

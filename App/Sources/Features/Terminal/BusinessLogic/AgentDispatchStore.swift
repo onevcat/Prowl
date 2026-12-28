@@ -97,6 +97,14 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var giverID: String? {
       giverAgentID ?? (giver == TaskParty.person.stored ? CoordinationStore.personID : nil)
     }
+
+    /// A brief cannot move, so only a return or a new task in its Mission ends an assignment.
+    func isVoidResult(of old: Int) -> Bool {
+      guard isBrief == true, old < assignment, let result = submissions?.last(where: { $0.assignment == old }) else {
+        return false
+      }
+      return result.returnBody == nil
+    }
   }
 
   var task: Assignment?

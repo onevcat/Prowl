@@ -23,13 +23,15 @@ struct MissionOpenWorkTests {
       ])
   }
 
-  @Test func onlyAQuestionBetweenMembersIsOpenWork() {
+  @Test func aQuestionOfAMemberThatIsNotLiveIsOpenWork() {
     var mission = quiet
     mission.openQuestions = [
-      .init(id: "up", asker: "lead", receiver: "parent"), .init(id: "down", asker: "child", receiver: "lead"),
-      .init(id: "inside", asker: "a", receiver: "lead"),
+      .init(id: "one", asker: "a", receiver: "lead"), .init(id: "two", asker: "gone", receiver: "lead"),
     ]
-    #expect(MissionOpenWork.list(in: mission) == [.question(id: "inside", receiver: "lead")])
+    #expect(
+      MissionOpenWork.list(in: mission) == [
+        .question(id: "one", receiver: "lead"), .question(id: "two", receiver: "lead"),
+      ])
   }
 
   @Test func anUnreadItemOfEachMemberIsOpenWork() {

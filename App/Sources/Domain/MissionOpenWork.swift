@@ -25,9 +25,10 @@ nonisolated struct MissionWorkSnapshot: Sendable, Equatable {
     let receiver: String
   }
 
+  /// The live members. A member that is gone does nothing, but its tasks and its questions stay.
   var members: [Member] = []
   var tasks: [Task] = []
-  /// The questions with no answer.
+  /// The questions between members with no answer, also when a member is gone.
   var openQuestions: [Question] = []
 }
 
@@ -42,11 +43,8 @@ nonisolated enum MissionOpenWork: Sendable, Hashable {
   /// The list has a stable order: first the work that a person or an agent must settle, then the
   /// work that can end by itself.
   static func list(in mission: MissionWorkSnapshot) -> [MissionOpenWork] {
-    let agents = Set(mission.members.map(\.agentID))
-    // A question to the party above the lead does not stop the report.
-    let questions = mission.openQuestions.filter { agents.contains($0.asker) && agents.contains($0.receiver) }
-    return mission.tasks.map { .task(id: $0.id, assignment: $0.assignment, submission: $0.submission) }
-      + questions.map { .question(id: $0.id, receiver: $0.receiver) }
+    mission.tasks.map { .task(id: $0.id, assignment: $0.assignment, submission: $0.submission) }
+      + mission.openQuestions.map { .question(id: $0.id, receiver: $0.receiver) }
       + mission.members.flatMap { member in
         member.unreadItemIDs.map { .unread(itemID: $0, agentID: member.agentID) }
       }
