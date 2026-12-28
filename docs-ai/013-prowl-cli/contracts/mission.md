@@ -160,6 +160,32 @@ The parent agent answers a question of the lead. The data is the question receip
 [`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
 person answers in the app and not with this command.
 
+## `prowl mission close <id>`
+
+Closes a Mission and its panes, and releases its worktree. The caller is the agent that started the Mission, or the
+person. The lead cannot close its own Mission. A Mission that the person started can be closed only by the person.
+
+`data` has `mission`, `panes` (the IDs of the panes that closed) and `replayed`. `replayed` is `true` when the Mission
+was closed before. A child Mission closes on its own, before its parent.
+
+The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission has open work.
+`error.details.open_work` lists all of it, with these kinds:
+
+| `kind` | Meaning | Other fields |
+| --- | --- | --- |
+| `task` | A task of the Mission has no decision, also the brief | `id`, `assignment`, `submission` when it has a result |
+| `question` | A question of a member, or about a task of the Mission, has no answer | `id`, `member` when a member must answer |
+| `child` | A child Mission is not closed | `id` |
+| `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
+| `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
+
+A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
+person did not look at do not prevent the close.
+
+There is no `--force`. The person can close a Mission that has open work in the app. Prowl then cancels its open tasks
+and its workflow runs, withdraws its questions, and closes its child Missions too. The parent agent gets one inbox item
+of the kind `mission_closed`, which wakes it.
+
 ## `prowl mission card`
 
 Prints the rules and commands of the calling member again. `data` has `mission`, `member` and `text`.
@@ -181,6 +207,6 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone |
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
-| `MISSION_OPEN_WORK` | The result cannot be sent or accepted: the Mission has open work |
+| `MISSION_OPEN_WORK` | The result cannot be sent or accepted, or the Mission cannot close: it has open work |
 | `MISSION_STATE_CONFLICT` | The state of the Mission does not permit it, or a different request used the same ID |
 | `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |

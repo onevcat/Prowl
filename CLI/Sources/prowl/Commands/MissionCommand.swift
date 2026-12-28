@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
-    subcommands: [Start.self, Assign.self, Report.self, Reply.self, Status.self, Log.self, Card.self])
+    subcommands: [Start.self, Assign.self, Report.self, Reply.self, Close.self, Status.self, Log.self, Card.self])
 
   struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -186,6 +186,23 @@ struct MissionCommand: ParsableCommand {
         task: task, assignment: assignment, force: force)
       try MissionText.check(input.validationErrorMessage)
       return .report(input)
+    }
+  }
+
+  struct Close: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Close a Mission that you started, and its panes.",
+      discussion: """
+        It changes nothing and lists the open work while a task has no decision, a question has no answer, a child \
+        Mission or a workflow run is open, or a pane is protected. A closed Mission releases its worktree. Only the \
+        person can force a close, in the app.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.close(id: id), options: options)
     }
   }
 

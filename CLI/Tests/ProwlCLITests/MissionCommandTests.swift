@@ -38,11 +38,12 @@ final class MissionCommandTests: XCTestCase {
       try report.makeInput { _, _ in "No" },
       .report(.init(kind: .result, outcome: .failed, summary: "No", task: "b1", assignment: 2)))
     XCTAssertNotNil(try ProwlCommand.parseAsRoot(["mission", "card"]) as? MissionCommand.Card)
+    XCTAssertEqual((try ProwlCommand.parseAsRoot(["mission", "close", "m1"]) as? MissionCommand.Close)?.id, "m1")
     for arguments in [
       ["start", "--seat", "lead=A"], ["start", "--adhoc", "--branch", "x"],
       ["start", "--adhoc", "--worktree", "a", "--new-worktree", "b"],
       ["start", "--adhoc", "--brief", "-", "--protocol", "-"], ["assign", "dev"], ["report", "--kind", "result"],
-      ["log"], ["log", "m1", "--limit", "0"], ["log", "m1", "--after=-1"], ["status", "a", "b"],
+      ["close"], ["close", "m1", "--force"], ["log"], ["log", "m1", "--limit", "0"], ["log", "m1", "--after=-1"], ["status", "a", "b"],
     ] {
       XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission"] + arguments))
     }
@@ -127,6 +128,34 @@ final class MissionCommandTests: XCTestCase {
     }
   }
 
+  func testTheOpenWorkOfACloseIsReadable() throws {
+    let items: [MissionOpenWorkItem] = [
+      .init(kind: .question, id: "q"), .init(kind: .child, id: "m2"), .init(kind: .workflow, id: "r1"),
+      .init(kind: .pane, member: "dev-1", id: "p1", reasons: [.agentActive, .recentInput]),
+      .init(kind: .pane, id: "p2", reasons: [.longRunningCommand]),
+    ]
+    XCTAssertEqual(
+      items.map(\.text),
+      [
+        "the question q has no answer", "the child Mission m2 is not closed", "the workflow run r1 did not end",
+        "the pane p1 of dev-1 is protected (agent_active, recent_input)",
+        "the pane p2 is protected (long_running_command)",
+      ])
+    let json = String(decoding: try JSONEncoder().encode(items), as: UTF8.self)
+    XCTAssertEqual(try JSONDecoder().decode([MissionOpenWorkItem].self, from: Data(json.utf8)), items)
+    XCTAssertEqual(
+      OutputRenderer.missionCloseText(.init(mission: "m1", panes: ["p1", "p2"], replayed: false)),
+      "Closed the Mission m1 and 2 panes. Its worktree is free.")
+    XCTAssertEqual(
+      OutputRenderer.missionCloseText(.init(mission: "m1", panes: [], replayed: true)),
+      "The Mission m1 was closed before.")
+    var item = InboxItem(id: "i", kind: .missionClosed, sender: "Prowl", wake: true)
+    item.missionID = "m1"
+    XCTAssertTrue(
+      OutputRenderer.inboxReadText(.init(item: item, body: ""))
+        .contains("The person closed the Mission m1. Its open work is cancelled."))
+  }
+
   private let forced = MissionReportPayload(
     mission: "m1", kind: .result, task: "b1", assignment: 1, submission: 1, outcome: .succeeded, replayed: false,
     openWork: [
@@ -150,7 +179,7 @@ final class MissionCommandTests: XCTestCase {
         .report(.init(kind: .result, outcome: .failed, summary: "s", task: "t", assignment: 1)), "mission.report"
       ),
       (.message(.init(kind: .question, approval: true, task: "t", text: "Which one?")), "mission.report"),
-      (.reply(.init(id: "q", text: "Blue")), "mission.reply"),
+      (.reply(.init(id: "q", text: "Blue")), "mission.reply"), (.close(id: "m1"), "mission.close"),
     ] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .mission(input)))
       let command = try JSONDecoder().decode(CommandEnvelope.self, from: data).command
@@ -232,6 +261,7 @@ final class MissionCommandTests: XCTestCase {
       try encoded("mission.start", MissionStartPayload(mission: mission(parent: nil), brief: nil)),
       try encoded("mission.assign", assigned), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
+      try encoded("mission.close", MissionClosePayload(mission: "m1", panes: ["p1"], replayed: false)),
       try encoded("mission.report", MissionMessagePayload(mission: "m1")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
       try encoded("mission.reply", question), try encoded("inbox", InboxListPayload(items: [item, progress])),

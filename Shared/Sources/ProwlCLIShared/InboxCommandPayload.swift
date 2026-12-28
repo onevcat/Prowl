@@ -54,6 +54,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case resultVoid = "result_void"
     /// From the lead of a Mission to its parent. It needs no action.
     case progress
+    /// To the parent agent: the person closed the Mission in the app.
+    case missionClosed = "mission_closed"
   }
 
   public enum State: String, Codable, Sendable {

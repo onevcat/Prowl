@@ -312,17 +312,30 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
     case working
     /// A member has a background job.
     case background
+    /// Only for a close, as the next two: a child Mission is not closed.
+    case child
+    /// A workflow run did not end.
+    case workflow
+    /// The close confirmation protects the pane.
+    case pane
   }
 
   public let kind: Kind
-  /// The member that must act. Absent for a task.
+  /// The member that must act, or whose pane it is. Absent for a task, and when no member must act.
   public let member: String?
-  /// The ID of the task, the question or the inbox item.
+  /// The ID of the task, the question, the inbox item, the Mission, the run or the pane.
   public let id: String?
   public let assignment: Int?
   public let submission: Int?
 
-  public init(kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil) {
+  /// Only for a pane.
+  public let reasons: [WorktreeProtectedPane.Reason]?
+
+  public init(
+    kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil,
+    reasons: [WorktreeProtectedPane.Reason]? = nil
+  ) {
+    self.reasons = reasons
     self.kind = kind
     self.member = member
     self.id = id
@@ -331,13 +344,19 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
   }
 
   public var text: String {
-    let (member, id) = (member ?? "a member", id ?? "")
+    let owner = self.member
+    let (member, id) = (owner ?? "a member", id ?? "")
     return switch kind {
     case .task: submission.map { "submission \($0) of task \(id) has no decision" } ?? "task \(id) has no result"
-    case .question: "\(member) did not answer the question \(id)"
+    case .question: owner == nil ? "the question \(id) has no answer" : "\(member) did not answer the question \(id)"
     case .unread: "\(member) did not read the item \(id)"
     case .working: "\(member) works"
     case .background: "\(member) has a background job"
+    case .child: "the child Mission \(id) is not closed"
+    case .workflow: "the workflow run \(id) did not end"
+    case .pane:
+      "the pane \(id)" + (owner.map { " of \($0)" } ?? "")
+        + " is protected (\((reasons ?? []).map(\.rawValue).joined(separator: ", ")))"
     }
   }
 }
@@ -383,6 +402,20 @@ public struct MissionCardPayload: Codable, Sendable, Equatable {
     self.mission = mission
     self.member = member
     self.text = text
+  }
+}
+
+public struct MissionClosePayload: Codable, Sendable, Equatable {
+  public let mission: String
+  /// The panes that this command closed.
+  public let panes: [String]
+  /// True when the Mission was closed before.
+  public let replayed: Bool
+
+  public init(mission: String, panes: [String], replayed: Bool) {
+    self.mission = mission
+    self.panes = panes
+    self.replayed = replayed
   }
 }
 
