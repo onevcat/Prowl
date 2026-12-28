@@ -19,7 +19,8 @@ final class MissionTeamCommands {
       @MainActor (TabResolvedTarget, () -> Result<AgentDispatchSnapshot, any Error>) async -> Result<
         AgentDispatchCommandPayload, CommandFailure
       >
-    var report: @MainActor (TaskInput, CallerPane) async throws -> DispatchCompleteCommandPayload
+    var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
+    var clock: any Clock<Duration> = ContinuousClock()
   }
 
   private typealias MissionTask = AgentDispatchStore.MissionTask
@@ -401,13 +402,18 @@ final class MissionTeamCommands {
     }
     guard let mission = try store.mission(id: lead.missionID) else { throw MissionRefusal.notFound }
     func answer(_ id: String, _ assignment: Int) async throws -> MissionReportPayload {
+      if !input.force, tasks.snapshot(dispatchID: id)?.record.state == .pending {
+        // The submission makes the check again, so the list of this wait has no use.
+        _ = try await MissionOpenWork.afterTurns(clock: environment.clock) { try store.openWork(of: mission.id) }
+      }
       let payload = try await environment.report(
         TaskInput(
           action: input.outcome == .succeeded ? .done : .fail, id: id, assignment: assignment, summary: input.summary),
-        pane)
+        pane, input.force)
       return MissionReportPayload(
         mission: mission.id, kind: input.kind, task: id, assignment: assignment, submission: payload.submission ?? 1,
-        outcome: input.outcome, replayed: payload.replayed)
+        outcome: input.outcome, replayed: payload.replayed,
+        openWork: tasks.snapshot(dispatchID: id)?.binding?.task?.current?.facts.openWork)
     }
     if let id = input.task, let assignment = input.assignment {
       guard let task = tasks.snapshot(dispatchID: id)?.binding?.task, task.mission == mission.id, task.isBrief == true

@@ -40,6 +40,8 @@ nonisolated struct MissionTarget: Sendable, Equatable {
   let party: MissionParty?
   /// The agent that made the pane.
   var maker: MissionParty?
+  /// Only for `cancelTask`. Nil when the person gave the task.
+  var giverAgentID: String?
 
   /// A pane that a member made is a part of its Mission too.
   var isInMission: Bool { party?.membership != nil || maker?.membership != nil }
@@ -69,6 +71,8 @@ nonisolated enum MissionSpeakerAction: Sendable, Equatable {
   case report
   /// `mission reply`: the parent to the lead. The target is the lead of the Mission.
   case reply
+  /// `agents dispatch-abandon`. The target is the holder of the task.
+  case cancelTask
 }
 
 nonisolated struct MissionBoundaryRefusal: Error, Sendable, Equatable {
@@ -121,17 +125,28 @@ nonisolated enum MissionSpeakerPolicy {
       return .init(
         message: "An agent does not close a pane of a Mission. "
           + "Use prowl mission dismiss for a member, or prowl mission close for the Mission.")
-    case .report:
-      guard !(isItself && isLead(sender, target)) else { return nil }
-      return .init(message: "Only the lead of a Mission reports to its parent, from its own pane.")
-    case .reply:
-      guard !(isItself && isParent(sender, target)) else { return nil }
-      return .init(message: "Only the parent of a Mission replies to its lead, from its own pane.")
+    case .report, .reply, .cancelTask:
+      return authorityRefusal(action, from: sender, isItself: isItself, to: target)
     case .type, .message, .dispatch, .moveTask:
       guard let target else { return nil }
       guard let receiver = target.party else { return shellRefusal(from: sender, to: target) }
       guard sender.membership != nil || receiver.membership != nil else { return nil }
       return speechRefusal(action, from: sender, to: receiver)
+    }
+  }
+
+  private static func authorityRefusal(
+    _ action: MissionSpeakerAction, from sender: MissionParty, isItself: Bool, to target: MissionTarget?
+  ) -> MissionBoundaryRefusal? {
+    switch action {
+    case .report where !(isItself && isLead(sender, target)):
+      .init(message: "Only the lead of a Mission reports to its parent, from its own pane.")
+    case .reply where !(isItself && isParent(sender, target)):
+      .init(message: "Only the parent of a Mission replies to its lead, from its own pane.")
+    case .cancelTask where !(isItself && isGiver(sender, target)):
+      .init(message: "Only the agent that gave this task, or the person, cancels it.")
+    default:
+      nil
     }
   }
 
@@ -203,6 +218,10 @@ nonisolated enum MissionSpeakerPolicy {
 
   private static func isParent(_ sender: MissionParty, _ target: MissionTarget?) -> Bool {
     target?.party.map(sender.isParent) == true
+  }
+
+  private static func isGiver(_ sender: MissionParty, _ target: MissionTarget?) -> Bool {
+    sender.agentID != nil && sender.agentID == target?.giverAgentID
   }
 
   private static func isMaker(_ sender: MissionParty, of target: MissionTarget?) -> Bool {

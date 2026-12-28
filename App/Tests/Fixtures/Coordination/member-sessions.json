@@ -27,7 +27,7 @@
     ["dismiss", "dev-1"],
     ["assign", "four", "dev"],
     ["move", "three", "dev"],
-    ["force", "dev-2"],
+    ["force-dismiss", "dev-2"],
     ["report", "brief"],
     ["accept", "brief"]
   ],

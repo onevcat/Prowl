@@ -27,6 +27,7 @@ The bundle has one versioned success-or-error response schema for every wire com
 | `mission.assign` (experimental) | `#/$defs/missionAssignResponse` |
 | `mission.dismiss` (experimental) | `#/$defs/missionDismissResponse` |
 | `mission.report` (experimental) | `#/$defs/missionReportResponse` |
+| `mission.reply` (experimental) | `#/$defs/missionReplyResponse` |
 | `mission.card` (experimental) | `#/$defs/missionCardResponse` |
 | `message` (experimental) | `#/$defs/messageResponse` |
 | `profiles` | `#/$defs/profilesResponse` |

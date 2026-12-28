@@ -72,6 +72,11 @@ struct MessageCommandHandlerTests {
     let pane = UUID()
     fixture.caller = CallerPane(worktreeID: "w1", surfaceID: pane)
     #expect(await fixture.ask().error?.code == CLIErrorCode.inboxContextRequired)
+    // A shell of the person has no inbox, and the person must learn where to answer.
+    let reply = await fixture.ask(MessageInput(question: .reply(id: "q"), text: "Blue"))
+    #expect(reply.error?.message.contains("The person answers in the app.") == true)
+    let withdrawal = await fixture.ask(MessageInput(question: .withdraw(id: "q")))
+    #expect(withdrawal.error?.message.contains("the agent that asked the question") == true)
     store.locateInbox(agentID: "lead", at: pane)
     let denied = await fixture.ask()
     #expect(denied.error?.message.contains("ordinary prowl message") == true)
@@ -1000,8 +1005,8 @@ private final class Fixture {
     return id
   }
 
-  func ask() async -> CommandResponse {
-    let input = MessageInput(question: .ask(pane: target.paneID, task: nil), text: "Which?")
+  func ask(_ input: MessageInput? = nil) async -> CommandResponse {
+    let input = input ?? MessageInput(question: .ask(pane: target.paneID, task: nil), text: "Which?")
     return await handler.handle(
       envelope: CommandEnvelope(output: .json, command: .message(input)),
       context: CLICommandContext(callerProcessID: 42))

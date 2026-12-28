@@ -110,13 +110,16 @@ extension CoordinationStore {
     guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
     let children = try childMissions(of: id).map(\.id)
     guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else { return }
+    var withdrawals: [TaskNotice] = []
     try database.transaction {
       try setState(state, of: id, actor: actor)
+      withdrawals = try withdrawQuestions(ofMission: id, actor: actor)
       // A launch without a pane can never bind now.
       try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
       try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
       try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
     }
+    withdrawals.forEach(offerQuestion)
   }
 
   func setState(_ state: MissionState, of id: String, actor: String) throws {

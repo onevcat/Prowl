@@ -7,11 +7,19 @@ final class MissionCommandHandler: CommandHandler {
   private let store: CoordinationStore?
   private let isEnabled: Bool
   private let team: MissionTeamCommands?
+  private let resolveCaller: MessageCommandHandler.ResolveCaller
+  private let senderLabel: MessageCommandHandler.SenderLabel
 
-  init(store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil) {
+  init(
+    store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil,
+    resolveCaller: @escaping MessageCommandHandler.ResolveCaller = { _ in nil },
+    senderLabel: @escaping MessageCommandHandler.SenderLabel = { "pane:" + $0.surfaceID.uuidString }
+  ) {
     self.store = store
     self.isEnabled = isEnabled
     self.team = team
+    self.resolveCaller = resolveCaller
+    self.senderLabel = senderLabel
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
@@ -51,6 +59,8 @@ final class MissionCommandHandler: CommandHandler {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a sequence number and a limit from 1 to 5000.")
       }
       return try RawJSON(encoding: log(input, from: store))
+    case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
+    case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
     case .start, .assign, .dismiss, .report, .card:
       break
     }
@@ -62,8 +72,43 @@ final class MissionCommandHandler: CommandHandler {
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
     case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
-    case .card, .status, .log: return try RawJSON(encoding: team.card(context: context))
+    case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
     }
+  }
+
+  // MARK: - Questions and progress
+
+  private func sender(_ context: CLICommandContext) -> (pane: UUID, label: String)? {
+    guard context.callerProcessID != nil, let caller = resolveCaller(context) else { return nil }
+    return (caller.surfaceID, AgentMessageLine.sender(senderLabel(caller)))
+  }
+
+  private func send(
+    _ input: MissionMessageInput, from sender: (pane: UUID, label: String)?, in store: CoordinationStore
+  ) throws -> MissionMessagePayload {
+    if let problem = input.validationErrorMessage { throw CommandFailure(CLIErrorCode.invalidArgument, problem) }
+    guard let sender else { throw MissionReportFailure.notLead }
+    switch input.kind {
+    case .progress:
+      return .init(mission: try store.reportProgress(from: sender, text: input.text))
+    case .question:
+      let report = try store.reportQuestion(
+        id: UUID().uuidString, kind: input.approval ? .approval : .judgment, from: sender, taskID: input.task,
+        text: input.text)
+      return .init(mission: report.missionID, question: report.receipt)
+    }
+  }
+
+  private func reply(
+    _ input: MissionReplyInput, from sender: (pane: UUID, label: String)?, in store: CoordinationStore
+  ) throws -> QuestionReceipt {
+    if let problem = input.validationErrorMessage { throw CommandFailure(CLIErrorCode.invalidArgument, problem) }
+    guard let sender, let agent = store.inboxOwner(at: sender.pane) else {
+      throw CommandFailure(
+        CLIErrorCode.missionContextRequired,
+        "Run this command in the pane of the agent that got the question. The person answers in the app.")
+    }
+    return try store.replyToQuestion(id: input.id, by: agent, sender: sender.label, text: input.text)
   }
 
   // MARK: - Failures
@@ -72,6 +117,8 @@ final class MissionCommandHandler: CommandHandler {
     switch error {
     case let error as CommandFailure: error
     case let error as MissionRefusal: failure(error)
+    case let error as MissionReportFailure: CommandFailure(error.commandError)
+    case let error as QuestionFailure: CommandFailure(error.commandError)
     case CLIProfileLaunchFailure.invalidArgument(let message):
       CommandFailure(CLIErrorCode.invalidArgument, message)
     case CLIProfileLaunchFailure.createFailed(let message):
@@ -174,6 +221,9 @@ final class MissionCommandHandler: CommandHandler {
           id: item.record.id, brief: task.isBrief == true,
           member: members.first { $0.agentID != nil && $0.agentID == binding.agentID }?.name, state: item.record.state,
           assignment: task.assignment, submission: task.number, decision: task.decision)
+      },
+      progress: try store.latestProgress(of: mission.id).map {
+        .init(time: CoordinationStore.eventTime($0.time), text: $0.text)
       })
   }
 

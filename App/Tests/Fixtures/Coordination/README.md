@@ -122,9 +122,14 @@ its step.
 
 ### Missions
 
-The `mission` trace of `adhoc-mission`, `manual-start`, `boundaries` and `member-sessions` runs one team. The first of `roles` is the
-parent: an agent, or `person`, which is a shell with no agent. A second role is an agent in no Mission. The members are
-new panes, and `scripts` names them.
+The `mission` trace runs one team. The first of `roles` is the parent: an agent, or `person`, which is a shell with no
+agent. A second role is an agent in no Mission. The members are new panes, and `scripts` names them.
+
+- `adhoc-mission` and `manual-start` start a team, give work and settle it.
+- `reports` sends questions up and answers down, and refuses a result for each kind of open work.
+- `forced-result` sends a result with open work, and gives new work after a result.
+- `boundaries` tries commands from inside and outside of the team.
+- `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
 
 | Step | Meaning |
 | --- | --- |
@@ -132,14 +137,30 @@ new panes, and `scripts` names them.
 | `["assign", alias, target]` | The lead gives a task. A seat starts its member, and a member name uses the live one. |
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
-| `["accept", alias]`, `["return", alias]` | The giver decides. |
+| `["accept", alias]`, `["return", alias]` | The giver decides. With a third item `parent`, the parent decides, and that answers the question of `limit`. |
 | `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
 | `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |
 | `["renew", alias, member]` | The lead gives a live member a new session with a new task. This is refused until the turn of the member ends. The last pane closes. |
 | `["tell", member]` | The lead sends a message that the member does not read. The next `resume` brings it back, and the member reads it. No event. |
 | `["stays", member]` | `mission dismiss` is refused for open work. No event. |
-| `["dismiss", member]`, `["force", member]` | The lead dismisses a member, and its pane closes. Without force it can have only a submission, and a return of that submission changes nothing. With force, its open tasks are cancelled. |
+| `["dismiss", member]`, `["force-dismiss", member]` | The lead dismisses a member, and its pane closes. Without force it can have only a submission, and a return of that submission changes nothing. With force, its open tasks are cancelled. |
 | `["move", alias, seat]` | The lead gives a submission to the one live member of the seat. |
+| `["end", role]` | The agent ends its turn. No reminder and no "no answer" can follow. |
+| `["ask", question]`, `["reply", question]` | The lead asks its parent, and the parent answers. Each one arrives as one line. |
+| `["forward", question, up]` | The parent passes the question to the person as `up`. |
+| `["progress"]` | The lead reports a progress. The parent gets no line. |
+| `["message", alias, member]`, `["read", alias]` | The lead sends a message to a member, and the member reads it and works. |
+| `["refused", item…]` | The lead reports a result, and Prowl refuses it with this open work, for example `task one` or `working dev-1`. |
+| `["force", brief, item…]`, `["refuse-accept", brief, item…]` | The same list for a forced report, and for its accept. |
+| `["limit", alias, question]` | The third return of the lead asks its parent and changes nothing. |
+| `["stale", brief]` | The parent accepts a result that new work made void. Prowl refuses it. |
+| `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
+
+A member ends its turn after `done`. A task is read at once after each delivery, and so is each line to the parent
+or the lead. `events` is the complete `prowl mission log`, which has no questions, so each runner checks the
+questions itself. One step can make several events, so a restart point stops at the end of its step.
+
+The person answers a question only in the app, so `reports` leaves it open. `MissionReportTests` has the answer.
 
 The steps of `boundaries` add no event to the log of the team:
 
@@ -154,9 +175,6 @@ The steps of `boundaries` add no event to the log of the team:
 
 `action` is `message`, `send`, `dispatch`, `launch` (a new agent), `accept` (the target is a task) or `workflow` (the
 target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
-
-A task is read at once after each delivery. `events` is the complete `prowl mission log`. One step can make
-several events, so a restart point stops at the end of its step.
 
 ### Questions
 
