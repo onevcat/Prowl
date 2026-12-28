@@ -865,7 +865,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-29 — [Member sessions, part 1](034-member-sessions.md) (B1c). `mission assign --resume | --new` for a member and
+- 2026-12-29 — [Member sessions, part 1](034-member-sessions.md) (#1345, B1c). `mission assign --resume | --new` for a member and
   for the lead. A member that is gone keeps its tasks and gives its place among the six away.
 - 2026-12-29 — [Mission boundaries, part 2](031-mission-boundaries.md#the-member-token) (#1343). A member has a token for
   a caller that the process tree does not show, and a Codex member runs with no shared daemon. The policy covers
