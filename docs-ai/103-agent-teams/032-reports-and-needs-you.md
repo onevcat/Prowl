@@ -75,6 +75,28 @@ parent. The person sees the last one in `mission status`. The log has the event 
 `agents dispatch-abandon` on a task that a member of a Mission holds or gave works only for the agent that gave
 the task, from its own pane, and for the person. Outside Missions it stays as it was.
 
+## The list in the app
+
+- Needs You is the first section of the bell popover. Each row has the text, a text field and the answers that the
+  item permits. The bell has its badge symbol while an item is open, but no count (B10).
+- The app reads the query again after each commit of the store. No writer must tell the list about a change.
+- **An answer names the version that the person saw.** When the item changed meanwhile, nothing happens and the row
+  says so. The answers about a task use the handler of `prowl task`, thus the same checks apply.
+- `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not
+  interpret the answer.
+- A failed result has "Cancel Task" and "Return". Nobody can accept it, so the list must have a way to end it.
+- The popover opens on hover. It stays open from the first edit, so that a move of the pointer does not hide the text.
+  A draft stays when the popover closes, and goes away with its item.
+
+## Notifications of the person
+
+- Each new item gives one system notification with the title and the start of the text. A click opens the pane of the
+  agent. The items of the last launch give none: the bell shows them.
+- Two events are notices and not items, because no answer settles them: the lead is gone, and the lead stopped again
+  after its reminder with no result. A turn that ends with an error counts as stopped. Each one comes one time.
+- The settings for system notifications, the sound and the Dock bounce apply. "Mute for the active pane" does not,
+  because the item is not text that the person sees in the pane.
+
 ## Checks
 
 The scenarios `reports` and `forced-result` run in the Swift harness, which restarts after each step, and in real
