@@ -1,19 +1,96 @@
 import Foundation
 import ProwlCLIShared
 
-/// An open question that only the person can answer. It is not stored: it is there while the question is open.
+/// Something that only the person can settle. It is not stored: it is there while the question or the result is open.
 nonisolated struct NeedsYouItem: Equatable {
+  enum Kind: Equatable {
+    case question(MissionQuestionKind)
+    /// The result of a Mission that the person started. `id` is the task.
+    case result(DispatchCompletionOutcome)
+  }
+
   let id: String
-  let kind: MissionQuestionKind
+  let kind: Kind
+  let time: Date
   let missionID: String?
-  let askerAgentID: String
-  let taskID: String?
+  let agentID: String?
+  /// The version that an answer must name.
+  let task: InboxItem.TaskVersion?
   let text: String
+}
+
+/// The decision of the party above the giver about a task at the return limit.
+nonisolated struct ReturnAnswer {
+  /// Nil when the person decided.
+  let agentID: String?
+  let sender: String
+  let text: String
+
+  init(_ change: TaskChange, by agentID: String?, sender: String, reason: String?) {
+    self.agentID = agentID
+    self.sender = sender
+    let task = "Task \(change.snapshot.record.id)"
+    text =
+      switch change.kind {
+      case "accepted": "\(task) is accepted. You have no decision to make."
+      case "cancelled": "\(task) is cancelled. You have no decision to make."
+      default: "\(task) goes back to its holder one more time." + (reason.map { "\nReason: " + $0 } ?? "")
+      }
+  }
 }
 
 nonisolated enum MissionReportFailure: Error, Equatable {
   /// The pane is not the pane of the lead of an open Mission.
   case notLead
+  /// The report was not sent.
+  case openWork([MissionOpenWorkItem])
+  /// The result was not accepted. Nobody can force this check.
+  case unsettled([MissionOpenWorkItem])
+
+  var commandError: CommandError {
+    switch self {
+    case .notLead:
+      .init(
+        code: CLIErrorCode.missionContextRequired,
+        message: "Run this command in the pane of the lead of a Mission that is not closed.")
+    case .openWork(let items):
+      Self.openWork(items, advice: "Settle it first. With --force the report is sent, and it lists this work.")
+    case .unsettled(let items):
+      Self.openWork(items, advice: "The result cannot be accepted before this work is settled or cancelled.")
+    }
+  }
+
+  private static func openWork(_ items: [MissionOpenWorkItem], advice: String) -> CommandError {
+    .init(
+      code: CLIErrorCode.missionOpenWork,
+      message: "The Mission has open work: \(items.map(\.text).joined(separator: "; ")). \(advice)",
+      details: try? RawJSON(encoding: ["open_work": items]))
+  }
+}
+
+/// A result without a decision. New work in the Mission makes it void.
+nonisolated struct VoidResult {
+  /// The brief is open again. The new assignment number makes each command for the old result stale.
+  let brief: AgentDispatchSnapshot
+  /// Nil when the person gave the brief.
+  let notice: TaskNotice?
+
+  init?(of brief: AgentDispatchSnapshot, at time: Date) {
+    guard case .completed(let id, _, _, let created, _) = brief.record, var binding = brief.binding,
+      var task = binding.task, task.decision == nil
+    else { return nil }
+    let old = InboxItem.TaskVersion(id: id, assignment: task.assignment, submission: task.number)
+    task.assignment += 1
+    task.assignedAt = time
+    task.lastMove = nil
+    binding.task = task
+    self.brief = .init(record: .pending(id: id, createdAt: created), binding: binding)
+    notice = task.giverAgentID.map {
+      TaskNotice(
+        recipient: $0,
+        item: InboxItem(id: UUID().uuidString, kind: .resultVoid, sender: "Prowl", wake: false, task: old), body: "")
+    }
+  }
 }
 
 nonisolated struct MissionProgress: Equatable {
@@ -66,17 +143,129 @@ extension CoordinationStore {
     return .init(time: Date(timeIntervalSinceReferenceDate: time), text: try readBody(row[1]))
   }
 
-  func needsYou() throws -> [NeedsYouItem] {
+  /// Runs in the transaction of the new task.
+  func void(_ result: VoidResult) throws {
+    guard let binding = String(data: try JSONEncoder().encode(result.brief.binding), encoding: .utf8) else {
+      throw Failure.invalidRecord
+    }
+    let id = result.brief.record.id
     try database.run(
       """
-      SELECT q.id, q.asker, q.task_id, i.header, i.body FROM questions q JOIN inbox_items i ON i.id = q.id
+      UPDATE dispatches SET state = 'pending', binding = ?, changed = ?, detail = '', body = ''
+      WHERE id = ? AND state = 'completed'
+      """, [binding, String((result.brief.binding?.task?.assignedAt ?? Date()).timeIntervalSinceReferenceDate), id])
+    try requireChange()
+    try event("dispatch.voided", id: id, actor: Self.actor)
+    if let notice = result.notice { try insertInbox(notice.item, for: notice.recipient, name: "", actor: "app") }
+  }
+
+  /// The oldest item is first.
+  func needsYou() throws -> [NeedsYouItem] {
+    try (questionsForThePerson() + resultsForThePerson()).sorted { $0.time < $1.time }
+  }
+
+  private func questionsForThePerson() throws -> [NeedsYouItem] {
+    try database.run(
+      """
+      SELECT q.id, q.asker, e.time, i.header, i.body FROM questions q JOIN inbox_items i ON i.id = q.id
+      JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
       WHERE q.receiver = ? AND q.state = 'open' ORDER BY q.rowid
       """, [Self.personID]
     ).map { row in
+      guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
       return NeedsYouItem(
-        id: row[0], kind: item.questionKind ?? .judgment, missionID: item.missionID, askerAgentID: row[1],
-        taskID: row[2].isEmpty ? nil : row[2], text: try readBody(row[4]))
+        id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
+        missionID: item.missionID, agentID: row[1], task: item.task, text: try readBody(row[4]))
+    }
+  }
+
+  private func resultsForThePerson() throws -> [NeedsYouItem] {
+    try dispatches(
+      where: """
+        state = 'completed' AND json_extract(binding, '$.task.isBrief') = 1
+          AND json_extract(binding, '$.task.giver') = 'person' AND json_extract(binding, '$.task.decision') IS NULL
+          AND EXISTS (SELECT 1 FROM missions WHERE id = json_extract(binding, '$.task.mission') AND state != 'closed')
+        """, []
+    ).compactMap { item in
+      guard case .completed(let id, let outcome, let summary, _, let time) = item.record, let task = item.binding?.task
+      else { return nil }
+      return NeedsYouItem(
+        id: id, kind: .result(outcome), time: time, missionID: task.mission, agentID: item.binding?.agentID,
+        task: .init(id: id, assignment: task.assignment, submission: task.number), text: summary)
+    }
+  }
+
+  // MARK: - The return limit
+
+  /// The open questions about one more return of this task, from the giver up.
+  func returnQuestions(about taskID: String) throws -> [CoordinationMachine.Question] {
+    try database.run(
+      """
+      SELECT q.id FROM questions q JOIN inbox_items i ON i.id = q.id
+      WHERE q.task_id = ? AND q.state = 'open' AND json_extract(i.header, '$.question_kind') = ? ORDER BY q.rowid
+      """, [taskID, MissionQuestionKind.returnLimit.rawValue]
+    ).map { try question(id: $0[0]) }
+  }
+
+  func askAboutReturn(
+    of item: AgentDispatchSnapshot, by giver: String, sender: String, reason: String?
+  ) throws -> QuestionReceipt {
+    guard let task = item.binding?.task, let above = try partyAbove(giver, isReport: true), above.receiver != giver
+    else { throw TaskReviewFailure.limit }
+    let id = item.record.id
+    var question = InboxItem(
+      id: UUID().uuidString, kind: .question, sender: sender, senderAgentID: giver, wake: true,
+      task: .init(id: id, assignment: task.assignment, submission: task.number))
+    question.missionID = above.missionID ?? task.mission
+    question.questionKind = .returnLimit
+    var lines = [
+      "Task \(id) was returned \(task.returns) times, and its giver does not accept the last result. You decide.", "",
+      "Why the giver wants to return it again:", reason ?? "It wants to move the task to a different pane.",
+    ]
+    for (index, answer) in (task.submissions ?? []).enumerated() {
+      lines += ["", "Submission \(index + 1) (\(answer.outcome.rawValue)):", try readBody(answer.body)]
+      if let name = answer.returnBody { lines += ["Returned:", try readBody(name)] }
+    }
+    return try openQuestion(question, from: giver, to: above.receiver, text: lines.joined(separator: "\n"))
+  }
+
+  /// The commands are not a part of the text, because the person answers in the app.
+  func returnCommands(for questionID: String) throws -> String {
+    guard let id = try database.run("SELECT task_id FROM questions WHERE id = ?", [questionID]).first?.first,
+      let item = try dispatch(id: id), let task = item.binding?.task, let number = task.number
+    else { return "" }
+    let version = "\(id) --assignment \(task.assignment) --submission \(number)"
+    var lines = ["Read the task: prowl task read \(id) --json"]
+    if case .completed(_, .succeeded, _, _, _) = item.record {
+      lines.append("If the last result is correct: prowl task accept \(version)")
+    }
+    return
+      (lines + [
+        "To send it back one more time, pipe your reason to: prowl task return \(version) --reason -",
+        "To stop the work: prowl task cancel \(version)",
+        "To pass this decision up: prowl message --forward \(questionID)",
+      ]).joined(separator: "\n")
+  }
+
+  /// Runs in the transaction of the decision. Each agent below the party that decided gets the answer.
+  /// The questions above it stay open here, and the decision then withdraws them.
+  func answerReturnQuestions(
+    about taskID: String, _ answer: ReturnAnswer, name: String, actor: String
+  ) throws -> [TaskNotice] {
+    let receiver = answer.agentID ?? Self.personID
+    let questions = try returnQuestions(about: taskID)
+    guard let last = questions.firstIndex(where: { $0.receiver == receiver }) else { return [] }
+    return try questions[...last].map { question in
+      var item = InboxItem(
+        id: UUID().uuidString, kind: .reply, sender: answer.sender, senderAgentID: answer.agentID, wake: true)
+      item.question = .init(id: question.id, state: .answered, parentID: question.parentID)
+      try database.run(
+        "UPDATE questions SET state = 'answered', reply_id = ? WHERE id = ? AND state = 'open'", [item.id, question.id])
+      try requireChange()
+      try event("question.answered", id: question.id, actor: actor)
+      try insertInbox(item, for: question.asker, name: name, actor: actor)
+      return TaskNotice(recipient: question.asker, item: item, body: answer.text)
     }
   }
 

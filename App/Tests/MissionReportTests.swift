@@ -67,7 +67,7 @@ struct MissionReportTests {
     defer { cleanUp() }
     _ = try report(.judgment, from: "alone")
     let item = try #require(try store.needsYou().first)
-    #expect(item.id == "q" && item.kind == .judgment && item.missionID == "solo" && item.askerAgentID == "alone")
+    #expect(item.id == "q" && item.kind == .question(.judgment) && item.missionID == "solo" && item.agentID == "alone")
     #expect(item.text == "Which one?")
     _ = try store.replyToQuestion(id: "q", by: CoordinationStore.personID, sender: "The person", text: "Blue")
     #expect(try store.needsYou().isEmpty)
@@ -115,7 +115,7 @@ struct MissionReportTests {
     #expect(try store.needsYou().isEmpty)
     let third = try store.forwardQuestion(id: second.id, by: "root", sender: "Root")
     let item = try #require(try store.needsYou().first)
-    #expect(item.id == third.id && item.text == "Which one?" && item.askerAgentID == "root")
+    #expect(item.id == third.id && item.text == "Which one?" && item.agentID == "root")
 
     // Nobody owes an answer now except the person, who has no turn.
     for agent in ["lead", "root"] {
@@ -169,13 +169,13 @@ struct MissionReportTests {
     defer { cleanUp() }
     let brief = try give("root", to: "lead")
     _ = try report(.approval, from: "lead")
-    #expect(try store.needsYou().first?.taskID == brief)
+    #expect(try store.needsYou().first?.task?.id == brief)
     try store.turnEnded(for: "lead")
     #expect(try store.unreadInbox(for: "lead").isEmpty)
     // With two tasks the lead must name one, and Prowl does not guess.
     _ = try give("root", to: "lead")
     _ = try report(.approval, from: "lead", id: "q2")
-    #expect(try store.needsYou().map(\.taskID) == [brief, nil])
+    #expect(try store.needsYou().map(\.task?.id) == [brief, nil])
     #expect(throws: QuestionFailure.invalidTask) { try report(.approval, from: "lead", id: "q3", taskID: "x") }
   }
 

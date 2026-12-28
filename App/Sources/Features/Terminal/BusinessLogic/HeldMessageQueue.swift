@@ -358,6 +358,11 @@ final class HeldMessageQueue {
     flushSoon(target)
   }
 
+  /// What the agent of the pane does now, as far as its screen and its hooks tell.
+  func activity(in target: String) -> MemberActivity {
+    .init(isWorking: working.contains(target), hasBackgroundWork: background.contains(target))
+  }
+
   /// The hook of a runtime that names its turns reports the end of one.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
     let owner = inboxOwner(target)

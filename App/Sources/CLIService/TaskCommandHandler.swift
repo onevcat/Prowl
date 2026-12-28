@@ -67,6 +67,8 @@ final class TaskCommandHandler: CommandHandler {
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
     } catch let error as TaskReviewFailure {
       return CommandResponse(ok: false, command: name, schemaVersion: schema, error: reviewError(error, input: input))
+    } catch let error as MissionReportFailure {
+      return CommandResponse(ok: false, command: name, schemaVersion: schema, error: error.commandError)
     } catch AgentDispatchStoreError.notFound {
       return failure(CLIErrorCode.dispatchNotFound, "No task with that ID.")
     } catch AgentDispatchStoreError.sourceMismatch {
@@ -130,6 +132,10 @@ final class TaskCommandHandler: CommandHandler {
         message: input.action == .move
           ? "This task is the brief of a Mission. It belongs to the lead and cannot move."
           : "This task is the brief of a Mission. Submit it with prowl mission report --kind result.")
+    case .onlyInApp:
+      return CommandError(
+        code: CLIErrorCode.missionNotPermitted,
+        message: "This task reached the return limit. Only the person decides about it, in the app.")
     case .full:
       return CommandError(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
     }
@@ -162,7 +168,7 @@ final class TaskCommandHandler: CommandHandler {
     case .accept, .return, .cancel, .move:
       let caller = try party(pane, in: input.id, context: context)
       let result = try await queue.afterSubmission(input.id) { [self] in
-        try queue.deferringNotices { try decide(input, caller: caller) }
+        try queue.deferringNotices { try decide(input, caller: caller, pane: pane) }
       }
       if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
         let pane = binding.surfaceID.uuidString
@@ -171,12 +177,14 @@ final class TaskCommandHandler: CommandHandler {
         }
       }
       return try read(
-        result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
+        result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed,
+        question: result.question)
     }
   }
 
   private func read(
-    _ item: AgentDispatchSnapshot, caller: TaskParty, prompt: String, reason: String?, replayed: Bool? = nil
+    _ item: AgentDispatchSnapshot, caller: TaskParty, prompt: String, reason: String?, replayed: Bool? = nil,
+    question: QuestionReceipt? = nil
   ) throws -> RawJSON {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
     var payload = TaskReadPayload(
@@ -184,6 +192,7 @@ final class TaskCommandHandler: CommandHandler {
       target: binding.target, prompt: prompt, state: item.record.state)
     payload.serves = task.serves
     payload.mission = task.mission
+    payload.question = question
     payload.brief = task.isBrief
     if item.record.state == .pending {
       // A later decision or a drop may have won while the first delivery suspended.
@@ -212,12 +221,12 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   /// The `result` report of a lead: the only way to submit a brief.
-  func report(_ input: TaskInput, pane: CallerPane) async throws -> DispatchCompleteCommandPayload {
-    try await answer(input, pane: pane, isReport: true)
+  func report(_ input: TaskInput, pane: CallerPane, isForced: Bool) async throws -> DispatchCompleteCommandPayload {
+    try await answer(input, pane: pane, isReport: true, isForced: isForced)
   }
 
   private func answer(
-    _ input: TaskInput, pane: CallerPane, isReport: Bool = false
+    _ input: TaskInput, pane: CallerPane, isReport: Bool = false, isForced: Bool = false
   ) async throws -> DispatchCompleteCommandPayload {
     let caller = pane.surfaceID
     let item = try store.ownedTask(id: input.id, caller: caller)
@@ -240,7 +249,8 @@ final class TaskCommandHandler: CommandHandler {
     guard latest.binding?.task?.assignment == version else { throw TaskReviewFailure.stale }
     let result = try store.answerTask(
       id: input.id, submitter: submitter, assignment: version,
-      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured, isReport: isReport)
+      outcome: input.action == .done ? .succeeded : .failed, summary: summary, facts: measured, isReport: isReport,
+      isForced: isForced)
     guard case .completed(let receipt) = result.snapshot.payload(using: formatter) else {
       throw AgentDispatchStoreError.storageFailed
     }
@@ -249,8 +259,11 @@ final class TaskCommandHandler: CommandHandler {
     return payload
   }
 
-  private func decide(_ input: TaskInput, caller: TaskParty) throws -> AgentDispatchStore.TaskReviewResult {
-    let result = try store.reviewTask(input, party: caller, moveTarget: moveTarget) { binding in
+  private func decide(
+    _ input: TaskInput, caller: TaskParty, pane: CallerPane
+  ) throws -> AgentDispatchStore.TaskReviewResult {
+    let sender = AgentMessageLine.sender(senderLabel(pane))
+    let result = try store.reviewTask(input, party: caller, sender: sender, moveTarget: moveTarget) { binding in
       guard available(binding) else {
         throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
       }

@@ -574,6 +574,12 @@ enum OutputRenderer {
       lines.append(
         "HEAD: \(task.facts?.head ?? "unknown"), changed files: \(task.facts?.changedFiles.map(String.init) ?? "unknown")"
       )
+      if let working = task.facts?.working, !working.isEmpty {
+        lines.append("Members that worked at the submission: \(working.joined(separator: ", "))")
+      }
+      if let open = task.facts?.openWork {
+        lines.append("Forced with open work: \(open.map(\.text).joined(separator: "; "))")
+      }
       lines.append("Submission \(n) (\(task.outcome?.rawValue ?? "unknown")): \(task.summary ?? "")")
     }
     if let parent = task.serves { lines.append("Serves: \(parent)") }
@@ -581,6 +587,10 @@ enum OutputRenderer {
     if let reason = task.queueReason { lines.append(queueReasonText(reason)) }
     if let decision = task.decision { lines.append("Decision: \(decision.rawValue)") }
     if task.replayed == true { lines.append("Replayed") }
+    if let question = task.question {
+      lines.append("The return limit is reached. The party above you decides. The task did not change.")
+      lines.append(questionText(question))
+    }
     if let reason = task.reason { lines.append("Return reason: \(reason)") }
     lines.append(task.prompt)
     return readableText(lines.joined(separator: "\n"))
@@ -693,12 +703,15 @@ enum OutputRenderer {
       if item.kind == .question || item.kind == .reminder, question.state == .open {
         if item.questionKind == nil {
           lines.append("Reply with prowl message --reply \(question.id) --text -")
-        } else {
+        } else if item.questionKind != .returnLimit {
           lines.append(
             "Reply with prowl mission reply \(question.id) --text -, "
               + "or pass it up with prowl message --forward \(question.id)")
         }
       }
+    }
+    if item.kind == .resultVoid {
+      lines.append("The Mission got new work after this result. It needs no decision. A new result follows.")
     }
     lines.append(payload.body)
     return readableText(lines.joined(separator: "\n"))
@@ -755,8 +768,11 @@ enum OutputRenderer {
   }
 
   static func missionReportText(_ payload: MissionReportPayload) -> String {
-    "\(payload.replayed ? "Already sent" : "Sent") the result as submission \(payload.submission) of the brief "
+    let text =
+      "\(payload.replayed ? "Already sent" : "Sent") the result as submission \(payload.submission) of the brief "
       + "\(payload.task) (assignment \(payload.assignment)). Your parent decides. End your turn."
+    guard let open = payload.openWork else { return text }
+    return readableText("\(text)\nIt lists this open work: \(open.map(\.text).joined(separator: "; ")).")
   }
 
   static func missionLogText(_ payload: MissionLogPayload) -> String {

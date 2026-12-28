@@ -10,8 +10,9 @@ The lead of a Mission speaks to the party above it with `prowl mission report`, 
 - The header of the item has the Mission and the kind of the question. The database has no new column.
 - **The person is a receiver** with the fixed ID `person`. It has no pane and no turn, so Prowl types nothing
   and counts no turn end for it.
-- **Needs You is a query**, not a list that Prowl keeps: the open questions whose receiver is the person. An
-  item goes away when the question ends, for each reason, and it is there again after a quit.
+- **Needs You is a query**, not a list that Prowl keeps: the open questions whose receiver is the person, and the
+  results of Missions that the person started and did not decide. An item goes away when the question or the result
+  ends, for each reason, and it is there again after a quit.
 
 ## Where a question goes
 
@@ -32,6 +33,33 @@ The lead of a Mission speaks to the party above it with `prowl mission report`, 
   the lead from an answer to that task. With two tasks Prowl does not guess.
 - When a Mission closes, the open questions of its members are withdrawn.
 
+## The third return
+
+An agent returns a task two times by itself. In a Mission, its third return changes nothing and asks the party
+above it: a question of the kind `return_limit`, with the reason and each earlier submission and return.
+
+- A decision about the task answers the question: return one more time, accept, or cancel. A text does not. The
+  open question gives the party above this authority, and only for that task. A move is not one of the answers,
+  because a parent does not speak to a member of a child Mission. After one more return, the giver can move the
+  task that is held.
+- Each further return asks again.
+- The question can go up more than one level. The party that decides answers the questions below it, and the
+  questions above it are withdrawn.
+- The person answers in the app only, and has no limit for the result of a Mission.
+
+## The result
+
+- **One check.** The report and its accept use one list of [open work](../013-prowl-cli/contracts/mission.md). The
+  items have a type, so C3a can add a gate. Force passes only the check of the report.
+- The list comes from the store and from the live panes. A member that is gone cannot act, so only its tasks
+  count. An item that repeats a listed task or question is not listed again.
+- **A short wait.** A member often works for some seconds after its submission. When only the turns of members are
+  open, the report waits for their end, and at most 10 seconds.
+- **A new task makes the result void**, in the transaction that saves the task. The brief gets a new assignment
+  number and not a new kind of state, so each old command is stale by the existing rule. This is not a return and
+  does not count as one.
+- The facts of each submission in a Mission name the other members that worked at that moment.
+
 ## Progress
 
 Progress wakes nobody. A parent agent finds it in its inbox; the pointer goes with the next line that wakes the
@@ -44,6 +72,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 
 ## Limits
 
+- "Works" and "has a background job" come from the screen and from the hooks. Codex does not report a background
+  job, so the list does not have it.
 - The person answers questions and approvals only in the app. There is no CLI command, because an agent can
   type a command into a shell.
 - An agent outside Missions can use a shell pane of the person to accept a result. The

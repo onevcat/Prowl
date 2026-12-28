@@ -1,0 +1,302 @@
+import Clocks
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// The `result` report of a lead, and its accept, while the Mission has open work.
+@MainActor
+struct MissionResultTests {
+  private struct Team {
+    let fixture: MissionTeamFixture
+    let mission: String
+    let brief: String
+    let root: UUID
+    let lead: UUID
+    let dev: UUID
+    /// The open task of `dev`.
+    let task: String
+  }
+
+  private func makeTeam() async throws -> Team {
+    let fixture = try MissionTeamFixture()
+    let root = try fixture.openAgent("root")
+    let started = try await fixture.start(from: root)
+    let lead = try fixture.pane(of: "lead", in: started.mission.id)
+    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    return Team(
+      fixture: fixture, mission: started.mission.id, brief: try #require(started.brief), root: root, lead: lead,
+      dev: try fixture.pane(of: "dev-1", in: started.mission.id), task: task)
+  }
+
+  private func finish(_ team: Team, _ task: String, assignment: Int = 1) async throws {
+    let done = TaskInput(action: .done, id: task, assignment: assignment, summary: "Written")
+    _ = try await team.fixture.run(done, from: team.dev).get(DispatchCompleteCommandPayload.self)
+  }
+
+  private func settle(_ team: Team, _ task: String) async throws {
+    try await finish(team, task)
+    try await team.fixture.decide(.accept, task, assignment: 1, submission: 1, from: team.lead)
+  }
+
+  private func report(_ team: Team, force: Bool = false) async -> CommandResponse {
+    await team.fixture.run(
+      .report(.init(kind: .result, outcome: .succeeded, summary: "Shipped", force: force)), from: team.lead)
+  }
+
+  private func accept(_ team: Team, assignment: Int = 1, submission: Int = 1, from pane: UUID? = nil) async
+    -> CommandResponse
+  {
+    await team.fixture.run(
+      TaskInput(action: .accept, id: team.brief, assignment: assignment, submission: submission),
+      from: pane ?? team.root)
+  }
+
+  private func openWork(_ response: CommandResponse) throws -> [MissionOpenWorkItem]? {
+    #expect(response.error?.code == CLIErrorCode.missionOpenWork)
+    return try response.error?.details?.decode(as: [String: [MissionOpenWorkItem]].self)["open_work"]
+  }
+
+  // MARK: - The report
+
+  @Test func aResultNeedsADecisionForEachTask() async throws {
+    let team = try await makeTeam()
+    #expect(try openWork(await report(team)) == [.init(kind: .task, id: team.task, assignment: 1)])
+    try await finish(team, team.task)
+    #expect(try openWork(await report(team)) == [.init(kind: .task, id: team.task, assignment: 1, submission: 1)])
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .pending)
+    try await team.fixture.decide(.accept, team.task, assignment: 1, submission: 1, from: team.lead)
+    let sent = try await report(team).get(MissionReportPayload.self)
+    #expect(sent.submission == 1 && sent.openWork == nil)
+    _ = try await accept(team).get(TaskReadPayload.self)
+    #expect(try team.fixture.store.mission(id: team.mission)?.state == .completed)
+  }
+
+  @Test func anUnreadMessageAndAnOpenQuestionAreOpenWork() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    let store = team.fixture.store
+    try store.enqueueInbox(.init(id: "m", kind: .message, sender: "lead", wake: true), for: "dev", body: "Look")
+    _ = try store.ask(id: "q", from: (team.dev, "dev"), to: "lead", taskID: nil, text: "Which one?")
+    #expect(
+      try openWork(await report(team)) == [
+        .init(kind: .question, member: "lead", id: "q"), .init(kind: .unread, member: "dev-1", id: "m"),
+      ])
+    _ = try store.readInbox(id: "m", for: "dev")
+    _ = try store.replyToQuestion(id: "q", by: "lead", sender: "lead", text: "Blue")
+    // The reply is one more item that `dev` must read.
+    let reply = try #require(try store.unreadInbox(for: "dev").first { $0.kind == .reply })
+    #expect(try openWork(await report(team)) == [.init(kind: .unread, member: "dev-1", id: reply.id)])
+    _ = try store.readInbox(id: reply.id, for: "dev")
+    #expect(await report(team).ok)
+  }
+
+  @Test func aReportWaitsForTheEndOfTheLastTurn() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    var working: Set<UUID> = [team.dev, team.lead]
+    team.fixture.store.memberActivity = { .init(isWorking: working.contains($0)) }
+    let sent = Task { await report(team) }
+    await team.fixture.clock.advance(by: .seconds(2))
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .pending)
+    working = [team.lead]
+    await team.fixture.clock.advance(by: MissionOpenWork.turnPollInterval)
+    #expect(await sent.value.ok)
+  }
+
+  @Test func aReportIsRefusedWhenAMemberWorksTooLong() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    team.fixture.store.memberActivity = { .init(isWorking: $0 == team.dev) }
+    let refused = Task { await report(team) }
+    await team.fixture.clock.advance(by: MissionOpenWork.turnTimeout)
+    #expect(try openWork(await refused.value) == [.init(kind: .working, member: "dev-1")])
+    // A background job can take long, so there is no wait.
+    team.fixture.store.memberActivity = { .init(hasBackgroundWork: $0 == team.lead) }
+    #expect(try openWork(await report(team)) == [.init(kind: .background, member: "lead")])
+  }
+
+  // MARK: - Force
+
+  @Test func aForcedReportListsTheOpenWorkAndIsNotAccepted() async throws {
+    let team = try await makeTeam()
+    team.fixture.store.memberActivity = { .init(isWorking: $0 == team.dev || $0 == team.lead) }
+    let open = [MissionOpenWorkItem(kind: .task, id: team.task, assignment: 1), .init(kind: .working, member: "dev-1")]
+    let sent = try await report(team, force: true).get(MissionReportPayload.self)
+    #expect(sent.openWork == open)
+    let facts = try await team.fixture.read(team.brief, from: team.root).facts
+    #expect(facts?.openWork == open && facts?.working == ["dev-1"])
+    let item = try #require(try team.fixture.store.unreadInbox(for: "root").first)
+    let body = try #require(try team.fixture.store.readInbox(id: item.id, for: "root")?.body)
+    #expect(body.contains("The lead forced this report") && body.contains("task \(team.task) has no result"))
+    #expect(body.contains("These members worked at the submission: dev-1."))
+    for pane in [team.root, team.fixture.person] {
+      #expect(try openWork(await accept(team, from: pane)) == open)
+    }
+    team.fixture.store.memberActivity = { _ in .init() }
+    try await settle(team, team.task)
+    #expect(await accept(team).ok)
+  }
+
+  @Test func aSubmissionNamesTheOtherMembersThatWork() async throws {
+    let team = try await makeTeam()
+    team.fixture.store.memberActivity = { _ in .init(isWorking: true) }
+    try await finish(team, team.task)
+    #expect(try await team.fixture.read(team.task, from: team.lead).facts?.working == ["lead"])
+  }
+
+  // MARK: - A new task after the report
+
+  @Test func aNewTaskMakesTheResultVoid() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    _ = try await report(team).get(MissionReportPayload.self)
+    let next = try await team.fixture.assign("dev", "One more", from: team.lead).task
+    // The old command changes nothing, and the parent has one notice that does not wake it.
+    #expect(await accept(team).error?.code == CLIErrorCode.taskStaleAssignment)
+    let brief = try #require(try team.fixture.store.dispatch(id: team.brief))
+    #expect(brief.record.state == .pending && brief.binding?.task?.assignment == 2)
+    #expect(brief.binding?.task?.returns == 0)
+    let notices = try team.fixture.store.unreadInbox(for: "root").filter { $0.kind == .resultVoid }
+    #expect(notices.count == 1 && notices.first?.wake == false)
+    #expect(notices.first?.task == .init(id: team.brief, assignment: 1, submission: 1))
+    #expect(try team.fixture.store.readInbox(id: try #require(notices.first?.id), for: "root")?.body == "")
+    #expect(try team.fixture.log(team.mission).contains("dispatch.voided"))
+
+    try await settle(team, next)
+    let second = try await report(team).get(MissionReportPayload.self)
+    #expect(second.assignment == 2 && second.submission == 2)
+    #expect(await accept(team).error?.code == CLIErrorCode.taskStaleAssignment)
+    #expect(await accept(team, assignment: 2, submission: 2).ok)
+  }
+
+  @Test func aTaskThatDoesNotStartKeepsTheResult() async throws {
+    let team = try await makeTeam()
+    try await settle(team, team.task)
+    _ = try await report(team).get(MissionReportPayload.self)
+    struct Refusal: Error {}
+    team.fixture.store.willAssign = { _ in throw Refusal() }
+    #expect(
+      await team.fixture.run(.assign(.init(target: "dev", prompt: "One more")), from: team.lead).error != nil)
+    #expect(try team.fixture.store.dispatch(id: team.brief)?.record.state == .completed)
+    #expect(await accept(team).ok)
+  }
+
+  // MARK: - The return limit
+
+  /// `dev` submits, and `lead` returns the submission two times. The third submission waits.
+  private func reachLimit(_ team: Team) async throws {
+    for number in 1...2 {
+      try await finish(team, team.task, assignment: number)
+      try await team.fixture.decide(.return, team.task, assignment: number, submission: number, from: team.lead)
+    }
+    try await finish(team, team.task, assignment: 3)
+  }
+
+  private func returnAgain(_ team: Team, _ number: Int, from pane: UUID) async -> CommandResponse {
+    await team.fixture.run(
+      TaskInput(action: .return, id: team.task, assignment: number, submission: number, reason: "Still wrong"),
+      from: pane)
+  }
+
+  private func body(of item: InboxItem, for agent: String, in team: Team) throws -> String {
+    try #require(try team.fixture.store.readInbox(id: item.id, for: agent)).body
+  }
+
+  @Test func theThirdReturnAsksThePartyAbove() async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    try await reachLimit(team)
+    let asked = try await returnAgain(team, 3, from: team.lead).get(TaskReadPayload.self)
+    let question = try #require(asked.question)
+    #expect(asked.state == .completed && asked.assignment == 3 && asked.awaitingDecision == true)
+    // A retry asks nothing new.
+    let retry = try await returnAgain(team, 3, from: team.lead).get(TaskReadPayload.self)
+    #expect(retry.question == question && retry.replayed == true)
+    #expect(try store.needsYou().isEmpty)
+    let item = try #require(try store.unreadInbox(for: "root").first { $0.kind == .question })
+    #expect(item.id == question.id && item.questionKind == .returnLimit && item.missionID == team.mission)
+    let text = try body(of: item, for: "root", in: team)
+    #expect(text.contains("Still wrong") && text.contains("Submission 3 (succeeded)") && text.contains("Add a test"))
+    #expect(text.contains("prowl task return \(team.task) --assignment 3 --submission 3 --reason -"))
+    #expect(throws: QuestionFailure.needsDecision(taskID: team.task)) {
+      try store.replyToQuestion(id: question.id, by: "root", sender: "root", text: "Yes")
+    }
+
+    // The parent did not give the task. It decides only because the question is open.
+    let returned = try await returnAgain(team, 3, from: team.root).get(TaskReadPayload.self)
+    #expect(returned.state == .pending && returned.assignment == 4)
+    #expect(try store.question(id: question.id).state == .answered)
+    let reply = try #require(try store.unreadInbox(for: "lead").first { $0.kind == .reply })
+    #expect(try body(of: reply, for: "lead", in: team).contains("one more time.\nReason: Still wrong"))
+    #expect(await returnAgain(team, 4, from: team.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    try await finish(team, team.task, assignment: 4)
+    #expect(try await returnAgain(team, 4, from: team.lead).get(TaskReadPayload.self).question?.state == .open)
+  }
+
+  @Test func onlyTheAppGivesTheAnswerOfThePersonAfterTheLimit() async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    try await reachLimit(team)
+    let first = try #require(try await returnAgain(team, 3, from: team.lead).get(TaskReadPayload.self).question)
+    let second = try store.forwardQuestion(id: first.id, by: "root", sender: "root")
+    let item = try #require(try store.needsYou().first)
+    #expect(item.id == second.id && item.kind == .question(.returnLimit))
+    #expect(item.task == .init(id: team.task, assignment: 3, submission: 3) && !item.text.contains("prowl task"))
+    let accept = TaskInput(action: .accept, id: team.task, assignment: 3, submission: 3)
+    #expect(await team.fixture.run(accept, from: team.fixture.person).error?.code == CLIErrorCode.missionNotPermitted)
+
+    _ = try team.fixture.dispatches.reviewTask(accept, party: .person, isInApp: true, checkReturn: { _ in })
+    #expect(try store.dispatch(id: team.task)?.binding?.task?.decision == .accepted)
+    #expect(try [first.id, second.id].map { try store.question(id: $0).state } == [.answered, .answered])
+    for agent in ["root", "lead"] {
+      let reply = try #require(try store.unreadInbox(for: agent).first { $0.kind == .reply })
+      #expect(try body(of: reply, for: agent, in: team).contains("is accepted"))
+    }
+    #expect(try store.needsYou().isEmpty)
+  }
+
+  @Test func aDecisionBelowThePersonWithdrawsTheQuestionToThePerson() async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    try await reachLimit(team)
+    let first = try #require(try await returnAgain(team, 3, from: team.lead).get(TaskReadPayload.self).question)
+    let second = try store.forwardQuestion(id: first.id, by: "root", sender: "root")
+    let cancel = TaskInput(action: .cancel, id: team.task, assignment: 3, submission: 3)
+    #expect(await team.fixture.run(cancel, from: team.root).ok)
+    #expect(try store.question(id: first.id).state == .answered)
+    #expect(try store.question(id: second.id).state == .withdrawn && store.needsYou().isEmpty)
+    #expect(try store.unreadInbox(for: "root").allSatisfy { $0.kind != .withdrawal })
+  }
+
+  @Test func aDecisionOfTheGiverWithdrawsTheQuestion() async throws {
+    let team = try await makeTeam()
+    try await reachLimit(team)
+    let question = try #require(try await returnAgain(team, 3, from: team.lead).get(TaskReadPayload.self).question)
+    try await team.fixture.decide(.accept, team.task, assignment: 3, submission: 3, from: team.lead)
+    #expect(try team.fixture.store.question(id: question.id).state == .withdrawn)
+    #expect(try team.fixture.store.unreadInbox(for: "root").allSatisfy { $0.kind != .question })
+  }
+
+  // MARK: - The person as the parent
+
+  @Test func thePersonHasNoReturnLimitAndSeesEachResult() async throws {
+    let fixture = try MissionTeamFixture()
+    let started = try await fixture.start(from: fixture.person)
+    let lead = try fixture.pane(of: "lead", in: started.mission.id)
+    var brief = ""
+    for number in 1...4 {
+      brief = try await fixture.report("Try \(number)", from: lead).task
+      let item = try #require(try fixture.store.needsYou().first)
+      #expect(item.kind == .result(.succeeded) && item.id == brief && item.text == "Try \(number)")
+      #expect(item.task == .init(id: brief, assignment: number, submission: number))
+      if number < 4 {
+        try await fixture.decide(.return, brief, assignment: number, submission: number, from: fixture.person)
+        #expect(try fixture.store.needsYou().isEmpty)
+      }
+    }
+    try await fixture.decide(.accept, brief, assignment: 4, submission: 4, from: fixture.person)
+    #expect(try fixture.store.needsYou().isEmpty)
+  }
+}

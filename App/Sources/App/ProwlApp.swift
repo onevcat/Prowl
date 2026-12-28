@@ -801,7 +801,7 @@ struct ProwlApp: App {
         },
         currentBinding: { try terminalManager.currentTaskBinding($0) },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await tasks.report($0, pane: $1) }))
+        report: { try await tasks.report($0, pane: $1, isForced: $2) }))
   }
 
   /// `prowl agents resume` (docs-ai 103 A6a): the Profile launch path of `create tab --profile`,

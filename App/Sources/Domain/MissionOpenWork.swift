@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 /// The state of a Mission at one moment, from the store and from the live panes.
 nonisolated struct MissionWorkSnapshot: Sendable, Equatable {
@@ -11,12 +12,11 @@ nonisolated struct MissionWorkSnapshot: Sendable, Equatable {
     var unreadItemIDs: [String] = []
   }
 
-  /// A task that a member gave, to a member or to a child Mission. The brief is not one of them.
+  /// A task without a decision that a member gave, to a member or to a child Mission. The brief is not one of them.
   struct Task: Sendable, Equatable {
     let id: String
     let assignment: Int
     var submission: Int?
-    var isSettled = false
   }
 
   struct Question: Sendable, Equatable {
@@ -45,8 +45,7 @@ nonisolated enum MissionOpenWork: Sendable, Hashable {
     let agents = Set(mission.members.map(\.agentID))
     // A question to the party above the lead does not stop the report.
     let questions = mission.openQuestions.filter { agents.contains($0.asker) && agents.contains($0.receiver) }
-    return mission.tasks.filter { !$0.isSettled }
-      .map { .task(id: $0.id, assignment: $0.assignment, submission: $0.submission) }
+    return mission.tasks.map { .task(id: $0.id, assignment: $0.assignment, submission: $0.submission) }
       + questions.map { .question(id: $0.id, receiver: $0.receiver) }
       + mission.members.flatMap { member in
         member.unreadItemIDs.map { .unread(itemID: $0, agentID: member.agentID) }
@@ -54,6 +53,18 @@ nonisolated enum MissionOpenWork: Sendable, Hashable {
       // The lead works while it sends the report.
       + mission.members.filter { $0.isWorking && !$0.isLead }.map { .working(agentID: $0.agentID) }
       + mission.members.filter(\.hasBackgroundWork).map { .background(agentID: $0.agentID) }
+  }
+
+  /// `names` has the name of each member by its agent ID.
+  func item(names: [String: String]) -> MissionOpenWorkItem {
+    switch self {
+    case .task(let id, let assignment, let submission):
+      .init(kind: .task, id: id, assignment: assignment, submission: submission)
+    case .question(let id, let receiver): .init(kind: .question, member: names[receiver], id: id)
+    case .unread(let id, let agentID): .init(kind: .unread, member: names[agentID], id: id)
+    case .working(let agentID): .init(kind: .working, member: names[agentID])
+    case .background(let agentID): .init(kind: .background, member: names[agentID])
+    }
   }
 
   /// A member often works for some seconds after its submission. Only then is a short wait useful.

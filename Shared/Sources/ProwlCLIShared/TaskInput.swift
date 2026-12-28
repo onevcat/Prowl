@@ -75,9 +75,14 @@ public struct TaskInput: Codable, Sendable {
 public struct TaskFacts: Codable, Equatable, Sendable {
   public let head: String?
   public let changedFiles: Int?
+  /// The members of the Mission that worked at the submission, without the holder. Nil outside a Mission.
+  public var working: [String]?
+  /// What was open when the lead forced its report.
+  public var openWork: [MissionOpenWorkItem]?
   enum CodingKeys: String, CodingKey {
-    case head
+    case head, working
     case changedFiles = "changed_files"
+    case openWork = "open_work"
   }
   public init(head: String? = nil, changedFiles: Int? = nil) {
     self.head = head
@@ -115,9 +120,11 @@ public struct TaskReadPayload: Codable, Sendable {
   public var brief: Bool?
   public var status: MessageDeliveryStatus?
   public var queueReason: DeliveryQueueReason?
+  /// The return limit is reached, so this question asks the party above. The task did not change.
+  public var question: QuestionReceipt?
 
   enum CodingKeys: String, CodingKey {
-    case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts
+    case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts, question
     case decision, reason, replayed, serves, status, viewer, mission, brief
     case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"

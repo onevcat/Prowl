@@ -137,7 +137,8 @@ struct MissionCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Send a report from the lead to its parent.",
       discussion: """
-        A 'result' submits the brief with --summary. The parent accepts it or returns it.
+        A 'result' submits the brief with --summary. The parent accepts it or returns it. It is refused while the \
+        Mission has open work. When only the turn of a member is open, the command waits up to 10 seconds.
         A 'question' and a 'progress' use --text. A question goes to the parent, an agent or the person. End your \
         turn if you have nothing else to do: the reply wakes you. Progress is information and wakes nobody.
         """)
@@ -146,6 +147,8 @@ struct MissionCommand: ParsableCommand {
     @Option(help: "The result: a file, or '-' for stdin.") var summary: String?
     @Option(help: "The question or the progress: a file, or '-' for stdin.") var text: String?
     @Flag(help: "The work failed.") var failed = false
+    @Flag(help: "Send the result with a list of the open work. The parent cannot accept it before that work is settled.")
+    var force = false
     @Flag(help: "The person must approve. The question goes to the person and not to an agent.") var approval = false
     @Option(help: "The brief that this result answers, or the task that this question concerns.") var task: String?
     @Option(help: "The assignment number of --task, for a result.") var assignment: Int?
@@ -161,8 +164,9 @@ struct MissionCommand: ParsableCommand {
           throw ValidationError("A result needs --summary, and has no --text or --approval.")
         }
       } else if MissionMessageInput.Kind(rawValue: kind) != nil {
-        guard text != nil, summary == nil, !failed, assignment == nil else {
-          throw ValidationError("A question or a progress needs --text, and has no --summary, --failed or --assignment.")
+        guard text != nil, summary == nil, !failed, !force, assignment == nil else {
+          throw ValidationError(
+            "A question or a progress needs --text, and has no --summary, --failed, --force or --assignment.")
         }
       } else {
         throw ValidationError("The report kind '\(kind)' is not available. Use result, question or progress.")
@@ -178,7 +182,7 @@ struct MissionCommand: ParsableCommand {
       }
       let input = MissionReportInput(
         kind: .result, outcome: failed ? .failed : .succeeded, summary: try read(summary ?? "-", "--summary"),
-        task: task, assignment: assignment)
+        task: task, assignment: assignment, force: force)
       try MissionText.check(input.validationErrorMessage)
       return .report(input)
     }

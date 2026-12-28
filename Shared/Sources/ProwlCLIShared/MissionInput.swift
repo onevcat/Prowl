@@ -149,10 +149,14 @@ public struct MissionReportInput: Codable, Sendable, Equatable {
   /// Without both, the report answers the current brief.
   public let task: String?
   public let assignment: Int?
+  /// Sends the report although the Mission has open work. The submission then lists that work.
+  public let force: Bool
 
   public init(
-    kind: Kind, outcome: DispatchCompletionOutcome, summary: String, task: String? = nil, assignment: Int? = nil
+    kind: Kind, outcome: DispatchCompletionOutcome, summary: String, task: String? = nil, assignment: Int? = nil,
+    force: Bool = false
   ) {
+    self.force = force
     self.kind = kind
     self.outcome = outcome
     self.summary = summary
@@ -174,6 +178,8 @@ public enum MissionQuestionKind: String, Codable, Sendable, CaseIterable {
   case judgment
   /// Only the person can approve. It goes to the person from each depth.
   case approval
+  /// Prowl asks it when a task was returned too often. A decision about the task answers it, not a text.
+  case returnLimit = "return_limit"
 }
 
 /// The lead speaks to the party above it. The caller is the lead, so no Mission is named.

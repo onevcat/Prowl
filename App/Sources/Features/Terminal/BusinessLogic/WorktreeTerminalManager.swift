@@ -108,6 +108,9 @@ final class WorktreeTerminalManager {
     agentRecords.restoreInbox = { [weak heldMessages] in try heldMessages?.restoreInbox($0, at: $1, moved: $2) }
     agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
+    agentDispatchStore.coordination?.memberActivity = { [weak heldMessages] in
+      heldMessages?.activity(in: $0.uuidString) ?? .init()
+    }
     self.codexConfigReadProcess = codexConfigReadProcess
     self.codexShellEnvironmentResolver = codexShellEnvironmentResolver
     self.codexVersionQuery = codexVersionQuery

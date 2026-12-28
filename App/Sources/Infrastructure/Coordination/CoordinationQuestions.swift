@@ -3,6 +3,8 @@ import ProwlCLIShared
 
 nonisolated enum QuestionFailure: Error, Equatable {
   case notFound, conflict, invalidTask, noGiver
+  /// A text cannot answer a question about the return limit.
+  case needsDecision(taskID: String)
 
   var commandError: CommandError {
     switch self {
@@ -16,6 +18,10 @@ nonisolated enum QuestionFailure: Error, Equatable {
       .init(code: CLIErrorCode.invalidArgument, message: "Name an unsettled task you hold or gave.")
     case .conflict:
       .init(code: CLIErrorCode.invalidArgument, message: "This question is already closed.")
+    case .needsDecision(let id):
+      .init(
+        code: CLIErrorCode.invalidArgument,
+        message: "Answer this question with a decision about the task: prowl task return, accept or cancel \(id).")
     }
   }
 }
@@ -163,7 +169,7 @@ extension CoordinationStore {
     item.question = receipt
     if let above {
       item.missionID = above.missionID ?? header.missionID
-      item.questionKind = .judgment
+      item.questionKind = header.questionKind == .returnLimit ? .returnLimit : .judgment
     }
     let body = try readBody(file)
     try database.transaction {
@@ -182,9 +188,11 @@ extension CoordinationStore {
 
   func remindQuestion(_ id: String, _ save: (_ item: String) throws -> Void) throws -> TaskNotice {
     let original = try question(id: id)
-    guard let (_, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
+    guard let (header, file) = try inboxEntry(id: id, for: original.receiver) else { throw Failure.invalidRecord }
     var item = InboxItem(id: UUID().uuidString, kind: .reminder, sender: "Prowl", wake: true)
     item.question = original.receipt
+    item.missionID = header.missionID
+    item.questionKind = header.questionKind
     let body = try readBody(file)
     try database.transaction {
       try save(item.id)
@@ -214,6 +222,11 @@ extension CoordinationStore {
         try readBody(file).utf8.elementsEqual(text.utf8)
       else { throw QuestionFailure.conflict }
       return receipt
+    }
+    if original.state == .open, let (header, _) = try inboxEntry(id: id, for: agent),
+      header.questionKind == .returnLimit
+    {
+      throw QuestionFailure.needsDecision(taskID: header.task?.id ?? "")
     }
     let late = receipt.sentAsMessage == true
     var item = InboxItem(

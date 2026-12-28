@@ -28,7 +28,7 @@ extension CoordinationStore {
     ).last
   }
 
-  private func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
+  func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
     try database.run("SELECT id FROM dispatches WHERE \(condition) ORDER BY rowid", values)
       .compactMap { try dispatch(id: $0[0]) }
   }

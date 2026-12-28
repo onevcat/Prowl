@@ -116,9 +116,7 @@ final class MissionCommandHandler: CommandHandler {
     switch error {
     case let error as CommandFailure: error
     case let error as MissionRefusal: failure(error)
-    case MissionReportFailure.notLead:
-      CommandFailure(
-        CLIErrorCode.missionContextRequired, "Run this command in the pane of the lead of a Mission that is not closed.")
+    case let error as MissionReportFailure: CommandFailure(error.commandError)
     case let error as QuestionFailure: CommandFailure(error.commandError)
     case CLIProfileLaunchFailure.invalidArgument(let message):
       CommandFailure(CLIErrorCode.invalidArgument, message)

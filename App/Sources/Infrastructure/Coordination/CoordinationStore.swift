@@ -108,10 +108,9 @@ final class CoordinationStore {
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
   var worktreeRefusal: (MissionWorktree) -> MissionRefusal? = { _ in nil }
-  /// Sync checks for the rules of a team (B2). A throw refuses the action before anything is written.
+  /// The last check of a new task in a Mission. A throw refuses the task before anything is written.
   var willAssign: (_ missionID: String) throws -> Void = { _ in }
-  var checkResult: (_ missionID: String) throws -> Void = { _ in }
-  var checkAccept: (_ missionID: String) throws -> Void = { _ in }
+  var memberActivity: (_ pane: UUID) -> MemberActivity = { _ in .init() }
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
@@ -258,7 +257,9 @@ final class CoordinationStore {
     try !database.run("SELECT 1 FROM events WHERE record_id = ? LIMIT 1", [id]).isEmpty
   }
 
-  func bind(id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil) throws {
+  func bind(
+    id: String, created: Date, binding: AgentDispatchBinding, prompt: String? = nil, voiding result: VoidResult? = nil
+  ) throws {
     guard let target = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
@@ -272,6 +273,7 @@ final class CoordinationStore {
         [id, time, target, time])
       try event("dispatch.bound", id: id, actor: Self.actor)
       if let mission = binding.task?.mission { try advanceMission(mission, .newTask, actor: Self.actor) }
+      if let result { try void(result) }
     }
     if let task = binding.task {
       guard let prompt else { throw Failure.invalidRecord }
@@ -429,17 +431,18 @@ final class CoordinationStore {
   }
 
   func applyTaskChange(
-    _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?
-  )
-    throws
-  {
+    _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?,
+    answer: ReturnAnswer? = nil
+  ) throws {
     let record = change.snapshot.record
     guard let binding = change.snapshot.binding, let task = binding.task else { throw Failure.invalidRecord }
     guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
       throw Failure.invalidRecord
     }
     var withdrawals: [TaskNotice] = []
+    var replies: [TaskNotice] = []
     let noticeFile = UUID().uuidString
+    let answerFile = UUID().uuidString
     func commit() throws {
       let detail: String
       let body: String
@@ -469,6 +472,7 @@ final class CoordinationStore {
       if change.kind == "accepted", task.isBrief == true, let mission = task.mission {
         try advanceMission(mission, .accepted, actor: actor)
       }
+      if let answer { replies = try answerReturnQuestions(about: record.id, answer, name: answerFile, actor: actor) }
       withdrawals = try withdrawQuestions(
         taskID: record.id, actor: actor, agentID: agentID, submitting: change.kind == "completed")
       if let notice {
@@ -482,12 +486,15 @@ final class CoordinationStore {
         try database.transaction(commit)
       }
     }
-    if let notice {
-      try stageBody(notice.body, name: noticeFile, commit: save)
-    } else {
-      try save()
+    func saveAnswer() throws {
+      if let answer { try stageBody(answer.text, name: answerFile, commit: save) } else { try save() }
     }
-    withdrawals.forEach(offerQuestion)
+    if let notice {
+      try stageBody(notice.body, name: noticeFile, commit: saveAnswer)
+    } else {
+      try saveAnswer()
+    }
+    (withdrawals + replies).forEach(offerQuestion)
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {

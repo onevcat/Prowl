@@ -6,9 +6,7 @@ import Testing
 struct MissionOpenWorkTests {
   /// `lead` sends the report, so it works.
   private var quiet: MissionWorkSnapshot {
-    .init(
-      members: [.init(agentID: "lead", isLead: true, isWorking: true), .init(agentID: "a"), .init(agentID: "b")],
-      tasks: [.init(id: "t1", assignment: 1, submission: 1, isSettled: true)])
+    .init(members: [.init(agentID: "lead", isLead: true, isWorking: true), .init(agentID: "a"), .init(agentID: "b")])
   }
 
   @Test func aMissionWithSettledWorkHasNoOpenWork() {
@@ -16,7 +14,7 @@ struct MissionOpenWorkTests {
     #expect(!MissionOpenWork.endsWithTurns([]))
   }
 
-  @Test func aTaskIsOpenUntilItIsSettled() {
+  @Test func aTaskWithoutADecisionIsOpenWork() {
     var mission = quiet
     mission.tasks += [.init(id: "held", assignment: 2), .init(id: "submitted", assignment: 1, submission: 3)]
     #expect(

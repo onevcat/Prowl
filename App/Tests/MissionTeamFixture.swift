@@ -22,6 +22,7 @@ final class MissionTeamFixture {
   private let profile: AgentProfile
 
   let person = UUID()
+  let clock = TestClock()
   var fault: Fault?
   var undetected: Set<UUID> = []
   /// Holds each preparation until `finishPreparation`.
@@ -293,7 +294,7 @@ final class MissionTeamFixture {
         resolvePane: { try? resolvePane($0.uuidString).get() },
         currentBinding: { [unowned self] in try binding($0) },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1) }))
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team))

@@ -50,6 +50,8 @@ public struct InboxItem: Codable, Sendable, Equatable {
     case moved
     /// A member of a Mission is gone, and it still held tasks of the recipient.
     case memberGone = "member_gone"
+    /// The Mission got new work after its result, so the result needs no decision. A new one follows.
+    case resultVoid = "result_void"
     /// From the lead of a Mission to its parent. It needs no action.
     case progress
   }
