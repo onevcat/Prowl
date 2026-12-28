@@ -30,6 +30,8 @@ nonisolated enum MissionWorkflowUse: Sendable, Equatable {
 @MainActor
 struct MissionCommandGuard {
   var resolveCaller: (CLICommandContext) -> CallerPane?
+  /// The pane that limits a caller with no pane of its own.
+  var tokenPane: (CLICommandContext) -> UUID? = { _ in nil }
   /// The place of a pane in a Mission. A member keeps its place when only the shell is left.
   var place: (UUID) throws -> MissionPanePlace? = { _ in nil }
   var memberWithID: (String) throws -> MissionParty? = { _ in nil }
@@ -50,7 +52,7 @@ struct MissionCommandGuard {
     if let identity = try? identify(context) { return identity.maker }
     // The Mission records cannot be read. This pane can be the shell that a member left, so the new
     // pane must not become a pane of the person.
-    guard let pane = resolveCaller(context)?.surfaceID else { return nil }
+    guard let pane = resolveCaller(context)?.surfaceID ?? tokenPane(context) else { return nil }
     return maker(pane) ?? PaneMaker(surfaceID: pane, agentID: agentID(pane))
   }
 
@@ -91,7 +93,11 @@ struct MissionCommandGuard {
       let caller = try caller(context)
       // The person is never refused, also when the records of the target cannot be read.
       guard caller != .person else { return nil }
-      return try checks().lazy.compactMap { MissionSpeakerPolicy.refusal($0, from: caller, to: $1) }.first
+      let refusal = try checks().lazy.compactMap { MissionSpeakerPolicy.refusal($0, from: caller, to: $1) }.first
+      guard refusal != nil, case .agent = caller, resolveCaller(context) == nil else { return refusal }
+      return .init(
+        message: "This process has the member token of a Mission, but it is no longer in the pane of the member. "
+          + "Give its result to the agent in that pane, and let the agent run the command.")
     } catch {
       return .init(
         message: "Prowl cannot read its Mission records, so it cannot check this command: "
@@ -103,7 +109,10 @@ struct MissionCommandGuard {
 
   private func identify(_ context: CLICommandContext) throws -> (caller: MissionCaller, maker: PaneMaker?) {
     if context.origin == .remoteMirror { return (.person, nil) }
-    guard let pane = resolveCaller(context)?.surfaceID else { return (.unknown, nil) }
+    guard let pane = resolveCaller(context)?.surfaceID else {
+      guard let pane = tokenPane(context), let party = try place(pane)?.party else { return (.unknown, nil) }
+      return (.agent(party, isItself: false), PaneMaker(surfaceID: pane, agentID: party.agentID))
+    }
     let place = try place(pane)
     if let place, place.isItself { return itself(place.party, at: pane) }
     let maker = maker(pane)

@@ -254,7 +254,12 @@ final class CLISocketServer {
           continue
         }
         let callerProcessID = peerProcessID(clientFD)
-        let walk = callerProcessID.map { CallerPaneResolver.processWalk(forCallerProcess: $0) }
+        // The session changes who a detached command is, so it waits behind the switch for Missions.
+        let walk = callerProcessID.map {
+          FeatureFlags.liveValue.missions
+            ? CallerPaneResolver.processWalkWithSession(forCallerProcess: $0)
+            : CallerPaneResolver.processWalk(forCallerProcess: $0)
+        }
         let context = CLICommandContext(peer: callerProcessID, walk: walk)
         onClientAccepted?()
         Task {
