@@ -9,7 +9,7 @@ nonisolated struct MissionMachine {
     case restart
     /// The parent accepted the result.
     case accepted
-    /// The parent or the lead gave a new task.
+    /// The parent or the lead gave a new task. The first brief comes before the start is complete.
     case newTask
     case close(openChildren: [String])
   }
@@ -24,10 +24,12 @@ nonisolated struct MissionMachine {
       return .closed
     case (.leadStarted, .starting), (.newTask, .completed): return .running
     case (.restart, .running): return .interrupted
-    case (.accepted, .running): return .completed
+    // The person can accept a result while the lead is not resumed. A close stays final.
+    case (.accepted, .running), (.accepted, .interrupted): return .completed
     case (.leadStarted, .running), (.leadStarted, .interrupted), (.leadStarted, .completed),
-      (.newTask, .running), (.accepted, .completed), (.restart, .interrupted), (.restart, .completed),
-      (.restart, .closed):
+      (.newTask, .running), (.newTask, .starting), (.accepted, .completed), (.restart, .interrupted),
+      (.restart, .completed),
+      (.restart, .closed), (.accepted, .closed):
       return nil
     default: throw MissionRefusal.wrongState(state)
     }
@@ -106,6 +108,8 @@ nonisolated struct MissionRegistration {
   let worktree: Worktree
   let parent: MissionParent
   let seats: [MissionSeat]
+  /// The same instructions for each member, also for one that starts later.
+  var protocolText: String?
 }
 
 nonisolated struct MissionRecord: Equatable {
@@ -118,6 +122,8 @@ nonisolated struct MissionRecord: Equatable {
   let parentMissionID: String?
   let worktree: MissionWorktree
   let seats: [MissionSeat]
+  /// The name of the body with the instructions of the team.
+  let protocolBody: String?
 }
 
 /// One reserved place among the live members. A new launch of a member has a new ID.
@@ -126,6 +132,8 @@ nonisolated struct MissionLaunch: Equatable {
   let missionID: String
   /// Nil for a pane that is not of a member.
   let memberID: String?
+  /// The name of the member, such as `dev-1`.
+  var memberName: String?
 }
 
 nonisolated enum MissionPlace: Equatable {

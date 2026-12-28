@@ -14,7 +14,7 @@ import re
 SUPPORT = {
     "CoordinationStore+TestSupport.swift", "GitExecutable+Testing.swift", "HeldLookup.swift",
     "MirrorTestDefaults.swift",
-    "MirrorTestPort.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
+    "MirrorTestPort.swift", "MissionTeamFixture.swift", "MissionTrace.swift", "RemoteRepositoryFixtures.swift", "SettingsTestStorage.swift",
     "SkillInstallFixture.swift", "TemporaryProfileFolder.swift", "TemporaryProjectDirectory.swift",
     "TestDefaultsSuite.swift", "TestStoreRealWork.swift", "TestWaiting.swift",
     "WorkflowRunStore+TestSupport.swift", "WritableKeyPath+Sendable.swift",

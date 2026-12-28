@@ -131,7 +131,9 @@ struct MissionCommandGuard {
       return [(.task, nil)]
     case .task(let input):
       return checks(for: input)
-    case .mission, .open, .list, .agents, .agentsRead, .agentsSignal, .agentsHook, .agentsDispatchAbandon, .agentsWait,
+    case .mission(let input):
+      return checks(for: input)
+    case .open, .list, .agents, .agentsRead, .agentsSignal, .agentsHook, .agentsDispatchAbandon, .agentsWait,
       .inbox, .eventsExport, .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate, .projectsSuggest,
       .projectsResolve, .projectsAdd, .foldersList, .worktreeCreate, .worktreeArchive, .worktreeList, .focus,
       .read, .workflow, .canvas:
@@ -144,6 +146,14 @@ struct MissionCommandGuard {
     case nil: on(.pane(input.pane), .message)
     case .ask(let pane, _): on(.pane(pane), .message)
     case .reply, .withdraw, .forward: []
+    }
+  }
+
+  /// The command checks which agent is the parent or the lead.
+  private func checks(for input: MissionInput) -> [(MissionSpeakerAction, UUID?)] {
+    switch input {
+    case .start, .assign, .report: [(.task, nil)]
+    case .status, .log, .card: []
     }
   }
 

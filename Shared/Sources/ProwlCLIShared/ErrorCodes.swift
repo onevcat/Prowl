@@ -38,6 +38,7 @@ nonisolated public enum CLIErrorCode {
   public static let taskInvalidDecision = "TASK_INVALID_DECISION"
   public static let taskReturnLimit = "TASK_RETURN_LIMIT"
   public static let taskHolderGone = "TASK_HOLDER_GONE"
+  public static let taskIsBrief = "TASK_IS_BRIEF"
   public static let taskStaleAssignment = "TASK_STALE_ASSIGNMENT"
   public static let dispatchContextRequired = "DISPATCH_CONTEXT_REQUIRED"
   public static let dispatchSourceMismatch = "DISPATCH_SOURCE_MISMATCH"
@@ -128,6 +129,17 @@ nonisolated public enum CLIErrorCode {
   public static let missionsDisabled = "MISSIONS_DISABLED"
   public static let missionNotFound = "MISSION_NOT_FOUND"
   public static let missionFailed = "MISSION_FAILED"
+  /// The caller is not in a pane that can do this.
+  public static let missionContextRequired = "MISSION_CONTEXT_REQUIRED"
+  /// The seat of the caller does not permit this command.
+  public static let missionNotPermitted = "MISSION_NOT_PERMITTED"
+  public static let missionSeatNotFound = "MISSION_SEAT_NOT_FOUND"
+  public static let missionMemberUnavailable = "MISSION_MEMBER_UNAVAILABLE"
+  public static let missionBriefOpen = "MISSION_BRIEF_OPEN"
+  public static let missionLimit = "MISSION_LIMIT"
+  public static let missionWorktreeInUse = "MISSION_WORKTREE_IN_USE"
+  public static let missionStateConflict = "MISSION_STATE_CONFLICT"
+  public static let missionParentNotDurable = "MISSION_PARENT_NOT_DURABLE"
 
   // Message
   /// The target already holds the maximum number of messages that wait for it.

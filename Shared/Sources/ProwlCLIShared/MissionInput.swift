@@ -1,0 +1,177 @@
+import Foundation
+
+public enum MissionInput: Codable, Sendable, Equatable {
+  /// Each Mission that is not closed, or the one with this ID in any state.
+  case status(id: String?)
+  case log(MissionLogInput)
+  case start(MissionStartInput)
+  case assign(MissionAssignInput)
+  case report(MissionReportInput)
+  /// Prints the protocol card of the calling member again.
+  case card
+}
+
+public struct MissionLogInput: Codable, Sendable, Equatable {
+  public let id: String
+  public let after: Int
+  public let limit: Int
+
+  public init(id: String, after: Int = 0, limit: Int = EventsExportInput.defaultLimit) {
+    self.id = id
+    self.after = after
+    self.limit = limit
+  }
+
+  public var isValid: Bool { EventsExportInput(after: after, limit: limit).isValid }
+}
+
+public struct MissionStartInput: Codable, Sendable, Equatable {
+  public struct Seat: Codable, Sendable, Equatable {
+    public let name: String
+    /// The name or the ID of an Agent Profile.
+    public let profile: String
+
+    public init(name: String, profile: String) {
+      self.name = name
+      self.profile = profile
+    }
+
+    /// From `<seat>=<profile>`.
+    public init?(argument: String) {
+      guard let separator = argument.firstIndex(of: "=") else { return nil }
+      name = String(argument[..<separator])
+      profile = String(argument[argument.index(after: separator)...])
+    }
+  }
+
+  public enum Place: Codable, Sendable, Equatable {
+    /// The worktree of the calling pane.
+    case current
+    case existing(String)
+    case new(WorktreeCreateInput)
+  }
+
+  public static let lead = "lead"
+  public static let maximumSeats = 6
+  public static let maximumProtocolBytes = 32768
+  public static let maximumNameLength = 80
+
+  /// The client makes the ID, so a repeated request gives the first result.
+  public let id: String
+  public let seats: [Seat]
+  public let place: Place
+  /// The first task of the lead.
+  public let brief: String?
+  /// The instructions of this team. Each member gets the same text.
+  public let protocolText: String?
+  public let name: String?
+
+  public init(
+    id: String = MissionStartInput.makeID(), seats: [Seat], place: Place = .current, brief: String? = nil,
+    protocolText: String? = nil, name: String? = nil
+  ) {
+    self.id = id
+    self.seats = seats
+    self.place = place
+    self.brief = brief
+    self.protocolText = protocolText
+    self.name = name
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id, seats, place, brief, name
+    case protocolText = "protocol"
+  }
+
+  public static func makeID() -> String {
+    "m" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+  }
+
+  public var validationErrorMessage: String? {
+    guard id.wholeMatch(of: /m[0-9a-f]{12}/) != nil else { return "The Mission ID is not valid." }
+    guard seats.contains(where: { $0.name == Self.lead }) else { return "A team needs a seat with the name lead." }
+    guard seats.count <= Self.maximumSeats else { return "A team has at most \(Self.maximumSeats) seats." }
+    for seat in seats {
+      // `dev-1` is the name of a member of the seat `dev`.
+      guard seat.name.wholeMatch(of: /[a-z][a-z0-9-]{0,31}/) != nil, seat.name.firstMatch(of: /-[0-9]*$/) == nil else {
+        return
+          "The seat name '\(seat.name)' is not valid. Use a-z, 0-9 and '-'. The end must not be a number after '-'."
+      }
+      guard !seat.profile.isEmpty else { return "The seat \(seat.name) has no profile." }
+    }
+    guard Set(seats.map(\.name)).count == seats.count else { return "Each seat must have its own name." }
+    if let brief, let message = MissionText.problem(in: brief, name: "brief") { return message }
+    if let protocolText {
+      if let message = MissionText.problem(in: protocolText, name: "protocol text", limit: Self.maximumProtocolBytes) {
+        return message
+      }
+    }
+    if let name {
+      guard !name.trimmingCharacters(in: .whitespaces).isEmpty, name.count <= Self.maximumNameLength,
+        !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+      else { return "The name must be one line of 1 to \(Self.maximumNameLength) characters." }
+    }
+    return nil
+  }
+}
+
+public struct MissionAssignInput: Codable, Sendable, Equatable {
+  /// A seat, or a member such as `dev-1`.
+  public let target: String
+  /// The Mission, when the caller is its parent. The lead gives none.
+  public let mission: String?
+  public let prompt: String
+
+  public init(target: String, mission: String? = nil, prompt: String) {
+    self.target = target
+    self.mission = mission
+    self.prompt = prompt
+  }
+
+  public var validationErrorMessage: String? {
+    guard !target.isEmpty else { return "Name a seat or a member." }
+    return MissionText.problem(in: prompt, name: "task")
+  }
+}
+
+public struct MissionReportInput: Codable, Sendable, Equatable {
+  /// The other kinds of the plan come later, so this is not a flag.
+  public enum Kind: String, Codable, Sendable, CaseIterable {
+    case result
+  }
+
+  public let kind: Kind
+  public let outcome: DispatchCompletionOutcome
+  public let summary: String
+  /// Without both, the report answers the current brief.
+  public let task: String?
+  public let assignment: Int?
+
+  public init(
+    kind: Kind, outcome: DispatchCompletionOutcome, summary: String, task: String? = nil, assignment: Int? = nil
+  ) {
+    self.kind = kind
+    self.outcome = outcome
+    self.summary = summary
+    self.task = task
+    self.assignment = assignment
+  }
+
+  public var validationErrorMessage: String? {
+    guard (task == nil) == (assignment == nil), task?.isEmpty != true, assignment.map({ $0 > 0 }) != false else {
+      return "Supply --task and a positive --assignment together, or neither."
+    }
+    return DispatchCompleteInput(dispatchID: nil, outcome: outcome, summary: summary).validationErrorMessage
+  }
+}
+
+private enum MissionText {
+  static func problem(in text: String, name: String, limit: Int = DispatchInput.maximumPromptUTF8ByteCount) -> String? {
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "The \(name) is empty." }
+    guard text.utf8.count <= limit else { return "The \(name) has more than \(limit) bytes." }
+    let isControl = { (scalar: Unicode.Scalar) in
+      scalar != "\n" && scalar != "\t" && CharacterSet.controlCharacters.contains(scalar)
+    }
+    return text.unicodeScalars.contains(where: isControl) ? "The \(name) contains control characters." : nil
+  }
+}

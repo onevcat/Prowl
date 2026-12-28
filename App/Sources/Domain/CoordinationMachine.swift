@@ -106,8 +106,40 @@ nonisolated struct CoordinationMachine {
   }
 }
 
+/// Who gave a task or decides about it. A dispatch stores it as the giver.
+nonisolated enum TaskParty: Equatable {
+  case pane(UUID)
+  case person
+
+  init?(stored: String) {
+    if stored == Self.personName {
+      self = .person
+    } else if stored.hasPrefix("pane:"), let pane = UUID(uuidString: String(stored.dropFirst(5))) {
+      self = .pane(pane)
+    } else {
+      return nil
+    }
+  }
+
+  var stored: String {
+    switch self {
+    case .pane(let pane): "pane:" + pane.uuidString
+    case .person: Self.personName
+    }
+  }
+
+  /// The giver decides. The person can do each action of a parent, also for a Mission of an agent.
+  func decides(on task: AgentDispatchBinding.Assignment) -> Bool {
+    task.giver == stored || (self == .person && task.isBrief == true)
+  }
+
+  private static let personName = "person"
+}
+
 nonisolated enum TaskReviewFailure: Error, Equatable {
   case stale, invalid, limit, holderGone, full, invalidTarget, giverTarget
+  /// The brief of a Mission belongs to its lead.
+  case brief
   case alreadyDecided(TaskDecision)
   case failedAnswer
 }
@@ -203,12 +235,12 @@ nonisolated struct TaskChange {
 
 extension CoordinationMachine {
   func review(
-    _ input: TaskInput, caller: UUID, previousReason: String?, at now: Date,
+    _ input: TaskInput, caller: TaskParty, previousReason: String?, at now: Date,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget }
   ) throws -> TaskChange? {
-    guard var binding = snapshot.binding, var task = binding.task,
-      task.giver == "pane:" + caller.uuidString
+    guard var binding = snapshot.binding, var task = binding.task, caller.decides(on: task)
     else { throw AgentDispatchStoreError.sourceMismatch }
+    guard input.action != .move || task.isBrief != true else { throw TaskReviewFailure.brief }
     let record = snapshot.record
     let sameVersion = input.assignment == task.assignment && input.submission == task.number
     if input.action == .move, record.state == .pending, let move = task.lastMove,

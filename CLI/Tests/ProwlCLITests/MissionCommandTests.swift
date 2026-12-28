@@ -16,7 +16,37 @@ final class MissionCommandTests: XCTestCase {
     let log = try XCTUnwrap(
       ProwlCommand.parseAsRoot(["mission", "log", "m1", "--after", "7", "--limit", "5000"]) as? MissionCommand.Log)
     XCTAssertEqual([log.after, log.limit], [7, 5_000])
-    for arguments in [["log"], ["log", "m1", "--limit", "0"], ["log", "m1", "--after=-1"], ["status", "a", "b"]] {
+    let start = try XCTUnwrap(
+      ProwlCommand.parseAsRoot([
+        "mission", "start", "--adhoc", "--seat", "lead=A=B", "--seat", "dev=C", "--new-worktree", "/repo",
+        "--branch", "x", "--brief", "-", "--protocol", "rules.md", "--name", "Work",
+      ]) as? MissionCommand.Start)
+    let input = try start.makeInput(currentDirectory: "/") { value, option in option + value }
+    XCTAssertEqual(input.seats, [.init(name: "lead", profile: "A=B"), .init(name: "dev", profile: "C")])
+    XCTAssertEqual([input.brief, input.protocolText, input.name], ["--brief-", "--protocolrules.md", "Work"])
+    guard case .new(let place) = input.place else { return XCTFail("Expected a new worktree") }
+    XCTAssertEqual([place.repository, place.branch], ["/repo", "x"])
+    let assign = try XCTUnwrap(
+      ProwlCommand.parseAsRoot(["mission", "assign", "dev", "--prompt", "-"]) as? MissionCommand.Assign)
+    XCTAssertEqual(try assign.makeInput { _, _ in "Write" }, .init(target: "dev", prompt: "Write"))
+    XCTAssertThrowsError(try assign.makeInput { _, _ in " " })
+    let report = try XCTUnwrap(
+      ProwlCommand.parseAsRoot([
+        "mission", "report", "--kind", "result", "--task", "b1", "--assignment", "2", "--failed", "--summary", "-",
+      ]) as? MissionCommand.Report)
+    XCTAssertEqual(
+      try report.makeInput { _, _ in "No" },
+      .init(kind: .result, outcome: .failed, summary: "No", task: "b1", assignment: 2))
+    let progress = try XCTUnwrap(
+      ProwlCommand.parseAsRoot(["mission", "report", "--kind", "progress", "--summary", "-"]) as? MissionCommand.Report)
+    XCTAssertThrowsError(try progress.makeInput { _, _ in "Half" })
+    XCTAssertNotNil(try ProwlCommand.parseAsRoot(["mission", "card"]) as? MissionCommand.Card)
+    for arguments in [
+      ["start", "--seat", "lead=A"], ["start", "--adhoc", "--branch", "x"],
+      ["start", "--adhoc", "--worktree", "a", "--new-worktree", "b"],
+      ["start", "--adhoc", "--brief", "-", "--protocol", "-"], ["assign", "dev"], ["report", "--kind", "result"],
+      ["log"], ["log", "m1", "--limit", "0"], ["log", "m1", "--after=-1"], ["status", "a", "b"],
+    ] {
       XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission"] + arguments))
     }
   }
@@ -24,7 +54,17 @@ final class MissionCommandTests: XCTestCase {
   func testWireCommandsAndText() throws {
     for (input, name) in [
       (MissionInput.status(id: nil), "mission.status"), (.status(id: "m1"), "mission.status"),
-      (.log(.init(id: "m1", after: 1, limit: 2)), "mission.log"),
+      (.log(.init(id: "m1", after: 1, limit: 2)), "mission.log"), (.card, "mission.card"),
+      (
+        .start(
+          .init(
+            seats: [.init(name: "lead", profile: "A")], place: .new(.init(repository: "r")), brief: "b",
+            protocolText: "p", name: "n")), "mission.start"
+      ),
+      (.assign(.init(target: "dev", mission: "m1", prompt: "p")), "mission.assign"),
+      (
+        .report(.init(kind: .result, outcome: .failed, summary: "s", task: "t", assignment: 1)), "mission.report"
+      ),
     ] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .mission(input)))
       let command = try JSONDecoder().decode(CommandEnvelope.self, from: data).command
@@ -42,12 +82,25 @@ final class MissionCommandTests: XCTestCase {
         seats: lead, dev
         lead: live, pane p1
         dev-1: starting
+        brief b1: accepted, lead, assignment 2, submission 3
+        task t1: pending, assignment 1
       """)
+    XCTAssertTrue(
+      OutputRenderer.missionStartText(.init(mission: mission(parent: nil), brief: "b1"))
+        .hasSuffix("The lead has the brief b1. Its result comes to your inbox."))
+    XCTAssertTrue(
+      OutputRenderer.missionStartText(
+        .init(mission: mission(parent: nil), brief: nil, warnings: [.init(code: "W", message: "slow\u{1b}")])
+      ).hasSuffix("The lead waits for you. Type into its pane.\nWarning: slow\\u{1B}"))
+    XCTAssertEqual(
+      OutputRenderer.missionAssignText(assigned),
+      "Started dev-1 with task t1\n  status: delivered\n  pane: \(assigned.target.pane.id)")
+    XCTAssertTrue(OutputRenderer.missionReportText(reported).hasPrefix("Sent the result as submission 1 of the brief b1"))
     XCTAssertEqual(
       OutputRenderer.missionLogText(log),
       """
       8  2026-12-28T00:00:00.000Z  mission.started  app
-      9  2026-12-28T00:00:00.000Z  member.started  lead  app
+      9  2026-12-28T00:00:00.000Z  task.read  lead  b1  app
       More events: use --after 9
       """)
     XCTAssertEqual(OutputRenderer.missionLogText(.init(id: "m1", events: [], next: nil)), "No events.")
@@ -71,6 +124,19 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: events).isValid)
     let body = events.replacingOccurrences(of: #""kind":"#, with: #""body":"text","kind":"#)
     XCTAssertFalse(try schema.validate(instance: body).isValid)
+    let started = MissionStartPayload(
+      mission: mission(parent: nil), brief: "b1", warnings: [.init(code: "W", message: "w")])
+    for text in [
+      try encoded("mission.start", started),
+      try encoded("mission.start", MissionStartPayload(mission: mission(parent: nil), brief: nil)),
+      try encoded("mission.assign", assigned), try encoded("mission.report", reported),
+      try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
+    ] {
+      XCTAssertTrue(try schema.validate(instance: text).isValid, text)
+      let extra = text.replacingOccurrences(of: #""data":{"#, with: #""data":{"extra":1,"#)
+      XCTAssertNotEqual(extra, text)
+      XCTAssertFalse(try schema.validate(instance: extra).isValid)
+    }
     let failure = CommandResponse(
       ok: false, command: "mission.status", schemaVersion: "prowl.cli.mission.status.v1",
       error: CommandError(code: CLIErrorCode.missionsDisabled, message: "off"))
@@ -86,13 +152,27 @@ final class MissionCommandTests: XCTestCase {
       members: [
         .init(name: "lead", seat: "lead", lead: true, state: .live, agentID: "a1", paneID: "p1"),
         .init(name: "dev-1", seat: "dev", lead: false, state: .starting, agentID: nil, paneID: nil),
+      ],
+      tasks: [
+        .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
+        .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
       ])
   }
+
+  private let assigned = MissionAssignPayload(
+    mission: "m1", member: "dev-1", started: true,
+    target: TabTarget(
+      worktree: .init(id: "/w", name: "w", path: "/w", rootPath: "/w", kind: "git"),
+      tab: .init(id: "T", title: "Tab", selected: true),
+      pane: .init(id: "P", title: "Pane", cwd: "/w", focused: false)), task: "t1", status: .delivered)
+
+  private let reported = MissionReportPayload(
+    mission: "m1", kind: .result, task: "b1", assignment: 1, submission: 1, outcome: .succeeded, replayed: false)
 
   private let log = MissionLogPayload(
     id: "m1",
     events: [
       .init(sequence: 8, time: "2026-12-28T00:00:00.000Z", actor: "app", kind: "mission.started", member: nil),
-      .init(sequence: 9, time: "2026-12-28T00:00:00.000Z", actor: "app", kind: "member.started", member: "lead"),
+      .init(sequence: 9, time: "2026-12-28T00:00:00.000Z", actor: "app", kind: "task.read", member: "lead", task: "b1"),
     ], next: 9)
 }

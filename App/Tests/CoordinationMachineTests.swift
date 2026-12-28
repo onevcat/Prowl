@@ -110,7 +110,7 @@ private struct Scenario: Decodable {
     try #require(
       names.isSuperset(of: [
         "delivery-states", "two-workers", "message-states", "two-tasks", "task-and-workflow", "resume",
-        "adjudicate", "inbox-states", "questions", "nudges",
+        "adjudicate", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start",
       ]))
     return files.sorted { $0.lastPathComponent < $1.lastPathComponent }
   }
@@ -693,6 +693,13 @@ extension CoordinationMachineTests {
       if scenario.trace == "nudges" {
         for count in 1...scenario.events.count {
           try NudgeTrace.play(roles: scenario.roles, steps: scenario.steps, events: scenario.events, count: count)
+        }
+        continue
+      }
+      if scenario.trace == "mission" {
+        for count in 1...scenario.events.count {
+          try await MissionTrace.play(
+            role: #require(scenario.roles.first), steps: scenario.steps, events: scenario.events, count: count)
         }
         continue
       }

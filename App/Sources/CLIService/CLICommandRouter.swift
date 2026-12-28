@@ -215,7 +215,7 @@ final class CLICommandRouter {
   ) async -> CommandResponse {
     switch envelope.command {
     case .create, .tab, .pane, .agentsDispatch, .agentsDispatchAbandon, .agentsResume, .workflow, .message, .inbox,
-      .task:
+      .task, .mission:
       return await CoordinationStore.$actor.withValue(actor(for: context)) {
         await handler.handle(envelope: envelope, context: context)
       }

@@ -15,6 +15,19 @@ struct DispatchTaskRequest {
   static let invalidParent = "The calling pane must hold the open task named by --serves."
 }
 
+/// A refusal that a caller of the handler can pass on.
+struct CommandFailure: Error {
+  let error: CommandError
+
+  init(_ code: String, _ message: String) {
+    error = CommandError(code: code, message: message)
+  }
+
+  init(_ error: CommandError) {
+    self.error = error
+  }
+}
+
 /// Dispatch binds an addressed task before typing or holding its pointer.
 @MainActor
 final class AgentDispatchCommandHandler: CommandHandler {
@@ -136,6 +149,31 @@ final class AgentDispatchCommandHandler: CommandHandler {
     return await dispatch(input: input, target: target, policy: policy)
   }
 
+  /// Gives a task of a Mission to a live member. Its agent can be new and not detected yet: then the line waits.
+  func assign(
+    _ target: TabResolvedTarget,
+    issue: () -> Result<AgentDispatchSnapshot, any Error>
+  ) async -> Result<AgentDispatchCommandPayload, CommandFailure> {
+    guard queue.delivering.insert(target.paneID).inserted else {
+      return .failure(.init(CLIErrorCode.dispatchTargetBusy, "Another input is being delivered to this pane."))
+    }
+    defer { queue.delivering.remove(target.paneID) }
+    let snapshot = conditionSnapshot(target)
+    let readiness = AgentInputReadiness.evaluate(snapshot) { nil }
+    guard readiness != .gone else {
+      return .failure(.init(CLIErrorCode.missionMemberUnavailable, "The pane of the member is gone."))
+    }
+    guard queue.messages(for: target.paneID).count < HeldMessageQueue.capacityPerTarget else {
+      return .failure(.init(CLIErrorCode.messageQueueFull, "The pane's delivery queue is full."))
+    }
+    switch issue() {
+    case .failure(let error): return .failure(MissionCommandHandler.failure(error))
+    case .success(let issued):
+      return await sendPointer(
+        issued, target: target, readiness: readiness, policy: .refuse, isMember: true)
+    }
+  }
+
   private func dispatch(
     input: DispatchInput, target: TabResolvedTarget, policy: AgentDraftPolicy
   ) async -> CommandResponse {
@@ -178,16 +216,28 @@ final class AgentDispatchCommandHandler: CommandHandler {
         message: "The dispatch could not be bound to the pane's current agent."
       )
     }
-    return await sendPointer(issued, target: target, readiness: readiness, policy: policy)
+    switch await sendPointer(issued, target: target, readiness: readiness, policy: policy) {
+    case .failure(let refusal): return failure(code: refusal.error.code, message: refusal.error.message)
+    case .success(let payload):
+      do {
+        return try CommandResponse(
+          ok: true, command: "agents.dispatch", schemaVersion: "prowl.cli.agents.dispatch.v1",
+          data: RawJSON(encoding: payload))
+      } catch {
+        return failure(code: CLIErrorCode.dispatchFailed, message: "Failed to encode the dispatch record.")
+      }
+    }
   }
 
   private func sendPointer(
-    _ issued: AgentDispatchSnapshot, target: TabResolvedTarget, readiness: AgentInputReadiness, policy: AgentDraftPolicy
-  ) async -> CommandResponse {
+    _ issued: AgentDispatchSnapshot, target: TabResolvedTarget, readiness: AgentInputReadiness,
+    policy: AgentDraftPolicy, isMember: Bool = false
+  ) async -> Result<AgentDispatchCommandPayload, CommandFailure> {
     let id = issued.record.id
     let silent = queue.silentNotices(for: target.paneID)
-    let pointer = AgentDispatchPrompt.pointer(id: id)
-    let line = InboxPointer.attaching(silent, to: pointer)
+    let pointer =
+      issued.binding?.task.map { AgentDispatchPrompt.pointer(id: id, task: $0) } ?? AgentDispatchPrompt.pointer(id: id)
+    let line = InboxPointer.attaching(silent, to: pointer) + queue.reminder(target.paneID)
     var replaced: AgentReplacedDraftPayload?
     var status = MessageDeliveryStatus.queued
     let destination = TabTarget(from: target)
@@ -205,41 +255,35 @@ final class AgentDispatchCommandHandler: CommandHandler {
       case .notSubmitted:
         queue.finishSilent(silent, submitted: false)
         cancelDispatch(id)
-        return failure(
-          code: CLIErrorCode.dispatchFailed,
-          message: "The task pointer may remain in the pane. Check it before retrying.")
+        return .failure(
+          .init(
+            CLIErrorCode.dispatchFailed, "The task pointer may remain in the pane. Check it before retrying."))
       }
     }
     if status == .queued {
       let current = conditionSnapshot(target)
-      guard !Task.isCancelled, current.isLive, current.agent != nil, current.agent?.remote == nil else {
+      guard !Task.isCancelled, current.isLive, current.agent != nil || isMember, current.agent?.remote == nil
+      else {
         cancelDispatch(id)
-        return failure(code: CLIErrorCode.dispatchFailed, message: "Task delivery was cancelled or the agent left.")
+        return .failure(.init(CLIErrorCode.dispatchFailed, "Task delivery was cancelled or the agent left."))
       }
       do {
         try queue.enqueue(
-          .init(id: id, sender: CoordinationStore.actor, target: target.paneID, text: pointer, isTask: true))
+          .init(
+            id: id, sender: CoordinationStore.actor, target: target.paneID, text: pointer, isTask: true,
+            waitsForAgent: isMember))
       } catch {
         cancelDispatch(id)
-        return failure(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
+        return .failure(.init(CLIErrorCode.messageQueueFull, "The pane's delivery queue is full."))
       }
     }
     guard case .pending(let record) = issued.payload(using: formatter) else {
-      return failure(code: CLIErrorCode.dispatchFailed, message: "The dispatch record is not pending.")
+      return .failure(.init(CLIErrorCode.dispatchFailed, "The dispatch record is not pending."))
     }
-    do {
-      return try CommandResponse(
-        ok: true,
-        command: "agents.dispatch",
-        schemaVersion: "prowl.cli.agents.dispatch.v1",
-        data: RawJSON(
-          encoding: AgentDispatchCommandPayload(
-            target: destination, dispatch: record, status: status, assignment: 1, replacedDraft: replaced,
-            queueReason: status == .queued ? queue.reason(for: destination) : nil))
-      )
-    } catch {
-      return failure(code: CLIErrorCode.dispatchFailed, message: "Failed to encode the dispatch record.")
-    }
+    return .success(
+      AgentDispatchCommandPayload(
+        target: destination, dispatch: record, status: status, assignment: 1, replacedDraft: replaced,
+        queueReason: status == .queued ? queue.reason(for: destination) : nil))
   }
 
   /// The receipt is reported with `prowl task done|fail` from inside the pane,

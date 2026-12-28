@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["person"],
+  "scripts": {
+    "person": {},
+    "lead": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "person", "current", ""],
+    ["type", "lead"],
+    ["report", "first"],
+    ["return", "first"],
+    ["report", "first"],
+    ["accept", "first"],
+    ["type", "lead"],
+    ["report", "second"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["bound", "first"],
+    ["completed", "first"],
+    ["returned", "first"],
+    ["task.delivered", "first"],
+    ["task.read", "first"],
+    ["completed", "first"],
+    ["accepted", "first"],
+    ["mission.completed", "mission"],
+    ["bound", "second"],
+    ["mission.started", "mission"],
+    ["completed", "second"]
+  ],
+  "restarts": {
+    "returned first": "The person returned a result, and the lead holds the brief again."
+  },
+  "receipts": {}
+}

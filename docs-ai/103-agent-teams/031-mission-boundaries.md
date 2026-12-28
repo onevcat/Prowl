@@ -20,7 +20,8 @@ side, each command works as before.
 2. The current pane of a member speaks for the member, also after its agent stopped. When the member
    starts again in a new pane, the earlier pane has its limits and none of its authority.
 3. A pane that an agent made speaks for that agent. When that agent is a member, the pane has its limits
-   and none of its authority: each checked command is refused there. An agent that a member starts in such
+   and none of its authority: each checked command is refused there. A shell of another agent starts no
+   Mission and settles no brief for the person. An agent that a member starts in such
    a pane does not get out of the limits of the member. Other agents do not reach such a pane.
 4. Another pane with an agent speaks for that agent. A pane with none is the person.
 5. Each other caller is unknown. It is not the person, and it does not reach a member.

@@ -81,6 +81,8 @@ final class AgentResumeCommandHandler: CommandHandler {
   private let dispatchesSettle: @MainActor (String) -> Bool
   /// True while a process of the gone agent (by ID) still runs: a closed pane does not end its agent at once.
   private let agentProcessRuns: @MainActor (String) -> Bool
+  /// True for a member of a Mission that is not closed. Its pane, its card and its place come from the Mission.
+  private let isMissionMember: @MainActor (String) throws -> Bool
   private let layoutReady: @MainActor () -> Bool
   private let clock: any Clock<Duration>
   /// In memory only, by agent ID: after a restart the record is gone and resumes as usual.
@@ -97,6 +99,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     settleDispatches: @escaping @MainActor (String) -> Void = { _ in },
     dispatchesSettle: @escaping @MainActor (String) -> Bool = { _ in false },
     agentProcessRuns: @escaping @MainActor (String) -> Bool = { _ in false },
+    isMissionMember: @escaping @MainActor (String) throws -> Bool = { _ in false },
     layoutReady: @escaping @MainActor () -> Bool = { true },
     clock: any Clock<Duration> = ContinuousClock()
   ) {
@@ -110,6 +113,7 @@ final class AgentResumeCommandHandler: CommandHandler {
     self.settleDispatches = settleDispatches
     self.dispatchesSettle = dispatchesSettle
     self.agentProcessRuns = agentProcessRuns
+    self.isMissionMember = isMissionMember
     self.layoutReady = layoutReady
     self.clock = clock
     records.resumeSettled = { [weak self] in self?.settleWithoutCaller($0) }
@@ -255,6 +259,12 @@ final class AgentResumeCommandHandler: CommandHandler {
             code: CLIErrorCode.agentNotFound,
             message: "No agent record has the ID '\(reference)'. Give the full ID or at least its first "
               + "\(AgentsResumeInput.minimumPrefixLength) characters."))
+      }
+      if try isMissionMember(record.id) {
+        return .refused(
+          failure(
+            code: CLIErrorCode.agentResumeUnsupported,
+            message: "The agent is a member of a Mission. This version of Prowl cannot resume a member yet."))
       }
       return .found(record)
     } catch {

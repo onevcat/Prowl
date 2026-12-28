@@ -274,16 +274,17 @@ final class MessageCommandHandler: CommandHandler {
       return .drop(cause: HeldMessageQueue.paneClosedCause)
     }
     let silent = message.isTask ? queue.silentNotices(for: message.target) : []
-    let line =
+    let text =
       message.isTask || message.recipient != nil
       ? InboxPointer.attaching(silent, to: message.text)
       : AgentMessageLine.render(sender: message.sender, body: message.text)
+    let line = text + queue.reminder(message.target)
     switch readiness(target, line) {
     case .gone: return .drop(cause: HeldMessageQueue.paneClosedCause)
     case .noAgent:
       // Resume observes the terminal before the reducer publishes the same agent.
       // Removal and exit callbacks still drop the queue synchronously.
-      return message.isRedelivery ? .hold : .drop(cause: HeldMessageQueue.agentGoneCause)
+      return message.isRedelivery || message.waitsForAgent ? .hold : .drop(cause: HeldMessageQueue.agentGoneCause)
     case .blocked, .inputRefused: return .hold
     case .ready: break
     }
