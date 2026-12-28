@@ -434,6 +434,16 @@ extension CoordinationStore {
     ).compactMap { UUID(uuidString: $0[0]) }
   }
 
+  /// The panes of workflow roles that count as live, the oldest first. One that starts has no pane ID.
+  func missionWorkflowPanes(of missionID: String) throws -> [(pane: MissionWorkflowPane, surfaceID: UUID?)] {
+    try database.run(
+      """
+      SELECT detail, surface_id FROM mission_panes
+      WHERE mission_id = ? AND member_id = '' AND state != 'ended' ORDER BY rowid
+      """, [missionID]
+    ).compactMap { row in MissionWorkflowPane(detail: row[0]).map { ($0, UUID(uuidString: row[1])) } }
+  }
+
   func missionPane(at surfaceID: UUID) throws -> MissionPane {
     let row = try database.run(
       "SELECT mission_id, member_id, detail FROM mission_panes WHERE surface_id = ?", [surfaceID.uuidString]

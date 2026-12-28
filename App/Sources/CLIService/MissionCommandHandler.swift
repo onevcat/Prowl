@@ -159,7 +159,10 @@ final class MissionCommandHandler: CommandHandler {
     case .memberLimit:
       CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) members, the maximum.")
     case .liveLimit:
-      CommandFailure(CLIErrorCode.missionLimit, "All Missions have \(MissionLimits.live) live members, the maximum.")
+      CommandFailure(
+        CLIErrorCode.missionLimit,
+        "All Missions together have \(MissionLimits.live) live panes, the maximum. This includes the panes of workflow "
+          + "roles, also after the end of their run. prowl mission status shows them. Close one that is not necessary.")
     case .parentNotDurable:
       CommandFailure(
         CLIErrorCode.missionParentNotDurable,
@@ -213,6 +216,12 @@ final class MissionCommandHandler: CommandHandler {
       },
       progress: try store.latestProgress(of: mission.id).map {
         .init(time: CoordinationStore.eventTime($0.time), text: $0.text)
+      },
+      workflowPanes: try store.missionWorkflowPanes(of: mission.id).map { pane, surfaceID in
+        .init(
+          runID: pane.runID.uuidString, role: pane.role,
+          member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
+          state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
       })
   }
 
