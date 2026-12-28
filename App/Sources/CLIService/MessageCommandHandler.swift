@@ -176,15 +176,10 @@ final class MessageCommandHandler: CommandHandler {
     guard let store = queue.store else {
       return failure(code: CLIErrorCode.messageFailed, message: "Coordination storage is unavailable in this instance.")
     }
-    let needsInbox =
-      "Tracking a reply requires two inboxes. Use ordinary prowl message without --ask for information."
     guard context.callerProcessID != nil, let caller = resolveCaller(context),
       let agent = store.inboxOwner(at: caller.surfaceID)
     else {
-      guard case .reply = action else { return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox) }
-      return failure(
-        code: CLIErrorCode.inboxContextRequired,
-        message: "Run this command in the pane of the agent that got the question. The person answers in the app.")
+      return failure(code: CLIErrorCode.inboxContextRequired, message: action.paneAdvice)
     }
     let sender = AgentMessageLine.sender(senderLabel(caller))
     do {
@@ -193,7 +188,7 @@ final class MessageCommandHandler: CommandHandler {
       case .ask(let pane, let task):
         let target = try resolveTarget(pane).get()
         guard let receiver = queue.inboxOwner(target.paneID) else {
-          return failure(code: CLIErrorCode.inboxContextRequired, message: needsInbox)
+          return failure(code: CLIErrorCode.inboxContextRequired, message: action.paneAdvice)
         }
         guard agent != receiver else {
           return failure(code: CLIErrorCode.invalidArgument, message: "An agent cannot ask itself.")
@@ -313,5 +308,17 @@ final class MessageCommandHandler: CommandHandler {
     CommandResponse(
       ok: false, command: "message", schemaVersion: "prowl.cli.message.v1",
       error: CommandError(code: code, message: message))
+  }
+}
+
+extension MessageInput.Question {
+  /// Tells a caller with no inbox where the command works.
+  fileprivate var paneAdvice: String {
+    switch self {
+    case .ask: "Tracking a reply requires two inboxes. Use ordinary prowl message without --ask for information."
+    case .reply: "Run this command in the pane of the agent that got the question. The person answers in the app."
+    case .forward: "Run this command in the pane of the agent that got the question."
+    case .withdraw: "Run this command in the pane of the agent that asked the question."
+    }
   }
 }
