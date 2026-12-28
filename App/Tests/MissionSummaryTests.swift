@@ -316,6 +316,8 @@ struct MissionSummaryTests {
     try fixture.store.bind(launch, to: reviewer, agentID: nil)
     fixture.store.memberActivity = { .init(isWorking: $0 == reviewer) }
     #expect(try summary(fixture, mission).reason == waits)
+    fixture.store.memberActivity = { .init(hasBackgroundWork: $0 == reviewer) }
+    #expect(try summary(fixture, mission).reason == waits)
     // The pane can stay open after the run.
     fixture.store.memberActivity = { _ in .init() }
     #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
