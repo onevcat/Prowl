@@ -1484,9 +1484,9 @@ struct ProwlApp: App {
       return await agentResumeHandler.resume(agentID)
     }
     if FeatureFlags.liveValue.missions {
-      terminalManager.needsYou.decide = { [weak taskHandler] input in
+      terminalManager.needsYou.decide = { [weak taskHandler] input, subject in
         guard let taskHandler else { return .other }
-        return await taskHandler.decideInApp(input)
+        return await taskHandler.decideInApp(input, about: subject)
       }
       terminalManager.needsYou.start()
     }

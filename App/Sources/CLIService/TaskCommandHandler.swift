@@ -178,11 +178,11 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   /// The answer of the person in the app. No command can give each of these answers.
-  func decideInApp(_ input: TaskInput) async -> NeedsYouFailure? {
+  func decideInApp(_ input: TaskInput, about subject: NeedsYouDecision.Subject) async -> NeedsYouFailure? {
     // The app makes all other values, so only the reason of the person can break a rule.
     guard input.validationErrorMessage == nil else { return .invalidText }
     do {
-      _ = try await settle(input, caller: .person, sender: TaskParty.person.stored, isInApp: true)
+      _ = try await settle(input, caller: .person, sender: TaskParty.person.stored, inApp: subject)
       return nil
     } catch {
       return NeedsYouFailure(error)
@@ -190,10 +190,10 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func settle(
-    _ input: TaskInput, caller: TaskParty, sender: String, isInApp: Bool = false
+    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject? = nil
   ) async throws -> AgentDispatchStore.TaskReviewResult {
     let result = try await queue.afterSubmission(input.id) { [self] in
-      try queue.deferringNotices { try decide(input, caller: caller, sender: sender, isInApp: isInApp) }
+      try queue.deferringNotices { try decide(input, caller: caller, sender: sender, inApp: subject) }
     }
     if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
       let pane = binding.surfaceID.uuidString
@@ -282,10 +282,10 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(
-    _ input: TaskInput, caller: TaskParty, sender: String, isInApp: Bool
+    _ input: TaskInput, caller: TaskParty, sender: String, inApp subject: NeedsYouDecision.Subject?
   ) throws -> AgentDispatchStore.TaskReviewResult {
     let result = try store.reviewTask(
-      input, party: caller, sender: sender, isInApp: isInApp, moveTarget: moveTarget
+      input, party: caller, sender: sender, inApp: subject, moveTarget: moveTarget
     ) { binding in
       guard available(binding) else {
         throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone

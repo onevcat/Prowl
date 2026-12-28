@@ -28,7 +28,7 @@ struct NeedsYouListTests {
 
   private func makeList(_ fixture: MissionTeamFixture) -> NeedsYouList {
     let list = NeedsYouList(store: fixture.store)
-    list.decide = { [unowned fixture] in await fixture.taskHandler?.decideInApp($0) ?? nil }
+    list.decide = { [unowned fixture] in await fixture.taskHandler?.decideInApp($0, about: $1) ?? nil }
     return list
   }
 
@@ -157,9 +157,8 @@ struct NeedsYouListTests {
     #expect(items.count == 1 && items[0].contains(task))
   }
 
-  /// The person is asked when the giver has no other party above it.
-  @Test func thePersonDecidesAboutATaskAtTheReturnLimit() async throws {
-    let team = try await makeTeam()
+  /// A task whose last result the lead does not accept after the limit, so the person got a question.
+  private func reachReturnLimit(_ team: Team) async throws -> (task: String, dev: UUID) {
     let task = try await team.fixture.assign("dev", "Write it", from: team.lead).task
     let dev = try team.fixture.pane(of: "dev-1", in: team.mission)
     for number in 1...3 {
@@ -168,6 +167,13 @@ struct NeedsYouListTests {
       try await team.fixture.decide(.return, task, assignment: number, submission: number, from: team.lead)
     }
     team.list.refresh()
+    return (task, dev)
+  }
+
+  /// The person is asked when the giver has no other party above it.
+  @Test func thePersonDecidesAboutATaskAtTheReturnLimit() async throws {
+    let team = try await makeTeam()
+    let (task, dev) = try await reachReturnLimit(team)
     let item = try #require(team.list.items.first)
     #expect(item.kind == .question(.returnLimit) && item.answers == [.cancel, .return, .accept])
     #expect(try await answer(.return, "One more time", team) == nil)
@@ -175,6 +181,28 @@ struct NeedsYouListTests {
     #expect(team.fixture.typed.last?.pane == dev)
     team.list.refresh()
     #expect(team.list.items.isEmpty)
+  }
+
+  /// The version of the task is the same, but the reason of the lead is a different one.
+  @Test(arguments: [NeedsYouAnswer.cancel, .return, .accept])
+  func anAnswerToAWithdrawnQuestionDoesNotDecideTheNextOne(decision: NeedsYouAnswer) async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    let (task, _) = try await reachReturnLimit(team)
+    let old = try #require(team.list.items.first)
+    let before = try store.dispatch(id: task)
+    _ = try store.withdrawQuestion(id: old.id, by: "lead")
+    try await team.fixture.decide(.return, task, assignment: 3, submission: 3, from: team.lead)
+    let new = try #require(try store.needsYou().first)
+    #expect(new.id != old.id && new.task == old.task)
+
+    // The list still shows the first question.
+    #expect(try await answer(decision, "Stop", team) == .changed)
+    #expect(try store.question(id: new.id).state == .open)
+    #expect(try store.dispatch(id: task) == before)
+    team.list.refresh()
+    #expect(try await answer(decision, "Stop", team) == nil)
+    #expect(try store.needsYou().isEmpty)
   }
 
   // MARK: - A Mission that stopped

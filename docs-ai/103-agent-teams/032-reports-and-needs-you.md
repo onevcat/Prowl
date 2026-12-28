@@ -86,6 +86,8 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
 - The app reads the query again after each commit of the store. No writer must tell the list about a change.
 - **An answer names the version that the person saw.** When the item changed or ended meanwhile, nothing is sent, also
   not as a message. The row stays with the text of the person until a click on "Dismiss".
+  For a question about the return limit this includes the ID of the question: the giver can withdraw it and ask again
+  about the same submission for a different reason.
 - The answers about a task use the handler of `prowl task`, and a text has the limits of `prowl message`, thus the same
   checks apply.
 - `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not

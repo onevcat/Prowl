@@ -15,7 +15,7 @@ final class NeedsYouList {
   /// All items, and the ones that the person did not get yet.
   var changed: (_ items: [NeedsYouItem], _ new: [NeedsYouItem]) -> Void = { _, _ in }
   /// Decides about a task as the person does, in the handler of `prowl task`.
-  var decide: (TaskInput) async -> NeedsYouFailure? = { _ in .other }
+  var decide: (TaskInput, NeedsYouDecision.Subject) async -> NeedsYouFailure? = { _, _ in .other }
 
   init(store: CoordinationStore?) {
     self.store = store
@@ -71,10 +71,11 @@ final class NeedsYouList {
       } catch {
         return NeedsYouFailure(error)
       }
-    case .task(let action, let task, let reason):
+    case .task(let action, let task, let subject, let reason):
       return await decide(
         TaskInput(
-          action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason))
+          action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason),
+        subject)
     }
   }
 }

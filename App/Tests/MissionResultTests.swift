@@ -395,7 +395,8 @@ struct MissionResultTests {
     let accept = TaskInput(action: .accept, id: team.task, assignment: 3, submission: 3)
     #expect(await team.fixture.run(accept, from: team.fixture.person).error?.code == CLIErrorCode.missionNotPermitted)
 
-    _ = try team.fixture.dispatches.reviewTask(accept, party: .person, isInApp: true, checkReturn: { _ in })
+    _ = try team.fixture.dispatches.reviewTask(
+      accept, party: .person, inApp: .question(second.id), checkReturn: { _ in })
     #expect(try store.dispatch(id: team.task)?.binding?.task?.decision == .accepted)
     #expect(try [first.id, second.id].map { try store.question(id: $0).state } == [.answered, .answered])
     for agent in ["root", "lead"] {

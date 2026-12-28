@@ -50,15 +50,23 @@ nonisolated enum NeedsYouAnswer: Equatable, Sendable {
 
 /// What the app sends for an answer.
 nonisolated enum NeedsYouDecision: Equatable, Sendable {
+  /// Why the person decides about a task. The giver can ask again about the same version for a different reason, so
+  /// the version does not identify the question.
+  enum Subject: Equatable, Sendable {
+    case result
+    case question(String)
+  }
+
   case text(question: String, String)
-  case task(TaskInput.Action, InboxItem.TaskVersion, reason: String?)
+  case task(TaskInput.Action, InboxItem.TaskVersion, Subject, reason: String?)
 
   init?(_ answer: NeedsYouAnswer, to item: NeedsYouItem, text: String) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard item.answers.contains(answer), !answer.needsText || !text.isEmpty else { return nil }
     func words(_ start: String) -> Self { .text(question: item.id, text.isEmpty ? start : start + "\n" + text) }
     func decide(_ action: TaskInput.Action) -> Self? {
-      item.task.map { .task(action, $0, reason: action == .return ? text : nil) }
+      let subject: Subject = if case .result = item.kind { .result } else { .question(item.id) }
+      return item.task.map { .task(action, $0, subject, reason: action == .return ? text : nil) }
     }
     let decision: Self? =
       switch answer {

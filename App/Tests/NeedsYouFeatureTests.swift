@@ -63,7 +63,7 @@ struct NeedsYouFeatureTests {
       $0.items = []
       $0.drafts = [:]
     }
-    #expect(sent.value == [.task(.return, .init(id: "t", assignment: 2, submission: 2), reason: "Add a test")])
+    #expect(sent.value == [.task(.return, .init(id: "t", assignment: 2, submission: 2), .result, reason: "Add a test")])
   }
 
   @Test func aSecondTapWaitsForTheFirstAnswer() async {
