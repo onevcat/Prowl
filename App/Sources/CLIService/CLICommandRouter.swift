@@ -26,6 +26,7 @@ final class CLICommandRouter {
   private let taskHandler: any CommandHandler
   private let inboxHandler: any CommandHandler
   private let eventsHandler: any CommandHandler
+  private let missionHandler: any CommandHandler
   private let messageHandler: any CommandHandler
   private let profilesHandler: any CommandHandler
   private let projectsHandler: any CommandHandler
@@ -63,6 +64,7 @@ final class CLICommandRouter {
     taskHandler: any CommandHandler = StubCommandHandler(command: "task"),
     inboxHandler: any CommandHandler = StubCommandHandler(command: "inbox"),
     eventsHandler: any CommandHandler = StubCommandHandler(command: "events"),
+    missionHandler: any CommandHandler = StubCommandHandler(command: "mission"),
     messageHandler: any CommandHandler = StubCommandHandler(command: "message"),
     profilesHandler: any CommandHandler = StubCommandHandler(command: "profiles"),
     projectsHandler: any CommandHandler = StubCommandHandler(command: "projects"),
@@ -95,6 +97,7 @@ final class CLICommandRouter {
     self.taskHandler = taskHandler
     self.inboxHandler = inboxHandler
     self.eventsHandler = eventsHandler
+    self.missionHandler = missionHandler
     self.messageHandler = messageHandler
     self.profilesHandler = profilesHandler
     self.projectsHandler = projectsHandler
@@ -173,6 +176,7 @@ final class CLICommandRouter {
     case .task: handler = taskHandler
     case .inbox: handler = inboxHandler
     case .eventsExport: handler = eventsHandler
+    case .mission: handler = missionHandler
     case .message: handler = messageHandler
     case .profiles, .profilesRuntimes, .profilesAdd, .profilesUpdate: handler = profilesHandler
     case .projectsSuggest, .projectsResolve, .projectsAdd, .foldersList: handler = projectsHandler

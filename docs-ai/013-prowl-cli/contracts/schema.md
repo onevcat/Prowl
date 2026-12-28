@@ -21,6 +21,8 @@ The bundle has one versioned success-or-error response schema for every wire com
 | `agents.dispatch-abandon` | `#/$defs/agentsDispatchAbandonResponse` |
 | `agents.wait` | `#/$defs/agentsWaitResponse` (errors may carry `#/$defs/agentsWaitErrorDetails`) |
 | `agents.resume` | `#/$defs/agentsResumeResponse` (errors may carry `#/$defs/agentsResumeErrorDetails`) |
+| `mission.status` (experimental) | `#/$defs/missionStatusResponse` |
+| `mission.log` (experimental) | `#/$defs/missionLogResponse` |
 | `message` (experimental) | `#/$defs/messageResponse` |
 | `profiles` | `#/$defs/profilesResponse` |
 | `profiles.runtimes` | `#/$defs/profilesRuntimesResponse` |

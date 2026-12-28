@@ -1410,6 +1410,40 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     XCTAssertEqual((error["details"] as? [String: Any])?["cause"] as? String, "execution_mode")
   }
 
+  // MARK: - mission
+
+  func testMissionStatusRoundTripsOverSocket() throws {
+    let mission = MissionStatus(
+      id: "m1", name: "Login", state: .running, created: "2026-12-28T00:00:00.000Z",
+      worktree: .init(id: "/w/", path: "/w/", root: "/r/", branch: "login"), parent: .init(agentID: nil),
+      seats: [.init(name: "lead", profileID: "p")],
+      members: [.init(name: "lead", seat: "lead", lead: true, state: .live, agentID: "a", paneID: "x")])
+    let response = try CommandResponse(
+      ok: true, command: "mission.status", schemaVersion: "prowl.cli.mission.status.v1",
+      data: RawJSON(encoding: MissionStatusPayload(missions: [mission])))
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "mission-status"), response: response,
+      args: ["mission", "status", "m1", "--no-color"])
+    XCTAssertEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .mission(.status("m1")) = envelope.command else { return XCTFail("Expected mission.status") }
+    XCTAssertTrue(result.stdout.contains("lead: live, pane x"), result.stdout)
+  }
+
+  func testMissionLogReportsThatMissionsAreOff() throws {
+    let response = CommandResponse(
+      ok: false, command: "mission.log", schemaVersion: "prowl.cli.mission.log.v1",
+      error: CommandError(code: CLIErrorCode.missionsDisabled, message: "Set PROWL_MISSIONS=1."))
+    let (requestData, result) = try runWithMockServer(
+      socketPath: temporarySocketPath(suffix: "mission-log"), response: response,
+      args: ["mission", "log", "m1", "--json"])
+    XCTAssertNotEqual(result.exitCode, 0)
+    let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: requestData)
+    guard case .mission(.log(let input)) = envelope.command else { return XCTFail("Expected mission.log") }
+    XCTAssertEqual(input, MissionLogInput(id: "m1"))
+    XCTAssertTrue(result.stdout.contains("MISSIONS_DISABLED"), result.stdout)
+  }
+
   // MARK: - projects and folders
 
   func testProjectsSuggestRoundTripsOverSocket() throws {

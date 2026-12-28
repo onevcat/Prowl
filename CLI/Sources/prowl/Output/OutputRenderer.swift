@@ -144,6 +144,18 @@ enum OutputRenderer {
         print(eventsText(payload))
         return
       }
+      if response.command == "mission.status", let data = response.data,
+         let payload = try? data.decode(as: MissionStatusPayload.self)
+      {
+        print(missionStatusText(payload))
+        return
+      }
+      if response.command == "mission.log", let data = response.data,
+         let payload = try? data.decode(as: MissionLogPayload.self)
+      {
+        print(missionLogText(payload))
+        return
+      }
       if response.command == "message", let receipt = try? response.data?.decode(as: QuestionReceipt.self) {
         print(questionText(receipt))
         return
@@ -644,6 +656,31 @@ enum OutputRenderer {
     if let commands = payload.commands { lines.append("Recorded commands: \(commands.count) (use --json)") }
     if let next = payload.next { lines.append("More events: use --after \(next)") }
     return lines.joined(separator: "\n")
+  }
+
+  static func missionStatusText(_ payload: MissionStatusPayload) -> String {
+    if payload.missions.isEmpty { return "No open Missions." }
+    return payload.missions.map { mission in
+      var lines = [
+        "\(mission.id)  \(mission.name) (\(mission.state.rawValue))",
+        "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
+        "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
+        "  seats: \(mission.seats.map(\.name).joined(separator: ", "))",
+      ]
+      lines += mission.members.map { member in
+        "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
+      }
+      return readableText(lines.joined(separator: "\n"))
+    }.joined(separator: "\n\n")
+  }
+
+  static func missionLogText(_ payload: MissionLogPayload) -> String {
+    var lines = payload.events.map { event in
+      "\(event.sequence)  \(event.time)  \(event.kind)" + (event.member.map { "  " + $0 } ?? "") + "  \(event.actor)"
+    }
+    if lines.isEmpty { lines = ["No events."] }
+    if let next = payload.next { lines.append("More events: use --after \(next)") }
+    return readableText(lines.joined(separator: "\n"))
   }
 
   static func messageText(_ payload: MessageCommandPayload) -> String {

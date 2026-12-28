@@ -537,7 +537,7 @@ release.
 
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| B1a | Mission core and ad hoc teams | L | A1a, A6b | Planned |
+| B1a | Mission core and ad hoc teams | L | A1a, A6b | [In progress, part 1 #PR](029-b1a-mission-core.md) |
 | B13a | The worktree guard | S–M | B1a, A1b | Planned |
 | B1b | Mission boundaries | M | B1a, A9 | Planned |
 | B1c | Member sessions | M | B1b | Planned |

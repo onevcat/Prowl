@@ -121,6 +121,12 @@ nonisolated public enum CLIErrorCode {
   // Events
   public static let eventsFailed = "EVENTS_FAILED"
 
+  // Missions
+  /// The experiment switch is off.
+  public static let missionsDisabled = "MISSIONS_DISABLED"
+  public static let missionNotFound = "MISSION_NOT_FOUND"
+  public static let missionFailed = "MISSION_FAILED"
+
   // Message
   /// The target already holds the maximum number of messages that wait for it.
   public static let messageQueueFull = "MESSAGE_QUEUE_FULL"

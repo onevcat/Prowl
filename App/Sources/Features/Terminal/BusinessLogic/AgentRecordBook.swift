@@ -241,12 +241,14 @@ final class AgentRecordBook {
   func surfaceClosed(_ surfaceID: UUID) {
     failResume(surfaceID: surfaceID, .paneClosed)
     retire(surfaceID, reason: .paneClosed)
+    store?.endMissionLaunch(at: surfaceID, reason: .paneClosed, pendingWrites: pendingWrites)
   }
 
   /// The launched agent ended and the pane stays.
   func agentEnded(_ surfaceID: UUID) {
     failResume(surfaceID: surfaceID, .agentExit)
     retire(surfaceID, reason: .agentExit)
+    store?.endMissionLaunch(at: surfaceID, reason: .agentExit, pendingWrites: pendingWrites)
   }
 
   /// Nil in a second instance, which cannot read the store.

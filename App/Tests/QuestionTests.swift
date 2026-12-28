@@ -32,10 +32,11 @@ struct QuestionTests {
       try store.database.run("DROP TABLE newer")
       try store.database.run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
       try store.database.run("DROP TABLE nudges")
+      try store.dropMissionTables()
       try store.database.run("PRAGMA user_version = 6")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["8"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
     #expect(try store.question(id: "q").state == .open)
     #expect(try store.unreadInbox(for: "b").first?.state == .delivered)
     #expect(try store.replyToQuestion(id: "q", by: "b", sender: "Bob", text: "Blue").state == .answered)
@@ -53,6 +54,7 @@ struct QuestionTests {
       try store.database.run("ALTER TABLE questions ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0")
       try store.database.run("UPDATE questions SET gate_id = ?", [reminder.id])
       try store.database.run("DROP TABLE nudges")
+      try store.dropMissionTables()
       try store.database.run("PRAGMA user_version = 7")
     }
     let store = try CoordinationStore(baseDirectory: root)
