@@ -866,7 +866,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-29 — [Coordination receipts](033-coordination-receipts.md) (#1336). Distinguish a submission from a
   decision and a buffered hook from current evidence.
-- 2026-12-29 — [Mission boundaries](031-mission-boundaries.md) (B1b). The policy table has the rows for a shell
+- 2026-12-29 — [Mission boundaries](031-mission-boundaries.md) (B1b, #1339). The policy table has the rows for a shell
   pane, a pane that a member made, and the CLI of the person.
 - 2026-12-28 — [B1a, part 1](029-b1a-mission-core.md) (#1338). The tables, the states, the limits and the
   registration of Missions, with `mission status` and `mission log`, behind a switch that is off. No command
