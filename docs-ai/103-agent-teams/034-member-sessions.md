@@ -41,7 +41,8 @@ has the commands.
   an unread message, the Codex member did the task and did not read the message. With the messages first, it read the
   message first in two runs. An agent that tried to read it in the closed pane, and was refused there, did not try again
   (one run). A refusal that told it to read the item again after the resume changed nothing (one run), so the text stays.
-  The item stays unread. Agents outside Missions keep the released order until onevcat decides.
+  The item stays unread. When the member is live again, an unread message that wakes it blocks a normal report of the
+  lead, which lists the open work. A member that is not live and a silent message are not in that check. Agents outside Missions keep the released order until onevcat decides.
 - **The worktree is the one of the Mission.** Members change the branch, so a resume compares the folder and its creation
   date, not the branch. An unknown date does not stop an explicit command.
 - **A resumed pane is not the member until its session reports.** It has the place and the limits of the member at once.
