@@ -355,6 +355,20 @@ nonisolated enum ProcessDetection {
     return result == Int32(size) ? info : nil
   }
 
+  /// The process ID of the leader of the session. The leader can be gone; its ID is not used again
+  /// while the session has a process.
+  static func sessionLeader(of pid: pid_t) -> pid_t? {
+    let leader = getsid(pid)
+    return leader > 1 ? leader : nil
+  }
+
+  /// The start of a process of any user, or nil when it ended. `processStartDate` cannot read the
+  /// `login` of a pane, which runs as root.
+  static func liveProcessStartDate(pid: pid_t) -> Date? {
+    guard let start = StartingShell.processes(KERN_PROC_PID, pid).first?.kp_proc.p_un.__p_starttime else { return nil }
+    return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
+  }
+
   /// The current working directory of a same-user process.
   static func currentDirectory(pid: pid_t) -> String? {
     var info = proc_vnodepathinfo()
