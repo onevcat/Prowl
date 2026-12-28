@@ -183,8 +183,10 @@ A shell pane that a member made belongs to the Mission here. Items that a member
 person did not look at do not prevent the close.
 
 There is no `--force`. The person can close a Mission that has open work in the app. Prowl then cancels its open tasks
-and its workflow runs, withdraws its questions, and closes its child Missions too. The parent agent gets one inbox item
-of the kind `mission_closed`, which wakes it.
+and its workflow runs, withdraws its questions, and closes its child Missions too.
+
+When the person closes the Mission of an agent, with this command or in the app, the agent gets one inbox item of the
+kind `mission_closed`, which wakes it.
 
 ## `prowl mission card`
 
@@ -202,7 +204,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
 | `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start` or `assign`, an agent that is not the lead uses `report`, or an agent that is not the parent uses `reply` |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
-| `MISSION_WORKTREE_IN_USE` | An open Mission holds the worktree, even when completed. Use `--new-worktree`, or have the person choose **Close Missions** in the app when archiving or deleting the worktree. This releases the worktree without removing it |
+| `MISSION_WORKTREE_IN_USE` | A Mission that is not closed holds the worktree, also when it is completed. Use `--new-worktree`, or close that Mission: its parent with `prowl mission close`, or the person with **Close Missions…** in the context menu of the worktree |
 | `MISSION_LIMIT` | The depth, the members of the Mission or the live members of the app are at the limit |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone |

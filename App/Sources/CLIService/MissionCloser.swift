@@ -121,12 +121,13 @@ struct MissionCloser {
     let scopes = try missions.map(scope)
     try tasks.closeMissions(missions.map(\.id), by: closer, actor: actor)
     scopes.flatMap(\.runs).forEach(cancelRun)
-    scopes.flatMap(\.panes).forEach { closePane($0.pane.id) }
+    for (pane, _) in scopes.flatMap(\.panes) { closePane(pane.id) }
     return scopes.flatMap(\.openPanes)
   }
 
   private static let advice =
-    "Settle it first, or close the Mission with this work in Prowl: Close Missions… in the context menu of its worktree."
+    "Settle it first, or close the Mission with this work in Prowl: Close Missions… in the context menu of the "
+    + "worktree."
 
   private static let agentAdvice =
     "Settle it first. Decide the brief (prowl task accept, return or cancel) and answer the questions to you "

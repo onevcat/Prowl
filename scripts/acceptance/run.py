@@ -1822,10 +1822,14 @@ def mission_effects(steps):
         elif op == "limit":
             require(tasks[args[0]] == "completed", args)
             questions.add(args[1])
+        elif op == "close":
+            require(completed and args, args)
+            events.append(["mission.closed", "mission"])
         elif op in ("refuse-accept", "stale", "abandon"):
             require(tasks[args[0]] == ("completed" if op == "refuse-accept" else "pending"), (op, args))
         else:
-            require(op in BOUNDARY_STEPS or op in ("end", "message", "read", "refused") and args
+            require(op in BOUNDARY_STEPS or op == "archive"
+                    or op in ("end", "message", "read", "refused", "refuse-close") and args
                     or op == "type" and args == ["lead"], (op, args))
         yield events
 
@@ -2123,6 +2127,12 @@ class MissionReplay(InboxCommands):
             error = self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
                                  error="MISSION_OPEN_WORK")
             self.check_open_work(error["details"]["open_work"], work)
+        elif op == "refuse-close":
+            role, *work = args
+            panes = self.app.run("list")["items"]
+            error = self.command(role, ["refusal", "mission", "close", self.mission], error="MISSION_OPEN_WORK")
+            self.check_open_work(error["details"]["open_work"], work)
+            require(len(self.app.run("list")["items"]) == len(panes), "A refused close changed a pane")
         elif op == "stale":
             alias, = args
             self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
@@ -2136,10 +2146,28 @@ class MissionReplay(InboxCommands):
                          error="MISSION_BOUNDARY")
         require(self.status()["tasks"] == before, "A refused command changed a task")
 
+    def close(self, role):
+        """The panes of the members close, and all other panes stay."""
+        members = {member["pane_id"] for member in self.status()["members"]}
+        others = {item["pane"]["id"] for item in self.app.run("list")["items"]} - members
+        result = self.ask(role, "", "mission", "close", self.mission)
+        require(set(result["panes"]) == members and not result["replayed"], result)
+        wait_for("The panes of the Mission did not close", lambda: {
+            item["pane"]["id"] for item in self.app.run("list")["items"]} == others)
+        again = self.ask(role, "", "mission", "close", self.mission)
+        require(again["replayed"] and not again["panes"], again)
+        mission = self.status()
+        require(mission["state"] == "closed" and all(m["state"] == "gone" for m in mission["members"]), mission)
+
     def action(self, op, *args):
         if op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
-        elif op in ("refused", "refuse-accept", "stale", "abandon"):
+        elif op == "close":
+            self.close(*args)
+        elif op == "archive":
+            # The closed Mission does not hold its worktree.
+            self.app.run("worktree", "archive", self.status()["worktree"]["path"])
+        elif op in ("refused", "refuse-accept", "refuse-close", "stale", "abandon"):
             self.refusal(op, *args)
         elif op == "end":
             self.end_turn(*args)
@@ -2279,7 +2307,7 @@ class MissionReplay(InboxCommands):
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         after = self.status()
-        require(after["state"] == ("completed" if before["state"] == "completed" else "interrupted"), after)
+        require(after["state"] == (before["state"] if before["state"] in ("completed", "closed") else "interrupted"), after)
         require(all(member["state"] == "gone" for member in after["members"]), after)
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
@@ -2606,7 +2634,7 @@ if __name__ == "__main__":
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
-             "forced-result", "boundaries", "merged-while-working"}.issubset(names), "Missing required scenarios")
+             "forced-result", "boundaries", "merged-while-working", "close-reopen"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

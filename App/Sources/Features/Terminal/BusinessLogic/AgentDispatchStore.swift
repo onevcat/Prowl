@@ -694,7 +694,7 @@ final class AgentDispatchStore {
   func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws {
     var closure = MissionClosure()
     try persist { closure = try $0.closeMissions(ids, by: closer, actor: actor) }
-    closure.cancelled.forEach { adopt($0) }
+    for snapshot in closure.cancelled { adopt(snapshot) }
     closure.notices.forEach(offerNotice)
   }
 

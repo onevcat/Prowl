@@ -149,8 +149,8 @@ final class MissionCommandHandler: CommandHandler {
         : "The Mission \(mission.id) uses this worktree. It is \(mission.state.rawValue)."
     }
     return users.joined(separator: " ")
-      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can choose "
-      + "Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
+      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can "
+      + "choose Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
   }
 
   private static func failure(_ refusal: MissionRefusal) -> CommandFailure {

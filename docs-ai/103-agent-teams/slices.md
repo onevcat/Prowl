@@ -543,7 +543,7 @@ release.
 | B1c | Member sessions | M | B1b | Planned |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | [In progress](032-reports-and-needs-you.md) |
 | B12 | Resume a tree after a restart | M | B1c, B2 | Planned |
-| B3a | Close and reopen | M | B1c, B2, B13a | Planned |
+| B3a | Close and reopen | M | B1c, B2, B13a | [In progress](035-close-and-reopen.md) |
 | B4a | Pause, wake breaker, blocked panes | M | B1c, B2 | Planned |
 | B5 | Mission summary and sidebar rows | M | B1c, B2 | Planned |
 | B8 | Reminders inside a Mission | M | B5 | Planned |

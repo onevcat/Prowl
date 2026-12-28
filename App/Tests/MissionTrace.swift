@@ -36,7 +36,7 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
+    "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive",
   ]
 
   let team: MissionTeamFixture
@@ -50,7 +50,7 @@ private final class MissionTracePlayer {
   var tasks: [String: HeldTask] = [:]
   /// The agents that ask and answer each question.
   var questions: [String: (asker: String, receiver: String)] = [:]
-  /// The members in a turn. The lead is always in one.
+  /// The members in a turn.
   var working: Set<UUID> = []
 
   init(role: String) throws {
@@ -106,7 +106,16 @@ private final class MissionTracePlayer {
       working.remove(try pane(step[1]))
       try team.store.turnEnded(for: agent(step[1]))
       // The party that passed a question up owes no answer.
-      #expect(try team.store.unreadInbox(for: agent(step[1])).allSatisfy { !$0.wake })
+      let unread = try team.store.unreadInbox(for: agent(step[1]))
+      #expect(!unread.contains { [.reminder, .noAnswer].contains($0.kind) })
+    case "close":
+      let members = try Set(team.store.missionMembers(of: mission).compactMap(\.pane))
+      protectWorkingPanes()
+      let closed = try await team.run(.close(id: mission), from: pane(step[1])).get(MissionClosePayload.self)
+      #expect(Set(closed.panes) == Set(members.map(\.uuidString)) && !closed.replayed)
+      #expect(members.isDisjoint(with: team.openPanes))
+      #expect(try team.store.missionMembers(of: mission).allSatisfy { $0.state == .gone })
+      #expect(try team.store.needsYou().isEmpty)
     default: try await playSilent(step)
     }
   }
@@ -125,6 +134,14 @@ private final class MissionTracePlayer {
       _ = try team.store.readInbox(id: try #require(ids[step[1]]), for: reader)
     case "refused":
       try expectOpenWork(step.dropFirst(), await sendResult())
+    case "refuse-close":
+      protectWorkingPanes()
+      let panes = team.openPanes
+      try expectOpenWork(step.dropFirst(2), await team.run(.close(id: mission), from: pane(step[1])))
+      #expect(team.openPanes == panes)
+    case "archive":
+      // The guard of the worktree asks for the open Missions.
+      #expect(try team.store.openMissions().isEmpty)
     case "refuse-accept", "stale", "abandon":
       let task = try #require(tasks[step[1]])
       let before = try team.tasks(mission)
@@ -239,6 +256,11 @@ private final class MissionTracePlayer {
     #expect(openWork(items) == names.sorted())
   }
 
+  /// As in the app, the close confirmation protects an agent in a turn.
+  private func protectWorkingPanes() {
+    team.protected = working.reduce(into: [:]) { $0[$1] = [.agentActive] }
+  }
+
   private func openWork(_ items: [MissionOpenWorkItem]?) -> [String]? {
     items?.map { item in
       "\(item.kind.rawValue) " + (item.member ?? ids.first { $0.value == item.id }?.key ?? item.id ?? "")
@@ -287,7 +309,7 @@ private final class MissionTracePlayer {
     let payload = try await team.read(id, from: team.pane(of: task.holder, in: mission))
     #expect(payload.assignment == task.assignment)
     #expect((payload.prompt == "Do " + alias) == !opened.contains(alias))
-    if task.holder != "lead" { working.insert(try pane(task.holder)) }
+    working.insert(try pane(task.holder))
   }
 
   private func submit(_ alias: String, isReport: Bool) async throws {
@@ -316,7 +338,8 @@ private final class MissionTracePlayer {
     for _ in 0..<2 {
       try team.restart()
       #expect(try log().prefix(events.count) == events[...])
-      #expect(try team.store.mission(id: mission)?.state == (state == .completed ? .completed : .interrupted))
+      let settled = [.completed, .closed].contains(state)
+      #expect(try team.store.mission(id: mission)?.state == (settled ? state : .interrupted))
       #expect(try team.store.missionMembers(of: mission).allSatisfy { $0.state == .gone })
       #expect(try team.store.needsYou() == needsYou)
       let after = try team.tasks(mission)
