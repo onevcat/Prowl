@@ -743,6 +743,10 @@ enum OutputRenderer {
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
       }
+      lines += mission.workflowPanes.map { pane in
+        "  workflow role \(pane.role): \(pane.state.rawValue)" + (pane.paneID.map { ", pane " + $0 } ?? "")
+          + ", run \(pane.runID)" + (pane.member.map { ", started by \($0)" } ?? "")
+      }
       lines += mission.tasks.map { task in
         "  \(task.brief ? "brief" : "task") \(task.id): \(task.decision?.rawValue ?? task.state.rawValue)"
           + (task.member.map { ", \($0)" } ?? "") + ", assignment \(task.assignment)"
