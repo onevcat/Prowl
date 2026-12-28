@@ -168,6 +168,8 @@ final class MissionCommandTests: XCTestCase {
         seats: lead, dev
         lead: live, pane p1
         dev-1: starting
+        workflow role reviewer: live, pane p2, run r1, started by dev-1
+        workflow role reviewer: starting, run r2
         brief b1: accepted, lead, assignment 2, submission 3
         task t1: pending, assignment 1
         progress (2026-12-28T00:00:00.000Z): Half
@@ -258,7 +260,12 @@ final class MissionCommandTests: XCTestCase {
       tasks: [
         .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
         .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
-      ], progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"))
+      ],
+      progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"),
+      workflowPanes: [
+        .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
+        .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
+      ])
   }
 
   private let assigned = MissionAssignPayload(
