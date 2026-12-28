@@ -28,7 +28,7 @@ nonisolated struct FeatureFlags: Equatable, Sendable {
 }
 
 extension FeatureFlags: DependencyKey {
-  static let liveValue = FeatureFlags(
+  nonisolated static let liveValue = FeatureFlags(
     environment: ProcessInfo.processInfo.environment, missionsEnabled: UserDefaults.standard.bool(forKey: missionsKey))
   // Workflow feature tests exercise the default UI; switch tests inject off.
   static let testValue = FeatureFlags(environment: ["PROWL_WORKFLOW_UI": "1"])
