@@ -135,6 +135,33 @@ public struct MissionStatusProgress: Codable, Sendable, Equatable {
   }
 }
 
+/// A pane that a workflow run of a member opened. It counts for the limit of live panes until it closes or its
+/// agent ends, also after the end of the run.
+public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
+  public let runID: String
+  public let role: String
+  /// The member that started the run.
+  public let member: String?
+  /// `starting` or `live`.
+  public let state: MissionMemberState
+  /// Absent while the pane starts.
+  public let paneID: String?
+
+  public init(runID: String, role: String, member: String?, state: MissionMemberState, paneID: String?) {
+    self.runID = runID
+    self.role = role
+    self.member = member
+    self.state = state
+    self.paneID = paneID
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case role, member, state
+    case runID = "run_id"
+    case paneID = "pane_id"
+  }
+}
+
 /// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
@@ -148,12 +175,14 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   /// The briefs and the tasks of the members, the oldest first.
   public let tasks: [MissionStatusTask]
   public let progress: MissionStatusProgress?
+  public let workflowPanes: [MissionStatusWorkflowPane]
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
-    tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil
+    tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil,
+    workflowPanes: [MissionStatusWorkflowPane] = []
   ) {
     self.id = id
     self.name = name
@@ -165,6 +194,12 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.members = members
     self.tasks = tasks
     self.progress = progress
+    self.workflowPanes = workflowPanes
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case id, name, state, created, worktree, parent, seats, members, tasks, progress
+    case workflowPanes = "workflow_panes"
   }
 }
 
