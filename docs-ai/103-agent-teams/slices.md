@@ -150,14 +150,16 @@ Invariants that layer 1 checks after each event of each scenario:
 | 5 — Team definitions in depth | Candidates, not a promise: a team travels with a repository and binds its seats on each Mac, a seat can have a charter, a workflow role can be a seat, the editor makes a team, and Prowl has bundled teams. Memory has its Settings list and the tidy workflow. The scope is decided again after release 3. | C2, C3c, C3d, C4, C6, D4–D6 | 3 slices |
 | At any time | — | A1c, A7, A8 | — |
 
-Estimated size, from the spike measurement (S about 800 changed lines, M about 2,000, L about
-3,700; about 30% of them product code): release 1 about 34,000 lines, release 2 about 27,000,
-release 3 about 21,000, release 4 about 19,000, release 5 about 18,000, and 122,000 in total.
-The error is large (one data point, of a CLI slice): expect 75,000 to 130,000 lines, of which
-20,000 to 35,000 are product code and more than half are tests. This is why the tests, and not
-a reading of the code, accept the work. These numbers give no dates. After the first live
-replay of release 1 (K3), the estimate is made again from what the slices of release 1 cost:
-their time, their rework, and the size of their tests.
+**Size.** The first estimate came from the spike (S about 800 changed lines, M about 2,000, L about
+3,700) and gave 34,000 lines for release 1. The real number is about 47,000 (additions and
+deletions of its PRs, with the follow-up fixes): 1.4 times the estimate. About 33% is product code,
+52% tests and scripts, and 16% documents and schemas. The follow-up PRs are about 4,000 of these lines.
+
+The other releases have the same slices as before, so their estimates are multiplied by 1.4: release
+2 about 37,000 lines, release 3 about 29,000, release 4 about 26,000, release 5 about 25,000, and
+164,000 in total with release 1. The error is still large: the slices of release 1 are mostly CLI and
+store work, and release 4 is mostly UI. More than half of the lines are tests. This is why the tests,
+and not a reading of the code, accept the work. These numbers give no dates.
 
 **The order of releases 3 and 4.** They have no slice in common and one dependency: the
 timers of B3b archive Missions, so B3b needs the records of D11b (a record of a saved team is
@@ -212,6 +214,12 @@ command is useful alone.
 [A1a-review]: 004-worktree-create.md
 [A1b-review]: 005-worktree-archive.md
 
+Follow-up PRs that belong to no single slice: submission notices
+([#1299](020-submission-notices.md)), review evidence ([#1304](021-review-evidence.md)), the decisions
+in the live run (#1308), and the fixes from the pre-release audit and
+the acceptance (#1333: drafts, the saved layout,
+and [resume from the notice](028-stopped-agents-notice.md#update-2026-12-27-resume-from-the-notice)).
+
 **Order.** T1 first: each later slice uses it. Then two lanes: A3 → A4a → A4b → A4c → A5a → A5b
 → A5c → A6b is the long chain; T2, A6a, and T3 run next to it. A1a, A1b, A2, and A9 are free.
 The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A5c → A6b.
@@ -222,6 +230,15 @@ The longest chain has 8 slices: A3 → A4a → A4b → A4c → A5a → A5b → A
 | K2 | The task loop | A4c | `task-and-workflow`, `two-tasks`, and `adjudicate` pass: several tasks on one pane, a workflow next to them, accept and return with versions. |
 | K3 | The first recording | T3 | A live run of `two-workers` is recorded and replaces the hand-written scenario. An agent no longer blocks for a result. |
 | G1 | Release 1 | A6b, T3, A1b, A9 | The full pack, the live run, and the list by hand. |
+
+**State.** K1, K2, and K3 passed. G1 passed: release 1 shipped in v2026.12.27, and onevcat confirmed
+the acceptance on 2026-12-28.
+
+- Scenario pack: `acceptance-daily` passed on `main` each day from 2026-12-24 to 2026-12-27.
+- Live: `make acceptance-live` passed with real agents before the release (#1333), and
+  [011](011-a6a-agent-resume.md#spike-2-resume-after-a-quit-of-the-app) has the second spike of A6a.
+- By hand: done by onevcat. It led to the resume buttons in the notice
+  ([028](028-stopped-agents-notice.md#update-2026-12-27-resume-from-the-notice)).
 
 **Acceptance of the release.**
 
