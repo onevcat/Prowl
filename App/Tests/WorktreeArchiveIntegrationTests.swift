@@ -455,6 +455,7 @@ struct WorktreeArchiveIntegrationTests {
     let result = await send(fixture, "topic", force: true)
     #expect(result.error?.code == CLIErrorCode.worktreeBusy)
     #expect(result.error?.message.contains("team") == true)
+    #expect(result.error?.message.contains("Close Missions") == true)
     #expect(
       try #require(result.error?.details).decode(as: WorktreeBusyDetails.self)
         == .init(reason: .mission, missionIDs: ["team"]))

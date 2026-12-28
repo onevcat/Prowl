@@ -25,7 +25,9 @@ final class MissionCommandHandler: CommandHandler {
       guard isEnabled else {
         throw CommandFailure(
           CLIErrorCode.missionsDisabled,
-          "Missions are an experiment and are off. Start a Debug build of Prowl with \(MissionSwitch.name)=1.")
+          "Missions are off. Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
+            + "Open Missions still protect their worktrees. If Prowl blocks an archive or deletion, "
+            + "the person can choose Close Missions in the app without removing the worktree.")
       }
       guard case .mission(let input) = envelope.command else {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a mission command.")

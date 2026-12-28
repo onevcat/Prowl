@@ -1,10 +1,10 @@
 # `prowl mission` (experimental)
 
-Missions are behind the experiment switch `PROWL_MISSIONS=1`, which only Debug builds read. With the switch
-off, each command fails with `MISSIONS_DISABLED` and names the variable. The rules are in
-[103.029](../../103-agent-teams/029-b1a-mission-core.md).
-
-Open Missions protect their worktrees even with the switch off. See [103.030](../../103-agent-teams/030-b13a-worktree-guard.md).
+Turn on **Enable Missions** in Settings > Advanced and restart Prowl. Only Debug builds also accept
+`PROWL_MISSIONS=1`. With the experiment off each command fails with `MISSIONS_DISABLED`. Existing
+Missions still protect their worktrees. The error explains how to turn the experiment back on and
+how the person can choose **Close Missions** when the app blocks an archive or deletion. See [103.030](../../103-agent-teams/030-b13a-worktree-guard.md)
+and [103.029](../../103-agent-teams/029-b1a-mission-core.md).
 
 ## `prowl mission status [<mission>]`
 

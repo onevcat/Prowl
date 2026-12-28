@@ -274,7 +274,9 @@ extension WorktreeCommandHandler {
     case .missionInUse(let ids):
       return CommandError(
         code: CLIErrorCode.worktreeBusy,
-        message: "Open Missions prevent the archive of \(name): \(ids.joined(separator: ", ")).",
+        message: "Open Missions prevent the archive of \(name): \(ids.joined(separator: ", ")). "
+          + "Even with Missions off, the person can choose Close Missions in the app's archive dialog. "
+          + "This releases the worktree without archiving it.",
         details: try? RawJSON(encoding: WorktreeBusyDetails(reason: .mission, missionIDs: ids)))
     case .missionCheckFailed:
       return CommandError(

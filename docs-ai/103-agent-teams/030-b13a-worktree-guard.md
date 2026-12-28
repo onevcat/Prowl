@@ -29,10 +29,13 @@ B3a owns ordinary close and reopen. B13b makes a new cleanup decision after the 
 
 ## Experiment switch
 
-Only Debug builds accept `PROWL_MISSIONS=1`. Release builds ignore the variable and do not
-read a saved preference. The root help does not list `mission`. An open Mission still protects
-its worktree even if the switch is off. The setting, root help and user documentation move to
-a separate PR for the person to decide on at K4. The guard does not depend on that decision.
+The K4 setting ships separately from the guard in #1340.
+In **Settings > Advanced > Experiments**, **Enable Missions** is off by default. The text
+says: “Open Missions keep their worktrees even if you turn this off.” and “Requires app
+restart.” The preference is local to this app, not a repository or a synced setting. The app
+reads it once at launch. In Debug builds only, `PROWL_MISSIONS=1` overrides it for the
+acceptance runner. If set to another value, the variable turns the experiment off in Debug.
+Release builds ignore the variable. Neither setting disables the worktree guard.
 
 ## Verification
 

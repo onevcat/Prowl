@@ -16,9 +16,9 @@ would be half of a command. The tests of part 1 use a temporary store and a smal
 
 ## The switch
 
-`PROWL_MISSIONS=1` in the environment turns Missions on, in a Debug build only. With the switch off each
-`prowl mission` command fails with `MISSIONS_DISABLED`, and the message names the variable. `prowl --help`
-does not list the command. The Release setting and user documentation are a separate decision at K4.
+In part 1 only a Debug build accepted `PROWL_MISSIONS=1`. [The K4 setting](030-b13a-worktree-guard.md#experiment-switch)
+adds the setting to Release builds. `prowl --help` lists the experiment even when it is off.
+With the switch off, each command fails with `MISSIONS_DISABLED` and points to the setting.
 
 The switch does not change the store. The migration and the restart rules always run.
 
