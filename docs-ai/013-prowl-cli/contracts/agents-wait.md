@@ -19,7 +19,7 @@ prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|repla
 prowl task read <id> [--json]
 prowl task accept <id> --assignment <n> --submission <s> [--json]
 prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
-prowl task move <id> --to <pane> --assignment <n> [--submission <s>] [--json]
+prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--json]
 prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]

@@ -45,6 +45,16 @@ has the commands.
   of the member either (`MissionCommandGuard`): the lead assigns, reviews and reports only after the confirmation.
 - **A new session gets its first task before the Mission runs again.** An `interrupted` Mission takes the task and stays
   `interrupted` until the lead has its pane. A launch that fails leaves it so.
+- **A dismissal is a state of the member and not its end.** It is in the body of the Mission, so the store keeps its
+  version. The member keeps its agent ID and can come back by its name. A seat never means a dismissed member, because the
+  lead decided to end its work.
+- **A dismissal is refused for open work, and `--force` always works.** Prowl ends the questions, cancels the tasks and
+  marks the member in this order. When one step fails, the same command continues. `--force` does not touch a Mission that
+  the member started: the person can decide its result, so a warning is sufficient.
+- **A submission is a reason for a session.** The lead can return it only to a member that has one, so `--resume` and
+  `--new` need no task then.
+- **`task move` starts no member.** A new member needs a place, a Profile and a folder that is trusted, and each of them can
+  fail after the task left its holder. The lead starts the member first.
 - **The parent agent hears about its lead one time**, also when the brief is submitted. It hears nothing for a completed
   Mission. The person sees the state in `mission status`, until part 2.
 

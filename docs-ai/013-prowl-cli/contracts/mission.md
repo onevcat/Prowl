@@ -31,7 +31,7 @@ any state. Any caller can read.
 - `state` is `starting`, `running`, `interrupted`, `completed` or `closed`.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
-- A member is `starting`, `live` or `gone`. `agent_id` is absent before its first launch, and `pane_id` is
+- A member is `starting`, `live`, `gone` or `dismissed`. `agent_id` is absent before its first launch, and `pane_id` is
   absent when the member is not live.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
@@ -89,7 +89,9 @@ in this worktree, with its seats. The team starts, and the person answers in the
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.
 - `--new` with a seat starts one more member (`dev-2`) and needs `--prompt`. The warning `MEMBER_GONE` names each
   member of the seat that is still gone.
-- `--prompt` is optional with `--resume` and `--new`. Without it the member must have open work. Only the person can
+- A seat never means a dismissed member. The name of that member brings it back with `--resume` or `--new`.
+- `--prompt` is optional with `--resume` and `--new`. Without it the member must have open work: a task, a question to
+  answer, a result to decide, or a submission that the lead can still return. Only the person can
   start the lead with nothing to do.
 - The parent and the person use the same options for `lead`. An `interrupted` Mission is `running` again when its
   lead has a pane.
@@ -110,6 +112,34 @@ the tasks that it names.
 
 `status` and `queue_reason` are those of `agents dispatch`. The task then uses `prowl task`: the member sends its
 result with `done` or `fail`, and the giver decides with `accept` or `return`.
+
+To give a task to a different member, the lead uses `prowl task move <id> --assignment <n> --to <seat or member>`. A seat
+means its one live member that does not hold the task. A move starts no member. A name that is also a pane handle, such
+as `p1`, means the pane.
+
+## `prowl mission dismiss <member> [--force]`
+
+The lead ends the work of a member. Its pane closes with no undo, and its place is free. It is refused with
+`MISSION_OPEN_WORK` while the member has open work, and `error.details.open_work` lists it:
+
+```json
+{ "open_work": [{ "kind": "task", "id": "…", "assignment": 1 }, { "kind": "question", "member": "dev-1", "id": "…" }, { "kind": "working", "member": "dev-1" }] }
+```
+
+- A `task` is one that the member holds, or the brief of a Mission that it started and must decide.
+- A submission that waits for the lead does not stop the command. A return of it then changes nothing
+  (`TASK_HOLDER_GONE`): bring the member back, move the task, or cancel it.
+- `--force` cancels the tasks that the member holds, ends the questions to it with `no_answer`, and closes the pane also
+  in the middle of a turn. It does not decide for the member: the warning `TASK_WITHOUT_GIVER` names each open brief that
+  it gave.
+- The questions that the member asked are withdrawn.
+- The lead cannot be dismissed.
+
+```json
+{ "mission": "…", "member": "dev-1", "cancelled": [], "unanswered": [], "replayed": false, "warnings": [] }
+```
+
+`cancelled` has task IDs and `unanswered` has question IDs. `replayed` is true when the member was dismissed before.
 
 ## `prowl mission report --kind result --summary <file or -> [--failed] [--task <id> --assignment <n>]`
 
@@ -134,12 +164,13 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `INVALID_ARGUMENT` | An option is wrong, or an agent starts a team without a brief |
 | `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, an agent made it, it is not a member, or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
-| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report`, its member ended, or Prowl did not confirm the resumed session there yet |
+| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign`, `dismiss` or `report`, its member ended, or Prowl did not confirm the resumed session there yet |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
 | `MISSION_WORKTREE_IN_USE` | A Mission that is not closed uses this worktree. A completed Mission is not closed, and this version cannot close one |
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
-| `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone, works while `--new` would close its pane, or has a pane without its agent |
+| `MISSION_OPEN_WORK` | The member has open work, so it cannot be dismissed without `--force` |
+| `MISSION_MEMBER_UNAVAILABLE` | The member is starting, gone or dismissed, works while `--new` would close its pane, or has a pane without its agent |
 | `TARGET_NOT_UNIQUE` | The seat has more than one member that fits |
 | `AGENT_RESUME_UNSUPPORTED`, `AGENT_RESUME_REFUSED`, `AGENT_RESUME_FAILED` | `--resume` failed, as in `agents resume` |
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
