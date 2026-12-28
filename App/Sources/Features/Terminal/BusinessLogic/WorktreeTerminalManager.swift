@@ -376,13 +376,17 @@ final class WorktreeTerminalManager {
   func launchPreparedAgentProfile(
     _ preparation: PreparedAgentProfileLaunch,
     in worktree: Worktree,
-    resuming agentID: String? = nil
+    resuming agentID: String? = nil,
+    restarting restartedID: String? = nil
   ) -> Result<LaunchedSurface, AgentProfileLaunchError> {
     let result = state(for: worktree).launchAgentProfile(preparation.context.request)
     switch result {
     case .success(let surface):
       if let agentID {
         agentRecords.resumeLaunched(agentID: agentID, surfaceID: surface.surfaceID)
+      } else if let restartedID {
+        agentRecords.restarted(
+          restartedID, preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
       } else {
         agentRecords.launched(preparation.context.request.plan, surfaceID: surface.surfaceID, in: worktree)
       }
@@ -756,7 +760,7 @@ final class WorktreeTerminalManager {
       _ = self?.refreshEvidenceEpoch(surfaceID: surfaceID)
     }
     agentDispatchStore.canResumeAgent = { [weak self] agentID in
-      self?.agentRecords.canResume(agentID) ?? false
+      self?.agentRecords.keepsDispatches(agentID) ?? false
     }
   }
 
@@ -945,7 +949,18 @@ final class WorktreeTerminalManager {
       actor: actor)
   }
 
+  /// The new session of a member takes the tasks that its last one lost. The agent gets them in one line with its
+  /// unread items when Prowl detects it.
+  func continueDispatches(agentID: String, target: TabResolvedTarget) -> AgentDispatchResumption {
+    let result = resumeAgentDispatches(agentID: agentID, target: target, actor: CoordinationStore.actor)
+    if let pane = UUID(uuidString: target.paneID) {
+      agentRecords.dispatchesMoved(to: pane, agentID: agentID, result.assignments)
+    }
+    return result
+  }
+
   /// The pane, its current evidence epoch, and its agent record: an interrupted task goes back to that agent.
+  /// A resumed member gets no task before its session is confirmed: the task would belong to no agent.
   func currentTaskBinding(
     _ target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
   ) throws -> AgentDispatchBinding {
@@ -957,9 +972,13 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
+    let agentID = agentRecords.agentID(surfaceID: surfaceID)
+    guard try agentDispatchStore.coordination?.awaitsMember(at: surfaceID, agentID: agentID) != true else {
+      throw AgentDispatchStoreError.bindingMissing
+    }
     return .init(
       surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, purpose: purpose,
-      agentID: agentRecords.agentID(surfaceID: surfaceID))
+      agentID: agentID)
   }
 
   /// Issues a record for an agent already running in `target` and binds it to the pane's
@@ -1557,6 +1576,12 @@ final class WorktreeTerminalManager {
 
   private func containsSurface(_ surfaceID: UUID) -> Bool {
     states.values.contains { $0.surfaceView(for: surfaceID) != nil }
+  }
+
+  /// Closes the pane of a member that gets a new session. Undo must not bring the earlier session back.
+  func closeReplacedPane(_ surfaceID: UUID) {
+    _ = states.values.first { $0.surfaceView(for: surfaceID) != nil }?
+      .closeSurface(id: surfaceID, confirmation: .skip, retainForUndo: false)
   }
 
   /// Whether the pane hosts a detected agent now; nil when no worktree has the pane.

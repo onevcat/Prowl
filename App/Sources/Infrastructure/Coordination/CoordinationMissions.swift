@@ -173,6 +173,7 @@ extension CoordinationStore {
             throw MissionRefusal.notFound
           }
           guard member.state == .gone else { throw MissionRefusal.memberNotGone }
+          try requireMemberPlace(in: missionID)
           (memberID, memberName) = (id, member.name)
         case .pane(let text): (memberID, detail) = (nil, text)
         }
@@ -199,7 +200,10 @@ extension CoordinationStore {
         "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
       try requireChange()
       try event("member.started", id: memberID, actor: Self.actor)
-      if mission.state == .starting, let state = try MissionMachine(state: mission.state).apply(.leadStarted) {
+      // The lead brings a new Mission to life, and one that a quit interrupted.
+      if launch.memberName == MissionSeat.lead, [.starting, .interrupted].contains(mission.state),
+        let state = try MissionMachine(state: mission.state).apply(.leadStarted)
+      {
         try setState(state, of: mission.id, actor: Self.actor)
       }
     }
@@ -231,9 +235,10 @@ extension CoordinationStore {
     }
   }
 
-  /// The pane closed or its agent ended. Other panes have no row.
+  /// The pane closed or its agent ended. Other panes have no row. `notifies` is false when the giver of the
+  /// tasks replaces the session itself.
   func endMissionLaunch(
-    at surfaceID: UUID, reason: AgentRecord.GoneReason, pendingWrites: CoordinationPendingWrites
+    at surfaceID: UUID, reason: AgentRecord.GoneReason, notifies: Bool = true, pendingWrites: CoordinationPendingWrites
   ) {
     pendingWrites.save(
       id: "mission-end:" + surfaceID.uuidString, onFailure: "Could not end a launch of a Mission."
@@ -243,13 +248,16 @@ extension CoordinationStore {
           "SELECT id, member_id FROM mission_panes WHERE surface_id = ? AND state = 'live'", [surfaceID.uuidString]
         ).first
       else { return }
-      try self.end(launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason)
+      try self.end(
+        launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason, notifies: notifies)
     }
   }
 
-  private func end(launchID: String, memberID: String?, reason: AgentRecord.GoneReason) throws {
+  private func end(
+    launchID: String, memberID: String?, reason: AgentRecord.GoneReason, notifies: Bool = true
+  ) throws {
     guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launchID]) == [["live"]] else { return }
-    let notices = try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? []
+    let notices = notifies ? try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? [] : []
     let files = notices.map { (notice: $0, name: UUID().uuidString) }
     // Each text is a file, and all notices commit with the end of the launch.
     func commit(_ remaining: ArraySlice<(notice: TaskNotice, name: String)>) throws {
@@ -277,12 +285,21 @@ extension CoordinationStore {
     guard live < MissionLimits.live else { throw MissionRefusal.liveLimit }
   }
 
+  /// A member that is gone gives its place to a different one, and needs a free place to come back.
+  private func requireMemberPlace(in missionID: String) throws {
+    let count = try database.run(
+      "SELECT count(*) FROM mission_panes WHERE mission_id = ? AND member_id != '' AND state != 'ended'", [missionID]
+    ).first?.first
+    guard let members = count.flatMap(Int.init) else { throw Failure.invalidRecord }
+    guard members < MissionLimits.members else { throw MissionRefusal.memberLimit }
+  }
+
   private func addMember(seat: String, to mission: MissionRecord) throws -> (id: String, name: String) {
     guard seat != MissionSeat.lead, mission.seats.contains(where: { $0.name == seat }) else {
       throw MissionRefusal.unknownSeat(seat)
     }
+    try requireMemberPlace(in: mission.id)
     let names = try database.run("SELECT name FROM mission_members WHERE mission_id = ?", [mission.id]).map { $0[0] }
-    guard names.count < MissionLimits.members else { throw MissionRefusal.memberLimit }
     var number = 1
     while names.contains("\(seat)-\(number)") { number += 1 }
     let (id, name) = (UUID().uuidString, "\(seat)-\(number)")
@@ -409,6 +426,13 @@ extension CoordinationStore {
     try missionMembers(where: "m.agent_id = ?", [agentID]).first
   }
 
+  /// A member has this pane, but Prowl did not confirm its agent there yet, as after a resume. `agentID` is the
+  /// confirmed one.
+  func awaitsMember(at pane: UUID, agentID: String?) throws -> Bool {
+    guard case .member(let member) = try missionPane(at: pane) else { return false }
+    return member.state == .live && member.pane == pane && member.agentID != agentID
+  }
+
   /// The members with their last launch.
   private func missionMembers(where condition: String, _ values: [String]) throws -> [MissionMember] {
     try database.run(
@@ -484,6 +508,14 @@ extension CoordinationStore {
   }
 
   // MARK: - Worktree
+
+  /// The refusals of a new pane for a Mission that has its worktree already. An unknown creation date does not stop
+  /// an explicit command.
+  func checkWorktree(_ worktree: Worktree, of mission: MissionRecord) throws {
+    let current = try currentWorktree(worktree)
+    guard mission.worktree.isSame(as: current) != false else { throw MissionRefusal.worktreeChanged }
+    if let refusal = worktreeRefusal(current) { throw refusal }
+  }
 
   /// Reads the folder now. `Worktree.createdAt` can be the change date, so it does not identify a worktree.
   private func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {

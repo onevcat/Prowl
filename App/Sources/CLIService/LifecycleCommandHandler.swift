@@ -31,6 +31,8 @@ struct CLIProfileLaunchRequest: Sendable, Equatable {
   var systemPromptFile: URL?
   /// The agent becomes a member of a Mission, so Prowl must be able to identify its commands.
   var startsMember = false
+  /// The agent record of a member that gets a new session. The launch starts no record of its own.
+  var restartedAgentID: String?
   /// Replaces the prompt that the plan was made with. The ID of a task is not known before the launch.
   var firstText: String?
 

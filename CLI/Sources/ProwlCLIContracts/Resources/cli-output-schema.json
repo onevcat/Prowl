@@ -1643,7 +1643,8 @@
                 "profile-deleted",
                 "runtime-changed",
                 "worktree-missing",
-                "worktree-changed"
+                "worktree-changed",
+                "mission-member"
               ]
             }
           }
@@ -4631,11 +4632,15 @@
         "member",
         "started",
         "target",
-        "task",
-        "assignment",
-        "status",
+        "continued",
         "warnings"
       ],
+      "dependentRequired": {
+        "task": ["assignment", "status"],
+        "assignment": ["task"],
+        "status": ["task"],
+        "queue_reason": ["status"]
+      },
       "if": {
         "required": [
           "queue_reason"
@@ -4658,6 +4663,9 @@
         "started": {
           "type": "boolean"
         },
+        "session": {
+          "enum": ["new", "resumed"]
+        },
         "target": {
           "$ref": "#/$defs/target"
         },
@@ -4676,6 +4684,12 @@
         },
         "queue_reason": {
           "const": "unconfirmed_input"
+        },
+        "continued": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "warnings": {
           "type": "array",
