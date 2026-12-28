@@ -14,7 +14,6 @@ extension MissionTeamCommands {
     var isResuming: @MainActor (String) -> Bool
     /// The last session did not lose its tasks completely yet.
     var isSettling: @MainActor (String) -> Bool
-    var isWorking: @MainActor (TabResolvedTarget) -> Bool
     var closePane: @MainActor (UUID) -> Void
     var clock: any Clock<Duration> = ContinuousClock()
   }
@@ -178,10 +177,12 @@ extension MissionTeamCommands {
   /// The place for the new session. A live member loses its pane first, but not in the middle of its work.
   private func free(_ member: MissionMember, agentID: String) async throws -> MissionLaunch {
     if member.state == .live, let pane = member.pane {
-      if let target = environment.resolvePane(pane), sessions.isWorking(target) {
+      let activity = store.activity(of: member)
+      if activity.isWorking || activity.hasBackgroundWork {
         throw CommandFailure(
           CLIErrorCode.missionMemberUnavailable,
-          "The member \(member.name) works now. Wait for the end of its turn, or send it a message.")
+          "The member \(member.name) \(activity.isWorking ? "works now" : "has a background job"). "
+            + "Wait for the end, or send it a message.")
       }
       // The giver does this itself, so it needs no notice about it.
       store.endMissionLaunch(at: pane, reason: .paneClosed, notifies: false, pendingWrites: tasks.pendingWrites)

@@ -31,8 +31,10 @@ has the commands.
   names `--new`. A new session has lost its context, and the lead must know this.
 - **No idle session.** Without a task in the command, the member must have open work: a task, a result to decide or a
   question. The exception is the person, who can start the lead and type.
-- **`--new` does not stop work.** It is refused while the member works. For a member that does not work, it closes the pane
-  without undo, because two sessions must not have one identity.
+- **`--new` does not stop work.** It is refused while the member works: its turn did not end, also when it waits for a
+  permission, or it has a background job. `mission dismiss` has the same check, and it is the one of a `result` report
+  (`CoordinationStore.memberActivity`). For a member that does not work, `--new` closes the pane without undo, because
+  two sessions must not have one identity.
 - **The command says what it did.** `started dev-2` and `dev-1 has a new session` are different results of a similar
   command. When a seat gets one more member while another one is gone, a warning tells how to bring that one back.
 - **A member that is gone has no place.** The limit of six counts starting and live members, as the limit of 20 does. So

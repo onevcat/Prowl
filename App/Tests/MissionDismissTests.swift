@@ -115,12 +115,28 @@ struct MissionDismissTests {
     let before = try team.tasks(mission)
     let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
     let error = await team.run(back, from: lead).error
-    #expect(error?.code == CLIErrorCode.taskHolderGone && error?.message.contains("--to <member>") == true)
+    #expect(error?.code == CLIErrorCode.taskHolderGone && error?.message.contains(
+      "prowl task move \(task) --assignment 1 --submission 1 --to <member>") == true)
     #expect(try team.tasks(mission) == before)
     // One more member of the seat takes the submission.
     #expect(try await team.assign("dev", "Two", from: lead).member == "dev-2")
     #expect(await move(task, to: "dev", submission: 1, from: lead) == nil)
     #expect(try team.tasks(mission).first { $0.id == task }?.member == "dev-2")
+  }
+
+  /// After its submission a member can wait for a permission in the same turn, or have a background job.
+  @Test(arguments: [MissionOpenWorkItem.Kind.working, .background], [true, false])
+  func workAfterTheSubmissionKeepsTheMember(kind: MissionOpenWorkItem.Kind, force: Bool) async throws {
+    let setup = try await start()
+    let (lead, dev) = (setup.lead, setup.dev)
+    await submit(setup.task, from: dev)
+    if kind == .working { team.working = [dev] } else { team.background = [dev] }
+    #expect(try openWork(await refusal("dev-1", from: lead)) == [.init(kind: kind, member: "dev-1")])
+    let new = await team.run(.assign(.init(target: "dev-1", prompt: "Two", session: .new)), from: lead)
+    #expect(new.error?.code == CLIErrorCode.missionMemberUnavailable && team.openPanes.contains(dev))
+    if !force { (team.working, team.background) = ([], []) }
+    _ = try await dismiss("dev-1", force: force, from: lead)
+    #expect(try state(of: "dev-1", in: setup.mission) == .dismissed && !team.openPanes.contains(dev))
   }
 
   @Test func aDismissedMemberComesBackOnlyByItsName() async throws {
@@ -192,6 +208,19 @@ struct MissionDismissTests {
     team.close(try team.pane(of: "dev-3", in: mission))
     #expect(await move(task, to: "dev-3", from: lead)?.code == CLIErrorCode.missionMemberUnavailable)
     #expect(await move(task, to: "dev-2", from: lead) == nil)
+    #expect(try team.tasks(mission).first { $0.id == task }?.member == "dev-2")
+  }
+
+  @Test func aSeatDoesNotMeanAMemberWhoseSessionIsNotConfirmed() async throws {
+    let setup = try await start()
+    let (mission, lead, task) = (setup.mission, setup.lead, setup.task)
+    for _ in 0..<2 { _ = try await team.reopen("dev", .new, "More", from: lead) }
+    team.close(try team.pane(of: "dev-3", in: mission))
+    team.isWaitingForAgent = true
+    _ = await team.run(.assign(.init(target: "dev-3", session: .resume)), from: lead)
+    #expect(try state(of: "dev-3", in: mission) == .live)
+    #expect(await move(task, to: "dev-3", from: lead)?.code == CLIErrorCode.missionMemberUnavailable)
+    #expect(await move(task, to: "dev", from: lead) == nil)
     #expect(try team.tasks(mission).first { $0.id == task }?.member == "dev-2")
   }
 

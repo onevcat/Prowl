@@ -31,7 +31,7 @@ extension MissionTeamCommands {
       let open =
         try (held + given).compactMap(Self.item)
         + store.openQuestions(to: agentID).map { .init(kind: .question, member: member.name, id: $0) }
-        + (isBusy(member, agentID: agentID) ? [.init(kind: .working, member: member.name)] : [])
+        + work(of: member, agentID: agentID).map { .init(kind: $0, member: member.name) }
       guard open.isEmpty else { throw Self.refusal(open, of: member) }
     }
     // The member is dismissed last, so the same command can continue after a failure.
@@ -59,10 +59,13 @@ extension MissionTeamCommands {
     return member
   }
 
-  /// A resumed pane has no confirmed agent yet, but the resume is work.
-  private func isBusy(_ member: MissionMember, agentID: String) -> Bool {
-    guard member.state == .live, let pane = member.pane else { return false }
-    return sessions.isResuming(agentID) || environment.resolvePane(pane).map(sessions.isWorking) == true
+  /// The work that a close of the pane would stop.
+  private func work(of member: MissionMember, agentID: String) -> [MissionOpenWorkItem.Kind] {
+    guard member.state == .live else { return [] }
+    let activity = store.activity(of: member)
+    // A resumed pane has no confirmed agent yet, but the resume is work.
+    return (activity.isWorking || sessions.isResuming(agentID) ? [.working] : [])
+      + (activity.hasBackgroundWork ? [.background] : [])
   }
 
   /// A submission is not one of them: its decision belongs to the giver.

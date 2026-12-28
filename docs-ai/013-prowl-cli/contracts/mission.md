@@ -122,7 +122,7 @@ the tasks that it names.
 result with `done` or `fail`, and the giver decides with `accept` or `return`.
 
 To give a task to a different member, the lead uses `prowl task move <id> --assignment <n> --to <seat or member>`. A seat
-means its one live member that does not hold the task. A move starts no member. A name that is also a pane handle, such
+means its one live member that does not hold the task and whose session is confirmed. A move starts no member. A name that is also a pane handle, such
 as `p1`, means the pane.
 
 ## `prowl mission dismiss <member> [--force]`
@@ -135,6 +135,8 @@ The lead ends the work of a member. Its pane closes with no undo, and its place 
 ```
 
 - A `task` is one that the member holds, or the brief of a Mission that it started and must decide.
+- `working` is a turn that did not end, also when the member waits for a permission, or a resume that is not complete.
+  `background` is a background job of the member.
 - A submission that waits for the lead does not stop the command. A return of it then changes nothing
   (`TASK_HOLDER_GONE`): bring the member back, move the task, or cancel it.
 - `--force` cancels the tasks that the member holds, ends the questions to it with `no_answer`, and closes the pane also

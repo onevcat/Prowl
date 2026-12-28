@@ -148,9 +148,12 @@ final class TaskCommandHandler: CommandHandler {
     guard let agentID = binding?.agentID, let member = try? store.coordination?.missionMember(agentID: agentID) else {
       return "The holder is gone. Use task move or task cancel."
     }
+    let version = [
+      binding?.task.map { "--assignment \($0.assignment)" }, binding?.task?.number.map { "--submission \($0)" },
+    ].compactMap(\.self).joined(separator: " ")
     return "The holder \(member.name) has no session, so nothing changed. Bring it back with "
       + "\(member.assignCommand) --resume and return the task again, give the task to a different member with "
-      + "prowl task move \(id) --to <member>, or use task cancel."
+      + "prowl task move \(id) \(version) --to <member>, or cancel it with prowl task cancel \(id) \(version)"
   }
 
   /// `--to` can name a seat or a member of the Mission of the task.
@@ -161,7 +164,9 @@ final class TaskCommandHandler: CommandHandler {
       throw CommandFailure(
         CLIErrorCode.invalidArgument, "This task belongs to no Mission. Use --to with a pane handle (pN) or pane UUID.")
     }
-    let member = try coordination.moveDestination(reference, in: mission, except: holder?.agentID)
+    let member = try coordination.moveDestination(reference, in: mission, except: holder?.agentID) { member in
+      member.pane.map { (try? moveTarget($0.uuidString)) != nil } == true
+    }
     guard member.state == .live, let pane = member.pane else { throw member.unavailable }
     do {
       return try moveTarget(pane.uuidString)
@@ -339,8 +344,11 @@ final class TaskCommandHandler: CommandHandler {
 }
 
 extension CoordinationStore {
-  /// The member that `task move --to` names. A seat means its one live member that does not hold the task.
-  func moveDestination(_ name: String, in missionID: String, except holder: String?) throws -> MissionMember {
+  /// The member that `task move --to` names. A seat means its one live member that does not hold the task
+  /// and that can take it: a member whose resumed session is not confirmed cannot.
+  func moveDestination(
+    _ name: String, in missionID: String, except holder: String?, canTake: (MissionMember) -> Bool
+  ) throws -> MissionMember {
     let members = try missionMembers(of: missionID)
     if let member = members.first(where: { $0.name == name }) { return member }
     guard try mission(id: missionID)?.seats.contains(where: { $0.name == name }) == true else {
@@ -352,11 +360,12 @@ extension CoordinationStore {
       throw CommandFailure(
         CLIErrorCode.missionMemberUnavailable, "The seat \(name) has no other live member. A move starts no member.")
     }
-    guard live.count == 1 else {
+    let ready = live.filter(canTake)
+    guard ready.count <= 1 else {
       throw CommandFailure(
         CLIErrorCode.targetNotUnique,
-        "The seat \(name) has more than one live member. Name one: \(live.map(\.name).joined(separator: ", ")).")
+        "The seat \(name) has more than one live member. Name one: \(ready.map(\.name).joined(separator: ", ")).")
     }
-    return member
+    return ready.first ?? member
   }
 }
