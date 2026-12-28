@@ -83,8 +83,7 @@
     ["mission.completed", "mission"]
   ],
   "restarts": {
-    "member.gone lead": "The lead is gone with an open brief. Its member still works.",
-    "member.dismissed dev-1": "A dismissed member stays dismissed after a restart, and its submission waits for the lead."
+    "member.gone lead": "The lead is gone with an open brief. Its member still works."
   },
   "receipts": {}
 }
