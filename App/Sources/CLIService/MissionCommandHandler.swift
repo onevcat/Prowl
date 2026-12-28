@@ -5,12 +5,12 @@ import ProwlCLIShared
 @MainActor
 final class MissionCommandHandler: CommandHandler {
   private let store: CoordinationStore?
-  private let isEnabled: Bool
+  private let flags: FeatureFlags
   private let team: MissionTeamCommands?
 
-  init(store: CoordinationStore?, isEnabled: Bool, team: MissionTeamCommands? = nil) {
+  init(store: CoordinationStore?, flags: FeatureFlags, team: MissionTeamCommands? = nil) {
     self.store = store
-    self.isEnabled = isEnabled
+    self.flags = flags
     self.team = team
   }
 
@@ -22,10 +22,11 @@ final class MissionCommandHandler: CommandHandler {
     let name = envelope.command.name
     let schema = "prowl.cli.\(name).v1"
     do {
-      guard isEnabled else {
+      guard flags.missions else {
+        let override = flags.missionsDisabledByEnvironment ? "Unset \(MissionSwitch.name) in the app environment. " : ""
         throw CommandFailure(
           CLIErrorCode.missionsDisabled,
-          "Missions are off. Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
+          "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
             + "Open Missions still protect their worktrees. If Prowl blocks an archive or deletion, "
             + "the person can choose Close Missions in the app without removing the worktree.")
       }

@@ -55,7 +55,8 @@ says: “Open Missions keep their worktrees even if you turn this off.” and �
 restart.” The preference is local to this app, not a repository or a synced setting. The app
 reads it once at launch. In Debug builds only, `PROWL_MISSIONS=1` overrides it for the
 acceptance runner. If set to another value, the variable turns the experiment off in Debug.
-Release builds ignore the variable. Neither setting disables the worktree guard.
+The disabled error then tells the caller to unset the variable before restarting Prowl.
+Release builds ignore the variable. The store rules above still apply.
 
 ## Verification
 

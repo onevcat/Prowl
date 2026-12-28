@@ -8,13 +8,17 @@ nonisolated struct FeatureFlags: Equatable, Sendable {
   /// A process keeps its choice until the next launch, like the workflow switch.
   static let missionsKey = "missionsEnabled"
   let missions: Bool
+  let missionsDisabledByEnvironment: Bool
 
   init(environment: [String: String], missionsEnabled: Bool = false) {
     workflowUI = environment["PROWL_WORKFLOW_UI"].map { $0 == "1" } ?? true
     #if DEBUG
-      missions = environment[MissionSwitch.name].map { $0 == "1" } ?? missionsEnabled
+      let override = environment[MissionSwitch.name].map { $0 == "1" }
+      missions = override ?? missionsEnabled
+      missionsDisabledByEnvironment = override == false
     #else
       missions = missionsEnabled
+      missionsDisabledByEnvironment = false
     #endif
   }
 

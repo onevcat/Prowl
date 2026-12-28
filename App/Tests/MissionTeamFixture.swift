@@ -315,7 +315,8 @@ final class MissionTeamFixture {
         report: { try await taskHandler.report($0, pane: $1) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
-      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team))
+      missionHandler: MissionCommandHandler(
+        store: store, flags: FeatureFlags(environment: [:], missionsEnabled: true), team: team))
   }
 
   private var messages: MessageCommandHandler?
