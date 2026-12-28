@@ -183,7 +183,7 @@ struct NeedsYouListTests {
     #expect(team.list.items.isEmpty)
   }
 
-  /// The version of the task is the same, but the reason of the lead is a different one.
+  /// The version of the task is the same in both questions, so only the ID of the question tells them apart.
   @Test(arguments: [NeedsYouAnswer.cancel, .return, .accept])
   func anAnswerToAWithdrawnQuestionDoesNotDecideTheNextOne(decision: NeedsYouAnswer) async throws {
     let team = try await makeTeam()
