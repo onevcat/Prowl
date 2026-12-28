@@ -28,7 +28,7 @@ extension CoordinationStore {
     ).last
   }
 
-  private func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
+  func dispatches(where condition: String, _ values: [String]) throws -> [AgentDispatchSnapshot] {
     try database.run("SELECT id FROM dispatches WHERE \(condition) ORDER BY rowid", values)
       .compactMap { try dispatch(id: $0[0]) }
   }
@@ -56,8 +56,34 @@ extension CoordinationStore {
     try setState(.completed, of: missionID, actor: actor)
   }
 
-  /// Records the first delivery or the first read of each assignment.
-  func missionTaskEvent(_ kind: String, id: String, actor: String) throws {
+  /// Records the first delivery or the first read of each assignment. A result that is older than the task becomes
+  /// void only here: a task that does not reach its member goes away, and the result then stays as it was.
+  func missionTaskEvent(_ kind: String, id: String, actor: String, at time: Date) throws -> VoidResult? {
+    var void: VoidResult?
+    var withdrawals: [TaskNotice] = []
+    try database.transaction {
+      try addTaskEvent(kind, id: id, actor: actor)
+      void = try resultBefore(taskID: id).flatMap { VoidResult(of: $0, at: time) }
+      if let void { withdrawals = try self.void(void) }
+    }
+    withdrawals.forEach(offerQuestion)
+    return void
+  }
+
+  /// The brief of the Mission, when it had its result before this task of a member.
+  private func resultBefore(taskID: String) throws -> AgentDispatchSnapshot? {
+    guard let task = try dispatch(id: taskID)?.binding?.task, let mission = task.mission, task.isBrief != true,
+      let brief = try currentBrief(of: mission), brief.record.state == .completed
+    else { return nil }
+    let isNewer = try database.run(
+      """
+      SELECT 1 FROM events WHERE record_id = ? AND kind = 'dispatch.bound' AND sequence >
+        (SELECT max(sequence) FROM events WHERE record_id = ? AND kind = 'dispatch.completed')
+      """, [taskID, brief.record.id])
+    return isNewer.isEmpty ? nil : brief
+  }
+
+  private func addTaskEvent(_ kind: String, id: String, actor: String) throws {
     let last = try database.run(
       """
       SELECT kind FROM events WHERE record_id = ?1 AND (kind = ?2 OR kind IN
