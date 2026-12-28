@@ -332,9 +332,7 @@ extension ProwlApp {
     }
     var dispatchID: String?
     func rollback(closing surfaceID: UUID?) {
-      if let missionPlace {
-        missions?.release(missionPlace, pendingWrites: terminalManager.agentDispatchStore.pendingWrites)
-      }
+      missionPlace?.release(pendingWrites: terminalManager.agentDispatchStore.pendingWrites)
       if let dispatchID { terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID) }
       if let surfaceID {
         reservations.release(surfaceID)
