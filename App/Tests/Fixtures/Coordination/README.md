@@ -130,6 +130,7 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `reports` sends questions up and answers down, and refuses a result for each kind of open work.
 - `forced-result` sends a result with open work, and gives new work after a result.
 - `boundaries` tries commands from inside and outside of the team.
+- `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
 
 | Step | Meaning |
 | --- | --- |
@@ -138,6 +139,9 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
 | `["accept", alias]`, `["return", alias]` | The giver decides. With a third item `parent`, the parent decides, and that answers the question of `limit`. |
+| `["close", member]` | The person closes the pane. The pending task of the member becomes `interrupted`, and the agent that gives work to it reads one notice. |
+| `["resume", member]` | That agent runs `mission assign <member> --resume`. The interrupted task comes back at the next assignment, with the results that arrived meanwhile. |
+| `["renew", alias, member]` | The lead gives a live member a new session with a new task. This is refused until the turn of the member ends. The last pane closes. |
 | `["end", role]` | The agent ends its turn. No reminder and no "no answer" can follow. |
 | `["ask", question]`, `["reply", question]` | The lead asks its parent, and the parent answers. Each one arrives as one line. |
 | `["forward", question, up]` | The parent passes the question to the person as `up`. |

@@ -103,7 +103,9 @@ nonisolated enum MissionSpeakerPolicy {
   ) -> MissionBoundaryRefusal? {
     if sender.membership != nil, !isItself {
       return .init(
-        message: "This pane belongs to a member of a Mission. Run the command in the current pane of the member itself."
+        message:
+          "This pane belongs to a member of a Mission. Run the command in the current pane of the member itself. "
+          + "After a resume, Prowl must first confirm the session there. Try again in a moment."
       )
     }
     switch action {

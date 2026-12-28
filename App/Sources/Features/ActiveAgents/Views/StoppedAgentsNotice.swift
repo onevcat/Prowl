@@ -150,6 +150,7 @@ private struct StoppedAgentRow: View {
             .font(.caption)
             .foregroundStyle(.orange)
             .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
         }
       }
       Spacer(minLength: 8)

@@ -869,6 +869,8 @@ Mission runs normally; a drill-down does not leave the view.
 
 - 2026-12-29 — [The Mission summary](036-mission-summary.md) (B5, part 1). `mission status` has the state and the line that
   each surface will show. A task at the return limit is not a problem.
+- 2026-12-29 — [Member sessions, part 1](034-member-sessions.md) (#1345, B1c). `mission assign --resume | --new` for a member and
+  for the lead. A member that is gone keeps its tasks and gives its place among the six away.
 - 2026-12-29 — [Reports and Needs You](032-reports-and-needs-you.md) (B2, #1344). The lead reports progress and questions,
   and the tree of Missions gives the next party. Requests move to B4b.
 - 2026-12-29 — [A process that left the process tree](031-mission-boundaries.md#a-process-that-left-the-process-tree).

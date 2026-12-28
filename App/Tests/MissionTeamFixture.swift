@@ -31,6 +31,9 @@ final class MissionTeamFixture {
   var holdsPreparations = false
   private var preparations: [CheckedContinuation<Bool, Never>] = []
   private(set) var launches: [CLIProfileLaunchRequest] = []
+  /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
+  var isWaitingForAgent = false
+  var working: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
@@ -113,8 +116,13 @@ final class MissionTeamFixture {
 
   private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
     store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
+    if reason == .paneClosed { dispatches.surfaceClosed(surfaceID: pane) }
     guard let index = agents.firstIndex(where: { $0.pane == pane }) else { return }
-    if let id = agents[index].agentID { store.locateInbox(agentID: id, at: nil) }
+    if let id = agents[index].agentID {
+      if reason == .agentExit { dispatches.agentEnded(agentID: id) }
+      try? store.retireAgent(id: id, reason: reason)
+      store.locateInbox(agentID: id, at: nil)
+    }
     if reason == .paneClosed { agents.remove(at: index) } else { agents[index].agentID = nil }
   }
 
@@ -142,6 +150,30 @@ final class MissionTeamFixture {
 
   func assign(_ target: String, _ prompt: String, from pane: UUID) async throws -> MissionAssignPayload {
     try await run(.assign(.init(target: target, prompt: prompt)), from: pane).get(MissionAssignPayload.self)
+  }
+
+  func assignTask(_ target: String, _ prompt: String, from pane: UUID) async throws -> String {
+    try #require(try await assign(target, prompt, from: pane).task)
+  }
+
+  /// Gives a member a session. The parent and the person name the Mission.
+  func reopen(
+    _ target: String, _ session: MissionAssignInput.Session, _ prompt: String? = nil, mission: String? = nil,
+    from pane: UUID
+  ) async throws -> MissionAssignPayload {
+    let input = MissionAssignInput(target: target, mission: mission, prompt: prompt, session: session)
+    let payload = try await run(.assign(input), from: pane).get(MissionAssignPayload.self)
+    await queue.flushAll()
+    return payload
+  }
+
+  /// An open task of the agent in the pane, without a line about it.
+  func holdTask(in pane: UUID, from giver: UUID) throws -> String {
+    try CoordinationStore.$actor.withValue("pane:" + giver.uuidString) {
+      let id = try dispatches.issue(taskBody: "review", notify: false).record.id
+      try dispatches.bind(dispatchID: id, binding: binding(target(worktrees[0], pane: pane.uuidString)))
+      return id
+    }
   }
 
   func report(_ summary: String, from pane: UUID) async throws -> MissionReportPayload {
@@ -270,6 +302,7 @@ final class MissionTeamFixture {
   }
 
   private func connect() {
+    dispatches.canResumeAgent = { [unowned self] in (try? store.openMissionMember(agentID: $0)) != nil }
     dispatches.liveAgentID = { [unowned self] in agentID($0) }
     dispatches.offerNotice = { [weak queue] in queue?.offerNotice($0) }
     store.offerQuestion = { [weak queue] in queue?.offerNotice($0) }
@@ -284,7 +317,13 @@ final class MissionTeamFixture {
     self.missionGuard = missionGuard
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
-      moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
+      moveTarget: { [unowned self] in
+        let binding = try binding(target(worktrees[0], pane: $0))
+        guard try !store.awaitsMember(at: binding.surfaceID, agentID: binding.agentID) else {
+          throw TaskReviewFailure.invalidTarget
+        }
+        return binding
+      },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       isPerson: { (try? missionGuard.caller($0)) == .person })
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
@@ -324,7 +363,17 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock),
+      sessions: .init(
+        resume: { [unowned self] in
+          _ = $2
+          return await resume($0.agentID, member: $1)
+        },
+        agentID: { [unowned self] in agentID($0) },
+        isResuming: { [unowned self] in waiting[$0] != nil },
+        isSettling: { [unowned self] in dispatches.isSettlingLoss(agentID: $0) },
+        isWorking: { [unowned self] target in working.contains { $0.uuidString == target.paneID } },
+        closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
       missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
@@ -344,6 +393,17 @@ final class MissionTeamFixture {
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
         let pane = UUID()
+        if let resume = request.resume {
+          waiting[resume.agentID] = pane
+          agents.append((pane, nil))
+          return .success(target(worktrees[0], pane: pane.uuidString))
+        }
+        if let id = request.restartedAgentID {
+          guard (try? restart(id, in: pane, newRuntime: profile.runtime.rawValue)) != nil else {
+            return .failure(.createFailed("No record"))
+          }
+          return .success(target(worktrees[0], pane: pane.uuidString))
+        }
         let name = request.firstText?.contains("You are dev") == true ? "dev" : "lead"
         if fault == .noRecord {
           agents.append((pane, nil))
@@ -363,7 +423,65 @@ final class MissionTeamFixture {
         guard fault != .bindTask else { throw AgentDispatchStoreError.storageFailed }
         try dispatches.bind(dispatchID: id, binding: binding(target))
       },
-      agentID: { [unowned self] in agentID($0) })
+      agentID: { [unowned self] in agentID($0) },
+      continueTasks: { [unowned self] id, target in
+        (try? continueTasks(of: id, at: target)) ?? .init(isListComplete: false)
+      })
+  }
+
+  // MARK: - Sessions
+
+  /// The panes of resumes that wait for their agent, by agent ID.
+  private var waiting: [String: UUID] = [:]
+
+  /// The record of a gone agent is live again in the pane.
+  private func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
+    try store.resumeAgent(
+      id: id, lastPane: pane.uuidString, worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
+      newRuntime: newRuntime, actor: "app")
+    store.locateInbox(agentID: id, at: pane)
+    agents.removeAll { $0.pane == pane }
+    agents.append((pane, id))
+  }
+
+  /// As in the app: the interrupted tasks move, and one line has them with the unread items.
+  private func continueTasks(of id: String, at target: TabResolvedTarget) throws -> AgentDispatchResumption {
+    let pane = try #require(UUID(uuidString: target.paneID))
+    let result = dispatches.resumeDispatches(to: try binding(target), actor: "app")
+    try queue.restoreInbox(id, at: pane, moved: result.assignments)
+    return result
+  }
+
+  /// Stands in for `AgentResumeCommandHandler`, which has its own tests.
+  private func resume(_ id: String, member: AgentResumeCommandHandler.MemberLaunch) async -> CommandResponse {
+    func refused(_ code: String) -> CommandResponse {
+      CommandResponse(ok: false, command: "agents.resume", schemaVersion: "", error: .init(code: code, message: code))
+    }
+    while dispatches.isSettlingLoss(agentID: id) { try? await Task.sleep(for: .milliseconds(20)) }
+    if waiting[id] == nil {
+      guard case .ready(let worktree) = member.worktree() else { return refused("WORKTREE") }
+      guard AgentRuntimeAdapterRegistry.canResume(profile.runtime) else {
+        return refused(CLIErrorCode.agentResumeUnsupported)
+      }
+      guard case .success = await member.launch(profile, worktree, .init(agentID: id, sessionID: "session")) else {
+        return refused("LAUNCH")
+      }
+    }
+    guard let pane = waiting[id], !isWaitingForAgent else { return refused(CLIErrorCode.agentResumeFailed) }
+    waiting[id] = nil
+    do {
+      try restart(id, in: pane)
+      let result = try continueTasks(of: id, at: target(worktrees[0], pane: pane.uuidString))
+      return CommandResponse(
+        ok: true, command: "agents.resume", schemaVersion: "",
+        data: try RawJSON(
+          encoding: AgentsResumePayload(
+            agentID: id, pane: .init(id: pane.uuidString, handle: nil), runtime: profile.runtime.rawValue,
+            sessionID: "session", profile: .init(id: profile.id.uuidString, name: profile.name),
+            dispatchIDs: result.moved)))
+    } catch {
+      return refused("RECORD")
+    }
   }
 
   private func makeNewWorktree() -> CommandResponse {

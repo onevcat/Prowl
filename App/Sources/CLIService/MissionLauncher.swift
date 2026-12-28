@@ -14,11 +14,22 @@ final class MissionLauncher {
     var rollback: @MainActor (TabResolvedTarget) -> Void
     var bindTask: @MainActor (String, TabResolvedTarget) throws -> Void
     var agentID: @MainActor (UUID) -> String?
+    /// Gives the open tasks of a member (by agent ID) to its new session.
+    var continueTasks: @MainActor (String, TabResolvedTarget) -> AgentDispatchResumption
+  }
+
+  enum Session {
+    case first
+    /// The member keeps its agent ID, and so its tasks and its inbox.
+    case new(agentID: String)
+    /// The caller waits until the pane hosts the agent, and then moves the tasks.
+    case resume(CLIProfileResume)
   }
 
   struct Launched {
     let target: TabResolvedTarget
     let task: AgentDispatchSnapshot?
+    var continued: [String] = []
     let warnings: [MissionWarning]
   }
 
@@ -40,6 +51,7 @@ final class MissionLauncher {
     let member: MissionCard.Member
     let profile: AgentProfile
     let worktree: TabResolvedTarget
+    var session = Session.first
     /// Evaluated after the preparation, because the open brief can change meanwhile.
     var task: (() throws -> (AgentDispatchStore.MissionTask, body: String))?
   }
@@ -54,11 +66,21 @@ final class MissionLauncher {
         mission: request.mission, member: request.member,
         protocolText: try request.mission.protocolBody.map(store.readBody))
       let isInSystemPrompt = AgentProfileLaunchPlanner.acceptsSystemPromptFile(request.profile)
-      let hasFirstText = request.task != nil || !isInSystemPrompt
+      var resume: CLIProfileResume?
+      var restartedID: String?
+      switch request.session {
+      case .first: break
+      case .new(let agentID): restartedID = agentID
+      case .resume(let value): resume = value
+      }
+      // A session that continues has the card already.
+      let hasFirstText = resume == nil && (request.task != nil || !isInSystemPrompt)
       var launch = CLIProfileLaunchRequest(
         resource: .tab, target: request.worktree, profile: request.profile,
-        prompt: hasFirstText ? Self.placeholder : nil, path: nil, direction: nil, background: true, dispatchID: nil)
+        prompt: hasFirstText ? Self.placeholder : nil, path: nil, direction: nil, background: true, dispatchID: nil,
+        resume: resume)
       launch.startsMember = true
+      launch.restartedAgentID = restartedID
       if isInSystemPrompt {
         launch.systemPromptFile = try store.writeMissionCard(
           card, missionID: request.mission.id, member: request.member.name)
@@ -72,7 +94,8 @@ final class MissionLauncher {
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
         let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }
-        let texts = [isInSystemPrompt ? nil : card, pointer ?? (isInSystemPrompt ? nil : Self.wait)]
+        let wait = restartedID == nil ? Self.wait : Self.waitForOpenTasks
+        let texts = [isInSystemPrompt ? nil : card, pointer ?? (isInSystemPrompt ? nil : wait)]
         launch.firstText = texts.compactMap(\.self).joined(separator: "\n\n---\n")
       }
       let opened = try environment.launch(launch).get()
@@ -80,11 +103,14 @@ final class MissionLauncher {
       target = opened
       guard let pane = UUID(uuidString: opened.paneID) else { throw MissionRefusal.launchEnded }
       if let task { try environment.bindTask(task.record.id, opened) }
-      try store.bind(request.place, to: pane, agentID: environment.agentID(pane))
+      // The record of a resumed agent becomes live only when its session reports from the pane.
+      try store.bind(request.place, to: pane, agentID: resume?.agentID ?? environment.agentID(pane))
       if let task { queue.taskDelivered(task.record.id, to: opened.paneID) }
-      return Launched(
-        target: opened, task: task,
-        warnings: launch.preparedLaunch?.warnings.map { .init(code: $0.code.rawValue, message: $0.message) } ?? [])
+      var warnings =
+        launch.preparedLaunch?.warnings.map { MissionWarning(code: $0.code.rawValue, message: $0.message) } ?? []
+      let continued = restartedID.map { environment.continueTasks($0, opened) } ?? .init()
+      if !continued.isComplete { warnings.append(Self.tasksNotMoved(continued)) }
+      return Launched(target: opened, task: task, continued: continued.moved, warnings: warnings)
     } catch {
       if let task { tasks.cancelIssuance(dispatchID: task.record.id) }
       if let prepared { environment.cancelPreparation(prepared) }
@@ -97,6 +123,15 @@ final class MissionLauncher {
   /// The plan needs a prompt before the ID of the task is known.
   private static let placeholder = "Prowl Mission"
   private static let wait = "No task is open. Do nothing now. End your turn and wait for the person or for Prowl."
+  private static let waitForOpenTasks =
+    "You have a new session. Prowl types your open tasks into this pane next. Do nothing now. End your turn."
+
+  private static func tasksNotMoved(_ result: AgentDispatchResumption) -> MissionWarning {
+    let tasks = result.failed.isEmpty ? "its open tasks" : "the tasks " + result.failed.joined(separator: ", ")
+    return MissionWarning(
+      code: "TASKS_NOT_MOVED",
+      message: "Prowl could not give \(tasks) to the new session. Use prowl task move or prowl task cancel.")
+  }
 }
 
 extension MissionCard.Member {

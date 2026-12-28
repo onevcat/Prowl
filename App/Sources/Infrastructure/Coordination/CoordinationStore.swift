@@ -683,8 +683,10 @@ extension CoordinationStore {
 
   /// A gone record is live again in its new pane. The resume confirms after the call that asked
   /// for it returns to the router, so the caller passes its actor (`pane:`, `cli:`, or `app`).
+  /// With `newRuntime` the agent starts a new session, whose ID is not known yet.
   func resumeAgent(
-    id: String, lastPane: String, worktree: AgentRecord.Worktree, actor: String, at time: Date = Date()
+    id: String, lastPane: String, worktree: AgentRecord.Worktree, newRuntime: String? = nil, actor: String,
+    at time: Date = Date()
   ) throws {
     guard let worktreeText = String(data: try JSONEncoder().encode(worktree), encoding: .utf8) else {
       throw Failure.invalidRecord
@@ -700,6 +702,11 @@ extension CoordinationStore {
         """,
         [String(time.timeIntervalSinceReferenceDate), lastPane, worktreeText, id])
       try requireChange()
+      if let newRuntime {
+        try database.run(
+          "UPDATE agents SET body = json_set(json_remove(body, '$.session_id'), '$.runtime', ?) WHERE id = ?",
+          [newRuntime, id])
+      }
       // Only a recorded giver can carry authority to a new pane. Legacy tasks keep their original giver.
       transferred = try database.run(
         """
@@ -709,7 +716,7 @@ extension CoordinationStore {
         RETURNING id
         """, [giver, id]
       ).map { $0[0] }
-      try event("agent.resumed", id: id, actor: actor, at: time)
+      try event(newRuntime == nil ? "agent.resumed" : "agent.restarted", id: id, actor: actor, at: time)
     }
     didResumeGiver(transferred, giver)
   }

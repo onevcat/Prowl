@@ -206,7 +206,7 @@ struct MissionSummaryTests {
     fixture.store.memberActivity = { activity[$0] ?? .init() }
     #expect(try summary(fixture, mission).reason == .working([.lead], accepted: 0, tasks: 0))
 
-    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let task = try await fixture.assignTask("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
     activity = [:]
     #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
@@ -237,7 +237,7 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, mission).reason == .resultDecision(.parent, .acceptable))
   }
 
-  /// The answer of `mission start` comes before Prowl sees the agent. A repeated start gives the same line as the status.
+  /// `mission start` answers before Prowl sees the agent. A repeated start gives the same line as the status.
   @Test func aMemberThatProwlDidNotSeeYetIsStarting() async throws {
     let fixture = try MissionTeamFixture()
     fixture.store.memberActivity = { [weak queue = fixture.queue] in
@@ -264,7 +264,7 @@ struct MissionSummaryTests {
     let root = try fixture.openAgent("root")
     let mission = try await fixture.start(from: root).mission.id
     let lead = try fixture.pane(of: "lead", in: mission)
-    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let task = try await fixture.assignTask("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
     #expect(await fixture.run(TaskInput(action: .fail, id: task, assignment: 1, summary: "No access"), from: dev).ok)
     #expect(
@@ -281,7 +281,7 @@ struct MissionSummaryTests {
     let fixture = try MissionTeamFixture()
     let mission = try await fixture.start(from: fixture.person, brief: "Ship it").mission.id
     let lead = try fixture.pane(of: "lead", in: mission)
-    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let task = try await fixture.assignTask("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
     let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done", force: true)
     let brief = try await fixture.run(.report(result), from: lead).get(MissionReportPayload.self).task
@@ -309,7 +309,7 @@ struct MissionSummaryTests {
     let fixture = try MissionTeamFixture()
     let mission = try await fixture.start(from: fixture.openAgent("root")).mission.id
     let lead = try fixture.pane(of: "lead", in: mission)
-    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let task = try await fixture.assignTask("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
     #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: dev).ok)
     try await fixture.decide(.accept, task, assignment: 1, submission: 1, from: lead)
