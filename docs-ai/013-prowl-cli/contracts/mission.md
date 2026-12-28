@@ -38,6 +38,7 @@ any state. Any caller can read.
 - `tasks` has each brief and each task of the Mission, the oldest first. `brief` is true for the work that the
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
   (`accepted` or `cancelled`) are absent until they exist.
+- `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
@@ -97,7 +98,7 @@ in this worktree, with its seats. The team starts, and the person answers in the
 `status` and `queue_reason` are those of `agents dispatch`. The task then uses `prowl task`: the member sends its
 result with `done` or `fail`, and the giver decides with `accept` or `return`.
 
-## `prowl mission report --kind result --summary <file or -> [--failed] [--task <id> --assignment <n>]`
+## `prowl mission report --kind result --summary <file or -> [--failed] [--force] [--task <id> --assignment <n>]`
 
 The lead sends the result of its brief to the parent. Without `--task` it answers the open brief. When the person
 typed the work and there is no brief, the command opens one with no text and submits it. The same result again
@@ -106,6 +107,52 @@ returns the first receipt with `replayed: true`.
 `data` has `mission`, `kind`, `task`, `assignment`, `submission`, `outcome` and `replayed`. The parent decides
 with `prowl task accept` or `prowl task return`. `task done`, `task fail` and `task move` refuse a brief with
 `TASK_IS_BRIEF`.
+
+**Open work.** Prowl refuses the report with `MISSION_OPEN_WORK` while the Mission has open work.
+`error.details.open_work` lists it:
+
+| `kind` | Meaning | Other fields |
+| --- | --- | --- |
+| `task` | A task that a member gave has no decision | `id`, `assignment`, `submission` when it has a result |
+| `question` | A member did not answer a question of a different member | `id`, `member` that must answer |
+| `unread` | A member did not read an item that needs an action | `id`, `member` |
+| `working` | A member other than the lead is in a turn | `member` |
+| `background` | A member, also the lead, has a background job | `member` |
+
+- A `question` ends when its receiver answers it, or when its sender withdraws it with `prowl message --withdraw`. It
+  stays open work when one or both of them are gone.
+- When the list has only `working`, the command waits. It continues when the turns end, and is refused after 10
+  seconds.
+- `--force` sends the report. `data.open_work` and the facts of the submission then have the list.
+- `prowl task accept` of the result makes the same check at that moment and has no `--force`.
+- A new task after the report makes the report void when it reaches the member. The brief is open again with a new
+  assignment number, so an accept of the old report fails with `TASK_STALE_ASSIGNMENT`. A parent agent gets one
+  inbox item of the kind `result_void`, which does not wake it. An open question about one more return of the brief
+  is withdrawn.
+
+## `prowl mission report --kind question|progress --text <file or -> [--task <id>] [--approval]`
+
+The lead reports to the parent of the Mission. The caller is the lead, so the command names no Mission. The text
+has the limits of `prowl message`.
+
+- `progress` is information and wakes nobody.
+- `question` goes to the parent: an agent or the person. `--approval` sends it to the person from each depth.
+  `--task` names a task that the lead holds or gave. Without it, Prowl uses the only open task that the lead
+  holds, if there is exactly one. The reply wakes the lead.
+
+```json
+{ "mission": "…", "kind": "question", "question": { "id": "…", "state": "open" } }
+```
+
+`question` is absent for `progress`. In the inbox of a parent agent the item has `mission`. Its `kind` is
+`progress`, or `question` with a `question_kind` of `judgment`, `approval` or `return_limit` (the third
+[return](agents-wait.md) of a task).
+
+## `prowl mission reply <question> --text <file or ->`
+
+The parent agent answers a question of the lead. The data is the question receipt of
+[`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
+person answers in the app and not with this command.
 
 ## `prowl mission card`
 
@@ -117,15 +164,17 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | --- | --- |
 | `MISSIONS_DISABLED` | The switch is off |
 | `MISSION_NOT_FOUND` | No Mission has this ID |
-| `INVALID_ARGUMENT` | An option is wrong, or an agent starts a team without a brief |
-| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, an agent made it, it is not a member, or `--mission` is missing |
+| `INVALID_ARGUMENT` | An option, a text or a combination of options is wrong, an agent starts a team without a brief, or the question is closed |
+| `INBOX_NOT_FOUND` | The caller of `reply` did not get this question |
+| `MISSION_CONTEXT_REQUIRED` | The calling pane cannot do this: it is outside Prowl, its member ended, an agent made it, it is not a member, it is not the lead (`report`), it is not an agent (`reply`), or `--mission` is missing |
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
-| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report` |
+| `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start` or `assign`, an agent that is not the lead uses `report`, or an agent that is not the parent uses `reply` |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
 | `MISSION_WORKTREE_IN_USE` | An open Mission holds the worktree, even when completed. Use `--new-worktree`, or have the person choose **Close Missions** in the app when archiving or deleting the worktree. This releases the worktree without removing it |
 | `MISSION_LIMIT` | The depth, the members of the Mission or the live members of the app are at the limit |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone |
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
+| `MISSION_OPEN_WORK` | The result cannot be sent or accepted: the Mission has open work |
 | `MISSION_STATE_CONFLICT` | The state of the Mission does not permit it, or a different request used the same ID |
 | `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |

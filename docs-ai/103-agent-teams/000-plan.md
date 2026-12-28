@@ -870,6 +870,8 @@ Mission runs normally; a drill-down does not leave the view.
 - 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
   Only the person can close the listed Missions in the app. Cleanup needs a new request.
   The Release switch moves to a separate PR for the person to decide on at K4.
+- 2026-12-29 — [Reports and Needs You](032-reports-and-needs-you.md) (B2, #1344). The lead reports progress and questions,
+  and the tree of Missions gives the next party. Requests move to B4b.
 - 2026-12-29 — [A process that left the process tree](031-mission-boundaries.md#a-process-that-left-the-process-tree).
   The session of a detached caller shows its pane. The member token gives only the limits of a member, because each
   process of the same user can read it.

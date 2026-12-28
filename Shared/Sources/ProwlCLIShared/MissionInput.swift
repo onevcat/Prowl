@@ -6,7 +6,11 @@ public enum MissionInput: Codable, Sendable, Equatable {
   case log(MissionLogInput)
   case start(MissionStartInput)
   case assign(MissionAssignInput)
+  /// `mission report --kind result`.
   case report(MissionReportInput)
+  /// `mission report` with each other kind.
+  case message(MissionMessageInput)
+  case reply(MissionReplyInput)
   /// Prints the protocol card of the calling member again.
   case card
 }
@@ -135,7 +139,6 @@ public struct MissionAssignInput: Codable, Sendable, Equatable {
 }
 
 public struct MissionReportInput: Codable, Sendable, Equatable {
-  /// The other kinds of the plan come later, so this is not a flag.
   public enum Kind: String, Codable, Sendable, CaseIterable {
     case result
   }
@@ -146,10 +149,14 @@ public struct MissionReportInput: Codable, Sendable, Equatable {
   /// Without both, the report answers the current brief.
   public let task: String?
   public let assignment: Int?
+  /// Sends the report although the Mission has open work. The submission then lists that work.
+  public let force: Bool
 
   public init(
-    kind: Kind, outcome: DispatchCompletionOutcome, summary: String, task: String? = nil, assignment: Int? = nil
+    kind: Kind, outcome: DispatchCompletionOutcome, summary: String, task: String? = nil, assignment: Int? = nil,
+    force: Bool = false
   ) {
+    self.force = force
     self.kind = kind
     self.outcome = outcome
     self.summary = summary
@@ -162,6 +169,59 @@ public struct MissionReportInput: Codable, Sendable, Equatable {
       return "Supply --task and a positive --assignment together, or neither."
     }
     return DispatchCompleteInput(dispatchID: nil, outcome: outcome, summary: summary).validationErrorMessage
+  }
+}
+
+/// Who must answer a question of the lead of a Mission.
+public enum MissionQuestionKind: String, Codable, Sendable, CaseIterable {
+  /// The party above decides, or passes it on.
+  case judgment
+  /// Only the person can approve. It goes to the person from each depth.
+  case approval
+  /// Prowl asks it when a task was returned too often. A decision about the task answers it, not a text.
+  case returnLimit = "return_limit"
+}
+
+/// The lead speaks to the party above it. The caller is the lead, so no Mission is named.
+public struct MissionMessageInput: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable, CaseIterable {
+    /// Information only. It wakes nobody.
+    case progress
+    case question
+  }
+
+  public let kind: Kind
+  /// Only the person can answer the question.
+  public let approval: Bool
+  public let task: String?
+  public let text: String
+
+  public init(kind: Kind, approval: Bool = false, task: String? = nil, text: String) {
+    self.kind = kind
+    self.approval = approval
+    self.task = task
+    self.text = text
+  }
+
+  public var validationErrorMessage: String? {
+    if kind == .progress, approval || task != nil { return "Only a question has an approval or a task." }
+    if task?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { return "The task ID is empty." }
+    return MessageInput.textErrorMessage(text)
+  }
+}
+
+public struct MissionReplyInput: Codable, Sendable, Equatable {
+  public let id: String
+  public let text: String
+
+  public init(id: String, text: String) {
+    self.id = id
+    self.text = text
+  }
+
+  public var validationErrorMessage: String? {
+    if id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Expected a question ID." }
+    return MessageInput.textErrorMessage(text)
   }
 }
 

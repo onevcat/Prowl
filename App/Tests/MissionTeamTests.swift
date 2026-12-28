@@ -383,8 +383,8 @@ struct MissionTeamTests {
     #expect(refusal?.message.contains("prowl mission report --kind result") == true)
     // The task of a member is no brief, and a member is no lead.
     for (pane, id, code) in [
-      (lead, task, CLIErrorCode.dispatchNotFound), (dev, task, CLIErrorCode.missionNotPermitted),
-      (parent, brief, CLIErrorCode.missionContextRequired),
+      (lead, task, CLIErrorCode.dispatchNotFound), (dev, task, CLIErrorCode.missionBoundary),
+      (parent, brief, CLIErrorCode.missionBoundary),
     ] {
       let input = MissionReportInput(kind: .result, outcome: .succeeded, summary: "x", task: id, assignment: 1)
       #expect(await team.run(.report(input), from: pane).error?.code == code)
@@ -399,6 +399,7 @@ struct MissionTeamTests {
     let task = try await team.assign("dev", "Write", from: lead).task
     let denied = TaskInput(action: .cancel, id: task, assignment: 1)
     #expect(await team.run(denied, from: team.person).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(await team.run(denied, from: lead).ok)
     let result = try await team.report("Done", from: lead)
     try await team.decide(.accept, result.task, assignment: 1, submission: 1, from: team.person)
     #expect(
@@ -510,18 +511,9 @@ struct MissionTeamTests {
     let lead = try team.pane(of: "lead", in: payload.mission.id)
     struct Refusal: Error {}
     team.store.willAssign = { _ in throw Refusal() }
-    team.store.checkResult = { _ in throw Refusal() }
     let before = try team.tasks(payload.mission.id)
     let assign = MissionAssignInput(target: "dev", prompt: "Write")
     #expect(await team.run(.assign(assign), from: lead).error != nil)
-    let result = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Done")
-    #expect(await team.run(.report(result), from: lead).error != nil)
     #expect(try team.tasks(payload.mission.id) == before && team.launches.count == 1)
-    team.store.checkResult = { _ in }
-    team.store.checkAccept = { _ in throw Refusal() }
-    let task = try await team.report("Done", from: lead).task
-    let accept = TaskInput(action: .accept, id: task, assignment: 1, submission: 1)
-    #expect(await team.run(accept, from: team.person).error != nil)
-    #expect(try team.store.mission(id: payload.mission.id)?.state == .running)
   }
 }
