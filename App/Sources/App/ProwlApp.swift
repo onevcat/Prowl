@@ -370,7 +370,9 @@ struct ProwlApp: App {
       guard let appStore = storeBox.store else { return .worktreeMissing }
       return appStore.state.repositories.missionWorktreeRefusal(saved)
     }
-    return .checking(store) { pane in
+    return MissionWorktreeGuard(
+      dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions
+    ) { pane in
       let owner = terminalManager.allWorktreeStates.first { $0.surfaceView(for: pane) != nil }
       owner?.closeSurface(id: pane, confirmation: .skip, retainForUndo: false)
       // Undo can keep a shell alive after the pane has left the layout.
@@ -1811,8 +1813,9 @@ struct ProwlApp: App {
     environment.archiveReadiness = { worktreeID, repositoryID in
       let result = appStore.state.repositories.worktreeArchiveReadiness(
         worktreeID: worktreeID, repositoryID: repositoryID)
-      let guardClient = MissionWorktreeGuard.checking(
-        terminalManager.agentDispatchStore.coordination, closePane: { _ in })
+      let guardClient = MissionWorktreeGuard(
+        dispatch: terminalManager.agentDispatchStore, missionsEnabled: FeatureFlags.liveValue.missions,
+        closePane: { _ in })
       if result == .ready, let failure = guardClient.archiveFailure(for: worktreeID) { return .refused(failure) }
       return result
     }

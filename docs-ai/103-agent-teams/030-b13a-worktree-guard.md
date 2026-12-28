@@ -14,6 +14,26 @@ selection time is not enough: a Mission can start while the person reads a confi
   with `--force`. That flag can override a terminal warning, not the worktree guard. There is
   no CLI equivalent of the close action in the dialog.
 
+## When Prowl cannot check the store
+
+An instance with the store always checks it, even with Missions off. If a query fails, no
+cleanup proceeds. At launch, `AgentDispatchStore` distinguishes two ways to lose the store:
+
+- **Another instance owns the data.** Only that instance can check and close its Missions.
+  Regardless of the switch, skip automatic cleanup and refuse the app and CLI requests.
+  Tell the person to use the other instance. Debug and Release can share a data directory.
+- **Prowl could not open the store and Missions are on.** Refuse cleanup. Ask the person to
+  repair the storage and restart Prowl.
+- **Prowl could not open the store and Missions are off.** Keep the normal manual archive and
+  delete paths in the app, including their existing confirmations. A person can still clean
+  up a worktree even if unrelated storage is broken. The app cannot identify a Mission left
+  by an earlier launch in this case. Do not extend that exception to unattended requests.
+
+With no store, the CLI always returns `WORKTREE_ARCHIVE_FAILED`, even with `--force`.
+Automatic cleanup always skips the worktree, including archive and delete on merge and both
+the initial and later passes over expired archives. A change to the retention period is not
+confirmation to remove an individual worktree.
+
 ## Ordering
 
 Registration and the start of cleanup run on the main actor. Neither suspends between its last

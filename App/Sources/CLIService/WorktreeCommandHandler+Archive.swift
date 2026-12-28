@@ -278,9 +278,18 @@ extension WorktreeCommandHandler {
           + "Even with Missions off, the person can choose Close Missions in the app's archive dialog. "
           + "This releases the worktree without archiving it.",
         details: try? RawJSON(encoding: WorktreeBusyDetails(reason: .mission, missionIDs: ids)))
-    case .missionCheckFailed:
-      return CommandError(
-        code: CLIErrorCode.worktreeArchiveFailed, message: "Could not check Mission use of this worktree.")
+    case .missionCheckFailed(let failure):
+      let message: String =
+        switch failure {
+        case .occupied:
+          "Another Prowl instance owns the coordination data. Use that instance to archive this worktree."
+        case .openFailed:
+          "Could not open coordination data. Prowl cannot check whether a Mission uses this worktree. "
+            + "Repair the storage and restart Prowl."
+        case .readFailed:
+          "Could not check Mission use of this worktree."
+        }
+      return CommandError(code: CLIErrorCode.worktreeArchiveFailed, message: message)
     case .archiving:
       return busy(.archiving, "An archive of \(name) runs now.")
     case .deleting:

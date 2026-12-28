@@ -435,7 +435,9 @@ The app takes each code from the case of a structured failure, never from locali
   a remote folder. The message says which of the two did not end. The worktree is archived:
   do not archive it again.
 - **No details:** the project list did not load in 30 seconds, the worktree was removed
-  while its archive ran, or the command was cancelled.
+  while its archive ran, the command was cancelled, or Prowl could not check Mission use.
+  If another instance owns the coordination data, use that instance. If Prowl could not open
+  the data, repair the storage and restart Prowl. Neither case allows `--force`.
 
 Text mode prints, under the error line: the protected panes with their reasons, the lines of
 `output_tail`, the candidates of an ambiguous reference, or the worktree of the `archived`

@@ -56,7 +56,9 @@ struct WorktreeArchiveIntegrationTests {
   }
 
   /// A Git repository with the worktrees `topic` and `other`, and the archive `script`.
-  private func makeFixture(script: String) async throws -> Fixture {
+  private func makeFixture(
+    script: String, dispatch: AgentDispatchStore? = nil, missionsEnabled: Bool = false
+  ) async throws -> Fixture {
     let app = "\(home)/code/app"
     try fileManager.createDirectory(atPath: app, withIntermediateDirectories: true)
     _ = try git(["init", "-q", "-b", "main"], in: app)
@@ -82,7 +84,10 @@ struct WorktreeArchiveIntegrationTests {
     let scriptShell = shell
     let coordination = try CoordinationStore(baseDirectory: URL(filePath: home))
     let closedPanes = LockIsolated<[UUID]>([])
-    let guardClient = MissionWorktreeGuard.checking(coordination) { pane in closedPanes.withValue { $0.append(pane) } }
+    let dispatch = dispatch ?? AgentDispatchStore(coordination: coordination)
+    let guardClient = MissionWorktreeGuard(dispatch: dispatch, missionsEnabled: missionsEnabled) { pane in
+      closedPanes.withValue { $0.append(pane) }
+    }
     let store = Store(initialState: RepositoriesFeature.State()) {
       RepositoriesFeature()
     } withDependencies: {
@@ -443,6 +448,66 @@ struct WorktreeArchiveIntegrationTests {
     #expect(store.state.missionProtection?.missions.map(\.id) == ["team"])
     store.send(.worktreeLifecycle(.dismissMissionProtection))
     #expect(try fixture.coordination.openMissions().count == 1)
+  }
+
+  @Test(.dependencies) func aFailedOpenWithMissionsOffAllowsOnlyManualCleanup() async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran\"", dispatch: AgentDispatchStore())
+    let topic = try fixture.worktree("topic")
+    let store = fixture.store
+    let repository = fixture.repository.id
+    let refusal = try #require(await send(fixture, "topic", force: true).error)
+    #expect(refusal.code == CLIErrorCode.worktreeArchiveFailed)
+    #expect(refusal.message.contains("open coordination"))
+    #expect(refusal.message.contains("cannot check"))
+
+    await store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, repository, automatic: true))).finish()
+    await store.send(
+      .worktreeLifecycle(.deleteWorktreeConfirmed(topic.id, repository, deleteBranch: false, automatic: true))
+    ).finish()
+    #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(fileManager.fileExists(atPath: "\(topic.location.path)/.git"))
+    #expect(!store.state.isWorktreeArchived(topic.id))
+    #expect(store.state.missionProtection == nil)
+
+    await store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, repository))).finish()
+    #expect(fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(store.state.isWorktreeArchived(topic.id))
+    #expect(store.state.missionProtection == nil)
+
+    let old = ArchivedWorktree(id: topic.id, archivedAt: .distantPast)
+    let target = ArchivedAutoDeleteTarget(worktreeID: topic.id, repositoryID: repository)
+    store.send(.archivedWorktreesLoaded([old]))
+    await store.send(.setArchivedAutoDeletePeriod(.oneDay, initialTargets: [target])).finish()
+    await store.send(.autoDeleteExpiredArchivedWorktrees).finish()
+    #expect(store.state.isWorktreeArchived(topic.id))
+    #expect(fileManager.fileExists(atPath: "\(topic.location.path)/.git"))
+    #expect(store.state.missionProtection == nil)
+  }
+
+  @Test(.dependencies, arguments: [false, true])
+  func anotherOwnerAlwaysBlocksCleanup(missionsEnabled: Bool) async throws {
+    let directory = URL(filePath: home).appending(path: "occupied")
+    let owner = try CoordinationStore(baseDirectory: directory)
+    let dispatch = withExtendedLifetime(owner) { AgentDispatchStore.live(baseDirectory: directory) }
+    try #require(dispatch.isStoreOccupied)
+    try await expectBlockedCleanup(dispatch, enabled: missionsEnabled, message: "another Prowl instance")
+  }
+
+  @Test(.dependencies) func aFailedOpenWithMissionsOnBlocksCleanup() async throws {
+    try await expectBlockedCleanup(AgentDispatchStore(), enabled: true, message: "restart Prowl")
+  }
+
+  private func expectBlockedCleanup(_ dispatch: AgentDispatchStore, enabled: Bool, message: String) async throws {
+    let fixture = try await makeFixture(script: "touch \"\(home)/ran\"", dispatch: dispatch, missionsEnabled: enabled)
+    let topic = try fixture.worktree("topic")
+    let refusal = try #require(await send(fixture, "topic", force: true).error)
+    #expect(refusal.code == CLIErrorCode.worktreeArchiveFailed)
+    #expect(refusal.message.localizedCaseInsensitiveContains(message))
+    let store = fixture.store
+    await store.send(.worktreeLifecycle(.archiveWorktreeConfirmed(topic.id, fixture.repository.id))).finish()
+    #expect(store.state.missionProtection?.error?.localizedCaseInsensitiveContains(message) == true)
+    #expect(!fileManager.fileExists(atPath: "\(home)/ran"))
+    #expect(!store.state.isWorktreeArchived(topic.id))
   }
 
   @Test(.dependencies) func archiveForceDoesNotOverrideAMission() async throws {
