@@ -324,14 +324,11 @@ class Instance(ProwlInstance):
         raise AssertionError(f"No agent in {pane}")
 
     def state(self, pane, status, reason, event=None):
-        """`status` is one status, or a tuple when each of them is correct."""
-        accepted = status if isinstance(status, tuple) else (status,)
-
         def matches():
             for agent in self.run("agents")["agents"]:
                 if agent["id"] != pane:
                     continue
-                if agent["type"] != "prowl-stub" or agent["status"] not in accepted:
+                if agent["type"] != "prowl-stub" or agent["status"] not in ((status,) if isinstance(status, str) else status):
                     continue
                 if agent.get("detection_reason") != f"osc.{reason}" or agent.get("screen_reason") != "screen.delegated":
                     continue
@@ -2174,7 +2171,9 @@ class MissionReplay(InboxCommands):
                 self.add_task(brief, result["brief"], "lead", role, text)
             else:
                 require("brief" not in result and "No task is open" in text, text)
-                self.state("lead", "done")
+                # The app can miss the start of this short turn, and then the end is no news for the person.
+                self.app.state(self.panes["lead"], ("done", "idle"), "done", "turn-ended")
+                self.states["lead"] = "done"
         elif op == "type":
             # The person uses the pane of the lead directly, so no command of Prowl runs.
             self.write_script("lead", "Fix the bug", [["state", "working"]])
