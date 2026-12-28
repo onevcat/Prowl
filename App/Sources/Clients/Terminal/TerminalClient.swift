@@ -29,6 +29,10 @@ struct TerminalClient {
   /// Resumes the agent of a record (by ID) in a new background tab. Returns when the agent is back, nil then,
   /// or when it is not.
   var resumeAgent: @MainActor @Sendable (String) async -> AgentResumeFailure? = { _ in .other }
+  /// Sends an answer of the person. Returns nil when Prowl saved it.
+  var answerNeedsYou: @MainActor @Sendable (NeedsYouDecision) async -> NeedsYouFailure? = { _ in .other }
+  /// The open pane of an agent record (by ID), or its last pane when the agent ended and the pane is still open.
+  var agentPane: @MainActor @Sendable (String) -> AgentPane? = { _ in nil }
 
   enum Command: Equatable {
     case createTab(Worktree, runSetupScriptIfNew: Bool)
@@ -100,6 +104,9 @@ struct TerminalClient {
     case agentEntryRemoved(ActiveAgentEntry.ID)
     /// The agents that stopped when Prowl last quit and can still be resumed (docs-ai 103.028).
     case stoppedAgentsChanged([StoppedAgent])
+    /// What only the person can settle. `new` has the items that the person did not get yet (docs-ai 103.032).
+    case needsYouChanged([NeedsYouItem], new: [NeedsYouItem])
+    case missionNotice(MissionNotice)
     /// A pane's `ssh` waits for the user's answer before Prowl connects (docs-ai 082).
     case remoteAgentConsentNeeded(worktreeID: Worktree.ID, surfaceID: UUID, destination: String)
     /// A remote folder's tab did not start, so it closed (docs-ai 084 C3b).

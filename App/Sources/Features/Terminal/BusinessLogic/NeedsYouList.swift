@@ -1,0 +1,76 @@
+import Foundation
+import ProwlCLIShared
+
+private let needsYouLogger = ProwlLogger("NeedsYou")
+
+/// Reads the items of the person again after each commit of the store, and sends the answers of the app.
+@MainActor
+final class NeedsYouList {
+  private let store: CoordinationStore?
+  private(set) var items: [NeedsYouItem] = []
+  /// Nil until the first read. The items of the last launch are not new.
+  private var known: Set<String>?
+  private var isScheduled = false
+
+  /// All items, and the ones that the person did not get yet.
+  var changed: (_ items: [NeedsYouItem], _ new: [NeedsYouItem]) -> Void = { _, _ in }
+  /// Decides about a task as the person does, in the handler of `prowl task`.
+  var decide: (TaskInput) async -> NeedsYouFailure? = { _ in .other }
+
+  init(store: CoordinationStore?) {
+    self.store = store
+  }
+
+  /// Without the switch of Missions this never runs, and the app shows no item.
+  func start() {
+    store?.database.didCommit = { [weak self] in self?.schedule() }
+    refresh()
+  }
+
+  /// One command can commit more than one time, and a commit can be inside of a longer change.
+  private func schedule() {
+    guard !isScheduled else { return }
+    isScheduled = true
+    Task { [weak self] in
+      self?.isScheduled = false
+      self?.refresh()
+    }
+  }
+
+  func refresh() {
+    guard let store else { return }
+    let current: [NeedsYouItem]
+    do {
+      current = try store.needsYou()
+    } catch {
+      needsYouLogger.warning("Could not read the items for the person.", error: error)
+      return
+    }
+    let new = known.map { known in current.filter { !known.contains($0.version) } } ?? []
+    known = (known ?? []).union(current.map(\.version))
+    guard current != items else { return }
+    items = current
+    changed(current, new)
+  }
+
+  func answer(_ decision: NeedsYouDecision) async -> NeedsYouFailure? {
+    switch decision {
+    case .text(let question, let text):
+      guard let store else { return .other }
+      do {
+        let person = TaskParty.person.stored
+        // A question that ended meanwhile sends the text as a message. Its item goes away in both cases.
+        _ = try CoordinationStore.$actor.withValue(person) {
+          try store.replyToQuestion(id: question, by: CoordinationStore.personID, sender: person, text: text)
+        }
+        return nil
+      } catch {
+        return NeedsYouFailure(error)
+      }
+    case .task(let action, let task, let reason):
+      return await decide(
+        TaskInput(
+          action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason))
+    }
+  }
+}

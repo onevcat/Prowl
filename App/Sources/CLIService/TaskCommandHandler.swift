@@ -167,19 +167,36 @@ final class TaskCommandHandler: CommandHandler {
       return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
       let caller = try party(pane, in: input.id, context: context)
-      let result = try await queue.afterSubmission(input.id) { [self] in
-        try queue.deferringNotices { try decide(input, caller: caller, pane: pane) }
-      }
-      if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
-        let pane = binding.surfaceID.uuidString
-        if queue.messages(for: pane).first?.id == input.id {
-          await queue.flush(pane)
-        }
-      }
+      let result = try await settle(input, caller: caller, sender: AgentMessageLine.sender(senderLabel(pane)))
       return try read(
         result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed,
         question: result.question)
     }
+  }
+
+  /// The answer of the person in the app. No command can give each of these answers.
+  func decideInApp(_ input: TaskInput) async -> NeedsYouFailure? {
+    do {
+      _ = try await settle(input, caller: .person, sender: TaskParty.person.stored, isInApp: true)
+      return nil
+    } catch {
+      return NeedsYouFailure(error)
+    }
+  }
+
+  private func settle(
+    _ input: TaskInput, caller: TaskParty, sender: String, isInApp: Bool = false
+  ) async throws -> AgentDispatchStore.TaskReviewResult {
+    let result = try await queue.afterSubmission(input.id) { [self] in
+      try queue.deferringNotices { try decide(input, caller: caller, sender: sender, isInApp: isInApp) }
+    }
+    if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
+      let pane = binding.surfaceID.uuidString
+      if queue.messages(for: pane).first?.id == input.id {
+        await queue.flush(pane)
+      }
+    }
+    return result
   }
 
   private func read(
@@ -260,10 +277,11 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(
-    _ input: TaskInput, caller: TaskParty, pane: CallerPane
+    _ input: TaskInput, caller: TaskParty, sender: String, isInApp: Bool
   ) throws -> AgentDispatchStore.TaskReviewResult {
-    let sender = AgentMessageLine.sender(senderLabel(pane))
-    let result = try store.reviewTask(input, party: caller, sender: sender, moveTarget: moveTarget) { binding in
+    let result = try store.reviewTask(
+      input, party: caller, sender: sender, isInApp: isInApp, moveTarget: moveTarget
+    ) { binding in
       guard available(binding) else {
         throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
       }

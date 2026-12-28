@@ -1,24 +1,6 @@
 import Foundation
 import ProwlCLIShared
 
-/// Something that only the person can settle. It is not stored: it is there while the question or the result is open.
-nonisolated struct NeedsYouItem: Equatable {
-  enum Kind: Equatable {
-    case question(MissionQuestionKind)
-    /// The result of a Mission that the person started. `id` is the task.
-    case result(DispatchCompletionOutcome)
-  }
-
-  let id: String
-  let kind: Kind
-  let time: Date
-  let missionID: String?
-  let agentID: String?
-  /// The version that an answer must name.
-  let task: InboxItem.TaskVersion?
-  let text: String
-}
-
 /// The decision of the party above the giver about a task at the return limit.
 nonisolated struct ReturnAnswer {
   /// Nil when the person decided.
@@ -102,7 +84,7 @@ nonisolated struct MissionProgress: Equatable {
 extension CoordinationStore {
   /// The person as the receiver of a question. No agent record has this ID, and the person has no turn that
   /// ends, so no reminder and no "no answer" applies.
-  static let personID = "person"
+  nonisolated static let personID = "person"
 
   func reportQuestion(
     id: String, kind: MissionQuestionKind, from sender: (pane: UUID, label: String), taskID: String?, text: String
@@ -165,7 +147,24 @@ extension CoordinationStore {
 
   /// The oldest item is first.
   func needsYou() throws -> [NeedsYouItem] {
-    try (questionsForThePerson() + resultsForThePerson()).sorted { $0.time < $1.time }
+    try (questionsForThePerson() + resultsForThePerson()).sorted { $0.time < $1.time }.map { item in
+      var item = item
+      item.missionName = try item.missionID.flatMap(mission(id:))?.name
+      return item
+    }
+  }
+
+  /// The person has no inbox to read, so the app shows these.
+  func missionNotice(_ notice: TaskNotice) throws -> MissionNotice? {
+    let kind: MissionNotice.Kind
+    switch notice.item.kind {
+    case .memberGone: kind = .leadGone
+    case .noAction: kind = .noResult
+    default: return nil
+    }
+    let task = try notice.item.task.flatMap { try dispatch(id: $0.id) }?.binding?.task
+    guard let mission = try (notice.item.missionID ?? task?.mission).flatMap(mission(id:)) else { return nil }
+    return MissionNotice(kind: kind, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 
   private func questionsForThePerson() throws -> [NeedsYouItem] {
@@ -178,9 +177,15 @@ extension CoordinationStore {
     ).map { row in
       guard let time = Double(row[2]) else { throw Failure.invalidRecord }
       let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[3].utf8))
-      return NeedsYouItem(
+      var question = NeedsYouItem(
         id: row[0], kind: .question(item.questionKind ?? .judgment), time: Date(timeIntervalSinceReferenceDate: time),
         missionID: item.missionID, agentID: row[1], task: item.task, text: try readBody(row[4]))
+      if item.questionKind == .returnLimit, let id = item.task?.id,
+        case .completed(_, let outcome, _, _, _) = try dispatch(id: id)?.record
+      {
+        question.outcome = outcome
+      }
+      return question
     }
   }
 
@@ -196,7 +201,7 @@ extension CoordinationStore {
       else { return nil }
       return NeedsYouItem(
         id: id, kind: .result(outcome), time: time, missionID: task.mission, agentID: item.binding?.agentID,
-        task: .init(id: id, assignment: task.assignment, submission: task.number), text: summary)
+        task: .init(id: id, assignment: task.assignment, submission: task.number), text: summary, outcome: outcome)
     }
   }
 

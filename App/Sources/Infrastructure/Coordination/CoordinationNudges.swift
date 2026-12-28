@@ -241,11 +241,13 @@ extension CoordinationStore {
       let row = try database.run(
         """
         SELECT d.id, json_extract(d.binding, '$.task.assignment'), json_extract(d.binding, '$.surfaceID'),
-          json_extract(d.binding, '$.task.giverAgentID'), coalesce(json_extract(d.binding, '$.task.isBrief'), 0)
+          coalesce(json_extract(d.binding, '$.task.giverAgentID'), ?3),
+          coalesce(json_extract(d.binding, '$.task.isBrief'), 0)
         FROM dispatches d
         WHERE d.id = \(task) AND d.state = 'pending' AND \(Self.holder) = ?2 AND \(Self.followsTask)
-          AND json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
-        """, [obligation.record, holder]
+          AND (json_extract(d.binding, '$.task.giverAgentID') IS NOT NULL
+            OR json_extract(d.binding, '$.task.giver') = ?4)
+        """, [obligation.record, holder, Self.personID, TaskParty.person.stored]
       ).first
     else { return nil }
     guard obligation.kind == .held || excused.contains(row[0]) else { return nil }

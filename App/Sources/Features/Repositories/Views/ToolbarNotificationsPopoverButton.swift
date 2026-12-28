@@ -1,7 +1,10 @@
+import ComposableArchitecture
 import SwiftUI
 
 struct ToolbarNotificationsPopoverButton: View {
   @Environment(ToolbarPopoverCoordinator.self) private var popovers
+  // Optional: the toolbar previews have no store.
+  @Environment(StoreOf<NeedsYouFeature>.self) private var needsYou: StoreOf<NeedsYouFeature>?
   let groups: [ToolbarNotificationRepositoryGroup]
   let unseenWorktreeCount: Int
   let onSelectNotification: (Worktree.ID, WorktreeTerminalNotification) -> Void
@@ -16,13 +19,16 @@ struct ToolbarNotificationsPopoverButton: View {
     }
   }
 
+  private var hasItems: Bool { needsYou?.items.isEmpty == false }
+
   var body: some View {
+    let wantsAttention = unseenWorktreeCount > 0 || hasItems
     Button {
       popovers.toggle(.notifications)
     } label: {
       HStack(spacing: 6) {
-        ToolbarSymbolImage.image(unseenWorktreeCount > 0 ? "bell.badge.fill" : "bell.fill")
-          .foregroundStyle(unseenWorktreeCount > 0 ? .orange : .secondary)
+        ToolbarSymbolImage.image(wantsAttention ? "bell.badge.fill" : "bell.fill")
+          .foregroundStyle(wantsAttention ? .orange : .secondary)
           .accessibilityHidden(true)
         if notificationCount > 0 {
           Text(notificationCount, format: .number)
@@ -41,6 +47,8 @@ struct ToolbarNotificationsPopoverButton: View {
     ) {
       ToolbarNotificationsPopoverView(
         groups: groups,
+        needsYou: needsYou,
+        onEdit: { popovers.pin(.notifications) },
         onSelectNotification: { worktreeID, notification in
           onSelectNotification(worktreeID, notification)
           popovers.dismiss(.notifications)
@@ -53,7 +61,10 @@ struct ToolbarNotificationsPopoverButton: View {
       .onHover { popovers.hoverPopover(.notifications, hovering: $0) }
     }
     .onChange(of: groups) { _, newValue in
-      if newValue.isEmpty { popovers.dismiss(.notifications) }
+      if newValue.isEmpty, !hasItems { popovers.dismiss(.notifications) }
+    }
+    .onChange(of: hasItems) { _, hasItems in
+      if !hasItems, groups.isEmpty { popovers.dismiss(.notifications) }
     }
     .onDisappear { popovers.dismiss(.notifications) }
   }

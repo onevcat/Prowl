@@ -93,6 +93,10 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     /// The submissions that the giver sent back, also with a move. A submission can also be replaced with
     /// no return, so the submission number does not give this count.
     var returns: Int { submissions?.count { $0.returnBody != nil } ?? 0 }
+    /// The receiver of the notices about this task. Nil for a giver without a record.
+    var giverID: String? {
+      giverAgentID ?? (giver == TaskParty.person.stored ? CoordinationStore.personID : nil)
+    }
   }
 
   var task: Assignment?

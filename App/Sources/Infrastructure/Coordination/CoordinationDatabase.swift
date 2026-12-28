@@ -23,6 +23,7 @@ nonisolated final class CoordinationDatabase {
 
   private let ownership: WorkflowHistoryLock
   private let handle: OpaquePointer
+  var didCommit: () -> Void = {}
 
   init(directory: URL) throws {
     let storage = WorkflowHistoryStorage(baseURL: directory)
@@ -61,6 +62,7 @@ nonisolated final class CoordinationDatabase {
       _ = try? run("ROLLBACK")
       throw error
     }
+    didCommit()
   }
 
   /// All values in this store are non-null. IDs and file names are always bound parameters.

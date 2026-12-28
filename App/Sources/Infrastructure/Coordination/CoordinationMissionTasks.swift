@@ -97,8 +97,7 @@ extension CoordinationStore {
 
   // MARK: - A member is gone
 
-  /// One notice for each agent that gave this member a task without a result. The person has no inbox:
-  /// the log and the status show it.
+  /// One notice for each party that gave this member a task without a result.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
       let member = try database.run(
@@ -108,19 +107,23 @@ extension CoordinationStore {
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
-          AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [member[0], member[2]])
     var givers: [String] = []
-    for giver in tasks.compactMap({ $0.binding?.task?.giverAgentID }) where !givers.contains(giver) {
+    for giver in tasks.compactMap({ $0.binding?.task?.giverID }) where !givers.contains(giver) {
       givers.append(giver)
     }
     return givers.map { giver in
-      TaskNotice(
-        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true),
+      let isPerson = giver == Self.personID
+      var item = InboxItem(
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member[2] : nil,
+        wake: true)
+      item.missionID = isPerson ? member[0] : nil
+      return TaskNotice(
+        recipient: giver, item: item,
         body: Self.memberGoneText(
           member: member[1], mission: member[0], reason: reason,
-          tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
+          tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
   }
 

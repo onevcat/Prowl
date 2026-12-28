@@ -1,0 +1,190 @@
+import Foundation
+import ProwlCLIShared
+import Testing
+
+@testable import Prowl
+
+/// The answers that the person gives in the app (docs-ai 103.032).
+@MainActor
+struct NeedsYouListTests {
+  private struct Team {
+    let fixture: MissionTeamFixture
+    let mission: String
+    let lead: UUID
+    let list: NeedsYouList
+  }
+
+  private final class Changes {
+    var items: [[NeedsYouItem]] = []
+    var new: [[String]] = []
+  }
+
+  private func makeTeam() async throws -> Team {
+    let fixture = try MissionTeamFixture()
+    let started = try await fixture.start(from: fixture.person)
+    let lead = try fixture.pane(of: "lead", in: started.mission.id)
+    return Team(fixture: fixture, mission: started.mission.id, lead: lead, list: makeList(fixture))
+  }
+
+  private func makeList(_ fixture: MissionTeamFixture) -> NeedsYouList {
+    let list = NeedsYouList(store: fixture.store)
+    list.decide = { [unowned fixture] in await fixture.taskHandler?.decideInApp($0) ?? nil }
+    return list
+  }
+
+  private func ask(_ kind: MissionQuestionKind, _ team: Team, id: String, text: String = "Which one?") throws {
+    _ = try team.fixture.store.reportQuestion(
+      id: id, kind: kind, from: (team.lead, "lead"), taskID: nil, text: text)
+  }
+
+  private func answer(_ answer: NeedsYouAnswer, _ text: String = "", _ team: Team) async throws -> NeedsYouFailure? {
+    let item = try #require(team.list.items.first)
+    return await team.list.answer(try #require(NeedsYouDecision(answer, to: item, text: text)))
+  }
+
+  @Test func aCommitBringsTheNewItemsOnce() async throws {
+    let team = try await makeTeam()
+    try ask(.judgment, team, id: "old")
+    let changes = Changes()
+    team.list.changed = { items, new in
+      changes.items.append(items)
+      changes.new.append(new.map(\.id))
+    }
+    team.list.start()
+    try ask(.approval, team, id: "q")
+    for _ in 0..<20 where changes.items.count < 2 { await Task.yield() }
+    _ = try team.fixture.store.reportProgress(from: (team.lead, "lead"), text: "Half")
+    for _ in 0..<20 { await Task.yield() }
+    // The first read shows the item of the last launch, and it is not new. Progress is no item.
+    #expect(changes.items.map { $0.map(\.id) } == [["old"], ["old", "q"]])
+    #expect(changes.new == [[], ["q"]])
+  }
+
+  @Test func aReplyReachesTheAgentThatAsked() async throws {
+    let team = try await makeTeam()
+    try ask(.judgment, team, id: "q")
+    team.list.refresh()
+    #expect(team.list.items.first?.answers == [.reply])
+    #expect(team.list.items.first?.missionName == (try team.fixture.store.mission(id: team.mission)?.name))
+    #expect(try await answer(.reply, " Blue\n", team) == nil)
+    let reply = try #require(try team.fixture.store.unreadInbox(for: "lead").first { $0.kind == .reply })
+    #expect(reply.sender == "person" && reply.senderAgentID == nil)
+    #expect(try team.fixture.store.readInbox(id: reply.id, for: "lead")?.body == "Blue")
+    team.list.refresh()
+    #expect(team.list.items.isEmpty)
+  }
+
+  @Test(arguments: [(NeedsYouAnswer.approve, "Approved.\nOnly today"), (.decline, "Not approved.\nOnly today")])
+  func anApprovalSaysWhatThePersonDecided(decision: NeedsYouAnswer, text: String) async throws {
+    let team = try await makeTeam()
+    try ask(.approval, team, id: "q")
+    team.list.refresh()
+    #expect(try await answer(decision, "Only today", team) == nil)
+    let reply = try #require(try team.fixture.store.unreadInbox(for: "lead").first { $0.kind == .reply })
+    #expect(try team.fixture.store.readInbox(id: reply.id, for: "lead")?.body == text)
+  }
+
+  @Test func aResultGoesBackAndThenEndsTheMission() async throws {
+    let team = try await makeTeam()
+    let changes = Changes()
+    team.list.refresh()
+    team.list.changed = { changes.new.append($1.map(\.version)) }
+    let brief = try await team.fixture.report("Shipped", from: team.lead).task
+    team.list.refresh()
+    #expect(team.list.items.first?.answers == [.return, .accept])
+    #expect(try await answer(.return, "Add a test", team) == nil)
+    team.list.refresh()
+    #expect(team.list.items.isEmpty)
+    // The line of the new assignment is in the pane of the lead.
+    #expect(team.fixture.typed.last?.pane == team.lead && team.fixture.typed.last?.line.contains(brief) == true)
+    _ = try await team.fixture.report("Shipped again", from: team.lead)
+    team.list.refresh()
+    // Each submission is a new item for the person.
+    #expect(changes.new == [["\(brief).1.1"], [], ["\(brief).2.2"]])
+    #expect(try await answer(.accept, "", team) == nil)
+    #expect(try team.fixture.store.mission(id: team.mission)?.state == .completed)
+  }
+
+  @Test func anAnswerToAnOldVersionChangesNothing() async throws {
+    let team = try await makeTeam()
+    let brief = try await team.fixture.report("Shipped", from: team.lead).task
+    team.list.refresh()
+    try await team.fixture.decide(.return, brief, assignment: 1, submission: 1, from: team.fixture.person)
+    _ = try await team.fixture.report("Shipped again", from: team.lead)
+    #expect(try await answer(.accept, "", team) == .changed)
+    #expect(try team.fixture.store.dispatch(id: brief)?.binding?.task?.decision == nil)
+  }
+
+  @Test func openWorkRefusesTheAccept() async throws {
+    let team = try await makeTeam()
+    let task = try await team.fixture.assign("dev", "Write it", from: team.lead).task
+    let forced = MissionReportInput(kind: .result, outcome: .succeeded, summary: "Shipped", force: true)
+    #expect(await team.fixture.run(.report(forced), from: team.lead).ok)
+    team.list.refresh()
+    guard case .openWork(let items) = try await answer(.accept, "", team) else {
+      Issue.record("The accept must name the open work.")
+      return
+    }
+    #expect(items.count == 1 && items[0].contains(task))
+  }
+
+  /// The person is asked when the giver has no other party above it.
+  @Test func thePersonDecidesAboutATaskAtTheReturnLimit() async throws {
+    let team = try await makeTeam()
+    let task = try await team.fixture.assign("dev", "Write it", from: team.lead).task
+    let dev = try team.fixture.pane(of: "dev-1", in: team.mission)
+    for number in 1...3 {
+      let done = TaskInput(action: .done, id: task, assignment: number, summary: "Try \(number)")
+      #expect(await team.fixture.run(done, from: dev).ok)
+      try await team.fixture.decide(.return, task, assignment: number, submission: number, from: team.lead)
+    }
+    team.list.refresh()
+    let item = try #require(team.list.items.first)
+    #expect(item.kind == .question(.returnLimit) && item.answers == [.cancel, .return, .accept])
+    #expect(try await answer(.return, "One more time", team) == nil)
+    #expect(try team.fixture.store.dispatch(id: task)?.binding?.task?.assignment == 4)
+    #expect(team.fixture.typed.last?.pane == dev)
+    team.list.refresh()
+    #expect(team.list.items.isEmpty)
+  }
+
+  // MARK: - A Mission that stopped
+
+  private func notices(_ team: Team) -> () -> [MissionNotice] {
+    let store = team.fixture.store
+    let received = Received()
+    store.offerQuestion = { received.notices.append($0) }
+    return { received.notices.compactMap { try? store.missionNotice($0) } }
+  }
+
+  private final class Received { var notices: [TaskNotice] = [] }
+
+  @Test func thePersonLearnsThatTheLeadIsGone() async throws {
+    let fixture = try MissionTeamFixture()
+    let started = try await fixture.start(from: fixture.person, brief: "Ship it")
+    let team = Team(
+      fixture: fixture, mission: started.mission.id, lead: try fixture.pane(of: "lead", in: started.mission.id),
+      list: makeList(fixture))
+    let received = notices(team)
+    fixture.endAgent(in: team.lead)
+    let name = try #require(try fixture.store.mission(id: team.mission)?.name)
+    #expect(received() == [.init(kind: .leadGone, missionName: name, agentID: "lead")])
+  }
+
+  @Test func thePersonLearnsOnceThatTheLeadStopped() async throws {
+    let fixture = try MissionTeamFixture()
+    let started = try await fixture.start(from: fixture.person, brief: "Ship it")
+    let team = Team(
+      fixture: fixture, mission: started.mission.id, lead: try fixture.pane(of: "lead", in: started.mission.id),
+      list: makeList(fixture))
+    let received = notices(team)
+    for _ in 0..<4 {
+      try fixture.store.turnEnded(for: "lead")
+      for item in try fixture.store.unreadInbox(for: "lead") {
+        _ = try fixture.store.readInbox(id: item.id, for: "lead")
+      }
+    }
+    let name = try #require(try fixture.store.mission(id: team.mission)?.name)
+    #expect(received() == [.init(kind: .noResult, missionName: name, agentID: "lead")])
+  }
+}
