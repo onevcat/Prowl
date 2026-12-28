@@ -957,6 +957,7 @@ final class WorktreeTerminalManager {
   }
 
   /// The pane, its current evidence epoch, and its agent record: an interrupted task goes back to that agent.
+  /// A resumed member gets no task before its session is confirmed: the task would belong to no agent.
   func currentTaskBinding(
     _ target: TabResolvedTarget, purpose: AgentDispatchBinding.Purpose = .dispatch
   ) throws -> AgentDispatchBinding {
@@ -968,9 +969,13 @@ final class WorktreeTerminalManager {
     else {
       throw AgentDispatchStoreError.bindingMissing
     }
+    let agentID = agentRecords.agentID(surfaceID: surfaceID)
+    guard try agentDispatchStore.coordination?.awaitsMember(at: surfaceID, agentID: agentID) != true else {
+      throw AgentDispatchStoreError.bindingMissing
+    }
     return .init(
       surfaceID: surfaceID, target: TabTarget(from: target), evidenceEpoch: evidenceEpoch, purpose: purpose,
-      agentID: agentRecords.agentID(surfaceID: surfaceID))
+      agentID: agentID)
   }
 
   /// Issues a record for an agent already running in `target` and binds it to the pane's

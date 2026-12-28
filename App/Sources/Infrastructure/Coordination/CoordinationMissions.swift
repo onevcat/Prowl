@@ -423,6 +423,13 @@ extension CoordinationStore {
     try missionMembers(where: "m.agent_id = ?", [agentID]).first
   }
 
+  /// A member has this pane, but Prowl did not confirm its agent there yet, as after a resume. `agentID` is the
+  /// confirmed one.
+  func awaitsMember(at pane: UUID, agentID: String?) throws -> Bool {
+    guard case .member(let member) = try missionPane(at: pane) else { return false }
+    return member.state == .live && member.pane == pane && member.agentID != agentID
+  }
+
   /// The members with their last launch.
   private func missionMembers(where condition: String, _ values: [String]) throws -> [MissionMember] {
     try database.run(

@@ -296,7 +296,13 @@ final class MissionTeamFixture {
     self.missionGuard = missionGuard
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
-      moveTarget: { [unowned self] in try binding(target(worktrees[0], pane: $0)) },
+      moveTarget: { [unowned self] in
+        let binding = try binding(target(worktrees[0], pane: $0))
+        guard try !store.awaitsMember(at: binding.surfaceID, agentID: binding.agentID) else {
+          throw TaskReviewFailure.invalidTarget
+        }
+        return binding
+      },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       isPerson: { (try? missionGuard.caller($0)) == .person })
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in

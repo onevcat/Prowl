@@ -40,7 +40,8 @@ has the commands.
 - **The worktree is the one of the Mission.** Members change the branch, so a resume compares the folder and its creation
   date, not the branch. An unknown date does not stop an explicit command.
 - **A resumed pane is not the member until its session reports.** It has the place and the limits of the member at once.
-  Until then no task goes there, because the task would belong to no agent. Commands from that pane have no authority
+  Until then no task goes there, because the task would belong to no agent: `mission assign`, `task move` and
+  `agents dispatch` refuse the pane (`WorktreeTerminalManager.currentTaskBinding`). Commands from that pane have no authority
   of the member either (`MissionCommandGuard`): the lead assigns, reviews and reports only after the confirmation.
 - **A new session gets its first task before the Mission runs again.** An `interrupted` Mission takes the task and stays
   `interrupted` until the lead has its pane. A launch that fails leaves it so.

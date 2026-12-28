@@ -287,4 +287,27 @@ struct MissionSessionTests {
     _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
     for command in commands { #expect(await team.run(command, from: lead).error == nil) }
   }
+  @Test func aTaskMovesOnlyToAMemberWithAConfirmedSession() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    let one = try await team.assignTask("dev", "One", from: lead)
+    _ = try await team.reopen("dev", .new, "Two", from: lead)
+    team.close(try team.pane(of: "dev-2", in: setup.mission))
+    team.isWaitingForAgent = true
+    #expect(
+      await code(.init(target: "dev-2", session: .resume), from: lead, in: team) == CLIErrorCode.agentResumeFailed)
+    let next = try team.pane(of: "dev-2", in: setup.mission)
+    let move = TaskInput(action: .move, id: one, assignment: 1, destination: next.uuidString)
+    let before = try team.tasks(setup.mission)
+    #expect(await team.run(move, from: lead).error?.code == CLIErrorCode.invalidArgument)
+    #expect(try team.tasks(setup.mission) == before)
+    team.isWaitingForAgent = false
+    _ = try await team.reopen("dev-2", .resume, from: lead)
+    #expect(await team.run(move, from: lead).error == nil)
+    let binding = try #require(team.dispatches.snapshot(dispatchID: one)?.binding)
+    #expect(try binding.surfaceID == next && binding.agentID == agent(of: "dev-2", in: setup))
+    // It belongs to the member now, so it waits for a new session.
+    team.close(next)
+    #expect(try await team.reopen("dev-2", .resume, from: lead).continued.contains(one))
+  }
 }

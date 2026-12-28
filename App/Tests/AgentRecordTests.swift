@@ -1003,6 +1003,35 @@ struct AgentRecordTests {
     #expect(try fixture.owner.agents(state: .gone).map(\.id) == [agentID])
   }
 
+  private static func makeLead(in fixture: RecordFixture, pane: UUID, agentID: String) throws {
+    let folder = fixture.root.appending(path: "work", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let place = try fixture.owner.registerMission(
+      .init(
+        id: "m1", name: "m1",
+        worktree: Worktree(name: "w", detail: "", location: .local(folder), repositoryLocation: .local(folder)),
+        parent: .person, seats: [.init(name: "lead", profileID: "P")]))
+    try fixture.owner.bind(#require(place.lead), to: pane, agentID: agentID)
+  }
+
+  /// The pane of a resumed member has its place before the session is confirmed.
+  @Test func aMemberGetsNoTaskBeforeItsSessionIsConfirmed() throws {
+    let fixture = try RecordFixture()
+    let pane = try fixture.launch()
+    try Self.makeLead(in: fixture, pane: pane, agentID: "resumed")
+    #expect(throws: AgentDispatchStoreError.bindingMissing) {
+      try fixture.manager.currentTaskBinding(fixture.target(pane))
+    }
+    #expect(throws: AgentDispatchStoreError.bindingMissing) {
+      try fixture.manager.issueAgentDispatch(boundTo: fixture.target(pane), taskBody: "Fix it")
+    }
+    let other = try RecordFixture()
+    let confirmed = try other.launch()
+    let id = try #require(other.manager.agentRecords.agentID(surfaceID: confirmed))
+    try Self.makeLead(in: other, pane: confirmed, agentID: id)
+    #expect(try other.manager.currentTaskBinding(other.target(confirmed)).agentID == id)
+  }
+
   /// Only a member of a Mission keeps a task that its session cannot continue.
   @Test(arguments: [false, true])
   func aLostTaskWithoutASessionIsKeptOnlyForAMember(isMember: Bool) async throws {
@@ -1010,16 +1039,7 @@ struct AgentRecordTests {
     let fixture = try RecordFixture(clock: clock)
     let pane = try fixture.launch()
     let agentID = try #require(fixture.manager.agentRecords.agentID(surfaceID: pane))
-    if isMember {
-      let folder = fixture.root.appending(path: "work", directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let place = try fixture.owner.registerMission(
-        .init(
-          id: "m1", name: "m1",
-          worktree: Worktree(name: "w", detail: "", location: .local(folder), repositoryLocation: .local(folder)),
-          parent: .person, seats: [.init(name: "lead", profileID: "P")]))
-      try fixture.owner.bind(#require(place.lead), to: pane, agentID: agentID)
-    }
+    if isMember { try Self.makeLead(in: fixture, pane: pane, agentID: agentID) }
     let task = try fixture.dispatch("Fix it", to: pane)
     #expect(fixture.state.closeSurface(id: pane, confirmation: .skip))
     await RecordFixture.settle(clock)
