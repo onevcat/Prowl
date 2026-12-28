@@ -421,7 +421,7 @@ struct WorktreeTerminalManagerTests {
     #expect(prepared.context.request.plan.invocation.arguments == ["--no-daemon", "Prompt"])
 
     let launched = try manager.launchPreparedAgentProfile(prepared, in: worktree).get()
-    #expect(manager.pane(memberToken: "token")?.surfaceID == launched.surfaceID)
+    #expect(manager.pane(memberToken: "token") == launched.surfaceID)
     #expect(manager.pane(memberToken: "other") == nil)
     manager.state(for: worktree).cleanupAllAgentDetectionState()
   }

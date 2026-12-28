@@ -150,26 +150,108 @@ struct CallerPaneResolverTests {
     #expect(CallerPaneResolver.pane(for: unmapped, paneByShellPID: panes) == nil)
   }
 
-  @Test func aMemberTokenCountsOnlyWhenTheProcessTreeShowsNoPane() {
-    let member = CallerPane(worktreeID: "wt", surfaceID: UUID())
-    let other = CallerPane(worktreeID: "wt", surfaceID: UUID())
-    func pane(token: String?, ancestry: [pid_t], daemon: Bool = false) -> UUID? {
-      let context = CLICommandContext(
+  /// prowl(400) lost its parent, or runs below a tool(350). The leader of its session is the login process(100) of a
+  /// pane, or a tool(200) in that pane.
+  private struct Session {
+    var parents: [pid_t: pid_t] = [400: 1, 200: 150, 150: 100, 100: 50, 50: 1]
+    var starts: [pid_t: TimeInterval] = [50: 1, 100: 10, 150: 20, 200: 30, 350: 35, 400: 40]
+    var leader: pid_t? = 100
+    var daemon: pid_t?
+
+    var context: CLICommandContext {
+      let start = { (pid: pid_t) in starts[pid].map(Date.init(timeIntervalSince1970:)) }
+      return CLICommandContext(
+        peer: 400,
+        walk: CallerPaneResolver.processWalkWithSession(
+          forCallerProcess: 400, sessionLeader: { $0 == 400 ? leader : nil }, leaderStartDate: start,
+          parentProcessID: { parents[$0] },
+          // 100 is the `login` of the pane. It runs as root, so the ordinary call cannot read it.
+          processStartDate: { $0 == 100 ? nil : start($0) }, isCodexDaemon: { $0 == daemon }),
+        environmentValue: { "\($1) of \($0)" })
+    }
+  }
+
+  @Test(arguments: [100, 200] as [pid_t]) func aDetachedCallerIsInThePaneOfItsSession(leader: pid_t) throws {
+    let pane = CallerPane(worktreeID: "wt", surfaceID: UUID())
+    var session = Session()
+    session.leader = leader
+    let found = try #require(CallerPaneResolver.pane(for: session.context, paneByShellPID: [100: pane]))
+    #expect(found.surfaceID == pane.surfaceID)
+    // It is not a descendant of the agent there.
+    #expect(found.processAncestry == [LocalProcessGeneration(pid: 400, startedAt: Date(timeIntervalSince1970: 40))])
+    #expect(!found.belongs(to: LocalProcessGeneration(pid: 150, startedAt: Date(timeIntervalSince1970: 20))))
+    // The leader is alive, but its pane is closed.
+    #expect(CallerPaneResolver.pane(for: session.context, paneByShellPID: [:]) == nil)
+  }
+
+  @Test func theProcessTreeComesBeforeTheSession() {
+    let (tree, other) = (UUID(), UUID())
+    var session = Session()
+    session.parents[400] = 350
+    session.parents[350] = 1
+    let panes: [pid_t: CallerPane] = [
+      350: CallerPane(worktreeID: "wt", surfaceID: tree), 100: CallerPane(worktreeID: "wt", surfaceID: other),
+    ]
+    #expect(CallerPaneResolver.pane(for: session.context, paneByShellPID: panes)?.surfaceID == tree)
+  }
+
+  @Test func aSessionLeaderMustBeAliveAndOlderThanTheCaller() {
+    let panes: [pid_t: CallerPane] = [100: CallerPane(worktreeID: "wt", surfaceID: UUID())]
+    func isFound(_ change: (inout Session) -> Void) -> Bool {
+      var session = Session()
+      change(&session)
+      return CallerPaneResolver.pane(for: session.context, paneByShellPID: panes) != nil
+    }
+    #expect(isFound { _ in })
+    #expect(!isFound { $0.starts[100] = nil })
+    #expect(!isFound { $0.starts[100] = 41 })
+    #expect(!isFound { $0.starts[400] = nil })
+    #expect(!isFound { $0.leader = nil })
+    // A new session: the caller is its own leader.
+    #expect(!isFound { $0.leader = 400 })
+  }
+
+  @Test func theStartOfARootProcessIsKnown() throws {
+    // launchd runs as root, as the `login` of a pane does.
+    #expect(ProcessDetection.processStartDate(pid: 1) == nil)
+    #expect(ProcessDetection.liveProcessStartDate(pid: 1) != nil)
+    #expect(ProcessDetection.liveProcessStartDate(pid: getpid()) == ProcessDetection.processStartDate(pid: getpid()))
+  }
+
+  @Test func aSessionBelowTheCodexDaemonShowsNoPaneAndNoToken() {
+    var session = Session()
+    session.leader = 200
+    session.daemon = 150
+    let context = session.context
+    #expect(context.codexDaemonCaller?.threadID == "CODEX_THREAD_ID of 400")
+    #expect(context.memberToken == nil)
+    let panes: [pid_t: CallerPane] = [100: CallerPane(worktreeID: "wt", surfaceID: UUID())]
+    #expect(CallerPaneResolver.pane(for: context, paneByShellPID: panes) == nil)
+  }
+
+  /// With the switch for Missions off, the server uses this walk.
+  @Test func theOrdinaryWalkDoesNotLookAtTheSession() {
+    let session = Session()
+    let walk = CallerPaneResolver.processWalk(
+      forCallerProcess: 400, parentProcessID: { session.parents[$0] },
+      processStartDate: { session.starts[$0].map(Date.init(timeIntervalSince1970:)) }, isCodexDaemon: { _ in false })
+    let context = CLICommandContext(peer: 400, walk: walk, environmentValue: { _, _ in nil })
+    let panes: [pid_t: CallerPane] = [100: CallerPane(worktreeID: "wt", surfaceID: UUID())]
+    #expect(CallerPaneResolver.pane(for: context, paneByShellPID: panes) == nil)
+  }
+
+  @Test func theServerReadsTheMemberTokenExceptBelowTheCodexDaemon() {
+    func token(daemon: Bool) -> String? {
+      CLICommandContext(
         peer: 400,
         walk: CallerProcessWalk(
-          ancestry: ancestry.map { CallerProcessIdentity(processID: $0, startedAt: nil) },
+          ancestry: [CallerProcessIdentity(processID: 400, startedAt: nil)],
           codexDaemon: daemon ? CallerProcessIdentity(processID: 300, startedAt: nil) : nil),
-        environmentValue: { $0 == 400 && $1 == "PROWL_MEMBER_TOKEN" ? token : nil })
-      return CallerPaneResolver.pane(
-        for: context, paneByShellPID: [100: other], paneByMemberToken: { $0 == "member" ? member : nil }
-      )?.surfaceID
+        environmentValue: { $0 == 400 && $1 == "PROWL_MEMBER_TOKEN" ? "member" : nil }
+      ).memberToken
     }
-
-    #expect(pane(token: "member", ancestry: [400, 1]) == member.surfaceID)
-    #expect(pane(token: "earlier launch", ancestry: [400, 1]) == nil)
-    #expect(pane(token: nil, ancestry: [400, 1]) == nil)
-    #expect(pane(token: "member", ancestry: [400, 100]) == other.surfaceID)
-    #expect(pane(token: "member", ancestry: [400], daemon: true) == nil)
+    #expect(token(daemon: false) == "member")
+    #expect(token(daemon: true) == nil)
   }
 
   @Test func codexSessionProvesOnlyTheTUIThatStartedIt() {
