@@ -38,16 +38,34 @@ If the Mission records cannot be read, Prowl refuses the checked commands and do
 Mirror and the commands with no check continue to work. A pane that a command makes in that time does
 not count as a pane of the person.
 
+## A process that left the process tree
+
+A command such as `( cmd & )` gives a process a new parent, `launchd`. The process tree then shows no pane. Prowl
+looks in this order when the connection opens:
+
+1. **The process tree** of the caller.
+2. **The session of the caller.** A process keeps its session when its parent ends. The leader of the session of a shell
+   is the login process of its pane, so the process tree of the leader shows the pane. The leader must be alive and
+   must not be younger than the caller. The caller is then in that pane, with the same rights and limits as a command in the tree.
+3. **The member token**, for the limits only.
+
+Steps 2 and 3 follow the switch for Missions. With the switch on, step 2 also applies to a pane that is in no Mission: a
+detached command belongs to the pane that it came from. With the switch off, a detached process has no pane, as before.
+The rule for the shared Codex daemon applies to the process tree and to the session.
+
 ## The member token
 
 Each launch of a member gives its agent `PROWL_MEMBER_TOKEN`, in the environment of the agent only: the shell of the
 pane does not have it. The app reads it from the process that opened the socket connection. A command does not send it.
 
-- The process tree has priority. The token counts only when the tree shows no pane, for example for a tool that the
-  runtime started in a detached process. Thus a token in the pane of another member changes nothing.
+- **The token gives the limits of a member and none of its authority.** Each process of the same user can read the
+  environment of an agent (`ps eww`). Thus a member could take the token of its lead. A caller with only a token
+  is no pane: it does not read an inbox, speak, answer, deliver a step, or settle a task, and no record names the member as
+  the actor.
+- The token counts only when the tree and the session show no pane. That is a tool in a new session whose
+  parent ended. Such a tool cannot speak for its member; the member runs the command itself.
 - A process below the shared Codex daemon has the environment of the daemon, so its token does not count.
-- The token names a launch, not a member. The token of an earlier launch leads to the earlier pane, which has no
-  authority. When that pane is closed, the caller is unknown.
+- The token names a launch, not a member. When the pane of that launch is closed, the caller is unknown.
 
 A Codex member must run with no shared daemon. A member launch waits up to 5 seconds for the version of Codex (an
 ordinary launch waits 1 second), and stops with an error when Prowl cannot add `--no-daemon`.
@@ -77,6 +95,11 @@ The scenario [`boundaries`](../../App/Tests/Fixtures/Coordination/README.md#miss
 stub agent can make. Unit tests have the others: the phone and `agents.input` (`MissionCommandGuardTests`), and the member
 tokens (`CallerPaneResolverTests`).
 
+**A change to the identity of a caller needs a check in real panes.** The `login` process of a pane runs as root, and the
+first version could not read its start time. The step for the session then found no pane, and all unit tests passed, because
+their process data was not real. Make the check in a private copy of the app: a detached command with no token, and a
+command with the token of a different member, detached and in a new session.
+
 ## Decisions
 
 - **A member types only into shells that it made.** A command in a shell of the person runs as the person.
@@ -89,4 +112,16 @@ tokens (`CallerPaneResolverTests`).
 
 - Agents outside Missions are not restricted between themselves. Such an agent can still type a `prowl`
   command into a shell pane of the person, and that command runs as the person.
+- **A process in a new session whose parent ended cannot speak for its agent.** These correct uses have this limit:
+  - a daemon that a tool of the agent started (`setsid`, a `tmux` server and its shells), and each command from it;
+  - a command that stays in the background (`nohup cmd &`) after the shell of the tool ended, when the runtime of the agent
+    gives that shell its own session.
+
+  With the token, the process has the limits of the member, and the refusal says that the agent must run the command.
+- **A member can act as the person in this way.** It starts a process in a new session (`setsid`), whose parent ends, and
+  removes the token from its environment. That process is an unknown caller, as a command from a different terminal app
+  is. An unknown caller does not reach a member, but it can type into a shell pane of the person. A command that it types
+  there runs as the person, for example `prowl message <lead>` or `prowl task read <brief>`. The check in real panes
+  did this from the shell of a member and from its agent process.
+- A pane that an unknown caller makes counts as a pane of the person.
 - The policy prevents wrong use. It is not a security boundary against a process that attacks the app.

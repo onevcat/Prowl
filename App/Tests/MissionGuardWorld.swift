@@ -17,6 +17,8 @@ final class MissionGuardWorld {
   var tabs: [[UUID]] = []
   /// The pane of the caller. Nil for a caller that Prowl cannot identify.
   var pane: UUID?
+  /// The pane that the member token of the caller names.
+  var tokenPane: UUID?
 
   init() {
     let mission = "mission"
@@ -39,6 +41,7 @@ final class MissionGuardWorld {
         guard context.callerProcessID == Self.caller, let pane else { return nil }
         return CallerPane(worktreeID: "wt", surfaceID: pane)
       },
+      tokenPane: { [self] context in context.callerProcessID == Self.caller ? tokenPane : nil },
       place: { [self] pane in members[pane].map { MissionPanePlace(party: $0, isItself: pane != gate) } },
       memberWithID: { [self] id in members.values.first { $0.agentID == id } },
       agentID: { [self] in agents[$0] },

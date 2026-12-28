@@ -50,6 +50,32 @@ struct MissionCommandGuardTests {
     #expect(try commandGuard.caller(CLICommandContext()) == .unknown)
   }
 
+  @Test func aTokenGivesLimitsAndNoAuthority() throws {
+    let world = MissionGuardWorld()
+    let context = CLICommandContext(callerProcessID: MissionGuardWorld.caller)
+    let lead = try #require(world.members[world.lead])
+    world.tokenPane = world.lead
+    #expect(try world.caller(at: nil) == .agent(lead, isItself: false))
+    #expect(world.commandGuard.paneMaker(context) == .init(surfaceID: world.lead, agentID: "lead"))
+    let give = Command.mission(.assign(.init(target: "dev", mission: nil, prompt: "p")))
+    let settle = Command.task(TaskInput(action: .accept, id: "t"))
+    for command in [give, settle] + Self.input(world.dev) + Self.input(world.shell) + Self.close(world.dev) {
+      let message = try #require(world.refusal(command, from: nil), "\(command)")
+      #expect(message.contains("no longer in the pane of the member"))
+    }
+    #expect(world.commandGuard.refusal(.source(world.lead), context: context) != nil)
+    #expect(
+      world.commandGuard.refusal(.deliverForRole, onRunOf: nil, panes: [world.lead], context: context) != nil)
+    // A caller with a pane is what its pane says.
+    #expect(try world.caller(at: world.shell) == .person)
+    #expect(world.refusal(settle, from: world.lead) == nil)
+    // A token of a closed pane, and one of a pane that is in no Mission.
+    world.tokenPane = nil
+    #expect(try world.caller(at: nil) == .unknown)
+    world.tokenPane = world.shell
+    #expect(try world.caller(at: nil) == .unknown)
+  }
+
   @Test func theAgentAndNotItsShellIsRecordedAsTheMaker() {
     let world = MissionGuardWorld()
     let context = CLICommandContext(callerProcessID: MissionGuardWorld.caller)
