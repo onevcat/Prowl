@@ -4,7 +4,7 @@ import ProwlCLIShared
 
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
-    commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
+    commandName: "mission", abstract: "Start and run Missions (experimental, off by default).",
     subcommands: [Start.self, Assign.self, Report.self, Status.self, Log.self, Card.self])
 
   struct Status: ParsableCommand {

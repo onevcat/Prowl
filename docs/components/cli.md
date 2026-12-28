@@ -1122,6 +1122,19 @@ Missions are experimental and off by default. Turn on **Settings â†’ Advanced â†
 Enable Missions** and restart Prowl. To turn them off, clear the same setting and restart.
 This does not close existing Missions or release their worktrees.
 
+From a pane in the worktree, start a team with an Agent Profile for each seat. For example,
+if you have a profile called `Developer`, run:
+
+```bash
+prowl mission start --adhoc --seat lead=Developer --seat dev=Developer --brief brief.txt
+```
+
+The lead starts now. The first task for `dev` starts its member. An agent must supply a brief.
+You can omit it if you want to type directly into the lead's pane.
+
+- The lead assigns work with `prowl mission assign dev --prompt task.txt` and sends the result
+  to the parent with `prowl mission report --kind result --summary result.txt`.
+- `prowl mission card` shows a member its instructions again.
 - `prowl mission status` lists open Missions and their members. Add a Mission ID to inspect
   a specific Mission, even after it closes.
 - `prowl mission log <id>` shows its events in order. Use `--after <sequence>` to continue
