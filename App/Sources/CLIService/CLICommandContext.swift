@@ -6,6 +6,8 @@ import Foundation
 nonisolated struct CallerProcessIdentity: Sendable, Equatable {
   let processID: pid_t
   let startedAt: Date?
+
+  var generation: LocalProcessGeneration? { startedAt.map { LocalProcessGeneration(pid: processID, startedAt: $0) } }
 }
 
 /// A caller whose ancestry reaches Codex's shared app-server daemon (Codex 0.157+). The
@@ -48,9 +50,12 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
   private(set) var origin = Origin.socket
   let callerProcessID: pid_t?
   let callerProcessAncestry: [CallerProcessIdentity]
+  /// The process tree of the leader of the caller's session. A detached process has it when its own
+  /// tree does not reach a pane. It is not a part of `callerProcessAncestry`: the caller is no descendant.
+  private(set) var sessionAncestry: [CallerProcessIdentity] = []
   var codexDaemonCaller: CodexDaemonCaller?
-  /// Names one launch of a member of a Mission. It counts only when the process tree shows no
-  /// pane. The server reads it from the environment of the caller; the client never sends it.
+  /// Names one launch of a member of a Mission, for its limits only: other processes of the user can
+  /// read it. The server reads it from the environment of the caller; the client never sends it.
   private(set) var memberToken: String?
 
   /// Only the socket peer itself, never a parent in the same pane.
@@ -78,6 +83,7 @@ nonisolated struct CLICommandContext: Sendable, Equatable {
       codexDaemonCaller: walk?.codexDaemon.map { daemon in
         CodexDaemonCaller(daemon: daemon, threadID: peer.flatMap { environmentValue($0, "CODEX_THREAD_ID") })
       })
+    if codexDaemonCaller == nil { sessionAncestry = walk?.session ?? [] }
     // The environment below the shared daemon belongs to the terminal that started the daemon.
     if codexDaemonCaller == nil { memberToken = peer.flatMap { environmentValue($0, Self.memberTokenVariable) } }
   }
@@ -126,6 +132,8 @@ nonisolated struct CallerPane: Sendable, Equatable {
 nonisolated struct CallerProcessWalk: Sendable, Equatable {
   let ancestry: [CallerProcessIdentity]
   let codexDaemon: CallerProcessIdentity?
+  /// The same walk from the leader of the caller's session. Empty when the leader is in `ancestry` or cannot be used.
+  var session: [CallerProcessIdentity] = []
 }
 
 /// Resolves the calling `prowl` process to the pane whose shell spawned it by
@@ -158,6 +166,34 @@ nonisolated enum CallerPaneResolver {
       hops += 1
     }
     return CallerProcessWalk(ancestry: ancestry, codexDaemon: nil)
+  }
+
+  /// Also looks at the session of the caller. A process keeps its session when its parent ends,
+  /// so the leader still leads to the pane of a command such as `( cmd & )`.
+  static func processWalkWithSession(
+    forCallerProcess callerPID: pid_t,
+    sessionLeader: (pid_t) -> pid_t? = { ProcessDetection.sessionLeader(of: $0) },
+    leaderStartDate: (pid_t) -> Date? = ProcessDetection.liveProcessStartDate,
+    parentProcessID: (pid_t) -> pid_t? = { pid in
+      ProcessDetection.processBSDInfo(pid: pid).map { pid_t($0.pbi_ppid) }
+    },
+    processStartDate: (pid_t) -> Date? = ProcessDetection.processStartDate,
+    isCodexDaemon: (pid_t) -> Bool = ProcessDetection.isCodexManagedDaemon
+  ) -> CallerProcessWalk {
+    func walk(_ pid: pid_t) -> CallerProcessWalk {
+      processWalk(
+        forCallerProcess: pid, parentProcessID: parentProcessID, processStartDate: processStartDate,
+        isCodexDaemon: isCodexDaemon)
+    }
+    let caller = walk(callerPID)
+    // A leader that ended has no start date. One that is younger than the caller is a different process.
+    guard caller.codexDaemon == nil, let leader = sessionLeader(callerPID),
+      !caller.ancestry.contains(where: { $0.processID == leader }),
+      let callerStart = caller.ancestry.first?.startedAt, let leaderStart = leaderStartDate(leader),
+      leaderStart <= callerStart
+    else { return caller }
+    let session = walk(leader)
+    return CallerProcessWalk(ancestry: caller.ancestry, codexDaemon: session.codexDaemon, session: session.ancestry)
   }
 
   static func processAncestry(
@@ -199,14 +235,20 @@ nonisolated enum CallerPaneResolver {
   /// The one resolution every caller-scoped command uses. A Codex daemon caller resolves
   /// only through its mapped thread pane; it never falls back to ancestry or to the pane
   /// named by its inherited `PROWL_PANE_ID`.
-  static func pane(
-    for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane],
-    paneByMemberToken: (String) -> CallerPane? = { _ in nil }
-  ) -> CallerPane? {
-    pane(for: context, paneByShellPID: paneByShellPID) ?? context.memberToken.flatMap(paneByMemberToken)
+  static func pane(for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane]) -> CallerPane? {
+    if let pane = panePerProcess(for: context, paneByShellPID: paneByShellPID) { return pane }
+    guard let pane = pane(forCallerProcessAncestry: context.sessionAncestry, paneByShellPID: paneByShellPID) else {
+      return nil
+    }
+    // The leader shows the pane. It does not make the caller a descendant of the agent there.
+    return CallerPane(
+      worktreeID: pane.worktreeID, surfaceID: pane.surfaceID,
+      processAncestry: context.callerProcessAncestry.compactMap(\.generation))
   }
 
-  private static func pane(for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane]) -> CallerPane? {
+  private static func panePerProcess(
+    for context: CLICommandContext, paneByShellPID: [pid_t: CallerPane]
+  ) -> CallerPane? {
     if let codex = context.codexDaemonCaller {
       guard let mapped = codex.pane,
         let pane = paneByShellPID.values.first(where: { $0.surfaceID == mapped.surfaceID })
@@ -214,9 +256,7 @@ nonisolated enum CallerPaneResolver {
       return CallerPane(
         worktreeID: pane.worktreeID,
         surfaceID: pane.surfaceID,
-        processAncestry: context.callerProcessAncestry.compactMap { identity in
-          identity.startedAt.map { LocalProcessGeneration(pid: identity.processID, startedAt: $0) }
-        },
+        processAncestry: context.callerProcessAncestry.compactMap(\.generation),
         codexSessionStartedAt: mapped.sessionStartedAt
       )
     }
