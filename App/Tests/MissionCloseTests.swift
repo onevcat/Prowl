@@ -232,7 +232,7 @@ struct MissionCloseTests {
   @Test func onlyNewWorkNeedsANewConfirmation() async throws {
     let team = try await Team()
     let fixture = team.fixture
-    let guardClient = MissionWorktreeGuard.checking(fixture.closer)
+    let guardClient = try MissionWorktreeGuard.checking(#require(fixture.closer))
     let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
     fixture.protected = [team.lead: [.agentActive]]
     let seen = try #require(try guardClient.protection(for: [worktree]))

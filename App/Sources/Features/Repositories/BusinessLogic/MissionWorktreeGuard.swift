@@ -116,7 +116,8 @@ extension RepositoriesFeature {
   static func missionCheckError(_ error: any Error) -> String {
     switch error as? MissionCheckFailure {
     case .occupied:
-      String(localized: "Another Prowl instance owns the coordination data. Use that instance to clean up this worktree.")
+      String(
+        localized: "Another Prowl instance owns the coordination data. Use that instance to clean up this worktree.")
     case .openFailed:
       String(localized: "Could not open coordination data. Repair the storage and restart Prowl before trying again.")
     case .readFailed, nil:
