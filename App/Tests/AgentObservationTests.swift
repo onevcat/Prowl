@@ -599,7 +599,7 @@ struct AgentObservationTests {
         LocalProcessGeneration(pid: launchPID, startedAt: launchStartedAt),
       ]
     )
-    #expect(fixture.manager.recordAgentNativeHook(input, caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(input, caller: caller) == .current)
     let channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.source == "hook_droid")
     #expect(channel.state == .verifiedLive)
@@ -624,8 +624,8 @@ struct AgentObservationTests {
       )
     }
 
-    #expect(fixture.manager.recordAgentNativeHook(hook("session_start", session: "S1"), caller: caller))
-    #expect(fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S1"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_start", session: "S1"), caller: caller) == .current)
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S1"), caller: caller) == .current)
     var channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.source == "hook_omp")
     #expect(channel.state == .verifiedLive)
@@ -633,15 +633,15 @@ struct AgentObservationTests {
     #expect(channel.events.contains(.turnEnded))
 
     // `/new`: a single `session_switch` carries the new id.
-    #expect(fixture.manager.recordAgentNativeHook(hook("session_switch", session: "S2"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_switch", session: "S2"), caller: caller) == .current)
     channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.sessionID == "S2")
     #expect(channel.state == .verifiedLive)
-    #expect(!fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S1"), caller: caller))
-    #expect(fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S2"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S1"), caller: caller) == nil)
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_stop", session: "S2"), caller: caller) == .current)
 
     // Re-announcing the current id is idempotent, never a rotation.
-    #expect(fixture.manager.recordAgentNativeHook(hook("session_start", session: "S2"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session_start", session: "S2"), caller: caller) == .current)
     channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.sessionID == "S2")
     #expect(channel.state == .verifiedLive)
@@ -666,19 +666,20 @@ struct AgentObservationTests {
       )
     }
 
-    #expect(fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_1"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_1"), caller: caller) == .current)
     var channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.source == "hook_opencode")
     #expect(channel.state == .verifiedLive)
     #expect(channel.sessionID == "ses_1")
     #expect(!channel.events.contains(.sessionStart))
-    #expect(fixture.manager.recordAgentNativeHook(hook("permission.asked", session: "ses_1"), caller: caller))
+    #expect(
+      fixture.manager.recordAgentNativeHook(hook("permission.asked", session: "ses_1"), caller: caller) == .current)
 
-    #expect(fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_2"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_2"), caller: caller) == .current)
     channel = try #require(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.first)
     #expect(channel.sessionID == "ses_2")
     #expect(channel.state == .verifiedLive)
-    #expect(!fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_1"), caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(hook("session.idle", session: "ses_1"), caller: caller) == nil)
   }
 
   /// A local launch's managed hook never vouches for an agent on another origin: when the
@@ -694,7 +695,7 @@ struct AgentObservationTests {
         event: table["session_start"]!, nativeEvent: "session_start", cwd: "/tmp/agent-observation",
         sessionID: "S1")
     )
-    #expect(fixture.manager.recordAgentNativeHook(start, caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(start, caller: caller) == .current)
     let epoch = try #require(fixture.manager.agentEvidenceEpochForTesting(surfaceID: fixture.surfaceID))
 
     let remote = ProcessRef.remote(
@@ -708,7 +709,19 @@ struct AgentObservationTests {
 
     #expect(fixture.manager.agentEvidenceEpochForTesting(surfaceID: fixture.surfaceID) != epoch)
     #expect(fixture.manager.agentSignalsPayload(surfaceID: fixture.surfaceID).channels.isEmpty)
-    #expect(!fixture.manager.recordAgentNativeHook(start, caller: caller))
+    #expect(fixture.manager.recordAgentNativeHook(start, caller: caller) == nil)
+  }
+
+  @Test func hookBeforeProcessDetectionIsBuffered() throws {
+    let fixture = makeFixture()
+    let table = AgentNativeHookDecoder.nativeEvents(for: .omp)
+    let caller = try registerRelayedRuntime(.omp, table: table, fixture: fixture, detected: false)
+    let input = AgentNativeHookInput(
+      runtime: .omp, token: "token-relayed",
+      signal: AgentNativeHookSignal(
+        event: table["session_start"]!, nativeEvent: "session_start", cwd: "/tmp/agent-observation",
+        sessionID: "S1"))
+    #expect(fixture.manager.recordAgentNativeHook(input, caller: caller) == .unbound)
   }
 
   /// Register a single-process relayed runtime (Pi family, OpenCode TUI) on the fixture's pane
@@ -716,7 +729,7 @@ struct AgentObservationTests {
   private func registerRelayedRuntime(
     _ runtime: AgentProfileRuntime,
     table: [String: AgentSignalEvent],
-    fixture: Fixture
+    fixture: Fixture, detected: Bool = true
   ) throws -> CallerPane {
     let launchPID = getpid()
     let launchStartedAt = try #require(ProcessDetection.processStartDate(pid: launchPID))
@@ -742,14 +755,16 @@ struct AgentObservationTests {
       dedicatedHome: nil
     )
     #expect(fixture.state.onAgentProfileSurfacePrepared?(fixture.surfaceID, plan) == true)
-    let paneState = PaneAgentState(
-      detectedAgent: runtime.agent,
-      agentProcess: .local(launchPID),
-      launchProcess: .local(launchPID),
-      state: .working
-    )
-    fixture.state.surfaceAgentStates[fixture.surfaceID] = paneState
-    fixture.state.emitAgentEntry(surfaceID: fixture.surfaceID, tabId: fixture.tabID, state: paneState)
+    if detected {
+      let paneState = PaneAgentState(
+        detectedAgent: runtime.agent,
+        agentProcess: .local(launchPID),
+        launchProcess: .local(launchPID),
+        state: .working
+      )
+      fixture.state.surfaceAgentStates[fixture.surfaceID] = paneState
+      fixture.state.emitAgentEntry(surfaceID: fixture.surfaceID, tabId: fixture.tabID, state: paneState)
+    }
     return CallerPane(
       worktreeID: "/tmp/agent-observation",
       surfaceID: fixture.surfaceID,

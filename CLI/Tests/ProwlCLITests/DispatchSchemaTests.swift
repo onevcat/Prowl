@@ -96,6 +96,10 @@ final class DispatchSchemaTests: XCTestCase {
       #"{"ok":true,"command":"task.read","schema_version":"prowl.cli.task.read.v1","data":{"target":"# + target
       + #","id":"j0123456789ab","assignment":1,"giver":"pane:lead","prompt":"review","state":"pending"}}"#
     try assertValid(read)
+    let waiting = read.replacingOccurrences(
+      of: #""state":"pending""#, with: #""state":"completed","viewer":"giver","submission":1,"awaiting_decision":true"#)
+    try assertValid(waiting)
+    try assertInvalid(waiting.replacingOccurrences(of: #""viewer":"giver""#, with: #""viewer":"guest""#))
     let moved = read.replacingOccurrences(of: "task.read", with: "task.move").replacingOccurrences(
       of: #""assignment":1"#, with: #""assignment":2,"status":"queued","queue_reason":"unconfirmed_input","serves":"j2""#)
     try assertValid(moved)
