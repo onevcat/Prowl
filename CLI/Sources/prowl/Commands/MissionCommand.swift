@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
-    subcommands: [Start.self, Assign.self, Report.self, Status.self, Log.self, Card.self])
+    subcommands: [Start.self, Assign.self, Report.self, Reply.self, Status.self, Log.self, Card.self])
 
   struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -114,7 +114,8 @@ struct MissionCommand: ParsableCommand {
       abstract: "Give a task to a member. Its first task starts the member.",
       discussion: """
         The lead gives tasks to the other seats. The parent gives the next brief to 'lead', after the decision on the \
-        last one. The result comes to your inbox; decide with prowl task accept or prowl task return.
+        last one. The result comes to the inbox of an agent. The person reads it with prowl task read. Decide with \
+        prowl task accept or prowl task return.
 
         A member that is gone keeps its open tasks. --resume continues its session, and --new gives it a new one. \
         The parent does the same for 'lead'. --new with a seat adds one more member.
@@ -148,27 +149,73 @@ struct MissionCommand: ParsableCommand {
   struct Report: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Send a report from the lead to its parent.",
-      discussion: "A 'result' submits the brief. The parent accepts it or returns it.")
+      discussion: """
+        A 'result' submits the brief with --summary. The parent accepts it or returns it. It is refused while the \
+        Mission has open work. When only the turn of a member is open, the command waits up to 10 seconds.
+        A 'question' and a 'progress' use --text. A question goes to the parent, an agent or the person. End your \
+        turn if you have nothing else to do: the reply wakes you. Progress is information and wakes nobody.
+        """)
 
-    @Option(help: "The kind of the report. Only 'result' is available now.") var kind: String
-    @Option(help: "A file with the report, or '-' for stdin.") var summary: String
+    @Option(help: "result, question or progress.") var kind: String
+    @Option(help: "The result: a file, or '-' for stdin.") var summary: String?
+    @Option(help: "The question or the progress: a file, or '-' for stdin.") var text: String?
     @Flag(help: "The work failed.") var failed = false
-    @Option(help: "The brief that this result answers. The default is the open brief.") var task: String?
-    @Option(help: "The assignment number of --task.") var assignment: Int?
+    @Flag(help: "Send the result with a list of the open work. The parent cannot accept it before that work is settled.")
+    var force = false
+    @Flag(help: "The person must approve. The question goes to the person and not to an agent.") var approval = false
+    @Option(help: "The brief that this result answers, or the task that this question concerns.") var task: String?
+    @Option(help: "The assignment number of --task, for a result.") var assignment: Int?
     @OptionGroup var options: GlobalOptions
 
     func run() throws {
-      try MissionCommand.execute("mission.report", options: options) { .report(try makeInput()) }
+      try MissionCommand.execute("mission.report", options: options) { try makeInput() }
     }
 
-    func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionReportInput {
-      guard let kind = MissionReportInput.Kind(rawValue: kind) else {
-        throw ExitError(
-          code: CLIErrorCode.invalidArgument, message: "The report kind '\(kind)' is not available. Use result.")
+    func validate() throws {
+      if kind == MissionReportInput.Kind.result.rawValue {
+        guard summary != nil, text == nil, !approval else {
+          throw ValidationError("A result needs --summary, and has no --text or --approval.")
+        }
+      } else if MissionMessageInput.Kind(rawValue: kind) != nil {
+        guard text != nil, summary == nil, !failed, !force, assignment == nil else {
+          throw ValidationError(
+            "A question or a progress needs --text, and has no --summary, --failed, --force or --assignment.")
+        }
+      } else {
+        throw ValidationError("The report kind '\(kind)' is not available. Use result, question or progress.")
+      }
+    }
+
+    func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionInput {
+      if let kind = MissionMessageInput.Kind(rawValue: kind) {
+        let input = MissionMessageInput(
+          kind: kind, approval: approval, task: task, text: try read(text ?? "-", "--text"))
+        try MissionText.check(input.validationErrorMessage)
+        return .message(input)
       }
       let input = MissionReportInput(
-        kind: kind, outcome: failed ? .failed : .succeeded, summary: try read(summary, "--summary"), task: task,
-        assignment: assignment)
+        kind: .result, outcome: failed ? .failed : .succeeded, summary: try read(summary ?? "-", "--summary"),
+        task: task, assignment: assignment, force: force)
+      try MissionText.check(input.validationErrorMessage)
+      return .report(input)
+    }
+  }
+
+  struct Reply: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Answer a question of the lead of a Mission that you started.",
+      discussion: "To pass the question up, use prowl message --forward <question-id>.")
+
+    @Argument(help: "Question ID.") var id: String
+    @Option(help: "A file with the answer, or '-' for stdin.") var text: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute("mission.reply", options: options) { .reply(try makeInput()) }
+    }
+
+    func makeInput(read: MissionText.Read = { try MissionText.read($0, option: $1) }) throws -> MissionReplyInput {
+      let input = MissionReplyInput(id: id, text: try read(text, "--text"))
       try MissionText.check(input.validationErrorMessage)
       return input
     }

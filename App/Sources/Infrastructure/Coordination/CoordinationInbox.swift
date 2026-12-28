@@ -82,13 +82,16 @@ extension CoordinationStore {
   func readInbox(id: String, for agentID: String) throws -> InboxReadPayload? {
     guard let (item, name) = try inboxEntry(id: id, for: agentID) else { return nil }
     // A missing file must leave the item unread.
-    var body = item.kind == .withdrawal || item.kind == .noAnswer ? "" : try readBody(name)
+    var body = [.withdrawal, .noAnswer, .resultVoid].contains(item.kind) ? "" : try readBody(name)
     if item.historical == true {
       body = try historicalBody(item)
     }
     var current = item
     if item.kind == .question || item.kind == .reminder, let receipt = item.question {
       current.question = try question(id: receipt.id).receipt
+      if current.questionKind == .returnLimit, current.question?.state == .open {
+        body += "\n\n" + (try returnCommands(for: receipt.id))
+      }
     }
     let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)

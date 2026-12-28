@@ -136,6 +136,8 @@ nonisolated public enum CLIErrorCode {
   public static let missionSeatNotFound = "MISSION_SEAT_NOT_FOUND"
   public static let missionMemberUnavailable = "MISSION_MEMBER_UNAVAILABLE"
   public static let missionBriefOpen = "MISSION_BRIEF_OPEN"
+  /// The Mission has work that is not settled, so its result cannot be sent or accepted.
+  public static let missionOpenWork = "MISSION_OPEN_WORK"
   public static let missionLimit = "MISSION_LIMIT"
   public static let missionWorktreeInUse = "MISSION_WORKTREE_IN_USE"
   public static let missionStateConflict = "MISSION_STATE_CONFLICT"

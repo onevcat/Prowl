@@ -81,7 +81,8 @@ a decision and verify the caller's role separately.
 
 A submitted read includes `submission`, `summary`, `outcome` and `facts`. Absent
 `head` or `changed_files` in facts means unknown. The changed file count includes
-untracked files. Decisions return the read shape plus `replayed`. A settled task
+untracked files. In a Mission, `facts.working` names the other members that worked at that moment, and
+`facts.open_work` lists the [open work](mission.md) of a forced report. Decisions return the read shape plus `replayed`. A settled task
 has `decision` equal to `accepted` or `cancelled`. Cancel requires the submission
 exactly when one exists. It preserves a submitted receipt and ends a pending wait
 as abandoned. A return reads a nonblank UTF-8 reason of at most 32 KiB from
@@ -93,6 +94,12 @@ submission and decision when present, and the current record. A failure cannot b
 accepted (`TASK_INVALID_DECISION`). A third return (`TASK_RETURN_LIMIT`), an
 unavailable holder (`TASK_HOLDER_GONE`) or a full queue (`MESSAGE_QUEUE_FULL`)
 leaves the submitted task unchanged.
+
+In a Mission the third return of an agent asks the party above the giver. The command succeeds, the task does not
+change, and `question` has the receipt of the question. That party answers with `task return` (one more time),
+`task accept` or `task cancel`, or passes the question up with `prowl message --forward`. The giver gets a reply
+with the decision. When the question is with the person, only the app answers it, and a command fails with
+`MISSION_NOT_PERMITTED`. The person has no return limit for the result of a Mission.
 
 `agents dispatch-complete --outcome succeeded|failed --summary <text>` can
 only answer a single pending ordinary binding without task metadata. With

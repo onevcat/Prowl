@@ -9,7 +9,7 @@ import Testing
 @MainActor
 final class MissionTeamFixture {
   enum Fault: String, Sendable {
-    case prepare, launch, bindTask, noRecord
+    case prepare, launch, bindTask, noRecord, deliver
   }
 
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -23,6 +23,7 @@ final class MissionTeamFixture {
   private let profile: AgentProfile
 
   let person = UUID()
+  let clock = TestClock()
   var fault: Fault?
   var trustQuestion: FolderTrustQuestion?
   var undetected: Set<UUID> = []
@@ -279,6 +280,8 @@ final class MissionTeamFixture {
       resolveCaller: resolveCaller,
       place: { [unowned self] in try store.missionPlace(at: $0) },
       memberWithID: { [unowned self] in try store.missionParty(agentID: $0) },
+      missionTask: { [unowned self] in try store.missionTask(id: $0) },
+      questionAsker: { [unowned self] in try store.missionQuestionAsker(id: $0) },
       agentID: { [unowned self] in agentID($0) },
       hasAgent: { [unowned self] in agentID($0) != nil },
       maker: { [unowned self] in makers[$0] },
@@ -320,7 +323,7 @@ final class MissionTeamFixture {
     }
     let deliver: @MainActor (TabResolvedTarget, String) -> AgentLineOutcome = { [unowned self] target, line in
       if let pane = UUID(uuidString: target.paneID) { typed.append((pane, line)) }
-      return .submitted(replacedDraft: nil)
+      return fault == .deliver ? .notSubmitted : .submitted(replacedDraft: nil)
     }
     let messages = MessageCommandHandler(
       queue: queue, resolveTarget: resolvePane, resolveCaller: resolveCaller,
@@ -351,7 +354,7 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1) }),
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2
@@ -364,7 +367,8 @@ final class MissionTeamFixture {
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
-      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team))
+      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
+      messageHandler: messages)
   }
 
   private var messages: MessageCommandHandler?

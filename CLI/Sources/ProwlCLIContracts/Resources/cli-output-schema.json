@@ -59,6 +59,9 @@
       "$ref": "#/$defs/missionReportResponse"
     },
     {
+      "$ref": "#/$defs/missionReplyResponse"
+    },
+    {
       "$ref": "#/$defs/missionCardResponse"
     },
     {
@@ -3995,7 +3998,9 @@
             "submission",
             "accepted",
             "moved",
-            "member_gone"
+            "member_gone",
+            "result_void",
+            "progress"
           ]
         },
         "sender": {
@@ -4013,6 +4018,17 @@
         },
         "sender_agent_id": {
           "type": "string"
+        },
+        "mission": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question_kind": {
+          "enum": [
+            "judgment",
+            "approval",
+            "return_limit"
+          ]
         },
         "question": {
           "$ref": "#/$defs/questionReceipt"
@@ -4415,6 +4431,22 @@
             }
           ]
         },
+        "progress": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "time",
+            "text"
+          ],
+          "properties": {
+            "time": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        },
         "seats": {
           "type": "array",
           "minItems": 1,
@@ -4634,6 +4666,42 @@
         }
       }
     },
+    "missionOpenWork": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "task",
+              "question",
+              "unread",
+              "working",
+              "background"
+            ]
+          },
+          "member": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "assignment": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "submission": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
     "missionReportData": {
       "type": "object",
       "additionalProperties": false,
@@ -4672,8 +4740,37 @@
         },
         "replayed": {
           "type": "boolean"
+        },
+        "open_work": {
+          "$ref": "#/$defs/missionOpenWork"
         }
       }
+    },
+    "missionMessageData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mission",
+        "kind"
+      ],
+      "properties": {
+        "mission": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "progress",
+            "question"
+          ]
+        },
+        "question": {
+          "$ref": "#/$defs/questionReceipt"
+        }
+      },
+      "if": { "properties": { "kind": { "const": "question" } } },
+      "then": { "required": ["question"] },
+      "else": { "properties": { "question": false } }
     },
     "missionCardData": {
       "type": "object",
@@ -4929,7 +5026,10 @@
               "const": "prowl.cli.mission.report.v1"
             },
             "data": {
-              "$ref": "#/$defs/missionReportData"
+              "oneOf": [
+                { "$ref": "#/$defs/missionReportData" },
+                { "$ref": "#/$defs/missionMessageData" }
+              ]
             }
           }
         },
@@ -4951,6 +5051,59 @@
             },
             "schema_version": {
               "const": "prowl.cli.mission.report.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionReplyResponse": {
+      "description": "Experimental response for prowl mission reply.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.reply"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.reply.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/questionReceipt"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.reply"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.reply.v1"
             },
             "error": {
               "$ref": "#/$defs/error"
@@ -8901,8 +9054,21 @@
             "changed_files": {
               "type": "integer",
               "minimum": 0
+            },
+            "working": {
+              "description": "The other members of the Mission that worked at the submission. Absent outside a Mission.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "open_work": {
+              "$ref": "#/$defs/missionOpenWork"
             }
           }
+        },
+        "question": {
+          "$ref": "#/$defs/questionReceipt"
         },
         "reason": {
           "type": "string"

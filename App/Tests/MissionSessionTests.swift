@@ -307,7 +307,7 @@ struct MissionSessionTests {
     let lead = try team.pane(of: "lead", in: setup.mission)
     let commands: [Command] = [
       .mission(.assign(.init(target: "dev-1", prompt: "Two"))),
-      .mission(.report(.init(kind: .result, outcome: .succeeded, summary: "Done"))),
+      .mission(.report(.init(kind: .result, outcome: .succeeded, summary: "Done", force: true))),
       .task(.init(action: .accept, id: task, assignment: 1, submission: 1)),
     ]
     for command in commands {

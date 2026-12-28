@@ -125,7 +125,17 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
   }
 }
 
-/// A Mission never contains the text of a task or a message.
+public struct MissionStatusProgress: Codable, Sendable, Equatable {
+  public let time: String
+  public let text: String
+
+  public init(time: String, text: String) {
+    self.time = time
+    self.text = text
+  }
+}
+
+/// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
   public let name: String
@@ -137,12 +147,13 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let members: [MissionStatusMember]
   /// The briefs and the tasks of the members, the oldest first.
   public let tasks: [MissionStatusTask]
+  public let progress: MissionStatusProgress?
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
-    tasks: [MissionStatusTask] = []
+    tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil
   ) {
     self.id = id
     self.name = name
@@ -153,6 +164,7 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.seats = seats
     self.members = members
     self.tasks = tasks
+    self.progress = progress
   }
 }
 
@@ -277,6 +289,48 @@ public struct MissionAssignPayload: Codable, Sendable, Equatable {
   }
 }
 
+/// One reason why the result of a Mission cannot be sent or accepted.
+public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    /// A task that a member gave has no decision.
+    case task
+    /// A member did not answer a question of a different member.
+    case question
+    /// A member did not read an item that needs an action.
+    case unread
+    case working
+    /// A member has a background job.
+    case background
+  }
+
+  public let kind: Kind
+  /// The member that must act. Absent for a task.
+  public let member: String?
+  /// The ID of the task, the question or the inbox item.
+  public let id: String?
+  public let assignment: Int?
+  public let submission: Int?
+
+  public init(kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil) {
+    self.kind = kind
+    self.member = member
+    self.id = id
+    self.assignment = assignment
+    self.submission = submission
+  }
+
+  public var text: String {
+    let (member, id) = (member ?? "a member", id ?? "")
+    return switch kind {
+    case .task: submission.map { "submission \($0) of task \(id) has no decision" } ?? "task \(id) has no result"
+    case .question: "\(member) did not answer the question \(id)"
+    case .unread: "\(member) did not read the item \(id)"
+    case .working: "\(member) works"
+    case .background: "\(member) has a background job"
+    }
+  }
+}
+
 public struct MissionReportPayload: Codable, Sendable, Equatable {
   public let mission: String
   public let kind: MissionReportInput.Kind
@@ -286,11 +340,19 @@ public struct MissionReportPayload: Codable, Sendable, Equatable {
   public let submission: Int
   public let outcome: DispatchCompletionOutcome
   public let replayed: Bool
+  /// Only for a forced report.
+  public let openWork: [MissionOpenWorkItem]?
+
+  enum CodingKeys: String, CodingKey {
+    case mission, kind, task, assignment, submission, outcome, replayed
+    case openWork = "open_work"
+  }
 
   public init(
     mission: String, kind: MissionReportInput.Kind, task: String, assignment: Int, submission: Int,
-    outcome: DispatchCompletionOutcome, replayed: Bool
+    outcome: DispatchCompletionOutcome, replayed: Bool, openWork: [MissionOpenWorkItem]? = nil
   ) {
+    self.openWork = openWork
     self.mission = mission
     self.kind = kind
     self.task = task
@@ -310,5 +372,19 @@ public struct MissionCardPayload: Codable, Sendable, Equatable {
     self.mission = mission
     self.member = member
     self.text = text
+  }
+}
+
+/// The answer to a `mission report` that is not a result.
+public struct MissionMessagePayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let kind: MissionMessageInput.Kind
+  /// Only for a question.
+  public let question: QuestionReceipt?
+
+  public init(mission: String, question: QuestionReceipt? = nil) {
+    self.mission = mission
+    kind = question == nil ? .progress : .question
+    self.question = question
   }
 }

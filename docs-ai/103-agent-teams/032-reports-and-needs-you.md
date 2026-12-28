@@ -1,0 +1,96 @@
+# B2 — Reports and Needs You
+
+The lead of a Mission speaks to the party above it with `prowl mission report`, and that party answers with
+`prowl mission reply`. The wire format is in the [contract](../013-prowl-cli/contracts/mission.md).
+
+## Shape
+
+- A report is not a new kind of record. A question is a row of `questions` and an inbox item, as with
+  `prowl message --ask`. Thus the nudges, the "no answer" and the withdrawal of B0 apply with no change.
+- The header of the item has the Mission and the kind of the question. The database has no new column.
+- **The person is a receiver** with the fixed ID `person`. It has no pane and no turn, so Prowl types nothing
+  and counts no turn end for it.
+- **Needs You is a query**, not a list that Prowl keeps: the open questions whose receiver is the person, and the
+  results of Missions that the person started and did not decide. An item goes away when the question or the result
+  ends, for each reason, and it is there again after a quit.
+
+## Where a question goes
+
+| Kind | From | To |
+| --- | --- | --- |
+| `judgment` | the lead | the parent of the Mission: an agent, or the person at the root |
+| `judgment`, passed on with `message --forward` | a member | its lead |
+| | a lead | the parent of its Mission |
+| | a coordinator | the person |
+| `approval` | the lead, at each depth | the person |
+
+- The tree of Missions gives the next party, not the `serves` links of the tasks. A question then goes up also
+  when it names no task. Agents outside Missions, and a coordinator with a question that is not from a lead,
+  keep the rule of the tasks.
+- An agent that already is in the chain does not get the question again.
+- A question to a parent with no live pane is stored. The parent gets it when it starts again.
+- With no `--task`, a question names the only open task that the lead holds, because an open question excuses
+  the lead from an answer to that task. With two tasks Prowl does not guess.
+- A result withdraws the open questions about its task, as each answer to a task does. Thus an item of the person
+  goes away when the lead sends its result without the answer.
+- When a Mission closes, the open questions of its members are withdrawn.
+
+## The third return
+
+An agent returns a task two times by itself. In a Mission, its third return changes nothing and asks the party
+above it: a question of the kind `return_limit`, with the reason and each earlier submission and return.
+
+- A decision about the task answers the question: return one more time, accept, or cancel. A text does not. The
+  open question gives the party above this authority, and only for that task. A move is not one of the answers,
+  because a parent does not speak to a member of a child Mission. After one more return, the giver can move the
+  task that is held.
+- Each further return asks again.
+- The question can go up more than one level. The party that decides answers the questions below it, and the
+  questions above it are withdrawn.
+- The person answers in the app only, and has no limit for the result of a Mission.
+
+## The result
+
+- **One check.** The report and its accept use one list of [open work](../013-prowl-cli/contracts/mission.md). The
+  items have a type, so C3a can add a gate. Force passes only the check of the report.
+- The list comes from the store and from the live panes. A member that is gone does nothing, but its
+  tasks and the questions that it asked or did not answer still count: a different member can wait for them. An item that repeats a listed task or question is not listed again.
+- A question whose two members are both gone blocks the result until one of them runs again, or the brief is
+  cancelled. The message of the refusal says so. This depends on B1c (#1345), which starts
+  a member again and comes to `main` before K4.
+- An item that a member did not read counts also for the lead: a reply that it did not read can change the result.
+- **A short wait.** A member often works for some seconds after its submission. When only the turns of members are
+  open, the report waits for their end, and at most 10 seconds.
+- **A new task makes the result void** when its line reaches the member, in the transaction that records the delivery
+  or an earlier read. A task that does not reach its member goes away, and the result stays as it was. Until then the
+  task is open work, so nobody can accept the result. A task that is older than the result does not make it void.
+- The brief gets a new assignment number and not a new kind of state, so each old command is stale by the existing
+  rule. This is not a return and does not count as one. An open question about one more return ends in the same
+  transaction, because the party above did not see the new version.
+- The facts of each submission in a Mission name the other members that worked at that moment.
+
+## Progress
+
+Progress wakes nobody. A parent agent finds it in its inbox; the pointer goes with the next line that wakes the
+parent. The person sees the last one in `mission status`. The log has the event and not the text.
+
+## Who can cancel a task
+
+`agents dispatch-abandon` on a task that a member of a Mission holds or gave works only for the agent that gave
+the task, from its own pane, and for the person. Outside Missions it stays as it was.
+
+## Checks
+
+The scenarios `reports` and `forced-result` run in the Swift harness, which restarts after each step, and in real
+panes with a quit in the middle. Their steps are in the
+[fixture notes](../../App/Tests/Fixtures/Coordination/README.md#missions). The real panes do not have the answer of the
+person, because only the app gives it.
+
+## Limits
+
+- "Works" and "has a background job" come from the screen and from the hooks. Codex does not report a background
+  job, so the list does not have it.
+- The person answers questions and approvals only in the app. There is no CLI command, because an agent can
+  type a command into a shell.
+- An agent outside Missions can use a shell pane of the person to accept a result. The
+  [boundaries](031-mission-boundaries.md#limits) do not restrict such an agent.
