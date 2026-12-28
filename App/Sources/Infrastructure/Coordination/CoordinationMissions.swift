@@ -40,6 +40,7 @@ extension CoordinationStore {
         data: try JSONEncoder().encode(MissionBody(name: request.name, worktree: worktree, seats: request.seats)),
         encoding: .utf8)
     else { throw Failure.invalidRecord }
+    var registered: MissionRecord?
     try database.transaction {
       let parentMission: String
       let parentAgent: String
@@ -64,9 +65,12 @@ extension CoordinationStore {
       try insertMember(id: lead.memberID ?? "", of: request.id, name: MissionSeat.lead, seat: MissionSeat.lead)
       try insertLaunch(lead)
       try event("mission.registered", id: request.id, actor: Self.actor, at: now)
+      // A read after the commit could fail. The caller then has no launch to release.
+      registered = try mission(id: request.id)
+      guard registered != nil else { throw Failure.invalidRecord }
     }
-    guard let mission = try mission(id: request.id) else { throw Failure.invalidRecord }
-    return MissionReservation(mission: mission, lead: lead)
+    guard let registered else { throw Failure.invalidRecord }
+    return MissionReservation(mission: registered, lead: lead)
   }
 
   /// Ends the use of the worktree and frees all places. It does not close a pane.
@@ -183,8 +187,11 @@ extension CoordinationStore {
         }
         try self.database.run("DELETE FROM mission_panes WHERE id = ?", [launch.id])
         guard let memberID = launch.memberID else { return }
-        try self.event("member.start_failed", id: memberID, actor: Self.actor)
-        try self.database.run("DELETE FROM mission_members WHERE id = ? AND agent_id = ''", [memberID])
+        let removed = try self.database.run(
+          "DELETE FROM mission_members WHERE id = ? AND agent_id = '' RETURNING id", [memberID])
+        // The log finds the events of a member by its row. Without one, the event belongs to the Mission.
+        try self.event(
+          "member.start_failed", id: removed.isEmpty ? memberID : launch.missionID, actor: Self.actor)
       }
     }
   }

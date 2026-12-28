@@ -46,8 +46,8 @@ message.
 }
 ```
 
-`member` is absent for an event of the Mission. The sequence numbers are those of `prowl events export`, so
-they have gaps. `--limit` is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
+`member` is absent for an event of the Mission, and for the `member.start_failed` of a new member, which the
+failure removes. The sequence numbers are those of `prowl events export`, so they have gaps. `--limit` is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
 
 ## Errors
 

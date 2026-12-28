@@ -49,6 +49,20 @@ struct MissionStoreTests {
     #expect(try store.mission(id: "m1")?.state == .running)
   }
 
+  @Test func aRegistrationThatCannotBeReadLeavesNothing() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    let request = try registration("m1", makeWorktree("one"))
+    try store.database.run(
+      "CREATE TEMP TRIGGER unreadable AFTER INSERT ON events BEGIN UPDATE missions SET body = 'x'; END")
+    #expect(throws: (any Error).self) { try store.registerMission(request) }
+    // The caller got no launch to release, so nothing can stay.
+    #expect(try store.database.run("SELECT * FROM missions").isEmpty)
+    #expect(try livePlaces(store) == 0)
+    try store.database.run("DROP TRIGGER unreadable")
+    #expect(try store.registerMission(request).lead != nil)
+  }
+
   @Test func aFailedStartKeepsACoordinatorWithAnotherMission() throws {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)
@@ -267,6 +281,9 @@ struct MissionStoreTests {
     store.release(relaunch, pendingWrites: writes)
     #expect(try store.missionMembers(of: "m1").map(\.state) == [.live, .gone])
     #expect(try store.mission(id: "m1")?.state == .running)
+    // The log shows both failures. The first one has no member: its name is free again.
+    let failures = try store.missionEvents(of: "m1", after: 0, limit: 100).filter { $0.kind == "member.start_failed" }
+    #expect(failures.map(\.member) == [nil, "dev-1"])
   }
 
   @Test func anotherPaneBelongsToTheMission() throws {
