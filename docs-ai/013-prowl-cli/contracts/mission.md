@@ -75,7 +75,8 @@ record and a native session. When a start fails, nothing of it stays, except a n
 path for `--worktree`.
 
 `data` has `mission` (as in `status`), `brief` (the task ID, absent without a brief) and `warnings`
-(`[{ "code", "message" }]`).
+(`[{ "code", "message" }]`). `FOLDER_NOT_TRUSTED` names a Profile whose runtime can stop at its folder trust question
+in this worktree, with its seats. The team starts, and the person answers in the pane or trusts the folder before.
 
 ## `prowl mission assign <seat or member> [--mission <id>] --prompt <file or ->`
 
@@ -119,7 +120,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
 | `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `report` |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
-| `MISSION_WORKTREE_IN_USE` | An open Mission uses this worktree |
+| `MISSION_WORKTREE_IN_USE` | A Mission that is not closed uses this worktree. A completed Mission is not closed, and this version cannot close one |
 | `MISSION_LIMIT` | The depth, the members of the Mission or the live members of the app are at the limit |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_MEMBER_UNAVAILABLE` | The member is starting or gone |

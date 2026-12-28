@@ -92,14 +92,14 @@ nonisolated enum CodexDaemonOptOut {
 /// Reads `codex --version` from the executable a profile launch resolved through the login
 /// shell. A failed or slow probe answers nil, and the launch keeps its arguments.
 nonisolated enum CodexVersionProbe {
-  static func query(executableURL: URL) async -> String? {
+  static func query(executableURL: URL, timeout: TimeInterval) async -> String? {
     // An npm-installed `codex` is a `#!/usr/bin/env node` script; the app's launchd PATH does not
     // reach node, which usually sits next to the shim.
     var environment = ProcessInfo.processInfo.environment
     let directory = executableURL.deletingLastPathComponent().path(percentEncoded: false)
     environment["PATH"] = [directory, environment["PATH"]].compactMap(\.self).joined(separator: ":")
     let process = CodexShellProbeProcess(
-      timeout: 1,
+      timeout: timeout,
       maximumOutputBytes: 1_024,
       shellOverride: executableURL,
       shellOverrideArguments: ["--version"],

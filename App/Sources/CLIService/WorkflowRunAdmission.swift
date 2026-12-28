@@ -51,6 +51,10 @@ struct WorkflowAdmissionEnvironment {
   let makeRunID: @Sendable () -> UUID
   let makeToken: @Sendable () -> String
   let limits: WorkflowDeliveryLimits
+  /// Why the caller cannot use a pane as the source or as a role.
+  var missionRefusal: @MainActor (MissionWorkflowUse) -> MissionBoundaryRefusal? = { _ in nil }
+  /// The agent that starts the run.
+  var maker: PaneMaker?
 
   init(
     profiles: [AgentProfile],
@@ -129,6 +133,7 @@ enum WorkflowRunAdmission {
       )
     }
     if let failure = remoteFolderFailure(worktree) { return .failure(failure) }
+    if let failure = missionFailure(.source(source.paneID), environment) { return .failure(failure) }
     let entry: WorkflowCatalogEntry
     switch effectiveEntry(named: name, worktree: source.worktree, snapshot: snapshot) {
     case .failure(let failure): return .failure(failure)
@@ -205,6 +210,12 @@ enum WorkflowRunAdmission {
     let source: WorkflowRunSource
     let literalActionInputs: Bool
     let environment: WorkflowAdmissionEnvironment
+  }
+
+  private static func missionFailure(
+    _ use: MissionWorkflowUse, _ environment: WorkflowAdmissionEnvironment
+  ) -> WorkflowAdmissionFailure? {
+    environment.missionRefusal(use).map { .init(code: CLIErrorCode.missionBoundary, message: $0.message) }
   }
 
   static let remoteFolderMessage = "Workflows cannot run in a remote folder yet."
@@ -300,13 +311,14 @@ enum WorkflowRunAdmission {
         skills[skill] = bundled
       }
     }
-    let session = WorkflowRunSession(
+    var session = WorkflowRunSession(
       run: started.machine.run,
       worktree: worktree,
       launchPlans: binder.launchPlans,
       bindingMemoryKeys: binder.memoryKeys,
       skills: skills,
       limits: environment.limits)
+    session.maker = environment.maker
     do {
       try record(session)
     } catch {
@@ -509,6 +521,7 @@ enum WorkflowRunAdmission {
           message:
             "No pane '\(override)' in worktree '\(source.worktree.name)' for role '\(role.name)'.")
       }
+      if let failure = missionFailure(.role(paneID), environment) { return failure }
       guard paneID != source.paneID, !boundSurfaceIDs.contains(paneID) else {
         return .init(
           code: CLIErrorCode.invalidArgument,

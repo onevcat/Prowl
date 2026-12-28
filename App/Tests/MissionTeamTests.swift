@@ -46,6 +46,26 @@ struct MissionTeamTests {
       ])
   }
 
+  @Test func aStartNamesEachSeatThatCanStopAtATrustQuestion() async throws {
+    let team = try MissionTeamFixture(runtime: .claude)
+    #expect(try await team.start(from: team.person).warnings.isEmpty)
+    let other = try MissionTeamFixture(runtime: .claude)
+    other.trustQuestion = .oncePerRepository(root: "/work/repo")
+    let payload = try await other.start(from: other.person)
+    // Both seats use one Profile. The question does not stop the start.
+    let warning = try #require(payload.warnings.first)
+    #expect(payload.warnings.count == 1 && payload.mission.state == .running)
+    #expect(warning.code == "FOLDER_NOT_TRUSTED")
+    #expect(warning.message.contains("seats: lead, dev") && warning.message.contains("/work/repo"))
+  }
+
+  @Test func eachMemberLaunchIsMarked() async throws {
+    let team = try MissionTeamFixture()
+    let payload = try await team.start(from: team.person)
+    _ = try await team.assign("dev", "Fix it", from: team.pane(of: "lead", in: payload.mission.id))
+    #expect(team.launches.count == 2 && team.launches.allSatisfy(\.startsMember))
+  }
+
   @Test func aRuntimeWithASystemPromptOptionGetsTheCardAsAFile() async throws {
     let team = try MissionTeamFixture(runtime: .claude)
     let payload = try await team.start(from: team.person)
@@ -342,7 +362,8 @@ struct MissionTeamTests {
       let input = TaskInput(action: action, id: brief, assignment: 1, summary: "x")
       #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.taskIsBrief)
     }
-    let move = TaskInput(action: .move, id: brief, assignment: 1, destination: dev.uuidString)
+    let outsider = try team.openAgent("outsider")
+    let move = TaskInput(action: .move, id: brief, assignment: 1, destination: outsider.uuidString)
     #expect(await team.run(move, from: parent).error?.code == CLIErrorCode.taskIsBrief)
     let refusal = TaskCommandHandler.legacyRefusal(store: team.dispatches, caller: lead)
     #expect(refusal?.message.contains("prowl mission report --kind result") == true)

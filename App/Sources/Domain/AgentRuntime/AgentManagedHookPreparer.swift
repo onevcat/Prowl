@@ -50,7 +50,7 @@ nonisolated enum AgentManagedHookPreparer {
     @Sendable (URL, String?) async -> DroidSettingsEnvironmentProbe.Resolution
   typealias OpenCodeEnvironmentResolver =
     @Sendable (URL, String?) async -> ShellEnvironmentProbe.Resolution
-  typealias CodexVersionQuery = @Sendable (URL) async -> String?
+  typealias CodexVersionQuery = @Sendable (_ executable: URL, _ timeout: TimeInterval) async -> String?
 
   static func prepare(
     plan: AgentProfileLaunchPlan,
@@ -58,7 +58,9 @@ nonisolated enum AgentManagedHookPreparer {
     resources: AgentHookResources?,
     codexShellEnvironment: CodexShellLaunchEnvironment? = nil,
     codexConfigReadProcess: CodexConfigReadProcess = CodexConfigReadProcess(),
-    codexVersionQuery: @escaping CodexVersionQuery = { await CodexVersionProbe.query(executableURL: $0) },
+    codexVersionQuery: @escaping CodexVersionQuery = {
+      await CodexVersionProbe.query(executableURL: $0, timeout: $1)
+    },
     droidSettingsEnvironmentResolver: DroidSettingsEnvironmentResolver? = nil,
     settingsReadFile: (@Sendable (URL, Int) -> ClaudeSettingsReadResult)? = nil,
     openCodeEnvironmentResolver: OpenCodeEnvironmentResolver? = nil
@@ -609,7 +611,8 @@ nonisolated enum AgentManagedHookPreparer {
     var promptIndex = options.promptIndex
     var fallbackInvocation: AgentInvocation?
     if CodexDaemonOptOut.applies(to: arguments, promptArgumentIndex: promptIndex),
-      let version = await options.versionQuery(shellEnvironment.executableURL),
+      // A member does not start without the answer, so it waits longer for it.
+      let version = await options.versionQuery(shellEnvironment.executableURL, plan.isMemberLaunch ? 5 : 1),
       CodexDaemonOptOut.isSupported(versionOutput: version)
     {
       let optedOut = CodexDaemonOptOut.applying(to: plan.invocation, promptArgumentIndex: promptIndex)

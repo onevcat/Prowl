@@ -138,6 +138,8 @@ final class GhosttySurfaceView: NSView, Identifiable {
   let id: UUID
   /// The agent whose command made this pane.
   let maker = PaneMaker.current
+  /// Set for the launch of a member of a Mission.
+  let memberToken: String?
   private var debugID: String {
     String(id.uuidString.prefix(8))
   }
@@ -377,6 +379,7 @@ final class GhosttySurfaceView: NSView, Identifiable {
     } else {
       initialInputCString = nil
     }
+    memberToken = environment[AgentProfileLaunchPlanner.memberCarrierName]
     var launchEnvironment = environment
     launchEnvironment[Self.paneIdentityEnvironmentKey] = id.uuidString
     // The pane id under a name that `ssh` sends by default (`SendEnv LC_*`), so a remote

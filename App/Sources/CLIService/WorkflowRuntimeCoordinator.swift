@@ -26,6 +26,7 @@ final class WorkflowRuntimeCoordinator {
     let paneOwner: @MainActor (UUID) -> UUID?
     let rendezvous: WorkflowCLIRendezvous
     let makeRequestID: @Sendable () -> UUID
+    var missionGuard: MissionCommandGuard?
 
     init(
       admissionEnvironment: @escaping @MainActor () -> WorkflowAdmissionEnvironment,
@@ -63,10 +64,15 @@ final class WorkflowRuntimeCoordinator {
   // MARK: - run
 
   func run(
-    _ input: WorkflowInput, source: WorkflowRunSource, snapshot: WorkflowRuntimeSnapshot
+    _ input: WorkflowInput, source: WorkflowRunSource, snapshot: WorkflowRuntimeSnapshot,
+    context: CLICommandContext = CLICommandContext()
   ) async -> CommandResponse {
     var environment = dependencies.admissionEnvironment()
     environment = environment.busy(dependencies.sessions().filter { !$0.run.status.isTerminal })
+    if let missionGuard = dependencies.missionGuard {
+      environment.missionRefusal = { missionGuard.refusal($0, context: context) }
+      environment.maker = missionGuard.paneMaker(context)
+    }
     let admission = WorkflowRunAdmission.admit(input, source: source, snapshot: snapshot, environment: environment)
     switch admission {
     case .failure(let failure):
@@ -257,7 +263,9 @@ final class WorkflowRuntimeCoordinator {
 
   // MARK: - deliver
 
-  func deliver(_ input: WorkflowInput, callerPane: CallerPane?) async -> CommandResponse {
+  func deliver(
+    _ input: WorkflowInput, callerPane: CallerPane?, context: CLICommandContext = CLICommandContext()
+  ) async -> CommandResponse {
     guard let body = input.body else {
       return Self.failure(
         code: CLIErrorCode.invalidArgument, message: "The delivery has no output body.")
@@ -289,6 +297,11 @@ final class WorkflowRuntimeCoordinator {
     case .success(let value):
       attribution = value
     }
+    if case .manual(let stepID) = attribution.selector,
+      let refusal = manualRefusal(runID: attribution.runID, stepID: stepID, callerPane: callerPane, context: context)
+    {
+      return refusal
+    }
     let request = WorkflowDeliveryRequest(
       requestID: dependencies.makeRequestID(),
       runID: attribution.runID,
@@ -302,6 +315,27 @@ final class WorkflowRuntimeCoordinator {
     }
     dependencies.send(.deliver(request))
     return await dependencies.rendezvous.wait(for: request.requestID)
+  }
+
+  /// In a Mission, a delivery in the place of a role is an action of the person.
+  private func manualRefusal(
+    runID: UUID, stepID: String, callerPane: CallerPane?, context: CLICommandContext
+  ) -> CommandResponse? {
+    guard let session = dependencies.sessions().first(where: { $0.run.id == runID }) else { return nil }
+    if let activation = session.run.currentActivation, activation.stepID == stepID, let callerPane,
+      Self.role(of: callerPane.surfaceID, in: session) == activation.role
+    {
+      return nil
+    }
+    return missionRefusal(.deliverForRole, on: session, context: context)
+  }
+
+  private func missionRefusal(
+    _ action: MissionSpeakerAction, on session: WorkflowRunSession, context: CLICommandContext
+  ) -> CommandResponse? {
+    dependencies.missionGuard?.refusal(
+      action, onRunOf: session.maker, panes: session.boundSurfaceIDs, context: context
+    ).map { Self.failure(code: CLIErrorCode.missionBoundary, message: $0.message) }
   }
 
   /// Registers a request with the rendezvous and remembers its verified caller role; false when
@@ -458,7 +492,9 @@ final class WorkflowRuntimeCoordinator {
 
   // MARK: - cancel
 
-  func cancel(_ input: WorkflowInput, callerPane: CallerPane?) -> CommandResponse {
+  func cancel(
+    _ input: WorkflowInput, callerPane: CallerPane?, context: CLICommandContext = CLICommandContext()
+  ) -> CommandResponse {
     guard let reference = input.runID, let runID = UUID(uuidString: reference) else {
       return Self.failure(code: CLIErrorCode.invalidArgument, message: "cancel needs a run UUID.")
     }
@@ -473,6 +509,7 @@ final class WorkflowRuntimeCoordinator {
           "Workflow run \(runID.uuidString) already ended (\(WorkflowRunMachine.describe(session.run.status)))."
       )
     }
+    if let refusal = missionRefusal(.cancelWorkflow, on: session, context: context) { return refusal }
     dependencies.send(.userAction(runID: runID, .cancel))
     let cancelled = dependencies.sessions().first { $0.run.id == runID }?.run ?? session.run
     let role = callerPane.flatMap { Self.role(of: $0.surfaceID, in: session) }
