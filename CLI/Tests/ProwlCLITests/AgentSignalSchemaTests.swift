@@ -17,6 +17,7 @@ final class AgentSignalSchemaTests: XCTestCase {
 
     try assertValidity(bound, expected: true)
     try assertValidity(unbound, expected: true)
+    try assertValidity(unbound.replacingOccurrences(of: "cooperative_cli", with: "hook_codex"), expected: true)
     try assertValidity(staleBinding, expected: false)
     try assertValidity(unknownWarningField, expected: false)
     try assertValidity(emptyWarnings, expected: false)

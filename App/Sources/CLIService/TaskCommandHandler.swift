@@ -127,7 +127,8 @@ final class TaskCommandHandler: CommandHandler {
     switch input.action {
     case .read:
       let item = try store.ownedTask(id: input.id, caller: caller, allowGiver: true)
-      return try read(item, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
+      return try read(
+        item, caller: caller, prompt: store.taskBody(id: input.id, caller: caller), reason: store.returnReason(item))
     case .done, .fail:
       return try await answer(input, pane: pane)
     case .accept, .return, .cancel, .move:
@@ -140,11 +141,13 @@ final class TaskCommandHandler: CommandHandler {
           await queue.flush(pane)
         }
       }
-      return try read(result.snapshot, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
+      return try read(
+        result.snapshot, caller: caller, prompt: result.prompt, reason: result.reason, replayed: result.replayed)
     }
   }
 
-  private func read(_ item: AgentDispatchSnapshot, prompt: String, reason: String?, replayed: Bool? = nil) throws
+  private func read(_ item: AgentDispatchSnapshot, caller: UUID, prompt: String, reason: String?, replayed: Bool? = nil)
+    throws
     -> RawJSON
   {
     guard let binding = item.binding, let task = binding.task else { throw AgentDispatchStoreError.notFound }
@@ -173,6 +176,8 @@ final class TaskCommandHandler: CommandHandler {
       payload.outcome = outcome
       payload.summary = summary
     }
+    payload.viewer = binding.surfaceID == caller ? .holder : .giver
+    payload.awaitingDecision = payload.submission != nil && task.decision == nil
     return try RawJSON(encoding: payload)
   }
 

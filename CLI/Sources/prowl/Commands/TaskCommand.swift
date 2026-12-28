@@ -8,6 +8,9 @@ struct TaskCommand: ParsableCommand {
     subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self])
 
   struct Read: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Inspect the current assignment, submission and decision.")
+
     @Argument var id: String
     @OptionGroup var options: GlobalOptions
 
@@ -18,8 +21,8 @@ struct TaskCommand: ParsableCommand {
 
   struct Answer: ParsableArguments {
     @Argument var id: String
-    @Option var assignment: Int
-    @Option var summary: String
+    @Option(help: "Current assignment number from task read.") var assignment: Int
+    @Option(help: "A summary of the work or failure for the giver.") var summary: String
     @OptionGroup var options: GlobalOptions
 
     func send(_ action: TaskInput.Action) throws {
@@ -29,18 +32,22 @@ struct TaskCommand: ParsableCommand {
   }
 
   struct Done: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Report success for the giver to review.")
+
     @OptionGroup var answer: Answer
     func run() throws { try answer.send(.done) }
   }
 
   struct Fail: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Report failure for the giver to review.")
+
     @OptionGroup var answer: Answer
     func run() throws { try answer.send(.fail) }
   }
 
   struct Version: ParsableArguments {
     @Argument var id: String
-    @Option var assignment: Int
+    @Option(help: "Current assignment number from task read.") var assignment: Int
     @OptionGroup var options: GlobalOptions
 
     func send(_ action: TaskInput.Action, submission: Int?) throws {
@@ -50,20 +57,26 @@ struct TaskCommand: ParsableCommand {
   }
 
   struct Accept: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Accept a successful submission as the giver.")
+
     @OptionGroup var version: Version
-    @Option var submission: Int
+    @Option(help: "Current submission number from task read.") var submission: Int
     func run() throws { try version.send(.accept, submission: submission) }
   }
 
   struct Cancel: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Stop a task without accepting its result.")
+
     @OptionGroup var version: Version
-    @Option(help: "Required when a submission exists.") var submission: Int?
+    @Option(help: "Current submission number, required when a submission exists.") var submission: Int?
     func run() throws { try version.send(.cancel, submission: submission) }
   }
 
   struct Move: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Reassign a task to another live agent.")
+
     @OptionGroup var version: Version
-    @Option(help: "Required when a submission exists.") var submission: Int?
+    @Option(help: "Current submission number, required when a submission exists.") var submission: Int?
     @Option(help: "A different live agent pane (pN or UUID).") var to: String
 
     func run() throws {
@@ -74,8 +87,10 @@ struct TaskCommand: ParsableCommand {
   }
 
   struct Return: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Send a submission back to its holder for changes.")
+
     @OptionGroup var version: Version
-    @Option var submission: Int
+    @Option(help: "Current submission number from task read.") var submission: Int
     @Option(help: "Use '-' for a UTF-8 reason on stdin.") var reason: String
 
     func run() throws {
