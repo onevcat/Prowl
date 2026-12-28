@@ -35,3 +35,14 @@ restart.” The preference is local to this app, not a repository or a synced se
 reads it once at launch. In Debug builds only, `PROWL_MISSIONS=1` overrides it for the
 acceptance runner. If set to another value, the variable turns the experiment off in Debug.
 Release builds ignore the variable. Neither setting disables the worktree guard.
+
+## Verification
+
+Run `make acceptance ACCEPTANCE_ARGS="--scenario merged-while-working --all"`. Each run uses a
+private copy of the app. Two worktrees receive a merged pull request in one response from a local
+`gh` substitute. The control worktree must be archived or deleted. The worktree with the Mission
+must keep its files and its status, and its archive script must not run. A missing refresh fails
+the test. The substitute needs neither a Git remote nor a GitHub account.
+
+`WorktreeArchiveIntegrationTests` also checks the reverse order, a change during confirmation,
+and the mixed cleanup list. `MissionStoreTests` checks a replacement directory at the same path.

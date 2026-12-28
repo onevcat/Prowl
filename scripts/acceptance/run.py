@@ -23,7 +23,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from acceptance import shards
+from acceptance import merged_worktree, shards
 from prowl_instance import ProwlInstance
 
 FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
@@ -1777,6 +1777,8 @@ def mission_effects(steps):
 
 def validate_mission(case):
     require(len(case["roles"]) == 1 and not case["receipts"], case)
+    if "mergeAfterRestart" in case:
+        require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
     require(events == case["events"], events)
 
@@ -1792,7 +1794,10 @@ class MissionReplay(InboxCommands):
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
-        self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
+        if self.case.get("merge"):
+            self.worktree = merged_worktree.open_team(app, self.repo)
+        else:
+            self.worktree = app.run("open", str(self.repo))["target"]["worktree"]["id"]
         app.run("profiles", "add", "--runtime", "prowl-stub", "--name", "Acceptance")
         self.parent, = self.case["roles"]
         app.person_shell = app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
@@ -1934,6 +1939,11 @@ class MissionReplay(InboxCommands):
                 self.task_read(alias)
 
     def play(self, stop):
+        merge = self.case.get("merge")
+        if merge:
+            points = stops(self.case)
+            deferred = stop in {points[name] for name in self.case["mergeAfterRestart"]}
+            merged_worktree.prepare(self.app, merge, deferred)
         self.setup()
         for step, events in zip(self.case["steps"], mission_effects(self.case["steps"])):
             self.action(*step)
@@ -1948,8 +1958,12 @@ class MissionReplay(InboxCommands):
             # One command can make several events, so a stop is at the end of its step.
             if stop and len(self.expected) >= stop:
                 break
+        if merge and not deferred:
+            merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
         self.app.stop()
+        if merge and deferred:
+            (self.app.root / "defer").unlink()
         self.app.start()
         self.app.run("open", str(self.repo))
         require(not self.app.run("agents")["agents"], "A stub survived restart")
@@ -1959,6 +1973,8 @@ class MissionReplay(InboxCommands):
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
+        if merge and deferred:
+            merged_worktree.check(self, merge, wait_for, require)
 
 
 def validate_inbox(case):
@@ -2161,9 +2177,20 @@ def scenario_names():
     return sorted(path.stem for path in FIXTURES.glob("*.json"))
 
 
+def runs(name, every):
+    case = load_scenario(name)
+    for stop, prefix in variants(case, every).items():
+        label = run_label(name, stop)
+        if "mergeAfterRestart" in case:
+            for action in ("archive", "delete"):
+                yield f"{label} ({action})", dict(case, merge=action), prefix
+        else:
+            yield label, case, prefix
+
+
 def plan(names, every=False):
     """The label of every run of each scenario."""
-    return {name: [run_label(name, stop) for stop in variants(load_scenario(name), every)] for name in names}
+    return {name: [label for label, _, _ in runs(name, every)] for name in names}
 
 
 def report_facts(facts, tag):
@@ -2191,11 +2218,9 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         stub = Path(build) / "prowl-stub"
         compile_stub(stub)
         for name in names:
-            case = load_scenario(name)
-            for stop, prefix in variants(case, every).items():
-                label = run_label(name, stop)
+            for label, case, prefix in runs(name, every):
                 try:
-                    export = export_window == name and stop is None
+                    export = export_window == name and prefix is None
                     checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag)
                     # Other scenarios also inspect answers, but the report and its limit are about this one.
                     if name == "adjudicate":
@@ -2268,7 +2293,7 @@ if __name__ == "__main__":
     install_signal_handlers()
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
-             "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start"}.issubset(names), "Missing required scenarios")
+             "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "merged-while-working"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

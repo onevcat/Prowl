@@ -122,7 +122,7 @@ its step.
 
 ### Missions
 
-The `mission` trace of `adhoc-mission` and `manual-start` runs one team. `roles` has only the parent: an agent, or
+The `mission` trace runs one team. `roles` has only the parent: an agent, or
 `person`, which is a shell with no agent. The members are new panes, and `scripts` names them.
 
 | Step | Meaning |
@@ -135,6 +135,13 @@ The `mission` trace of `adhoc-mission` and `manual-start` runs one team. `roles`
 
 A task is read at once after each delivery. `events` is the complete `prowl mission log`. One step can make
 several events, so a restart point stops at the end of its step.
+
+`merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant
+with both Archive and Delete. A local `gh` substitute reports a merge for the team and a control worktree.
+For the points in `mergeAfterRestart` it waits until the app has restarted: the Mission is interrupted
+or, with `--all`, already complete. In the other runs it reports the merge before the quit: while the
+lead works, while the parent decides, or after the parent accepts. The first two quit points both finish
+the start step, on opposite sides of the merge.
 
 ### Questions
 

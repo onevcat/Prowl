@@ -865,7 +865,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-29 — [B13a](030-b13a-worktree-guard.md). An open Mission prevents archive and delete.
+- 2026-12-29 — [B13a](030-b13a-worktree-guard.md) (#1340). An open Mission prevents archive and delete.
   Only the person can close the listed Missions in the app. Cleanup needs a new request.
 - 2026-12-29 — [B1a, part 2](029-b1a-mission-core.md#part-2-ad-hoc-teams) (#1342). Ad hoc teams: `mission start`,
   `assign`, `report --kind result` and `card`. The giver of a task can be the person. The acceptance of a brief
