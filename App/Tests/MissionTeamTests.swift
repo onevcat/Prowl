@@ -348,8 +348,8 @@ struct MissionTeamTests {
     #expect(refusal?.message.contains("prowl mission report --kind result") == true)
     // The task of a member is no brief, and a member is no lead.
     for (pane, id, code) in [
-      (lead, task, CLIErrorCode.dispatchNotFound), (dev, task, CLIErrorCode.missionNotPermitted),
-      (parent, brief, CLIErrorCode.missionContextRequired),
+      (lead, task, CLIErrorCode.dispatchNotFound), (dev, task, CLIErrorCode.missionBoundary),
+      (parent, brief, CLIErrorCode.missionBoundary),
     ] {
       let input = MissionReportInput(kind: .result, outcome: .succeeded, summary: "x", task: id, assignment: 1)
       #expect(await team.run(.report(input), from: pane).error?.code == code)

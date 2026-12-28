@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["parent"],
+  "scripts": {
+    "parent": {"[Prowl] Task": [["state", "working"]]},
+    "lead": {"[Prowl] Task": [["state", "working"]]},
+    "dev-1": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "parent", "current", "brief"],
+    ["assign", "one", "dev"],
+    ["done", "one"],
+    ["accept", "one"],
+    ["report", "brief"],
+    ["assign", "two", "dev-1"],
+    ["stale", "brief"],
+    ["abandon", "two", "parent"],
+    ["force", "brief", "task two", "working dev-1"],
+    ["refuse-accept", "brief", "task two", "working dev-1"],
+    ["done", "two"],
+    ["refuse-accept", "brief", "task two"],
+    ["accept", "two"],
+    ["accept", "brief"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["bound", "one"],
+    ["member.started", "dev-1"],
+    ["task.delivered", "one"],
+    ["task.read", "one"],
+    ["completed", "one"],
+    ["accepted", "one"],
+    ["completed", "brief"],
+    ["bound", "two"],
+    ["voided", "brief"],
+    ["task.delivered", "two"],
+    ["task.read", "two"],
+    ["completed", "brief"],
+    ["completed", "two"],
+    ["accepted", "two"],
+    ["accepted", "brief"],
+    ["mission.completed", "mission"]
+  ],
+  "restarts": {
+    "completed brief 2": "A forced result waits for a decision, and the Mission has open work."
+  },
+  "receipts": {}
+}

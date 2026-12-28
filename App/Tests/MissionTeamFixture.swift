@@ -234,6 +234,8 @@ final class MissionTeamFixture {
       resolveCaller: resolveCaller,
       place: { [unowned self] in try store.missionPlace(at: $0) },
       memberWithID: { [unowned self] in try store.missionParty(agentID: $0) },
+      missionTask: { [unowned self] in try store.missionTask(id: $0) },
+      questionAsker: { [unowned self] in try store.missionQuestionAsker(id: $0) },
       agentID: { [unowned self] in agentID($0) },
       hasAgent: { [unowned self] in agentID($0) != nil },
       maker: { [unowned self] in makers[$0] },
@@ -297,7 +299,8 @@ final class MissionTeamFixture {
         report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
-      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team))
+      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
+      messageHandler: messages)
   }
 
   private var messages: MessageCommandHandler?

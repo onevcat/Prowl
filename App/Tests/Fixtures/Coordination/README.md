@@ -122,8 +122,12 @@ its step.
 
 ### Missions
 
-The `mission` trace of `adhoc-mission` and `manual-start` runs one team. `roles` has only the parent: an agent, or
-`person`, which is a shell with no agent. The members are new panes, and `scripts` names them.
+The `mission` trace runs one team. `roles` has only the parent: an agent, or `person`, which is a shell with no
+agent. The members are new panes, and `scripts` names them.
+
+- `adhoc-mission` and `manual-start` start a team, give work and settle it.
+- `reports` sends questions up and answers down, and refuses a result for each kind of open work.
+- `forced-result` sends a result with open work, and gives new work after a result.
 
 | Step | Meaning |
 | --- | --- |
@@ -131,10 +135,23 @@ The `mission` trace of `adhoc-mission` and `manual-start` runs one team. `roles`
 | `["assign", alias, target]` | The lead gives a task. A seat starts its member, and a member name uses the live one. |
 | `["type", "lead"]` | The person types into the pane of the lead. No event. |
 | `["done", alias]`, `["report", alias]` | The holder submits a task, or the lead submits a brief. A new alias in `report` is a brief that the command opens. |
-| `["accept", alias]`, `["return", alias]` | The giver decides. |
+| `["accept", alias]`, `["return", alias]` | The giver decides. With a third item `parent`, the parent decides, and that answers the question of `limit`. |
+| `["end", role]` | The agent ends its turn. No reminder and no "no answer" can follow. |
+| `["ask", question]`, `["reply", question]` | The lead asks its parent, and the parent answers. Each one arrives as one line. |
+| `["forward", question, up]` | The parent passes the question to the person as `up`. |
+| `["progress"]` | The lead reports a progress. The parent gets no line. |
+| `["message", alias, member]`, `["read", alias]` | The lead sends a message to a member, and the member reads it and works. |
+| `["refused", item…]` | The lead reports a result, and Prowl refuses it with this open work, for example `task one` or `working dev-1`. |
+| `["force", brief, item…]`, `["refuse-accept", brief, item…]` | The same list for a forced report, and for its accept. |
+| `["limit", alias, question]` | The third return of the lead asks its parent and changes nothing. |
+| `["stale", brief]` | The parent accepts a result that new work made void. Prowl refuses it. |
+| `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
 
-A task is read at once after each delivery. `events` is the complete `prowl mission log`. One step can make
-several events, so a restart point stops at the end of its step.
+A member ends its turn after `done`. A task is read at once after each delivery, and so is each line to the parent
+or the lead. `events` is the complete `prowl mission log`, which has no questions, so each runner checks the
+questions itself. One step can make several events, so a restart point stops at the end of its step.
+
+The person answers a question only in the app, so `reports` leaves it open. `MissionReportTests` has the answer.
 
 ### Questions
 

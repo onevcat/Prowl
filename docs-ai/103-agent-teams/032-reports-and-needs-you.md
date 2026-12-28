@@ -31,6 +31,8 @@ The lead of a Mission speaks to the party above it with `prowl mission report`, 
 - A question to a parent with no live pane is stored. The parent gets it when it starts again.
 - With no `--task`, a question names the only open task that the lead holds, because an open question excuses
   the lead from an answer to that task. With two tasks Prowl does not guess.
+- A result withdraws the open questions about its task, as each answer to a task does. Thus an item of the person
+  goes away when the lead sends its result without the answer.
 - When a Mission closes, the open questions of its members are withdrawn.
 
 ## The third return
@@ -69,6 +71,13 @@ parent. The person sees the last one in `mission status`. The log has the event 
 
 `agents dispatch-abandon` on a task that a member of a Mission holds or gave works only for the agent that gave
 the task, from its own pane, and for the person. Outside Missions it stays as it was.
+
+## Checks
+
+The scenarios `reports` and `forced-result` run in the Swift harness, which restarts after each step, and in real
+panes with a quit in the middle. Their steps are in the
+[fixture notes](../../App/Tests/Fixtures/Coordination/README.md#missions). The real panes do not have the answer of the
+person, because only the app gives it.
 
 ## Limits
 

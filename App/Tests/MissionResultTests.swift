@@ -21,8 +21,12 @@ struct MissionResultTests {
 
   private func makeTeam() async throws -> Team {
     let fixture = try MissionTeamFixture()
-    let root = try fixture.openAgent("root")
-    let started = try await fixture.start(from: root)
+    return try await makeTeam(in: fixture, from: fixture.openAgent("root"))
+  }
+
+  private func makeTeam(in fixture: MissionTeamFixture, from root: UUID) async throws -> Team {
+    let started = try await fixture.start(
+      from: root, place: fixture.launches.isEmpty ? .current : .new(.init(repository: "repo")))
     let lead = try fixture.pane(of: "lead", in: started.mission.id)
     let task = try await fixture.assign("dev", "Write it", from: lead).task
     return Team(
@@ -233,6 +237,20 @@ struct MissionResultTests {
     #expect(await returnAgain(team, 4, from: team.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
     try await finish(team, team.task, assignment: 4)
     #expect(try await returnAgain(team, 4, from: team.lead).get(TaskReadPayload.self).question?.state == .open)
+  }
+
+  @Test func theThirdReturnInAChildMissionAsksTheLeadOfItsParent() async throws {
+    let parent = try await makeTeam()
+    let child = try await makeTeam(in: parent.fixture, from: parent.lead)
+    let store = parent.fixture.store
+    try await reachLimit(child)
+    let question = try #require(try await returnAgain(child, 3, from: child.lead).get(TaskReadPayload.self).question)
+    let item = try #require(try store.unreadInbox(for: "lead").first { $0.kind == .question })
+    #expect(item.id == question.id && item.missionID == child.mission)
+    #expect(try store.unreadInbox(for: "root").isEmpty && store.needsYou().isEmpty)
+    // The root is not the party above the child.
+    #expect(await returnAgain(child, 3, from: parent.root).error?.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(await returnAgain(child, 3, from: parent.lead).ok)
   }
 
   @Test func onlyTheAppGivesTheAnswerOfThePersonAfterTheLimit() async throws {
