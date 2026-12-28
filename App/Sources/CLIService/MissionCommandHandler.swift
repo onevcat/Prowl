@@ -27,7 +27,7 @@ final class MissionCommandHandler: CommandHandler {
         throw CommandFailure(
           CLIErrorCode.missionsDisabled,
           "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
-            + "Open Missions still protect their worktrees. If Prowl blocks an archive or deletion, "
+            + "Turning Missions off does not close them. If Prowl blocks an archive or deletion, "
             + "the person can choose Close Missions in the app without removing the worktree.")
       }
       guard case .mission(let input) = envelope.command else {
