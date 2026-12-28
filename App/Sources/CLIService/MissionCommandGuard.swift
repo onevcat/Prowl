@@ -41,9 +41,10 @@ struct MissionCommandGuard {
   /// The agent to record on the panes that this command makes.
   func paneMaker(_ context: CLICommandContext) -> PaneMaker? {
     if let identity = try? identify(context) { return identity.maker }
-    // The Mission records cannot be read. The new pane must not become a pane of the person.
+    // The Mission records cannot be read. This pane can be the shell that a member left, so the new
+    // pane must not become a pane of the person.
     guard let pane = resolveCaller(context)?.surfaceID else { return nil }
-    return maker(pane) ?? (hasAgent(pane) ? PaneMaker(surfaceID: pane, agentID: agentID(pane)) : nil)
+    return maker(pane) ?? PaneMaker(surfaceID: pane, agentID: agentID(pane))
   }
 
   func refusal(for command: Command, context: CLICommandContext) -> MissionBoundaryRefusal? {
@@ -51,6 +52,8 @@ struct MissionCommandGuard {
     guard !checks.isEmpty else { return nil }
     do {
       let caller = try caller(context)
+      // The person is never refused, also when the records of the target cannot be read.
+      guard caller != .person else { return nil }
       for (action, pane) in checks {
         if let refusal = MissionSpeakerPolicy.refusal(action, from: caller, to: try pane.map(target)) {
           return refusal

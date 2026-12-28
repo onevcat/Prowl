@@ -234,10 +234,25 @@ struct MissionCommandGuardTests {
       #expect(commandGuard.refusal(for: .list(ListInput()), context: context) == nil)
     }
     #expect(commandGuard.refusal(for: .task(TaskInput(action: .read, id: "t")), context: context) == nil)
-    world.pane = world.dev
-    #expect(commandGuard.paneMaker(context) == .init(surfaceID: world.dev, agentID: "dev"))
-    world.pane = world.devShell
-    #expect(commandGuard.paneMaker(context) == .init(surfaceID: world.dev, agentID: "dev"))
+    for command in Self.input(world.dev) + Self.close(world.dev) {
+      #expect(commandGuard.refusal(for: command, context: .remoteMirror) == nil, "\(command.name)")
+    }
+  }
+
+  @Test func aPaneMadeWhileTheRecordsCannotBeReadStillLeadsToItsMember() throws {
+    struct Unreadable: Error {}
+    let world = World()
+    let dev = try #require(world.members[world.dev])
+    // Only the shell of the member is left.
+    world.agents[world.dev] = nil
+    var commandGuard = world.commandGuard
+    commandGuard.place = { _ in throw Unreadable() }
+    for pane in [world.dev, world.devShell] {
+      world.pane = pane
+      let made = UUID()
+      world.makers[made] = commandGuard.paneMaker(CLICommandContext(callerProcessID: World.caller))
+      #expect(try world.caller(at: made) == .agent(dev, isItself: false))
+    }
   }
 
   // MARK: - Router

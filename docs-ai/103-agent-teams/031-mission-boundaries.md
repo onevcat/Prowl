@@ -33,7 +33,8 @@ The Mission records of [B1a](029-b1a-mission-core.md) say which pane is a member
 Missions off, Prowl does not read them, because no Mission can start in that process.
 
 If the Mission records cannot be read, Prowl refuses the checked commands and does not guess. Remote
-Mirror and the commands with no check continue to work.
+Mirror and the commands with no check continue to work. A pane that a command makes in that time does
+not count as a pane of the person.
 
 ## Decisions
 
