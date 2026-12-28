@@ -90,7 +90,7 @@ private final class MissionTracePlayer {
       let caller = step[1] == "unknown" ? nil : try pane(step[1])
       let refusal =
         step[2] == "workflow"
-        ? try team.refusal(toBind: pane(step[3]), from: #require(caller))
+        ? try team.refusal(.source(pane(step[3])), from: #require(caller))
         : try team.refusal(command(step[2], step[3]), from: caller)
       #expect((refusal == nil) == (step[0] == "allow"), "\(step)")
     case "shell":
@@ -100,7 +100,7 @@ private final class MissionTracePlayer {
       others["other"] = try team.pane(of: "lead", in: other.mission.id)
     case "workflow":
       let member = try pane(step[1])
-      #expect(try team.refusal(toBind: member, from: member) == nil)
+      #expect(try team.refusal(.source(member), from: member) == nil)
       let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
       let maker = PaneMaker(surfaceID: member, agentID: nil)
       guard step[2] == "completed" else {

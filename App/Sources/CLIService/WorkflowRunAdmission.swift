@@ -51,8 +51,8 @@ struct WorkflowAdmissionEnvironment {
   let makeRunID: @Sendable () -> UUID
   let makeToken: @Sendable () -> String
   let limits: WorkflowDeliveryLimits
-  /// Why the caller cannot use a pane as the source or as a role. Nil names a source with no pane.
-  var missionRefusal: @MainActor (UUID?) -> MissionBoundaryRefusal? = { _ in nil }
+  /// Why the caller cannot use a pane as the source or as a role.
+  var missionRefusal: @MainActor (MissionWorkflowUse) -> MissionBoundaryRefusal? = { _ in nil }
   /// The agent that starts the run.
   var maker: PaneMaker?
 
@@ -133,7 +133,7 @@ enum WorkflowRunAdmission {
       )
     }
     if let failure = remoteFolderFailure(worktree) { return .failure(failure) }
-    if let failure = missionFailure(source.paneID, environment) { return .failure(failure) }
+    if let failure = missionFailure(.source(source.paneID), environment) { return .failure(failure) }
     let entry: WorkflowCatalogEntry
     switch effectiveEntry(named: name, worktree: source.worktree, snapshot: snapshot) {
     case .failure(let failure): return .failure(failure)
@@ -213,9 +213,9 @@ enum WorkflowRunAdmission {
   }
 
   private static func missionFailure(
-    _ pane: UUID?, _ environment: WorkflowAdmissionEnvironment
+    _ use: MissionWorkflowUse, _ environment: WorkflowAdmissionEnvironment
   ) -> WorkflowAdmissionFailure? {
-    environment.missionRefusal(pane).map { .init(code: CLIErrorCode.missionBoundary, message: $0.message) }
+    environment.missionRefusal(use).map { .init(code: CLIErrorCode.missionBoundary, message: $0.message) }
   }
 
   static let remoteFolderMessage = "Workflows cannot run in a remote folder yet."
@@ -521,7 +521,7 @@ enum WorkflowRunAdmission {
           message:
             "No pane '\(override)' in worktree '\(source.worktree.name)' for role '\(role.name)'.")
       }
-      if let failure = missionFailure(paneID, environment) { return failure }
+      if let failure = missionFailure(.role(paneID), environment) { return failure }
       guard paneID != source.paneID, !boundSurfaceIDs.contains(paneID) else {
         return .init(
           code: CLIErrorCode.invalidArgument,

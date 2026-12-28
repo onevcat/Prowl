@@ -54,14 +54,14 @@ ordinary launch waits 1 second), and stops with an error when Prowl cannot add `
 
 ## Workflows
 
-- A member runs a workflow only with its own pane as the source. A role is a new pane, or a pane that the member made.
+- A member runs a workflow only with its current pane as the source. A role is a new pane, or a pane that the member made.
 - A role pane has the limits of the member that started the run, and none of its authority. It uses `workflow deliver`
   and `workflow read` for its own step.
 - A manual delivery (`--run --step`) for a run of a member is only for the person or for the pane of the role.
 - The person and the member that started a run cancel it. Other agents do not.
 - Each role pane that a member opens takes a place in its Mission before the launch, also with Relaunch Role. The place
-  counts for the limit of 20 live panes, and a failed launch gives it back. At the limit, the step stops for the person
-  with `launch_failed`. The record of the pane has the run and the role (`MissionWorkflowPane`), so a run leads back to
+  counts for the limit of 20 live panes. A failed launch gives it back and closes the pane without undo. At the limit,
+  the step stops for the person with `launch_failed`. The record of the pane has the run and the role (`MissionWorkflowPane`), so a run leads back to
   its Mission.
 - When the person starts the run, the role panes are panes of the person and take no place.
 

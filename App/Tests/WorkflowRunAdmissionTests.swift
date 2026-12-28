@@ -227,7 +227,9 @@ struct WorkflowRunAdmissionTests {
     func admit(refusing refused: UUID?) -> Result<WorkflowAdmittedRun, WorkflowAdmissionFailure> {
       var environment = fixture.environment
       environment.maker = maker
-      environment.missionRefusal = { $0 == refused ? MissionBoundaryRefusal(message: "no") : nil }
+      environment.missionRefusal = { use in
+        [.source(refused), refused.map { .role($0) }].contains(use) ? MissionBoundaryRefusal(message: "no") : nil
+      }
       return WorkflowRunAdmission.admit(
         WorkflowInput(action: .run, workflow: "review", roleBindings: ["partner=p2", "reviewer=Codex"]),
         source: fixture.source(pane: fixture.authorPane), snapshot: fixture.snapshot(), environment: environment)

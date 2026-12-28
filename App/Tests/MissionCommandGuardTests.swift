@@ -209,6 +209,23 @@ struct MissionCommandGuardTests {
     #expect(!refused(world.outsider, [world.outsider], from: nil))
   }
 
+  @Test func aMemberStartsAWorkflowOnlyFromItsCurrentPane() {
+    let world = MissionGuardWorld()
+    // An agent in a pane that the member made, and the pane of an earlier launch of the member.
+    world.agents[world.devShell] = "helper"
+    let earlier = UUID()
+    world.members[earlier] = world.members[world.dev]
+    let context = CLICommandContext(callerProcessID: MissionGuardWorld.caller)
+    world.pane = world.dev
+    func isAllowed(_ use: MissionWorkflowUse) -> Bool { world.commandGuard.refusal(use, context: context) == nil }
+    #expect(isAllowed(.source(world.dev)))
+    #expect(!isAllowed(.source(world.devShell)))
+    #expect(isAllowed(.role(world.devShell)))
+    #expect(!isAllowed(.source(earlier)))
+    #expect(!isAllowed(.role(earlier)))
+    #expect(!isAllowed(.source(nil)))
+  }
+
   // MARK: - Router
 
   @MainActor

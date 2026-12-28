@@ -336,8 +336,9 @@ extension ProwlApp {
       if let dispatchID { terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID) }
       if let surfaceID {
         reservations.release(surfaceID)
+        // An undo would bring back a running role that has no run and no place in its Mission.
         _ = terminalManager.stateIfExists(for: worktree.id)?.closeSurface(
-          id: surfaceID, confirmation: .skip)
+          id: surfaceID, confirmation: .skip, retainForUndo: false)
       }
     }
     if request.expectsDelivery {

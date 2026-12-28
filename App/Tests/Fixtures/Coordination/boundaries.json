@@ -26,6 +26,7 @@
     ["done", "one"],
     ["shell", "dev-1"],
     ["refuse", "shell", "accept", "one"],
+    ["refuse", "dev-1", "workflow", "shell"],
     ["other", "outsider"],
     ["refuse", "dev-1", "message", "other"],
     ["refuse", "lead", "message", "outsider"],

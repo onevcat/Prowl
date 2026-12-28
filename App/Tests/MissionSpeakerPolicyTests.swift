@@ -15,7 +15,10 @@ struct MissionSpeakerPolicyTests {
   private nonisolated static let childDev = member("child-dev", mission: "child", parent: "lead")
   private nonisolated static let speech: [MissionSpeakerAction] = [.type, .message, .dispatch, .moveTask]
   private nonisolated static let everyAction: [MissionSpeakerAction] =
-    speech + [.close, .startAgent, .task, .bindWorkflowPane, .deliverForRole, .cancelWorkflow]
+    speech + [
+      .close, .startAgent, .task, .startWorkflow(fromCallerPane: false), .takeWorkflowRole, .deliverForRole,
+      .cancelWorkflow,
+    ]
 
   private nonisolated static func member(
     _ id: String, mission: String = "root", isLead: Bool = false, parent: String? = "coordinator"
@@ -145,15 +148,26 @@ struct MissionSpeakerPolicyTests {
 
   @Test func aMemberRunsAWorkflowOnlyWithItsOwnPanes() {
     let reviewer = MissionTarget(party: Self.member("reviewer"), maker: Self.dev)
-    #expect(refusal(.bindWorkflowPane, Self.dev, .init(party: Self.dev)) == nil)
-    #expect(refusal(.bindWorkflowPane, Self.dev, reviewer) == nil)
-    for target in [nil, .init(party: Self.lead), .init(party: Self.outsider), .init(party: nil)] as [MissionTarget?] {
-      #expect(refusal(.bindWorkflowPane, Self.dev, target) != nil)
+    let source = MissionSpeakerAction.startWorkflow(fromCallerPane: false)
+    #expect(refusal(.startWorkflow(fromCallerPane: true), Self.dev, .init(party: Self.dev)) == nil)
+    // A pane that the member made takes a role, but is not the source.
+    #expect(refusal(source, Self.dev, reviewer) != nil)
+    #expect(refusal(.takeWorkflowRole, Self.dev, reviewer) == nil)
+    // The same party in another pane is an earlier launch of the member.
+    for target in [
+      nil, .init(party: Self.dev), .init(party: Self.lead), .init(party: Self.outsider), .init(party: nil),
+    ]
+      as [MissionTarget?]
+    {
+      #expect(refusal(source, Self.dev, target) != nil)
+      #expect(refusal(.takeWorkflowRole, Self.dev, target) != nil)
     }
-    for target in [.init(party: Self.dev), reviewer] {
-      #expect(refusal(.bindWorkflowPane, Self.outsider, target) != nil)
-      #expect(refusal(.bindWorkflowPane, Self.coordinator, target) != nil)
-      #expect(Policy.refusal(.bindWorkflowPane, from: .unknown, to: target) != nil)
+    for action in [source, .takeWorkflowRole] {
+      for target in [.init(party: Self.dev), reviewer] {
+        #expect(refusal(action, Self.outsider, target) != nil)
+        #expect(refusal(action, Self.coordinator, target) != nil)
+        #expect(Policy.refusal(action, from: .unknown, to: target) != nil)
+      }
     }
   }
 

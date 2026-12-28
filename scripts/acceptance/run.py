@@ -1883,7 +1883,8 @@ class MissionReplay(InboxCommands):
 
     def refuse(self, who, action, target):
         text, args = self.attempt(who, action, target)
-        received = self.app.logs / self.panes[target] / "input" if target in self.panes else None
+        # A shell has no log of its input.
+        received = self.app.logs / self.panes[target] / "input" if target in self.agent_ids else None
         before = received.read_bytes() if received else None
         panes = len(self.app.run("list")["items"])
         code = "MISSION_BOUNDARY"
@@ -1891,7 +1892,7 @@ class MissionReplay(InboxCommands):
             self.app.run(*args, text=text, error=code)
         elif who == "shell":
             line, path = self.app.shell_line(*args, text=text)
-            self.ask("dev-1", line, "send", "--no-wait", "--pane", self.shell)
+            self.ask("dev-1", line, "send", "--no-wait", "--pane", self.panes["shell"])
             wait_for("The shell got no answer", path.exists)
             result = json.loads(path.read_text())
             require(not result["ok"] and result["error"]["code"] == code, result)
@@ -2034,7 +2035,8 @@ class MissionReplay(InboxCommands):
         elif op in ("allow", "refuse"):
             getattr(self, op)(*args)
         elif op == "shell":
-            self.shell = self.ask(args[0], "", "create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+            made = self.ask(args[0], "", "create", "tab", "--worktree", self.worktree)
+            self.panes["shell"] = made["target"]["pane"]["id"]
         elif op == "other":
             self.start_other(*args)
         elif op == "workflow":

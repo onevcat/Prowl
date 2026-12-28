@@ -18,6 +18,13 @@ nonisolated struct MissionPanePlace: Sendable, Equatable {
   var isItself = true
 }
 
+/// An open pane in `workflow run`.
+nonisolated enum MissionWorkflowUse: Sendable, Equatable {
+  /// Nil when the source is only a worktree.
+  case source(UUID?)
+  case role(UUID)
+}
+
 /// Applies `MissionSpeakerPolicy` to the commands that name a pane or use the authority of the
 /// caller. `WorkflowRuntimeCoordinator` asks it about a run, because the panes are known there.
 @MainActor
@@ -53,9 +60,16 @@ struct MissionCommandGuard {
     return refusal(context) { try checks.map { ($0, try $1.map(target)) } }
   }
 
-  /// A role or a source pane of `workflow run`.
-  func refusal(toBind pane: UUID?, context: CLICommandContext) -> MissionBoundaryRefusal? {
-    refusal(context) { [(.bindWorkflowPane, try pane.map(target))] }
+  func refusal(_ use: MissionWorkflowUse, context: CLICommandContext) -> MissionBoundaryRefusal? {
+    refusal(context) {
+      switch use {
+      case .source(let pane):
+        let isCaller = pane != nil && pane == resolveCaller(context)?.surfaceID
+        return [(.startWorkflow(fromCallerPane: isCaller), try pane.map(target))]
+      case .role(let pane):
+        return [(.takeWorkflowRole, try target(pane))]
+      }
+    }
   }
 
   /// An action on a workflow run. A run belongs to a Mission when a member started it or has a

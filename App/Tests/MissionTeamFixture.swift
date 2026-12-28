@@ -176,10 +176,10 @@ final class MissionTeamFixture {
     return try #require(missionGuard).refusal(for: command, context: .init(callerProcessID: pane == nil ? nil : 1))
   }
 
-  /// The answer of the boundaries to a workflow with `source` as its first pane.
-  func refusal(toBind source: UUID, from pane: UUID) throws -> MissionBoundaryRefusal? {
+  /// The answer of the boundaries to the use of a pane in `workflow run`.
+  func refusal(_ use: MissionWorkflowUse, from pane: UUID) throws -> MissionBoundaryRefusal? {
     caller = pane
-    return try #require(missionGuard).refusal(toBind: source, context: .init(callerProcessID: 1))
+    return try #require(missionGuard).refusal(use, context: .init(callerProcessID: 1))
   }
 
   /// Runs a command until its launch waits in the preparation.

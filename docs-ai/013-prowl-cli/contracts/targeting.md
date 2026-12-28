@@ -90,7 +90,7 @@ that command. The message names the command to use instead.
 | `create --profile`, `agents resume` | From a member |
 | `close`, `tab close`, `pane close` | From an agent, when a pane that closes is a member and the agent did not make that pane |
 | `task move` | From a member, when the destination is not in the same Mission; from another agent to a member |
-| `workflow run` | With the pane of a member as the source or as a role, from another agent; from a member, with a source or a role that is not its own pane or a pane that it made |
+| `workflow run` | With the pane of a member as the source or as a role, from another agent; from a member, with a source that is not its current pane, or with an open pane as a role that it did not make |
 | `workflow deliver --run --step` | For a run of a member, from an agent that is not in the pane of the role |
 | `workflow cancel` | For a run of a member, from an agent that did not start it |
 | Each command of this table, `task` (all actions but `read`), `mission start`, `assign` and `report`, and `agents dispatch-complete` | From a pane that a member made. It has the limits of the member and none of its authority |

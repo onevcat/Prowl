@@ -292,6 +292,10 @@ struct MissionStoreTests {
     #expect(throws: MissionRefusal.liveLimit) { try store.reserve(pane, startedBy: maker) }
     // A start that fails, or a pane that closes, gives the place back.
     store.release(place, pendingWrites: writes)
+    let next = try #require(try store.reserve(pane, startedBy: maker))
+    // The same after a bind that fails: the pane of the lead has a record already.
+    #expect(throws: (any Error).self) { try store.bind(next, to: lead, agentID: nil) }
+    store.release(next, pendingWrites: writes)
     #expect(try store.reserve(pane, startedBy: maker) != nil)
   }
 

@@ -70,7 +70,7 @@ final class WorkflowRuntimeCoordinator {
     var environment = dependencies.admissionEnvironment()
     environment = environment.busy(dependencies.sessions().filter { !$0.run.status.isTerminal })
     if let missionGuard = dependencies.missionGuard {
-      environment.missionRefusal = { missionGuard.refusal(toBind: $0, context: context) }
+      environment.missionRefusal = { missionGuard.refusal($0, context: context) }
       environment.maker = missionGuard.paneMaker(context)
     }
     let admission = WorkflowRunAdmission.admit(input, source: source, snapshot: snapshot, environment: environment)
