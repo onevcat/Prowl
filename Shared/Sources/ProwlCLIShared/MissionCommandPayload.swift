@@ -125,8 +125,8 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
   }
 }
 
-/// A pane that a workflow run of a member opened. It counts for the limit of live panes until it closes, also after
-/// the end of the run.
+/// A pane that a workflow run of a member opened. It counts for the limit of live panes until it closes or its
+/// agent ends, also after the end of the run.
 public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
   public let runID: String
   public let role: String

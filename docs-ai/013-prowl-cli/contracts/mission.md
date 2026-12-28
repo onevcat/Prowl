@@ -40,8 +40,8 @@ any state. Any caller can read.
   parent gave to the lead. `member` is absent when the holder is not a member. `submission` and `decision`
   (`accepted` or `cancelled`) are absent until they exist.
 - `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a
-  pane counts for the limit of 20 live panes until it closes, also when its run ended or was cancelled. It is `starting`,
-  with no `pane_id`, or `live`.
+  pane counts for the limit of 20 live panes until it closes or its agent ends, also when its run ended or was cancelled.
+  It is `starting`, with no `pane_id`, or `live`.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`
 
