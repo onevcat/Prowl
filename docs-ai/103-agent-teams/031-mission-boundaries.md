@@ -106,6 +106,13 @@ tokens (`CallerPaneResolverTests`).
 
 - Agents outside Missions are not restricted between themselves. Such an agent can still type a `prowl`
   command into a shell pane of the person, and that command runs as the person.
+- **A process in a new session whose parent ended cannot speak for its agent.** These correct uses have this limit:
+  - a daemon that a tool of the agent started (`setsid`, a `tmux` server and its shells), and each command from it;
+  - a command that stays in the background (`nohup cmd &`) after the shell of the tool ended, when the runtime of the agent
+    gives that shell its own session.
+
+  With the token, the process has the limits of the member, and the refusal says that the agent must run the command.
+- The step for the session follows the switch for Missions. With the switch off, a detached process has no pane, as before.
 - A process in a new session, with no parent and with no token, is an unknown caller, as a command from a different
   terminal app is. It does not reach a member, but it can type into a shell pane of the person.
 - The policy prevents wrong use. It is not a security boundary against a process that attacks the app.

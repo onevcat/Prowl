@@ -226,8 +226,9 @@ items wait for a draft or a prompt, because a forgotten draft can hold a queue f
   member and none of its authority, because each process of the user can read it. The token names
   one member and one launch, a new launch revokes it, and it never overrides a caller that
   Prowl identified. Prowl does not accept it from the shared Codex daemon, because the
-  environment of that process belongs to the terminal that started it. An agent that the person started and that Prowl cannot identify cannot start a Mission; the
-  error says how to correct this (start it from a profile, or restart it with `--no-daemon`).
+  environment of that process belongs to the terminal that started it. An agent that the person
+  started and that Prowl cannot identify cannot start a Mission; the error says how to correct
+  this (start it from a profile, or restart it with `--no-daemon`).
 - Prowl does not adapt keys to a runtime and does not wait for a turn end. It records three
   states for each item: queued, delivered, read.
 - A task has an ID, and the completion command names it. Thus a member can hold more than one
@@ -866,6 +867,9 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
+- 2026-12-29 — [A process that left the process tree](031-mission-boundaries.md#a-process-that-left-the-process-tree).
+  The session of a detached caller shows its pane. The member token gives only the limits of a member, because each
+  process of the same user can read it.
 - 2026-12-29 — [Mission boundaries, part 2](031-mission-boundaries.md#the-member-token) (#1343). A member has a token for
   a caller that the process tree does not show, and a Codex member runs with no shared daemon. The policy covers
   workflow runs, and their panes count for the limit. `mission start` warns about folder trust questions.
