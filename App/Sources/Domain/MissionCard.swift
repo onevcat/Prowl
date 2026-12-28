@@ -63,8 +63,11 @@ nonisolated enum MissionCard {
     lines += [
       "3. When the brief is complete, submit the result: prowl mission report --kind result --summary - "
         + "(the report on stdin; add --failed when the work failed). Only this command submits a brief. "
-        + "Then end your turn.",
+        + "Then end your turn. Prowl refuses the result while the Mission has open work. The error lists it.",
       "Your parent accepts the result, or returns it with a reason.",
+      "Ask your parent: prowl mission report --kind question --text - . Add --approval when only the person can "
+        + "decide. Tell it about progress: prowl mission report --kind progress --text -",
+      "When you return a task for the third time, your parent decides. Your return command asks it.",
       "See the members and the tasks: prowl mission status \(mission.id)",
     ]
     return lines

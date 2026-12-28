@@ -69,7 +69,7 @@ GROUPS = (
         "AppFeaturePlainFolderTerminalTests", "BatchedPullRequestRefreshReducerTests", "GithubRateLimitTests",
         "AgentRecordTests", "AgentRecoveryTests", "AgentResumeWaitTests", "CoordinationLockTests",
         "StoppedAgentsNoticeTests",  # Share RecordFixture.
-        "CoordinationMachineTests", "NudgeTests", "QuestionTests", "TaskAdjudicationTests",
+        "CoordinationMachineTests", "MissionReportTests", "NudgeTests", "QuestionTests", "TaskAdjudicationTests",
         "MirrorTerminalIntegrationTests", "PullRequestRefreshCadenceTests", "PullRequestRefreshCoordinatorTests",
         "RepositorySettingsFeatureTests", "RepositorySettingsKeyTests", "UserRepositorySettingsKeyTests",
         "WorkflowStatusCenterPresentationTests",

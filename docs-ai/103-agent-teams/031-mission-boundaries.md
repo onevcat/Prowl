@@ -106,7 +106,7 @@ command with the token of a different member, detached and in a new session.
 - **A member does not use `agents resume`.** The new pane would be outside the limits of its Mission.
 - **The person can settle a task from a Prowl pane.** An answer to a Needs You item, an approval, and the
   answer after a third return have no CLI command. They are only in the app and on the phone.
-- **`agents dispatch-abandon`** keeps its rule of today. B2 changes it for Missions.
+- **`agents dispatch-abandon`** works on a task of a Mission only for its giver and the person since [B2](032-reports-and-needs-you.md).
 
 ## Limits
 

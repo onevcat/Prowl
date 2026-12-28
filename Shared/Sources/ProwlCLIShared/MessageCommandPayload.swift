@@ -45,13 +45,17 @@ public struct MessageInput: Codable, Sendable, Equatable {
     case nil:
       if missing(pane) { return "message requires a pane handle (pN) or pane UUID." }
     }
+    return Self.textErrorMessage(text)
+  }
+
+  static func textErrorMessage(_ text: String) -> String? {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return "The message is empty."
     }
-    guard text.count <= Self.maximumCharacterCount else {
-      return "The message exceeds the \(Self.maximumCharacterCount)-character limit."
+    guard text.count <= maximumCharacterCount else {
+      return "The message exceeds the \(maximumCharacterCount)-character limit."
     }
-    guard !text.unicodeScalars.contains(where: Self.isDisallowedScalar) else {
+    guard !text.unicodeScalars.contains(where: isDisallowedScalar) else {
       return "The message must not contain control characters other than newlines and tabs."
     }
     return nil
