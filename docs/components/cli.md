@@ -845,6 +845,7 @@ You get no reminder for work that waits for someone else:
 
 - a held task, while a different agent holds a task that serves it (`--serves`);
 - a held task or a submission, while your question about it (`--ask --task`) is open;
+- a held task, while your question about a task that serves it is open;
 - a held task, while a background job of yours runs, if your runtime reports it.
 
 A `submission` notice names the worker as a message does. It includes the task

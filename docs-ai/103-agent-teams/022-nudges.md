@@ -142,6 +142,7 @@ An obligation is excused while one of these is true:
 | A question | The agent forwarded it, and the forwarded question is open |
 | A held task | A different agent holds a task that serves it |
 | A held task or a submission | The agent asked a question about it, and the question is open |
+| A held task | The agent asked a question about a task that serves it, and the question is open ([follow-up](#follow-up-a-question-about-the-work-below)) |
 | A held task | The agent has a background job |
 
 If an obligation is excused at the end of a turn, its count starts again after
@@ -223,3 +224,17 @@ way, an unread item, and an agent that settles.
   counts.
 - If Prowl cannot confirm that it submitted a nudge, it does not type it again, and
   no notice follows. This is the rule of the inbox.
+
+## Follow-up: a question about the work below
+
+A lead holds task B, and a worker submitted task X, which serves B. The lead asks its own giver about
+X. Until now the question excused only the submission of X. The lead got a nudge for B, and after one
+more turn its giver got a `no_action` notice, although that giver was the one that owed the answer.
+
+A question now also excuses the task that its task serves, if the agent that asked holds that task. One
+level is sufficient: the giver of X holds B, and a different agent gave B. A question of a different
+agent about X excuses nothing for the lead.
+
+The return limit now counts the submissions that the giver sent back, not the submission number. The
+two values are equal today, because only a return or a move makes a new submission possible. In B2 a
+new task makes a `result` report old, and the next report is then a new submission with no return.
