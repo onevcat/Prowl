@@ -19,7 +19,10 @@ decision, a question, a child Mission, a workflow run, and a pane that the close
 - **A short wait.** The lead often works for some seconds after its report. When only the turns of agents are open, the
   close waits for their end, and at most 10 seconds.
 - **A shell pane that a member made closes with the Mission.** If it stayed, it would keep the limits of a member that
-  is gone. A command that runs in it is a `pane` item, and the item names the member.
+  is gone. When the close confirmation protects it, it is a `pane` item that names the member.
+- The protection is that of `prowl close`, with its gap: a plain command that reports no progress, for example a build,
+  does not protect its pane ([005](005-worktree-archive.md)). The better rule belongs to all closes, not only to this
+  one.
 - A Mission that starts cannot close. Its start ends in a short time.
 - The message tells an agent what it can do itself. The last sentence says that the person can close the Mission with
   its open work in the app.

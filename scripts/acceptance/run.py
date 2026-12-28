@@ -2149,6 +2149,9 @@ class MissionReplay(InboxCommands):
     def close(self, role):
         """The panes of the members close, and all other panes stay."""
         members = {member["pane_id"] for member in self.status()["members"]}
+        # The close protects a pane for 10 seconds after an input, and `end` is an input.
+        sent = [moment for name, moment in self.last_send.items() if self.panes[name] in members]
+        time.sleep(max(0, max(sent, default=0) + 10.5 - time.monotonic()))
         others = {item["pane"]["id"] for item in self.app.run("list")["items"]} - members
         result = self.ask(role, "", "mission", "close", self.mission)
         require(set(result["panes"]) == members and not result["replayed"], result)

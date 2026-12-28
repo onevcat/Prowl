@@ -45,9 +45,12 @@ struct MissionProtectionSheet: ViewModifier {
         systemImage: "exclamationmark.triangle"
       )
       .foregroundStyle(.orange)
+      .fixedSize(horizontal: false, vertical: true)
     }
     Text(
-      "Closing these Missions stops their panes, including those of child Missions. You may lose unsaved work.")
+      "Closing these Missions stops their panes, including those of child Missions. You may lose unsaved work."
+    )
+    .fixedSize(horizontal: false, vertical: true)
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
         ForEach(protection.missions, id: \.id) { mission in
@@ -58,6 +61,7 @@ struct MissionProtectionSheet: ViewModifier {
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.frame(height: 180).textSelection(.enabled)
     Text("The worktrees will stay. To archive or delete them, make a new request.")
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
