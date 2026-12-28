@@ -51,7 +51,7 @@ final class MissionCommandHandler: CommandHandler {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a sequence number and a limit from 1 to 5000.")
       }
       return try RawJSON(encoding: log(input, from: store))
-    case .start, .assign, .report, .card:
+    case .start, .assign, .dismiss, .report, .card:
       break
     }
     guard let team else {
@@ -60,6 +60,7 @@ final class MissionCommandHandler: CommandHandler {
     switch input {
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
+    case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
     case .card, .status, .log: return try RawJSON(encoding: team.card(context: context))
     }

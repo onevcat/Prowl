@@ -156,14 +156,41 @@ extension CoordinationStore {
 
   func expireQuestion(_ id: String) throws -> TaskNotice {
     let original = try question(id: id)
+    var notice: TaskNotice?
+    try database.transaction { notice = try setUnanswered(original, actor: "app") }
+    guard let notice else { throw Failure.invalidRecord }
+    return notice
+  }
+
+  private func setUnanswered(_ original: CoordinationMachine.Question, actor: String) throws -> TaskNotice {
     var item = InboxItem(id: UUID().uuidString, kind: .noAnswer, sender: "Prowl", wake: true)
-    item.question = .init(id: id, state: .noAnswer, parentID: original.parentID)
-    try database.transaction {
-      try database.run("UPDATE questions SET state = 'no_answer' WHERE id = ?", [id])
-      try event("question.no_answer", id: id, actor: "app")
-      try insertInbox(item, for: original.asker, name: "", actor: "app")
-    }
+    item.question = .init(id: original.id, state: .noAnswer, parentID: original.parentID)
+    try database.run("UPDATE questions SET state = 'no_answer' WHERE id = ?", [original.id])
+    try event("question.no_answer", id: original.id, actor: actor)
+    try insertInbox(item, for: original.asker, name: "", actor: actor)
     return TaskNotice(recipient: original.asker, item: item, body: "")
+  }
+
+  func openQuestions(to agentID: String) throws -> [String] {
+    try database.run("SELECT id FROM questions WHERE receiver = ? AND state = 'open' ORDER BY rowid", [agentID])
+      .map { $0[0] }
+  }
+
+  /// The agent is dismissed: it answers nothing, and it needs no answer. The result has the questions to it.
+  func endQuestions(of agentID: String) throws -> [String] {
+    let unanswered = try openQuestions(to: agentID)
+    var notices: [TaskNotice] = []
+    try database.transaction {
+      notices = try unanswered.map { try setUnanswered(question(id: $0), actor: Self.actor) }
+      // Its forwarded questions are here too.
+      for row in try database.run(
+        "SELECT id FROM questions WHERE asker = ? AND state = 'open' ORDER BY rowid", [agentID])
+      {
+        notices += try withdrawChain(from: question(id: row[0]), actor: Self.actor, caller: agentID)
+      }
+    }
+    notices.forEach(offerQuestion)
+    return unanswered
   }
 
   func replyToQuestion(id: String, by agent: String, sender: String, text: String) throws -> QuestionReceipt {

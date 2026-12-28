@@ -187,7 +187,7 @@ struct MissionCommandGuard {
   /// The command checks which agent is the parent or the lead.
   private func checks(for input: MissionInput) -> [(MissionSpeakerAction, UUID?)] {
     switch input {
-    case .start, .assign, .report: [(.task, nil)]
+    case .start, .assign, .dismiss, .report: [(.task, nil)]
     case .status, .log, .card: []
     }
   }

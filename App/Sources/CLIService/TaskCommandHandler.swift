@@ -65,6 +65,8 @@ final class TaskCommandHandler: CommandHandler {
     do {
       let data = try await execute(input, caller: caller, context: context)
       return CommandResponse(ok: true, command: name, schemaVersion: schema, data: data)
+    } catch let error as CommandFailure {
+      return CommandResponse(ok: false, command: name, schemaVersion: schema, error: error.error)
     } catch let error as TaskReviewFailure {
       return CommandResponse(ok: false, command: name, schemaVersion: schema, error: reviewError(error, input: input))
     } catch AgentDispatchStoreError.notFound {
@@ -119,11 +121,7 @@ final class TaskCommandHandler: CommandHandler {
       return CommandError(
         code: CLIErrorCode.invalidArgument, message: "Choose a different pane with a live local agent.")
     case .holderGone:
-      return CommandError(
-        code: CLIErrorCode.taskHolderGone,
-        message: store.snapshot(dispatchID: input.id)?.binding?.task?.isBrief == true
-          ? "The lead of the Mission is gone. Use task cancel to end the brief."
-          : "The holder is gone. Use task move or task cancel.")
+      return CommandError(code: CLIErrorCode.taskHolderGone, message: holderGoneMessage(input.id))
     case .brief:
       return CommandError(
         code: CLIErrorCode.taskIsBrief,
@@ -132,6 +130,34 @@ final class TaskCommandHandler: CommandHandler {
           : "This task is the brief of a Mission. Submit it with prowl mission report --kind result.")
     case .full:
       return CommandError(code: CLIErrorCode.messageQueueFull, message: "The pane's delivery queue is full.")
+    }
+  }
+
+  private func holderGoneMessage(_ id: String) -> String {
+    let binding = store.snapshot(dispatchID: id)?.binding
+    if binding?.task?.isBrief == true { return "The lead of the Mission is gone. Use task cancel to end the brief." }
+    guard let agentID = binding?.agentID, let member = try? store.coordination?.missionMember(agentID: agentID) else {
+      return "The holder is gone. Use task move or task cancel."
+    }
+    return "The holder \(member.name) has no session, so nothing changed. Bring it back with "
+      + "\(member.assignCommand) --resume and return the task again, give the task to a different member with "
+      + "prowl task move \(id) --to <member>, or use task cancel."
+  }
+
+  /// `--to` can name a seat or a member of the Mission of the task.
+  private func destination(_ reference: String, of id: String) throws -> AgentDispatchBinding {
+    guard TaskInput.isMember(reference) else { return try moveTarget(reference) }
+    let holder = store.snapshot(dispatchID: id)?.binding
+    guard let mission = holder?.task?.mission, let coordination = store.coordination else {
+      throw CommandFailure(
+        CLIErrorCode.invalidArgument, "This task belongs to no Mission. Use --to with a pane handle (pN) or pane UUID.")
+    }
+    let member = try coordination.moveDestination(reference, in: mission, except: holder?.agentID)
+    guard member.state == .live, let pane = member.pane else { throw member.unavailable }
+    do {
+      return try moveTarget(pane.uuidString)
+    } catch {
+      throw member.unavailable
     }
   }
 
@@ -250,14 +276,16 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(_ input: TaskInput, caller: TaskParty) throws -> AgentDispatchStore.TaskReviewResult {
-    let result = try store.reviewTask(input, party: caller, moveTarget: moveTarget) { binding in
-      guard available(binding) else {
-        throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
-      }
-      guard queue.messages(for: binding.surfaceID.uuidString).count < HeldMessageQueue.capacityPerTarget else {
-        throw TaskReviewFailure.full
-      }
-    }
+    let result = try store.reviewTask(
+      input, party: caller, moveTarget: { try destination($0, of: input.id) },
+      checkReturn: { binding in
+        guard available(binding) else {
+          throw input.action == .move ? TaskReviewFailure.invalidTarget : TaskReviewFailure.holderGone
+        }
+        guard queue.messages(for: binding.surfaceID.uuidString).count < HeldMessageQueue.capacityPerTarget else {
+          throw TaskReviewFailure.full
+        }
+      })
     // No suspension between the capacity check, durable return and enqueue. Task pointers
     // carry no second database row, so enqueue cannot fail on a storage write.
     if result.snapshot.record.state == .pending, !result.replayed, let binding = result.snapshot.binding,
@@ -291,5 +319,28 @@ final class TaskCommandHandler: CommandHandler {
           : "Use prowl task read <id>, then task done or fail with --assignment. Open tasks: "
             + tasks.map(\.id).joined(separator: ", "),
       details: try? RawJSON(encoding: ["tasks": tasks]))
+  }
+}
+
+extension CoordinationStore {
+  /// The member that `task move --to` names. A seat means its one live member that does not hold the task.
+  func moveDestination(_ name: String, in missionID: String, except holder: String?) throws -> MissionMember {
+    let members = try missionMembers(of: missionID)
+    if let member = members.first(where: { $0.name == name }) { return member }
+    guard try mission(id: missionID)?.seats.contains(where: { $0.name == name }) == true else {
+      throw CommandFailure(
+        CLIErrorCode.missionSeatNotFound, "The team has no seat or member '\(name)'.")
+    }
+    let live = members.filter { $0.seat == name && $0.state == .live && $0.agentID != holder }
+    guard let member = live.first else {
+      throw CommandFailure(
+        CLIErrorCode.missionMemberUnavailable, "The seat \(name) has no other live member. A move starts no member.")
+    }
+    guard live.count == 1 else {
+      throw CommandFailure(
+        CLIErrorCode.targetNotUnique,
+        "The seat \(name) has more than one live member. Name one: \(live.map(\.name).joined(separator: ", ")).")
+    }
+    return member
   }
 }

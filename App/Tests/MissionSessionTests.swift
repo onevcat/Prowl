@@ -98,12 +98,19 @@ struct MissionSessionTests {
     let dev = try team.pane(of: "dev-1", in: setup.mission)
     #expect(await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)
     team.close(dev)
+    // The lead can return the submission only to a session.
+    let submission = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
+    let refused = await team.run(submission, from: lead).error
+    #expect(refused?.code == CLIErrorCode.taskHolderGone && refused?.message.contains("dev-1 --resume") == true)
+    #expect(try await team.reopen("dev-1", .resume, from: lead).continued.isEmpty)
+    try await team.decide(.accept, task, assignment: 1, submission: 1, from: lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
     for session in [MissionAssignInput.Session.resume, .new] {
       #expect(
         await code(.init(target: "dev-1", session: session), from: lead, in: team) == CLIErrorCode.missionStateConflict)
     }
     #expect(await code(.init(target: "dev", session: .new), from: lead, in: team) == CLIErrorCode.invalidArgument)
-    #expect(team.launches.count == 2)
+    #expect(team.launches.count == 3)
     #expect(try await team.reopen("dev-1", .new, "Two", from: lead).task != nil)
   }
 

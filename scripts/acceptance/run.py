@@ -1761,7 +1761,7 @@ exec cat
 
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
-    briefs, tasks, holders, completed = set(), {}, {}, False
+    briefs, tasks, holders, completed, members = set(), {}, {}, False, []
     for op, *args in steps:
         events = []
         if op == "start":
@@ -1779,9 +1779,13 @@ def mission_effects(steps):
             alias, target = args
             require(alias not in tasks, args)
             tasks[alias] = "pending"
-            # The scenarios name a seat only for its first task.
-            started = [] if target[-1].isdigit() else [["member.started", f"{target}-1"]]
-            holders[alias] = target if target[-1].isdigit() else f"{target}-1"
+            # The scenarios name a seat only when it has no member.
+            started = []
+            if not target[-1].isdigit():
+                target = f"{target}-{len(members) + 1}"
+                members.append(target)
+                started = [["member.started", target]]
+            holders[alias] = target
             events += [["bound", alias], *started, ["task.delivered", alias], ["task.read", alias]]
         elif op == "close":
             member, = args
@@ -1802,6 +1806,18 @@ def mission_effects(steps):
             tasks[alias], holders[alias] = "pending", member
             events += [["member.gone", member], ["bound", alias], ["member.started", member],
                        ["task.delivered", alias], ["task.read", alias]]
+        elif op in ("dismiss", "force"):
+            member, = args
+            held = [alias for alias, holder in holders.items() if holder == member and tasks[alias] == "pending"]
+            require(bool(held) == (op == "force"), args)
+            tasks.update(dict.fromkeys(held, "cancelled"))
+            events += [*(["cancelled", alias] for alias in held), ["member.dismissed", member]]
+        elif op == "move":
+            alias, seat = args
+            require(tasks[alias] == "completed", args)
+            tasks[alias], holders[alias] = "pending", members[-1]
+            require(members[-1].startswith(seat + "-"), args)
+            events += [["moved", alias], ["task.delivered", alias], ["task.read", alias]]
         elif op in ("done", "report"):
             alias, = args
             if op == "report" and alias not in tasks:
@@ -1827,7 +1843,7 @@ def mission_effects(steps):
                 tasks[alias] = "pending"
                 events += [["returned", alias], ["task.delivered", alias], ["task.read", alias]]
         else:
-            require(op in BOUNDARY_STEPS or op == "type" and args == ["lead"], (op, args))
+            require(op in BOUNDARY_STEPS or op in ("tell", "stays") or op == "type" and args == ["lead"], (op, args))
         yield events
 
 
@@ -1865,6 +1881,8 @@ class MissionReplay(InboxCommands):
         self.mission, self.briefs = None, set()
         # The assignment and the submissions of each task.
         self.tasks = {}
+        # The messages that a member did not read.
+        self.unread = {}
 
     def add_workflow(self):
         app, folder = self.app, self.repo / ".prowl/workflows/pair.pwlworkflow"
@@ -1928,12 +1946,13 @@ class MissionReplay(InboxCommands):
         self.write_script(target, text, [["state", "working"]])
         received = self.app.logs / self.panes[target] / "input"
         start = len(received.read_bytes()) if received.exists() else 0
-        self.ask(who, text, *args)
+        result = self.ask(who, text, *args)
         if action == "send":
             self.last_send[target] = time.monotonic()
         line = text if action == "send" else "[Prowl] Run prowl inbox read "
         wait_for(f"{action} did not reach {target}", lambda: line.encode() in received.read_bytes()[start:])
         self.state(target, "working")
+        return result
 
     def run_workflow(self, member, outcome):
         app = self.app
@@ -2005,6 +2024,29 @@ class MissionReplay(InboxCommands):
         require(member["pane_id"] == result["target"]["pane"]["id"], (member, result))
         require(before not in [item["pane"]["id"] for item in self.app.run("list")["items"]], "The last pane is open")
         return result, member["pane_id"]
+
+    def end_turn(self, member):
+        self.write_script(member, "end", [["state", "done"]])
+        self.after_local_edit(member)
+        self.app.send(self.panes[member], "end")
+        self.last_send[member] = time.monotonic()
+        self.state(member, "done")
+
+    def dismiss(self, name, force):
+        """A submission does not keep the member, but nobody can return it then."""
+        pane, agent = self.panes[name], self.agent_ids[name]
+        result = self.ask("lead", "", "mission", "dismiss", name, *(["--force"] if force else []))
+        held = [task["id"] for task in self.status()["tasks"] if task.get("decision") == "cancelled"]
+        require(result["member"] == name and result["cancelled"] == (held if force else []), result)
+        del self.panes[name]
+        member, = [m for m in self.status()["members"] if m["name"] == name]
+        require(member["state"] == "dismissed" and member["agent_id"] == agent and "pane_id" not in member, member)
+        require(pane not in [item["pane"]["id"] for item in self.app.run("list")["items"]], "The pane is open")
+        for alias, holder in self.owners.items():
+            if holder == name and not force and self.expected.count(["accepted", alias]) == 0:
+                number, submission = map(str, self.tasks[alias])
+                self.command("lead", ["refuse-input", "Add a test", "task", "return", self.ids[alias], "--assignment", number,
+                                      "--submission", submission, "--reason", "-"], error="TASK_HOLDER_GONE")
 
     def add_member(self, name):
         member, = [m for m in self.status()["members"] if m["name"] == name]
@@ -2112,6 +2154,10 @@ class MissionReplay(InboxCommands):
             alias, = [key for key, value in self.ids.items() if [value] == result["continued"]]
             self.tasks[alias][0] += 1
             self.task_read(alias)
+            for key in self.unread.pop(member, []):
+                raw = (self.app.logs / pane / "input").read_text()
+                require(f"prowl inbox read {key}" in raw, raw)
+                require(self.ask(member, "", "inbox", "read", key)["body"] == "Hello", key)
             for key, giver in self.senders.items():
                 # Its result came while the giver was gone.
                 if giver == member and self.tasks[key][1]:
@@ -2121,14 +2167,32 @@ class MissionReplay(InboxCommands):
             self.command("lead", ["refuse-input", f"Do {alias}", "mission", "assign", member, "--new", "--prompt", "-"],
                          error="MISSION_MEMBER_UNAVAILABLE")
             # Its turn must end first.
-            self.write_script(member, "end", [["state", "done"]])
-            self.after_local_edit(member)
-            self.app.send(self.panes[member], "end")
-            self.last_send[member] = time.monotonic()
-            self.state(member, "done")
+            self.end_turn(member)
             result, _ = self.reopen(member, f"Do {alias}", "--new", "--prompt", "-")
             require(result["session"] == "new" and result["continued"] == [], result)
             self.add_task(alias, result["task"], member, "lead", self.add_member(member))
+        elif op == "tell":
+            member, = args
+            self.unread.setdefault(member, []).append(self.allow("lead", "message", member)["message_id"])
+        elif op == "stays":
+            member, = args
+            self.command("lead", ["refuse-input", "", "mission", "dismiss", member], error="MISSION_OPEN_WORK")
+            live = [m["name"] for m in self.status()["members"] if m["state"] == "live"]
+            require(member in live, "A refused command changed the member")
+        elif op == "dismiss":
+            self.end_turn(*args)
+            self.dismiss(*args, force=False)
+        elif op == "force":
+            self.dismiss(*args, force=True)
+        elif op == "move":
+            alias, seat = args
+            number, submission = map(str, self.tasks[alias])
+            self.ask("lead", "", "task", "move", self.ids[alias], "--assignment", number, "--submission", submission,
+                     "--to", seat)
+            self.owners[alias] = next(task["member"] for task in self.status()["tasks"] if task["id"] == self.ids[alias])
+            require(self.owners[alias].startswith(seat + "-") and self.owners[alias] in self.panes, self.owners)
+            self.tasks[alias][0] += 1
+            self.task_read(alias)
         elif op in ("done", "report"):
             alias, = args
             if op == "done":
@@ -2185,7 +2249,8 @@ class MissionReplay(InboxCommands):
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         after = self.status()
         require(after["state"] == ("completed" if before["state"] == "completed" else "interrupted"), after)
-        require(all(member["state"] == "gone" for member in after["members"]), after)
+        away = {member["name"]: "dismissed" if member["state"] == "dismissed" else "gone" for member in before["members"]}
+        require({member["name"]: member["state"] for member in after["members"]} == away, after)
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))

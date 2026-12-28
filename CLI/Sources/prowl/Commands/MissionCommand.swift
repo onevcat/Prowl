@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
-    subcommands: [Start.self, Assign.self, Report.self, Status.self, Log.self, Card.self])
+    subcommands: [Start.self, Assign.self, Dismiss.self, Report.self, Status.self, Log.self, Card.self])
 
   struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -142,6 +142,25 @@ struct MissionCommand: ParsableCommand {
         session: resume ? .resume : new ? .new : nil)
       try MissionText.check(input.validationErrorMessage)
       return input
+    }
+  }
+
+  struct Dismiss: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "End the work of a member and close its pane.",
+      discussion: """
+        Only the lead does this. Prowl refuses it while the member works, holds a task or must answer a question, and \
+        lists this work. A submission that waits for your decision does not stop it. The member can come back with \
+        prowl mission assign <member> --resume or --new.
+        """)
+
+    @Argument(help: "A member such as dev-1.") var member: String
+    @Flag(help: "Cancel the tasks of the member, end the questions to it, and close its pane also while it works.")
+    var force = false
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.dismiss(.init(member: member, force: force)), options: options)
     }
   }
 

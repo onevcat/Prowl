@@ -447,7 +447,7 @@ final class MissionTeamCommands {
   }
 
   /// The member whose agent runs in this pane now. It is nil in the shell that a member left.
-  private func member(at pane: CallerPane) throws -> MissionMember? {
+  func member(at pane: CallerPane) throws -> MissionMember? {
     guard case .member(let member) = try store.missionPane(at: pane.surfaceID),
       member.state == .live, member.pane == pane.surfaceID
     else { return nil }

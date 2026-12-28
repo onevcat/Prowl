@@ -46,14 +46,15 @@ extension MissionTeamCommands {
     guard let seat = mission.seats.first(where: { $0.name == input.target }) else {
       throw MissionRefusal.unknownSeat(input.target)
     }
-    let candidates = members.filter { $0.seat == seat.name }
+    // The seat means nobody that the lead dismissed. Only the name of that member brings it back.
+    let candidates = members.filter { $0.seat == seat.name && $0.state != .dismissed }
     let gone = candidates.filter { $0.state == .gone }
     if input.session == .new { return .add(seat, gone: gone) }
     if candidates.isEmpty {
       guard input.session == nil else {
         throw CommandFailure(
           CLIErrorCode.missionMemberUnavailable,
-          "The seat \(seat.name) has no member yet. Give it a task with --prompt.")
+          "The seat \(seat.name) has no member to resume. Give it a task with --prompt, or name a dismissed member.")
       }
       return .add(seat, gone: [])
     }
@@ -74,7 +75,7 @@ extension MissionTeamCommands {
     canWait: Bool = false, context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID, member.state != .starting else { throw unavailable(member) }
-    guard try canWait || task != nil || store.hasOpenWork(agentID: agentID) else {
+    guard try canWait || task != nil || store.hasOpenWork(agentID: agentID) || awaitsDecision(member) else {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict, "The member \(member.name) has no open task. Give it one with --prompt.")
     }
@@ -190,16 +191,7 @@ extension MissionTeamCommands {
       throw MissionRefusal.launchEnded
     }
     do {
-      // The tasks of the last session become interrupted a moment after its end. Only then can they move.
-      var polls = 0
-      while sessions.isSettling(agentID) || sessions.isResuming(agentID) {
-        guard polls < Self.settlePolls else {
-          throw CommandFailure(
-            CLIErrorCode.missionMemberUnavailable, "The last session of \(member.name) did not end. Try again.")
-        }
-        try await sessions.clock.sleep(for: .milliseconds(100))
-        polls += 1
-      }
+      try await settle(member) { [sessions] in sessions.isSettling(agentID) || sessions.isResuming(agentID) }
       return place
     } catch {
       store.release(place, pendingWrites: tasks.pendingWrites)
@@ -207,7 +199,27 @@ extension MissionTeamCommands {
     }
   }
 
+  /// The tasks of the last session become interrupted a moment after its end. Only then can they change.
+  func settle(_ member: MissionMember, while isSettling: () -> Bool) async throws {
+    var polls = 0
+    while isSettling() {
+      guard polls < Self.settlePolls else {
+        throw CommandFailure(
+          CLIErrorCode.missionMemberUnavailable, "The last session of \(member.name) did not end. Try again.")
+      }
+      try await sessions.clock.sleep(for: .milliseconds(100))
+      polls += 1
+    }
+  }
+
   // MARK: - Helpers
+
+  /// The giver can return the submission of the member only when the member has a session.
+  private func awaitsDecision(_ member: MissionMember) throws -> Bool {
+    try store.missionTasks(of: member.missionID).contains {
+      $0.binding?.agentID == member.agentID && $0.record.state == .completed && $0.binding?.task?.decision == nil
+    }
+  }
 
   func worktree(of mission: MissionRecord) throws -> (worktree: Worktree, target: TabResolvedTarget) {
     let target = try environment.resolveWorktree(mission.worktree.id).get()
@@ -223,10 +235,14 @@ extension MissionTeamCommands {
     return seat.profileID
   }
 
-  func unavailable(_ member: MissionMember) -> CommandFailure {
-    let command = member.assignCommand
+  func unavailable(_ member: MissionMember) -> CommandFailure { member.unavailable }
+}
+
+extension MissionMember {
+  var unavailable: CommandFailure {
+    let command = assignCommand
     let reason =
-      switch member.state {
+      switch state {
       case .starting: "is starting. Try again in a moment."
       case .live:
         "has a pane, but its agent does not run there now. Look at the pane, or give the member a new session: "
@@ -234,7 +250,9 @@ extension MissionTeamCommands {
       case .gone:
         "is gone. It keeps its open tasks. Continue its session with \(command) --resume, or give it a new one "
           + "with \(command) --new."
+      case .dismissed:
+        "is dismissed. Bring it back with \(command) --resume or \(command) --new."
       }
-    return CommandFailure(CLIErrorCode.missionMemberUnavailable, "The member \(member.name) \(reason)")
+    return CommandFailure(CLIErrorCode.missionMemberUnavailable, "The member \(name) \(reason)")
   }
 }

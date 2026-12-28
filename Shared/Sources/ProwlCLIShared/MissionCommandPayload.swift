@@ -21,6 +21,8 @@ public enum MissionMemberState: String, Codable, Sendable {
   case live
   /// Its pane closed or its agent ended.
   case gone
+  /// The lead ended its work. The lead can bring it back.
+  case dismissed
 }
 
 public struct MissionStatusWorktree: Codable, Sendable, Equatable {
@@ -274,6 +276,66 @@ public struct MissionAssignPayload: Codable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case mission, member, started, session, target, task, assignment, status, continued, warnings
     case queueReason = "queue_reason"
+  }
+}
+
+/// One reason why a member cannot be dismissed.
+public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    /// A task that has no decision.
+    case task
+    /// A member did not answer a question.
+    case question
+    case working
+  }
+
+  public let kind: Kind
+  /// The member that must act. Absent for a task.
+  public let member: String?
+  /// The ID of the task or the question.
+  public let id: String?
+  public let assignment: Int?
+  public let submission: Int?
+
+  public init(kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil) {
+    self.kind = kind
+    self.member = member
+    self.id = id
+    self.assignment = assignment
+    self.submission = submission
+  }
+
+  public var text: String {
+    let (member, id) = (member ?? "a member", id ?? "")
+    return switch kind {
+    case .task: submission.map { "submission \($0) of task \(id) has no decision" } ?? "task \(id) has no result"
+    case .question: "\(member) did not answer the question \(id)"
+    case .working: "\(member) works"
+    }
+  }
+}
+
+public struct MissionDismissPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let member: String
+  /// The tasks that `--force` cancelled.
+  public let cancelled: [String]
+  /// The questions to the member that ended with no answer.
+  public let unanswered: [String]
+  /// True when the member was dismissed before.
+  public let replayed: Bool
+  public let warnings: [MissionWarning]
+
+  public init(
+    mission: String, member: String, cancelled: [String] = [], unanswered: [String] = [], replayed: Bool = false,
+    warnings: [MissionWarning] = []
+  ) {
+    self.mission = mission
+    self.member = member
+    self.cancelled = cancelled
+    self.unanswered = unanswered
+    self.replayed = replayed
+    self.warnings = warnings
   }
 }
 
