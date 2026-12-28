@@ -94,6 +94,11 @@ The scenario [`boundaries`](../../App/Tests/Fixtures/Coordination/README.md#miss
 stub agent can make. Unit tests have the others: the phone and `agents.input` (`MissionCommandGuardTests`), and the member
 tokens (`CallerPaneResolverTests`).
 
+**A change to the identity of a caller needs a check in real panes.** The `login` process of a pane runs as root, and the
+first version could not read its start time. The step for the session then found no pane, and all unit tests passed, because
+their process data was not real. Make the check in a private copy of the app: a detached command with no token, and a
+command with the token of a different member, detached and in a new session.
+
 ## Decisions
 
 - **A member types only into shells that it made.** A command in a shell of the person runs as the person.
