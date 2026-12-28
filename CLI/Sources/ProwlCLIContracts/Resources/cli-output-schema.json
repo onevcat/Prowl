@@ -44,6 +44,12 @@
       "$ref": "#/$defs/eventsExportResponse"
     },
     {
+      "$ref": "#/$defs/missionStatusResponse"
+    },
+    {
+      "$ref": "#/$defs/missionLogResponse"
+    },
+    {
       "$ref": "#/$defs/messageResponse"
     },
     {
@@ -4283,6 +4289,319 @@
             },
             "schema_version": {
               "const": "prowl.cli.events.export.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionStatusData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missions"
+      ],
+      "properties": {
+        "missions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "state",
+              "created",
+              "worktree",
+              "parent",
+              "seats",
+              "members"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "starting",
+                  "running",
+                  "interrupted",
+                  "completed",
+                  "closed"
+                ]
+              },
+              "created": {
+                "type": "string"
+              },
+              "worktree": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "path",
+                  "root",
+                  "branch"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  }
+                }
+              },
+              "parent": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "person"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "agent_id"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "agent"
+                      },
+                      "agent_id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              },
+              "seats": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "profile_id"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "profile_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "seat",
+                    "lead",
+                    "state"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "seat": {
+                      "type": "string"
+                    },
+                    "lead": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "enum": [
+                        "starting",
+                        "live",
+                        "gone"
+                      ]
+                    },
+                    "agent_id": {
+                      "type": "string"
+                    },
+                    "pane_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "missionStatusResponse": {
+      "description": "Experimental response for prowl mission status.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.status"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.status.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionStatusData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.status"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.status.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionLogData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "events"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sequence",
+              "time",
+              "actor",
+              "kind"
+            ],
+            "properties": {
+              "sequence": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "time": {
+                "type": "string"
+              },
+              "actor": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "member": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "missionLogResponse": {
+      "description": "Experimental response for prowl mission log.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.log"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.log.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionLogData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.log"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.log.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

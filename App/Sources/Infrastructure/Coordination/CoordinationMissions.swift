@@ -1,0 +1,445 @@
+import Foundation
+import ProwlCLIShared
+
+/// The JSON `body` of a `missions` row of the kind `team`. The body of a coordinator is empty.
+nonisolated private struct MissionBody: Codable {
+  let name: String
+  let worktree: MissionWorktree
+  let seats: [MissionSeat]
+}
+
+/// Missions, their members and their panes (docs-ai 103.029).
+///
+/// `mission_panes` has one row for each launch of this app process and is the only count of live members.
+/// A row with the state `ended` counts no more, but its pane keeps its identity: it can hold a shell, and
+/// Undo Close can bring it back.
+extension CoordinationStore {
+  // MARK: - Start and close
+
+  /// Registers the use of the worktree and reserves the place of the lead, in one step without a suspension.
+  /// `release` of that place undoes all of it.
+  func registerMission(_ request: MissionRegistration) throws -> MissionReservation {
+    if let mission = try mission(id: request.id) {
+      guard mission.name == request.name, mission.parent == request.parent, mission.seats == request.seats,
+        mission.worktree.id == Self.missionWorktreeID(request.worktree.id)
+      else { throw MissionRefusal.duplicateID }
+      return MissionReservation(mission: mission, lead: nil)
+    }
+    guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
+      throw MissionRefusal.unknownSeat(MissionSeat.lead)
+    }
+    let worktree = try currentWorktree(request.worktree)
+    let users = try missions(using: worktree.id)
+    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
+    if let refusal = worktreeRefusal(worktree) { throw refusal }
+
+    let now = Date()
+    let lead = MissionLaunch(id: UUID().uuidString, missionID: request.id, memberID: UUID().uuidString)
+    guard
+      let body = String(
+        data: try JSONEncoder().encode(MissionBody(name: request.name, worktree: worktree, seats: request.seats)),
+        encoding: .utf8)
+    else { throw Failure.invalidRecord }
+    var registered: MissionRecord?
+    try database.transaction {
+      let parentMission: String
+      let parentAgent: String
+      switch request.parent {
+      case .person: (parentMission, parentAgent) = ("", "")
+      case .agent(let agentID):
+        parentMission = try missionID(ofParent: agentID, at: now)
+        parentAgent = agentID
+      }
+      guard try missionDepth(parentMission) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
+      try requireLivePlace()
+      do {
+        try database.run(
+          "INSERT INTO missions VALUES (?1, ?2, ?2, 'team', 'starting', ?3, ?4, ?5, ?6)",
+          [
+            request.id, String(now.timeIntervalSinceReferenceDate), parentMission, parentAgent, worktree.id, body,
+          ])
+      } catch let failure as SQLiteFailure where failure.isConstraint {
+        // The ID of a coordinator.
+        throw MissionRefusal.duplicateID
+      }
+      try insertMember(id: lead.memberID ?? "", of: request.id, name: MissionSeat.lead, seat: MissionSeat.lead)
+      try insertLaunch(lead)
+      try event("mission.registered", id: request.id, actor: Self.actor, at: now)
+      // A read after the commit could fail. The caller then has no launch to release.
+      registered = try mission(id: request.id)
+      guard registered != nil else { throw Failure.invalidRecord }
+    }
+    guard let registered else { throw Failure.invalidRecord }
+    return MissionReservation(mission: registered, lead: lead)
+  }
+
+  /// Ends the use of the worktree and frees all places. It does not close a pane.
+  func closeMission(id: String, actor: String) throws {
+    guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
+    let children = try childMissions(of: id).map(\.id)
+    guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else { return }
+    try database.transaction {
+      try setState(state, of: id, actor: actor)
+      // A launch without a pane can never bind now.
+      try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
+      try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
+      try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
+    }
+  }
+
+  private func setState(_ state: MissionState, of id: String, actor: String) throws {
+    let now = Date()
+    try database.run(
+      "UPDATE missions SET state = ?, changed = ? WHERE id = ?",
+      [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
+    try requireChange()
+    try event("mission." + (state == .running ? "started" : state.rawValue), id: id, actor: actor, at: now)
+  }
+
+  /// No pane survives a quit. A Mission whose lead never got a pane was not started: nobody got an answer.
+  func interruptMissions() throws {
+    guard try !database.run("SELECT 1 FROM missions LIMIT 1").isEmpty else { return }
+    let actor = AgentRecord.GoneReason.restart.actor
+    try database.transaction {
+      for row in try database.run("SELECT id FROM missions WHERE state = 'starting' ORDER BY rowid") {
+        try removeStartingMission(row[0], actor: actor)
+      }
+      for row in try database.run(
+        "SELECT member_id FROM mission_panes WHERE member_id != '' AND state = 'live' ORDER BY rowid")
+      {
+        try event("member.gone", id: row[0], actor: actor)
+      }
+      try database.run("DELETE FROM mission_panes")
+      try database.run("DELETE FROM mission_members WHERE agent_id = ''")
+      for row in try database.run(
+        "SELECT id FROM missions WHERE kind = 'team' AND state = 'running' ORDER BY rowid")
+      {
+        guard let state = try MissionMachine(state: .running).apply(.restart) else { continue }
+        try setState(state, of: row[0], actor: actor)
+      }
+    }
+  }
+
+  // MARK: - Places
+
+  /// Reserves all places or none.
+  func reserve(_ places: [MissionPlace], in missionID: String) throws -> [MissionLaunch] {
+    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
+    try MissionMachine(state: mission.state).admitLaunch()
+    var launches: [MissionLaunch] = []
+    try database.transaction {
+      for place in places {
+        try requireLivePlace()
+        let memberID: String?
+        var detail = ""
+        switch place {
+        case .member(let seat): memberID = try addMember(seat: seat, to: mission)
+        case .relaunch(let id):
+          guard let member = try missionMembers(of: missionID).first(where: { $0.id == id }) else {
+            throw MissionRefusal.notFound
+          }
+          guard member.state == .gone else { throw MissionRefusal.memberNotGone }
+          memberID = id
+        case .pane(let text): (memberID, detail) = (nil, text)
+        }
+        let launch = MissionLaunch(id: UUID().uuidString, missionID: missionID, memberID: memberID)
+        try insertLaunch(launch, detail: detail)
+        launches.append(launch)
+      }
+    }
+    return launches
+  }
+
+  /// The launch has its pane. For the lead of a new Mission this completes the start.
+  func bind(_ launch: MissionLaunch, to surfaceID: UUID, agentID: String?) throws {
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]],
+      let mission = try mission(id: launch.missionID)
+    else { throw MissionRefusal.launchEnded }
+    try database.transaction {
+      try database.run(
+        "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])
+      guard let memberID = launch.memberID else { return }
+      guard let agentID else { throw MissionRefusal.memberNotDurable }
+      try database.run(
+        "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
+      try requireChange()
+      try event("member.started", id: memberID, actor: Self.actor)
+      if mission.state == .starting, let state = try MissionMachine(state: mission.state).apply(.leadStarted) {
+        try setState(state, of: mission.id, actor: Self.actor)
+      }
+    }
+  }
+
+  /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission
+  /// also the Mission. Safe to repeat.
+  func release(_ launch: MissionLaunch, pendingWrites: CoordinationPendingWrites) {
+    pendingWrites.save(id: "mission-release:" + launch.id, onFailure: "Could not release a place of a Mission.") {
+      try self.database.transaction {
+        guard let state = try self.database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]).first
+        else { return }
+        guard state == ["starting"] else {
+          try self.end(launchID: launch.id, memberID: launch.memberID, reason: .paneClosed)
+          return
+        }
+        if try self.mission(id: launch.missionID)?.state == .starting {
+          try self.removeStartingMission(launch.missionID, actor: Self.actor)
+          return
+        }
+        try self.database.run("DELETE FROM mission_panes WHERE id = ?", [launch.id])
+        guard let memberID = launch.memberID else { return }
+        let removed = try self.database.run(
+          "DELETE FROM mission_members WHERE id = ? AND agent_id = '' RETURNING id", [memberID])
+        // The log finds the events of a member by its row. Without one, the event belongs to the Mission.
+        try self.event(
+          "member.start_failed", id: removed.isEmpty ? memberID : launch.missionID, actor: Self.actor)
+      }
+    }
+  }
+
+  /// The pane closed or its agent ended. Other panes have no row.
+  func endMissionLaunch(
+    at surfaceID: UUID, reason: AgentRecord.GoneReason, pendingWrites: CoordinationPendingWrites
+  ) {
+    pendingWrites.save(
+      id: "mission-end:" + surfaceID.uuidString, onFailure: "Could not end a launch of a Mission."
+    ) {
+      guard
+        let row = try self.database.run(
+          "SELECT id, member_id FROM mission_panes WHERE surface_id = ? AND state = 'live'", [surfaceID.uuidString]
+        ).first
+      else { return }
+      try self.database.transaction {
+        try self.end(launchID: row[0], memberID: row[1].isEmpty ? nil : row[1], reason: reason)
+      }
+    }
+  }
+
+  private func end(launchID: String, memberID: String?, reason: AgentRecord.GoneReason) throws {
+    let ended = try database.run(
+      "UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live' RETURNING id", [launchID])
+    guard !ended.isEmpty, let memberID else { return }
+    try event("member.gone", id: memberID, actor: reason.actor)
+  }
+
+  private func requireLivePlace() throws {
+    let count = try database.run("SELECT count(*) FROM mission_panes WHERE state != 'ended'").first?.first
+    guard let live = count.flatMap(Int.init) else { throw Failure.invalidRecord }
+    guard live < MissionLimits.live else { throw MissionRefusal.liveLimit }
+  }
+
+  private func addMember(seat: String, to mission: MissionRecord) throws -> String {
+    guard seat != MissionSeat.lead, mission.seats.contains(where: { $0.name == seat }) else {
+      throw MissionRefusal.unknownSeat(seat)
+    }
+    let names = try database.run("SELECT name FROM mission_members WHERE mission_id = ?", [mission.id]).map { $0[0] }
+    guard names.count < MissionLimits.members else { throw MissionRefusal.memberLimit }
+    var number = 1
+    while names.contains("\(seat)-\(number)") { number += 1 }
+    let id = UUID().uuidString
+    try insertMember(id: id, of: mission.id, name: "\(seat)-\(number)", seat: seat)
+    return id
+  }
+
+  private func insertMember(id: String, of missionID: String, name: String, seat: String, agentID: String = "") throws {
+    try database.run("INSERT INTO mission_members VALUES (?, ?, ?, ?, ?)", [id, missionID, name, seat, agentID])
+  }
+
+  private func insertLaunch(_ launch: MissionLaunch, detail: String = "") throws {
+    try database.run(
+      "INSERT INTO mission_panes VALUES (?, ?, ?, '', 'starting', ?)",
+      [launch.id, launch.missionID, launch.memberID ?? "", detail])
+  }
+
+  private func removeStartingMission(_ id: String, actor: String) throws {
+    let parent = try database.run("SELECT parent_mission FROM missions WHERE id = ?", [id]).first?.first ?? ""
+    for table in ["mission_panes", "mission_members"] {
+      try database.run("DELETE FROM \(table) WHERE mission_id = ?", [id])
+    }
+    try database.run("DELETE FROM missions WHERE id = ?", [id])
+    try event("mission.start_failed", id: id, actor: actor)
+    // A coordinator exists only because it started a Mission.
+    let unused = try database.run(
+      """
+      DELETE FROM missions WHERE id = ?1 AND kind = 'coordinator'
+        AND NOT EXISTS (SELECT 1 FROM missions child WHERE child.parent_mission = ?1) RETURNING id
+      """, [parent])
+    guard !unused.isEmpty else { return }
+    try database.run("DELETE FROM mission_members WHERE mission_id = ?", [parent])
+  }
+
+  // MARK: - Parent
+
+  /// The Mission of the parent agent. An agent in no Mission becomes a coordinator.
+  private func missionID(ofParent agentID: String, at now: Date) throws -> String {
+    let row = try database.run(
+      """
+      SELECT m.id, m.state FROM mission_members a JOIN missions m ON m.id = a.mission_id WHERE a.agent_id = ?
+      """, [agentID]
+    ).first
+    guard let row else {
+      guard let agent = try agent(id: agentID), agent.state == .live, agent.sessionID != nil else {
+        throw MissionRefusal.parentNotDurable
+      }
+      let id = UUID().uuidString
+      try database.run(
+        "INSERT INTO missions VALUES (?1, ?2, ?2, 'coordinator', 'running', '', '', '', '')",
+        [id, String(now.timeIntervalSinceReferenceDate)])
+      try insertMember(
+        id: UUID().uuidString, of: id, name: Self.coordinatorName, seat: Self.coordinatorName, agentID: agentID)
+      return id
+    }
+    guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    return row[0]
+  }
+
+  private static let coordinatorName = "coordinator"
+
+  /// The number of levels from the root to this Mission. Zero when the parent is the person.
+  private func missionDepth(_ id: String) throws -> Int {
+    let rows = try database.run(
+      """
+      WITH RECURSIVE up(id) AS (
+        SELECT id FROM missions WHERE id = ?
+        UNION SELECT m.parent_mission FROM missions m JOIN up ON m.id = up.id WHERE m.parent_mission != '')
+      SELECT count(*) FROM up
+      """, [id])
+    guard let depth = rows.first?.first.flatMap(Int.init) else { throw Failure.invalidRecord }
+    return depth
+  }
+
+  func missionParent(of missionID: String) throws -> MissionParent {
+    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
+    return mission.parent
+  }
+
+  // MARK: - Queries
+
+  /// A coordinator is not in the results: it has no worktree, no lead and no result.
+  func mission(id: String) throws -> MissionRecord? {
+    try missions(where: "id = ?", [id]).first
+  }
+
+  func openMissions() throws -> [MissionRecord] {
+    try missions(where: "state != 'closed'", [])
+  }
+
+  /// Each Mission that uses the worktree: all that are not closed, also while they start.
+  func missions(using worktreeID: Worktree.ID) throws -> [MissionRecord] {
+    try missions(where: "state != 'closed' AND worktree_id = ?", [Self.missionWorktreeID(worktreeID)])
+  }
+
+  /// The Missions that members of this Mission (or this coordinator) started and that are not closed.
+  func childMissions(of missionID: String) throws -> [MissionRecord] {
+    try missions(where: "state != 'closed' AND parent_mission = ?", [missionID])
+  }
+
+  private func missions(where condition: String, _ values: [String]) throws -> [MissionRecord] {
+    try database.run(
+      """
+      SELECT id, created, state, parent_mission, parent_agent, body FROM missions
+      WHERE kind = 'team' AND \(condition) ORDER BY rowid
+      """, values
+    ).map { row in
+      guard let created = Double(row[1]), let state = MissionState(rawValue: row[2]) else {
+        throw Failure.invalidRecord
+      }
+      let body = try JSONDecoder().decode(MissionBody.self, from: Data(row[5].utf8))
+      return MissionRecord(
+        id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
+        parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
+        worktree: body.worktree, seats: body.seats)
+    }
+  }
+
+  func missionMembers(of missionID: String) throws -> [MissionMember] {
+    try missionMembers(where: "m.mission_id = ?", [missionID])
+  }
+
+  func missionMember(agentID: String) throws -> MissionMember? {
+    try missionMembers(where: "m.agent_id = ?", [agentID]).first
+  }
+
+  /// The members with their last launch.
+  private func missionMembers(where condition: String, _ values: [String]) throws -> [MissionMember] {
+    try database.run(
+      """
+      SELECT m.mission_id, m.id, m.name, m.seat, m.agent_id,
+        coalesce(p.id, ''), coalesce(p.surface_id, ''), coalesce(p.state, 'ended')
+      FROM mission_members m JOIN missions team ON team.id = m.mission_id AND team.kind = 'team'
+      LEFT JOIN mission_panes p ON p.rowid = (SELECT max(rowid) FROM mission_panes WHERE member_id = m.id)
+      WHERE \(condition) ORDER BY m.rowid
+      """, values
+    ).map { row in
+      MissionMember(
+        missionID: row[0], id: row[1], name: row[2], seat: row[3], agentID: row[4].isEmpty ? nil : row[4],
+        launchID: row[5].isEmpty ? nil : row[5], pane: UUID(uuidString: row[6]),
+        state: MissionMemberState(rawValue: row[7]) ?? .gone)
+    }
+  }
+
+  /// All panes that this app process opened for the Mission. Some can be closed already.
+  func missionPanes(of missionID: String) throws -> [UUID] {
+    try database.run(
+      "SELECT surface_id FROM mission_panes WHERE mission_id = ? AND surface_id != '' ORDER BY rowid", [missionID]
+    ).compactMap { UUID(uuidString: $0[0]) }
+  }
+
+  func missionPane(at surfaceID: UUID) throws -> MissionPane {
+    let row = try database.run(
+      "SELECT mission_id, member_id, detail FROM mission_panes WHERE surface_id = ?", [surfaceID.uuidString]
+    ).first
+    if let row {
+      guard !row[1].isEmpty else { return .other(missionID: row[0], detail: row[2]) }
+      guard let member = try missionMembers(where: "m.id = ?", [row[1]]).first else { throw Failure.invalidRecord }
+      return .member(member)
+    }
+    guard let agentID = inboxOwner(at: surfaceID) else { return .none }
+    let coordinator = try database.run(
+      """
+      SELECT m.id FROM mission_members a JOIN missions m ON m.id = a.mission_id AND m.kind = 'coordinator'
+      WHERE a.agent_id = ?
+      """, [agentID]
+    ).first
+    return coordinator.map { .coordinator(missionID: $0[0]) } ?? .none
+  }
+
+  /// The events of the Mission and of its members.
+  func missionEvents(of missionID: String, after sequence: Int, limit: Int) throws -> [MissionLogEvent] {
+    try database.run(
+      """
+      SELECT e.sequence, e.time, e.actor, e.kind, coalesce(m.name, '') FROM events e
+      LEFT JOIN mission_members m ON m.id = e.record_id AND m.mission_id = ?1
+      WHERE e.sequence > CAST(?2 AS INTEGER) AND (e.record_id = ?1 OR m.id IS NOT NULL)
+      ORDER BY e.sequence LIMIT CAST(?3 AS INTEGER)
+      """, [missionID, String(sequence), String(limit)]
+    ).map { row in
+      guard let sequence = Int(row[0]), let time = Double(row[1]) else { throw Failure.invalidRecord }
+      return MissionLogEvent(
+        sequence: sequence, time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)), actor: row[2],
+        kind: row[3], member: row[4].isEmpty ? nil : row[4])
+    }
+  }
+
+  // MARK: - Worktree
+
+  /// Reads the folder now. `Worktree.createdAt` can be the change date, so it does not identify a worktree.
+  private func currentWorktree(_ worktree: Worktree) throws -> MissionWorktree {
+    let path = worktree.location.path
+    var created: Date?
+    if let url = worktree.location.localURL {
+      guard FileManager.default.fileExists(atPath: path) else { throw MissionRefusal.worktreeMissing }
+      // A URL keeps the values that it read before.
+      var url = url
+      url.removeAllCachedResourceValues()
+      created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+    }
+    return MissionWorktree(
+      id: Self.missionWorktreeID(worktree.id), path: path, root: worktree.repositoryLocation.path,
+      branch: worktree.name, created: created)
+  }
+
+  /// The ID of a folder that does not exist now lacks the last slash.
+  private static func missionWorktreeID(_ id: Worktree.ID) -> String {
+    PathPolicy.trimmingTrailingSlashes(id)
+  }
+}

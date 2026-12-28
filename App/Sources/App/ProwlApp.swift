@@ -1422,6 +1422,8 @@ struct ProwlApp: App {
       taskHandler: taskHandler,
       inboxHandler: InboxCommandHandler(store: coordination, resolveCaller: resolveAgentSignalCaller),
       eventsHandler: eventsHandler,
+      missionHandler: MissionCommandHandler(
+        store: coordination, isEnabled: FeatureFlags.liveValue.missions),
       messageHandler: makeMessageHandler(
         senderLabel: senderLabel, terminalManager: terminalManager, resolveCaller: resolveAgentSignalCaller,
         resolveTarget: { resolveTabTarget(.pane($0)) }, conditionSnapshot: agentConditionSnapshot),

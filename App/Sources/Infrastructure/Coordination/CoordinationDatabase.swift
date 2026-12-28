@@ -10,6 +10,8 @@ nonisolated struct SQLiteFailure: Error, Equatable, CustomNSError {
 
   /// Another connection still had the lock at the end of the wait.
   var isLock: Bool { [SQLITE_BUSY, SQLITE_LOCKED].contains(code & 0xff) }
+
+  var isConstraint: Bool { code & 0xff == SQLITE_CONSTRAINT }
 }
 
 /// A single connection. The owner holds the folder lock through migration and recovery.
@@ -101,10 +103,10 @@ nonisolated final class CoordinationDatabase {
 
   func migrate() throws {
     let version = try run("PRAGMA user_version").first?.first
-    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7", "8"].contains(version) else {
+    guard let version, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(version) else {
       throw CoordinationStore.Failure.database
     }
-    if version == "8" { return }
+    if version == "9" { return }
     try transaction {
       if version == "0" {
         try run(
@@ -145,7 +147,7 @@ nonisolated final class CoordinationDatabase {
             finished TEXT NOT NULL, directory TEXT NOT NULL, body TEXT NOT NULL)
           """)
       }
-      if !["5", "6", "7"].contains(version) {
+      if !["5", "6", "7", "8"].contains(version) {
         try run(
           """
           CREATE TABLE inbox_items(
@@ -153,7 +155,7 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX inbox_recipient ON inbox_items(agent_id)")
       }
-      if !["6", "7"].contains(version) {
+      if !["6", "7", "8"].contains(version) {
         try run(
           """
           CREATE TABLE questions(
@@ -162,17 +164,19 @@ nonisolated final class CoordinationDatabase {
           """)
         try run("CREATE INDEX open_questions ON questions(task_id) WHERE state = 'open'")
       }
-      if version != "7" {
+      if !["7", "8"].contains(version) {
         try run("ALTER TABLE questions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
         try run("CREATE UNIQUE INDEX forwarded_question ON questions(parent_id) WHERE parent_id != ''")
         try run("CREATE INDEX questions_due ON questions(receiver) WHERE state = 'open'")
       }
-      try run(
-        """
-        CREATE TABLE nudges(
-          record_id TEXT PRIMARY KEY, version TEXT NOT NULL, item_id TEXT NOT NULL,
-          reported INTEGER NOT NULL, failed INTEGER NOT NULL)
-        """)
+      if version != "8" {
+        try run(
+          """
+          CREATE TABLE nudges(
+            record_id TEXT PRIMARY KEY, version TEXT NOT NULL, item_id TEXT NOT NULL,
+            reported INTEGER NOT NULL, failed INTEGER NOT NULL)
+          """)
+      }
       if version == "7" {
         // Version 7 kept the current reminder of a question in the question.
         try run(
@@ -183,7 +187,35 @@ nonisolated final class CoordinationDatabase {
         try run("ALTER TABLE questions DROP COLUMN gate_id")
         try run("ALTER TABLE questions DROP COLUMN reminded")
       }
-      try run("PRAGMA user_version = 8")
+      try createMissionTables()
+      try run("PRAGMA user_version = 9")
     }
+  }
+
+  /// Missions and their members outlive the app. A row of `mission_panes` is one launch (docs-ai 103.029).
+  private func createMissionTables() throws {
+    try run(
+      """
+      CREATE TABLE missions(
+        id TEXT PRIMARY KEY, created TEXT NOT NULL, changed TEXT NOT NULL, kind TEXT NOT NULL,
+        state TEXT NOT NULL, parent_mission TEXT NOT NULL, parent_agent TEXT NOT NULL,
+        worktree_id TEXT NOT NULL, body TEXT NOT NULL)
+      """)
+    try run("CREATE INDEX mission_worktree ON missions(worktree_id) WHERE state != 'closed'")
+    try run("CREATE INDEX mission_parent ON missions(parent_mission)")
+    try run(
+      """
+      CREATE TABLE mission_members(
+        id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, name TEXT NOT NULL, seat TEXT NOT NULL,
+        agent_id TEXT NOT NULL, UNIQUE(mission_id, name))
+      """)
+    try run("CREATE UNIQUE INDEX mission_agent ON mission_members(agent_id) WHERE agent_id != ''")
+    try run(
+      """
+      CREATE TABLE mission_panes(
+        id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, member_id TEXT NOT NULL,
+        surface_id TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL)
+      """)
+    try run("CREATE UNIQUE INDEX mission_surface ON mission_panes(surface_id) WHERE surface_id != ''")
   }
 }

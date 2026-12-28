@@ -15,10 +15,11 @@ struct InboxTests {
       try store.enqueueInbox(item, for: "a", body: text)
       try store.database.run("DROP TABLE IF EXISTS questions")
       try store.database.run("DROP TABLE nudges")
+      try store.dropMissionTables()
       try store.database.run("PRAGMA user_version = 5")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["8"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
     #expect(try store.database.run("SELECT * FROM questions").isEmpty)
     #expect(try store.readInbox(id: item.id, for: "a")?.body == text)
   }
@@ -30,11 +31,12 @@ struct InboxTests {
       try store.database.run("DROP TABLE questions")
       try store.database.run("DROP TABLE IF EXISTS inbox_items")
       try store.database.run("DROP TABLE nudges")
+      try store.dropMissionTables()
       try store.database.run("PRAGMA user_version = 4")
       try store.event("dispatch.bound", id: "old", actor: "app")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["8"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
     #expect(try store.hasIssued("old"))
     #expect(try store.database.run("SELECT * FROM inbox_items").isEmpty)
   }

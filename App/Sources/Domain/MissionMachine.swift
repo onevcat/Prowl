@@ -1,0 +1,168 @@
+import Foundation
+import ProwlCLIShared
+
+/// The lifecycle of a Mission (docs-ai 103.029). The owner stores the new state; nil is a replay.
+nonisolated struct MissionMachine {
+  enum Event: Equatable {
+    /// The lead has a pane: the start is complete.
+    case leadStarted
+    case restart
+    /// The parent accepted the result.
+    case accepted
+    /// The parent or the lead gave a new task.
+    case newTask
+    case close(openChildren: [String])
+  }
+
+  let state: MissionState
+
+  func apply(_ event: Event) throws -> MissionState? {
+    switch (event, state) {
+    case (.close, .closed): return nil
+    case (.close(let children), _):
+      guard children.isEmpty else { throw MissionRefusal.openChildren(children) }
+      return .closed
+    case (.leadStarted, .starting), (.newTask, .completed): return .running
+    case (.restart, .running): return .interrupted
+    case (.accepted, .running): return .completed
+    case (.leadStarted, .running), (.leadStarted, .interrupted), (.leadStarted, .completed),
+      (.newTask, .running), (.accepted, .completed), (.restart, .interrupted), (.restart, .completed),
+      (.restart, .closed):
+      return nil
+    default: throw MissionRefusal.wrongState(state)
+    }
+  }
+
+  /// A member or another pane can start. The lead of a new Mission has its place from the registration.
+  func admitLaunch() throws {
+    guard [.running, .interrupted, .completed].contains(state) else { throw MissionRefusal.wrongState(state) }
+  }
+}
+
+/// Fixed defaults. A coordinator uses one level of the tree and is not a live member.
+nonisolated enum MissionLimits {
+  static let depth = 3
+  static let members = 6
+  static let live = 20
+}
+
+nonisolated enum MissionRefusal: Error, Equatable {
+  case worktreeInUse([String])
+  case worktreeMissing
+  /// Something else holds the worktree, for example an archive.
+  case worktreeBusy(String)
+  case depthLimit
+  case memberLimit
+  case liveLimit
+  /// Prowl has no live record or no native session of the agent, so a restart would lose the parent.
+  case parentNotDurable
+  case unknownSeat(String)
+  case duplicateID
+  case notFound
+  case wrongState(MissionState)
+  case openChildren([String])
+  /// The launch was released, or another launch replaced it.
+  case launchEnded
+  case memberNotGone
+  case memberNotDurable
+}
+
+/// The worktree that a Mission started in. A path alone does not identify it: a new worktree can
+/// have the path of a deleted one.
+nonisolated struct MissionWorktree: Codable, Equatable {
+  let id: String
+  let path: String
+  let root: String
+  /// The branch at the start. Members can change it, so it does not identify the worktree.
+  let branch: String
+  /// Only the creation date of the folder, never its change date. Nil when the file system has none.
+  let created: Date?
+
+  /// Nil when Prowl cannot confirm it. Then it must not resume or act by itself.
+  func isSame(as current: MissionWorktree) -> Bool? {
+    guard id == current.id, path == current.path, root == current.root else { return false }
+    guard let created, let now = current.created else { return nil }
+    return created == now
+  }
+}
+
+nonisolated struct MissionSeat: Codable, Equatable {
+  /// The seat that each Mission has. Only its member speaks to the parent.
+  static let lead = "lead"
+
+  let name: String
+  let profileID: String
+}
+
+nonisolated enum MissionParent: Equatable {
+  case person
+  /// A coordinator or a member of another Mission.
+  case agent(agentID: String)
+}
+
+nonisolated struct MissionRegistration {
+  let id: String
+  let name: String
+  let worktree: Worktree
+  let parent: MissionParent
+  let seats: [MissionSeat]
+}
+
+nonisolated struct MissionRecord: Equatable {
+  let id: String
+  let name: String
+  let created: Date
+  let state: MissionState
+  let parent: MissionParent
+  /// The Mission (or the coordinator) of the parent agent. Nil when the parent is the person.
+  let parentMissionID: String?
+  let worktree: MissionWorktree
+  let seats: [MissionSeat]
+}
+
+/// One reserved place among the live members. A new launch of a member has a new ID.
+nonisolated struct MissionLaunch: Equatable {
+  let id: String
+  let missionID: String
+  /// Nil for a pane that is not of a member.
+  let memberID: String?
+}
+
+nonisolated enum MissionPlace: Equatable {
+  /// A new member of this seat.
+  case member(seat: String)
+  /// A member whose last launch ended.
+  case relaunch(memberID: String)
+  /// A pane that belongs to the Mission and is not a member, such as a role of a workflow.
+  case pane(detail: String)
+}
+
+nonisolated struct MissionReservation: Equatable {
+  let mission: MissionRecord
+  /// Nil when an earlier request with the same ID made this Mission: do not launch again.
+  let lead: MissionLaunch?
+}
+
+nonisolated struct MissionMember: Equatable {
+  let missionID: String
+  let id: String
+  let name: String
+  let seat: String
+  /// It never changes, also when the member gets a new session. Nil until the first launch has a pane.
+  let agentID: String?
+  /// The last launch in this app process.
+  let launchID: String?
+  /// The pane of that launch. When the member is gone, the pane can be closed or hold only a shell.
+  let pane: UUID?
+  let state: MissionMemberState
+
+  var isLead: Bool { seat == MissionSeat.lead }
+}
+
+/// What a pane is for the Missions.
+nonisolated enum MissionPane: Equatable {
+  case coordinator(missionID: String)
+  case member(MissionMember)
+  case other(missionID: String, detail: String)
+  case none
+}

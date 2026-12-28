@@ -16,6 +16,13 @@ struct FeatureFlagsTests {
     #expect(FeatureFlags(environment: ["PROWL_WORKFLOW_UI": "1"]).workflowUI)
   }
 
+  @Test func missionsAreOffUnlessTheVariableIsOne() {
+    for environment in [[:], ["PROWL_MISSIONS": ""], ["PROWL_MISSIONS": "0"], ["PROWL_MISSIONS": "true"]] {
+      #expect(!FeatureFlags(environment: environment).missions)
+    }
+    #expect(FeatureFlags(environment: ["PROWL_MISSIONS": "1"]).missions)
+  }
+
   @Test func hiddenWorkflowSettingsCannotBeSelected() async {
     let store = TestStore(initialState: SettingsFeature.State()) {
       SettingsFeature()

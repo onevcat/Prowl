@@ -104,6 +104,8 @@ final class CoordinationStore {
   private let bodies: URL
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
+  /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
+  var worktreeRefusal: (MissionWorktree) -> MissionRefusal? = { _ in nil }
   private var cancelledDispatches: Set<String> = []
   // Never reconstruct a live recipient from a pane saved by a previous process.
   private var inboxOwners: [UUID: String] = [:]
@@ -138,6 +140,7 @@ final class CoordinationStore {
     try dropHeldMessages()
     stoppedAgents = try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
+    try interruptMissions()
     database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
@@ -212,10 +215,13 @@ final class CoordinationStore {
       guard let sequence = Int(row[0]), let time = Double(row[1]) else { throw Failure.invalidRecord }
       return CoordinationEvent(
         sequence: sequence,
-        time: Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-          .format(Date(timeIntervalSinceReferenceDate: time)),
+        time: Self.eventTime(Date(timeIntervalSinceReferenceDate: time)),
         actor: row[2], kind: row[3], recordID: row[4])
     }
+  }
+
+  static func eventTime(_ date: Date) -> String {
+    Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(date)
   }
 
   func writeBody(_ text: String, name: String = UUID().uuidString, commit: (String) throws -> Void) throws {
