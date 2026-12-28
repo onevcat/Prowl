@@ -201,7 +201,10 @@ final class MissionCommandTests: XCTestCase {
     func encoded(_ command: String, _ payload: some Encodable) throws -> String {
       let response = CommandResponse(
         ok: true, command: command, schemaVersion: "prowl.cli.\(command).v1", data: try RawJSON(encoding: payload))
-      return String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
+      // The changes below match text, so the keys need a fixed order.
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+      return String(decoding: try encoder.encode(response), as: UTF8.self)
     }
     for parent in ["a9", nil] {
       let status = try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: parent)]))
