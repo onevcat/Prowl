@@ -26,3 +26,12 @@ change branches. It cannot resume on a replacement folder at the old path, even 
 branch. An unknown creation date is not evidence of a match.
 
 B3a owns ordinary close and reopen. B13b makes a new cleanup decision after the last close.
+
+## Experiment switch
+
+In **Settings > Advanced > Experiments**, **Enable Missions** is off by default. The text
+says: “Open Missions keep their worktrees even if you turn this off.” and “Requires app
+restart.” The preference is local to this app, not a repository or a synced setting. The app
+reads it once at launch. In Debug builds only, `PROWL_MISSIONS=1` overrides it for the
+acceptance runner. If set to another value, the variable turns the experiment off in Debug.
+Release builds ignore the variable. Neither setting disables the worktree guard.

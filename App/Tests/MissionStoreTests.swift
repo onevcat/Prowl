@@ -473,7 +473,7 @@ struct MissionStoreTests {
     for input in [MissionInput.status(id: "x"), .log(.init(id: "x"))] {
       let off = await run(input, store, isEnabled: false).error
       #expect(off?.code == CLIErrorCode.missionsDisabled)
-      #expect(off?.message.contains("PROWL_MISSIONS=1") == true)
+      #expect(off?.message.contains("Settings > Advanced") == true)
       #expect(await run(input, store).error?.code == CLIErrorCode.missionNotFound)
       #expect(await run(input, nil).error?.code == CLIErrorCode.missionFailed)
     }
