@@ -193,6 +193,12 @@ extension CoordinationStore {
       progress.isReported = true
       progress.hasFailed = false
       (event, notice) = ("task.no_action", try taskReport(obligation, failed: false, holder: agent, excused: excused))
+      // The person does not see which submission waits, so one notification for the brief is sufficient.
+      if obligation.kind == .submission, notice?.recipient == Self.personID,
+        let brief = notice?.item.task, try personKnows(brief)
+      {
+        notice = nil
+      }
     case .reportFailure:
       progress.hasFailed = true
       (event, notice) = ("task.turn_failed", try taskReport(obligation, failed: true, holder: agent, excused: excused))
@@ -216,6 +222,21 @@ extension CoordinationStore {
       try insertInbox(notice.item, for: notice.recipient, name: name, actor: "app")
     }
     return notice
+  }
+
+  /// The person got a report about this assignment of the brief, and its holder gave no work for it since then.
+  private func personKnows(_ brief: InboxItem.TaskVersion) throws -> Bool {
+    try !database.run(
+      """
+      SELECT 1 FROM inbox_items i JOIN events e ON e.record_id = i.id AND e.kind = 'inbox.queued'
+      WHERE i.agent_id = ?1 AND json_extract(i.header, '$.kind') = 'no_action'
+        AND json_extract(i.header, '$.task.id') = ?2 AND json_extract(i.header, '$.task.assignment') = CAST(?3 AS INTEGER)
+        AND CAST(e.time AS REAL) > (
+          SELECT coalesce(max(coalesce(json_extract(d.binding, '$.task.assignedAt'), CAST(d.created AS REAL))), 0)
+          FROM dispatches d WHERE json_extract(d.binding, '$.task.serves') = ?2)
+      LIMIT 1
+      """, [Self.personID, brief.id, String(brief.assignment)]
+    ).isEmpty
   }
 
   private func taskReminder(_ id: String, for agent: String) throws -> TaskNotice {

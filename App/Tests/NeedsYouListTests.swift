@@ -232,4 +232,38 @@ struct NeedsYouListTests {
     }
     #expect(received() == [.init(kind: .noResult, missionName: name, agentID: "lead")])
   }
+
+  /// Each result without a decision makes its own report about the same brief.
+  @Test func thePersonLearnsOnceAboutTheResultsThatTheLeadLeaves() async throws {
+    let (team, name) = try await makeStoppedTeam()
+    let store = team.fixture.store
+    var tasks: [String] = []
+    for _ in 1...3 { tasks.append(try await team.fixture.assign("dev", "Write it", from: team.lead).task) }
+    func submit(_ index: Int) async throws {
+      let done = TaskInput(action: .done, id: tasks[index], assignment: 1, summary: "Done")
+      let dev = try #require(try store.dispatch(id: tasks[index])?.binding?.surfaceID)
+      #expect(await team.fixture.run(done, from: dev).ok)
+    }
+    func leadStops() throws {
+      for _ in 1...3 {
+        for item in try store.unreadInbox(for: "lead") { _ = try store.readInbox(id: item.id, for: "lead") }
+        try store.turnEnded(for: "lead")
+      }
+    }
+    let received = notices(team)
+    let notice = MissionNotice(kind: .noResult, missionName: name, agentID: "lead")
+    func count() -> Int { received().count { $0 == notice } }
+
+    // The last task is open, so the brief itself makes no report.
+    try await submit(0)
+    try await submit(1)
+    try leadStops()
+    #expect(count() == 1)
+    // The lead gave more work and stops again. This is a new fact.
+    tasks.append(try await team.fixture.assign("dev", "Test it", from: team.lead).task)
+    try await submit(3)
+    try leadStops()
+    #expect(count() == 2)
+    #expect(try store.obligations(of: "lead", hasBackgroundWork: false).count { $0.progress?.isReported == true } == 3)
+  }
 }
