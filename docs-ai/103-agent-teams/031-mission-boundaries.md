@@ -65,6 +65,18 @@ ordinary launch waits 1 second), and stops with an error when Prowl cannot add `
   its Mission.
 - When the person starts the run, the role panes are panes of the person and take no place.
 
+## Folder trust
+
+`mission start` answers with a warning for each Profile of the team that can stop at the folder trust question of its
+runtime. `FolderTrustCheck` reads the settings of the runtime ([data](007-a9-folder-trust.md)). The team starts in each case, because
+the person can answer in the pane.
+
+## Acceptance
+
+The scenario [`boundaries`](../../App/Tests/Fixtures/Coordination/README.md#missions) has the cases of the slice that a
+stub agent can make. Unit tests have the others: the phone and `agents.input` (`MissionCommandGuardTests`), and the member
+tokens (`CallerPaneResolverTests`).
+
 ## Decisions
 
 - **A member types only into shells that it made.** A command in a shell of the person runs as the person.

@@ -362,7 +362,8 @@ struct MissionTeamTests {
       let input = TaskInput(action: action, id: brief, assignment: 1, summary: "x")
       #expect(await team.run(input, from: lead).error?.code == CLIErrorCode.taskIsBrief)
     }
-    let move = TaskInput(action: .move, id: brief, assignment: 1, destination: dev.uuidString)
+    let outsider = try team.openAgent("outsider")
+    let move = TaskInput(action: .move, id: brief, assignment: 1, destination: outsider.uuidString)
     #expect(await team.run(move, from: parent).error?.code == CLIErrorCode.taskIsBrief)
     let refusal = TaskCommandHandler.legacyRefusal(store: team.dispatches, caller: lead)
     #expect(refusal?.message.contains("prowl mission report --kind result") == true)
