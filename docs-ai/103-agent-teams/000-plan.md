@@ -863,7 +863,7 @@ Mission runs normally; a drill-down does not leave the view.
 
 ## Amendments
 
-- 2026-12-29 — [A5c follow-up](022-nudges.md#follow-up-a-question-about-the-work-below) (#PRNUM). A question
+- 2026-12-29 — [A5c follow-up](022-nudges.md#follow-up-a-question-about-the-work-below) (#1337). A question
   about a task also excuses the task that it serves. The return limit counts returns, not submissions.
 - 2026-12-28 — Release 1 is accepted (G1), and the size estimate is made again from its real cost. See
   [slices.md](slices.md#release-1--building-blocks).
