@@ -91,11 +91,13 @@ extension CoordinationStore {
     if item.historical == true {
       body = try historicalBody(item)
     }
-    if item.kind == .submission, item.historical != true, let version = item.task,
-      let gate = try latestGate(version.id, submission: version.submission)
+    if item.historical != true, let version = item.task, let submission = version.submission,
+      item.kind == .submission || item.kind == .question,
+      let gate = try latestGate(version.id, submission: submission),
+      try item.kind == .submission || isGateQuestion(item.id)
     {
       if gate.isOpen {
-        body = gate.payload.description + " Wait for the gate to finish."
+        body = try gateStatus(gate).description + " Wait for the gate to finish."
       } else if let row = try database.run(
         """
         SELECT body FROM inbox_items WHERE id = (
@@ -114,6 +116,10 @@ extension CoordinationStore {
     }
     let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)
+  }
+
+  private func isGateQuestion(_ id: String) throws -> Bool {
+    try database.run("SELECT 1 FROM gate_attempts WHERE notice = ?", [id]).first != nil
   }
 
   private func historicalBody(_ item: InboxItem) throws -> String {
@@ -146,12 +152,15 @@ extension CoordinationStore {
 
   private func advanceInbox(_ item: InboxItem, to state: InboxItem.State, actor: String) throws -> InboxItem {
     guard let next = CoordinationMachine.advance(item, to: state) else { return item }
-    try database.transaction {
-      try database.run(
-        "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
-      try requireChange()
-      try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
-    }
+    try database.transaction { try saveInboxState(next, actor: actor) }
     return next
+  }
+
+  func saveInboxState(_ item: InboxItem, actor: String) throws {
+    let state = item.state
+    try database.run(
+      "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
+    try requireChange()
+    try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
   }
 }

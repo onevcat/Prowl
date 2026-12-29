@@ -93,11 +93,17 @@ paused, the command fails with `MISSION_STATE_CONFLICT` before it creates a work
 | Option | Meaning |
 | --- | --- |
 | `--seat <seat>=<profile>` | A seat and the name or ID of its Agent Profile. One to six. `lead` is required. A name uses `a-z`, `0-9` and `-`, and does not end with `-` and a number |
+| `--gate <seat>=prowl.review-loop` | Require Review Loop for successful answers from this worker seat. Use once per seat. Requires `--adhoc` and a matching `--seat` other than `lead` |
 | `--worktree <worktree>` | The worktree, by ID, path or name. The default is the worktree of the calling pane |
 | `--new-worktree <repository>` | Create the worktree first, with `--branch`, `--base` and `--fetch` as in `worktree create` |
 | `--brief <file or ->` | The first task of the lead. An agent must give it |
 | `--protocol <file or ->` | Instructions of this team, at most 32 KiB. Each member gets the same text |
 | `--name <name>` | One line. The default is the name of the worktree |
+
+An unknown workflow has no verdict mapping and is rejected. The gate stays on the seat after a resume
+or reopen. In `mission status`, `seats[].gate` names the workflow and `tasks[].gate` shows the current
+attempt, state and any request for help. Pending gate notifications to the lead count toward
+`pause.waiting_reports`. See [submit gate attempts](agents-wait.md#submit-gate-attempts).
 
 The parent is the agent of the calling pane, or the person when that pane has no agent. An agent needs a live
 record and a native session. When a start fails, nothing of it stays, except a new worktree: its message gives the

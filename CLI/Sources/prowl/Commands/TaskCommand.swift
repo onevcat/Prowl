@@ -84,7 +84,21 @@ struct TaskCommand: ParsableCommand {
 
     @OptionGroup var version: Version
     @Option(help: "Current submission number from task read.") var submission: Int
-    func run() throws { try version.send(.accept, submission: submission) }
+    @Option(help: "Why you accept without verified gate coverage. Use '-' to read a reason from stdin.") var reason: String?
+
+    func run() throws {
+      let options = version.options
+      try CLIExecution.run(command: "task.accept", output: options.outputMode, colorEnabled: options.colorEnabled) {
+        let text = reason == "-" ? try TaskCommand.pipedReason() : reason
+        let input = TaskInput(
+          action: .accept, id: version.id, assignment: version.assignment, submission: submission,
+          reason: text, attempt: version.attempt)
+        if let message = input.validationErrorMessage {
+          throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
+        }
+        try CLIRunner.execute(CommandEnvelope(output: options.outputMode, command: .task(input)))
+      }
+    }
   }
 
   struct Cancel: ParsableCommand {
@@ -128,16 +142,27 @@ struct TaskCommand: ParsableCommand {
       terminal: Bool = isatty(fileno(stdin)) != 0,
       read: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
     ) throws -> TaskInput {
-      guard reason == "-", !terminal, let data = try? read(), var text = String(data: data, encoding: .utf8) else {
+      guard reason == "-" else {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
       }
-      while text.last?.isNewline == true { text.removeLast() }
+      let text = try TaskCommand.pipedReason(terminal: terminal, read: read)
       let input = TaskInput(action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text, attempt: version.attempt)
       if let message = input.validationErrorMessage {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
       }
       return input
     }
+  }
+
+  private static func pipedReason(
+    terminal: Bool = isatty(fileno(stdin)) != 0,
+    read: () throws -> Data? = { try FileHandle.standardInput.readToEnd() }
+  ) throws -> String {
+    guard !terminal, let data = try? read(), var text = String(data: data, encoding: .utf8) else {
+      throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
+    }
+    while text.last?.isNewline == true { text.removeLast() }
+    return text
   }
 
   private static func execute(_ input: TaskInput, options: GlobalOptions) throws {

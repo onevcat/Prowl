@@ -109,6 +109,7 @@ nonisolated enum WorkflowRunEffect: Equatable, Sendable {
   case completeActivation(dispatchID: String, summary: String)
   case armWatchdog(WorkflowWatchdogRequest)
   case disarmWatchdog(ordinal: Int)
+  case stateAssigned(Set<String>)
   case persistDelivery(name: String, ordinal: Int, body: String)
   case persist
   case log(String)
@@ -972,6 +973,7 @@ nonisolated struct WorkflowRunMachine {
       let outcome = try cursor.next(values: run.expressionValues(capturedAt: now()))
       run.controlCursor = cursor
       recordControlEvaluations(cursor)
+      if !cursor.assigned.isEmpty { effects.append(.stateAssigned(cursor.assigned)) }
       switch outcome {
       case .step: return true
       case .finished: finish(.completed, effects: &effects)

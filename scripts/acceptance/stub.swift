@@ -124,6 +124,15 @@ final class Stub {
 
   func play(_ text: String) throws -> Bool {
     turn += 1
+    if CommandLine.arguments.contains("--reviewer"), let start = text.range(of: "PROWL_WORKFLOW_TOKEN="),
+      let token = text[start.upperBound...].split(separator: " ").first {
+      let report = try required("PROWL_STUB_ROOT") + "/review.md"
+      try command(["workflow", "deliver", "--token", String(token), "--file", report, "--verdict", "clean", "--json"])
+      composer = ""
+      try signal("end")
+      render("done")
+      return true
+    }
     // A recovered pointer, or the first text of a member, can arrive before the runner learns the new pane ID.
     let commands: [String: [[String]]]
     if CommandLine.arguments.count > 1 && !FileManager.default.fileExists(atPath: script.path) {
@@ -158,6 +167,9 @@ final class Stub {
     }
     if trigger.hasPrefix("[Prowl] Prepare the brief."), trigger.contains("PROWL_WORKFLOW_TOKEN=") {
       trigger = "[Prowl] Prepare the brief."
+    }
+    if commands["[Prowl] Review Loop"] != nil, text.contains("PROWL_WORKFLOW_TOKEN=") {
+      trigger = "[Prowl] Review Loop"
     }
     guard let actions = commands[trigger] else { throw StubError.unexpectedInput(text) }
     composer = ""

@@ -219,6 +219,11 @@ Check `.data.facts.head` and `.data.facts.changed_files` when present, then
 verify the result. The numbers apply to the entire checkout. Missing facts are
 unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 
+To review successful answers, add `--gate dev=prowl.review-loop` to
+`prowl mission start --adhoc` with a matching worker seat. Read the verdict and summary
+before the worker report. A decision question goes to the lead. If coverage is unverified,
+retry the gate or give `task accept` a nonempty `--reason` explaining the version you checked.
+
 If `.data.gate.state` is `queued` or `running`, wait for its notice before deciding.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
 `move` or `cancel`. Omit it for a task without a gate or a pending assignment.

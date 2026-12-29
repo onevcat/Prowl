@@ -7,6 +7,21 @@ import XCTest
 @testable import prowl
 
 final class MissionCommandTests: XCTestCase {
+  func testAdHocSubmitGate() throws {
+    let command = ["mission", "start", "--adhoc", "--seat", "lead=A", "--seat", "dev=B"]
+    func start(_ gates: [String]) throws -> MissionStartInput {
+      let parsed = try ProwlCommand.parseAsRoot(command + gates.flatMap { ["--gate", $0] })
+      return try XCTUnwrap(parsed as? MissionCommand.Start).makeInput()
+    }
+    let dev = "dev=prowl.review-loop"
+    XCTAssertEqual(try start([dev]).gates, ["dev": "prowl.review-loop"])
+    XCTAssertNil(try start([]).gates)
+    for invalid in [["dev"], ["lead=prowl.review-loop"], [dev, dev], ["other=prowl.review-loop"], ["dev=unknown"]] {
+      XCTAssertThrowsError(try start(invalid))
+    }
+    XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission", "start", "--seat", "lead=A", "--gate", dev]))
+  }
+
   func testCommandsParseAndStayOutOfTheRootHelp() throws {
     XCTAssertFalse(ProwlCommand.helpMessage().contains("mission"))
     let all = try XCTUnwrap(ProwlCommand.parseAsRoot(["mission", "status", "--json"]) as? MissionCommand.Status)
@@ -328,6 +343,18 @@ final class MissionCommandTests: XCTestCase {
       encoder.outputFormatting = .sortedKeys
       return String(decoding: try encoder.encode(response), as: UTF8.self)
     }
+    let decision = TaskGateReview.Decision(actor: "a1", reason: "Verified", facts: .init(head: "A", changedFiles: 1))
+    let gated = try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: nil, decision: decision)]))
+    XCTAssertTrue(try schema.validate(instance: gated).isValid)
+    XCTAssertTrue(gated.contains("Verified"))
+    var task = TaskReadPayload(id: "t1", assignment: 1, giver: "a1", target: target, prompt: "Test", state: .completed)
+    task.gate = TaskGatePayload(workflow: "prowl.review-loop", attempt: 1, state: .completed, run: nil)
+    task.gate?.review = .init(
+      verdict: .clean, summary: "Done", problem: nil, review: decision.facts, end: decision.facts)
+    task.gate?.acceptance = decision
+    let accepted = try encoded("task.accept", task)
+    XCTAssertTrue(try schema.validate(instance: accepted).isValid)
+    XCTAssertFalse(try schema.validate(instance: accepted.replacingOccurrences(of: "clean", with: "unknown")).isValid)
     for parent in ["a9", nil] {
       let status = try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: parent)]))
       XCTAssertTrue(try schema.validate(instance: status).isValid)
@@ -420,19 +447,21 @@ final class MissionCommandTests: XCTestCase {
 
   private func mission(
     parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
-    pause: MissionStatusPause? = nil
+    pause: MissionStatusPause? = nil, decision: TaskGateReview.Decision? = nil
   ) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
       worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent, isGone: isGone),
-      seats: [.init(name: "lead", profileID: "x"), .init(name: "dev", profileID: "y")],
+      seats: [.init(name: "lead", profileID: "x"), .init(name: "dev", profileID: "y", gate: decision == nil ? nil : "prowl.review-loop")],
       members: [
         .init(name: "lead", seat: "lead", lead: true, state: .live, agentID: "a1", paneID: "p1"),
         .init(name: "dev-1", seat: "dev", lead: false, state: .starting, agentID: nil, paneID: nil),
       ],
       tasks: [
         .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
-        .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
+        .init(
+          id: "t1", brief: false, member: nil, state: decision == nil ? .pending : .completed, assignment: 1,
+          submission: decision == nil ? nil : 1, decision: decision == nil ? nil : .accepted, acceptance: decision),
         .init(
           id: "t2", brief: false, member: "dev-1", state: .interrupted, isResuming: true, assignment: 1,
           submission: nil, decision: nil),

@@ -70,13 +70,16 @@ public struct MissionStatusSeat: Codable, Sendable, Equatable {
   public let name: String
   public let profileID: String
 
-  public init(name: String, profileID: String) {
+  public let gate: String?
+
+  public init(name: String, profileID: String, gate: String? = nil) {
+    self.gate = gate
     self.name = name
     self.profileID = profileID
   }
 
   enum CodingKeys: String, CodingKey {
-    case name
+    case name, gate
     case profileID = "profile_id"
   }
 }
@@ -119,10 +122,12 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
   public let assignment: Int
   public let submission: Int?
   public let decision: TaskDecision?
+  public let gate: TaskGatePayload?
+  public var acceptance: TaskGateReview.Decision?
 
   public init(
     id: String, brief: Bool, member: String?, state: DispatchRecordState, isResuming: Bool = false, assignment: Int,
-    submission: Int?, decision: TaskDecision?
+    submission: Int?, decision: TaskDecision?, gate: TaskGatePayload? = nil, acceptance: TaskGateReview.Decision? = nil
   ) {
     self.id = id
     self.brief = brief
@@ -132,6 +137,8 @@ public struct MissionStatusTask: Codable, Sendable, Equatable {
     self.assignment = assignment
     self.submission = submission
     self.decision = decision
+    self.gate = gate
+    self.acceptance = acceptance
   }
 }
 

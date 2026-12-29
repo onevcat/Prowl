@@ -44,6 +44,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case unseenRole(String)
     // Running
     case gatePending(String)
+    case gateMemberGone(String, String)
     case starting([Party])
     case working([Party], accepted: Int, tasks: Int)
     case background([Party])
@@ -167,6 +168,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   /// The roles of open workflow runs whose agent Prowl did not see in time.
   var gateAttention: String?
   var gatePending: String?
+  var gateMemberGone: String?
   var unseenRoles: [String] = []
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
@@ -259,6 +261,7 @@ nonisolated extension MissionFacts {
     if gone.contains(.lead), brief?.result == nil {
       return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask : .leadGone
     }
+    if let gateMemberGone, let gatePending { return .gateMemberGone(gateMemberGone, gatePending) }
     for party in gone {
       if let reason = self.gone(party) { return reason }
       if let question = questions.first(where: { $0.receiver == party }) {
@@ -362,6 +365,10 @@ nonisolated extension MissionSummary.Reason {
       .taskInterrupted, .unseen, .unseenRole:
       problemText
     case .gateAttention(let workflow): String(localized: "The gate \(workflow) needs your attention.")
+    case .gateMemberGone(let member, let workflow):
+      String(
+        localized:
+          "Gate \(workflow) waits for \(member). Resume the member with prowl mission assign \(member) --resume.")
     case .gatePending(let workflow): String(localized: "Waiting for the gate \(workflow).")
     case .starting(let members):
       if members.count == 1 {

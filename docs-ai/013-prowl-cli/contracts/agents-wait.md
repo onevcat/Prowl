@@ -19,7 +19,7 @@ Current versions:
 prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
 prowl task gate <id> --assignment <n> --submission <s> --attempt <a> (--retry | --cancel) [--json]
 prowl task read <id> [--json]
-prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--json]
+prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--reason <text>] [--json]
 prowl task return <id> --assignment <n> --submission <s> --reason - [--attempt <a>] [--json]
 prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
 prowl task cancel <id> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
@@ -129,6 +129,24 @@ attempt or an already decided task returns `TASK_INVALID_DECISION` with the reas
 
 The completion notice reports the run outcome. Refusal, cancellation, failure, interruption
 and missing files give no verdict. Starting Prowl never repeats interrupted steps.
+
+When a running gate needs attention, the giver gets one message per stop and the task keeps
+waiting. Read `gate.attention` for the next step. Resuming or ending the workflow clears that
+message. A refused or failed attempt can include a diagnostic in `gate.detail`. The notice gives
+the retry command with the current version. To supply an acceptance reason on stdin use
+`--reason -` with piped UTF-8 text. A blank reason is invalid.
+
+Review Loop puts the verdict and its summary before the member's answer. In `gate.review`,
+`verdict` is `clean`, `not clean` or `needs user decision`. The last opens a question to the lead.
+Missing or unexpected outcomes and empty summaries give `not clean` with a `problem`. The
+`review` and `end` samples are the worktree at the verdict and at completion. A commit identifies
+the reviewed version only if that first sample was clean.
+
+Acceptance samples the tree again. Unless all three samples are clean at the same commit and
+the verdict is readable, retry the gate or pass a nonempty `--reason` to accept. This also
+applies when there is no verdict. A failed check returns `TASK_INVALID_DECISION` and shows
+the three versions. The actor, reason and final sample appear in `gate.acceptance` and in
+`mission status` under `tasks[].acceptance`.
 
 ## Explicit abandonment
 

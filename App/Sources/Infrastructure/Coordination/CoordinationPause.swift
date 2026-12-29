@@ -123,15 +123,17 @@ extension CoordinationStore {
 
   private func waitingReports(of mission: MissionRecord) throws -> Int {
     // A person sees questions and results directly in Needs You. No automatic delivery is due.
-    guard case .agent(let parent) = mission.parent else { return 0 }
+    let gates = try waitingGateReports(mission.id)
+    guard case .agent(let parent) = mission.parent else { return gates }
     let brief = try currentBrief(of: mission.id)?.record.id
-    return try unreadInbox(for: parent, forDelivery: true).count { item in
-      guard item.state == .queued else { return false }
-      switch item.kind {
-      case .submission: return brief != nil && item.task?.id == brief
-      case .question, .progress: return item.missionID == mission.id
-      default: return false
+    return try gates
+      + unreadInbox(for: parent, forDelivery: true).count { item in
+        guard item.state == .queued else { return false }
+        switch item.kind {
+        case .submission: return brief != nil && item.task?.id == brief
+        case .question, .progress: return item.missionID == mission.id
+        default: return false
+        }
       }
-    }
   }
 }

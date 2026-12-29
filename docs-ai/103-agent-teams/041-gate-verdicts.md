@@ -1,0 +1,63 @@
+# 041 — Review Loop verdicts for ad hoc teams
+
+A workflow can change the work after the developer reports success. Review Loop also writes its
+summary after the last review. Save the review and the end of the gate separately so a later
+commit cannot inherit the verdict on an earlier one.
+
+## Seat configuration
+
+Use `mission start --adhoc … --gate dev=prowl.review-loop`. Each non-lead seat can have one gate.
+Reject a missing ad hoc roster, an unknown seat, the lead, a second entry or a workflow without
+a verdict mapping. Keep the mapping in the Mission body across resume and reopen. Show it in
+`mission status`. A team with no gate keeps the existing submission path.
+
+## Reading a completed run
+
+| Review Loop state.outcome | What goes to the lead |
+| --- | --- |
+| `clean` | A clean verdict |
+| `not clean` | A not clean verdict |
+| `needs user decision` | A question for the lead with the submission still open |
+| Missing, empty, or any other value | Not clean, coverage not verified, with the observed value |
+
+Require a nonempty `summary` delivery. Otherwise report not clean and unverified coverage, naming
+the missing delivery and the observed outcome. Exhausting the rounds with the initial value
+`not clean` leaves the review version unknown. Only an executed assignment to `outcome` counts,
+including inside a loop. A failed, interrupted, cancelled or refused attempt keeps the reason it
+gave no verdict. The first notice shows the verdict, the review summary, then the member report.
+A question addressed to the lead does not go directly to Needs You.
+
+## While the workflow waits
+
+A workflow waiting for the person keeps the gate running. Write one message to the giver
+together with the new workflow state. Record its ID on the running attempt and retire it when
+the workflow continues or the gate ends. Count queued messages and results during a pause.
+A queued gate waiting for a missing member gives the resume command. Task rows include
+the workflow, attempt and state. The full evidence stays in the task read.
+
+For a permission prompt on a role pane of an active gate, only the gate notifies the lead.
+Use the role pane’s run ID to find the running attempt. A member’s own pane and a role outside
+a gate use the member notification in 038. Clear the unread notice when the prompt ends.
+The workflow watchdog may observe a blocked pane later than the terminal detector. The
+integration of the two paths must handle either order, including a quick answer.
+
+## Coverage and adjudication
+
+Capture facts before dispatching the next step after an executed outcome assignment, then when
+the run ends, and again at adjudication. Keep the reviewed commit only for a clean tree. An
+unchanged count of modified paths cannot prove that their contents stayed the same. If any
+snapshot is missing or dirty, the commits differ, or the verdict cannot be read, show unverified
+coverage. The giver can retry, return the submission or accept with a nonblank reason. Record
+the actor, reason and versions so a later reader can inspect the decision.
+
+Use the existing schema 10. Stage the review sample in a file referenced by the running attempt.
+Replace the reference atomically when saving the verdict, summary and end facts. Keep decision
+details in the versioned task record. Recheck the submission and attempt after asynchronous reads.
+A retry gets its own evidence.
+
+## Verification
+
+Exercise a resumed team, both clean and dirty trees, changes to one dirty file without changing
+the count, two different clean commits before and after summary, a lead question, retry and
+acceptance with a recorded reason. Verify the full return and acceptance cycle in a private app
+with a developer and reviewer.

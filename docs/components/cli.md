@@ -576,6 +576,11 @@ prowl task read j0a23456789bc --json
 prowl task accept j0a23456789bc --assignment 2 --submission 2
 ```
 
+To review successful answers, add `--gate dev=prowl.review-loop` to
+`prowl mission start --adhoc` with a matching worker seat. Read the verdict and summary
+before the worker report. A decision question goes to the lead. If coverage is unverified,
+retry the gate or give `task accept` a nonempty `--reason` explaining the version you checked.
+
 In a Mission a successful answer can have a submit gate.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
 `move` or `cancel`. Omit it for a task without a gate or a pending assignment.

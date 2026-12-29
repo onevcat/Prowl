@@ -850,7 +850,15 @@ struct WorkflowRunsFeature {
         await send(.event(runID: runID, .deliveryPersistFailed(ordinal: ordinal, reason: "\(error)")))
       }
 
+    case .stateAssigned(let names):
+      if session.gate != nil, names.contains("outcome") {
+        await sampleGate(session, atEnd: false)
+      }
+
     case .persist:
+      if session.gate != nil, session.run.status.isTerminal {
+        await sampleGate(session, atEnd: true)
+      }
       do {
         try store.ensureLayout(runID: runID)
         try store.writeRecord(WorkflowRunRecord(run: session.run))
@@ -870,6 +878,14 @@ struct WorkflowRunsFeature {
       await Self.maintainHistory(historyOperations)
     }
     return .continue
+  }
+
+  private func sampleGate(_ session: WorkflowRunSession, atEnd: Bool) async {
+    do {
+      try await runIndex.gateSample(session.run.id, session.run.context.worktree.rootURL, atEnd)
+    } catch {
+      Self.logger.warning("Could not sample the worktree for a gate.", error: error)
+    }
   }
 
   /// Nothing saves a finished run again, so its last state gets two more tries. The run still holds
@@ -947,7 +963,7 @@ extension WorkflowRunEffect {
     case .openActivation, .inject, .typeLine, .launch, .runAction, .close: true
     case .awaitRoleIdle, .cancelRoleWait, .materializePrompt, .materializeSkill, .notify,
       .abandonActivation, .completeActivation, .armWatchdog, .disarmWatchdog, .persistDelivery, .persist, .log,
-      .finished, .yieldControl:
+      .finished, .yieldControl, .stateAssigned:
       false
     }
   }

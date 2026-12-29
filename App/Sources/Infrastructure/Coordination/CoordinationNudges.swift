@@ -130,7 +130,9 @@ extension CoordinationStore {
         FROM dispatches d
         WHERE d.state = 'completed' AND json_extract(d.binding, '$.task.giverAgentID') = ?1
           AND json_extract(d.binding, '$.task.decision') IS NULL AND \(Self.followsTask)
-          AND NOT EXISTS (SELECT 1 FROM gate_attempts WHERE task = d.id AND state IN ('queued','running'))
+          AND NOT EXISTS (
+            SELECT 1 FROM gate_attempts g LEFT JOIN questions q ON q.id = g.notice
+            WHERE g.task = d.id AND (g.state IN ('queued','running') OR q.state = 'open'))
         UNION ALL
         SELECT 'held', d.id, json_extract(d.binding, '$.task.assignment'),
           ?2 = '1' OR \(asked) OR \(askedBelow) OR EXISTS (
@@ -230,10 +232,13 @@ extension CoordinationStore {
         recipient: agent, item: item, body: NudgeText.held(id: id, task: task))
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
+    let gate = try latestGate(id, submission: number).map { try gatePayload($0) }
     let submission = TaskChange.submissionBody(
       id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
-      attempt: try latestGate(id, submission: number)?.attempt)
-    return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
+      gate: gate)
+    return TaskNotice(
+      recipient: agent, item: item,
+      body: NudgeText.undecided + "\n" + (gate.map { $0.description + "\n" } ?? "") + submission)
   }
 
   /// The party above a held task is its giver. A submission has one only when it serves a task

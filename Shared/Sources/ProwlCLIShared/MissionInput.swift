@@ -68,6 +68,8 @@ public struct MissionStartInput: Codable, Sendable, Equatable {
   /// The client makes the ID, so a repeated request gives the first result.
   public let id: String
   public let seats: [Seat]
+  public let gates: [String: String]?
+  public static let reviewLoop = "prowl.review-loop"
   public let place: Place
   /// The first task of the lead.
   public let brief: String?
@@ -77,10 +79,11 @@ public struct MissionStartInput: Codable, Sendable, Equatable {
 
   public init(
     id: String = MissionStartInput.makeID(), seats: [Seat], place: Place = .current, brief: String? = nil,
-    protocolText: String? = nil, name: String? = nil
+    protocolText: String? = nil, name: String? = nil, gates: [String: String]? = nil
   ) {
     self.id = id
     self.seats = seats
+    self.gates = gates
     self.place = place
     self.brief = brief
     self.protocolText = protocolText
@@ -88,7 +91,7 @@ public struct MissionStartInput: Codable, Sendable, Equatable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, seats, place, brief, name
+    case id, seats, place, brief, name, gates
     case protocolText = "protocol"
   }
 
@@ -109,6 +112,17 @@ public struct MissionStartInput: Codable, Sendable, Equatable {
       guard !seat.profile.isEmpty else { return "The seat \(seat.name) has no profile." }
     }
     guard Set(seats.map(\.name)).count == seats.count else { return "Each seat must have its own name." }
+    if let gates {
+      for (seat, workflow) in gates.sorted(by: { $0.key < $1.key }) {
+        guard seat != Self.lead else { return "The lead cannot have a gate. Choose a worker seat from --seat." }
+        guard seats.contains(where: { $0.name == seat }) else {
+          return "Unknown gate seat '\(seat)'. Declare it with --seat \(seat)=<profile>."
+        }
+        guard workflow == Self.reviewLoop else {
+          return "Seat '\(seat)' has no verdict mapping for '\(workflow)'. Use --gate \(seat)=\(Self.reviewLoop)."
+        }
+      }
+    }
     if let brief, let message = MissionText.problem(in: brief, name: "brief") { return message }
     if let protocolText {
       if let message = MissionText.problem(in: protocolText, name: "protocol text", limit: Self.maximumProtocolBytes) {

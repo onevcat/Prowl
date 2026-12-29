@@ -42,6 +42,7 @@ PR_SECONDS = {
     "restart-tree": (45, 20),
     "resume": (76, 21),
     "task-and-workflow": (19, 19),
+    "the-spike": (39, 44),
     "two-tasks": (18, 20),
     "two-workers": (24, 17),
 }

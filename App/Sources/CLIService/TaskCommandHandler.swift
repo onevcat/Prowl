@@ -132,6 +132,8 @@ final class TaskCommandHandler: CommandHandler {
     case .noGate:
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision, message: "Task \(input.id) has no gate attempt to retry or cancel.")
+    case .unverified(let message):
+      return CommandError(code: CLIErrorCode.taskInvalidDecision, message: message)
     case .gateOpen:
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision,
@@ -247,8 +249,17 @@ final class TaskCommandHandler: CommandHandler {
       return try RawJSON(encoding: await answer(input, pane: pane))
     case .accept, .return, .cancel, .move:
       let caller = try party(pane, in: input.id, context: context)
+      let measured: TaskFacts?
+      if input.action == .accept, input.attempt != nil,
+        let target = try store.readableTask(id: input.id, party: caller).binding?.target,
+        store.canMeasureFacts(for: input.id)
+      {
+        measured = await facts(target)
+      } else {
+        measured = nil
+      }
       let result = try await queue.afterSubmission(input.id) { [self] in
-        try queue.deferringNotices { try decide(input, caller: caller, pane: pane) }
+        try queue.deferringNotices { try decide(input, caller: caller, pane: pane, measured: measured) }
       }
       if !result.replayed, result.snapshot.record.state == .pending, let binding = result.snapshot.binding {
         let pane = binding.surfaceID.uuidString
@@ -297,7 +308,10 @@ final class TaskCommandHandler: CommandHandler {
     }
     payload.viewer = caller == .pane(binding.surfaceID) ? .holder : .giver
     if task.mission != nil, let number = payload.submission {
-      payload.gate = try store.coordination?.latestGate(item.record.id, submission: number)?.payload
+      if let store = store.coordination, let gate = try store.latestGate(item.record.id, submission: number) {
+        payload.gate = try store.gatePayload(gate)
+        payload.gate?.acceptance = task.gateAcceptance
+      }
     }
     payload.awaitingDecision = payload.submission != nil && task.decision == nil && payload.gate?.isOpen != true
     return try RawJSON(encoding: payload)
@@ -343,10 +357,10 @@ final class TaskCommandHandler: CommandHandler {
   }
 
   private func decide(
-    _ input: TaskInput, caller: TaskParty, pane: CallerPane
+    _ input: TaskInput, caller: TaskParty, pane: CallerPane, measured: TaskFacts?
   ) throws -> AgentDispatchStore.TaskReviewResult {
     let result = try store.reviewTask(
-      input, party: caller, sender: AgentMessageLine.sender(senderLabel(pane)),
+      input, party: caller, sender: AgentMessageLine.sender(senderLabel(pane)), measured: measured,
       moveTarget: { try destination($0, of: input.id) },
       holderPane: holderPane,
       checkReturn: { binding in

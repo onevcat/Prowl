@@ -4507,6 +4507,7 @@
               "profile_id"
             ],
             "properties": {
+              "gate": { "type": "string" },
               "name": {
                 "type": "string"
               },
@@ -4567,6 +4568,8 @@
               "assignment"
             ],
             "properties": {
+              "gate": { "$ref": "#/$defs/taskReadData/properties/gate" },
+              "acceptance": { "$ref": "#/$defs/gateAcceptance" },
               "id": {
                 "type": "string"
               },
@@ -9579,6 +9582,16 @@
         }
       }
     },
+    "gateAcceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "facts"],
+      "properties": {
+        "actor": { "type": "string" },
+        "reason": { "type": "string" },
+        "facts": { "$ref": "#/$defs/taskReadData/properties/facts" }
+      }
+    },
     "taskReadData": {
       "type": "object",
       "additionalProperties": false,
@@ -9605,6 +9618,21 @@
           "additionalProperties": false,
           "required": ["workflow", "attempt", "state"],
           "properties": {
+            "attention": { "type": "string" },
+            "detail": { "type": "string" },
+            "acceptance": { "$ref": "#/$defs/gateAcceptance" },
+            "review": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["verdict"],
+              "properties": {
+                "verdict": { "enum": ["clean", "not clean", "needs user decision"] },
+                "problem": { "type": "string" },
+                "summary": { "type": "string" },
+                "review": { "$ref": "#/$defs/taskReadData/properties/facts" },
+                "end": { "$ref": "#/$defs/taskReadData/properties/facts" }
+              }
+            },
             "workflow": { "type": "string" },
             "attempt": { "type": "integer", "minimum": 1 },
             "state": {
