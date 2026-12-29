@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 private let missionListLogger = ProwlLogger("MissionList")
 
@@ -85,7 +86,7 @@ final class MissionList {
     let facts = try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id))
     guard let summary = MissionSummary(facts) else { return nil }
     let profiles = Dictionary(mission.seats.map { ($0.name, $0.profileID) }, uniquingKeysWith: { first, _ in first })
-    let members = try store.missionMembers(of: mission.id)
+    let members = try store.missionMembers(of: mission.id).filter { $0.state != .dismissed }
     let agents = try members.map { member in
       MissionRowAgent(
         member: member, in: facts, profileID: profiles[member.seat],

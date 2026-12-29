@@ -621,10 +621,12 @@ final class AgentDispatchStore {
     try reviewTask(input, party: .pane(caller), moveTarget: moveTarget, checkReturn: checkReturn)
   }
 
-  /// `subject` is what the person answers in the app. No command can give it.
+  /// `subject` is what the person answers in the app. No command can give it. `holderPane` finds the pane where the
+  /// holder of a returned task is now.
   func reviewTask(
     _ input: TaskInput, party: TaskParty, sender: String? = nil, inApp subject: NeedsYouDecision.Subject? = nil,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
+    holderPane: (AgentDispatchBinding) -> AgentDispatchBinding = { $0 },
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
   ) throws -> TaskReviewResult {
     guard deferred[input.id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
@@ -645,8 +647,11 @@ final class AgentDispatchStore {
     // An evicted receipt may still have a readable summary but no readable prompt.
     // Resolve the response text before making any decision visible or queueing work.
     let prompt = try prompt(for: current)
-    guard let change = decision else {
+    guard var change = decision else {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
+    }
+    if change.kind == "returned", let binding = change.snapshot.binding {
+      change.snapshot = .init(record: change.snapshot.record, binding: holderPane(binding))
     }
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)

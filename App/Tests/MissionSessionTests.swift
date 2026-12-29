@@ -14,8 +14,8 @@ struct MissionSessionTests {
     let lead: UUID
   }
 
-  private func makeTeam(parent isAgent: Bool = true) async throws -> Team {
-    let team = try MissionTeamFixture()
+  private func makeTeam(parent isAgent: Bool = true, runtime: AgentProfileRuntime = .stub) async throws -> Team {
+    let team = try MissionTeamFixture(runtime: runtime)
     let parent = isAgent ? try team.openAgent("root") : team.person
     let mission = try await team.start(from: parent).mission.id
     return Team(team: team, mission: mission, parent: parent, lead: try team.pane(of: "lead", in: mission))
@@ -98,12 +98,19 @@ struct MissionSessionTests {
     let dev = try team.pane(of: "dev-1", in: setup.mission)
     #expect(await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)
     team.close(dev)
+    // The lead can return the submission only to a session.
+    let submission = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
+    let refused = await team.run(submission, from: lead).error
+    #expect(refused?.code == CLIErrorCode.taskHolderGone && refused?.message.contains("dev-1 --resume") == true)
+    #expect(try await team.reopen("dev-1", .resume, from: lead).continued.isEmpty)
+    try await team.decide(.accept, task, assignment: 1, submission: 1, from: lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
     for session in [MissionAssignInput.Session.resume, .new] {
       #expect(
         await code(.init(target: "dev-1", session: session), from: lead, in: team) == CLIErrorCode.missionStateConflict)
     }
     #expect(await code(.init(target: "dev", session: .new), from: lead, in: team) == CLIErrorCode.invalidArgument)
-    #expect(team.launches.count == 2)
+    #expect(team.launches.count == 3)
     #expect(try await team.reopen("dev-1", .new, "Two", from: lead).task != nil)
   }
 
@@ -175,6 +182,68 @@ struct MissionSessionTests {
     }
     team.fault = nil
     #expect(try await team.reopen("dev-1", .resume, from: lead).continued == [task])
+  }
+
+  /// The pane of a live member closes before the launch, so a failed launch leaves the member gone.
+  @Test(arguments: [MissionTeamFixture.Fault.prepare, .launch])
+  func aFailedNewSessionOfALiveMemberKeepsItsTasks(_ fault: MissionTeamFixture.Fault) async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    let task = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: setup.mission)
+    team.fault = fault
+    #expect(await team.run(.assign(.init(target: "dev-1", session: .new)), from: lead).error != nil)
+    #expect(!team.openPanes.contains(dev))
+    #expect(try team.store.missionMembers(of: setup.mission).last?.state == .gone)
+    #expect(try team.tasks(setup.mission).last?.state == .interrupted)
+    team.fault = nil
+    #expect(try await team.reopen("dev-1", .new, from: lead).continued == [task])
+  }
+
+  @Test func aRuntimeWithoutAResumeKeepsTheTaskForANewSession() async throws {
+    let setup = try await makeTeam(runtime: .pi)
+    let (team, lead) = (setup.team, setup.lead)
+    let task = try await team.assignTask("dev", "One", from: lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    let launches = team.launches.count
+    #expect(
+      await code(.init(target: "dev-1", session: .resume), from: lead, in: team) == CLIErrorCode.agentResumeUnsupported)
+    #expect(try team.store.missionMembers(of: setup.mission).last?.state == .gone && team.launches.count == launches)
+    // An agent outside Missions loses such a task.
+    #expect(try team.tasks(setup.mission).last?.state == .interrupted)
+    #expect(try await team.reopen("dev-1", .new, from: lead).continued == [task])
+  }
+
+  @Test func theStatusTellsWhenASessionIsNotConfirmed() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    _ = try await team.assign("dev", "One", from: lead)
+    func dev() async throws -> MissionStatusMember? {
+      try await team.run(.status(id: setup.mission), from: lead).get(MissionStatusPayload.self).missions[0].members.last
+    }
+    #expect(try await dev()?.state == .live)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    #expect(try await dev()?.state == .gone)
+    team.isWaitingForAgent = true
+    _ = await team.run(.assign(.init(target: "dev-1", session: .resume)), from: lead)
+    let waiting = try await dev()
+    #expect(
+      try waiting?.state == .unconfirmed && waiting?.paneID == team.pane(of: "dev-1", in: setup.mission).uuidString)
+    team.isWaitingForAgent = false
+    _ = try await team.reopen("dev-1", .resume, from: lead)
+    #expect(try await dev()?.state == .live)
+  }
+
+  @Test func aLeadThatComesBackLearnsHowToContinueItsMembers() async throws {
+    let setup = try await makeTeam()
+    let team = setup.team
+    let task = try await team.assignTask("dev", "One", from: setup.lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    team.close(setup.lead)
+    _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
+    let line = try #require(team.typed.last?.line)
+    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+    #expect(!line.contains("agents --gone"))
   }
 
   /// The same work for a member and for an agent outside the open Mission. The first try meets a draft.
@@ -277,7 +346,13 @@ struct MissionSessionTests {
     // One brief is open at a time.
     let more = MissionAssignInput(target: "lead", mission: setup.mission, prompt: "More", session: .new)
     #expect(await code(more, from: team.person, in: team) == CLIErrorCode.missionBriefOpen)
+    team.close(try team.pane(of: "lead", in: setup.mission))
+    let refused = await team.run(.assign(more), from: team.person).error
+    #expect(refused?.code == CLIErrorCode.missionBriefOpen)
+    #expect(refused?.message.contains("prowl mission assign lead --mission \(setup.mission) --resume") == true)
+    #expect(try await team.reopen("lead", .new, mission: setup.mission, from: team.person).continued == [brief])
   }
+
   @Test func aNewSessionWithABriefStartsAnInterruptedMission() async throws {
     let setup = try await makeTeam(parent: false)
     let team = setup.team

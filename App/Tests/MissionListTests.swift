@@ -171,6 +171,18 @@ struct MissionListTests {
     #expect(team.row?.summary.isSeen == true && team.row?.summary.attention == nil)
   }
 
+  @Test func aDismissedMemberHasNoRow() async throws {
+    let team = try await makeTeam(MissionTeamFixture())
+    team.list.start()
+    let task = try await team.fixture.assignTask("dev", "Write it", from: team.lead)
+    await settle { team.row?.agents.count == 2 }
+    let input = MissionDismissInput(member: "dev-1", force: true)
+    _ = try await team.fixture.run(.dismiss(input), from: team.lead).get(MissionDismissPayload.self)
+    await settle { team.row?.agents.count == 1 }
+    #expect(team.row?.agents.map(\.name) == ["lead"])
+    #expect(team.row?.summary.attention != .problem, "\(task)")
+  }
+
   @Test func aClosedMissionHasNoRow() async throws {
     let team = try await makeTeam(MissionTeamFixture())
     try team.fixture.store.database.run("UPDATE missions SET state = 'closed' WHERE id = ?", [team.mission])
