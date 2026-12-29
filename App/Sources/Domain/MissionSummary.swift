@@ -38,8 +38,9 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case leadNotStarted
     /// The lead started again and left before the end of the resume.
     case leadLeftResume
-    case leadGone
-    case leadGoneWithNoTask
+    /// With the usual way to continue.
+    case leadGone(MissionRecovery)
+    case leadGoneWithNoTask(MissionRecovery)
     case memberGone(Party, tasks: Int)
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
@@ -349,7 +350,8 @@ nonisolated extension MissionFacts {
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
     if gone.contains(.lead), brief?.result == nil {
-      return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask : .leadGone
+      let recovery = recoveries.last ?? .resumeLead
+      return brief == nil || brief?.state == .accepted ? .leadGoneWithNoTask(recovery) : .leadGone(recovery)
     }
     if let gateMemberGone, let gatePending { return .gateMemberGone(gateMemberGone, gatePending) }
     for party in gone {
@@ -534,14 +536,15 @@ nonisolated extension MissionSummary.Reason {
   private var problemText: String {
     switch self {
     case .interrupted:
-      String(localized: "Prowl quit while the Mission ran.") + " "
-        + String(localized: "Resume the Mission to continue.")
+      String(localized: "Prowl quit while the Mission ran.") + " " + Self.resume(.resumeMission)
     case .leadNotStarted:
-      String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resumeLead
+      String(localized: "The Mission opened again, but its lead did not start.") + " " + Self.resume(.resumeLead)
     case .leadLeftResume:
       String(localized: "The lead started again, but its pane closed or its agent ended.") + " "
-        + String(localized: "Resume the Mission to continue.")
-    case .leadGoneWithNoTask: String(localized: "The lead is gone.") + " " + Self.resumeLead
+        + Self.resume(.resumeMission)
+    case .leadGoneWithNoTask(let recovery): String(localized: "The lead is gone.") + " " + Self.resume(recovery)
+    case .leadGone(let recovery):
+      String(localized: "The lead is gone, and its work is not finished.") + " " + Self.resume(recovery)
     case .memberGone(let member, let tasks):
       if tasks == 1 {
         String(localized: "\(member.start) is gone and did not finish its task.")
@@ -556,11 +559,14 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "Prowl has not detected the agent of \(member.name). Check its pane.")
     case .unseenRole(let role):
       String(localized: "Prowl has not detected the agent of the workflow role “\(role)”. Check its pane.")
-    default: String(localized: "The lead is gone, and its work is not finished.") + " " + Self.resumeLead
+    default: ""
     }
   }
 
-  private static var resumeLead: String { String(localized: "Resume the lead to continue.") }
+  private static func resume(_ recovery: MissionRecovery) -> String {
+    recovery == .resumeMission
+      ? String(localized: "Resume the Mission to continue.") : String(localized: "Resume the lead to continue.")
+  }
 
   private var waitingText: String {
     switch self {

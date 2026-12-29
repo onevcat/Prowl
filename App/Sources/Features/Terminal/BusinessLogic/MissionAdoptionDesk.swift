@@ -41,7 +41,7 @@ struct MissionAdoptionDesk {
       try tasks.adoptMission(offer.missionID, by: agentID, actor: TaskParty.person.stored)
       return nil
     } catch MissionRefusal.parentNotGone {
-      return String(localized: "The agent that started this Mission is back or starts now, so nothing moved.")
+      return String(localized: "The parent of this Mission is back or starts now, so nothing moved.")
     } catch {
       return MissionCommandHandler.failure(error).error.message
     }

@@ -127,7 +127,10 @@ struct MissionSummaryTests {
     // The lead was gone before the quit. A reopen after that is the newer cause.
     facts.members[0].state = .gone
     facts.wasLeadGone = true
-    #expect(text() == "The lead is gone. Resume the lead to continue.")
+    #expect(facts.recoveries == [.newSession, .resumeMission])
+    #expect(text() == "The lead is gone. Resume the Mission to continue.")
+    facts.tasks = [.init(isBrief: true, holder: .lead)]
+    #expect(text() == "The lead is gone, and its work is not finished. Resume the Mission to continue.")
     facts.interruption = .reopen
     #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
     facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
@@ -154,7 +157,7 @@ struct MissionSummaryTests {
 
   @Test func aProblemNamesWhatCannotContinue() throws {
     var result = try Self.summary { $0.members[0].state = .gone }
-    #expect(result.state == .problem && result.reason == .leadGone)
+    #expect(result.state == .problem && result.reason == .leadGone(.resumeLead))
     // The parent can still decide about a result that is there.
     result = try Self.summary {
       $0.parent = .parent
@@ -466,7 +469,7 @@ struct MissionSummaryTests {
       if endsBefore { fixture.close(try fixture.pane(of: "lead", in: mission)) }
       try fixture.restart()
       let summary = try summary(fixture, mission)
-      #expect(summary.state == .problem && summary.reason == (endsBefore ? .leadGone : .interrupted))
+      #expect(summary.state == .problem && summary.reason == (endsBefore ? .leadGone(.resumeMission) : .interrupted))
     }
   }
 

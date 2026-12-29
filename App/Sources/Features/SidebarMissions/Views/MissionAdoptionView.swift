@@ -13,7 +13,7 @@ struct MissionAdoptionView: View {
         Text("Choose a New Parent")
           .font(.title3)
         if store.offer.isParentGone {
-          Text("The agent that started “\(store.offer.missionName)” is gone. The agent that you choose gets its place.")
+          Text("The parent of “\(store.offer.missionName)” is gone. The agent that you choose gets its place.")
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }

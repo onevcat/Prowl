@@ -211,7 +211,7 @@ private struct SidebarMissionActions: View {
       }
       if row.isParentGone {
         Button("Choose a New Parent…", action: onChooseParent)
-          .help("Give this Mission to a different agent, because the agent that started it is gone")
+          .help("Give this Mission to a different agent, because its parent is gone")
           .accessibilityIdentifier("mission-new-parent")
       }
     }
