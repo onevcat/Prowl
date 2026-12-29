@@ -205,6 +205,8 @@ final class GhosttySurfaceView: NSView, Identifiable {
 
   /// Prowl presses Return itself, for a line that no person wrote.
   var isAutomaticSubmit = false
+  /// The key press comes from a phone and answers only the open prompt.
+  var isPromptKey = false
 
   func recordPaste() {
     recordEditingActivity()

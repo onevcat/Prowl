@@ -504,6 +504,12 @@ struct MissionSummaryTests {
     let unseen = try summary(fixture, mission)
     #expect(unseen.state == .problem)
     #expect(unseen.text == "Prowl has not detected the agent of the workflow role “reviewer”. Check its pane.")
+    fixture.store.memberActivity = { .init(isBlocked: $0 == reviewer) }
+    let blocked = try summary(fixture, mission)
+    #expect(blocked.state == .needsYou)
+    #expect(
+      blocked.text
+        == "The agent of the workflow role “reviewer” shows a prompt in its pane and waits for your answer.")
     // Nobody works, so the person must look at the pane that the run waits for.
     fixture.store.memberActivity = { _ in .init() }
     #expect(

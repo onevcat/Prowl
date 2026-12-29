@@ -67,6 +67,15 @@ extension WorktreeTerminalState {
     appendNotification(title: title, body: body, surfaceId: surfaceID, id: id)
   }
 
+  /// Presses a key for an answer from a phone. The end of the prompt reads its reminder, and a move of the selection
+  /// is no answer. Without a reminder of the Mission, the key press reads the notifications of the pane.
+  func sendPromptKey(_ token: String, in surfaceID: UUID) -> Bool {
+    guard let view = surfaces[surfaceID] else { return false }
+    view.isPromptKey = missionPrompts[surfaceID]?.sent != nil
+    defer { view.isPromptKey = false }
+    return sendKeyToken(token, in: surfaceID)
+  }
+
   /// The prompt has its answer, for example from a phone. Then its reminder is old.
   func endMissionPrompt(surfaceID: UUID) {
     guard let id = missionPrompts.removeValue(forKey: surfaceID)?.sent else { return }

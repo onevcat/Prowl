@@ -271,7 +271,7 @@ final class GhosttyMirrorPaneSource: MirrorPaneSource {
         return .refused(
           code: "PROMPT_CHOICE_INVALID", message: String(localized: "That answer is not offered on the Mac."))
       }
-      guard state.sendKeyToken(key, in: pane) else { return closed }
+      guard state.sendPromptKey(key, in: pane) else { return closed }
       guardrail.noteSent(lastEditingAt: surface.lastEditingAt)
       if key == "enter" {
         guard let option else { return .submitted }

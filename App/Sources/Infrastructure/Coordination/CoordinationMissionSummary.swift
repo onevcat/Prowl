@@ -26,10 +26,12 @@ extension CoordinationStore {
     // A member that started a workflow can end its turn while the agent of a role works.
     var helped: Set<String> = []
     var unseenRoles: [String] = []
+    var blockedRoles: [String] = []
     var idleRoles: [(name: String, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
       let activity = try roleActivity(pane, in: surfaceID)
       if activity.launch == .unseen { unseenRoles.append(pane.role) }
+      if activity.isBlocked { blockedRoles.append(pane.role) }
       guard let member = pane.startedBy else { continue }
       if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(activity.launch) {
         helped.insert(member)
@@ -61,7 +63,7 @@ extension CoordinationStore {
         case .result: .result
         }
       },
-      unseenRoles: unseenRoles,
+      unseenRoles: unseenRoles, blockedRoles: blockedRoles,
       stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
         .init(name: $0.name, startedBy: try party($0.startedBy))
       },

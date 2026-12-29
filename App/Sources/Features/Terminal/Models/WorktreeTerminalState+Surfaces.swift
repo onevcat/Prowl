@@ -767,7 +767,7 @@ extension WorktreeTerminalState {
       self.recordKeyInput(forSurfaceID: view.id)
       self.wakeAgentDetection(for: view, tabId: tabId)
       // Return of a delivery is a key press too, and the person did not see anything.
-      if !view.isAutomaticSubmit { self.markNotificationsRead(forSurfaceID: view.id) }
+      if !view.isAutomaticSubmit, !view.isPromptKey { self.markNotificationsRead(forSurfaceID: view.id) }
     }
     view.onLineSubmitted = { [weak self, id = view.id] in
       self?.notePersonSubmit(hadText: $0, surfaceID: id)

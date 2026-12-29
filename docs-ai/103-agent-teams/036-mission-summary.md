@@ -20,7 +20,7 @@ The first one that applies wins.
 
 | State | When |
 | --- | --- |
-| `needs_you` | An item for the person is open, or a member shows a prompt in its pane |
+| `needs_you` | An item for the person is open, or a member or the agent of a workflow role shows a prompt in its pane |
 | `completed` | The parent accepted the result |
 | `problem` | The Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member or a workflow role and sees no agent there; a task was interrupted |
 | `running` | A member works, starts, or has a background job |

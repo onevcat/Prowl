@@ -28,6 +28,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case question(String, from: Party, isGone: Bool = false)
     case approval(String, from: Party, isGone: Bool = false)
     case prompt([Party])
+    case rolePrompt(String)
     case several(Reason, others: Int)
     // Problem
     case interrupted
@@ -171,6 +172,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var items: [Item] = []
   /// The roles of open workflow runs whose agent Prowl did not see in time.
   var unseenRoles: [String] = []
+  /// The workflow roles whose agent shows a prompt.
+  var blockedRoles: [String] = []
   var stoppedRoles: [StoppedRole] = []
   /// Prowl quit while the Mission ran, but its lead was gone before that.
   var wasLeadGone = false
@@ -232,7 +235,7 @@ nonisolated extension MissionFacts {
     let isBlocked = brief?.result == .blocked
     guard let item = items.first(where: { $0 != .result || !isBlocked }) ?? items.first else {
       let blocked = parties(where: \.isBlocked)
-      return blocked.isEmpty ? nil : .prompt(blocked)
+      return blocked.isEmpty ? blockedRoles.first.map(Reason.rolePrompt) : .prompt(blocked)
     }
     let reason: Reason =
       switch item {
@@ -415,6 +418,9 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
+    case .rolePrompt(let role):
+      String(
+        localized: "The agent of the workflow role “\(role)” shows a prompt in its pane and waits for your answer.")
     case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
       problemText
     case .starting(let members):

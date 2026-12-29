@@ -264,6 +264,28 @@ struct MissionReminderTests {
     #expect(pane.state.notifications.filter { !$0.isRead }.map(\.title) == ["Old"])
   }
 
+  /// A phone chooses an option with key presses.
+  @Test func aKeyOfAPhoneInAPromptReadsOnlyItsReminder() throws {
+    let pane = Pane(program: "/bin/cat")
+    defer { pane.view.closeSurface() }
+    func press(_ key: String) { #expect(pane.state.sendPromptKey(key, in: pane.view.id)) }
+    pane.state.appendNotification(title: "Old", body: "", surfaceId: pane.view.id)
+    try pane.show(.working)
+    try pane.show(.blocked)
+    pane.state.remindOfMissionPrompt(title: "Mission", body: "Prompt", surfaceID: pane.view.id)
+    press("down")
+    press("enter")
+    #expect(pane.unread == 2)
+    try pane.show(.working)
+    #expect(pane.state.notifications.filter { !$0.isRead }.map(\.title) == ["Old"])
+    // Outside of a Mission nothing else reads the notification of the prompt.
+    pane.role = nil
+    pane.state.receiveNotification(title: "Agent", body: "Ask", surfaceID: pane.view.id)
+    try pane.show(.blocked)
+    press("enter")
+    #expect(pane.unread == 0)
+  }
+
   /// The mark of the worktree stays, but the number of the Dock can change.
   @Test func eachChangeOfTheUnreadNotificationsIsReported() {
     let pane = Pane()
