@@ -28,7 +28,7 @@ PR_SECONDS = {
     "adhoc-mission": (40, 23),
     "adjudicate": (30, 25),
     "boundaries": (67, 20),
-    "close-reopen": (54, 52),
+    "close-reopen": (100, 52),
     "delivery-states": (25, 17),
     "forced-result": (38, 32),
     "inbox-states": (35, 20),

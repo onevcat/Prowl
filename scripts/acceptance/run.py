@@ -1777,6 +1777,7 @@ exec cat
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
     briefs, tasks, holders, completed, members, questions = set(), {}, {}, False, [], set()
+    closed = False
     for op, *args in steps:
         events = []
         if op == "start":
@@ -1877,7 +1878,20 @@ def mission_effects(steps):
             questions.add(args[1])
         elif op == "close-mission":
             require(completed and args, args)
+            closed = True
             events.append(["mission.closed", "mission"])
+        elif op == "reopen":
+            _, lead, *others = args
+            require(closed and lead == "lead", args)
+            completed = closed = False
+            events += [["mission.reopened", "mission"], ["member.started", lead], ["mission.started", "mission"],
+                       *(["member.started", name] for name in others)]
+        elif op == "brief":
+            alias, = args
+            require(alias not in tasks and not completed, args)
+            briefs.add(alias)
+            tasks[alias], holders[alias] = "pending", "lead"
+            events += [["bound", alias], ["task.delivered", alias], ["task.read", alias]]
         elif op in ("refuse-accept", "stale", "abandon"):
             require(tasks[args[0]] == ("completed" if op == "refuse-accept" else "pending"), (op, args))
         else:
@@ -2293,11 +2307,42 @@ class MissionReplay(InboxCommands):
         mission = self.status()
         require(mission["state"] == "closed" and all(m["state"] == "gone" for m in mission["members"]), mission)
 
+    def reopen_mission(self, role, *names):
+        """The members continue their sessions in new panes. They have no work, so no line comes."""
+        before = {item["pane"]["id"] for item in self.app.run("list")["items"]}
+        result = self.ask(role, "", "mission", "reopen", self.mission)
+        started = result["members"]
+        require([m["name"] for m in started] == list(names) and not any("problem" in m for m in started), result)
+        mission = self.status()
+        require(mission["state"] == "running", mission)
+        members = {m["name"]: m for m in mission["members"]}
+        for item in started:
+            name, pane = item["name"], item["target"]["pane"]["id"]
+            require(pane not in before, item)
+            require(members[name]["pane_id"] == pane and members[name]["agent_id"] == self.agent_ids[name], members)
+            self.panes[name] = pane
+            self.last_send.pop(name, None)
+            self.write_script(name)
+            self.app.signal_before_input[pane] = ""
+            typed = self.app.logs / pane / "input"
+            require(not typed.exists() or b"[Prowl]" not in typed.read_bytes(), f"{name} got a line")
+        wait_for("The Mission does not wait for a new brief",
+                 lambda: self.status()["summary"]["state"] == "waiting")
+
     def action(self, op, *args):
         if op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
         elif op == "close-mission":
             self.close(*args)
+        elif op == "reopen":
+            self.reopen_mission(*args)
+        elif op == "brief":
+            alias, = args
+            self.after_local_edit("lead")
+            result = self.ask(self.parent, f"Do {alias}", "mission", "assign", "lead", "--mission", self.mission,
+                              "--prompt", "-")
+            self.briefs.add(alias)
+            self.add_task(alias, result["task"], "lead", self.parent)
         elif op == "archive":
             # The closed Mission does not hold its worktree.
             self.app.run("worktree", "archive", self.status()["worktree"]["path"])
@@ -2503,6 +2548,7 @@ class MissionReplay(InboxCommands):
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
+        require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
         if merge and deferred:
@@ -2526,6 +2572,11 @@ class MissionReplay(InboxCommands):
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)
+        if stop and before["state"] == "closed":
+            # The parent agent did not survive, so the person opens the Mission again.
+            names = [member["name"] for member in after["members"]]
+            self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+            self.reopen_mission("person", *names)
 
 
 def validate_inbox(case):

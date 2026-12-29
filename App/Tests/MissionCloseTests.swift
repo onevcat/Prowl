@@ -169,6 +169,18 @@ struct MissionCloseTests {
     #expect(team.fixture.ended == [team.lead, team.dev])
   }
 
+  @Test func aRefusalForRecentInputSaysHowLongToWait() async throws {
+    let team = try await Team()
+    try await team.finish()
+    team.fixture.protected = [team.dev: [.longRunningCommand]]
+    #expect(await team.close(from: team.root).error?.message.contains("10 seconds") == false)
+    team.fixture.protected = [team.lead: [.recentInput]]
+    for pane in [team.root, team.fixture.person] {
+      let message = try #require(await team.close(from: pane).error?.message)
+      #expect(message.contains("10 seconds after the last input") && message.contains("input method"))
+    }
+  }
+
   // MARK: - A forced close
 
   @Test func aForcedCloseEndsTheTreeWithItsWork() async throws {
@@ -268,15 +280,19 @@ struct MissionCloseTests {
     let guardClient = try MissionWorktreeGuard.checking(#require(fixture.closer))
     let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
     fixture.protected = [team.lead: [.agentActive]]
-    let seen = try #require(try guardClient.protection(for: [worktree]))
-    #expect(seen.panes == [team.mission: [team.lead, team.dev]] && !seen.isUpdated)
+    var seen = try #require(try guardClient.protection(for: [worktree]))
+    #expect(
+      seen.panes == [team.mission: [.init(id: team.lead, member: "lead"), .init(id: team.dev, member: "dev-1")]])
+    #expect(!seen.isUpdated)
+    seen.isRequested = true
 
     let shell = fixture.openShell(by: team.dev, title: "npm run build")
     fixture.protected[shell] = [.longRunningCommand]
     let updated = try #require(try guardClient.close(seen))
-    #expect(updated.isUpdated && fixture.ended.isEmpty)
+    #expect(updated.isUpdated && updated.isRequested && fixture.ended.isEmpty)
     #expect(updated.openWork[team.mission]?.last?.member == "dev-1")
-    #expect(updated.shells == [team.mission: [.init(id: shell, member: "dev-1", title: "npm run build")]])
+    #expect(
+      updated.panes[team.mission]?.last == .init(id: shell, kind: .shell, member: "dev-1", title: "npm run build"))
 
     // The same pane runs something new.
     fixture.protected[shell] = [.longRunningCommand, .agentActive]
@@ -288,6 +304,36 @@ struct MissionCloseTests {
     #expect(try guardClient.close(busier) == nil)
     #expect(fixture.ended == [team.lead, team.dev, shell])
     #expect(try guardClient.protection(for: [worktree]) == nil)
+  }
+
+  @Test func theListNamesThePaneOfAWorkflowRole() async throws {
+    let team = try await Team()
+    let store = team.fixture.store
+    let role = MissionWorkflowPane(runID: UUID(), role: "reviewer")
+    let launch = try #require(
+      try store.reserve(role, startedBy: PaneMaker(surfaceID: team.dev, agentID: team.fixture.agentID(team.dev))))
+    let pane = team.fixture.openShell(by: team.dev)
+    try store.bind(launch, to: pane, agentID: nil)
+    let worktree = try #require(try store.mission(id: team.mission)).worktree.id
+    let list = try MissionWorktreeGuard.checking(#require(team.fixture.closer)).protection(for: [worktree])
+    #expect(
+      list?.panes[team.mission]?.last == .init(id: pane, kind: .workflowRole("reviewer"), member: "dev-1"))
+  }
+
+  /// The lead of the child Mission started in a pane that the lead above made.
+  @Test func thePaneOfAChildMissionIsOnlyInTheListOfTheChild() async throws {
+    let team = try await Team()
+    let fixture = team.fixture
+    let child = try await fixture.start(from: team.lead, place: .new(.init(repository: "repo"))).mission.id
+    let pane = try fixture.pane(of: "lead", in: child)
+    fixture.setMaker(of: pane, to: team.lead)
+    fixture.protected = [pane: [.agentActive]]
+    let worktree = try #require(try fixture.store.mission(id: team.mission)).worktree.id
+    let guardClient = try MissionWorktreeGuard.checking(#require(fixture.closer))
+    let list = try #require(try guardClient.protection(for: [worktree]))
+    #expect(list.panes[child]?.map(\.id) == [pane])
+    #expect(list.panes[team.mission]?.map(\.id) == [team.lead, team.dev])
+    #expect(list.openWork[team.mission]?.contains { $0.kind == .pane } == false)
   }
 
   @Test func aTaskThatMovedIsNewWork() {

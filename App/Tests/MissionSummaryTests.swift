@@ -110,6 +110,45 @@ struct MissionSummaryTests {
     expect("dev-1 is working. 0 of 1 tasks accepted.")
   }
 
+  @Test func anInterruptedMissionSaysWhyAndWhatToDo() throws {
+    var facts = MissionFacts(state: .interrupted, members: [.init(party: .lead, state: .gone)])
+    func text() -> String? { MissionSummary(facts)?.text }
+    #expect(text() == "Prowl quit while the Mission ran. Resume the lead to continue.")
+    facts.isReopened = true
+    #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
+    facts.members[0].state = .starting
+    #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
+    // The same is true for a resume after a quit.
+    facts.isReopened = false
+    #expect(MissionSummary(facts)?.state == .running && text() == "The lead is starting.")
+    // The lead was gone before the quit. A reopen after that is the newer cause.
+    facts.members[0].state = .gone
+    facts.wasLeadGone = true
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
+    facts.isReopened = true
+    #expect(text() == "The Mission opened again, but its lead did not start. Resume the lead to continue.")
+    facts = MissionFacts(members: [.init(party: .lead, state: .gone)], tasks: [.init(isBrief: true, holder: .lead)])
+    #expect(text() == "The lead is gone, and its work is not finished. Resume the lead to continue.")
+    facts.tasks = []
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
+    // The Mission opened again after an accepted result.
+    facts.tasks = [.init(isBrief: true, holder: .lead, state: .accepted)]
+    #expect(text() == "The lead is gone. Resume the lead to continue.")
+  }
+
+  @Test func aLeadWithNoTaskSaysWhoGivesTheNextOne() {
+    var facts = MissionFacts(parent: .parent, members: [.init(party: .lead)])
+    func text() -> String? { MissionSummary(facts)?.text }
+    #expect(text() == "The lead has no task. It waits for work from the agent that started this Mission.")
+    facts.isParentGone = true
+    #expect(
+      text() == "The lead has no task, and the agent that started this Mission is gone. Type your request into the "
+        + "pane of the lead.")
+    facts.parent = .person
+    facts.isParentGone = false
+    #expect(text() == "The lead has no task. Type your request into its pane.")
+  }
+
   @Test func aProblemNamesWhatCannotContinue() throws {
     var result = try Self.summary { $0.members[0].state = .gone }
     #expect(result.state == .problem && result.reason == .leadGone)

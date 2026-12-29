@@ -6,7 +6,8 @@ struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
     subcommands: [
-      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Status.self, Log.self, Card.self,
+      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Reopen.self, Status.self, Log.self,
+      Card.self,
     ])
 
   struct Status: ParsableCommand {
@@ -236,6 +237,23 @@ struct MissionCommand: ParsableCommand {
 
     func run() throws {
       try MissionCommand.execute(.close(id: id), options: options)
+    }
+  }
+
+  struct Reopen: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Open a closed Mission again, with the last sessions of its members.",
+      discussion: """
+        The lead starts first, then the members that ran at the close. All of them need a free place, or none \
+        starts. The Mission needs its worktree. It has no task then: give the lead a new brief with prowl mission \
+        assign lead.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.reopen(id: id), options: options)
     }
   }
 
