@@ -275,9 +275,10 @@ extension WorktreeCommandHandler {
       return CommandError(
         code: CLIErrorCode.worktreeBusy,
         message: "Open Missions prevent the archive of \(name): \(ids.joined(separator: ", ")). "
-          + "The list includes child Missions in other worktrees. Close them in this order: the parent of a Mission "
-          + "uses prowl mission close <id>. The person can close all of them with Close Missions… in the context menu "
-          + "of the worktree in Prowl.",
+          + "The list includes child Missions in other worktrees. With Missions on, each parent can use "
+          + "prowl mission close <id> in the order shown, or the person can choose Close Missions… in the worktree "
+          + "context menu. Even with Missions off, the person can choose Close Missions when Prowl blocks a request "
+          + "to archive or delete the worktree. The worktree stays in place.",
         details: try? RawJSON(encoding: WorktreeBusyDetails(reason: .mission, missionIDs: ids)))
     case .missionCheckFailed(let failure):
       let message: String =

@@ -349,6 +349,7 @@ final class MissionTeamFixture {
     }
     let missionGuard = makeGuard(resolveCaller)
     self.missionGuard = missionGuard
+    let flags = FeatureFlags(environment: [:], missionsEnabled: true)
     let taskHandler = TaskCommandHandler(
       store: dispatches, resolveCaller: resolveCaller, queue: queue,
       moveTarget: { [unowned self] in
@@ -360,7 +361,7 @@ final class MissionTeamFixture {
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       facts: { [unowned self] _ in currentFacts },
-      missionsEnabled: true, isPerson: { (try? missionGuard.caller($0)) == .person })
+      flags: flags, isPerson: { (try? missionGuard.caller($0)) == .person })
     self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }
@@ -421,7 +422,8 @@ final class MissionTeamFixture {
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
-      missionHandler: MissionCommandHandler(store: store, isEnabled: true, team: team, resolveCaller: resolveCaller),
+      missionHandler: MissionCommandHandler(
+        store: store, flags: flags, team: team, resolveCaller: resolveCaller),
       messageHandler: messages)
   }
 

@@ -82,9 +82,11 @@ extension GateAttemptTests {
 
   @Test func aDisabledMissionCannotChangeAnAttempt() async throws {
     #expect(await answer(first) == nil)
-    let handler = TaskCommandHandler(store: team.dispatches, resolveCaller: { _ in nil }, missionsEnabled: false)
+    let handler = TaskCommandHandler(store: team.dispatches, resolveCaller: { _ in nil })
     let response = await handler.handle(envelope: .init(output: .json, command: .task(control(first, .cancel))))
     #expect(response.error?.code == CLIErrorCode.missionsDisabled)
+    #expect(response.error?.message.contains("Settings > Advanced") == true)
+    #expect(response.error?.message.contains("PROWL_MISSIONS") == false)
     #expect(try team.store.latestGate(first)?.isOpen == true)
   }
 

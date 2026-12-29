@@ -238,7 +238,8 @@ struct MissionReportTests {
     let caller = agent.flatMap { panes[$0] } ?? UUID()
     let resolve: MessageCommandHandler.ResolveCaller = { _ in CallerPane(worktreeID: "wt", surfaceID: caller) }
     let handler = MissionCommandHandler(
-      store: store, isEnabled: true, resolveCaller: resolve, senderLabel: { _ in agent ?? "shell" })
+      store: store, flags: FeatureFlags(environment: [:], missionsEnabled: true), resolveCaller: resolve,
+      senderLabel: { _ in agent ?? "shell" })
     let missionGuard = MissionCommandGuard(
       resolveCaller: resolve, place: { [store] in try store.missionPlace(at: $0) },
       memberWithID: { [store] in try store.missionParty(agentID: $0) },
