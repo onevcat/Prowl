@@ -33,8 +33,9 @@ struct ActiveAgentsPanel: View {
         if command.missionID == nil && commands.count > 1 { Divider() }
       }
     } label: {
+      // AppKit can fall back to the symbol name when the menu items change.
       Image(systemName: paused ? "pause.circle.fill" : "pause.circle")
-        .accessibilityHidden(true)
+        .accessibilityLabel("Mission Controls")
         .font(.caption)
         .foregroundStyle(paused ? .primary : .secondary)
         .frame(width: 20, height: 16)
