@@ -1878,7 +1878,7 @@ final class WorktreeTerminalManager {
       guard case .gate(_, isPrompt: true) = item.kind, let surfaceID = item.surfaceID,
         let state = state(ofSurface: surfaceID)
       else { return true }
-      return state.takePromptReminder(surfaceID: surfaceID)
+      return state.takeGateReminder(surfaceID: surfaceID, stoppedAt: item.time)
     }
     emit(.needsYouChanged(items, new: new))
     emitNotificationIndicatorCountIfNeeded()

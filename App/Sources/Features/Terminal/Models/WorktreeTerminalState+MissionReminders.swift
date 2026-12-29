@@ -14,9 +14,12 @@ struct MissionPromptReminder {
   /// The one reminder of the open prompt, from the agent, its workflow run, or the Mission.
   var sent: WorktreeTerminalNotification.ID?
 
+  /// The first report of a prompt can come this long before Prowl sees it.
+  static let reportLead: TimeInterval = 5
+
   /// An agent can report its prompt itself, some time before or after Prowl sees the prompt.
   func recentNotice(at date: Date) -> Notice? {
-    ownNotice.flatMap { date.timeIntervalSince($0.date) < 5 ? $0 : nil }
+    ownNotice.flatMap { date.timeIntervalSince($0.date) < Self.reportLead ? $0 : nil }
   }
 }
 
@@ -107,6 +110,14 @@ extension WorktreeTerminalState {
       surfaceAgentStates[surfaceID]?.state == .blocked
       ? .init(sent: id) : .init(ownNotice: .init(id: id, date: own?.date ?? date, isPrompt: true))
     return own == nil
+  }
+
+  /// For a gate that stopped for a prompt. After a pause the prompt can have its answer while the gate still waits for
+  /// Retry. That reminder is not about a prompt, so it must not hold back the one of the next prompt.
+  func takeGateReminder(surfaceID: UUID, stoppedAt stop: Date, at date: Date = .now) -> Bool {
+    let isBlocked = surfaceAgentStates[surfaceID]?.state == .blocked
+    if !isBlocked, date.timeIntervalSince(stop) >= MissionPromptReminder.reportLead { return true }
+    return takePromptReminder(surfaceID: surfaceID, at: date)
   }
 
   /// Presses a key for an answer from a phone. The end of the prompt reads its reminder, and a move of the selection
