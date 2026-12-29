@@ -1301,7 +1301,7 @@ struct AppFeature {
                 WorkflowRuntimeNotification(
                   title: notice.title,
                   body: notice.body,
-                  targetSurfaceID: notice.targetSurfaceID, workflowRunID: notice.runID
+                  targetSurfaceID: notice.targetSurfaceID, workflowRunID: notice.runID, subject: notice.subject
                 )
               )
             }

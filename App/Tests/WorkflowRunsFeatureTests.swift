@@ -1265,6 +1265,9 @@ struct WorkflowRunsFeatureTests {
       WorkflowRunNotice.statusEdge(from: .needsAttention(blocked), to: session.run)?.kind == .needsAttention
     )
     #expect(WorkflowRunNotice.statusEdge(from: session.run.status, to: session.run) == nil)
+    #expect(WorkflowRunNotice.statusEdge(from: .running, to: session.run)?.subject == .message)
+    session.run.status = .needsAttention(blocked)
+    #expect(WorkflowRunNotice.statusEdge(from: .running, to: session.run)?.subject == .prompt)
   }
 
   @Test(.dependencies) func explicitFinalNotifySuppressesTheDuplicateGenericCompletionNotification() async throws {

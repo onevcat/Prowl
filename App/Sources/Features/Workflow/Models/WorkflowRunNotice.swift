@@ -17,6 +17,7 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
   let body: String
   let targetSurfaceID: UUID?
   let postsNotification: Bool
+  var subject = WorkflowRuntimeNotification.Subject.end
 
   static func statusEdge(
     from previous: WorkflowRunStatus?,
@@ -26,11 +27,13 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
     let kind: Kind
     let title: String
     let body: String
+    var subject = WorkflowRuntimeNotification.Subject.end
     switch run.status {
     case .needsAttention(let attention):
       kind = .needsAttention
       title = String(localized: "\(run.definition.name) needs attention")
       body = attention.message
+      subject = [.needsInput, .blocked].contains(attention.reason) ? .prompt : .message
     case .completed:
       kind = .completed
       title = String(localized: "\(run.definition.name) completed")
@@ -54,7 +57,8 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
       title: title,
       body: body,
       targetSurfaceID: targetSurfaceID(for: run),
-      postsNotification: true
+      postsNotification: true,
+      subject: subject
     )
   }
 

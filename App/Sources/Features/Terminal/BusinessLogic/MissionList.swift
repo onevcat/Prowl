@@ -16,7 +16,8 @@ final class MissionList {
   private var watch: Task<Void, Never>?
 
   var changed: ([MissionRow]) -> Void = { _ in }
-  /// A pane of a Mission shows a new prompt.
+  /// A pane of a Mission shows a prompt. Each read reports it, because an answer and the next prompt can come between
+  /// two reads. The pane knows if the person got its reminder.
   var prompted: (MissionRow, MissionPrompt) -> Void = { _, _ in }
   /// The panes of the open Missions, and the ones that show a prompt.
   private(set) var panes: [UUID: MissionPaneRole] = [:]
@@ -67,20 +68,26 @@ final class MissionList {
         // An agent that one of its Missions needs does not wait, also when a different one still runs.
         try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
       }
-      guard current != rows else { return }
+      let isChanged = current != rows
       rows = current
       panes = current.paneRoles
-      let old = prompts
       prompts = current.prompts
       // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
       for row in current {
-        for prompt in row.prompts where !old.contains(prompt.surfaceID) { prompted(row, prompt) }
+        for prompt in row.prompts { prompted(row, prompt) }
       }
+      guard isChanged else { return }
       changed(current)
       watchForLook()
     } catch {
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
     }
+  }
+
+  /// A pane or an agent of an open Mission.
+  func hasMember(_ maker: PaneMaker) -> Bool {
+    guard let id = (try? store?.missionParty(of: maker))?.membership?.missionID else { return false }
+    return rows?.contains { $0.id == id } == true
   }
 
   /// Only for an act of the person.

@@ -1908,15 +1908,17 @@ class MissionReplay(InboxCommands):
     def setup(self):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
-        if self.case.get("reminders"):
+        has_workflow = any(step[0] == "workflow" for step in self.case["steps"])
+        if self.case.get("reminders") or has_workflow:
             app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
+        if self.case.get("reminders"):
             (app.root / "notify").touch()
         require(not app.start(), "The test instance must start empty")
         self.repo = app.root / "repo"
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
-        if any(step[0] == "workflow" for step in self.case["steps"]):
+        if has_workflow:
             self.add_workflow()
         if self.case.get("merge"):
             self.worktree = merged_worktree.open_team(app, self.repo)
@@ -2014,7 +2016,7 @@ class MissionReplay(InboxCommands):
 
     def run_workflow(self, member, outcome):
         app = self.app
-        panes = len(app.run("list")["items"])
+        panes, before = len(app.run("list")["items"]), len(self.reminders())
         run = self.ask(member, "", "workflow", "run", "pair", "--role", "reviewer=Reviewer")
         token = run["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
         self.ask(member, "", "workflow", "deliver", "--token", token, "--file", str(app.root / "brief.md"))
@@ -2029,6 +2031,10 @@ class MissionReplay(InboxCommands):
                     and f"{MISSION_LIVE_LIMIT} live panes" in json.dumps(attention), attention)
         opened = len(app.run("list")["items"]) - panes
         require(opened == (outcome == "completed"), f"The workflow opened {opened} panes")
+        # The member gets the result. A run that stopped waits for the person.
+        time.sleep(1)
+        titles = [entry["text"] for entry in self.reminders()[before:] if entry.get("text", "").startswith("Pair ")]
+        require(titles == ([] if outcome == "completed" else ["Pair needs attention"]), titles)
 
     def fill(self):
         """Records of live panes up to the limit. Real panes would add only time."""

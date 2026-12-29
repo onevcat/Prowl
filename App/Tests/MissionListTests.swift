@@ -250,25 +250,59 @@ struct MissionListTests {
     #expect(team.list.panes[root] == nil)
   }
 
-  @Test func eachNewPromptIsReportedOneTime() async throws {
+  /// The pane decides if the person needs a reminder.
+  @Test func eachReadReportsThePromptsOfNow() async throws {
     let fixture = try MissionTeamFixture()
     let root = try fixture.openAgent("root")
     let team = try await makeTeam(from: root, fixture)
-    var prompts: [MissionPrompt] = []
-    team.list.prompted = { prompts.append($1) }
+    var reported: [MissionPrompt] = []
+    team.list.prompted = { reported.append($1) }
     team.list.start()
-    func show(_ state: AgentDisplayState, in pane: UUID) async {
+    func show(_ state: AgentDisplayState, in pane: UUID) async -> [MissionPrompt] {
       fixture.queue.targetChanged(pane.uuidString, state: state)
       await settle()
+      reported = []
+      team.list.refresh()
+      #expect(Set(reported.map(\.surfaceID)) == team.list.prompts)
+      return reported
     }
-    await show(.blocked, in: team.lead)
-    #expect(prompts == [.init(surfaceID: team.lead, agent: "lead")] && team.list.prompts == [team.lead])
-    await show(.blocked, in: root)
-    #expect(prompts.last == .init(surfaceID: root, agent: nil) && prompts.count == 2)
-    await show(.working, in: team.lead)
-    #expect(prompts.count == 2 && team.list.prompts == [root])
-    await show(.blocked, in: team.lead)
-    #expect(prompts.count == 3 && team.list.prompts == [team.lead, root])
+    let lead = MissionPrompt(surfaceID: team.lead, agent: "lead")
+    let coordinator = MissionPrompt(surfaceID: root, agent: nil)
+    #expect(await show(.blocked, in: team.lead) == [lead])
+    #expect(await show(.blocked, in: root) == [lead, coordinator])
+    #expect(await show(.working, in: team.lead) == [coordinator])
+  }
+
+  /// The answer and the next prompt can come before the list reads the Missions again.
+  @Test func aPromptSoonAfterAnAnswerIsReported() async throws {
+    let fixture = try MissionTeamFixture()
+    let team = try await makeTeam(fixture)
+    var prompts = 0
+    team.list.prompted = { _, _ in prompts += 1 }
+    team.list.start()
+    fixture.queue.targetChanged(team.lead.uuidString, state: .blocked)
+    await settle()
+    let count = prompts
+    fixture.queue.targetChanged(team.lead.uuidString, state: .working)
+    fixture.queue.targetChanged(team.lead.uuidString, state: .blocked)
+    await settle()
+    #expect(count > 0 && prompts > count)
+  }
+
+  @Test func aRunOfAMemberBelongsToItsMissionWhileItIsOpen() async throws {
+    let team = try await makeTeam(MissionTeamFixture())
+    let role = UUID()
+    let launch = try #require(
+      try team.fixture.store.reserve(
+        MissionWorkflowPane(runID: UUID(), role: "reviewer"), startedBy: .init(surfaceID: team.lead, agentID: nil)))
+    try team.fixture.store.bind(launch, to: role, agentID: nil)
+    func isMember(_ pane: UUID) -> Bool { team.list.hasMember(.init(surfaceID: pane, agentID: nil)) }
+    #expect(!isMember(team.lead))
+    team.list.start()
+    #expect(isMember(team.lead) && isMember(role) && !isMember(team.fixture.person))
+    try team.fixture.store.database.run("UPDATE missions SET state = 'closed' WHERE id = ?", [team.mission])
+    team.list.refresh()
+    #expect(!isMember(team.lead))
   }
 
   /// The pane of a role can stay open after its run.

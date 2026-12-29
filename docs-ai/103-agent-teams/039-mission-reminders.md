@@ -42,6 +42,12 @@ person takes part in it.
 - **One prompt makes one notification.** When the agent reports its prompt itself, the first of the two is the only one,
   within 5 seconds. After the answer, also from a phone, this notification is read. An older one of the pane stays
   unread after an answer from a phone. A key press on the Mac reads all of the pane, as before.
+- **The run of a workflow reports the prompt of its role too.** Then this counts as a report of the agent: the first of
+  the two is the only one.
+- **A run that a member started ends with no notification**, also when it skipped a step or reached its limit. The member
+  gets the result. But a run that stopped for a different reason still makes its notification, for example when the
+  agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
+  workflow is a message to the person, so it also stays.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
   all of these.
@@ -64,6 +70,9 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 - Text in a running turn can make one extra Done, for the turn after it.
 - When Prowl does not see the prompt of an agent, a quiet turn gives no reminder of it: the notification of the agent
   itself does not say if it is about a prompt or an end.
+- Two prompts with no work that Prowl can see between them make one reminder. Prowl reads the screen some times each
+  second, so a shorter turn is not seen. The person was in the pane for the first answer, and the row of the Mission and
+  the number of the Dock stay until the last answer.
 - The tab label of the Shelf shows no Waiting.
 
 ## Tests
@@ -72,4 +81,4 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 `"reminders": true`: the stubs get their work with no key press, they send a desktop notification for each prompt and
 each end, and a Debug copy records what the app sends to the person. From the first task to the result there is
 nothing. Then the scenario checks one prompt, and the text of the person at rest, before a delivery, and in the turn of
-a delivery.
+a delivery. The scenario `boundaries` has the notifications of the runs that a member starts.

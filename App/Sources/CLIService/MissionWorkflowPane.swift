@@ -83,12 +83,13 @@ struct MissionWorkflowPlace {
 extension CoordinationStore {
   /// A place for the pane, in the Mission of the member that started the run. Nil when no member did.
   func reserve(_ pane: MissionWorkflowPane, startedBy maker: PaneMaker?) throws -> MissionLaunch? {
-    guard let maker,
-      let party = try missionPlace(at: maker.surfaceID)?.party ?? maker.agentID.flatMap(missionParty(agentID:)),
-      let mission = party.membership
-    else { return nil }
+    guard let party = try maker.flatMap(missionParty(of:)), let mission = party.membership else { return nil }
     var pane = pane
     pane.startedBy = party.agentID
     return try reserve([.pane(detail: pane.detail)], in: mission.missionID).first
+  }
+
+  func missionParty(of maker: PaneMaker) throws -> MissionParty? {
+    try missionPlace(at: maker.surfaceID)?.party ?? maker.agentID.flatMap(missionParty(agentID:))
   }
 }

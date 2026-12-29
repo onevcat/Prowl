@@ -243,6 +243,35 @@ struct MissionReminderTests {
     #expect(pane.received.suffix(2) == ["Agent", "Mission"])
   }
 
+  /// The run of a workflow and its Mission both report the prompt of a role, also in a quiet turn.
+  @Test(arguments: [true, false])
+  func thePromptOfARoleGivesOneReminder(isRunFirst: Bool) throws {
+    let pane = Pane()
+    let now = Date.now
+    func report(_ subject: WorkflowRuntimeNotification.Subject, at date: Date) {
+      pane.state.receiveNotification(
+        .init(title: "Run", body: "Prompt", targetSurfaceID: pane.view.id, subject: subject), surfaceID: pane.view.id,
+        at: date)
+    }
+    pane.pressReturn(origin: .automated)
+    try pane.show(.working)
+    try pane.show(.blocked)
+    if isRunFirst { report(.prompt, at: now) }
+    pane.state.remindOfMissionPrompt(title: "Mission", body: "Prompt", surfaceID: pane.view.id, at: now + 1)
+    if !isRunFirst { report(.prompt, at: now + 2) }
+    #expect(pane.received == [isRunFirst ? "Run" : "Mission"] && pane.unread == 1)
+    // This is not about the prompt.
+    report(.message, at: now + 3)
+    #expect(pane.received.count == 2)
+    try pane.show(.working)
+    #expect(pane.unread == 1)
+    // Outside of a Mission each one comes.
+    pane.role = nil
+    report(.prompt, at: now + 4)
+    report(.prompt, at: now + 5)
+    #expect(pane.received.count == 4)
+  }
+
   /// A phone answers a prompt with raw bytes, and no key press marks the pane as read.
   @Test(arguments: [true, false])
   func theAnswerReadsOnlyTheReminderOfThePrompt(isAgentFirst: Bool) throws {

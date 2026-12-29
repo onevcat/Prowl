@@ -60,6 +60,9 @@ Unread clears when you **focus** the relevant worktree/surface or view the
 notification. `moveNotifiedWorktreeToTop` floats a freshly notified worktree to the
 top of its section. **Jump to Latest Unread** (`⌘⌥U`) takes you straight to it.
 
+A key press of yours in a pane also marks its notifications as read. A line that Prowl
+types itself, for example a message from a different agent, does not.
+
 ## Dock behavior
 
 - **Badge:** `showNotificationDotOnDock` shows an unread count on the Dock icon.

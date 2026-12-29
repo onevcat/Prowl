@@ -2,9 +2,9 @@ import Foundation
 
 /// What the person already got about the prompt that a pane of a Mission shows.
 struct MissionPromptReminder {
-  /// The last notification that the agent sent itself.
+  /// The last notification that the agent or its workflow run sent.
   var ownNotice: (id: WorktreeTerminalNotification.ID, date: Date)?
-  /// The one reminder of the open prompt, from the agent or from the Mission.
+  /// The one reminder of the open prompt, from one of these or from the Mission.
   var sent: WorktreeTerminalNotification.ID?
 }
 
@@ -49,8 +49,30 @@ extension WorktreeTerminalState {
       appendNotification(title: title, body: body, surfaceId: surfaceID)
       return
     }
-    guard !isQuietTurn(surfaceID), missionPrompts[surfaceID]?.sent == nil else { return }
-    guard let id = appendNotification(title: title, body: body, surfaceId: surfaceID) else { return }
+    guard !isQuietTurn(surfaceID) else { return }
+    appendOwnNotice(title: title, body: body, surfaceID: surfaceID, at: date)
+  }
+
+  /// A run and its Mission both report the prompt of a role.
+  func receiveNotification(_ notification: WorkflowRuntimeNotification, surfaceID: UUID, at date: Date = .now) {
+    if notification.subject == .prompt, missionPaneRole(surfaceID) != nil {
+      appendOwnNotice(
+        title: notification.title, body: notification.body, surfaceID: surfaceID, at: date,
+        workflowRunID: notification.workflowRunID)
+    } else {
+      appendNotification(
+        title: notification.title, body: notification.body, surfaceId: surfaceID,
+        treatAsViewedWhenWorktreeIsVisible: notification.treatAsViewedWhenWorktreeIsVisible,
+        workflowRunID: notification.workflowRunID)
+    }
+  }
+
+  private func appendOwnNotice(
+    title: String, body: String, surfaceID: UUID, at date: Date, workflowRunID: UUID? = nil
+  ) {
+    guard missionPrompts[surfaceID]?.sent == nil,
+      let id = appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID)
+    else { return }
     missionPrompts[surfaceID, default: .init()].ownNotice = (id, date)
   }
 
