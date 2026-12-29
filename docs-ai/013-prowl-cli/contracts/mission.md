@@ -138,7 +138,8 @@ The lead ends the work of a member. Its pane closes with no undo, and its place 
 - `working` is a turn that did not end, also when the member waits for a permission, or a resume that is not complete.
   `background` is a background job of the member.
 - A submission that waits for the lead does not stop the command. A return of it then changes nothing
-  (`TASK_HOLDER_GONE`): bring the member back, move the task, or cancel it.
+  (`TASK_HOLDER_GONE`): bring the member back, move the task, or cancel it. When the member has a session again, a
+  return goes to its new pane.
 - `--force` cancels the tasks that the member holds, ends the questions to it with `no_answer`, and closes the pane also
   in the middle of a turn. It does not decide for the member: the warning `TASK_WITHOUT_GIVER` names each open brief that
   it gave.

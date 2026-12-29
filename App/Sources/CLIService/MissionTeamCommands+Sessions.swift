@@ -252,7 +252,8 @@ extension MissionMember {
         "is gone. It keeps its open tasks. Continue its session with \(command) --resume, or give it a new one "
           + "with \(command) --new."
       case .dismissed:
-        "is dismissed. Bring it back with \(command) --resume or \(command) --new."
+        "is dismissed. Bring it back with \(command) --resume or \(command) --new. Add --prompt - when it has no task "
+          + "to continue."
       }
     return CommandFailure(CLIErrorCode.missionMemberUnavailable, "The member \(name) \(reason)")
   }

@@ -323,8 +323,9 @@ final class MissionTeamCommands {
         }
       throw CommandFailure(
         CLIErrorCode.missionBriefOpen,
-        "The brief \(open.record.id) has no decision. Accept, return or cancel its result first "
-          + "(prowl task read \(open.record.id)). \(change)")
+        "The brief \(open.record.id) has no decision. "
+          + (open.record.state == .completed ? "Accept, return or cancel its result first" : "Cancel it first")
+          + " (prowl task read \(open.record.id)). \(change)")
     }
     let giver: TaskParty
     var giverID: String?

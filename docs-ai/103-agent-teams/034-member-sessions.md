@@ -62,7 +62,8 @@ has the commands.
   marks the member in this order. When one step fails, the same command continues. `--force` does not touch a Mission that
   the member started: the person can decide its result, so a warning is sufficient.
 - **A submission is a reason for a session.** The lead can return it only to a member that has one, so `--resume` and
-  `--new` need no task then.
+  `--new` need no task then. The submission keeps its old pane, and only a return takes the task to the new one. A
+  resume that moved it would make the task pending, and the member could change an answer that waits for a decision.
 - **`task move` starts no member.** A new member needs a place, a Profile and a folder that is trusted, and each of them can
   fail after the task left its holder. The lead starts the member first.
 - **The parent agent hears about its lead one time**, also when the brief is submitted. It hears nothing for a completed

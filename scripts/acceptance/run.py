@@ -1800,10 +1800,12 @@ def mission_effects(steps):
         elif op == "resume":
             member, = args
             back = [alias for alias, holder in holders.items() if holder == member and tasks[alias] == "interrupted"]
-            require(len(back) == 1, "The stub reads only the first task of a line")
-            tasks[back[0]] = "pending"
-            events += [["member.started", member], ["resumed", back[0]], ["task.delivered", back[0]],
-                       ["task.read", back[0]]]
+            require(len(back) <= 1, "The stub reads only the first task of a line")
+            require(back or any(holder == member and tasks[alias] == "completed" for alias, holder in holders.items()),
+                    "Without a task or a submission a resume needs a prompt")
+            tasks.update(dict.fromkeys(back, "pending"))
+            events += [["member.started", member],
+                       *([kind, alias] for alias in back for kind in ("resumed", "task.delivered", "task.read"))]
         elif op == "renew":
             alias, member = args
             require(alias not in tasks and all(tasks[key] in ("completed", "accepted")
@@ -2294,9 +2296,11 @@ class MissionReplay(InboxCommands):
             self.panes[member] = pane
             self.write_script(member)
             self.app.signal_before_input[pane] = ""
-            alias, = [key for key, value in self.ids.items() if [value] == result["continued"]]
-            self.tasks[alias][0] += 1
-            self.task_read(alias)
+            back = [key for key, value in self.ids.items() if value in result["continued"]]
+            require(len(back) == len(result["continued"]), result)
+            for alias in back:
+                self.tasks[alias][0] += 1
+                self.task_read(alias)
             for key in self.unread.pop(member, []):
                 raw = (self.app.logs / pane / "input").read_text()
                 require(f"prowl inbox read {key}" in raw, raw)

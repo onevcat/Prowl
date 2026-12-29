@@ -127,6 +127,64 @@ struct MissionDismissTests {
     #expect(try team.tasks(mission).first { $0.id == task }?.member == "dev-2")
   }
 
+  /// The refused return names the command that brings the member back, and then it works.
+  @Test(arguments: [MissionAssignInput.Session.resume, .new], [true, false])
+  func aReturnGoesToTheNewPaneOfTheMember(session: MissionAssignInput.Session, isDismissed: Bool) async throws {
+    let setup = try await start()
+    let (mission, lead, task) = (setup.mission, setup.lead, setup.task)
+    await submit(task, from: setup.dev)
+    if isDismissed { _ = try await dismiss("dev-1", from: lead) } else { team.close(setup.dev) }
+    let submitted = try team.tasks(mission)
+    #expect(try await team.reopen("dev-1", session, from: lead).continued.isEmpty)
+    let pane = try team.pane(of: "dev-1", in: mission)
+    // The session alone changes nothing: the lead can still accept.
+    #expect(pane != setup.dev)
+    #expect(try team.tasks(mission) == submitted)
+    let change = TaskInput(action: .done, id: task, assignment: 1, summary: "Different")
+    #expect(await team.run(change, from: pane).error?.code == CLIErrorCode.dispatchSourceMismatch)
+
+    let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
+    let returned = try await team.run(back, from: lead).get(TaskReadPayload.self)
+    #expect(returned.assignment == 2 && returned.target.pane.id == pane.uuidString)
+    #expect(try await team.run(back, from: lead).get(TaskReadPayload.self).replayed == true)
+    await team.queue.flushAll()
+    #expect(team.typed.filter { $0.pane == pane && $0.line.contains("\(task) --assignment 2") }.count == 1)
+    let read = try await team.run(TaskInput(action: .read, id: task), from: pane).get(TaskReadPayload.self)
+    #expect(read.reason == "Add a test")
+    await submit(task, from: pane, assignment: 2)
+    try await team.decide(.accept, task, assignment: 2, submission: 2, from: lead)
+    #expect(try team.tasks(mission).first { $0.id == task }?.decision == .accepted)
+  }
+
+  @Test func theLeadAcceptsASubmissionOfAMemberThatCameBack() async throws {
+    let setup = try await start()
+    await submit(setup.task, from: setup.dev)
+    _ = try await dismiss("dev-1", from: setup.lead)
+    _ = try await team.reopen("dev-1", .resume, from: setup.lead)
+    try await team.decide(.accept, setup.task, assignment: 1, submission: 1, from: setup.lead)
+  }
+
+  @Test(arguments: [true, false])
+  func aRefusedReturnKeepsTheSubmission(isFull: Bool) async throws {
+    let setup = try await start()
+    let (mission, lead, task) = (setup.mission, setup.lead, setup.task)
+    await submit(task, from: setup.dev)
+    _ = try await dismiss("dev-1", from: lead)
+    team.isWaitingForAgent = !isFull
+    _ = await team.run(.assign(.init(target: "dev-1", session: .resume)), from: lead)
+    let pane = try team.pane(of: "dev-1", in: mission)
+    if isFull {
+      for index in 0..<HeldMessageQueue.capacityPerTarget {
+        try team.queue.enqueue(.init(id: "\(index)", sender: "x", target: pane.uuidString, text: "x"))
+      }
+    }
+    let before = try team.tasks(mission)
+    let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
+    let error = await team.run(back, from: lead).error
+    #expect(error?.code == (isFull ? CLIErrorCode.messageQueueFull : CLIErrorCode.taskHolderGone))
+    #expect(try team.tasks(mission) == before)
+  }
+
   /// After its submission a member can wait for a permission in the same turn, or have a background job.
   @Test(arguments: [MissionOpenWorkItem.Kind.working, .background], [true, false])
   func workAfterTheSubmissionKeepsTheMember(kind: MissionOpenWorkItem.Kind, force: Bool) async throws {
