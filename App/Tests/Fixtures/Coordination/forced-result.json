@@ -47,8 +47,6 @@
     ["accepted", "brief"],
     ["mission.completed", "mission"]
   ],
-  "restarts": {
-    "completed brief 2": "A forced result waits for a decision, and the Mission has open work."
-  },
+  "restarts": {},
   "receipts": {}
 }
