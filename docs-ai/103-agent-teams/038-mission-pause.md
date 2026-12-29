@@ -50,8 +50,11 @@ child's report, even if the pause started after delivery. Check again if the wri
 the store. Conversely, a line on hold for one child does not stop the parent from getting a nudge
 for another child. This also applies when one recovery digest contains work from both children.
 
-A `member_gone` notice asks the recipient to recover a member. It carries the Mission of the
-missing member and waits until neither the source nor the recipient is paused. In contrast,
+A `member_gone` notice to the person still triggers a system notification during a pause. It
+cannot wake an agent, and the person cannot find this notice in Needs You later.
+
+For an agent, `member_gone` and `member_new_session` carry the Mission of the member. They wait
+until neither the source nor the recipient is paused. In contrast,
 `mission_closed` reports a decision that already took effect. Only a hold on the recipient can delay it.
 Closing a Mission does not end its pause. A closed Mission has no active reminder. If reopened, it
 keeps its own pause and obeys the current global switch. Reopening can restore members but cannot

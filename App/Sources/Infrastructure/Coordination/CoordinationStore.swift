@@ -133,6 +133,9 @@ final class CoordinationStore {
 
   /// The workflow runs that this launch marked as interrupted.
   private(set) var interruptedRuns: [UUID] = []
+  /// The panes of workflow roles that the last quit ended, with the Mission of each. Their rows are gone, and the
+  /// recovery of a gate needs the member that started the run.
+  var interruptedWorkflowPanes: [(missionID: String, pane: MissionWorkflowPane)] = []
   /// The agents that this launch found live: they stopped when the previous app process ended.
   private(set) var stoppedAgents: [String] = []
 
@@ -385,7 +388,9 @@ final class CoordinationStore {
     let assignment: Int
     let agentID: String?
     /// The command that brings the holder back, when it is a member of a Mission.
-    var assignCommand: String?
+    var resumeCommand: String?
+    /// The name of the holder, when it starts now and continues the task. The giver has nothing to do.
+    var startingMember: String?
   }
 
   /// Shared by the recovery digest and both counts. A workflow step or a legacy task
@@ -419,7 +424,10 @@ final class CoordinationStore {
   }
 
   /// An interruption needs the giver's attention even when the giver did not ask for result notifications.
-  func interruptedTasks(givenBy agentID: String) throws -> [InterruptedTask] {
+  /// `isResuming` says if an agent with a pane still starts. The store sees only that it has the pane.
+  func interruptedTasks(
+    givenBy agentID: String, isResuming: (String) -> Bool = { _ in false }
+  ) throws -> [InterruptedTask] {
     try database.run(
       """
       SELECT id, json_extract(binding, '$.task.assignment'), COALESCE(json_extract(binding, '$.agent_id'), '')
@@ -427,12 +435,16 @@ final class CoordinationStore {
       WHERE \(Self.interruptedTask) AND json_extract(binding, '$.task.giverAgentID') = ?
       ORDER BY rowid
       """, [agentID]
-    ).map { row in
+    ).compactMap { row in
       guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
       let agentID = row[2].isEmpty ? nil : row[2]
+      let member = try agentID.flatMap(missionMember)
+      if let member, !member.isAway {
+        guard member.state == .starting || agentID.map(isResuming) == true else { return nil }
+        return InterruptedTask(id: row[0], assignment: assignment, agentID: agentID, startingMember: member.name)
+      }
       return InterruptedTask(
-        id: row[0], assignment: assignment, agentID: agentID,
-        assignCommand: try agentID.flatMap(missionMember)?.assignCommand)
+        id: row[0], assignment: assignment, agentID: agentID, resumeCommand: member?.resumeCommand)
     }
   }
 

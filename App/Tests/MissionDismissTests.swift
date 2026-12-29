@@ -212,6 +212,7 @@ struct MissionDismissTests {
     let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
     let error = await team.run(back, from: lead).error
     #expect(error?.code == (isFull ? CLIErrorCode.messageQueueFull : CLIErrorCode.taskHolderGone))
+    #expect(isFull || error?.message.contains("no confirmed session") == true)
     #expect(try team.tasks(mission) == before)
   }
 

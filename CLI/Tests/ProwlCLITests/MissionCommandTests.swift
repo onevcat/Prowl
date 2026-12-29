@@ -176,6 +176,64 @@ final class MissionCommandTests: XCTestCase {
         .contains("The person closed the Mission m1. Its open work is cancelled."))
   }
 
+  func testAResumedTreeIsReadable() {
+    let gone =
+      "The parent agent is gone, so results and questions wait for it. To bring it back: prowl mission resume m1. "
+      + "The person can also decide on a result with prowl task accept or prowl task return."
+    XCTAssertEqual(
+      OutputRenderer.missionResumeText(resumedTree),
+      """
+      coordinator a9: did not start. No session
+      m1  Work (running)
+        lead: resumed, pane \(assigned.target.pane.id), open tasks: b1
+        dev-1: new session, because the last one cannot continue, pane \(assigned.target.pane.id)
+        dev-2: gone. No work
+        \(gone)
+      m2  Other (interrupted)
+        Nothing started here. The worktree is not available.
+      """)
+    XCTAssertTrue(
+      OutputRenderer.missionStatusText(.init(missions: [mission(parent: "a9", isGone: true)])).contains(gone))
+    // `mission resume` refuses a closed Mission.
+    let closed = mission(parent: "a9", isGone: true, state: .closed)
+    XCTAssertFalse(OutputRenderer.missionStatusText(.init(missions: [closed])).contains("mission resume"))
+  }
+
+  func testAFailedResumeShowsTheWholeResult() throws {
+    let error = CommandError(code: "X", message: "No lead.", details: try RawJSON(encoding: resumedTree))
+    XCTAssertEqual(
+      OutputRenderer.errorText(error, command: "mission.resume"),
+      "error [X]: No lead.\n" + OutputRenderer.missionResumeText(resumedTree))
+  }
+
+  func testAnInterruptedMissionNamesTheCommand() {
+    func text(_ summary: MissionSummaryState, isGone: Bool = false) -> String {
+      let mission = mission(parent: "a9", isGone: isGone, state: .interrupted, summary: summary)
+      return OutputRenderer.missionStatusText(.init(missions: [mission]))
+    }
+    XCTAssertTrue(text(.problem).contains("To bring back its sessions: prowl mission resume m1"))
+    // Its lead starts already.
+    XCTAssertFalse(text(.running).contains("mission resume"))
+    XCTAssertEqual(text(.problem, isGone: true).components(separatedBy: "mission resume").count, 2)
+  }
+
+  private var resumedTree: MissionResumePayload {
+    .init(
+      mission: "m1", coordinator: .init(agentID: "a9", result: .failed, problem: "No session"),
+      missions: [
+        .init(
+          id: "m1", name: "Work", state: .running, parent: .init(agentID: "a9", isGone: true),
+          members: [
+            .init(name: "lead", result: .resumed, target: assigned.target, continued: ["b1"]),
+            .init(name: "dev-1", result: .newSession, target: assigned.target),
+            .init(name: "dev-2", result: .gone, problem: "No work"),
+          ]),
+        .init(
+          id: "m2", name: "Other", state: .interrupted, parent: .init(agentID: "a1"), members: [],
+          problem: "The worktree is not available."),
+      ])
+  }
+
   private var reopened: MissionReopenPayload {
     .init(
       mission: "m1",
@@ -209,7 +267,7 @@ final class MissionCommandTests: XCTestCase {
       ),
       (.message(.init(kind: .question, approval: true, task: "t", text: "Which one?")), "mission.report"),
       (.reply(.init(id: "q", text: "Blue")), "mission.reply"), (.close(id: "m1"), "mission.close"),
-      (.reopen(id: "m1"), "mission.reopen"),
+      (.reopen(id: "m1"), "mission.reopen"), (.resume(id: "m1"), "mission.resume"),
     ] {
       let data = try JSONEncoder().encode(CommandEnvelope(output: .json, command: .mission(input)))
       let command = try JSONDecoder().decode(CommandEnvelope.self, from: data).command
@@ -233,6 +291,7 @@ final class MissionCommandTests: XCTestCase {
         workflow role reviewer: starting, run r2
         brief b1: accepted, lead, assignment 2, submission 3
         task t1: pending, assignment 1
+        task t2: interrupted, dev-1, assignment 1 (the member starts again and continues it, do not give it again)
         progress (2026-12-28T00:00:00.000Z): Half
       """)
     XCTAssertTrue(
@@ -277,6 +336,14 @@ final class MissionCommandTests: XCTestCase {
       XCTAssertFalse(try schema.validate(instance: wrong).isValid)
     }
     let pause = MissionStatusPause(all: true, individual: .person, waitingReports: 2, reason: "Both pauses apply.")
+    let tree = try encoded("mission.resume", resumedTree)
+    let value = String(decoding: try JSONEncoder().encode(pause), as: UTF8.self)
+    let heldTree = tree.replacingOccurrences(of: #""members":["#, with: "\"pause\":\(value),\"members\":[")
+    XCTAssertNotEqual(tree, heldTree)
+    XCTAssertTrue(try schema.validate(instance: heldTree).isValid)
+    let answer = try JSONDecoder().decode(CommandResponse.self, from: Data(heldTree.utf8))
+    let decoded = try XCTUnwrap(answer.data).decode(as: MissionResumePayload.self)
+    XCTAssertTrue(OutputRenderer.missionResumeText(decoded).contains(pause.reason))
     let held = MissionReopenPayload(mission: reopened.mission, members: reopened.members, pause: pause)
     let heldText = OutputRenderer.missionReopenText(held)
     XCTAssertTrue(heldText.contains(pause.reason))
@@ -329,7 +396,8 @@ final class MissionCommandTests: XCTestCase {
       try encoded("mission.dismiss", dismissed), try encoded("mission.report", reported),
       try encoded("mission.card", MissionCardPayload(mission: "m1", member: "lead", text: "You are lead")),
       try encoded("mission.close", MissionClosePayload(mission: "m1", panes: ["p1"], replayed: false)),
-      try encoded("mission.reopen", reopened),
+      try encoded("mission.reopen", reopened), try encoded("mission.resume", resumedTree),
+      try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: "a9", isGone: true)])),
       try encoded("mission.report", MissionMessagePayload(mission: "m1")),
       try encoded("mission.report", MissionMessagePayload(mission: "m1", question: question)),
       try encoded("mission.reply", question), try encoded("inbox", InboxListPayload(items: [item, progress])),
@@ -350,10 +418,13 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: text).isValid)
   }
 
-  private func mission(parent: String?, pause: MissionStatusPause? = nil) -> MissionStatus {
+  private func mission(
+    parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
+    pause: MissionStatusPause? = nil
+  ) -> MissionStatus {
     MissionStatus(
-      id: "m1", name: "Work\u{1b}", state: .running, created: "2026-12-28T00:00:00.000Z",
-      worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent),
+      id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
+      worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent, isGone: isGone),
       seats: [.init(name: "lead", profileID: "x"), .init(name: "dev", profileID: "y")],
       members: [
         .init(name: "lead", seat: "lead", lead: true, state: .live, agentID: "a1", paneID: "p1"),
@@ -362,13 +433,16 @@ final class MissionCommandTests: XCTestCase {
       tasks: [
         .init(id: "b1", brief: true, member: "lead", state: .completed, assignment: 2, submission: 3, decision: .accepted),
         .init(id: "t1", brief: false, member: nil, state: .pending, assignment: 1, submission: nil, decision: nil),
+        .init(
+          id: "t2", brief: false, member: "dev-1", state: .interrupted, isResuming: true, assignment: 1,
+          submission: nil, decision: nil),
       ],
       progress: .init(time: "2026-12-28T00:00:00.000Z", text: "Half"),
       workflowPanes: [
         .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
       ],
-      summary: .init(state: .needsYou, reason: "The lead asks for your approval."),
+      summary: .init(state: summary, reason: "The lead asks for your approval."),
       needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")], pause: pause)
   }
 

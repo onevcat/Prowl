@@ -74,6 +74,9 @@
       "$ref": "#/$defs/missionReopenResponse"
     },
     {
+      "$ref": "#/$defs/missionResumeResponse"
+    },
+    {
       "$ref": "#/$defs/messageResponse"
     },
     {
@@ -4008,6 +4011,7 @@
             "accepted",
             "moved",
             "member_gone",
+            "member_new_session",
             "result_void",
             "progress",
             "mission_closed"
@@ -4412,36 +4416,7 @@
           }
         },
         "parent": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "kind"
-              ],
-              "properties": {
-                "kind": {
-                  "const": "person"
-                }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "kind",
-                "agent_id"
-              ],
-              "properties": {
-                "kind": {
-                  "const": "agent"
-                },
-                "agent_id": {
-                  "type": "string"
-                }
-              }
-            }
-          ]
+          "$ref": "#/$defs/missionParent"
         },
         "summary": {
           "type": "object",
@@ -4606,6 +4581,9 @@
                   "gone",
                   "abandoned"
                 ]
+              },
+              "resuming": {
+                "const": true
               },
               "assignment": {
                 "type": "integer",
@@ -5032,6 +5010,164 @@
               },
               "target": {
                 "$ref": "#/$defs/target"
+              },
+              "problem": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/missionWarning"
+          }
+        }
+      }
+    },
+    "missionParent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "person"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "agent_id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "agent_id": {
+              "type": "string"
+            },
+            "gone": {
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "missionResumeData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mission",
+        "missions",
+        "warnings"
+      ],
+      "properties": {
+        "mission": {
+          "type": "string"
+        },
+        "coordinator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agent_id",
+            "result"
+          ],
+          "properties": {
+            "agent_id": {
+              "type": "string"
+            },
+            "result": {
+              "enum": [
+                "resumed",
+                "waiting",
+                "failed"
+              ]
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "problem": {
+              "type": "string"
+            }
+          }
+        },
+        "missions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "state",
+              "parent",
+              "members"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "running",
+                  "interrupted",
+                  "completed"
+                ]
+              },
+              "parent": {
+                "$ref": "#/$defs/missionParent"
+              },
+              "pause": {
+                "$ref": "#/$defs/missionPause"
+              },
+              "members": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "result",
+                    "continued"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "enum": [
+                        "resumed",
+                        "new_session",
+                        "live",
+                        "waiting",
+                        "gone",
+                        "failed"
+                      ]
+                    },
+                    "target": {
+                      "$ref": "#/$defs/target"
+                    },
+                    "continued": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "problem": {
+                      "type": "string"
+                    }
+                  }
+                }
               },
               "problem": {
                 "type": "string"
@@ -5570,6 +5706,59 @@
             },
             "schema_version": {
               "const": "prowl.cli.mission.reopen.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionResumeResponse": {
+      "description": "Experimental response for prowl mission resume.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.resume"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.resume.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionResumeData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.resume"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.resume.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

@@ -151,7 +151,8 @@ final class TaskCommandHandler: CommandHandler {
     let version = [
       binding?.task.map { "--assignment \($0.assignment)" }, binding?.task?.number.map { "--submission \($0)" },
     ].compactMap(\.self).joined(separator: " ")
-    return "The holder \(member.name) has no session, so nothing changed. Bring it back with "
+    let cause = member.isAway ? "has no session" : "has a pane, but no confirmed session there"
+    return "The holder \(member.name) \(cause), so nothing changed. Bring it back with "
       + "\(member.assignCommand) --resume and return the task again, give the task to a different member with "
       + "prowl task move \(id) \(version) --to <member>, or cancel it with prowl task cancel \(id) \(version)"
   }

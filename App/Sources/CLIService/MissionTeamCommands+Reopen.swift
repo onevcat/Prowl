@@ -10,6 +10,20 @@ extension MissionTeamCommands {
     var target: TabTarget?
     var failure: CommandFailure?
     var warnings: [MissionWarning] = []
+    /// The open tasks that the member took to its session.
+    var continued: [String] = []
+  }
+
+  /// A member that a command starts.
+  struct TeamSeat {
+    let member: MissionMember
+    /// Nil when an earlier resume has a pane and waits there.
+    let place: MissionLaunch?
+    /// It gets a new session, because its last one cannot continue.
+    var isNew = false
+
+    /// The launch that the command waits for.
+    var launchID: String? { place?.id ?? member.launchID }
   }
 
   func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
@@ -29,9 +43,10 @@ extension MissionTeamCommands {
     try store.missionMembers(of: id).forEach(requireNoSession)
     let (opened, places) = try reserveAll(of: mission)
 
-    var starts = await resumeTeam(places, of: opened, context: context)
+    let seats = places.map { TeamSeat(member: $0.member, place: $0.launch) }
+    var starts = await resumeTeam(seats, of: opened, context: context)
     try endReopen(of: id, lead: places[0])
-    try updatePanes(of: &starts, at: places)
+    try updatePanes(of: &starts, at: seats, in: id)
     // A person can change either pause while the native sessions start.
     let pause = try store.pauseStatus(of: opened)
     try requireLead(in: starts, of: id, pause: pause)
@@ -79,40 +94,53 @@ extension MissionTeamCommands {
     }
   }
 
-  /// Continues the sessions of members whose places were reserved together. The first is the lead: the others start
-  /// only when it has a pane, because nobody else gives them work. After that, a failure is only that of its member.
-  func resumeTeam(
-    _ places: [MissionMemberPlace], of mission: MissionRecord, context: CLICommandContext
-  ) async -> [TeamStart] {
-    guard let lead = places.first else { return [] }
-    let first = await start(at: lead, of: mission, context: context)
-    let others = places.dropFirst()
-    guard first.target != nil else {
-      for place in others { store.release(place.launch, pendingWrites: tasks.pendingWrites) }
-      return [first]
+  /// Starts members whose places were reserved together. When the lead is one of them, it is the first: the others
+  /// start only when it has a pane, because nobody else gives them work. After that, a failure is only that of its
+  /// member.
+  func resumeTeam(_ seats: [TeamSeat], of mission: MissionRecord, context: CLICommandContext) async -> [TeamStart] {
+    var starts: [TeamStart] = []
+    var others = seats[...]
+    if let lead = seats.first, lead.member.isLead {
+      others = seats.dropFirst()
+      let first = await start(lead, of: mission, context: context)
+      starts = [first]
+      guard first.target != nil else {
+        for place in others.compactMap(\.place) { store.release(place, pendingWrites: tasks.pendingWrites) }
+        return starts
+      }
     }
-    let running = others.map { place in Task { await start(at: place, of: mission, context: context) } }
+    return starts + (await together(others.map { seat in { await self.start(seat, of: mission, context: context) } }))
+  }
+
+  /// Runs all of them at the same time. The results have the order of `work`.
+  func together<Value: Sendable>(_ work: [@MainActor () async -> Value]) async -> [Value] {
+    let running = work.map { item in Task { await item() } }
     return await withTaskCancellationHandler {
-      var starts = [first]
-      for task in running { starts.append(await task.value) }
-      return starts
+      var values: [Value] = []
+      for task in running { values.append(await task.value) }
+      return values
     } onCancel: {
       for task in running { task.cancel() }
     }
   }
 
-  private func start(
-    at place: MissionMemberPlace, of mission: MissionRecord, context: CLICommandContext
-  ) async -> TeamStart {
-    var start = TeamStart(member: place.member.name)
+  private func start(_ seat: TeamSeat, of mission: MissionRecord, context: CLICommandContext) async -> TeamStart {
+    let seated = seat.member
+    var start = TeamStart(member: seated.name)
     do {
-      let payload = try await resume(place.member, of: mission, at: place.launch, context: context)
-      (start.target, start.warnings) = (payload.target, payload.warnings)
+      let payload: MissionAssignPayload
+      if seat.isNew, let place = seat.place, let agentID = seated.agentID {
+        try await settle(seated) { [sessions] in sessions.isSettling(agentID) || sessions.isResuming(agentID) }
+        payload = try await startNew(seated, of: mission, at: place, session: .recovery(agentID: agentID))
+      } else {
+        payload = try await resume(seated, of: mission, at: seat.place, context: context)
+      }
+      (start.target, start.warnings, start.continued) = (payload.target, payload.warnings, payload.continued)
     } catch {
       start.failure = Self.failure(error)
-      store.release(place.launch, onlyUnstarted: true, pendingWrites: tasks.pendingWrites)
-      let member = try? store.missionMembers(of: mission.id).first { $0.id == place.member.id }
-      if let member, member.state == .live, member.launchID == place.launch.id {
+      if let place = seat.place { store.release(place, onlyUnstarted: true, pendingWrites: tasks.pendingWrites) }
+      let member = try? store.missionMembers(of: mission.id).first { $0.id == seated.id }
+      if let member, member.state == .live, member.launchID == seat.launchID {
         start.target = member.pane.flatMap(environment.resolvePane).map(TabTarget.init)
       }
     }
@@ -140,12 +168,11 @@ extension MissionTeamCommands {
   }
 
   /// The pane of a member can close, or a new session can replace it, while the command waits for the others.
-  private func updatePanes(of starts: inout [TeamStart], at places: [MissionMemberPlace]) throws {
-    guard let missionID = places.first?.launch.missionID else { return }
+  func updatePanes(of starts: inout [TeamStart], at seats: [TeamSeat], in missionID: String) throws {
     let members = try store.missionMembers(of: missionID)
-    for (index, place) in zip(starts.indices, places) {
-      let member = members.first { $0.id == place.member.id }
-      if let member, member.launchID == place.launch.id, member.state == .live { continue }
+    for (index, seat) in zip(starts.indices, seats) {
+      let member = members.first { $0.id == seat.member.id }
+      if let member, member.launchID == seat.launchID, member.state == .live { continue }
       let isReplaced = member?.state == .live
       guard isReplaced || starts[index].target != nil else { continue }
       starts[index].target = isReplaced ? member?.pane.flatMap(environment.resolvePane).map(TabTarget.init) : nil
@@ -154,7 +181,7 @@ extension MissionTeamCommands {
         ? nil
         : CommandFailure(
           CLIErrorCode.missionMemberUnavailable,
-          "The \(index == 0 ? "lead" : "member") started, but its pane closed or its agent ended.")
+          "The \(seat.member.isLead ? "lead" : "member") started, but its pane closed or its agent ended.")
     }
   }
 

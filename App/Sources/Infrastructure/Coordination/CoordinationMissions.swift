@@ -2,7 +2,7 @@ import Foundation
 import ProwlCLIShared
 
 /// The JSON `body` of a `missions` row of the kind `team`. The body of a coordinator is empty.
-nonisolated private struct MissionBody: Codable {
+nonisolated private struct MissionBody: Codable, Equatable {
   let name: String
   let worktree: MissionWorktree
   let seats: [MissionSeat]
@@ -13,6 +13,8 @@ nonisolated private struct MissionBody: Codable {
   var dismissed: [String]?
   /// The IDs of the members that ran at the last close. A reopen starts only them and the lead.
   var membersAtClose: [String]?
+  /// The IDs of the members that ran at the last quit and did not get a pane after it.
+  var membersAtQuit: [String]?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -148,6 +150,10 @@ extension CoordinationStore {
       {
         try event("member.gone", id: row[0], actor: actor)
       }
+      try saveMembersAtQuit()
+      interruptedWorkflowPanes = try openMissions().flatMap { mission in
+        try missionWorkflowPanes(of: mission.id).map { (mission.id, $0.pane) }
+      }
       try database.run("DELETE FROM mission_panes")
       try database.run("DELETE FROM mission_members WHERE agent_id = ''")
       for row in try database.run(
@@ -163,15 +169,23 @@ extension CoordinationStore {
 
   /// Reserves all places or none.
   func reserve(_ places: [MissionPlace], in missionID: String) throws -> [MissionLaunch] {
-    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
-    try MissionMachine(state: mission.state).admitLaunch()
-    // Recovery can restore sessions, but cannot add a new member or role.
-    for place in places {
-      if case .relaunch = place { continue }
-      try pauses.checkLaunch(in: missionID)
-    }
+    try reserve([(missionID, places)])
+  }
+
+  /// Reserves all places of all Missions or none.
+  func reserve(_ teams: [(missionID: String, places: [MissionPlace])]) throws -> [MissionLaunch] {
     var launches: [MissionLaunch] = []
-    try database.transaction { launches = try insertPlaces(places, in: mission) }
+    try database.transaction {
+      for team in teams {
+        guard let mission = try mission(id: team.missionID) else { throw MissionRefusal.notFound }
+        try MissionMachine(state: mission.state).admitLaunch()
+        for place in team.places {
+          if case .relaunch = place { continue }
+          try pauses.checkLaunch(in: mission.id)
+        }
+        launches += try insertPlaces(team.places, in: mission)
+      }
+    }
     return launches
   }
 
@@ -282,20 +296,25 @@ extension CoordinationStore {
   ) throws {
     guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launchID]) == [["live"]] else { return }
     let notices = notifies ? try memberID.map { try memberGoneNotices(memberID: $0, reason: reason) } ?? [] : []
+    try send(notices, actor: reason.actor) {
+      try database.run("UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live'", [launchID])
+      try requireChange()
+      if let memberID { try event("member.gone", id: memberID, actor: reason.actor) }
+    }
+  }
+
+  /// Each text is a file. All notices commit together with `change`.
+  func send(_ notices: [TaskNotice], actor: String, with change: () throws -> Void = {}) throws {
     let files = notices.map { (notice: $0, name: UUID().uuidString) }
-    // Each text is a file, and all notices commit with the end of the launch.
     func commit(_ remaining: ArraySlice<(notice: TaskNotice, name: String)>) throws {
       if let next = remaining.first {
         try stageBody(next.notice.body, name: next.name) { try commit(remaining.dropFirst()) }
         return
       }
       try database.transaction {
-        try database.run("UPDATE mission_panes SET state = 'ended' WHERE id = ? AND state = 'live'", [launchID])
-        try requireChange()
-        guard let memberID else { return }
-        try event("member.gone", id: memberID, actor: reason.actor)
+        try change()
         for (notice, name) in files {
-          try insertInbox(notice.item, for: notice.recipient, name: name, actor: reason.actor)
+          try insertInbox(notice.item, for: notice.recipient, name: name, actor: actor)
         }
       }
     }
@@ -313,17 +332,47 @@ extension CoordinationStore {
     }
   }
 
+  /// The member has a pane or is dismissed, so a resume of the Mission does not start it.
   private func setDismissed(_ isDismissed: Bool, memberID: String, of missionID: String) throws {
+    try updateBody(of: missionID) { body in
+      let others = (body.dismissed ?? []).filter { $0 != memberID }
+      let next = isDismissed ? others + [memberID] : others
+      body.dismissed = next.isEmpty ? nil : next
+      let waiting = (body.membersAtQuit ?? []).filter { $0 != memberID }
+      body.membersAtQuit = waiting.isEmpty ? nil : waiting
+    }
+  }
+
+  private func updateBody(of missionID: String, _ change: (inout MissionBody) -> Void) throws {
     guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [missionID]).first else {
       throw MissionRefusal.notFound
     }
-    var body = try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8))
-    let others = (body.dismissed ?? []).filter { $0 != memberID }
-    let next = isDismissed ? others + [memberID] : others
-    guard next != body.dismissed ?? [] else { return }
-    body.dismissed = next.isEmpty ? nil : next
-    guard let text = String(data: try JSONEncoder().encode(body), encoding: .utf8) else { throw Failure.invalidRecord }
+    let body = try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8))
+    var next = body
+    change(&next)
+    guard next != body else { return }
+    guard let text = String(data: try JSONEncoder().encode(next), encoding: .utf8) else { throw Failure.invalidRecord }
     try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
+  }
+
+  /// Also a member that was starting again. One that did not come back since the quit before stays in the list.
+  private func saveMembersAtQuit() throws {
+    let rows = try database.run(
+      """
+      SELECT p.mission_id, p.member_id FROM mission_panes p JOIN mission_members m ON m.id = p.member_id
+      WHERE m.agent_id != '' AND p.state != 'ended' ORDER BY m.rowid
+      """)
+    for (missionID, members) in Dictionary(grouping: rows, by: { $0[0] }) {
+      try keepForResume(members.map { $0[1] }, of: missionID)
+    }
+  }
+
+  /// The next resume of the Mission starts these members.
+  func keepForResume(_ members: [String], of missionID: String) throws {
+    try updateBody(of: missionID) { body in
+      let saved = body.membersAtQuit ?? []
+      body.membersAtQuit = saved + members.filter { !saved.contains($0) }
+    }
   }
 
   private func requireLivePlace() throws {
@@ -462,7 +511,7 @@ extension CoordinationStore {
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
         worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true,
-        membersAtClose: body.membersAtClose ?? [])
+        membersAtClose: body.membersAtClose ?? [], membersAtQuit: body.membersAtQuit ?? [])
     }
   }
 

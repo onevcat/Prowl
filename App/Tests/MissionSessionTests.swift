@@ -271,6 +271,18 @@ struct MissionSessionTests {
     #expect(try await team.reopen("dev-1", .new, from: lead).continued == [task])
   }
 
+  @Test func aWorktreeThatVanishesBeforeANewSessionGivesThePlaceBack() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let folder = URL(filePath: try #require(try team.store.mission(id: setup.mission)).worktree.path)
+    team.duringSettle = { try? FileManager.default.removeItem(at: folder) }
+    let launches = team.launches.count
+    #expect(await team.run(.assign(.init(target: "dev-1", session: .new)), from: lead).error != nil)
+    #expect(team.launches.count == launches)
+    #expect(try team.store.missionMembers(of: setup.mission).last?.state == .gone)
+  }
+
   @Test func aRuntimeWithoutAResumeKeepsTheTaskForANewSession() async throws {
     let setup = try await makeTeam(runtime: .pi)
     let (team, lead) = (setup.team, setup.lead)
@@ -358,7 +370,8 @@ struct MissionSessionTests {
       + "or prowl task fail \(task) --assignment 1 --summary \"<reason>\"."
     let read = "[Prowl] Run prowl inbox read q1."
     // The line of the other agent is the one of the released version.
-    let parts = (isMember ? [read, work] : [work, read]) + ["[Prowl] Still open: Answer question q1."]
+    let goOn = "[Prowl] This work was interrupted. Look at the parts that exist, and then continue."
+    let parts = (isMember ? [read, work, goOn] : [work, read]) + ["[Prowl] Still open: Answer question q1."]
     #expect(lines.first == parts.joined(separator: " "))
   }
 
