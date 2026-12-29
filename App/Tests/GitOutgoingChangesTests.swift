@@ -66,6 +66,39 @@ struct GitOutgoingChangesTests {
     )
   }
 
+  @Test func mergeRequestBaseResolvesNestedGroupRemoteOnTheSSHHost() async throws {
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        let stdout =
+          if arguments.contains("get-url") {
+            arguments.last == "origin"
+              ? "git@ssh.example:fork/app.git\n" : "git@ssh.example:group/sub/app.git\n"
+          } else if arguments.contains("remote") {
+            "origin\nupstream\n"
+          } else {
+            "0123456789abcdef\n"
+          }
+        return ShellOutput(stdout: stdout, stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let hosts = GitlabHosts([GitlabHost(host: "git.example", sshHost: "ssh.example")])
+
+    let resolution = try await GitlabHosts.$current.withValue(hosts) {
+      try await GitClient(shell: shell).outgoingBaseResolution(
+        pullRequest: GitPullRequestBase(
+          url: "https://git.example/group/sub/app/-/merge_requests/42",
+          baseRefName: "main"
+        ),
+        configuredBaseRef: nil,
+        in: URL(fileURLWithPath: "/tmp/repo")
+      )
+    }
+
+    #expect(resolution.ref == "refs/remotes/upstream/main")
+    #expect(resolution.source == .pullRequest)
+  }
+
   @Test func pullRequestBaseErrorsWhenNoRemoteMatchesInsteadOfFallingBackToOrigin() async {
     let shell = ShellClient(
       run: { _, arguments, _ in

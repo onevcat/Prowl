@@ -98,12 +98,17 @@ Repositories on gitlab.com or a self-managed GitLab show their merge requests in
 the same places, with the same actions. Everything above about pull requests
 applies, with these differences:
 
-- The **`glab` CLI** must be installed and signed in (`glab auth login`, with
+- The **`glab` CLI** 1.122.0 or later must be installed and signed in (`glab auth login`, with
   `--hostname <host>` for a self-managed GitLab). Prowl treats exactly the hosts
   for which `glab` has a token as GitLab, so the host name can be anything. Without
   `glab`, GitLab repositories have no merge request status. `gh` is not needed.
-- Settings → **GitHub** → **GitLab CLI** lists those hosts. After you sign in to
-  another host while Prowl runs, open this page once so that Prowl finds it.
+- Settings → **GitHub** → **GitLab CLI** lists those hosts, or says that `glab` is
+  missing, too old, or not signed in. After you install `glab` or sign in to another
+  host while Prowl runs, open this page once so that Prowl finds it. If you use only
+  `glab` and install `gh` later, open this page too.
+- `glab` contacts every configured host when Prowl starts. GitHub pull requests do not
+  wait for it, but merge requests show only after all hosts answered or timed out (30
+  seconds for each host).
 - `githubIntegrationEnabled`, `fetchPullRequestState`, and the merge strategy also
   apply to GitLab. `githubAccountOverride` does not.
 - **CI status** counts the head pipeline as one check. The selected worktree lists
@@ -114,8 +119,8 @@ applies, with these differences:
   **Copy CI Failure Logs** copies the logs of its failed jobs, but not those of
   child pipelines. Both need a source branch in the same project, not in a fork.
 - The rate-limit handling below is only for GitHub.
-- The host in the git remote must be the host of the GitLab web address, on the
-  default HTTPS port.
+- The host in the git remote must be the host of the GitLab web address, or the
+  `ssh_host` set for it in `glab`. The web address must use the default HTTPS port.
 
 ## Which pull requests a refresh asks about
 

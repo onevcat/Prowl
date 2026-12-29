@@ -3,6 +3,7 @@
 ## What was done
 
 - 2026-12-29: implemented as planned, on branch `feat/gitlab-integration`.
+- 2026-12-29: changes from the review of #1372; see the amendment in the plan.
 
 ## Key files
 
@@ -23,5 +24,12 @@
 - `glab mr merge` schedules an auto-merge by default; Prowl passes `--auto-merge=false`.
 - A pipeline retry and job logs use the target project's path, so they do not reach the pipeline of a
   fork.
-- `GitlabHosts` fills on the first availability check. A label that was detected before that shows
-  **Code Host** for a host without "gitlab" in its name until the next repository reload.
+- `glab` 1.121.0 answers "Unknown flag: --output" to the host query; 1.122.0 is the first that has it.
+  `mr merge --auto-merge` is older (1.31.0).
+- `glab auth status --all` asks the hosts one after another, with a timeout of 30 seconds each, and prints
+  nothing before the last one. Do not make GitHub work wait for it.
+- A `glab` or `gh` that was not found is not looked up again on each refresh. **Settings → GitHub** checks
+  `glab` again; the next availability check does so for `gh`.
+- `GitlabHosts` is a task-local, so a test binds its own set instead of changing the app's.
+- `gitlabHostsFound` runs only for the first hosts. A host added later through Settings gets its merge
+  requests with the next refresh, and its **Open on** label with the next repository reload.

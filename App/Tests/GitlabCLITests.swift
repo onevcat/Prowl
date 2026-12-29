@@ -11,31 +11,34 @@ private actor CallProbe {
   }
 }
 
-// `GitlabHosts` is one set for the process, so these tests run one after another and restore it.
-@Suite(.serialized)
 struct GitlabCLITests {
   private static let host = "git.gitlab-cli-tests.example"
   private static let remote = GithubRemoteInfo(host: host, owner: "group/sub", repo: "app")
 
   private func withHost(_ operation: () async throws -> Void) async rethrows {
-    GitlabHosts.replace(with: [Self.host])
-    defer { GitlabHosts.replace(with: []) }
-    try await operation()
+    try await GitlabHosts.$current.withValue(GitlabHosts([GitlabHost(host: Self.host)])) {
+      try await operation()
+    }
   }
 
   private func client(
     probe: CallProbe = CallProbe(),
+    installed: Set<String> = ["gh", "glab"],
     respond: @escaping @Sendable ([String]) throws -> String
   ) -> GithubCLIClient {
     let shell = ShellClient(
-      run: { _, arguments, _ in ShellOutput(stdout: "/usr/bin/\(arguments[0])", stderr: "", exitCode: 0) },
+      run: { _, arguments, _ in
+        ShellOutput(stdout: installed.contains(arguments[0]) ? "/usr/bin/\(arguments[0])" : "", stderr: "", exitCode: 0)
+      },
       runLoginImpl: { executableURL, arguments, _, _ in
         let call = [executableURL.lastPathComponent] + arguments
         await probe.record(call)
+        guard call[0] != "which" else { return ShellOutput(stdout: "", stderr: "", exitCode: 0) }
         return ShellOutput(stdout: try respond(call), stderr: "", exitCode: 0)
       }
     )
-    return GithubCLIClient.live(shell: shell).routingGitlabHosts(to: GitlabCLI(shell: shell))
+    return GithubCLIClient.live(shell: shell, fallbackExecutableURLs: [])
+      .routingGitlabHosts(to: GitlabCLI(shell: shell, fallbackExecutableURLs: []))
   }
 
   private func mergeRequest(
@@ -62,25 +65,81 @@ struct GitlabCLITests {
     """
   }
 
-  @Test func hostsWithATokenAreGitlabEvenWhenGlabReportsAnError() async {
-    defer { GitlabHosts.replace(with: []) }
-    let client = client { call in
-      guard call.first == "glab" else { return "" }
-      throw ShellClientError(
-        command: "glab",
-        stdout: """
-          {"hosts":[{"host":"Git.Custom.example","state":"error","token_source":"keyring"},
-          {"host":"gitlab.com","state":"error","token_source":"none"}]}
-          """,
-        stderr: "",
-        exitCode: 1
-      )
-    }
+  nonisolated private static let hostList = """
+    {"hosts":[{"host":"Git.Custom.example","state":"error","token_source":"keyring","ssh_host":"ssh.custom.example"},
+    {"host":"gitlab.com","state":"error","token_source":"none"}]}
+    """
 
-    #expect(CodeHost.from(host: "git.custom.example") == .unknown)
-    #expect(await client.isAvailable())
-    #expect(CodeHost.from(host: "git.custom.example") == .gitlab)
-    #expect(!GitlabHosts.contains("gitlab.com"))
+  nonisolated private static func failure(stdout: String = "", stderr: String = "") -> ShellClientError {
+    ShellClientError(command: "glab", stdout: stdout, stderr: stderr, exitCode: 1)
+  }
+
+  @Test func hostsWithATokenAreGitlabEvenWhenGlabReportsAnError() async {
+    let client = client { _ in throw Self.failure(stdout: Self.hostList) }
+    await GitlabHosts.$current.withValue(GitlabHosts()) {
+      #expect(CodeHost.from(host: "git.custom.example") == .unknown)
+      #expect(await client.gitlabStatus() == .signedIn(["Git.Custom.example"]))
+      #expect(CodeHost.from(host: "git.custom.example") == .gitlab)
+      #expect(!GitlabHosts.contains("gitlab.com"))
+      // `glab` gets the host as it spells it, also for a remote on the SSH host.
+      let remote = GithubRemoteInfo(host: "Git.Custom.example", owner: "group", repo: "app")
+      #expect(GitClient.parseGithubRemoteInfo("https://git.custom.example/group/app.git") == remote)
+      #expect(GitClient.parseGithubRemoteInfo("git@ssh.custom.example:group/app.git") == remote)
+    }
+  }
+
+  @Test func githubAvailabilityDoesNotAskGlab() async {
+    let probe = CallProbe()
+    let client = client(probe: probe) { _ in Self.hostList }
+    await GitlabHosts.$current.withValue(GitlabHosts()) {
+      #expect(await client.isAvailable())
+      #expect(await probe.calls == [["gh", "--version"]])
+      #expect(await client.loadGitlabHosts())
+      #expect(await !client.loadGitlabHosts())
+      #expect(await probe.calls.count == 2)
+    }
+  }
+
+  @Test func onlyGlabMakesTheIntegrationAvailableWithoutLookingForGhAgain() async {
+    let probe = CallProbe()
+    let client = client(probe: probe, installed: ["glab"]) { _ in Self.hostList }
+    await GitlabHosts.$current.withValue(GitlabHosts()) {
+      #expect(await client.isAvailable())
+      let calls = await probe.calls
+      await #expect(throws: GithubCLIError.unavailable) {
+        try await client.batchPullRequestsAcrossRepositories("github.com", [], nil)
+      }
+      #expect(await client.resolveRemoteInfo(URL(filePath: "/tmp/repo")) == nil)
+      #expect(await probe.calls == calls)
+    }
+  }
+
+  @Test func missingGlabIsLookedUpAgainOnlyForTheStatus() async {
+    let probe = CallProbe()
+    let client = client(probe: probe, installed: ["gh"]) { _ in "" }
+    await GitlabHosts.$current.withValue(GitlabHosts()) {
+      #expect(await !client.loadGitlabHosts())
+      #expect(await !client.loadGitlabHosts())
+      #expect(await probe.calls == [["which", "glab"]])
+      #expect(await client.gitlabStatus() == .notInstalled)
+      #expect(await probe.calls.count == 2)
+    }
+  }
+
+  @Test func statusTellsWhyThereAreNoHosts() async {
+    await GitlabHosts.$current.withValue(GitlabHosts()) {
+      let outdated = client { _ in throw Self.failure(stderr: "  ERROR\n\n  Unknown flag: --output.") }
+      #expect(await outdated.gitlabStatus() == .outdated)
+      let signedOut = client { _ in
+        throw Self.failure(stdout: #"{"hosts":[{"host":"gitlab.com","state":"error","token_source":"none"}]}"#)
+      }
+      #expect(await signedOut.gitlabStatus() == .notAuthenticated)
+      let broken = client { _ in throw Self.failure(stderr: "boom") }
+      guard case .error = await broken.gitlabStatus() else {
+        Issue.record("Expected an error")
+        return
+      }
+    }
   }
 
   @Test func remotesAndMergeRequestURLsKeepNestedGroups() async {
@@ -204,6 +263,7 @@ struct GitlabCLITests {
       let run = try #require(try await client.latestRun(Self.remote, "feat", nil))
       #expect(run.conclusion == "failure")
       #expect(try await client.failedRunLogs(Self.remote, run.databaseId, nil) == "=== test ===\nboom")
+      #expect(try await client.runLogs(Self.remote, run.databaseId, nil).isEmpty)
     }
   }
 }

@@ -4,7 +4,7 @@
 | --- | --- |
 | **Status** | Implemented |
 | **Anchor date** | 2026-12-29 |
-| **Primary PRs** | — |
+| **Primary PRs** | [#1372](https://github.com/onevcat/Prowl/pull/1372) |
 | **Related** | [028-pr-status-tracking](../028-pr-status-tracking/000-plan.md), [039-gh-cli-hardening](../039-gh-cli-hardening/000-plan.md), `docs/components/github-pull-requests.md` |
 
 ## Background
@@ -45,3 +45,8 @@ GitHub (028 lists other code hosts as a non-goal). A GitLab repository only gets
 - Read `glab`'s config file for the hosts: it holds tokens, and its location varies.
 
 ## Amendments
+
+- 2026-12-29 (review of #1372): GitHub availability no longer waits for `glab auth status`, which
+  contacts every host. With `gh` present, the hosts load afterwards, and `gitlabHostsFound` then
+  refreshes the repositories that had no known host. The minimum `glab` is 1.122.0, the first release with
+  `auth status --output json`; Settings tells a missing, outdated, and signed-out `glab` apart.

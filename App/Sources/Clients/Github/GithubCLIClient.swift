@@ -212,7 +212,9 @@ struct GithubCLIClient: Sendable {
   var rateLimitBlocks: @Sendable () async -> AsyncStream<[GithubRateLimitBlock]>
   var retryRateLimitedRequests: @Sendable () async -> Void
   /// Asks `glab` for the GitLab hosts it is signed in to, and remembers them in `GitlabHosts`.
-  var refreshGitlabHosts: @Sendable () async -> [String] = { [] }
+  var gitlabStatus: @Sendable () async -> GitlabCLIStatus = { .notInstalled }
+  /// Does the same only while no host is known, and returns whether that found one.
+  var loadGitlabHosts: @Sendable () async -> Bool = { false }
 }
 
 extension GithubCLIClient: DependencyKey {

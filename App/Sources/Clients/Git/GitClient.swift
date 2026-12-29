@@ -1020,7 +1020,9 @@ struct GitClient {
   nonisolated private static func matches(_ lhs: GitRemoteWebInfo, _ rhs: GitRemoteWebInfo) -> Bool {
     // Pull request URLs use the web transport while remotes commonly use SSH;
     // their ports do not identify different repositories.
-    lhs.host.caseInsensitiveCompare(rhs.host) == .orderedSame
+    // A GitLab instance can also have another host name for SSH.
+    func webHost(_ info: GitRemoteWebInfo) -> String { GitlabHosts.canonicalHost(info.host) ?? info.host }
+    return webHost(lhs).caseInsensitiveCompare(webHost(rhs)) == .orderedSame
       && lhs.repositoryPath.caseInsensitiveCompare(rhs.repositoryPath) == .orderedSame
   }
 

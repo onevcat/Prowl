@@ -1,3 +1,4 @@
+import ComposableArchitecture
 import Foundation
 
 /// Merge requests and pipelines through the `glab` CLI, in the shape of `GithubCLIClient`.
@@ -9,6 +10,7 @@ nonisolated struct GitlabCLI: Sendable {
 
   private let shell: ShellClient
   private let resolver: GithubCLIExecutableResolver
+  private let isMissing = LockIsolated(false)
 
   init(
     shell: ShellClient,
@@ -22,38 +24,51 @@ nonisolated struct GitlabCLI: Sendable {
   // MARK: - Hosts
 
   private struct AuthStatus: Decodable {
-    let hosts: [AuthHost]
+    let hosts: [GitlabHost]
   }
 
-  private struct AuthHost: Decodable {
-    let host: String
-    let tokenSource: String?
-  }
-
-  /// Remembers and returns the hosts that have a token. A host that does not answer right now counts
-  /// too; `glab` exits 1 for it but still prints the list.
-  func refreshHosts() async -> [String] {
+  /// Asks `glab` for its hosts and remembers those that have a token. `glab` contacts every host, up to
+  /// 30 seconds each, so nothing about GitHub may wait for this. A host that does not answer right now
+  /// counts too; `glab` exits 1 for it but still prints the list.
+  func refreshStatus() async -> GitlabCLIStatus {
     do {
       let output: String
       do {
         output = try await launchGh(
           shell: shell, resolver: resolver, arguments: ["auth", "status", "--all", "--output", "json"], repoRoot: nil)
-      } catch let error as ShellClientError {
+      } catch let error as ShellClientError where !error.stdout.isEmpty {
         output = error.stdout
       }
       let decoder = JSONDecoder()
       decoder.keyDecodingStrategy = .convertFromSnakeCase
-      let status = try GithubCLIOutput.decode(AuthStatus.self, from: output, decoder: decoder)
-      let hosts = status.hosts.filter { ($0.tokenSource ?? "none") != "none" }.map(\.host).sorted()
+      let hosts = try GithubCLIOutput.decode(AuthStatus.self, from: output, decoder: decoder).hosts
+        .filter { ($0.tokenSource ?? "none") != "none" }
       GitlabHosts.replace(with: hosts)
-      return hosts
+      isMissing.setValue(false)
+      return hosts.isEmpty ? .notAuthenticated : .signedIn(hosts.map(\.host).sorted())
     } catch GithubCLIError.unavailable {
       GitlabHosts.replace(with: [])
-      return []
+      isMissing.setValue(true)
+      return .notInstalled
     } catch {
+      isMissing.setValue(false)
+      // `glab` before 1.122.0 has no JSON output here.
+      if let error = error as? ShellClientError, error.stderr.localizedCaseInsensitiveContains("unknown flag") {
+        return .outdated
+      }
       Self.logger.warning("Failed to list the GitLab hosts of glab", error: error)
-      return []
+      return .error(error.localizedDescription)
     }
+  }
+
+  /// Returns whether this call found the first hosts. After `glab` was not found, only `refreshStatus`
+  /// looks for it again, because each lookup starts two shells.
+  func loadHostsIfNeeded() async -> Bool {
+    guard GitlabHosts.isEmpty, !isMissing.value else {
+      return false
+    }
+    _ = await refreshStatus()
+    return !GitlabHosts.isEmpty
   }
 
   // MARK: - Merge requests
@@ -246,16 +261,26 @@ extension GithubCLIClient {
   func routingGitlabHosts(to gitlab: GitlabCLI) -> GithubCLIClient {
     let github = self
     var client = self
-    client.refreshGitlabHosts = { await gitlab.refreshHosts() }
+    // With only `glab`, the integration is available, but a refresh of a GitHub repository must not
+    // look for `gh` each time. The next availability check looks for it again.
+    let isGithubMissing = LockIsolated(false)
+    client.gitlabStatus = { await gitlab.refreshStatus() }
+    client.loadGitlabHosts = { await gitlab.loadHostsIfNeeded() }
     client.isAvailable = {
-      async let isGithubAvailable = github.isAvailable()
-      if GitlabHosts.isEmpty {
-        _ = await gitlab.refreshHosts()
+      let isGithubAvailable = await github.isAvailable()
+      isGithubMissing.setValue(!isGithubAvailable)
+      if isGithubAvailable {
+        return true
       }
-      return await isGithubAvailable || !GitlabHosts.isEmpty
+      _ = await gitlab.loadHostsIfNeeded()
+      return !GitlabHosts.isEmpty
+    }
+    client.resolveRemoteInfo = { repositoryRoot in
+      isGithubMissing.value ? nil : await github.resolveRemoteInfo(repositoryRoot)
     }
     client.batchPullRequests = { host, owner, repo, branches, detailBranches, account in
       guard GitlabHosts.contains(host) else {
+        guard !isGithubMissing.value else { throw GithubCLIError.unavailable }
         return try await github.batchPullRequests(host, owner, repo, branches, detailBranches, account)
       }
       let request = CrossRepoPullRequestRequest(
@@ -264,6 +289,7 @@ extension GithubCLIClient {
     }
     client.batchPullRequestsAcrossRepositories = { host, requests, account in
       guard GitlabHosts.contains(host) else {
+        guard !isGithubMissing.value else { throw GithubCLIError.unavailable }
         return try await github.batchPullRequestsAcrossRepositories(host, requests, account)
       }
       return try await gitlab.pullRequests(host: host, requests: requests)
@@ -308,7 +334,8 @@ extension GithubCLIClient {
       guard GitlabHosts.contains(remote.host) else {
         return try await github.runLogs(remote, runID, account)
       }
-      return try await gitlab.failedJobLogs(remote, pipelineID: runID)
+      // The app asks for these when `failedRunLogs` found nothing, and GitLab has no other logs to offer.
+      return ""
     }
     return client
   }
