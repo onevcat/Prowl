@@ -48,6 +48,8 @@ person takes part in it.
 - **A gate that stops for the prompt of its role** is an item in Needs You, and it reports the same prompt. The first of
   the Mission and the gate is the only notification, and the Dock counts one. When the prompt ends but the gate still
   waits for Retry, the item stays with no new notification.
+  The Dock counts the prompt at once, but the item comes when the workflow stops. When only the screen shows the
+  prompt, the workflow waits 30 seconds first.
 - **A pause holds the reminder about a prompt in a gate**, also when a pane of the member is the role. The Dock counts
   the pane, and the item is in the list. When the last pause ends and the prompt is still there, the person gets the one
   notification. The same applies when the person answered the prompt but the gate still waits for Retry: nothing else

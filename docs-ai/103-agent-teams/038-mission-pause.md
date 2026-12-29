@@ -105,7 +105,8 @@ command ends a pause. A session resume does not end one either. The threshold is
 Palette show **End Automatic Pause**. The parent sees whether the person or Prowl paused the child.
 The person gets one Needs You item and one notification per trip, not per member or per retry
 ([032](032-reports-and-needs-you.md#notifications-of-the-person)). Ending the automatic pause clears
-that item. Only the pause of all Missions delays its notification.
+that item. Only the pause of all Missions delays its notification. All texts give the count and the time that the
+wakes took, not the window of the breaker.
 
 If an agent started the Mission, a trip also puts one `mission_paused` item in that agent's inbox.
 The notice and pause commit together. The notice wakes the parent once, not the paused child. It

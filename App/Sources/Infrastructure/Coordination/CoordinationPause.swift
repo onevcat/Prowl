@@ -10,14 +10,6 @@ nonisolated struct MissionWakes: Codable, Equatable {
   #endif
   static let minutes = 60
 
-  static func pauseReason(for name: String) -> String {
-    [
-      String(localized: "Prowl paused “\(name)”."),
-      String(localized: "Prowl woke its agents \(limit) times in \(minutes) minutes without progress."),
-      String(localized: "Check the open tasks before you resume the Mission."),
-    ].joined(separator: " ")
-  }
-
   struct Wake: Codable, Equatable {
     let time: Date
     /// The agent that Prowl woke. Nil in a record of an older version.
@@ -196,7 +188,9 @@ extension CoordinationStore {
     if pauses.all { parts.append(String(localized: "All Missions are paused.")) }
     let automatic = pauses.automatic.contains(mission.id)
     if automatic {
-      parts.append(MissionWakes.pauseReason(for: mission.name))
+      parts.append(String(localized: "Prowl paused “\(mission.name)”."))
+      if let wakes = try wakeCount(in: mission.id) { parts.append(wakes) }
+      parts.append(String(localized: "Check the open tasks before you resume the Mission."))
     } else if individual {
       parts.append(String(localized: "The person paused this Mission."))
     }
@@ -262,25 +256,28 @@ extension CoordinationStore {
 
   /// The person must know what starts again: how often Prowl woke the agents, and who woke whom last.
   private func pauseText(of mission: String) throws -> String {
-    let wakes = try wakes(in: mission)
-    var parts: [String] = []
-    if let first = wakes.first, let last = wakes.last {
-      let minutes = max(1, (last.time.timeIntervalSince(first.time) / 60).rounded(.up))
-      let time = Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .wide))
-      parts.append(String(localized: "Prowl woke its agents \(wakes.count) times in \(time) without progress."))
-      if let agent = try last.agent.flatMap(missionMember(agentID:))?.name {
-        let words =
-          switch try last.obligations.last.flatMap(waker) {
-          case .person: String(localized: "The last time, you woke “\(agent)”.")
-          case .agent(let name): String(localized: "The last time, “\(name)” woke “\(agent)”.")
-          case .prowl: String(localized: "The last time, Prowl woke “\(agent)” with a notice.")
-          case nil: String(localized: "The last time, it woke “\(agent)”.")
-          }
-        parts.append(words)
-      }
+    var parts = [try wakeCount(in: mission)].compactMap(\.self)
+    if let last = try wakes(in: mission).last, let agent = try last.agent.flatMap(missionMember(agentID:))?.name {
+      let words =
+        switch try last.obligations.last.flatMap(waker) {
+        case .person: String(localized: "The last time, you woke “\(agent)”.")
+        case .agent(let name): String(localized: "The last time, “\(name)” woke “\(agent)”.")
+        case .prowl: String(localized: "The last time, Prowl woke “\(agent)” with a notice.")
+        case nil: String(localized: "The last time, it woke “\(agent)”.")
+        }
+      parts.append(words)
     }
     parts.append(String(localized: "Check the open tasks before you continue the Mission."))
     return parts.joined(separator: " ")
+  }
+
+  /// The time is the one that the wakes took, not the window of the breaker.
+  private func wakeCount(in mission: String) throws -> String? {
+    let wakes = try wakes(in: mission)
+    guard let first = wakes.first, let last = wakes.last else { return nil }
+    let minutes = max(1, (last.time.timeIntervalSince(first.time) / 60).rounded(.up))
+    let time = Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .wide))
+    return String(localized: "Prowl woke its agents \(wakes.count) times in \(time) without progress.")
   }
 
   private enum Waker {

@@ -41,7 +41,7 @@ struct MissionWakeTests {
     #expect(team.store.pauses.holds(mission))
     let current = try #require(try team.store.mission(id: mission))
     let pause = try #require(try team.store.pauseStatus(of: current))
-    #expect(pause.reason.contains(current.name) && pause.reason.contains("20") && pause.reason.contains("60"))
+    #expect(pause.reason.contains(current.name) && pause.reason.contains("20") && pause.reason.contains("in 1 minute"))
     #expect(pause.reason.contains("Active Agents"))
     #expect(pause.reason.contains("One inbox item is waiting"))
     try team.store.setPaused(false, missionID: mission)
@@ -71,6 +71,9 @@ struct MissionWakeTests {
     list.refresh()
     let item = try #require(list.items.first)
     #expect(item.kind == .paused && item.agentID == lead && item.missionID == mission)
+    let record = try #require(try team.store.mission(id: mission))
+    // The sidebar and the CLI show the same numbers.
+    #expect(try team.store.pauseStatus(of: record)?.reason.contains("20 times in 3 minutes") == true)
     #expect(item.text.contains("20 times in 3 minutes") && item.text.contains("“Codex” woke “lead”"))
     #expect(new == (isHeld ? [] : [item.id]))
     try team.store.setPaused(false)

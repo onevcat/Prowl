@@ -2557,7 +2557,7 @@ class MissionReplay(InboxCommands):
             sender, receiver = receiver, sender
         pause = detail["pause"]
         require(pause["individual"] == "automatic" and not pause["all"], pause)
-        require(detail["name"] in pause["reason"] and "4 times in 60 minutes" in pause["reason"], pause)
+        require(detail["name"] in pause["reason"] and "4 times in 1 minute without" in pause["reason"], pause)
         require(detail["summary"]["state"] == "problem" and detail["summary"]["reason"].startswith(pause["reason"]),
                 detail)
         text, args = self.attempt(sender, "message", receiver)
