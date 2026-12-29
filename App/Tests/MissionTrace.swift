@@ -448,9 +448,14 @@ private final class MissionTracePlayer {
       #expect(try team.store.mission(id: mission)?.state == (settled ? state : .interrupted))
       #expect(try team.store.missionMembers(of: mission).map(\.state) == members)
       #expect(try team.store.needsYou() == needsYou)
-      let expected: MissionSummaryState =
-        needsYou.contains { $0.missionID == mission } ? .needsYou : state == .completed ? .completed : .problem
-      #expect(try summary()?.first == expected.rawValue)
+      let expected: MissionSummaryState? =
+        switch state {
+        case .closed: nil
+        case _ where needsYou.contains { $0.missionID == mission }: .needsYou
+        case .completed: .completed
+        default: .problem
+        }
+      #expect(try summary()?.first == expected?.rawValue)
       let after = try team.tasks(mission)
       #expect(after.map(\.id) == before.map(\.id))
       for (old, new) in zip(before, after) {

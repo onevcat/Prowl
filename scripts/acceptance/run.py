@@ -1879,6 +1879,8 @@ def validate_mission(case):
         require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
     require(events == case["events"], events)
+    # Nothing changes in a closed Mission, so it has no summary.
+    require(("summary" in case) == (events[-1] != ["mission.closed", "mission"]), "A summary is for an open Mission")
 
 
 class MissionReplay(InboxCommands):
@@ -2477,13 +2479,13 @@ class MissionReplay(InboxCommands):
             self.end_turns()
 
             def summary():
-                found = self.status()["summary"]
-                return [found["state"], found["reason"]]
+                found = self.status().get("summary")
+                return found and [found["state"], found["reason"]]
 
             try:
-                wait_for("The summary did not settle", lambda: summary() == self.case["summary"])
+                wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
             except TimeoutError:
-                require(False, (summary(), self.case["summary"]))
+                require(False, (summary(), self.case.get("summary")))
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
@@ -2502,8 +2504,11 @@ class MissionReplay(InboxCommands):
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
         require(after["needs_you"] == before["needs_you"], (after, before))
-        state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
-        require(after["summary"]["state"] == state, after)
+        if after["state"] == "closed":
+            require("summary" not in after and not after["needs_you"], after)
+        else:
+            state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
+            require(after["summary"]["state"] == state, after)
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)
