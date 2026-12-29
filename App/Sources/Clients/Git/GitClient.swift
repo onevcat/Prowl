@@ -1006,6 +1006,13 @@ struct GitClient {
     guard let pullRequestInfo = parseRepositoryWebInfo(pullRequestURL) else {
       return nil
     }
+    if let mergeRequest = pullRequestInfo.repositoryPath.firstRange(of: "/-/merge_requests/") {
+      return GitRemoteWebInfo(
+        host: pullRequestInfo.host,
+        repositoryPath: String(pullRequestInfo.repositoryPath[..<mergeRequest.lowerBound]),
+        port: pullRequestInfo.port
+      )
+    }
     let components = pullRequestInfo.repositoryPath.split(separator: "/", omittingEmptySubsequences: true)
     guard components.count >= 4,
       components[2].caseInsensitiveCompare("pull") == .orderedSame
@@ -1022,7 +1029,9 @@ struct GitClient {
   nonisolated private static func matches(_ lhs: GitRemoteWebInfo, _ rhs: GitRemoteWebInfo) -> Bool {
     // Pull request URLs use the web transport while remotes commonly use SSH;
     // their ports do not identify different repositories.
-    lhs.host.caseInsensitiveCompare(rhs.host) == .orderedSame
+    // A GitLab instance can also have another host name for SSH.
+    func webHost(_ info: GitRemoteWebInfo) -> String { GitlabHosts.canonicalHost(info.host) ?? info.host }
+    return webHost(lhs).caseInsensitiveCompare(webHost(rhs)) == .orderedSame
       && lhs.repositoryPath.caseInsensitiveCompare(rhs.repositoryPath) == .orderedSame
   }
 
@@ -1765,6 +1774,9 @@ struct GitClient {
 
   nonisolated private static func parseGithubRemoteInfo(_ remoteWebInfo: GitRemoteWebInfo) -> GithubRemoteInfo? {
     let normalizedHost = remoteWebInfo.host.lowercased()
+    if GitlabHosts.contains(normalizedHost) {
+      return GitlabHosts.remoteInfo(host: remoteWebInfo.host, path: remoteWebInfo.repositoryPath)
+    }
     guard normalizedHost.contains("github") else {
       return nil
     }

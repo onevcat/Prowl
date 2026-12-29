@@ -15,6 +15,7 @@ final class GithubSettingsViewModel {
 
   var state: State = .loading
   var rateLimitBlocks: [GithubRateLimitBlock] = []
+  var gitlabStatus: GitlabCLIStatus?
 
   // The scope of the `gh auth status` call that loads the account list.
   private static let accountListScope = GithubRateLimitRequest(arguments: ["auth", "status"]).scope
@@ -45,6 +46,10 @@ final class GithubSettingsViewModel {
 
   private static func holdsBackAccountList(_ blocks: [GithubRateLimitBlock]) -> Bool {
     blocks.contains { $0.scope == accountListScope }
+  }
+
+  func loadGitlabStatus() async {
+    gitlabStatus = await githubCLI.gitlabStatus()
   }
 
   func load() async {
@@ -187,6 +192,9 @@ struct GithubSettingsView: View {
             }
           }
         }
+        Section("GitLab CLI") {
+          GitlabCLIStatusView(status: viewModel.gitlabStatus)
+        }
         Section("Pull Requests") {
           Picker(selection: $store.pullRequestMergeStrategy) {
             ForEach(PullRequestMergeStrategy.allCases) { strategy in
@@ -228,6 +236,9 @@ struct GithubSettingsView: View {
       await viewModel.load()
     }
     .task {
+      await viewModel.loadGitlabStatus()
+    }
+    .task {
       await viewModel.observeRateLimit()
     }
     .onChange(of: store.githubIntegrationEnabled) { _, _ in
@@ -242,6 +253,53 @@ extension GithubSettingsViewModel.State {
   var isRateLimited: Bool {
     if case .rateLimited = self { return true }
     return false
+  }
+}
+
+private struct GitlabCLIStatusView: View {
+  let status: GitlabCLIStatus?
+
+  var body: some View {
+    switch status {
+    case nil:
+      ProgressView()
+        .controlSize(.small)
+    case .signedIn(let hosts):
+      ForEach(hosts, id: \.self) { host in
+        LabeledContent("Host") {
+          Text(host)
+            .font(.body)
+        }
+      }
+    case .notInstalled:
+      hint("Install glab CLI 1.122.0 or later and run `glab auth login` in terminal to use GitLab merge requests.")
+    case .notAuthenticated:
+      VStack(alignment: .leading, spacing: 8) {
+        Label("Not authenticated", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange)
+        hint("Run `glab auth login` in terminal to authenticate.")
+      }
+    case .outdated:
+      VStack(alignment: .leading, spacing: 8) {
+        Label("GitLab CLI outdated", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.orange)
+        hint("Update glab CLI to 1.122.0 or later to use GitLab merge requests.")
+      }
+    case .error(let message):
+      VStack(alignment: .leading, spacing: 8) {
+        Label("Error checking status", systemImage: "exclamationmark.triangle")
+          .foregroundStyle(.red)
+        Text(message)
+          .foregroundStyle(.secondary)
+          .font(.callout)
+      }
+    }
+  }
+
+  private func hint(_ text: LocalizedStringKey) -> some View {
+    Text(text)
+      .foregroundStyle(.secondary)
+      .font(.callout)
   }
 }
 

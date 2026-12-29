@@ -30,6 +30,7 @@ nonisolated enum CodeHost: Equatable, Hashable, Sendable {
     if lowered.contains("codeberg") { return .codeberg }
     if lowered == "sr.ht" || lowered.hasSuffix(".sr.ht") || lowered.contains("sourcehut") { return .sourcehut }
     if lowered.contains("gitea") { return .gitea }
+    if GitlabHosts.contains(lowered) { return .gitlab }
     return .unknown
   }
 }

@@ -211,10 +211,14 @@ struct GithubCLIClient: Sendable {
   var authStatus: @Sendable () async throws -> GithubAuthStatus?
   var rateLimitBlocks: @Sendable () async -> AsyncStream<[GithubRateLimitBlock]>
   var retryRateLimitedRequests: @Sendable () async -> Void
+  /// Asks `glab` for the GitLab hosts it is signed in to, and remembers them in `GitlabHosts`.
+  var gitlabStatus: @Sendable () async -> GitlabCLIStatus = { .notInstalled }
+  /// Does the same only while no host is known, and returns whether that found one.
+  var loadGitlabHosts: @Sendable () async -> Bool = { false }
 }
 
 extension GithubCLIClient: DependencyKey {
-  static let liveValue = live()
+  static let liveValue = live().routingGitlabHosts(to: GitlabCLI(shell: .liveValue))
 
   static func live(
     shell: ShellClient = .liveValue,
@@ -1306,7 +1310,7 @@ nonisolated private func makeBatchPullRequestsQuery(
   return (query, aliasMap)
 }
 
-nonisolated private func escapeGraphQLString(_ value: String) -> String {
+nonisolated func escapeGraphQLString(_ value: String) -> String {
   value
     .replacing("\\", with: "\\\\")
     .replacing("\"", with: "\\\"")
@@ -1385,7 +1389,7 @@ nonisolated private func runLocalGh(
   }
 }
 
-nonisolated private func launchGh(
+nonisolated func launchGh(
   shell: ShellClient,
   resolver: GithubCLIExecutableResolver,
   arguments: [String],
@@ -1404,7 +1408,7 @@ nonisolated private func launchGh(
   }
 }
 
-nonisolated private func githubCLIError(from error: Error, command: String) -> Error {
+nonisolated func githubCLIError(from error: Error, command: String) -> Error {
   if let error = error as? GithubCLIError {
     return error
   }
