@@ -33,6 +33,11 @@ final class MissionTeamFixture {
   private(set) var launches: [CLIProfileLaunchRequest] = []
   /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
   var isWaitingForAgent = false
+  /// Runs while the resume of an agent waits in its new pane.
+  var duringResume: (_ agentID: String, _ pane: UUID) -> Void = { _, _ in }
+  /// The agents whose resume stops in its new pane until the test continues it.
+  var holdsResumes: Set<String> = []
+  private(set) var heldResumes: [CheckedContinuation<Void, Never>] = []
   /// The agents whose sessions cannot continue.
   var failingResumes: Set<String> = []
   var working: Set<UUID> = []
@@ -126,6 +131,8 @@ final class MissionTeamFixture {
   private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
     store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
     if reason == .paneClosed { dispatches.surfaceClosed(surfaceID: pane) }
+    // A resume does not wait in a pane that closed.
+    waiting = waiting.filter { $0.value != pane }
     guard let index = agents.firstIndex(where: { $0.pane == pane }) else { return }
     if let id = agents[index].agentID {
       if reason == .agentExit { dispatches.agentEnded(agentID: id) }
@@ -518,7 +525,12 @@ final class MissionTeamFixture {
         return refused("LAUNCH")
       }
     }
-    guard let pane = waiting[id], !isWaitingForAgent else { return refused(CLIErrorCode.agentResumeFailed) }
+    let opened = waiting[id]
+    if let opened { duringResume(id, opened) }
+    if holdsResumes.contains(id) { await withCheckedContinuation { heldResumes.append($0) } }
+    guard let pane = waiting[id], pane == opened, !isWaitingForAgent else {
+      return refused(CLIErrorCode.agentResumeFailed)
+    }
     waiting[id] = nil
     do {
       try restart(id, in: pane)

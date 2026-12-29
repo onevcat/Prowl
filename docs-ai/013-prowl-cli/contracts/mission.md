@@ -272,7 +272,8 @@ Missions stay closed.
 The rules are those of a start. The worktree must exist, must be the same one, and no other Mission can use it. All
 members that start need a free place, or none starts. When the parent is in a Mission, that Mission must be open. An
 agent of a member that runs or resumes outside of the Mission since the close must end first. A Mission whose lead never
-started cannot open again. Each of these refusals leaves the Mission closed.
+started cannot open again. Each of these refusals leaves the Mission closed. When the person closes the Mission while
+its members start, the command fails with `MISSION_STATE_CONFLICT`, and the Mission is closed.
 
 ```json
 {
@@ -295,6 +296,11 @@ started cannot open again. Each of these refusals leaves the Mission closed.
 - When the lead does not start, no other member starts, and the command fails with the code of
   [`agents resume`](agents.md). The Mission is then `interrupted`: start its lead with `prowl mission assign lead`, or
   close it.
+- When the lead starts, but its pane closes or its agent ends before the command is complete, the command fails with
+  `MISSION_MEMBER_UNAVAILABLE`, and the Mission is `interrupted`. Members that started already continue, and the message
+  names them.
+- When the lead gets a newer session before the command is complete, the command fails with `MISSION_STATE_CONFLICT`.
+  The Mission and its members stay as they are.
 
 ## `prowl mission card`
 

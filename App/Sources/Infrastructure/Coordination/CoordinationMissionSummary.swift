@@ -45,7 +45,9 @@ extension CoordinationStore {
       return activity
     }
     return MissionFacts(
-      state: mission.state, parent: try party(parentID), isSeen: mission.isSeen, pause: try pauseStatus(of: mission),
+      state: mission.state, parent: try party(parentID),
+      isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
+      pause: try pauseStatus(of: mission),
       isReopened: try mission.state == .interrupted && wasReopened(mission.id),
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))

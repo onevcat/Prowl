@@ -156,6 +156,18 @@ final class MissionCommandTests: XCTestCase {
         lead: pane \(assigned.target.pane.id)
         dev-1: gone. No session\\u{1B}
       Give the lead a new brief: prowl mission assign lead --mission m1 --prompt -
+      The person can also type the request into the pane of the lead.
+      """)
+    let waiting = MissionReopenPayload(
+      mission: "m1", members: [.init(name: "lead", target: assigned.target, problem: "Look at its pane")])
+    XCTAssertEqual(
+      OutputRenderer.missionReopenText(waiting),
+      """
+      Reopened the Mission m1. It has no open task.
+        lead: pane \(assigned.target.pane.id). Look at its pane
+      The lead is not ready for work. When it is, give it a new brief: \
+      prowl mission assign lead --mission m1 --prompt -
+      The person can also type the request into the pane of the lead.
       """)
     var item = InboxItem(id: "i", kind: .missionClosed, sender: "Prowl", wake: true)
     item.missionID = "m1"
@@ -269,6 +281,13 @@ final class MissionCommandTests: XCTestCase {
     let heldText = OutputRenderer.missionReopenText(held)
     XCTAssertTrue(heldText.contains(pause.reason))
     XCTAssertFalse(heldText.contains("Give the lead a new brief"))
+    let waiting = MissionReopenPayload(
+      mission: reopened.mission, members: [.init(name: "lead", target: assigned.target, problem: "Look at its pane")],
+      pause: pause)
+    let waitingText = OutputRenderer.missionReopenText(waiting)
+    XCTAssertTrue(waitingText.contains("Look at its pane"))
+    XCTAssertTrue(waitingText.contains(pause.reason))
+    XCTAssertFalse(waitingText.contains("prowl mission assign"))
     let heldResponse = try encoded("mission.reopen", held)
     XCTAssertTrue(try schema.validate(instance: heldResponse).isValid)
     let invalidHold = heldResponse.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)

@@ -38,6 +38,13 @@ extension CoordinationStore {
     return (opened, places)
   }
 
+  /// The lead has no pane at the end of the reopen. If it never had one, the Mission is still `interrupted`.
+  func endFailedReopen(of missionID: String, actor: String) throws {
+    guard let mission = try mission(id: missionID) else { throw MissionRefusal.notFound }
+    guard let state = try MissionMachine(state: mission.state).apply(.reopenFailed) else { return }
+    try database.transaction { try setState(state, of: missionID, event: "reopen_failed", actor: actor) }
+  }
+
   /// The lead, then the members that ran at the close. A member that was gone or dismissed before that stays so.
   private func membersToReopen(_ mission: MissionRecord) throws -> [MissionMember] {
     let members = try missionMembers(of: mission.id)
