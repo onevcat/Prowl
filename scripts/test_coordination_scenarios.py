@@ -1,5 +1,6 @@
 import copy
 import io
+import itertools
 from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
@@ -113,6 +114,27 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(run.variants(run.load_scenario("inbox-states")), {
             None: None, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
 
+    def test_daily_restarts_once_after_each_step_of_a_mission(self):
+        for name in run.scenario_names():
+            case = run.load_scenario(name)
+            points, merged = run.stops(case), run.merged_stops(case)
+            daily = run.variants(case, every=True)
+            with self.subTest(name=name):
+                if case.get("trace") != "mission" or "mergeAfterRestart" in case:
+                    self.assertEqual(merged, {})
+                    continue
+                ends = set(itertools.accumulate(map(len, run.mission_effects(case["steps"])))) - {0}
+                self.assertEqual(set(daily.values()), {None} | ends)
+                self.assertEqual(len(daily), len(ends) + 1)
+                # Each other event names the end of its own step.
+                self.assertEqual(set(points), set(merged) | set(daily) - {None})
+                for event, stop in merged.items():
+                    self.assertEqual(points[stop], min(end for end in ends if end >= points[event]))
+                for stop in case["restarts"]:
+                    self.assertIn(merged.get(stop, stop), daily)
+        case = run.load_scenario("member-sessions") | {"mergeAfterRestart": []}
+        self.assertEqual(run.merged_stops(case), {})
+
     def test_daily_keeps_the_restarts_outside_the_default_pack(self):
         daily_only = {
             "adhoc-mission": ["completed one"],
@@ -132,7 +154,7 @@ class ScenarioTests(unittest.TestCase):
             for point in points:
                 with self.subTest(name=name, point=point):
                     self.assertNotIn(point, default)
-                    self.assertIn(point, daily)
+                    self.assertIn(run.merged_stops(case).get(point, point), daily)
 
     def test_a_repeated_event_has_its_own_name(self):
         points = run.stops(run.load_scenario("adjudicate"))

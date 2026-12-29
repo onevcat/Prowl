@@ -120,12 +120,12 @@ jobs:
   build:
     needs: scope
     if: needs.scope.outputs.app != 'false'
-    # Each runner compiles and tests one disjoint set of files. The app and
-    # dependencies use the same incremental inputs on every runner.
+    # Slices 0–2 run disjoint App tests. Only the acceptance pack needs a fourth Mac.
+    # All four use the same job result, timeout, artifact names and coverage check.
     strategy:
       fail-fast: false
       matrix:
-        slice: [0, 1, 2]
+        slice: ${{ fromJSON(needs.scope.outputs.acceptance == 'true' && '[0, 1, 2, 3]' || '[0, 1, 2]') }}
     # The Swift 6.4 toolchain selects different package manifests than Swift 6.3 and earlier,
     # so .package.resolved changes with the Xcode major version. Use the same Xcode as local
     # builds and releases. GitHub marks this image as a preview until a macos-27 label exists.
@@ -176,6 +176,7 @@ jobs:
           path: ~/Library/Caches/org.swift.swiftpm/manifests
           key: manifests-v1-${{ env.XCODE_CACHE_ID }}-${{ env.APP_WORKSPACE_ID }}-${{ matrix.slice }}-${{ hashFiles('.package.resolved', 'Shared/Package.swift', 'Makefile', 'scripts/ci-swift-env.sh', 'scripts/with-test-temp.sh') }}
       - name: Build app and run tests
+        if: matrix.slice != 3
         shell: bash
         run: |
           set -euo pipefail
@@ -237,6 +238,17 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
+      - name: Build app for acceptance
+        if: matrix.slice == 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra settings <<< "$PROWL_CI_BUILD_SETTINGS"
+          bash scripts/ci-swift-env.sh xcodebuild build -workspace Prowl.xcworkspace -scheme Prowl -configuration Debug \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$PROWL_DERIVED_DATA_PATH" \
+            -skipMacroValidation -clonedSourcePackagesDirPath ~/Library/Caches/prowl-spm-cache/SourcePackages \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" SWIFT_COMPILATION_MODE=incremental \
+            "${settings[@]}" 2>&1 | "$HOME/.local/bin/prowl-xcsift" -w --format toon
       # All slices build the same Debug app. Each one runs a part of the scenario pack on private
       # copies. The `acceptance` job checks that the parts cover the pack.
       - name: Run coordination acceptance
@@ -331,4 +343,4 @@ jobs:
           pattern: acceptance-logs-*
           path: build/acceptance-logs
       - if: needs.scope.outputs.acceptance == 'true'
-        run: python3 scripts/acceptance/shards.py build/acceptance-logs
+        run: python3 scripts/acceptance/shards.py build/acceptance-logs --expected-shards 4
