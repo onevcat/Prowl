@@ -102,6 +102,23 @@ struct WorktreeTerminalUndoCloseTests {
     #expect(!fixture.manager.undoClose())
   }
 
+  /// Ghostty's `close_tab` action has a mode. The command palette offers each one.
+  @Test(arguments: [
+    (GHOSTTY_ACTION_CLOSE_TAB_MODE_THIS, [0, 2]),
+    (GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER, [1]),
+    (GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT, [0, 1]),
+  ])
+  func ghosttyClosesTheTabsOfItsMode(_ mode: ghostty_action_close_tab_mode_e, remaining: [Int]) throws {
+    let state = makeFixture().state
+    let tabs = try (0..<3).map { _ in try #require(state.createTab()) }
+    let surfaceID = try #require(state.focusedSurfaceId(in: tabs[1]))
+    let view = try #require(state.surfaceView(for: surfaceID))
+
+    #expect(view.bridge.onCloseTab?(mode) == true)
+
+    #expect(state.tabManager.tabs.map(\.id) == remaining.map { tabs[$0] })
+  }
+
   /// Ghostty's close callback carries `needsConfirmQuit()`, which is false for
   /// an idle shell at its prompt: that is the plain ⌘W case and must be undoable.
   @Test func idleShellCloseRequestIsRecorded() throws {
