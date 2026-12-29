@@ -1835,7 +1835,7 @@ exec cat
 def mission_effects(steps):
     """The events of each step, in the order of the log. `validate_mission` compares them with the scenario."""
     briefs, tasks, holders, completed, members, questions = set(), {}, {}, False, [], set()
-    paused, queued = False, None
+    paused, queued, prompt = False, None, None
     closed = False
     for op, *args in steps:
         events = []
@@ -1850,6 +1850,25 @@ def mission_effects(steps):
             events += [["member.started", "lead"], ["mission.started", "mission"]]
             if brief:
                 events += [["task.delivered", brief], ["task.read", brief]]
+        elif op == "exchange":
+            require(not paused and args == ["lead", "dev-1"] and "dev-1" in members, args)
+            paused = True
+            events.append(["mission.paused", "mission"])
+        elif op == "release-loop":
+            require(paused and not args, args)
+            paused = False
+            events.append(["mission.continued", "mission"])
+        elif op == "permission":
+            member, = args
+            require(member in members and prompt is None, args)
+            prompt = member
+        elif op == "prompt-again":
+            require(args == [prompt], args)
+        elif op == "turn-error":
+            member, alias = args
+            require(member == prompt and holders.get(alias) == member and tasks[alias] == "pending", args)
+            prompt = None
+            events.append(["task.turn_failed", alias])
         elif op == "pause":
             require(not paused and not args, args)
             paused = True
@@ -2007,7 +2026,7 @@ class MissionReplay(InboxCommands):
     def setup(self):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
-        if ["pause"] in self.case["steps"]:
+        if ["pause"] in self.case["steps"] or ["release-loop"] in self.case["steps"]:
             app.env["PROWL_ACCEPTANCE_PAUSE"] = "1"
         require(not app.start(), "The test instance must start empty")
         self.repo = app.root / "repo"
@@ -2394,7 +2413,8 @@ class MissionReplay(InboxCommands):
         def changed():
             value, = self.app.run("mission", "status", mission)["missions"]
             pause = value.get("pause", {})
-            active = pause.get("all", False) if marker.endswith("-all") else pause.get("individual") == "person"
+            kind = "automatic" if ["release-loop"] in self.case["steps"] else "person"
+            active = pause.get("all", False) if marker.endswith("-all") else pause.get("individual") == kind
             return value if active == paused else None
 
         return wait_for(f"The pause did not change: {marker}", changed)
@@ -2406,6 +2426,77 @@ class MissionReplay(InboxCommands):
         path = self.app.logs / self.panes[role] / "input"
         require(not path.exists() or item["id"] not in path.read_text(), "A paused result reached its parent")
         return item["id"]
+
+    def exchange(self, sender, receiver):
+        """The two agents have finished their tasks. They only reply to messages."""
+        for number in range(1, 5):
+            self.allow(sender, "message", receiver)
+            detail = self.status()
+            if number < 4:
+                require("pause" not in detail, detail)
+            sender, receiver = receiver, sender
+        pause = detail["pause"]
+        require(pause["individual"] == "automatic" and not pause["all"], pause)
+        require(detail["name"] in pause["reason"] and "4 times in 60 minutes" in pause["reason"], pause)
+        require(detail["summary"]["state"] == "problem" and detail["summary"]["reason"].startswith(pause["reason"]),
+                detail)
+        text, args = self.attempt(sender, "message", receiver)
+        result = self.ask(sender, text, *args)
+        require(result["status"] == "queued", result)
+        path = self.app.logs / self.panes[receiver] / "input"
+        require(result["message_id"] not in path.read_text(), "A message woke the paused recipient")
+        require(self.status()["pause"]["waiting_inbox"] == 1, self.status())
+        notice, body = self.line(self.parent, "mission_paused")
+        require(notice["mission"] == self.mission and detail["name"] in body and "Only the person" in body, body)
+        self.end_turn(self.parent)
+        self.held_loop = receiver, result["message_id"]
+
+    def release_loop(self):
+        receiver, key = self.held_loop
+        self.change_pause("continue-team", self.mission, False)
+        item, _ = self.line(receiver, "message")
+        require(item["id"] == key, item)
+        self.end_turn(receiver)
+
+    def prompt(self, action, member, task=None):
+        def signal(value):
+            self.write_script(member, value, [["state", value]])
+            self.app.send(self.panes[member], value)
+            self.last_send[member] = time.monotonic()
+            self.state(member, value)
+
+        def notices():
+            return [item for owner, item in self.inspect()[1]
+                    if owner == self.agent_ids["lead"] and item["kind"] == "member_blocked"]
+
+        if action != "permission":
+            require(self.status()["summary"]["state"] == "needs_you", "The prompt did not last")
+            signal("idle")  # Dismissing the prompt interrupts the turn. It is not a runtime error.
+            require(self.status()["summary"]["state"] not in ("needs_you", "problem"), self.status())
+            signal("working")
+        if action == "turn-error":
+            self.after_local_edit("lead")
+            signal("error")
+            wait_for("No runtime failure", lambda: self.status()["summary"]["state"] == "problem")
+            require(member in self.status()["summary"]["reason"], self.status())
+            item, _ = self.line("lead", "no_action")
+            require(item["task"]["id"] == self.ids[task], item)
+            signal("working")
+            require(self.status()["summary"]["state"] != "problem", self.status())
+            return
+        count = 1 if action == "permission" else 2
+        self.after_local_edit("lead")
+        signal("permission")
+        wait_for("No permission notice", lambda: len(notices()) >= count)
+        item = notices()[-1]
+        require(not item["wake"] and item["state"] == "queued", item)
+        path = self.app.logs / self.panes["lead"] / "input"
+        require(not path.exists() or item["id"] not in path.read_text(), "A permission request woke the lead")
+        body = self.ask("lead", "", "inbox", "read", item["id"])["body"]
+        require(member in body and "permission" in body, body)
+        signal("permission")
+        require(len(notices()) == count and notices()[-1]["id"] == item["id"], notices())
+        require(self.status()["summary"]["state"] == "needs_you", self.status())
 
     def pause_action(self, op, *args):
         if op == "pause":
@@ -2524,6 +2615,29 @@ class MissionReplay(InboxCommands):
             self.command("copy", ["refusal", "mission", *command], error="MISSION_NOT_PERMITTED")
         require(self.status() == before, "A refused command changed the Mission")
 
+    def resume_paused_loop(self):
+        """A replacement starts with a wait instruction. A resumed agent needs no new prompt."""
+        self.app.person_shell = self.app.run("create", "tab", "--worktree", self.worktree)["target"]["pane"]["id"]
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        mission, = result["missions"]
+        require(mission["pause"]["individual"] == "automatic", mission)
+        members = {m["name"]: m for m in mission["members"]}
+        require(set(members) == {"lead", "dev-1"}, members)
+        for name, expected, mode in [("lead", "new_session", "wait"), ("dev-1", "resumed", "resume")]:
+            member = members[name]
+            require(member["result"] == expected and "target" in member and "problem" not in member, member)
+            require(member["continued"] == ([self.ids["brief"]] if name == "lead" else []), member)
+            pane = member["target"]["pane"]["id"]
+            root = self.app.logs / pane
+            path = root / "launch-mode"
+            wait_for(f"No launch mode for {name}", path.exists)
+            require(path.read_text() == mode, member)
+            require(not (root / "first-text").exists(), "The paused pane got a task or card")
+        time.sleep(2)  # Two attempts by the delivery queue must not type a line.
+        for member in members.values():
+            pane = member["target"]["pane"]["id"]
+            require(not (self.app.logs / pane / "input").read_bytes(), "The paused pane got input")
+
     def resume_tree(self, role):
         """One command brings back the coordinator, the lead and the members. A repeated one changes nothing."""
         lost = [alias for alias in self.ids if self.owners.get(alias) and self.waits(alias)]
@@ -2602,6 +2716,12 @@ class MissionReplay(InboxCommands):
             self.refusal(op, *args)
         elif op == "end":
             self.end_turn(*args)
+        elif op == "exchange":
+            self.exchange(*args)
+        elif op == "release-loop":
+            self.release_loop()
+        elif op in ("permission", "prompt-again", "turn-error"):
+            self.prompt(op, *args)
         elif op == "progress":
             before = len(self.inspect()[1])
             self.ask("lead", "Half", "mission", "report", "--kind", "progress", "--text", "-")
@@ -2809,6 +2929,13 @@ class MissionReplay(InboxCommands):
         require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
+        paused_loop = before.get("pause", {}).get("individual") == "automatic"
+        if paused_loop:
+            # Only the lead has unfinished work. A member with no session and no work would stay gone.
+            with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite")) as db, db:
+                changed = db.execute("UPDATE agents SET body = json_remove(body, '$.session_id') WHERE id = ?",
+                                     [self.agent_ids["lead"]]).rowcount
+                require(changed == 1, "Missing member of the paused Mission")
         if merge and deferred:
             (self.app.root / "defer").unlink()
         self.app.start()
@@ -2831,6 +2958,8 @@ class MissionReplay(InboxCommands):
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)
+        if paused_loop:
+            self.resume_paused_loop()
         if stop and before["state"] == "closed":
             # The parent agent did not survive, so the person opens the Mission again.
             names = [member["name"] for member in after["members"]]
@@ -3370,7 +3499,8 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause", "gate-run"}.issubset(names), "Missing required scenarios")
+             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "gate-run"}.issubset(names),
+            "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

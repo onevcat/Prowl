@@ -132,7 +132,8 @@ extension CoordinationStore {
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
     if member.isLead, mission.state != .completed, case .agent(let id) = mission.parent { parent = id }
     return givers(of: tasks, startingWith: parent).map { giver in
-      var item = InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true)
+      var item = InboxItem(
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: row[0], wake: true)
       item.missionID = mission.id
       return TaskNotice(
         recipient: giver, item: item,

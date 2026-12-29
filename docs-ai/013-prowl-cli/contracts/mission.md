@@ -47,10 +47,23 @@ any state. Any caller can read.
   absent when the parent passed the question on, and `task` when the question names none.
 - `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
-  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
-  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  Mission separately, `automatic` when Prowl paused it after repeated wakes without progress, and absent
+  otherwise. Both the global and individual pauses can apply. `waiting_reports` counts queued reports to the
+  parent agent, not reports that the person can already read and decide. `waiting_inbox` is present when
+  other items are queued in member inboxes or notices about the child wait for its parent. It includes
+  silent notices but not tasks, read items, past prompts or the reports above. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
   output shows this reason once. The summary starts with it and keeps the current description of the work.
+- An automatic pause puts one `mission_paused` item in the parent agent's inbox. It wakes that agent
+  once unless its own Mission is paused. This notice does not count toward any Mission's wake limit.
+  It expires when the pause ends or the child closes. Reopening does not send another notice.
+  If the automatic pause still applies, `mission reopen` says so on its first line and returns
+  `pause.individual: automatic` in JSON.
+- A permission request in a member or workflow pane adds one silent `member_blocked` inbox item
+  for the lead. It does not start a turn or count as an automatic wake.
+  The lead cannot answer it. When the prompt clears, the notice leaves the unread list. A read by ID
+  returns `historical: true`. The lead does not receive a notice about its own pane. A failed turn
+  shows a problem in the summary until a new turn starts or the pane closes.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but

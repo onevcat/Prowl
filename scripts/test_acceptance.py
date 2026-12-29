@@ -42,6 +42,24 @@ class TestPause(unittest.TestCase):
                 list(run.mission_effects(case["steps"][:index] + case["steps"][index + 1:]))
 
 
+class TestMissionSignals(unittest.TestCase):
+    def test_exchange_pauses_and_a_person_releases_it(self):
+        case = run.load_scenario("message-loop")
+        run.validate(case)
+        self.assertEqual(case["events"][-5:-3], [["mission.paused", "mission"], ["mission.continued", "mission"]])
+        with self.assertRaises(AssertionError):
+            list(run.mission_effects(case["steps"][:-4] + [["release-loop"]]))
+
+    def test_a_prompt_does_not_prevent_another_member_from_submitting(self):
+        case = run.load_scenario("blocked-member")
+        run.validate(case)
+        steps = case["steps"]
+        self.assertLess(steps.index(["permission", "dev-1"]), steps.index(["done", "two"]))
+        self.assertLess(steps.index(["done", "two"]), steps.index(["prompt-again", "dev-1"]))
+        with self.assertRaises(AssertionError):
+            list(run.mission_effects([step for step in steps if step[0] != "permission"]))
+
+
 class TestAcceptanceSignals(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")

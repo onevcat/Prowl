@@ -1,19 +1,75 @@
 import Foundation
 import ProwlCLIShared
 
+/// One line can contain several obligations. Retain their IDs, never the text of the work.
+nonisolated struct MissionWakes: Codable, Equatable {
+  #if DEBUG
+    static let limit = MissionPausePlayback.isMessageLoop ? 4 : 20
+  #else
+    static let limit = 20
+  #endif
+  static let minutes = 60
+
+  static func pauseReason(for name: String) -> String {
+    [
+      String(localized: "Prowl paused “\(name)”."),
+      String(localized: "Prowl woke its agents \(limit) times in \(minutes) minutes without progress."),
+      String(localized: "Check the open tasks before you resume the Mission."),
+    ].joined(separator: " ")
+  }
+
+  private struct Wake: Codable, Equatable {
+    let time: Date
+    let obligations: [String]
+    var progress = false
+  }
+
+  private var recent: [Wake] = []
+  private var lastProgress: Date?
+
+  init(startingAt time: Date? = nil) {
+    lastProgress = time
+  }
+
+  mutating func madeProgress() {
+    lastProgress = .now
+    guard !recent.isEmpty else { return }
+    recent[recent.count - 1].progress = true
+  }
+
+  mutating func append(_ obligations: [String], at time: Date) -> Bool {
+    // A write can arrive after a later wake or a task submission. Count in delivery order.
+    guard lastProgress.map({ time >= $0 }) ?? true else { return false }
+    let latest = max(time, recent.last?.time ?? time)
+    let cutoff = latest.addingTimeInterval(-Double(Self.minutes * 60))
+    guard time >= cutoff else { return false }
+    recent.removeAll { $0.time < cutoff }
+    recent.append(Wake(time: time, obligations: obligations))
+    recent.sort { $0.time < $1.time }
+    if recent.count > Self.limit { recent.removeFirst(recent.count - Self.limit) }
+    return recent.count == Self.limit && !recent.contains(where: \.progress)
+  }
+}
+
 /// The two holds are independent of the lifecycle. Closing or resuming a Mission is not permission to work.
 nonisolated struct MissionPauses: Equatable {
   private(set) var all = false
   private(set) var individual: Set<String> = []
 
+  private(set) var automatic: Set<String> = []
+
   var isEmpty: Bool { !all && individual.isEmpty }
 
-  mutating func apply(_ kind: String, id: String) {
+  mutating func apply(_ kind: String, id: String, automatic: Bool = false) {
     switch kind {
     case "missions.paused": all = true
     case "missions.continued": all = false
-    case "mission.paused": individual.insert(id)
-    case "mission.continued": individual.remove(id)
+    case "mission.paused":
+      individual.insert(id)
+      if automatic { self.automatic.insert(id) }
+    case "mission.continued":
+      individual.remove(id)
+      self.automatic.remove(id)
     default: break
     }
   }
@@ -37,12 +93,12 @@ extension CoordinationStore {
   func restorePauses() throws {
     for row in try database.run(
       """
-      SELECT kind, record_id FROM events
+      SELECT kind, record_id, actor FROM events
       WHERE kind IN ('missions.paused', 'missions.continued', 'mission.paused', 'mission.continued')
       ORDER BY sequence
       """)
     {
-      pauses.apply(row[0], id: row[1])
+      pauses.apply(row[0], id: row[1], automatic: row[2] == "app")
     }
   }
 
@@ -57,7 +113,13 @@ extension CoordinationStore {
     }
     let kind = (missionID == nil ? "missions." : "mission.") + (paused ? "paused" : "continued")
     let id = missionID ?? ""
-    try database.transaction { try event(kind, id: id, actor: "person") }
+    try database.transaction {
+      if !paused && pauses.automatic.contains(id) {
+        try resetWakes(in: id)
+        try retirePauseNotice(of: id)
+      }
+      try event(kind, id: id, actor: "person")
+    }
     pauses.apply(kind, id: id)
     pausesChanged()
     if !paused {
@@ -73,9 +135,8 @@ extension CoordinationStore {
   /// A result points to its brief, whereas a question or progress report names the Mission directly.
   func holdsDelivery(of item: InboxItem) throws -> Bool {
     guard !pauses.isEmpty else { return false }
-    // Prowl sends a close notice. The closed Mission is its subject, not its sender.
-    // The queue still checks the receiving pane before delivery.
-    if item.kind == .missionClosed { return false }
+    // These notices come from Prowl, not from the child. The receiving pane still respects its own pause.
+    if item.kind == .missionClosed || item.kind == .missionPaused { return false }
     if let id = item.missionID, pauses.holds(id) { return true }
     if let task = item.task, try holdsTask(task.id) { return true }
     if let sender = item.senderAgentID, let member = try openMissionMember(agentID: sender) {
@@ -106,32 +167,50 @@ extension CoordinationStore {
   func pauseStatus(of mission: MissionRecord) throws -> MissionStatusPause? {
     guard mission.state != .closed, pauses.holds(mission.id) else { return nil }
     let individual = pauses.individual.contains(mission.id)
-    let count = try waitingReports(of: mission)
+    let (count, inbox) = try waitingItems(of: mission)
     var parts: [String] = []
     if pauses.all { parts.append(String(localized: "All Missions are paused.")) }
-    if individual { parts.append(String(localized: "The person paused this Mission.")) }
+    let automatic = pauses.automatic.contains(mission.id)
+    if automatic {
+      parts.append(MissionWakes.pauseReason(for: mission.name))
+    } else if individual {
+      parts.append(String(localized: "The person paused this Mission."))
+    }
     if count == 1 { parts.append(String(localized: "One report is waiting for delivery.")) }
     if count > 1 { parts.append(String(localized: "\(count) reports are waiting for delivery.")) }
+    if inbox == 1 { parts.append(String(localized: "One inbox item is waiting for delivery.")) }
+    if inbox > 1 { parts.append(String(localized: "\(inbox) inbox items are waiting for delivery.")) }
     parts.append(
       pauses.all && individual
         ? String(localized: "Only the person can end both pauses in Active Agents or the Command Palette.")
         : String(localized: "Only the person can end the pause in Active Agents or the Command Palette."))
     return .init(
-      all: pauses.all, individual: individual ? .person : nil, waitingReports: count,
-      reason: parts.joined(separator: " "))
+      all: pauses.all, individual: automatic ? .automatic : (individual ? .person : nil), waitingReports: count,
+      waitingInbox: inbox == 0 ? nil : inbox, reason: parts.joined(separator: " "))
   }
 
-  private func waitingReports(of mission: MissionRecord) throws -> Int {
-    // A person sees questions and results directly in Needs You. No automatic delivery is due.
-    guard case .agent(let parent) = mission.parent else { return 0 }
+  /// Count current, queued inbox entries, not old pointers or a task that has its own status.
+  private func waitingItems(of mission: MissionRecord) throws -> (reports: Int, inbox: Int) {
+    var inbox = 0
+    for member in try missionMembers(of: mission.id) {
+      guard let owner = member.agentID else { continue }
+      inbox += try unreadInbox(for: owner, forDelivery: true).count { $0.state == .queued }
+    }
+    // A person sees questions and results directly. A parent agent also gets notices about the child.
+    guard case .agent(let parent) = mission.parent else { return (0, inbox) }
+    var reports = 0
     let brief = try currentBrief(of: mission.id)?.record.id
-    return try unreadInbox(for: parent, forDelivery: true).count { item in
-      guard item.state == .queued else { return false }
-      switch item.kind {
-      case .submission: return brief != nil && item.task?.id == brief
-      case .question, .progress: return item.missionID == mission.id
-      default: return false
+    for item in try unreadInbox(for: parent, forDelivery: true) where item.state == .queued {
+      if item.kind == .submission, let brief, item.task?.id == brief {
+        reports += 1
+      } else if item.missionID == mission.id {
+        switch item.kind {
+        case .question, .progress: reports += 1
+        case .missionClosed, .missionPaused: break
+        default: inbox += 1
+        }
       }
     }
+    return (reports, inbox)
   }
 }

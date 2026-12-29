@@ -90,17 +90,93 @@ A manual pause is a problem. A trip of the breaker needs the person. If both hol
 An automatic wake is one submitted line that can start a turn, not each item in a batch. Record its
 Mission, the obligations behind it, its time and whether the work changed. A poll, a held line, a
 silent notice or a restart is not a wake. A task transition, a decision or a resolved question counts
-as progress. Reading or exchanging messages does not.
+as progress. Reading or exchanging messages does not. If Prowl submits the same pointers to unread
+messages again after a turn, the new line counts as another wake. This stops a loop even when no one
+sends a new message.
 
 Pause one Mission after **20 consecutive automatic wakes without progress in 60 minutes**. Keep the
-count across restarts. A trip creates one item in Needs You, not one per member or per retry. When
-the person ends this pause, clear the item and reset the breaker. The switch for all Missions can
-still hold delivery. The threshold is a default, not a setting in this slice.
+count across restarts. Only the person can end an automatic pause, in Active Agents or the Command
+Palette. This resets the breaker. A separate pause of all Missions can still hold delivery. No CLI
+command ends a pause. A session resume does not end one either. The threshold is not a setting.
 
-Send the lead one notice when a member blocks on a permission prompt. Repeated samples of the same
+**Scope of [#1378](https://github.com/onevcat/Prowl/pull/1378).** The Mission summary and
+`mission status` explain the pause. The CLI reports `individual: automatic`. The menu and Command
+Palette show **End Automatic Pause**. The parent sees whether the person or Prowl paused the child.
+A separate change after #1347, #1364, #1377 and #1378 will add
+one Needs You item and one notification to the person per trip, not per member or per retry. Ending
+the automatic pause will clear that item.
+
+If an agent started the Mission, a trip also puts one `mission_paused` item in that agent's inbox.
+The notice and pause commit together. The notice wakes the parent once, not the paused child. It
+never counts toward a wake limit. If it shares a line with other work, only that work counts, once.
+Otherwise a child could cause a chain of pauses all the way to the top of the tree. Like a
+close notice, it comes from Prowl and respects the receiving Mission's own pause. Retire it on resume
+of automatic delivery or close. A session resume alone does not retire it. Reopening does not send
+another notice. The first line of the reopen receipt says if the automatic pause still applies.
+
+`waiting_reports` counts reports to the parent agent. `waiting_inbox`, when nonzero, counts other
+current queued items in member inboxes and notices about the child queued for its parent. It includes
+silent items awaiting a line, not tasks, past prompts or items already delivered or read.
+
+The Mission body keeps a bounded window of timestamps and obligation IDs, not message text. A change
+to a task or an answer marks the progress boundary in the same transaction. A line counts once after
+Enter, even when it points to multiple inbox items. A recovery digest does not count. The window and
+the pause event commit together. If the write fails, retry the write, not the line. Use the original
+recipient and delivery time. A write from before the progress boundary cannot start the new count.
+A closed Mission counts no wakes, even if an agent resumes outside it. Reopening the Mission starts
+a new count but keeps an existing pause. Both reopening and ending an automatic pause exclude delayed
+writes from before that action. Resuming a session alone does not reset the count.
+
+When a member returns, retire its outstanding absence notices in the transaction that binds its pane.
+They do not become current again if the member leaves a second time. A direct read by ID explains
+that the member returned. A ready member whose work is on hold waits for the pause to end. It is not
+still starting. A replacement session that requires a first prompt gets a wait instruction as a launch
+argument, not as input typed into its pane.
+
+Put one silent `member_blocked` item in the lead's inbox for a permission prompt. It cannot start a
+turn or count towards the wake limit. The lead can read it directly or get its ID with the next real
+line. Retire it when the prompt ends. Repeated samples of the same
 prompt do not repeat the notice. When the prompt clears, a later prompt can produce a new notice.
 Other members can continue. Use the live prompt state for Needs You and `AgentTurnEnd.failed` for a
-runtime error. Do not infer errors from text on the screen.
+runtime error. An explicit failure after a permission prompt is still a failure. A new turn can finish
+before Prowl sees it work. Its hook updates the result. A duplicate hook or a display that settles
+does not clear an error. Do not infer errors from text on the screen.
+
+### Which signals count
+
+Use the decision for the current pane, not words on the screen, a log message, or the title of a
+window. A permission request is a verified OSC 7501 decision with `kind=permission` from the root
+or a blocked child. The runtime supplies the kind, so it can include a directory trust prompt. The
+[producer measurements](../079-program-status-osc-7501/producer-baseline.md) cover these cases:
+
+| Runtime | Permission evidence |
+| --- | --- |
+| Claude Code | Tool approval (`osc.blocked.permission`). |
+| Pi | An extension's confirmation dialog. The built-in tools do not request permission. |
+| Oh My Pi | Tool approval with the approval mode set to ask. |
+| Antigravity, Grok Build | Tool approval or directory trust. |
+| Devin, Droid | Tool approval. Droid asks above the selected autonomy level. |
+| Copilot, Qwen Code | Tool approval. Authentication is a different kind. |
+| Qoder | Tool approval or directory trust. |
+| Codex, Amp | No permission kind in the measured versions. A generic block is not evidence of permission. |
+| Gemini, Cursor, Cline, OpenCode, Kimi, Trae | No verified OSC permission source. |
+| `prowl-stub` | The private Debug test runtime sends `osc.blocked.permission`. |
+
+The table describes the versions measured, not a version check. Without a permission signal there is
+no permission notice. The same rule applies to a member and a workflow role.
+A role in a gate run is the exception: the gate sends one silent notice that names the task and gate.
+Do not send a second `member_blocked` notice for the same prompt. The run ID identifies the gate.
+Retire its unread notice when the prompt clears. A question, sign-in request or block without a kind
+can still show the existing generic prompt state. The lead cannot approve a request for another
+member. Do not send the lead a notice about its own pane. A notice is current only while that prompt lasts. A new prompt can produce
+a new notice. A failed turn is different: show a problem until the next turn starts or the pane ends.
+
+Retry a failed notice write only while the same prompt is active. When the prompt ends, exclude its
+notice from unread items and delivery immediately, even if the database cannot save the change yet.
+
+A failed turn reports the error to the task giver without using the holder's nudge. If the first
+retry ends normally without a submission, only the holder gets the nudge, not the giver
+([103.022](022-nudges.md)).
 
 ## Verification
 
@@ -112,7 +188,9 @@ runtime error. Do not infer errors from text on the screen.
   Mission and resume the tree. The member does not start work. End the pause and check that each
   queued item reaches the member once.
 - `message-loop`: two members exchange messages without changing a task. Check the threshold, the
-  time window, a restart, a change of work and one item for the person. Use a test clock or a lower
-  threshold in the private test app.
-- `blocked-member`: keep one member at a prompt while another submits. Check one notice, a second
+  time window, a restart, a change of work and one wake for the parent agent. The signed private Debug
+  copy identifies this scenario from its log label and stops at four wakes. The Swift trace uses twenty.
+  On restart after the automatic pause, check a replacement session and a resumed session. Only the
+  replacement gets a wait instruction as an argument. Neither pane gets a line of input.
+- `blocked-member`: keep one member at a prompt while another submits. Check one silent notice, a second
   prompt after the first clears and a failed turn distinct from a turn the person stopped.

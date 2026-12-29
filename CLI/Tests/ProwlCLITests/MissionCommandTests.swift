@@ -7,6 +7,12 @@ import XCTest
 @testable import prowl
 
 final class MissionCommandTests: XCTestCase {
+  func testNoCommandCanLiftAnAutomaticPause() {
+    for args in [["continue", "m1"], ["unpause", "m1"], ["resume", "m1", "--force"]] {
+      XCTAssertThrowsError(try ProwlCommand.parseAsRoot(["mission"] + args))
+    }
+  }
+
   func testCommandsParseAndStayOutOfTheRootHelp() throws {
     XCTAssertFalse(ProwlCommand.helpMessage().contains("mission"))
     let all = try XCTUnwrap(ProwlCommand.parseAsRoot(["mission", "status", "--json"]) as? MissionCommand.Status)
@@ -357,6 +363,20 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertFalse(waitingText.contains("prowl mission assign"))
     let heldResponse = try encoded("mission.reopen", held)
     XCTAssertTrue(try schema.validate(instance: heldResponse).isValid)
+    let automatic = heldResponse.replacingOccurrences(of: #""individual":"person""#, with: #""individual":"automatic""#)
+    XCTAssertNotEqual(automatic, heldResponse)
+    XCTAssertTrue(try schema.validate(instance: automatic).isValid)
+    let reply = try JSONDecoder().decode(CommandResponse.self, from: Data(automatic.utf8))
+    let stillPaused = try XCTUnwrap(reply.data).decode(as: MissionReopenPayload.self)
+    let reopenText = OutputRenderer.missionReopenText(stillPaused)
+    XCTAssertTrue(reopenText.hasPrefix("Reopened the Mission m1. The automatic pause is still in effect."))
+    XCTAssertTrue(reopenText.contains(pause.reason))
+    XCTAssertFalse(reopenText.contains("prowl mission assign"))
+    let queued = automatic.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":2,"waiting_inbox":3"#)
+    XCTAssertNotEqual(queued, automatic)
+    XCTAssertTrue(try schema.validate(instance: queued).isValid)
+    let empty = queued.replacingOccurrences(of: #""waiting_inbox":3"#, with: #""waiting_inbox":0"#)
+    XCTAssertFalse(try schema.validate(instance: empty).isValid)
     let invalidHold = heldResponse.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)
     XCTAssertNotEqual(heldResponse, invalidHold)
     XCTAssertFalse(try schema.validate(instance: invalidHold).isValid)
