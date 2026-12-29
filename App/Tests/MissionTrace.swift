@@ -9,7 +9,9 @@ import Testing
 @MainActor
 enum MissionTrace {
   /// Stops at the end of the step that makes event `count`, then restarts.
-  static func play(role: String, steps: [[String]], events: [[String]], count: Int) async throws {
+  static func play(
+    role: String, steps: [[String]], events: [[String]], count: Int, summary: [String]?
+  ) async throws {
     let trace = try MissionTracePlayer(role: role)
     var seen = 0
     for step in steps where seen < count {
@@ -20,6 +22,10 @@ enum MissionTrace {
       seen = log.count
     }
     #expect(seen >= count)
+    if count == events.count {
+      trace.working = []
+      #expect(try trace.summary() == summary)
+    }
     try trace.checkRestart(events: Array(events.prefix(seen)))
   }
 }
@@ -68,6 +74,12 @@ private final class MissionTracePlayer {
       let alias = event.task.map { id in ids.first { $0.value == id }?.key ?? id } ?? event.member ?? "mission"
       return [event.kind.replacingOccurrences(of: "dispatch.", with: ""), alias]
     }
+  }
+
+  func summary() throws -> [String]? {
+    let record = try #require(try team.store.mission(id: mission))
+    let status = try MissionCommandHandler.status(of: record, in: team.store)
+    return status.summary.map { [$0.state.rawValue, $0.reason] }
   }
 
   func play(_ step: [String]) async throws {
@@ -436,6 +448,9 @@ private final class MissionTracePlayer {
       #expect(try team.store.mission(id: mission)?.state == (settled ? state : .interrupted))
       #expect(try team.store.missionMembers(of: mission).map(\.state) == members)
       #expect(try team.store.needsYou() == needsYou)
+      let expected: MissionSummaryState =
+        needsYou.contains { $0.missionID == mission } ? .needsYou : state == .completed ? .completed : .problem
+      #expect(try summary()?.first == expected.rawValue)
       let after = try team.tasks(mission)
       #expect(after.map(\.id) == before.map(\.id))
       for (old, new) in zip(before, after) {

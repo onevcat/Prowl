@@ -4362,7 +4362,8 @@
         "seats",
         "members",
         "tasks",
-        "workflow_panes"
+        "workflow_panes",
+        "needs_you"
       ],
       "properties": {
         "id": {
@@ -4438,6 +4439,65 @@
               }
             }
           ]
+        },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "needs_you",
+                "problem",
+                "running",
+                "waiting",
+                "completed"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "seen": {
+              "type": "boolean"
+            }
+          }
+        },
+        "needs_you": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "time"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "judgment",
+                  "approval",
+                  "return_limit",
+                  "result"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "member": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              }
+            }
+          }
         },
         "progress": {
           "type": "object",
