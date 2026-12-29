@@ -21,6 +21,9 @@ extension MissionTeamCommands {
     let place: MissionLaunch?
     /// It gets a new session, because its last one cannot continue.
     var isNew = false
+
+    /// The launch that the command waits for.
+    var launchID: String? { place?.id ?? member.launchID }
   }
 
   func reopen(_ id: String, context: CLICommandContext) async throws -> MissionReopenPayload {
@@ -38,11 +41,11 @@ extension MissionTeamCommands {
     }
     // Also those that do not start now: the lead could give them a second session later.
     try store.missionMembers(of: id).forEach(requireNoSession)
-    let (opened, places) = try store.reopenMission(
-      mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
+    let (opened, places) = try reserveAll(of: mission)
 
     let seats = places.map { TeamSeat(member: $0.member, place: $0.launch) }
-    let starts = await resumeTeam(seats, of: opened, context: context)
+    var starts = await resumeTeam(seats, of: opened, context: context)
+    try endReopen(of: id, lead: places[0])
     if let lead = starts.first, lead.target == nil, let failure = lead.failure {
       let advice =
         " The Mission is open again, but its lead did not start, so no other member started. Start the lead with "
@@ -51,16 +54,31 @@ extension MissionTeamCommands {
         CommandError(
           code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
     }
+    try updatePanes(of: &starts, at: seats, in: id)
     return MissionReopenPayload(
       mission: id,
       members: starts.map { start in
         // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
         let advice =
-          start.target == nil
-          ? " The lead can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new." : ""
+          if start.target != nil { "" } else if start.member == MissionSeat.lead {
+            " Start the lead with \(Self.leadCommand(id)) --resume --prompt -, or with --new for a new session."
+          } else {
+            " The lead can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new."
+          }
         return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
       },
       warnings: starts.flatMap(\.warnings))
+  }
+
+  private func reserveAll(of mission: MissionRecord) throws -> (mission: MissionRecord, places: [MissionMemberPlace]) {
+    do {
+      return try store.reopenMission(
+        mission, in: worktree(of: mission).worktree, actor: CoordinationStore.actor)
+    } catch MissionRefusal.worktreeInUse(let missions) {
+      // A reopen cannot move to a new worktree.
+      throw CommandFailure(
+        CLIErrorCode.missionWorktreeInUse, MissionCommandHandler.worktreeInUse(missions, canUseNew: false))
+    }
   }
 
   /// Starts members whose places were reserved together. When the lead is one of them, it is the first: the others
@@ -109,11 +127,43 @@ extension MissionTeamCommands {
       start.failure = Self.failure(error)
       if let place = seat.place { store.release(place, onlyUnstarted: true, pendingWrites: tasks.pendingWrites) }
       let member = try? store.missionMembers(of: mission.id).first { $0.id == seated.id }
-      if let member, member.state == .live {
+      if let member, member.state == .live, member.launchID == seat.launchID {
         start.target = member.pane.flatMap(environment.resolvePane).map(TabTarget.init)
       }
     }
     return start
+  }
+
+  /// The Mission can change while the command waits. A new session of the lead belongs to a different command.
+  private func endReopen(of missionID: String, lead: MissionMemberPlace) throws {
+    let current = try store.missionMembers(of: missionID).first { $0.id == lead.member.id }
+    // Without a pane, the place is gone and the last launch is the one from before the reopen.
+    guard try store.mission(id: missionID)?.state != .closed, let current,
+      current.launchID == lead.launch.id || (current.isAway && current.launchID == lead.member.launchID)
+    else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "The Mission was closed again, or its lead got a different session, while this command started the members. "
+          + "The command changed nothing after that. See prowl mission status \(missionID).")
+    }
+    if current.isAway { try store.endFailedReopen(of: missionID, actor: CoordinationStore.actor) }
+  }
+
+  /// The pane of a member can close, or a new session can replace it, while the command waits for the others.
+  func updatePanes(of starts: inout [TeamStart], at seats: [TeamSeat], in missionID: String) throws {
+    let members = try store.missionMembers(of: missionID)
+    for (index, seat) in zip(starts.indices, seats) {
+      let member = members.first { $0.id == seat.member.id }
+      if let member, member.launchID == seat.launchID, member.state == .live { continue }
+      let isReplaced = member?.state == .live
+      guard isReplaced || starts[index].target != nil else { continue }
+      starts[index].target = isReplaced ? member?.pane.flatMap(environment.resolvePane).map(TabTarget.init) : nil
+      starts[index].failure =
+        starts[index].target != nil
+        ? nil
+        : CommandFailure(
+          CLIErrorCode.missionMemberUnavailable, "The member started, but its pane closed or its agent ended.")
+    }
   }
 
   /// After a close, the person can resume the agent on its own. A second session would have the same identity.
