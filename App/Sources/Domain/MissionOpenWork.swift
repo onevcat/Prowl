@@ -81,13 +81,21 @@ nonisolated enum MissionOpenWork: Sendable, Hashable {
   static func afterTurns(
     clock: any Clock<Duration> = ContinuousClock(), list: () throws -> [MissionOpenWork]
   ) async throws -> [MissionOpenWork] {
-    var work = try list()
-    var waited = Duration.zero
-    while endsWithTurns(work), waited < turnTimeout {
-      try await clock.sleep(for: turnPollInterval)
-      waited += turnPollInterval
+    var work: [MissionOpenWork] = []
+    try await wait(clock: clock) {
       work = try list()
+      return endsWithTurns(work)
     }
     return work
+  }
+
+  /// Waits while `isTurnOpen`, for a limited time.
+  @MainActor
+  static func wait(clock: any Clock<Duration>, while isTurnOpen: () throws -> Bool) async throws {
+    var waited = Duration.zero
+    while try isTurnOpen(), waited < turnTimeout {
+      try await clock.sleep(for: turnPollInterval)
+      waited += turnPollInterval
+    }
   }
 }

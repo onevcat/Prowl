@@ -353,7 +353,7 @@ extension ProwlApp {
     let attached: PreparedAgentProfileLaunch
     let prepared = await prepareWorkflowLaunch(
       worktree: worktree, frozenPlan: frozenPlan, request: request, terminalManager: terminalManager)
-    switch prepared {
+    switch requirePlace(missionPlace, for: prepared, terminalManager: terminalManager) {
     case .failure(let error):
       rollback(closing: nil)
       return .failure(error)
@@ -418,6 +418,18 @@ extension ProwlApp {
           displayName: request.profile.name,
           agent: request.profile.agent),
         dispatchID: dispatchID))
+  }
+
+  /// The Mission can close during the preparation. Then the role must not start.
+  @MainActor
+  private static func requirePlace(
+    _ place: MissionWorkflowPlace?,
+    for prepared: Result<PreparedAgentProfileLaunch, WorkflowLaunchError>,
+    terminalManager: WorktreeTerminalManager
+  ) -> Result<PreparedAgentProfileLaunch, WorkflowLaunchError> {
+    guard case .success(let launch) = prepared, let failure = place?.launchFailure() else { return prepared }
+    terminalManager.discardPreparedAgentProfileLaunch(launch)
+    return .failure(failure)
   }
 
   /// Placement, A2 preflight with the placeholder prompt, then the kickoff prompt and the

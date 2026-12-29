@@ -91,6 +91,7 @@ final class MissionLauncher {
         throw CommandFailure(CLIErrorCode.timeout, "The command was cancelled before the member started.")
       }
 
+      try store.requirePlace(request.place)
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
         let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }

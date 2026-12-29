@@ -12,6 +12,7 @@ public enum MissionInput: Codable, Sendable, Equatable {
   /// `mission report` with each other kind.
   case message(MissionMessageInput)
   case reply(MissionReplyInput)
+  case close(id: String)
   /// Prints the protocol card of the calling member again.
   case card
 }

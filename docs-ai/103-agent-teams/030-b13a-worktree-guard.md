@@ -9,10 +9,10 @@ selection time is not enough: a Mission can start while the person reads a confi
 - When the pull request merges, skip the automatic action. Do not save a request to run later.
 - For a manual operation, show the Missions and their open children. The person can close them
   from the app, children first. This closes their panes, not the worktree. To archive or delete
-  the worktree, the person must make a new request. A change to the list of Missions or their pane IDs needs a new confirmation.
+  the worktree, the person must make a new request. The dialog and its close are in [035](035-close-and-reopen.md).
 - `worktree archive` reports `WORKTREE_BUSY` with `reason: mission` and the Mission IDs, even
-  with `--force`. That flag can override a terminal warning, not the worktree guard. There is
-  no CLI equivalent of the close action in the dialog.
+  with `--force`. That flag can override a terminal warning, not the worktree guard. No command
+  closes a Mission that has open work.
 
 ## When Prowl cannot check the store
 
