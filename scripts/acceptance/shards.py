@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Split the acceptance runs over the CI jobs, and check that together they ran everything.
 
-A scenario and its restarts stay in one shard. The weight of a scenario is its
-number of runs, so a new scenario joins a shard without a change to the workflow.
+A scenario and its restarts stay together. Pull requests use measured times.
+The daily pack has many more restarts and still uses the number of runs.
 """
 
 from collections import Counter
@@ -20,14 +20,42 @@ def parse_shard(text):
     return int(match[1]), int(match[2])
 
 
-def assign(plan, count):
+# Seconds for the first run and each additional run in the PR pack. Round the
+# PASS times in the xcode-27 logs. New scenarios start with a typical pair.
+# Update an entry when a longer trace or a new restart changes the estimate.
+PR_SECONDS = {
+    "adhoc-mission": (40, 23),
+    "adjudicate": (30, 25),
+    "boundaries": (67, 20),
+    "delivery-states": (25, 17),
+    "forced-result": (38, 32),
+    "inbox-states": (35, 20),
+    "manual-start": (25, 21),
+    "member-sessions": (52, 24),
+    "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
+    "nudges": (44, 20),
+    "reports": (90, 32),
+    "resume": (76, 21),
+    "task-and-workflow": (19, 19),
+    "two-tasks": (18, 20),
+    "two-workers": (24, 17),
+}
+
+
+def estimated_seconds(name, runs):
+    first, extra = PR_SECONDS.get(name, (32, 20))
+    return first + (len(runs) - 1) * extra
+
+
+def assign(plan, count, *, every=False):
     """Give each scenario of `plan` (name -> run labels) to the lightest shard, heaviest first."""
+    weights = {name: len(runs) if every else estimated_seconds(name, runs) for name, runs in plan.items()}
     shards = [[] for _ in range(count)]
     loads = [0] * count
-    for name in sorted(plan, key=lambda name: (-len(plan[name]), name)):
+    for name in sorted(plan, key=lambda name: (-weights[name], name)):
         lightest = loads.index(min(loads))
         shards[lightest].append(name)
-        loads[lightest] += len(plan[name])
+        loads[lightest] += weights[name]
     return shards
 
 

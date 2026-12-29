@@ -45,12 +45,14 @@ class TaskFactsTests(unittest.TestCase):
                 scenario.return_value = {}
                 run.run_pack(None, ["two-workers"])
                 self.assertFalse(summary.exists())
-                for counts in [{}, {"unknown": 1}]:
-                    scenario.return_value = counts
-                    with self.assertRaisesRegex(AssertionError, "complete"):
-                        run.run_pack(None, ["adjudicate"])
-                scenario.side_effect = [{}, {"unknown": 2}, {"unknown": 1, "complete": 1}]
-                run.run_pack(None, ["adjudicate"])
+                # Test aggregation across three runs independent of the current PR restart list.
+                with patch.object(run, "variants", return_value={None: None, "returned x": 3, "moved z": 9}):
+                    for counts in [{}, {"unknown": 1}]:
+                        scenario.return_value = counts
+                        with self.assertRaisesRegex(AssertionError, "complete"):
+                            run.run_pack(None, ["adjudicate"])
+                    scenario.side_effect = [{}, {"unknown": 2}, {"unknown": 1, "complete": 1}]
+                    run.run_pack(None, ["adjudicate"])
                 for text in (output.getvalue(), summary.read_text()):
                     self.assertIn("checked=4 unknown=3 complete=1", text)
                     self.assertIn("checked=3 unknown=3 complete=0", text)
@@ -107,9 +109,30 @@ class ScenarioTests(unittest.TestCase):
 
     def test_only_listed_restarts_run_by_default(self):
         self.assertEqual(run.variants(run.load_scenario("two-workers")), {None: None, "completed docs": 3})
-        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None, "returned x": 3, "moved z": 9})
+        self.assertEqual(run.variants(run.load_scenario("adjudicate")), {None: None})
         self.assertEqual(run.variants(run.load_scenario("inbox-states")), {
-            None: None, "inbox.queued ping": 1, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
+            None: None, "pasted": "pasted", "submitted": "submitted", "inbox.delivered one": 6})
+
+    def test_daily_keeps_the_restarts_outside_the_default_pack(self):
+        daily_only = {
+            "adhoc-mission": ["completed one"],
+            "adjudicate": ["returned x", "moved z"],
+            "delivery-states": ["bound check"],
+            "forced-result": ["completed brief 2"],
+            "inbox-states": ["inbox.queued ping"],
+            "manual-start": ["returned first"],
+            "reports": ["mission.progress mission"],
+            "resume": ["interrupted fix", "resumed fix"],
+        }
+        for name, points in daily_only.items():
+            case = run.load_scenario(name)
+            default = run.variants(case)
+            daily = run.variants(case, every=True)
+            self.assertIn(None, default)
+            for point in points:
+                with self.subTest(name=name, point=point):
+                    self.assertNotIn(point, default)
+                    self.assertIn(point, daily)
 
     def test_a_repeated_event_has_its_own_name(self):
         points = run.stops(run.load_scenario("adjudicate"))

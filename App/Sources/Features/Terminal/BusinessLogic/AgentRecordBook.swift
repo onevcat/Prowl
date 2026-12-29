@@ -167,6 +167,38 @@ final class AgentRecordBook {
     }
   }
 
+  /// A member of a Mission starts a new session in a new pane (docs-ai 103.034). Its record keeps the ID, so its
+  /// tasks and its inbox stay. The launch itself is the agent: there is no earlier session to wait for.
+  /// The pane has no agent ID when this fails.
+  func restarted(_ agentID: String, _ plan: AgentProfileLaunchPlan, surfaceID: UUID, in worktree: Worktree) {
+    guard let store, resuming[agentID] == nil else { return }
+    do {
+      try store.resumeAgent(
+        id: agentID, lastPane: surfaceID.uuidString,
+        worktree: Record.Worktree(
+          id: worktree.id, path: worktree.location.path, root: worktree.repositoryLocation.path,
+          branch: worktree.name),
+        newRuntime: plan.runtime.rawValue, actor: CoordinationStore.actor, at: now())
+    } catch {
+      agentRecordLogger.warning("Could not store the new session of an agent.", error: error)
+      return
+    }
+    let record = Live(id: agentID, agent: plan.runtime.agent, started: true)
+    record.awaitingDelivery = true
+    record.awaitingDispatches = true
+    live[surfaceID] = record
+    store.locateInbox(agentID: agentID, at: surfaceID)
+    runsAgain(agentID)
+  }
+
+  private func runsAgain(_ agentID: String) {
+    lastProcesses.removeValue(forKey: agentID)
+    if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
+      stoppedAgents.remove(at: index)
+      stoppedAgentsChanged(stoppedAgents)
+    }
+  }
+
   /// The detector reported the pane's agent. Only an `exact` session of the launched runtime counts.
   func detected(_ entry: ActiveAgentEntry) {
     let exactSession = entry.session.flatMap { $0.confidence == .exact ? $0.id : nil }
@@ -338,6 +370,18 @@ final class AgentRecordBook {
     return AgentRuntimeAdapterRegistry.canResume(runtime)
   }
 
+  /// A lost dispatch of this agent is interrupted and not gone. A member of a Mission can always get a new
+  /// session, also when its own one cannot continue.
+  func keepsDispatches(_ id: String) -> Bool {
+    if canResume(id) { return true }
+    do {
+      return try store?.openMissionMember(agentID: id) != nil
+    } catch {
+      agentRecordLogger.warning("Could not read the Mission of an agent.", error: error)
+      return false
+    }
+  }
+
   /// A record that is live while its pane hosts no agent: the agent ended before the detector
   /// first saw it. The record ends as `agent-exit`.
   func endLiveRecordWithoutAgent(id: String) throws {
@@ -405,11 +449,7 @@ final class AgentRecordBook {
     record.awaitingDelivery = true
     record.awaitingDispatches = true
     live[surfaceID] = record
-    lastProcesses.removeValue(forKey: agentID)
-    if let index = stoppedAgents.firstIndex(where: { $0.id == agentID }) {
-      stoppedAgents.remove(at: index)
-      stoppedAgentsChanged(stoppedAgents)
-    }
+    runsAgain(agentID)
     resuming[agentID]?.processes = []
     resuming[agentID]?.progress = .hosted(surfaceID: surfaceID)
     resumeSettled(agentID)
@@ -417,8 +457,12 @@ final class AgentRecordBook {
 
   /// Even when retries ran out, the tasks that committed belong in the new pane.
   func dispatchesResumed(agentID: String, moved: [InboxItem.TaskVersion]) {
-    guard case .hosted(let pane) = resuming[agentID]?.progress, let record = live[pane], record.id == agentID
-    else { return }
+    guard case .hosted(let pane) = resuming[agentID]?.progress else { return }
+    dispatchesMoved(to: pane, agentID: agentID, moved)
+  }
+
+  func dispatchesMoved(to pane: UUID, agentID: String, _ moved: [InboxItem.TaskVersion]) {
+    guard let record = live[pane], record.id == agentID else { return }
     // A session switch during a partial resume may already have renewed an earlier move.
     record.awaitingDispatches = false
     record.moved += moved

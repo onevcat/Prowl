@@ -141,6 +141,7 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
+  // swiftlint:disable:next cyclomatic_complexity
   private static func failure(_ refusal: MissionRefusal) -> CommandFailure {
     switch refusal {
     case .notFound:
@@ -154,11 +155,14 @@ final class MissionCommandHandler: CommandHandler {
           + "Use --new-worktree, or ask the person to choose Close Missions in Prowl when archiving or deleting "
           + "this worktree. Closing the Mission releases the worktree without removing it.")
     case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
+    case .worktreeChanged:
+      CommandFailure(
+        CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
     case .memberLimit:
-      CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) members, the maximum.")
+      CommandFailure(CLIErrorCode.missionLimit, "The Mission has \(MissionLimits.members) live members, the maximum.")
     case .liveLimit:
       CommandFailure(
         CLIErrorCode.missionLimit,

@@ -12,7 +12,8 @@ nonisolated struct StoppedAgent: Equatable, Identifiable, Sendable {
   let started: Date
 }
 
-/// Why a resume from the app did not bring an agent back. The messages of `agents resume` are for the CLI.
+/// Why a resume from the app did not bring an agent back. The messages of `agents resume` are for the CLI, but the one
+/// about a member of a Mission names it and the command that resumes it.
 nonisolated enum AgentResumeFailure: Equatable, Sendable {
   /// The new pane is open, and Prowl still waits there for the agent.
   case waiting
@@ -21,6 +22,7 @@ nonisolated enum AgentResumeFailure: Equatable, Sendable {
   case profileDeleted
   case worktreeMissing
   case worktreeChanged
+  case missionMember(String)
   case other
 
   /// Nil when the agent runs again.
@@ -35,6 +37,7 @@ nonisolated enum AgentResumeFailure: Equatable, Sendable {
     case ("profile-deleted", _), ("runtime-changed", _): self = .profileDeleted
     case ("worktree-missing", _): self = .worktreeMissing
     case ("worktree-changed", _): self = .worktreeChanged
+    case ("mission-member", _): self = response.error.map { .missionMember($0.message) } ?? .other
     default: self = .other
     }
   }
@@ -47,6 +50,7 @@ nonisolated enum AgentResumeFailure: Equatable, Sendable {
     case .profileDeleted: String(localized: "Its profile was deleted or uses another agent now.")
     case .worktreeMissing: String(localized: "Its worktree is no longer in Prowl.")
     case .worktreeChanged: String(localized: "Its worktree is on another branch now.")
+    case .missionMember(let message): message
     case .other: String(localized: "Could not resume it. Try again.")
     }
   }

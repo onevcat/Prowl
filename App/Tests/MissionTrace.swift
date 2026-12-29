@@ -28,7 +28,9 @@ enum MissionTrace {
 private final class MissionTracePlayer {
   struct HeldTask {
     let holder: String
-    let giver: UUID
+    var giver: UUID
+    /// The name of a member that gave it. The pane of a member can change.
+    var givenBy: String?
     var assignment = 1
     var submissions = 0
   }
@@ -77,8 +79,13 @@ private final class MissionTracePlayer {
     case "assign":
       let lead = try team.pane(of: "lead", in: mission)
       let payload = try await team.assign(step[2], "Do " + step[1], from: lead)
-      try await add(step[1], payload.task, holder: payload.member, giver: lead)
+      try await add(step[1], #require(payload.task), holder: payload.member, giver: lead)
+      tasks[step[1]]?.givenBy = "lead"
     case "type": break
+    case "close":
+      try await close(step[1])
+    case "resume", "renew":
+      try await reopen(step)
     case "done", "report":
       try await submit(step[1], isReport: step[0] == "report")
       if step[0] == "report", parent != team.person {
@@ -109,6 +116,21 @@ private final class MissionTracePlayer {
       #expect(try team.store.unreadInbox(for: agent(step[1])).allSatisfy { !$0.wake })
     default: try await playSilent(step)
     }
+  }
+
+  private func close(_ member: String) async throws {
+    let pane = try team.pane(of: member, in: mission)
+    team.close(pane)
+    for id in ids.values {
+      while team.dispatches.snapshot(dispatchID: id)?.binding?.surfaceID == pane,
+        team.dispatches.snapshot(dispatchID: id)?.record.state == .pending
+      {
+        try await Swift.Task.sleep(for: .milliseconds(20))
+      }
+    }
+    working.remove(pane)
+    // An unread notice of the lead is open work.
+    if member != "lead" { try receive(.memberGone, by: "lead") }
   }
 
   private func playSilent(_ step: [String]) async throws {
@@ -146,6 +168,26 @@ private final class MissionTracePlayer {
       #expect(try team.tasks(mission) == before)
     default: try await playBoundary(step)
     }
+  }
+
+  private func reopen(_ step: [String]) async throws {
+    let member = try #require(step.last)
+    let isLead = member == "lead"
+    let giver = isLead ? parent : try team.pane(of: "lead", in: mission)
+    let payload = try await team.reopen(
+      member, step[0] == "resume" ? .resume : .new, step[0] == "resume" ? nil : "Do " + step[1],
+      mission: isLead ? mission : nil, from: giver)
+    if let task = payload.task {
+      try await add(step[1], task, holder: member, giver: giver)
+      tasks[step[1]]?.givenBy = isLead ? nil : "lead"
+    }
+    for alias in ids.filter({ payload.continued.contains($0.value) }).keys {
+      tasks[alias]?.assignment += 1
+      try await read(alias)
+    }
+    // The tasks of the member name its new pane as their giver.
+    let pane = try team.pane(of: member, in: mission)
+    for alias in tasks.filter({ $0.value.givenBy == member }).keys { tasks[alias]?.giver = pane }
   }
 
   private func playBoundary(_ step: [String]) async throws {
