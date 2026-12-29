@@ -13,6 +13,13 @@ final class LifecycleWarningSchemaTests: XCTestCase {
     try assertValidity(invalid, expected: false)
   }
 
+  func testCloseSchemaAcceptsOnlyItsOwnWarning() throws {
+    let valid = #"{"ok":true,"command":"close","schema_version":"prowl.cli.close.v1","data":{"resource":"pane","warnings":[{"code":"unseen_result","message":"Prowl closed 1 pane with an agent result that nobody viewed in Prowl: P1"}],"target":{"worktree":{"id":"wt","name":"main","path":"/Projects/Prowl","root_path":"/Projects/Prowl","kind":"git"},"tab":{"id":"tab","title":"Tab","selected":true},"pane":{"id":"pane","title":"Pane","cwd":"/Projects/Prowl","focused":true}}}}"#
+
+    try assertValidity(valid, expected: true)
+    try assertValidity(valid.replacingOccurrences(of: "unseen_result", with: "managed_hook_degraded"), expected: false)
+  }
+
   func testAgentSignalSchemaAcceptsManagedHookSourcesWithoutTokenField() throws {
     let response = #"{"ok":true,"command":"agents.signal","schema_version":"prowl.cli.agents.signal.v1","data":{"pane":{"id":"D2719F02-5F27-4D46-A62F-0FAF49410D4D","worktree_id":"wt"},"signal":{"event":"turn-ended","source":"hook_codex","confidence":"exact","binding":"current","at":"2026-08-24T00:00:00.000Z","session_id":"thread-1"}}}"#
     try assertValidity(response, expected: true)

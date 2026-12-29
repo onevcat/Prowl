@@ -1436,6 +1436,24 @@ struct ProwlApp: App {
         confirmation: force ? .skip : .prompt(.pane)
       )
     }
+    let closeRules = CLICloseRules(
+      isAgent: { if case .agent = try? missionGuard.caller($0) { true } else { false } },
+      work: { target in
+        guard let state = terminalManager.stateIfExists(for: target.target.worktreeID),
+          let tabID = UUID(uuidString: target.target.tabID)
+        else { return .init() }
+        let pane = target.resource == .pane ? UUID(uuidString: target.target.paneID) : nil
+        return cliTerminalWork(state.unattendedCloseCheck(of: [TerminalTabID(rawValue: tabID)], pane: pane))
+      },
+      waitingSteps: { target in
+        let tabID = UUID(uuidString: target.target.tabID).map(TerminalTabID.init(rawValue:))
+        let tree = tabID.flatMap { terminalManager.stateIfExists(for: target.target.worktreeID)?.trees[$0] }
+        let panes =
+          target.resource == .pane
+          ? [target.target.paneID].compactMap(UUID.init(uuidString:)) : tree?.leaves().map(\.id) ?? []
+        return appStore.state.workflowRuns.waitingSteps(in: Set(panes))
+      },
+      isPromptOpen: { TerminalCloseConfirmationGate.isPresenting })
     let lifecycleHandler = LifecycleCommandHandler(
       resolveCreateTarget: resolveTabTarget,
       resolveCloseTarget: resolveLifecycleTarget,
@@ -1507,16 +1525,19 @@ struct ProwlApp: App {
         state.rollbackProfileLaunch(resource, tabID: target.tabID, paneID: target.paneID)
       },
       closeTab: closeTab,
-      closePane: closePane
+      closePane: closePane,
+      closeRules: closeRules
     )
     let tabHandler = TabCommandHandler(
       resolveProvider: resolveTabTarget,
       createTab: createTab,
-      closeTab: closeTab
+      closeTab: closeTab,
+      closeRules: closeRules
     )
     let paneHandler = PaneCommandHandler(
       resolveProvider: resolveTabTarget,
-      closePane: closePane
+      closePane: closePane,
+      closeRules: closeRules
     )
     let workflowCoordinator = Self.makeWorkflowCoordinator(
       appStore: appStore,
@@ -1875,10 +1896,7 @@ struct ProwlApp: App {
       return result
     }
     environment.archiveTerminalWork = { worktreeID in
-      let check = terminalManager.stateIfExists(for: worktreeID)?.archiveCloseCheck() ?? TerminalArchiveCloseCheck()
-      return WorktreeCommandHandler.ArchiveTerminalWork(
-        protectedPanes: check.protectedPanes.map(Self.cliProtectedPane),
-        unseenResultPaneIDs: check.unseenResultPanes.map(\.surfaceID.uuidString))
+      terminalManager.stateIfExists(for: worktreeID).map { cliTerminalWork($0.archiveCloseCheck()) } ?? .init()
     }
     environment.startArchive = { requestID, worktreeID, repositoryID in
       appStore.send(
@@ -1901,6 +1919,14 @@ struct ProwlApp: App {
   }
 
   /// A protected pane for the CLI, with the reasons in a fixed order.
+  private static func cliTerminalWork(
+    _ check: TerminalUnattendedCloseCheck
+  ) -> WorktreeCommandHandler.ArchiveTerminalWork {
+    .init(
+      protectedPanes: check.protectedPanes.map(cliProtectedPane),
+      unseenResultPaneIDs: check.unseenResultPanes.map(\.surfaceID.uuidString))
+  }
+
   static func cliProtectedPane(_ pane: TerminalCloseProtectedPane) -> WorktreeProtectedPane {
     let order: [(TerminalCloseProtectionReason, WorktreeProtectedPane.Reason)] = [
       (.recentInput, .recentInput), (.agentActive, .agentActive), (.longRunningCommand, .longRunningCommand),
