@@ -1,7 +1,8 @@
 name: test
 
-# A draft runs the builds and the tests. The acceptance pack runs when the pull request is ready
-# for review, and on main. Scope skips Mac jobs for mirror-only changes.
+# A draft runs only the short checks. The builds and the tests run when the pull request is ready
+# for review, and on main. Scope skips Mac jobs for mirror-only changes. The acceptance pack runs
+# in acceptance-daily.yml, not here (docs-ai 016.016).
 on:
   push:
     branches:
@@ -31,7 +32,6 @@ jobs:
       checks: ${{ steps.scope.outputs.checks }}
       app: ${{ steps.scope.outputs.app }}
       cli: ${{ steps.scope.outputs.cli }}
-      acceptance: ${{ steps.scope.outputs.acceptance }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -124,7 +124,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.app != 'false'
     # Each slice compiles the app and a disjoint part of the App tests. The app compile is the
-    # repeated part, so more slices cost Mac time. Slice 0 passes its app to `scenarios`.
+    # repeated part, so more slices cost Mac time.
     strategy:
       fail-fast: false
       matrix:
@@ -240,25 +240,6 @@ jobs:
             python3 scripts/summarize-xcode-build.py build/test-results/*.build.json build/test-results/*.action.json
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
-      # An artifact keeps no symbolic links or file modes, so pack the app first. The test
-      # bundles inside the app are not part of the pack.
-      - name: Pack the app for acceptance
-        if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
-        run: |
-          tar -czf "$RUNNER_TEMP/acceptance-app.tar.gz" --exclude '*.xctest' \
-            -C "$PROWL_DERIVED_DATA_PATH/Build/Products/Debug" "Prowl Debug.app"
-          du -h "$RUNNER_TEMP/acceptance-app.tar.gz"
-      - name: Upload the app for acceptance
-        if: matrix.slice == 0 && needs.scope.outputs.acceptance == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: acceptance-app-${{ github.run_id }}
-          path: ${{ runner.temp }}/acceptance-app.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          # "Re-run all jobs" uses the same run ID.
-          overwrite: true
-          retention-days: 7
       - name: Collect mirror diagnostics
         if: failure() || cancelled()
         shell: bash
@@ -293,89 +274,3 @@ jobs:
           path: build/test-results/**/*.xcresult
           if-no-files-found: ignore
           retention-days: 7
-
-  # Run the scenario pack on the app of slice 0. Start only after all App tests pass, so a failed
-  # test does not cost these Macs. `scope.outputs.acceptance` (true, false or draft) is the only
-  # switch for this job, for the app artifact and for the check below.
-  scenarios:
-    needs: [scope, build]
-    if: needs.scope.outputs.acceptance == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    runs-on: xcode-27
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-      - name: Download the app
-        uses: actions/download-artifact@v4
-        with:
-          name: acceptance-app-${{ github.run_id }}
-          path: build/app
-      # The runner accepts only a bundle in a Debug products directory.
-      - name: Unpack the app
-        run: |
-          mkdir build/app/Debug
-          tar -xzf build/app/acceptance-app.tar.gz -C build/app/Debug
-      - name: Run coordination acceptance
-        id: acceptance
-        timeout-minutes: 8
-        env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: python3 scripts/acceptance/run.py "$PWD/build/app/Debug/Prowl Debug.app" --foreground --shard "$SHARD"
-      - name: Upload acceptance logs
-        if: always() && steps.acceptance.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: acceptance-logs-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.shard }}
-          path: |
-            build/acceptance/manifest.json
-            build/acceptance/*/logs/
-          if-no-files-found: warn
-          retention-days: 7
-
-  # Compare what the shards ran with the scenario files. "Re-run failed jobs" repeats only some
-  # shards, so take the newest attempt of each one from the artifacts of all attempts.
-  acceptance:
-    needs: [scope, scenarios]
-    # Report a result even if an earlier job failed or was skipped. On a draft, show "skipped" and
-    # not a pass: the pack is required but did not run.
-    if: always() && needs.scope.outputs.acceptance != 'draft'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - if: cancelled() || needs.scope.result != 'success'
-        run: |
-          echo "::error::The workflow was cancelled or the scope check did not succeed."
-          exit 1
-      - name: Check whether the shards were required
-        env:
-          REQUIRED: ${{ needs.scope.outputs.acceptance }}
-          SCENARIOS: ${{ needs.scenarios.result }}
-        run: |
-          if [[ "$REQUIRED" == false ]]; then
-            echo "Coordination acceptance is not required for these changes." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$REQUIRED" != true || "$SCENARIOS" != success ]]; then
-            # A failed build skips the scenarios, and a manifest from an earlier attempt can remain.
-            echo "::error::Missing acceptance decision, or the build or the scenarios did not succeed."
-            exit 1
-          fi
-      - uses: actions/checkout@v6
-        if: needs.scope.outputs.acceptance == 'true'
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            App/Tests/Fixtures/Coordination
-      - uses: actions/download-artifact@v4
-        if: needs.scope.outputs.acceptance == 'true'
-        with:
-          pattern: acceptance-logs-*
-          path: build/acceptance-logs
-      - if: needs.scope.outputs.acceptance == 'true'
-        run: python3 scripts/acceptance/shards.py build/acceptance-logs --expected-shards 4

@@ -38,25 +38,6 @@ def jobs(paths):
     return (app, cli) if paths else (True, True)
 
 
-def acceptance(paths):
-    # Include the app boundaries that launch, identify, and type into an agent.
-    if not paths:
-        return True
-    for path in paths:
-        if path.startswith(("docs/", "docs-ai/")) or path in ("README.md", "CHANGELOG.md"):
-            continue
-        if path.startswith(("App/Sources/", "App/Tests/")):
-            if re.search(
-                r"Agent|Coordination|Mission|Workflow|Terminal|Ghostty|CLIService|ProwlApp|ProwlPaths"
-                r"|AppFeature|LaunchRestore|UserGlobalSettings|RepositoriesFeature|SettingsFilePersistence"
-                r"|/Clients/Git/|/App/WindowSurfacing\.swift", path
-            ):
-                return True
-        elif not path.startswith(("CLI/Tests/", "Mirror/Relay/Tests/")):
-            return True
-    return False
-
-
 def select_jobs(paths):
     # Apply the former workflow filter to the whole diff. A mixed PR keeps its usual scope.
     def ignored(path):
@@ -67,22 +48,25 @@ def select_jobs(paths):
         )
 
     if paths and all(map(ignored, paths)):
-        return dict(checks=False, app=False, cli=False, acceptance=False)
+        return dict(checks=False, app=False, cli=False)
     app, cli = jobs(paths)
-    return dict(checks=True, app=app, cli=cli, acceptance=acceptance(paths))
+    return dict(checks=True, app=app, cli=cli)
 
 
-def defer_acceptance(selected, draft):
-    # The pack is almost half of the Mac time. A draft waits for it until it is ready for review.
-    # "draft" is not "false": the acceptance check must show that the pack did not run.
-    return dict(selected, acceptance="draft") if draft and selected["acceptance"] else selected
+def defer_draft(selected, draft):
+    # Five Macs serve all branches, and most pushes go to drafts. The short checks job stays.
+    return dict(selected, app=False, cli=False) if draft else selected
 
 
 if __name__ == "__main__":
     paths = changed_paths(os.environ.get("PR_BASE", ""))
-    # A push has no draft state, so main always runs the pack.
-    selected = defer_acceptance(select_jobs(paths), os.environ.get("PR_DRAFT") == "true")
+    draft = os.environ.get("PR_DRAFT") == "true"
+    selected = defer_draft(select_jobs(paths), draft)
     print(f"Compared {len(paths)} paths. Selected jobs: {selected}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for name, enabled in selected.items():
             print(f"{name}={str(enabled).lower()}", file=output)
+    if draft:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+            print("**Draft: the app build, the app tests and the CLI tests are deferred.** "
+                  "Mark the pull request as ready for review to run them.", file=output)

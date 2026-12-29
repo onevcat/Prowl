@@ -3,7 +3,6 @@ import io
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -32,17 +31,6 @@ class TestAssign(unittest.TestCase):
         plan = {name: [name] * 5 for name in "abcdef"}
         self.assertEqual(shards.assign(plan, 3), shards.assign(dict(reversed(plan.items())), 3))
 
-    def test_slow_scenarios_do_not_share_a_shard_just_because_they_have_few_runs(self):
-        plan = run.plan(["reports", "resume", "delivery-states", "adjudicate"])
-        parts = shards.assign(plan, 2)
-        self.assertFalse(any({"reports", "resume"}.issubset(part) for part in parts))
-        self.assertEqual(parts, shards.assign(dict(reversed(plan.items())), 2))
-
-    def test_daily_still_uses_the_number_of_runs(self):
-        plan = {"reports": ["reports"], "new": ["new", "new quit after a"]}
-        self.assertEqual(shards.assign(plan, 2), [["reports"], ["new"]])
-        self.assertEqual(shards.assign(plan, 2, every=True), [["new"], ["reports"]])
-
     def test_a_plan_includes_the_quit_variants(self):
         self.assertEqual(run.plan(["resume"])["resume"], ["resume"])
         self.assertEqual(run.plan(["resume"], every=True)["resume"][:4], [
@@ -64,15 +52,6 @@ class TestProblems(unittest.TestCase):
 
     def test_a_complete_run_has_no_problem(self):
         self.assertEqual(shards.problems(self.plan, self.complete), [])
-
-    def test_required_fourth_shard_cannot_be_skipped_even_if_the_other_three_cover_the_plan(self):
-        self.assertTrue(shards.problems(self.plan, self.complete, expected_count=4))
-        three = [dict(item, count=4) for item in self.complete]
-        self.assertIn("Shard 3", shards.problems(self.plan, three, expected_count=4)[0])
-        failed = manifest(3, [], count=4, finished=False)
-        self.assertTrue(shards.problems(self.plan, [*three, failed], expected_count=4))
-        retry = manifest(3, [], count=4, attempt=2)
-        self.assertEqual(shards.problems(self.plan, [*three, failed, retry], expected_count=4), [])
 
     def test_a_rerun_of_one_job_uses_the_newest_attempt_of_each_shard(self):
         failed = manifest(1, [], finished=False)
@@ -100,26 +79,6 @@ class TestProblems(unittest.TestCase):
         wrong = [manifest(0, ["a"]), manifest(1, ["b"]), manifest(2, ["b", "c", "d"])]
         self.assertEqual(shards.problems(self.plan, wrong), [
             "No shard ran: a quit after 1", "More than one shard ran: b", "Not in the plan: d"])
-
-    def test_the_command_reads_downloaded_artifacts(self):
-        plan = run.plan(run.scenario_names())
-        script = Path(shards.__file__)
-        with tempfile.TemporaryDirectory() as tmp:
-            for index, names in enumerate(shards.assign(plan, 3)):
-                folder = Path(tmp) / f"acceptance-logs-1-1-shard{index}"
-                folder.mkdir()
-                labels = [label for name in names for label in plan[name]]
-                (folder / "manifest.json").write_text(json.dumps(manifest(index, labels)))
-            passed = subprocess.run([sys.executable, script, tmp], capture_output=True, text=True)
-            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-            wrong_count = subprocess.run([sys.executable, script, tmp, "--expected-shards", "4"],
-                                         capture_output=True, text=True)
-            self.assertEqual(wrong_count.returncode, 1)
-            self.assertIn("Expected 4 shards", wrong_count.stdout)
-            (folder / "manifest.json").unlink()
-            failed = subprocess.run([sys.executable, script, tmp], capture_output=True, text=True)
-            self.assertEqual(failed.returncode, 1)
-            self.assertIn("::error title=Coordination acceptance::Shard 2 did not finish", failed.stdout)
 
 
 class TestManifest(unittest.TestCase):
@@ -168,7 +127,7 @@ class TestManifest(unittest.TestCase):
                      redirect_stdout(io.StringIO()), self.assertRaises(expected):
                     run.run_scenario(None, Path(tmp), None, {}, "two-workers", None, False)
 
-    def test_the_pr_and_daily_shards_run_everything_once(self):
+    def test_the_shards_run_everything_once(self):
         for count, every in ((1, True), (2, True), (3, True), (4, False)):
             plan = run.plan(run.scenario_names(), every=every)
             ran, manifests = [], []
@@ -185,7 +144,7 @@ class TestManifest(unittest.TestCase):
                     run.run_pack(None, run.scenario_names(), shard=(index, count), every=every)
                     manifests.append(json.loads((Path(tmp) / "build/acceptance/manifest.json").read_text()))
                 self.assertCountEqual(ran, [label for labels in plan.values() for label in labels])
-                self.assertEqual(shards.problems(plan, manifests, expected_count=count), [])
+                self.assertEqual(shards.problems(plan, manifests), [])
                 if every:
                     self.assertEqual(report.summary(plan, manifests), f"{len(ran)} of {len(ran)} runs passed")
                     self.assertEqual(report.findings(plan, manifests), [])
