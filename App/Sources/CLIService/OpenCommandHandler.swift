@@ -179,6 +179,7 @@ final class OpenCommandHandler: CommandHandler {
   private let createTabAtPath: CreateTabAtPathAction
   private let resolveTarget: ResolveTargetAction
   private let isRepositoriesReady: ReadinessProvider
+  private let willShowWindow: @MainActor () -> Void
   private let sleep: SleepAction
   private let waitTimeoutNanoseconds: UInt64
   private let pollIntervalNanoseconds: UInt64
@@ -190,6 +191,7 @@ final class OpenCommandHandler: CommandHandler {
     createTabAtPath: @escaping CreateTabAtPathAction = { _, _ in },
     resolveTarget: @escaping ResolveTargetAction,
     isRepositoriesReady: @escaping ReadinessProvider = { true },
+    willShowWindow: @escaping @MainActor () -> Void = {},
     sleep: @escaping SleepAction = { nanoseconds in
       try? await Task.sleep(nanoseconds: nanoseconds)
     },
@@ -202,6 +204,7 @@ final class OpenCommandHandler: CommandHandler {
     self.createTabAtPath = createTabAtPath
     self.resolveTarget = resolveTarget
     self.isRepositoriesReady = isRepositoriesReady
+    self.willShowWindow = willShowWindow
     self.sleep = sleep
     self.waitTimeoutNanoseconds = waitTimeoutNanoseconds
     self.pollIntervalNanoseconds = pollIntervalNanoseconds
@@ -218,6 +221,7 @@ final class OpenCommandHandler: CommandHandler {
     }
 
     await waitForRepositoriesReadyIfNeeded()
+    willShowWindow()
 
     let appLaunched = input.appLaunched
     let result = resolver(input.path)

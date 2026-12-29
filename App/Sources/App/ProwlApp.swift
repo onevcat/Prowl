@@ -1133,6 +1133,7 @@ struct ProwlApp: App {
         return resolver.resolve(selector).map { FocusResolvedTarget(from: $0) }
       },
       focusPerformer: { target in
+        terminalManager.commandFocus.commandShowedWindow()
         selectCLIWorktreeContext(
           worktreeID: target.worktreeID,
           appStore: appStore,
@@ -1937,7 +1938,8 @@ struct ProwlApp: App {
       },
       isRepositoriesReady: {
         appStore.state.isLaunchLayoutReady
-      }
+      },
+      willShowWindow: { terminalManager.commandFocus.commandShowedWindow() }
     )
   }
 

@@ -62,6 +62,9 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - The person also sets it when they open the row of the Mission, or look at the pane of its lead: the pane has the
   focus and is in view: its window is the key window, and on the canvas the pane is in the visible part.
   Prowl asks this each second, but only while the end of a Mission is unseen. `mission status` never sets it.
+- **A command is no act of the person.** `prowl focus` and `prowl open` can show the pane while nobody is there. After
+  them, a look counts again only when the person presses a key, clicks or scrolls in Prowl, or comes back to it from
+  another app.
 
 - `interrupted` is for a lead that the quit stopped. When the lead was gone before the quit, the line says that.
 - A result with open work does not hide the other items of the person: an item that can end now comes first.
@@ -79,7 +82,7 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - **An agent outside of Missions has a row too.** An agent of a Mission has no second row, also when its pane is in a
   different worktree.
 - **The mark of the worktree shows "needs you" or "problem" before the work of its other agents.** A prompt in a pane
-  comes first, as before.
+  comes first, as before. A folder and a workspace have the same mark in their own row.
 - **The rows are no worktrees.** The order of worktrees and their hotkeys do not know them.
 - **Settings → General → Missions → "Show Missions and agents in the sidebar"** hides the rows and the marks. While the switch of
   Missions is off, the sidebar has no row and no mark, and this setting is not there.
