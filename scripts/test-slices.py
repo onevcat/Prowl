@@ -44,6 +44,7 @@ GROUPS = (
         "RemoteAgentDetectionTests", "RemoteCommandRunnerTests", "WorkflowNativeActionsTests",
     },
     {
+        "MissionCloseTests",  # Uses the fixtures of WorkflowRunMachineTests.
         "ReviewLoopWorkflowTests", "WorkflowDeliveryValidatorTests", "WorkflowRunAdmissionTests",
         "WorkflowRunHarnessTests", "WorkflowRunMachineTests", "WorkflowRunStoreTests", "WorkflowRunsFeatureTests",
         "WorkflowRuntimeCoordinatorTests",
