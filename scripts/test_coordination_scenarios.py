@@ -11,6 +11,43 @@ from acceptance import run
 from prowl_instance import ProwlInstance
 
 
+class MergeFixtureTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "logs").mkdir()
+        self.query = ["api", "graphql", 'query=r0_b0: pullRequests(headRefName: "team") '
+                      'r0_b1: pullRequests(headRefName: "control")']
+
+    def reply(self, *args):
+        with redirect_stdout(io.StringIO()) as output:
+            run.merged_worktree.respond(self.root, list(args))
+        return output.getvalue()
+
+    def test_slow_mission_preparation_finishes_before_the_first_query(self):
+        cue = self.root / "merge"
+        with patch.object(run.merged_worktree.time, "monotonic", side_effect=[0, 13, 14]), \
+             patch.object(run.merged_worktree.time, "sleep", side_effect=lambda _: cue.touch()):
+            self.assertIn("fixture", self.reply("repo", "view"))
+            self.assertTrue(cue.exists())
+            self.assertEqual(self.reply(*self.query).count('"MERGED"'), 2)
+        self.assertTrue((self.root / "logs/both").exists())
+
+    def test_missing_merge_signal_fails_repository_lookup_instead_of_reporting_no_pr(self):
+        with patch.object(run.merged_worktree.time, "monotonic", side_effect=[0, 999]), \
+             self.assertRaisesRegex(SystemExit, "repo view.*merge signal"):
+            self.reply("repo", "view")
+        self.assertIn("merge signal", (self.root / "logs/merge-error").read_text())
+
+    def test_before_a_deferred_restart_the_first_app_does_not_wait_or_merge(self):
+        (self.root / "defer").touch()
+        with patch.object(run.merged_worktree.time, "sleep", side_effect=AssertionError):
+            self.assertIn("fixture", self.reply("repo", "view"))
+            self.assertNotIn('"MERGED"', self.reply(*self.query))
+        self.assertFalse((self.root / "logs/both").exists())
+
+
 class TaskFactsTests(unittest.TestCase):
     def setUp(self):
         self.replay = run.Replay(None, {"receipts": {}})
