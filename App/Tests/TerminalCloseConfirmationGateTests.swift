@@ -191,6 +191,27 @@ struct TerminalCloseConfirmationGateTests {
     #expect(state.tabManager.tabs.contains { $0.id == other })
   }
 
+  @Test func aRequestKeepsAllItsTabsWhenOneOfThemGetsAPaneDuringThePrompt() async throws {
+    let fixture = try makeStateWithProtectedTab()
+    let state = fixture.state
+    let second = try #require(state.createTab())
+    let sender = try #require(state.createTab())
+    let secondPane = try #require(state.focusedSurfaceId(in: second))
+    let view = try #require(state.focusedSurfaceId(in: sender).flatMap { state.surfaceView(for: $0) })
+    let prompt = PendingPrompt()
+    state.presentSuspendingCloseConfirmation = { _ in await prompt.ask() }
+
+    Request.ghosttyOtherTabs.send(to: state, view: view)
+    await prompt.waitUntilShown()
+    let added = try state.createSplit(of: secondPane, direction: .right, initialInput: nil).get()
+
+    prompt.answer(true)
+    while TerminalCloseConfirmationGate.isPresenting { await Task.yield() }
+    await Task.yield()
+    #expect(state.tabManager.tabs.map(\.id) == [fixture.tab, second, sender])
+    #expect(Set(state.splitTree(for: second).leaves().map(\.id)) == [secondPane, added])
+  }
+
   @Test func aRequestWithNoPromptClosesAtOnce() throws {
     let fixture = try makeStateWithProtectedTab()
     let state = fixture.state
