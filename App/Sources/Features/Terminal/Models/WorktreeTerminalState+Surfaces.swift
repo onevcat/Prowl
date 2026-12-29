@@ -33,7 +33,8 @@ extension WorktreeTerminalState {
   /// receipt says the draft was not cleared.
   func deliverAgentInput(
     _ text: String, surfaceID: UUID, policy: AgentDraftPolicy, origin: TerminalInputOrigin = .interactive,
-    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool = { true }
+    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool = { true },
+    canInsertAfterClearing: @MainActor () -> Bool = { true }
   ) async -> AgentLineOutcome {
     guard isLive(), let surface = surfaces[surfaceID] else { return .notInserted }
     if let refusal = dispatchInputProtection(surfaceID: surfaceID, delivering: text, policy: policy) {
@@ -77,14 +78,10 @@ extension WorktreeTerminalState {
       }
       if composerReading(of: surface, adapter: adapter) != .empty { replaced = replaced?.notCleared }
     }
-    let delivery = await deliverLine(
-      text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
-      overDraft: replaced?.cleared == false, paste: paste,
-      isLive: isLive)
-    switch delivery {
-    case .submitted: return .submitted(replacedDraft: replaced)
-    case .notInserted: return .notInserted
-    case .notSubmitted: return .notSubmitted
+    return await AgentLineOutcome.submit(replacing: replaced, origin: origin, canInsert: canInsertAfterClearing) {
+      await deliverLine(
+        text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
+        overDraft: replaced?.cleared == false, paste: paste, isLive: isLive)
     }
   }
 

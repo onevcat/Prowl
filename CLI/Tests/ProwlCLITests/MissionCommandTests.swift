@@ -335,6 +335,45 @@ final class MissionCommandTests: XCTestCase {
       XCTAssertNotEqual(wrong, status)
       XCTAssertFalse(try schema.validate(instance: wrong).isValid)
     }
+    let pause = MissionStatusPause(all: true, individual: .person, waitingReports: 2, reason: "Both pauses apply.")
+    let tree = try encoded("mission.resume", resumedTree)
+    let value = String(decoding: try JSONEncoder().encode(pause), as: UTF8.self)
+    let heldTree = tree.replacingOccurrences(of: #""members":["#, with: "\"pause\":\(value),\"members\":[")
+    XCTAssertNotEqual(tree, heldTree)
+    XCTAssertTrue(try schema.validate(instance: heldTree).isValid)
+    let answer = try JSONDecoder().decode(CommandResponse.self, from: Data(heldTree.utf8))
+    let decoded = try XCTUnwrap(answer.data).decode(as: MissionResumePayload.self)
+    XCTAssertTrue(OutputRenderer.missionResumeText(decoded).contains(pause.reason))
+    let held = MissionReopenPayload(mission: reopened.mission, members: reopened.members, pause: pause)
+    let heldText = OutputRenderer.missionReopenText(held)
+    XCTAssertTrue(heldText.contains(pause.reason))
+    XCTAssertFalse(heldText.contains("Give the lead a new brief"))
+    let waiting = MissionReopenPayload(
+      mission: reopened.mission, members: [.init(name: "lead", target: assigned.target, problem: "Look at its pane")],
+      pause: pause)
+    let waitingText = OutputRenderer.missionReopenText(waiting)
+    XCTAssertTrue(waitingText.contains("Look at its pane"))
+    XCTAssertTrue(waitingText.contains(pause.reason))
+    XCTAssertFalse(waitingText.contains("prowl mission assign"))
+    let heldResponse = try encoded("mission.reopen", held)
+    XCTAssertTrue(try schema.validate(instance: heldResponse).isValid)
+    let invalidHold = heldResponse.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)
+    XCTAssertNotEqual(heldResponse, invalidHold)
+    XCTAssertFalse(try schema.validate(instance: invalidHold).isValid)
+    let paused = try encoded("mission.status", MissionStatusPayload(missions: [mission(parent: "a9", pause: pause)]))
+    XCTAssertTrue(try schema.validate(instance: paused).isValid)
+    let invalid = paused.replacingOccurrences(of: #""waiting_reports":2"#, with: #""waiting_reports":-1"#)
+    XCTAssertNotEqual(invalid, paused)
+    XCTAssertFalse(try schema.validate(instance: invalid).isValid)
+    let response = try JSONDecoder().decode(CommandResponse.self, from: Data(paused.utf8))
+    let payload = try XCTUnwrap(response.data).decode(as: MissionStatusPayload.self)
+    XCTAssertTrue(OutputRenderer.missionStatusText(payload).contains("Both pauses apply."))
+    let matching = paused.replacingOccurrences(
+      of: "The lead asks for your approval.", with: pause.reason + " The lead is gone.")
+    XCTAssertNotEqual(matching, paused)
+    let same = try JSONDecoder().decode(CommandResponse.self, from: Data(matching.utf8))
+    let samePayload = try XCTUnwrap(same.data).decode(as: MissionStatusPayload.self)
+    XCTAssertEqual(OutputRenderer.missionStatusText(samePayload).components(separatedBy: pause.reason).count, 2)
     let events = try encoded("mission.log", log)
     XCTAssertTrue(try schema.validate(instance: events).isValid)
     let body = events.replacingOccurrences(of: #""kind":"#, with: #""body":"text","kind":"#)
@@ -380,7 +419,8 @@ final class MissionCommandTests: XCTestCase {
   }
 
   private func mission(
-    parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou
+    parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou,
+    pause: MissionStatusPause? = nil
   ) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
@@ -403,7 +443,7 @@ final class MissionCommandTests: XCTestCase {
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
       ],
       summary: .init(state: summary, reason: "The lead asks for your approval."),
-      needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")])
+      needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")], pause: pause)
   }
 
   private let target = TabTarget(

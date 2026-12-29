@@ -225,7 +225,7 @@ func delegateAction(for kind: CommandPaletteItem.Kind) -> CommandPaletteFeature.
     .stopRunScript,
     .renameBranch:
     fatalError("appDelegateAction should handle app-level command palette actions")
-  case .launchAgentProfile, .runWorkflow:
+  case .launchAgentProfile, .missionPause, .runWorkflow:
     fatalError("agentDelegateAction should handle agent-scoped command palette actions")
   }
 }
@@ -236,6 +236,8 @@ func agentDelegateAction(for kind: CommandPaletteItem.Kind) -> CommandPaletteFea
   switch kind {
   case .launchAgentProfile(let profileID):
     return .launchAgentProfile(profileID)
+  case .missionPause(let command):
+    return .missionPause(command)
   case .runWorkflow(let key):
     return .runWorkflow(key)
   default:
@@ -394,7 +396,7 @@ func pullRequestDelegateAction(
     .editWorkspace,
     .runCustomCommand,
     .launchAgentProfile,
-    .runWorkflow:
+    .missionPause, .runWorkflow:
     return nil
   #if DEBUG
     case .debugTestToast, .debugSimulateUpdateFound, .debugLightDockNotificationDot:

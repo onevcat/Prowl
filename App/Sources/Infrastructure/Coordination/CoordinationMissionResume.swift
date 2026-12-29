@@ -94,8 +94,10 @@ extension CoordinationStore {
       }
     let items = try tasks.compactMap { try dispatch(id: $0) }
     let notices = givers(of: items, startingWith: above).map { giver in
-      TaskNotice(
-        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberNewSession, sender: "Prowl", wake: true),
+      var item = InboxItem(id: UUID().uuidString, kind: .memberNewSession, sender: "Prowl", wake: true)
+      item.missionID = member.missionID
+      return TaskNotice(
+        recipient: giver, item: item,
         body: Self.newSessionText(member, tasks: items.filter { $0.binding?.task?.giverAgentID == giver }))
     }
     try send(notices, actor: Self.actor)

@@ -92,6 +92,7 @@ struct CommandPaletteItem: Identifiable, Equatable {
     case editWorkspace(Repository.ID)
     case runCustomCommand(EffectiveCustomCommand.Identifier, systemImage: String)
     case launchAgentProfile(AgentProfile.ID)
+    case missionPause(MissionPauseCommand)
     case runWorkflow(String)
     #if DEBUG
       case debugTestToast(RepositoriesFeature.StatusToast)
@@ -182,7 +183,7 @@ struct CommandPaletteItem: Identifiable, Equatable {
       .editWorkspace,
       .runCustomCommand,
       .launchAgentProfile,
-      .runWorkflow:
+      .missionPause, .runWorkflow:
       return nil
     #if DEBUG
       case .debugTestToast, .debugSimulateUpdateFound, .debugLightDockNotificationDot:

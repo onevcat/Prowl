@@ -35,6 +35,7 @@ extension CoordinationStore {
       else { throw MissionRefusal.duplicateID }
       return MissionReservation(mission: mission, lead: nil)
     }
+    try pauses.checkLaunch()
     guard request.seats.contains(where: { $0.name == MissionSeat.lead }) else {
       throw MissionRefusal.unknownSeat(MissionSeat.lead)
     }
@@ -63,6 +64,7 @@ extension CoordinationStore {
         parentMission = try missionID(ofParent: agentID, at: now)
         parentAgent = agentID
       }
+      try pauses.checkLaunch(in: parentMission)
       guard try missionDepth(parentMission) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
       try requireLivePlace()
       do {
@@ -94,6 +96,7 @@ extension CoordinationStore {
   /// The refusals of a start that do not depend on the worktree. It writes nothing, so a start can ask before it
   /// makes a worktree. `registerMission` decides.
   func checkStart(parent: MissionParent) throws {
+    try pauses.checkLaunch()
     try requireLivePlace()
     guard case .agent(let agentID) = parent else { return }
     let row = try database.run(
@@ -108,6 +111,7 @@ extension CoordinationStore {
       return
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
+    try pauses.checkLaunch(in: row[0])
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
@@ -175,6 +179,10 @@ extension CoordinationStore {
       for team in teams {
         guard let mission = try mission(id: team.missionID) else { throw MissionRefusal.notFound }
         try MissionMachine(state: mission.state).admitLaunch()
+        for place in team.places {
+          if case .relaunch = place { continue }
+          try pauses.checkLaunch(in: mission.id)
+        }
         launches += try insertPlaces(team.places, in: mission)
       }
     }
@@ -235,6 +243,7 @@ extension CoordinationStore {
         try setState(state, of: mission.id, actor: Self.actor)
       }
     }
+    if mission.state == .starting { missionListChanged() }
   }
 
   /// Gives a place back after a failed launch. A new member goes with it, and for the lead of a new Mission

@@ -72,13 +72,13 @@ extension MissionTeamCommands {
     return .member(matches[0])
   }
 
-  /// Starts a session of a member that exists. `canWait` is true when the person can type its work.
+  /// Starts a session of a member that exists. The person can type its work later.
   func reopen(
     _ member: MissionMember, _ session: MissionAssignInput.Session, of mission: MissionRecord, task: NewTask?,
-    canWait: Bool = false, context: CLICommandContext
+    isPerson: Bool = false, context: CLICommandContext
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID, member.state != .starting else { throw unavailable(member) }
-    guard try canWait || task != nil || store.hasOpenWork(agentID: agentID) || awaitsDecision(member) else {
+    guard try isPerson || task != nil || store.hasOpenWork(agentID: agentID) || awaitsDecision(member) else {
       throw CommandFailure(
         CLIErrorCode.missionStateConflict, "The member \(member.name) has no open task. Give it one with --prompt.")
     }
@@ -88,25 +88,32 @@ extension MissionTeamCommands {
       let launch = try placeForResume(of: member, agentID: agentID).map { place in
         (place, { request(place, .resume($0)) }) as ReservedLaunch
       }
-      return try await resume(member, of: mission, launch: launch, task: task, context: context)
+      return try await resume(member, of: mission, launch: launch, task: task, context: context, forAssignment: true)
     case .new:
+      let source = member.isLead && !isPerson ? mission.parentMissionID : nil
+      try store.pauses.checkLaunch(in: mission.id)
+      if let source { try store.pauses.checkLaunch(in: source) }
       return try await startNew(
-        member, of: mission, at: try await free(member, agentID: agentID), agentID: agentID, task: task)
+        member, of: mission, at: try await free(member, agentID: agentID), session: .new(agentID: agentID), task: task,
+        sourceMissionID: source)
     }
   }
 
   /// The last session of the member settled its tasks already. A start that fails gives the place back.
   func startNew(
-    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, agentID: String, task: NewTask? = nil
+    _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, session: MissionLauncher.Session,
+    task: NewTask? = nil,
+    sourceMissionID: String? = nil
   ) async throws -> MissionAssignPayload {
     var request: MissionLauncher.Request
     do {
       // Read again: the Profile or the worktree can go away while the last session ends.
-      request = try launchRequest(for: member, of: mission)(place, .new(agentID: agentID))
+      request = try launchRequest(for: member, of: mission)(place, session)
     } catch {
       store.release(place, pendingWrites: tasks.pendingWrites)
       throw error
     }
+    request.sourceMissionID = sourceMissionID
     if let task { request.task = { (try task.make(), body: task.prompt) } }
     let launched = try await launcher.launch(request)
     return MissionAssignPayload(
@@ -145,7 +152,7 @@ extension MissionTeamCommands {
   /// `launch` is nil when an earlier resume has a pane and waits there.
   private func resume(
     _ member: MissionMember, of mission: MissionRecord, launch: ReservedLaunch?, task: NewTask?,
-    context: CLICommandContext
+    context: CLICommandContext, forAssignment: Bool = false
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID else { throw unavailable(member) }
     let outcome = LaunchOutcome()
@@ -188,13 +195,18 @@ extension MissionTeamCommands {
       if let task { try await give(task.prompt, to: member, at: target, in: mission, task: task.make) } else {
         MissionAssignPayload?.none
       }
+    var warnings = outcome.launched?.warnings ?? []
+    if forAssignment {
+      warnings += given?.warnings ?? []
+      warnings += pauseWarnings(in: mission.id, for: result.dispatchIDs ?? [], resumed: true)
+    }
     return MissionAssignPayload(
       mission: mission.id, member: member.name, session: .resumed, target: TabTarget(from: target),
       task: given.flatMap { given in
         guard let id = given.task, let status = given.status else { return nil }
         return .init(id: id, status: status, queueReason: given.queueReason)
       },
-      continued: result.dispatchIDs ?? [], warnings: outcome.launched?.warnings ?? [])
+      continued: result.dispatchIDs ?? [], warnings: warnings)
   }
 
   /// Nil when an earlier resume has a pane and waits there: this call joins it.

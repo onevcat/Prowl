@@ -137,7 +137,12 @@ final class MissionTeamFixture {
 
   private func end(_ pane: UUID, reason: AgentRecord.GoneReason) {
     store.endMissionLaunch(at: pane, reason: reason, pendingWrites: dispatches.pendingWrites)
-    if reason == .paneClosed { dispatches.surfaceClosed(surfaceID: pane) }
+    if reason == .paneClosed {
+      dispatches.surfaceClosed(surfaceID: pane)
+      queue.targetClosed(pane.uuidString)
+    } else {
+      queue.targetAgentGone(pane.uuidString)
+    }
     // A resume does not wait in a pane that closed.
     waiting = waiting.filter { $0.value != pane }
     guard let index = agents.firstIndex(where: { $0.pane == pane }) else { return }

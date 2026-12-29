@@ -53,10 +53,11 @@ struct MissionWorkflowPlace {
     }
   }
 
-  /// Nil while the Mission still has the place. Ask directly before the launch.
+  /// The Mission can close or pause during preparation. Check immediately before launch.
   func launchFailure() -> WorkflowLaunchError? {
     do {
       try store.requirePlace(launch)
+      try store.pauses.checkLaunch(in: launch.missionID)
       return nil
     } catch {
       return Self.failure(error)
@@ -78,6 +79,10 @@ struct MissionWorkflowPlace {
 
   private static func failure(_ error: Error) -> WorkflowLaunchError {
     switch error as? MissionRefusal {
+    case .paused, .allPaused:
+      .failed(
+        MissionCommandHandler.failure(error).error.message
+          + " After the pause ends, choose Retry in the workflow. It does not continue automatically.")
     case .liveLimit:
       .failed(
         "the Missions already have \(MissionLimits.live) live panes. "

@@ -87,6 +87,8 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var mission: String?
     /// The parent of the Mission gave it to the lead. Only a `result` report submits it.
     var isBrief: Bool?
+    /// The Mission that sent this assignment. The person can act in place of the giver.
+    var sourceMissionID: String?
 
     var current: Submission? { submissions?.last.flatMap { $0.assignment == assignment ? $0 : nil } }
     var number: Int? { current == nil ? nil : submissions?.count }
@@ -417,6 +419,7 @@ final class AgentDispatchStore {
     /// Nil when the giver is the person, who has no inbox.
     let giverAgentID: String?
     var serves: String?
+    var sourceMissionID: String?
   }
 
   func issue(_ mission: MissionTask, body: String) throws -> AgentDispatchSnapshot {
@@ -475,7 +478,8 @@ final class AgentDispatchStore {
       // Reminders and the wait for a decision follow only a task with notices.
       binding.task = .init(
         giver: mission.giver.stored, body: UUID().uuidString, assignment: 1, giverAgentID: mission.giverAgentID,
-        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil)
+        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil,
+        sourceMissionID: mission.sourceMissionID)
     } else if entry.prompt != nil {
       guard binding.purpose == .dispatch else { throw AgentDispatchStoreError.sourceMismatch }
       let giver = CoordinationStore.actor
@@ -637,7 +641,15 @@ final class AgentDispatchStore {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
     }
     if change.kind == "returned", let binding = change.snapshot.binding {
-      change.snapshot = .init(record: change.snapshot.record, binding: holderPane(binding))
+      var currentHolder = holderPane(binding)
+      if binding.task?.mission != nil {
+        if case .pane(let pane) = party {
+          currentHolder.task?.sourceMissionID = try coordination?.missionPlace(at: pane)?.party.membership?.missionID
+        } else {
+          currentHolder.task?.sourceMissionID = nil
+        }
+      }
+      change.snapshot = .init(record: change.snapshot.record, binding: currentHolder)
     }
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
@@ -1018,6 +1030,15 @@ final class AgentDispatchStore {
       settleAutomatically(
         snapshot, event: .abandon("Task pointer submission was not confirmed. Check the pane before retrying."),
         actor: cause)
+      return
+    }
+    // Losing the pane drops the queued line, not the work of a Mission member. Allow the same
+    // completion window as for an assignment that reached the pane before it closed.
+    if snapshot.binding?.task?.mission != nil,
+      cause == HeldMessageQueue.paneClosedCause || cause == HeldMessageQueue.agentGoneCause
+    {
+      scheduleCandidate(
+        dispatchID: id, kind: .lost(cause == HeldMessageQueue.paneClosedCause ? .paneClosed : .agentGone))
       return
     }
     let reason: DispatchGoneReason = cause == HeldMessageQueue.paneClosedCause ? .surfaceClosed : .sessionEnd

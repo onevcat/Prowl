@@ -774,6 +774,9 @@ enum OutputRenderer {
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
         "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
       ]
+      if let pause = mission.pause, mission.summary?.reason.hasPrefix(pause.reason) != true {
+        lines.append("  \(pause.reason)")
+      }
       if mission.parent.gone == true, mission.state != .closed {
         lines.append("  " + goneParentText(mission.id))
       }
@@ -857,11 +860,15 @@ enum OutputRenderer {
       return "  \(member.name): \(place)" + (member.problem.map { ". \($0)" } ?? "")
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
-    lines.append(
-      (payload.members.first?.problem == nil
-        ? "Give the lead a new brief: " : "The lead is not ready for work. When it is, give it a new brief: ")
-        + "prowl mission assign lead --mission \(payload.mission) --prompt -")
-    lines.append("The person can also type the request into the pane of the lead.")
+    if let pause = payload.pause {
+      lines.append(pause.reason)
+    } else {
+      lines.append(
+        (payload.members.first?.problem == nil
+          ? "Give the lead a new brief: " : "The lead is not ready for work. When it is, give it a new brief: ")
+          + "prowl mission assign lead --mission \(payload.mission) --prompt -")
+      lines.append("The person can also type the request into the pane of the lead.")
+    }
     return readableText(lines.joined(separator: "\n"))
   }
 
@@ -890,6 +897,7 @@ enum OutputRenderer {
     }
     for mission in payload.missions {
       lines.append("\(mission.id)  \(mission.name) (\(mission.state.rawValue))")
+      if let pause = mission.pause { lines.append("  " + pause.reason) }
       if let problem = mission.problem {
         lines.append("  " + (mission.state == .closed ? "" : "Nothing started here. ") + problem)
       }

@@ -76,6 +76,7 @@ struct CommandPaletteFeature {
     case editWorkspace(Repository.ID)
     case runCustomCommand(EffectiveCustomCommand.Identifier)
     case launchAgentProfile(AgentProfile.ID)
+    case missionPause(MissionPauseCommand)
     case runWorkflow(String)
     #if DEBUG
       case debugTestToast(RepositoriesFeature.StatusToast)
@@ -240,6 +241,11 @@ struct CommandPaletteFeature {
       showsNewWorktreeAction: showsNewWorktreeAction,
       isShowingArchivedWorktrees: repositories.isShowingArchivedWorktrees
     )
+    items += repositories.activeAgents.missionPauseCommands.map { command in
+      CommandPaletteItem(
+        id: command.id, title: command.title, subtitle: command.detail, kind: .missionPause(command),
+        category: .terminal, defaultSuggestion: false, keywords: ["mission", "pause", "resume"])
+    }
     if repositories.isShowingCanvas {
       items.append(contentsOf: canvasCommandItems())
     }
