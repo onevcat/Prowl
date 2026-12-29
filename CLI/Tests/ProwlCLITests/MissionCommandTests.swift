@@ -185,7 +185,11 @@ final class MissionCommandTests: XCTestCase {
   func testAResumedTreeIsReadable() {
     let gone =
       "The parent agent is gone, so results and questions wait for it. To bring it back: prowl mission resume m1. "
-      + "The person can also decide on a result with prowl task accept or prowl task return."
+      + "The person can also decide on a result with prowl task accept or prowl task return, or choose a new parent "
+      + "in the sidebar of Prowl."
+    let notBack =
+      "The parent agent did not come back, so results and questions wait for it. The person can decide on a result "
+      + "with prowl task accept or prowl task return, or choose a new parent in the sidebar of Prowl."
     XCTAssertEqual(
       OutputRenderer.missionResumeText(resumedTree),
       """
@@ -194,7 +198,7 @@ final class MissionCommandTests: XCTestCase {
         lead: resumed, pane \(assigned.target.pane.id), open tasks: b1
         dev-1: new session, because the last one cannot continue, pane \(assigned.target.pane.id)
         dev-2: gone. No work
-        \(gone)
+        \(notBack)
       m2  Other (interrupted)
         Nothing started here. The worktree is not available.
       """)

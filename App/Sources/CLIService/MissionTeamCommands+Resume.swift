@@ -353,7 +353,11 @@ extension MissionTeamCommands {
         store.pauses.holds(member.missionID)
         ? " Try again with \(member.resumeCommand). After the pause ends, use \(member.assignCommand) --new."
         : " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
-      return .init(name: member.name, result: .failed, problem: failure.error.message + advice)
+      // The cause can end with the same advice, but without the command.
+      let cause = [" Try again.", " Try again in a moment."].reduce(failure.error.message) { text, ending in
+        text.hasSuffix(ending) ? String(text.dropLast(ending.count)) : text
+      }
+      return .init(name: member.name, result: .failed, problem: cause + advice)
     }
     let isLive = shownState(of: member) == .live
     // The command only waited for the start of a different one, which was successful.

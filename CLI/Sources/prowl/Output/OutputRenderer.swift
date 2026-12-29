@@ -876,8 +876,14 @@ enum OutputRenderer {
 
   private static func goneParentText(_ mission: String) -> String {
     "The parent agent is gone, so results and questions wait for it. To bring it back: prowl mission resume \(mission). "
-      + "The person can also decide on a result with prowl task accept or prowl task return."
+      + "The person can also decide on a result with prowl task accept or prowl task return, or choose a new parent "
+      + "in the sidebar of Prowl."
   }
+
+  /// `mission resume` tried to bring the parent back, so the same command is no advice. Its cause is in a line above.
+  private static let parentNotBackText =
+    "The parent agent did not come back, so results and questions wait for it. The person can decide on a result with "
+    + "prowl task accept or prowl task return, or choose a new parent in the sidebar of Prowl."
 
   static func missionResumeText(_ payload: MissionResumePayload) -> String {
     func text(_ result: MissionResumePayload.Result) -> String {
@@ -905,9 +911,7 @@ enum OutputRenderer {
         "  " + line(member.name, member.result, member.target?.pane.id, member.problem)
           + (member.continued.isEmpty ? "" : ", open tasks: \(member.continued.joined(separator: ", "))")
       }
-      if mission.parent.gone == true, mission.state != .closed {
-        lines.append("  " + goneParentText(mission.id))
-      }
+      if mission.parent.gone == true, mission.state != .closed { lines.append("  " + parentNotBackText) }
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))
