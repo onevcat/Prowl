@@ -27,6 +27,7 @@ struct SidebarMissionRowsView: View {
           SidebarAgentIcon(profile: nil, storageString: agent.icon)
         }
         .padding(.leading, SidebarMissionLayout.leading)
+        .padding(.trailing, SidebarMissionLayout.trailing)
       }
     }
   }
@@ -64,6 +65,9 @@ extension AgentDisplayState {
 private enum SidebarMissionLayout {
   /// The names of the worktrees start here.
   static let leading: CGFloat = 36
+  /// An agent outside of the Mission can be the next row, so a member starts further in.
+  static let memberLeading: CGFloat = 52
+  static let trailing: CGFloat = 14
   static let iconLimit = 3
 }
 
@@ -117,12 +121,12 @@ private struct SidebarMissionRowView: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
-      .help(Text(verbatim: row.help))
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Text(verbatim: accessibilityLabel))
       .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
       .accessibilityAddTraits(.isButton)
       .accessibilityAction(.default, onToggle)
+      .help(Text(verbatim: row.help))
       .padding(.leading, SidebarMissionLayout.leading - 16)
       if isExpanded {
         ForEach(row.agents) { agent in
@@ -133,11 +137,11 @@ private struct SidebarMissionRowView: View {
           ) {
             SidebarMemberIcon(agent: agent)
           }
-          .padding(.leading, SidebarMissionLayout.leading)
+          .padding(.leading, SidebarMissionLayout.memberLeading)
         }
       }
     }
-    .padding(.trailing, 14)
+    .padding(.trailing, SidebarMissionLayout.trailing)
   }
 
   private var isDone: Bool { row.summary.state == .completed && row.summary.isSeen == true }
@@ -146,7 +150,7 @@ private struct SidebarMissionRowView: View {
   @ViewBuilder
   private var icons: some View {
     if !isExpanded {
-      HStack(spacing: -4) {
+      HStack(spacing: 2) {
         ForEach(row.agents.prefix(SidebarMissionLayout.iconLimit)) { SidebarMemberIcon(agent: $0) }
       }
       if row.agents.count > SidebarMissionLayout.iconLimit {

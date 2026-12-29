@@ -10,8 +10,9 @@ Part 1 is the summary and `prowl mission status`. Part 2 is the rows of the side
 - The reason is an enum with its values, and `text` makes the line. The app and the CLI use the same line. A person that
   read no documentation must understand it, so it names who must act, and what is missing.
 - `mission status` adds the summary, and the open items of the person. It has no text of a question, and it does not
-  read the file: a question is for its receiver, and any caller can run this command. The line names the party that asks
-  and the ID of the question. The sidebar is for the person, so its tooltip adds the first line.
+  read the file: a question is for its receiver, and any caller can run this command. The line names the party that
+  asks. The ID of the question is only in the list of the open items: a person has no use for it. The sidebar is for
+  the person, so its tooltip adds the first line.
 
 ## The states
 

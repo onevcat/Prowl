@@ -58,7 +58,7 @@ struct MissionSummaryTests {
     #expect(result.state == .needsYou && result.reason == .several(.approval("a", from: .lead), others: 2))
     #expect(
       result.reason.text
-        == "The lead asks for your approval (question a). Read it in Needs You. 2 more items wait for you.")
+        == "The lead asks for your approval. Read it in Needs You. 2 more items wait for you.")
     // The person cannot accept a result with open work yet, so an item that can end now is first.
     result = try Self.summary {
       $0.tasks[0].state = .submitted(.blocked)
@@ -71,12 +71,12 @@ struct MissionSummaryTests {
     }
     #expect(
       result.reason.text
-        == "The lead asks you a question (q). Read it in Needs You. "
+        == "The lead asks you a question. Read it in Needs You. "
         + "The lead is gone, and gets your answer when it is back."
     )
     result = try Self.summary { $0.items = [.question("q", from: .parent)] }
     #expect(
-      result.reason.text == "The agent that started this Mission asks you a question (q). Read it in Needs You.")
+      result.reason.text == "The agent that started this Mission asks you a question. Read it in Needs You.")
   }
 
   /// The same check as the accept, so the line never asks for an accept that Prowl refuses.
@@ -487,7 +487,7 @@ struct MissionSummaryTests {
     try fixture.removeBodies()
     #expect(throws: (any Error).self) { try fixture.store.needsYou() }
     #expect(
-      try summary(fixture, first).text == "The lead asks for your approval (question q). Read it in Needs You.")
+      try summary(fixture, first).text == "The lead asks for your approval. Read it in Needs You.")
     let second = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission.id
     #expect(await fixture.run(.status(id: second), from: fixture.person).ok)
   }
@@ -540,7 +540,7 @@ struct MissionSummaryTests {
         == "The lead of the Mission “\(child.name)” asked a question and waits for the answer of the lead.")
     let third = try fixture.store.forwardQuestion(id: second.id, by: agentID(lead), sender: "lead")
     #expect(try summary(fixture, child.id).text == "The lead asked a question and waits for your answer.")
-    #expect(try summary(fixture, parent.id).text == "The lead asks you a question (\(third.id)). Read it in Needs You.")
+    #expect(try summary(fixture, parent.id).text == "The lead asks you a question. Read it in Needs You.")
     // The answer goes back one step at a time.
     _ = try fixture.store.replyToQuestion(
       id: third.id, by: CoordinationStore.personID, sender: "The person", text: "Blue")

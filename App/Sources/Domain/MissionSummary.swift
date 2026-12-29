@@ -376,11 +376,11 @@ nonisolated extension MissionSummary {
 nonisolated extension MissionSummary.Reason {
   var text: String {
     switch self {
-    case .question(let id, let asker, let isGone):
-      String(localized: "\(asker.start) asks you a question (\(id)). Read it in Needs You.")
+    case .question(_, let asker, let isGone):
+      String(localized: "\(asker.start) asks you a question. Read it in Needs You.")
         + (isGone ? Self.gone(asker) : "")
-    case .approval(let id, let asker, let isGone):
-      String(localized: "\(asker.start) asks for your approval (question \(id)). Read it in Needs You.")
+    case .approval(_, let asker, let isGone):
+      String(localized: "\(asker.start) asks for your approval. Read it in Needs You.")
         + (isGone ? Self.gone(asker) : "")
     case .several(let reason, let others): reason.text + Self.more(others)
     case .prompt(let members):
