@@ -3,7 +3,7 @@
 > See a worktree's PR status and CI, and act on it — merge, mark-ready, re-run
 > failed jobs, copy failure logs — without leaving Prowl.
 
-**Keywords:** github, pull request, PR, CI, checks, merge, mark ready, re-run, failing jobs, code host, gh cli, rate limit
+**Keywords:** github, gitlab, merge request, MR, glab, pull request, PR, CI, checks, merge, mark ready, re-run, failing jobs, code host, gh cli, rate limit
 
 **Related:** [command-palette](command-palette.md) · [repositories-and-worktrees](repositories-and-worktrees.md) · [diff-view](diff-view.md) · [settings](settings.md)
 
@@ -91,6 +91,36 @@ When a repository has `githubAccountOverride` set, Prowl temporarily runs
 that repository, then switches the host back to the previously active account.
 This uses `gh`'s stored authentication state; Prowl still never reads or stores
 GitHub tokens.
+
+## GitLab merge requests
+
+Repositories on gitlab.com or a self-managed GitLab show their merge requests in
+the same places, with the same actions. Everything above about pull requests
+applies, with these differences:
+
+- The **`glab` CLI** 1.122.0 or later must be installed and signed in (`glab auth login`, with
+  `--hostname <host>` for a self-managed GitLab). Prowl treats exactly the hosts
+  for which `glab` has a token as GitLab, so the host name can be anything. Without
+  `glab`, GitLab repositories have no merge request status. `gh` is not needed.
+- Settings → **GitHub** → **GitLab CLI** lists those hosts, or says that `glab` is
+  missing, too old, or not signed in. After you install `glab` or sign in to another
+  host while Prowl runs, open this page once so that Prowl finds it. If you use only
+  `glab` and install `gh` later, open this page too.
+- `glab` contacts every configured host when Prowl starts. GitHub pull requests do not
+  wait for it, but merge requests show only after all hosts answered or timed out (30
+  seconds for each host).
+- `githubIntegrationEnabled`, `fetchPullRequestState`, and the merge strategy also
+  apply to GitLab. `githubAccountOverride` does not.
+- **CI status** counts the head pipeline as one check. The selected worktree lists
+  the pipeline's jobs. A failed job that is allowed to fail counts as successful.
+- **Merge PR** merges at once and does not schedule an auto-merge. The project's
+  own merge method and squash rules still apply.
+- **Re-run Failed Jobs** retries the failed and canceled jobs of the head pipeline.
+  **Copy CI Failure Logs** copies the logs of its failed jobs, but not those of
+  child pipelines. Both need a source branch in the same project, not in a fork.
+- The rate-limit handling below is only for GitHub.
+- The host in the git remote must be the host of the GitLab web address, or the
+  `ssh_host` set for it in `glab`. The web address must use the default HTTPS port.
 
 ## Which pull requests a refresh asks about
 
