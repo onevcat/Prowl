@@ -3,7 +3,11 @@ import ProwlCLIShared
 
 /// One line can contain several obligations. Retain their IDs, never the text of the work.
 nonisolated struct MissionWakes: Codable, Equatable {
-  static let limit = 20
+  #if DEBUG
+    static let limit = MissionPausePlayback.isMessageLoop ? 4 : 20
+  #else
+    static let limit = 20
+  #endif
   static let minutes = 60
 
   private struct Wake: Codable, Equatable {

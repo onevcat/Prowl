@@ -95,8 +95,8 @@ as progress. Reading or exchanging messages does not.
 Pause one Mission after **20 consecutive automatic wakes without progress in 60 minutes**. Keep the
 count across restarts. A trip creates one item in Needs You, not one per member or per retry. When
 the person ends this pause, clear the item and reset the breaker. The switch for all Missions can
-still hold delivery. The threshold is a default, not a setting in this slice. Only the person can end an automatic pause,
-in Active Agents or the Command Palette in the app. There is no CLI command to end it. A session
+still hold delivery. The threshold is a default, not a setting in this slice. Only the person can end an
+automatic pause, in Active Agents or the Command Palette in the app. There is no CLI command to end it. A session
 resume, even one that the person requests, does not end a pause.
 
 The Mission body keeps a bounded window of timestamps and obligation IDs, not message text. A change
@@ -138,10 +138,16 @@ or a blocked child. The runtime supplies the kind, so it can include a directory
 
 The table describes the versions measured, not a version check. Without a permission signal there is
 no permission notice. The same rule applies to a member and a workflow role.
-A question, sign-in request or block without a kind can still show the existing
-generic prompt state. The lead cannot approve a request for another member. Do not send the lead a
-notice about its own pane. A notice is current only while that prompt lasts. A new prompt can produce
+A role in a gate run is the exception: the gate sends the one notice that names the task and gate.
+Do not send a second `member_blocked` notice for the same prompt. The run ID identifies the gate.
+Retire its unread notice when the prompt clears. A question, sign-in request or block without a kind
+can still show the existing generic prompt state. The lead cannot approve a request for another
+member. Do not send the lead a notice about its own pane. A notice is current only while that prompt lasts. A new prompt can produce
 a new notice. A failed turn is different: show a problem until the next turn starts or the pane ends.
+
+A failed turn reports the error to the task giver without using the holder's nudge. If the first
+retry ends normally without a submission, only the holder gets the nudge, not the giver
+([103.022](022-nudges.md)).
 
 ## Verification
 
@@ -153,7 +159,9 @@ a new notice. A failed turn is different: show a problem until the next turn sta
   Mission and resume the tree. The member does not start work. End the pause and check that each
   queued item reaches the member once.
 - `message-loop`: two members exchange messages without changing a task. Check the threshold, the
-  time window, a restart, a change of work and one item for the person. Use a test clock or a lower
-  threshold in the private test app.
+  time window, a restart, a change of work and one item for the person. The signed private Debug
+  copy identifies this scenario from its log label and stops at four wakes. The Swift trace uses twenty.
+  On restart after the automatic pause, check a replacement session and a resumed session. Only the
+  replacement gets a wait instruction as an argument. Neither pane gets a line of input.
 - `blocked-member`: keep one member at a prompt while another submits. Check one notice, a second
   prompt after the first clears and a failed turn distinct from a turn the person stopped.

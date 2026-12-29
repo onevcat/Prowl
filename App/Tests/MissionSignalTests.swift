@@ -119,4 +119,30 @@ struct MissionSignalTests {
     let old = try #require(try team.store.readInbox(id: id, for: owner))
     #expect(old.item.historical == true && old.body.contains("no longer active"))
   }
+
+  @Test func anEmptyRetryNudgesOnlyTheHolder() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let task = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission)
+    let giver = try #require(team.agentID(lead))
+    let holder = try #require(team.agentID(dev))
+    func finish(_ end: AgentTurnEnd) {
+      team.queue.targetChanged(dev.uuidString, state: .working)
+      team.queue.targetChanged(dev.uuidString, state: .done) { end }
+    }
+    finish(.failed)
+    await team.queue.flushAll()
+    let report = try #require(try team.store.unreadInbox(for: giver).first { $0.task?.id == task })
+    #expect(report.kind == .noAction && report.state == .delivered)
+    _ = try team.store.readInbox(id: report.id, for: giver)
+    #expect(try team.store.unreadInbox(for: holder).isEmpty)
+    finish(.finished)
+    await team.queue.flushAll()
+    let retry = try team.store.unreadInbox(for: holder)
+    #expect(retry.map(\.kind) == [.reminder] && retry.first?.task?.id == task)
+    #expect(try team.store.unreadInbox(for: giver).isEmpty)
+    #expect(team.typed.count { $0.pane == lead } == 1)
+  }
 }

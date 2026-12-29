@@ -190,8 +190,8 @@ The steps of `boundaries` add no event to the log of the team:
 target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
 
 `pause` starts a team and gives a task to a member. The private Debug copy plays the person's
-choices in a fixed order. Only this fixture sets `PROWL_ACCEPTANCE_PAUSE=1`. No CLI command can
-change a pause. On restart, the fixture checks the stored pause without playing those choices again.
+choices in a fixed order. Only `pause` and `message-loop` set `PROWL_ACCEPTANCE_PAUSE=1`. No CLI
+command can change a pause. On restart, the fixture checks the stored pause without playing those choices again.
 
 | Step | Meaning |
 | --- | --- |
@@ -199,6 +199,21 @@ change a pause. On restart, the fixture checks the stored pause without playing 
 | `["queue-task", alias, member]` | Give another task to the busy member. The member can finish the first task. Neither the new task nor the result reaches its recipient yet. |
 | `["continue", alias, finished]` | End the global pause. Both lines still wait. End the team pause and check that each line arrives once. |
 | `["paused-child", "lead"]` | The lead starts a child Mission. Its result waits while the child is paused. The lead gets one line after the pause and accepts the result. The child has a separate log. |
+
+`message-loop` exchanges replies after the lead accepts a task. In the signed private Debug copy,
+only this scenario uses four wakes instead of twenty. The Swift trace uses the normal limit. A quit
+at `mission.paused` also tests a replacement session and a resumed session. The replacement gets
+only the wait instruction as a launch argument. Neither pane receives automatic input.
+
+`blocked-member` keeps one worker at a permission prompt while another worker submits a task.
+
+| Step | Meaning |
+| --- | --- |
+| `["exchange", sender, receiver]` | Alternate messages and reads until Prowl pauses the team. The next message waits. |
+| `["release-loop"]` | The person ends the automatic pause. The held message arrives once. |
+| `["permission", member]` | The member asks for permission twice without clearing its prompt. The lead gets one notice. |
+| `["prompt-again", member]` | Dismiss the prompt and request permission again. The lead gets one more notice. |
+| `["turn-error", member, task]` | Dismiss the prompt, then fail a turn. Only the failure shows a problem. The member tries again. |
 
 `merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant
 with both Archive and Delete. A local `gh` substitute reports a merge for the team and a control worktree.
