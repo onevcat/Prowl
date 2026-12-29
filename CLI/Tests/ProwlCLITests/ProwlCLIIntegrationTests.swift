@@ -3153,7 +3153,9 @@ final class ProwlCLIIntegrationTests: XCTestCase {
     let record = AgentsGoneAgent(
       agentID: "A1", profile: AgentsGoneProfile(id: "P1", name: "Reviewer"), runtime: "claude",
       sessionID: "8d1f6936", worktree: AgentsGoneWorktree(id: "/repo", path: "/repo", branch: "main"),
-      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit", changed: "2026-12-22T03:58:42Z")
+      lastPane: "6E1A2A10-D99F-4E3F-920C-D93AA3C05764", goneReason: "agent-exit",
+      // The command uses the real clock and lists only the last 7 days.
+      changed: Date(timeIntervalSinceNow: -3_600).formatted(.iso8601))
     let response = try CommandResponse(
       ok: true,
       command: "agents",
