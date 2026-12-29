@@ -119,6 +119,20 @@ struct MissionTeamTests {
     _ = try await team.start(from: parent, place: .existing(path))
   }
 
+  @Test func aCompletedMissionKeepsItsWorktreeUntilThePersonClosesIt() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let result = try await team.report("Done", from: lead)
+    try await team.decide(.accept, result.task, assignment: 1, submission: 1, from: team.person)
+
+    let error = try #require(await team.run(.start(team.request()), from: team.person).error)
+    #expect(error.code == CLIErrorCode.missionWorktreeInUse)
+    #expect(error.message.contains(mission) && error.message.contains("--new-worktree"))
+    #expect(error.message.contains("completed") && error.message.contains("Close Missions"))
+    #expect(try team.store.mission(id: mission)?.state == .completed)
+  }
+
   @Test func aRepeatedStartOpensOneLead() async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")

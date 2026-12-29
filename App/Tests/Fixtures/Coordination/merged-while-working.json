@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "mergeAfterRestart": ["mission.started mission", "mission.completed mission"],
+  "roles": ["parent"],
+  "scripts": {
+    "parent": {"[Prowl] Task": [["state", "working"]]},
+    "lead": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "parent", "current", "brief"],
+    ["report", "brief"],
+    ["accept", "brief"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["completed", "brief"],
+    ["accepted", "brief"],
+    ["mission.completed", "mission"]
+  ],
+  "restarts": {
+    "mission.started mission": "Quit before the merge. The interrupted team still holds the worktree.",
+    "task.read brief": "Merge while the lead works.",
+    "completed brief": "Merge while the parent has not decided."
+  },
+  "coveredBy": {
+    "mission.registered mission": "mission.started mission",
+    "bound brief": "mission.started mission",
+    "member.started lead": "mission.started mission",
+    "task.delivered brief": "task.read brief",
+    "accepted brief": "mission.completed mission"
+  },
+  "receipts": {}
+}

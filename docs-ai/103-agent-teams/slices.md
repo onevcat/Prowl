@@ -18,7 +18,7 @@
 - **A release is the unit that the person sees and accepts.** A slice can merge when its tests
   pass. The commands and the UI of Missions stay behind one experiment switch (off by default)
   until the acceptance of release 2. Thus a merge order that is not safe for users (for example
-  Missions before their restart handling) never reaches a user. Until B13a merges, the switch
+  Missions before their restart handling) never reaches a user. Until the person approves the switch at K4, it
   exists only in Debug builds and in the acceptance runner: no Mission starts on a real folder
   of a user before the worktree guard. Each later release has a switch of its own until its
   acceptance: a slice of release 3 that merges while release 2 is accepted already (B14, C1,
@@ -538,7 +538,7 @@ release.
 | ID | Slice | Size | Depends on | Status |
 | --- | --- | --- | --- | --- |
 | B1a | Mission core and ad hoc teams | L | A1a, A6b | [In review: #1338, #1342](029-b1a-mission-core.md) |
-| B13a | The worktree guard | S–M | B1a, A1b | Planned |
+| B13a | The worktree guard | S–M | B1a, A1b | [In review: #1340](030-b13a-worktree-guard.md) |
 | B1b | Mission boundaries | M | B1a, A9 | [In review: #1339, #1343](031-mission-boundaries.md) |
 | B1c | Member sessions | M | B1b | [#1345; part 2 in review](034-member-sessions.md) |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | [In progress](032-reports-and-needs-you.md) |
@@ -556,7 +556,7 @@ B1b → B1c → B12 → C3a → C3b.
 
 | Point | Name | After | What passes |
 | --- | --- | --- | --- |
-| K4 | The first Mission | B1b, B13a | `adhoc-mission`, `manual-start`, `boundaries`, and `merged-while-working` pass. From here a Release build has the switch; it is still off. |
+| K4 | The first Mission | B1b, B13a | `adhoc-mission`, `manual-start`, `boundaries`, and `merged-while-working` pass. The person decides when to ship the separate Release switch (off by default). |
 | K5 | Safe after a restart | B12 | `restart-tree` passes with a real quit of the instance. |
 | G2 | Release 2 | C3b, B3a, B8 | The full pack and `the-spike`, recorded live. The experiment switch goes on. |
 
@@ -588,7 +588,7 @@ B1b → B1c → B12 → C3a → C3b.
   saves which worktree it started in. The limits for depth, members, and live members apply
   from this slice, with fixed defaults. The protocol text of `--protocol` is for this Mission only: Prowl
   freezes it at the start and gives the same text to each member, also to one that starts
-  later. Until B13a merges, the switch exists only in Debug builds and in the acceptance
+  later. Until the person approves the switch at K4, it exists only in Debug builds and in the acceptance
   runner. A member launch gives the charter and waits; it makes no task of its own. Each member gets a short protocol card with the charter: the commands of its
   seat that exist (read a task, submit, message), the rule that it uses no other `prowl` command
   on other panes, and the rule that a request for work is a task and not a message. The card
@@ -626,8 +626,7 @@ B1b → B1c → B12 → C3a → C3b.
   the guard is a minimal forced close that the person does in the app: the dialog of the guard
   lists the Missions and has the action. No CLI command does it, also not for a short time
   (the plan: a forced close is an action of the person). The tests end a Mission through the
-  machine and the acceptance runner. With this slice the switch of Missions is in Release
-  builds too (still off).
+  machine and the acceptance runner. The Release switch is a separate decision at K4.
 - **Verify.** Scenario `merged-while-working`, for Archive and for Delete, with a check of the
   files on the disk and of the archive script: a pull request that merges while a Mission works,
   is interrupted, or waits for its parent changes nothing. The two orders "start first" and

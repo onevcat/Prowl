@@ -176,6 +176,13 @@ The steps of `boundaries` add no event to the log of the team:
 `action` is `message`, `send`, `dispatch`, `launch` (a new agent), `accept` (the target is a task) or `workflow` (the
 target is the source pane). The process layer asks only the policy about these commands, and the real app runs them.
 
+`merged-while-working` uses the same steps as `adhoc-mission` and `manual-start`. It runs each variant
+with both Archive and Delete. A local `gh` substitute reports a merge for the team and a control worktree.
+For the points in `mergeAfterRestart` it waits until the app has restarted: the Mission is interrupted
+or, with `--all`, already complete. In the other runs it reports the merge before the quit: while the
+lead works, while the parent decides, or after the parent accepts. The first two quit points both finish
+the start step, on opposite sides of the merge.
+
 ### Questions
 
 The `questions` trace uses two agents. The lead asks and goes idle. The worker
