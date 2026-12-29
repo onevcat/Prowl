@@ -119,6 +119,11 @@ final class AgentRecordBook {
         id: id, profileID: record.profileID, runtime: record.runtime, worktreePath: record.worktree.path,
         branch: record.worktree.branch, started: record.created)
     }.sorted { $0.started > $1.started }
+    store?.isResumingGateMember = { [weak self] id in
+      guard let self else { return false }
+      // A session hook can confirm the record before the roster sees the agent.
+      return isResuming(id) || live.values.contains { $0.id == id && $0.awaitingDelivery }
+    }
   }
 
   /// False in a second instance: it keeps no records.
@@ -421,8 +426,10 @@ final class AgentRecordBook {
   /// Releases the record after a resume succeeded or failed. The process of a pane that did not host
   /// the agent can still open the session, so the next resume waits for its exit.
   func endResume(agentID: String) {
-    guard let resume = resuming.removeValue(forKey: agentID), !resume.processes.isEmpty else { return }
-    lastProcesses[agentID] = resume.processes
+    guard let resume = resuming.removeValue(forKey: agentID) else { return }
+    if !resume.processes.isEmpty { lastProcesses[agentID] = resume.processes }
+    // Binding a pane happens before its native session is known. Recheck on success and failure.
+    store?.gatesChanged()
   }
 
   private func waitingAgentID(in surfaceID: UUID) -> String? {
@@ -489,6 +496,7 @@ final class AgentRecordBook {
       try restoreInbox(record.id, pane, record.moved)
       record.awaitingDelivery = false
       record.moved = []
+      store?.gatesChanged()
     }
   }
 
@@ -499,6 +507,7 @@ final class AgentRecordBook {
     }.count
     record.awaitingDelivery = false
     record.moved = []
+    store.gatesChanged()
     pendingWrites.save(id: "drop:" + UUID().uuidString, onFailure: "Could not record a dropped redelivery.") {
       // Even before the roster appears, count the same units as an actual delivery.
       let hasInbox = try store.unreadInbox(for: record.id, forDelivery: true).contains(where: \.wake)

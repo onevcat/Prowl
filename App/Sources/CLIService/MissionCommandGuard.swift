@@ -234,7 +234,7 @@ struct MissionCommandGuard {
   private func checks(for input: TaskInput) -> [(MissionSpeakerAction, Subject?)] {
     switch input.action {
     case .read: []
-    case .done, .fail, .accept, .return, .cancel: [(.task, nil)]
+    case .done, .fail, .accept, .return, .cancel, .gate: [(.task, nil)]
     case .move: [(.task, nil)] + on(input.destination.map { .pane($0) }, .moveTask)
     }
   }

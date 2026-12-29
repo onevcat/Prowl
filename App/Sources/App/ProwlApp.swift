@@ -373,8 +373,11 @@ struct ProwlApp: App {
       guard let appStore = storeBox.store else { return .worktreeMissing }
       return appStore.state.repositories.missionWorktreeRefusal(saved)
     }
-    return MissionWorktreeGuard(
-      closer: makeMissionCloser(terminalManager) { storeBox.store }, missionsEnabled: FeatureFlags.liveValue.missions)
+    let closer = makeMissionCloser(terminalManager) { storeBox.store }
+    #if DEBUG
+      GateClosePlayback.start(in: terminalManager.missions) { closer }
+    #endif
+    return MissionWorktreeGuard(closer: closer, missionsEnabled: FeatureFlags.liveValue.missions)
   }
 
   @MainActor
@@ -1319,6 +1322,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
+      missionsEnabled: FeatureFlags.liveValue.missions,
       isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),

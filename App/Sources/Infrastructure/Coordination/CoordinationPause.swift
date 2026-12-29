@@ -60,6 +60,12 @@ extension CoordinationStore {
     try database.transaction { try event(kind, id: id, actor: "person") }
     pauses.apply(kind, id: id)
     pausesChanged()
+    if !paused {
+      for (run, wait) in gateWaiters where !pauses.holds(wait.mission) {
+        wakeGate(run)
+      }
+      gatesChanged()
+    }
   }
 }
 

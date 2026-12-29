@@ -526,7 +526,7 @@ struct MissionStoreTests {
       try store.database.run("PRAGMA user_version = 8")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.agent(id: "a")?.state == .gone)
     _ = try store.registerMission(registration("m1", makeWorktree("one")))
   }

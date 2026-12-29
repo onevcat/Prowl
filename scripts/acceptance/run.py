@@ -386,6 +386,10 @@ class Instance(ProwlInstance):
                                 text=True, env=self.env, cwd=self.root)
 
 def load_scenario(name):
+    if name == "gate-run":
+        return {"trace": "gate", "roles": ["person"], "steps": [["workflow"], ["pause"]], "receipts": {}, "events": [],
+                "scripts": {"lead": {}, "dev-1": {"[Prowl] Task": [["state", "working"]],
+                                                  "[Prowl] Prepare the brief.": [["state", "working"]]}}}
     scenario = json.loads((FIXTURES / f"{name}.json").read_text())
     validate(scenario)
     return scenario
@@ -1988,7 +1992,11 @@ class MissionReplay(InboxCommands):
     def add_workflow(self):
         app, folder = self.app, self.repo / ".prowl/workflows/pair.pwlworkflow"
         folder.mkdir(parents=True)
-        (folder / "workflow.yaml").write_text(PAIR_WORKFLOW)
+        definition = PAIR_WORKFLOW
+        if self.case["trace"] == "gate":
+            definition = definition.replace("    placement: tab", "    agents: [claude]\n    placement: tab")
+            definition = definition.replace("delivery: review", "delivery: summary")
+        (folder / "workflow.yaml").write_text(definition)
         (app.root / "brief.md").write_text("Brief verified.")
         (app.root / "claude").write_text(REVIEWER.format(
             cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md"))))
@@ -2780,6 +2788,206 @@ class MissionReplay(InboxCommands):
             self.reopen_mission("person", *names)
 
 
+class GateReplay(MissionReplay):
+    """Exercise a real gate without giving the public CLI a test-only seat flag."""
+
+    def sql(self, statement, *values):
+        with closing(sqlite3.connect(self.app.data / "state/coordination.sqlite", timeout=5)) as db, db:
+            return db.execute(statement, values).fetchall()
+
+    def attempts(self):
+        return self.sql("SELECT task,state,run FROM gate_attempts ORDER BY position")
+
+    def answers(self):
+        return [item["task"]["id"] for owner, item in self.inspect()[1]
+                if owner == self.agent_ids["lead"] and item["kind"] == "submission"]
+
+    def submit(self, alias):
+        self.command("dev-1", ["prowl", "task", "done", self.ids[alias], "--assignment", "1",
+                               "--summary", "Done"], "working")
+        self.finish_member_turn()
+
+    def finish_member_turn(self):
+        self.write_script("dev-1", "end", [["state", "done"]])
+        self.app.send(self.panes["dev-1"], "end")
+        self.last_send["dev-1"] = time.monotonic()
+
+    def token(self, number):
+        path = self.app.logs / self.panes["dev-1"] / "input"
+
+        def token():
+            data = path.read_text() if path.exists() else ""
+            tokens = re.findall(r"PROWL_WORKFLOW_TOKEN=([^ ]+)", data)
+            return len(tokens) >= number and tokens[number - 1]
+        return wait_for(f"Missing gate step {number}", token)
+
+    def deliver(self, token):
+        self.ask("dev-1", "", "workflow", "deliver", "--token", token,
+                 "--file", str(self.app.root / "brief.md"))
+
+    def play(self, stop):
+        if stop == "force-close":
+            self.app.env["PROWL_ACCEPTANCE_GATE_CLOSE"] = "1"
+        self.setup()
+        self.action("start", "person", "current", None)
+        self.sql("UPDATE missions SET body=json_set(body,'$.submitGates',json_object('dev','pair')) WHERE id=?",
+                 self.mission)
+        self.action("assign", "one", "dev")
+        one = self.ids["one"]
+        self.submit("one")
+        token = self.token(1)
+        if stop == "force-close":
+            self.force_close(token)
+            return
+        self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1"],
+                     error="TASK_INVALID_DECISION")
+        self.allow("lead", "message", "dev-1")
+        self.action("assign", "two", "dev-1")
+        two = self.ids["two"]
+        self.submit("two")
+        first, second = self.attempts()
+        require(first[:2] == (one, "running") and second[:2] == (two, "queued") and not self.answers(), (first, second))
+        if stop == "new-session":
+            self.resume_in_new_session(two)
+            return
+        self.command("dev-1", ["refusal", "workflow", "cancel", first[2]], error="MISSION_NOT_PERMITTED")
+        self.finish_member_turn()
+        self.check_close(two)
+        self.pause_action("pause")
+        self.deliver(token)
+        self.finish_member_turn()
+        self.change_pause("continue-all", self.mission, False)
+        require(not self.answers() and not self.sql("SELECT 1 FROM mission_panes WHERE detail LIKE 'workflow %'"),
+                "The reviewer started before the last pause ended")
+        self.change_pause("continue-team", self.mission, False)
+        self.app.env.pop("PROWL_ACCEPTANCE_PAUSE")
+        self.token(2)
+        require(self.answers() == [one], self.answers())
+        require([row[1] for row in self.attempts()] == ["completed", "running"], self.attempts())
+        self.line("lead", "submission")
+        self.retry(one, 1)
+        self.interrupt(two)
+        self.recover_queue(one)
+        _, body = self.line("lead", "submission")
+        require("--attempt 2" in body, body)
+        self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1",
+                              "--attempt", "1"], error="TASK_STALE_SUBMISSION")
+        # A finished role may leave its pane open. Stabilize the count before filling to the limit.
+        reviewers = self.sql("SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE 'workflow %'")
+        for pane, in reviewers:
+            self.app.run_as_person("close", pane, "--force", text="")
+        wait_for("The previous reviewer kept a place", lambda: not self.sql(
+            "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'"))
+        self.fill()
+        self.retry(two, 1)
+        wait_for("The limit did not refuse the gate", lambda: self.attempts()[-1][1] == "refused")
+        self.sql("DELETE FROM mission_panes WHERE id LIKE 'fill-%'")
+        self.line("lead", "submission")
+        self.retry(two, 2)
+        self.recover_result(one, two)
+
+    def resume_in_new_session(self, task):
+        # With no old session the inbox can be ready before workflow admission sees the new agent.
+        self.quit("dev-1")
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        for item in result["missions"][0]["members"]:
+            name = item["name"]
+            require(item["result"] == ("new_session" if name == "dev-1" else "resumed"), item)
+            self.panes[name] = item["target"]["pane"]["id"]
+            self.app.signal_before_input[self.panes[name]] = ""
+            self.write_script(name)
+        wait_for("The gate did not leave the queue", lambda: self.attempts()[1][1] != "queued")
+        require(self.attempts()[1][:2] == (task, "running"), self.attempts())
+        self.token(1)
+        require(len(self.attempts()) == 2, "Resuming created another attempt")
+
+    def force_close(self, token):
+        # Hold the reviewer before it submits. The person's action must stop the workflow and close its role.
+        reviewer = self.app.root / "claude"
+        reviewer.write_text("#!/bin/sh\nexec cat\n")
+        self.deliver(token)
+        run = self.attempts()[0][2]
+        panes = wait_for("No live reviewer", lambda: self.sql(
+            "SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE ?", f"workflow {run} %"))
+        reviewer_id, = panes[0]
+        self.check_close(self.ids["one"])
+        (self.app.root / "close-gate").touch(exist_ok=False)
+        wait_for("The workflow did not stop", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='cancelled'", run))
+        require(self.attempts()[0][1] == "cancelled" and not self.answers(), self.attempts())
+        wait_for("The reviewer survived", lambda: reviewer_id.upper() not in {
+            item["pane"]["id"].upper() for item in self.app.run("list")["items"]})
+
+    def check_close(self, task):
+        line, path = self.app.shell_line("mission", "close", self.mission, text="")
+        self.app.run("send", "--no-wait", "--pane", self.app.person_shell, text=line)
+        wait_for("No close reply", path.exists)
+        error = json.loads(path.read_text())["error"]
+        require(error["code"] == "MISSION_OPEN_WORK" and any(
+            item["kind"] == "gate" and item["id"] == task for item in error["details"]["open_work"]), error)
+
+    def interrupt(self, task):
+        self.quit()
+        require(self.attempts()[1][:2] == (task, "interrupted"), self.attempts())
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        for item in result["missions"][0]["members"]:
+            require(item["result"] == "resumed", item)
+            name = item["name"]
+            self.panes[name] = item["target"]["pane"]["id"]
+            self.app.signal_before_input[self.panes[name]] = ""
+            self.write_script(name)
+        current = self.ask("lead", "", "task", "read", task)
+        require(current["gate"]["state"] == "interrupted" and len(self.attempts()) == 3, current)
+
+    def recover_queue(self, task):
+        # The waiting attempt must survive binding before session confirmation.
+        token = self.token(1)
+        require(self.attempts()[2][:2] == (task, "running"), self.attempts())
+        run = self.attempts()[2][2]
+        self.sql("CREATE TRIGGER delay_end BEFORE UPDATE ON workflow_runs WHEN NEW.state='completed' "
+                 "BEGIN SELECT RAISE(ABORT, 'no room for the workflow result'); END")
+        self.deliver(token)
+        self.finish_member_turn()
+        history = self.app.data / "logs/workflow-runs"
+        record = wait_for("No history", lambda: next(history.glob(f"*/*/{run}/run.json"), None))
+        wait_for("No summary", lambda: "summary" in json.loads(record.read_text())["deliveries"])
+        # Outlast both 300 ms index retries. No second execution or app restart should be necessary.
+        time.sleep(1)
+        require(self.attempts()[2][1] == "running", self.attempts())
+        self.sql("DROP TRIGGER delay_end")
+        wait_for("The finished run was not collected", lambda: self.attempts()[2][1] == "completed")
+        require(self.attempts()[2][2] == run and self.answers().count(task) == 2, self.attempts())
+
+    def retry(self, task, attempt):
+        value = self.ask("lead", "", "task", "gate", task, "--retry", "--assignment", "1",
+                         "--submission", "1", "--attempt", str(attempt))
+        require(value["gate"]["attempt"] == attempt + 1 and value["gate"]["state"] == "queued", value)
+
+    def recover_result(self, one, two):
+        # Keep the app between the final workflow write and the transaction that makes the notice.
+        token = self.token(2)
+        self.sql("CREATE TRIGGER delay_gate BEFORE UPDATE OF state ON gate_attempts WHEN NEW.state='completed' "
+                 "BEGIN SELECT RAISE(ABORT, 'no room for the notice'); END")
+        self.deliver(token)
+        run = self.attempts()[-1][2]
+        wait_for("The reviewer did not deliver", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='completed'", run))
+        self.app.stop()
+        require(self.answers() == [one, two, one, two], self.answers())
+        self.sql("DROP TRIGGER delay_gate")
+        self.sql("UPDATE workflow_runs SET finished=finished-4*86400 WHERE id=?", run)
+        self.app.start()
+        require([row[1] for row in self.attempts()] == ["completed", "interrupted", "completed", "refused", "completed"],
+                self.attempts())
+        require(self.answers() == [one, two, one, two, two], self.answers())
+        name, = self.sql("SELECT result FROM gate_attempts WHERE run=?", run)[0]
+        evidence = json.loads((self.app.data / "state/coordination-bodies" / name).read_text())
+        require(evidence.get("summary") == "Brief verified.\n", evidence)
+        self.app.stop()
+        self.app.start()
+        require(self.answers() == [one, two, one, two, two], "The same attempt notified twice")
+
+
 def validate_inbox(case):
     """The inbox trace uses a single role. Each action lists its aliases in FIFO order."""
     require(case["roles"] == ["worker"] and case["deliveryStops"] == ["pasted", "submitted"], case)
@@ -2977,11 +3185,14 @@ def run_label(name, stop):
 
 
 def scenario_names():
-    return sorted(path.stem for path in FIXTURES.glob("*.json"))
+    return sorted({"gate-run"} | {path.stem for path in FIXTURES.glob("*.json")})
 
 
 def runs(name, every):
     case = load_scenario(name)
+    if name == "gate-run" and every:
+        yield "gate-run (force close)", case, "force-close"
+        yield "gate-run (new session)", case, "new-session"
     for stop, prefix in variants(case, every).items():
         label = run_label(name, stop)
         if "mergeAfterRestart" in case:
@@ -3070,7 +3281,8 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
-            traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay}
+            traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay,
+                      "gate": GateReplay}
             runner = traces.get(case.get("trace"), runner)
             if label == "resume":
                 runner = RecoveryReplay
@@ -3101,7 +3313,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause"}.issubset(names), "Missing required scenarios")
+             "close-reopen", "restart-tree", "pause", "gate-run"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()
