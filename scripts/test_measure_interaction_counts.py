@@ -37,8 +37,9 @@ class MeasurementTests(unittest.TestCase):
       factory = Mock(return_value=instance)
 
       @contextmanager
-      def private_bundle(source, root):
+      def private_bundle(source, root, background):
         self.assertEqual(source, app)
+        self.assertFalse(background)
         self.assertTrue((root / "logs").is_dir())
         try:
           yield root / "copy.app"
