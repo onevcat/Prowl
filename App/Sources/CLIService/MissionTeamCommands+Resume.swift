@@ -15,6 +15,8 @@ extension MissionTeamCommands {
     var problem: String?
     /// Why nothing starts in the Missions below it.
     var blocksChildren = false
+    /// The problem is the start of a lead by a different command, here or in a Mission above.
+    var startsElsewhere = false
     var children: [Branch] = []
 
     /// This Mission, then all below it.
@@ -39,7 +41,14 @@ extension MissionTeamCommands {
 
     // No suspension until all places are reserved.
     let tree = try store.resumeTree(of: mission)
-    let branches = try tree.roots.map { try plan($0, blockedBy: nil) }
+    let branches = try tree.roots.map { try plan($0, below: nil) }
+    let ids = Set(branches.flatMap(\.all).map(\.mission.id))
+    // Two commands for one tree would end in a different way each time: it depends on which panes are open already.
+    guard store.resumingMissions.isDisjoint(with: ids) else {
+      throw CommandFailure(CLIErrorCode.missionMemberUnavailable, Self.startsElsewhere(id))
+    }
+    store.resumingMissions.formUnion(ids)
+    defer { store.resumingMissions.subtract(ids) }
     let teams = branches.flatMap(\.all).map { branch in
       (missionID: branch.mission.id, seats: branch.seats.filter { !isWaiting($0.member) })
     }.filter { !$0.seats.isEmpty }
@@ -57,8 +66,9 @@ extension MissionTeamCommands {
     let payload = MissionResumePayload(
       mission: id, coordinator: coordinator, missions: try results.compactMap(payload),
       warnings: results.flatMap(\.starts).flatMap(\.warnings))
-    let wasClosed = try results.contains { try $0.missionID == id && wasClosed($0) }
-    try requireLead(in: payload, wasClosed: wasClosed)
+    let named = results.first { $0.missionID == id }
+    try requireLead(
+      in: payload, wasClosed: try named.map(wasClosed) ?? false, startsElsewhere: named?.startsElsewhere == true)
     return payload
   }
 
@@ -69,17 +79,18 @@ extension MissionTeamCommands {
 
   /// The command fails when the Mission that the caller named has no lead at the end. The error has the whole result,
   /// because other Missions and members can run. Without a lead that has to be there, a completed Mission is as before.
-  private func requireLead(in payload: MissionResumePayload, wasClosed: Bool) throws {
+  private func requireLead(in payload: MissionResumePayload, wasClosed: Bool, startsElsewhere: Bool) throws {
     guard let mission = try store.mission(id: payload.mission) else { throw MissionRefusal.notFound }
     let result = payload.missions.first { $0.id == mission.id }
     let isExpected = mission.state != .completed || result?.members.contains { $0.name == MissionSeat.lead } == true
     let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
-    guard wasClosed || isExpected && lead?.state != .live else { return }
+    // This command started nothing there, also when the different command is ready now.
+    guard wasClosed || startsElsewhere || isExpected && lead?.state != .live else { return }
     let message =
       if wasClosed {
         "The Mission \(mission.id) was closed during this command."
-      } else if payload.missions.contains(where: { $0.problem == Self.leadStartsElsewhere }) {
-        "A different command starts the Mission \(mission.id) now. Try again in a moment."
+      } else if startsElsewhere {
+        Self.startsElsewhere(mission.id)
       } else {
         "The Mission \(mission.id) has no lead, so its work does not continue."
       }
@@ -94,16 +105,20 @@ extension MissionTeamCommands {
   private static let leadStartsElsewhere =
     "The lead starts now because of a different command. Try again when it has a pane."
 
-  private func plan(_ mission: MissionRecord, blockedBy reason: String?) throws -> Branch {
+  private static func startsElsewhere(_ id: String) -> String {
+    "A different command starts the Mission \(id) now. Try again in a moment."
+  }
+
+  private func plan(_ mission: MissionRecord, below parent: Branch?) throws -> Branch {
     var branch = Branch(mission: mission, lastClose: try store.lastClose(of: mission.id))
     let children = try store.childMissions(of: mission.id)
-    if let reason {
-      (branch.problem, branch.blocksChildren) = (reason, true)
+    if let parent, parent.blocksChildren {
+      branch.problem = "The Mission above it, \(parent.mission.id), did not start."
+      (branch.blocksChildren, branch.startsElsewhere) = (true, parent.startsElsewhere)
     } else {
       try planMembers(of: &branch, parents: Set(children.filter { $0.state != .completed }.map(\.parent)))
     }
-    let block = branch.blocksChildren ? "The Mission above it, \(mission.id), did not start." : nil
-    branch.children = try children.map { try plan($0, blockedBy: block) }
+    branch.children = try children.map { try plan($0, below: branch) }
     return branch
   }
 
@@ -148,6 +163,7 @@ extension MissionTeamCommands {
   private func checkStart(of branch: inout Branch) throws {
     if try isLeadStarting(in: branch) {
       stop(&branch, Self.leadStartsElsewhere)
+      branch.startsElsewhere = true
     } else if branch.mission.state != .completed, branch.others[MissionSeat.lead]?.result == .gone {
       stop(&branch, "The lead does not start, so no other member starts.")
     } else if !branch.seats.isEmpty {
@@ -189,6 +205,7 @@ extension MissionTeamCommands {
     let others: [String: MissionResumePayload.Member]
     let newSessions: Set<String>
     let problem: String?
+    let startsElsewhere: Bool
   }
 
   private func resume(_ branch: Branch, places: Places, context: CLICommandContext) async -> [BranchResult] {
@@ -203,7 +220,8 @@ extension MissionTeamCommands {
     }
     let result = BranchResult(
       missionID: branch.mission.id, lastClose: branch.lastClose, starts: starts, seats: seats, others: others,
-      newSessions: Set(seats.filter(\.isNew).map(\.member.name)), problem: branch.problem)
+      newSessions: Set(seats.filter(\.isNew).map(\.member.name)), problem: branch.problem,
+      startsElsewhere: branch.startsElsewhere)
     guard canStartChildren(of: branch) else {
       // The plan reserved places in the Missions below.
       return [result]
@@ -213,7 +231,8 @@ extension MissionTeamCommands {
           }
           return BranchResult(
             missionID: child.mission.id, lastClose: child.lastClose, starts: [], others: [:], newSessions: [],
-            problem: child.problem ?? "The lead of the Mission above it is not there.")
+            problem: child.problem ?? "The lead of the Mission above it is not there.",
+            startsElsewhere: child.startsElsewhere)
         }
     }
     return [result]
@@ -284,22 +303,25 @@ extension MissionTeamCommands {
     // The lead can also leave while the Missions below start.
     endResume(of: result.seats)
     guard let mission = try store.mission(id: result.missionID) else { return nil }
-    var result = result
-    let wasClosed = try wasClosed(result)
-    if wasClosed {
-      for index in result.starts.indices where result.starts[index].target != nil {
-        result.starts[index].target = nil
-        result.starts[index].failure = CommandFailure(
-          CLIErrorCode.missionStateConflict, "Its pane closed with the Mission.")
-      }
-    } else {
-      try updatePanes(of: &result.starts, at: result.seats, in: mission.id)
-    }
     let pause = try store.pauseStatus(of: mission)
+    // What this command knows about the members is from before the close. After a reopen they can run.
+    guard try !wasClosed(result) else {
+      return .init(
+        id: mission.id, name: mission.name, state: mission.state, parent: try .init(mission.parent, in: store),
+        members: [],
+        problem: "It was closed during this command. To see its members: prowl mission status \(mission.id)",
+        pause: pause)
+    }
+    var result = result
+    try updatePanes(of: &result.starts, at: result.seats, in: mission.id)
     let members = try store.missionMembers(of: mission.id).compactMap { member in
       result.starts.first { $0.member == member.name }
-        .map { payload($0, of: member, in: result, canRetry: !wasClosed) }
+        .map { payload($0, of: member, in: result) }
         ?? result.others[member.name].map { other in
+          // A different command started it meanwhile.
+          if other.result == .waiting, shownState(of: member) == .live {
+            return .init(name: member.name, result: .live)
+          }
           guard other.result == .live, member.isAway else { return other }
           return .init(
             name: member.name, result: .gone, problem: "Its pane closed or its agent ended during this command.")
@@ -308,12 +330,11 @@ extension MissionTeamCommands {
     guard mission.state != .completed || !members.isEmpty else { return nil }
     return .init(
       id: mission.id, name: mission.name, state: mission.state, parent: try .init(mission.parent, in: store),
-      members: members,
-      problem: result.problem ?? (wasClosed ? "The Mission was closed during this command." : nil), pause: pause)
+      members: members, problem: result.problem.map { "Nothing started here. " + $0 }, pause: pause)
   }
 
   private func payload(
-    _ start: TeamStart, of member: MissionMember, in result: BranchResult, canRetry: Bool
+    _ start: TeamStart, of member: MissionMember, in result: BranchResult
   ) -> MissionResumePayload.Member {
     let started: MissionResumePayload.Result = result.newSessions.contains(member.name) ? .newSession : .resumed
     guard let failure = start.failure else {
@@ -324,8 +345,7 @@ extension MissionTeamCommands {
         store.pauses.holds(member.missionID)
         ? " Try again with \(member.resumeCommand). After the pause ends, use \(member.assignCommand) --new."
         : " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
-      return .init(
-        name: member.name, result: .failed, problem: failure.error.message + (canRetry ? advice : ""))
+      return .init(name: member.name, result: .failed, problem: failure.error.message + advice)
     }
     let isLive = shownState(of: member) == .live
     // The command only waited for the start of a different one, which was successful.

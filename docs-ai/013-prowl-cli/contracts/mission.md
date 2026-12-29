@@ -327,6 +327,8 @@ before those below it, and in each Mission the lead starts first.
 - A member whose session cannot continue gets a new one when it has open work. The agents that gave it that work get
   one inbox item of the kind `member_new_session`, which wakes them. Without open work it stays gone.
 - You can repeat the command. It does not touch a live member, and it waits in a pane that an earlier resume opened.
+- Only one command at a time resumes a Mission. While it runs, a second `resume` that needs a Mission of the same tree
+  changes nothing and fails with `MISSION_MEMBER_UNAVAILABLE`, with no `error.details`.
 
 ```json
 {
@@ -349,7 +351,8 @@ before those below it, and in each Mission the lead starts first.
   Missions below it start all the same, and their results wait.
 - `missions` has each Mission before those below it. `problem` says why nothing started in one of them: its worktree is
   missing or is a different one, its lead did not start or starts now because of a different command, or the Mission
-  above it did not start. For a Mission with the state `closed`, it says that it was closed during the command.
+  above it did not start. When the Mission was closed during the command, `problem` says so and `members` is empty, also
+  when the Mission is open again.
 - `result` is `resumed`, `new_session`, `live` (it ran before), `waiting` (the pane is open and Prowl waits for the
   session there), `gone` (the command did not try) or `failed`. `problem` says why, and gives the next command.
 - `continued` has the open tasks that the member took to its session.
@@ -357,9 +360,10 @@ before those below it, and in each Mission the lead starts first.
   on a result with `prowl task accept` or `prowl task return`. `mission status` has the same field.
 
 The command succeeds also when a member did not start, or a different Mission of the tree, so read `result`. It fails
-when the named Mission has no lead with a pane at the end (`MISSION_MEMBER_UNAVAILABLE`), or was closed during the
-command (`MISSION_STATE_CONFLICT`). `error.details` then has the object above. A lead that opened its pane and lost it
-leaves the Mission `interrupted`. A completed Mission needs a lead only when a Mission below it is not completed.
+when the named Mission has no lead with a pane at the end, or when a different command started that lead
+(`MISSION_MEMBER_UNAVAILABLE`). It also fails when the Mission was closed during the command
+(`MISSION_STATE_CONFLICT`). `error.details` then has the object above. A lead that opened its pane and lost it leaves
+the Mission `interrupted`. A completed Mission needs a lead only when a Mission below it is not completed.
 
 ## `prowl mission card`
 
