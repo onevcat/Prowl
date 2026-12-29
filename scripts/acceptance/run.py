@@ -27,7 +27,8 @@ from acceptance import merged_worktree, shards
 from prowl_instance import ProwlInstance
 
 FIXTURES = HERE.parents[1] / "App/Tests/Fixtures/Coordination"
-# A focused pane acknowledges its result at once, but only while the app is in front.
+# A focused pane acknowledges its result at once, but only while the app is in front. There, `Instance.state`
+# accepts only "idle". In the background, "done" also needs a turn that Prowl saw working, so both can be right.
 FOCUSED_REST = ("idle", "done")
 
 
@@ -145,9 +146,10 @@ def compile_stub(path):
 
 
 class Instance(ProwlInstance):
-    def __init__(self, app: Path, root: Path, stub=None, label="scenario"):
+    def __init__(self, app: Path, root: Path, stub=None, label="scenario", background=True):
         self.root = root
         self.label = label
+        self.background = background
         self.logs = root / "logs"
         home = root / "home"
         self.stub = root / "prowl-stub"
@@ -159,6 +161,8 @@ class Instance(ProwlInstance):
             ZDOTDIR=str(home),
             TMPDIR=str(root) + "/", PATH=f"{root}:/usr/bin:/bin:/usr/sbin:/sbin",
             PROWL_STUB_ROOT=str(root),
+            # Without this, an activation can stay in the buffer of the log until the app quits.
+            NSUnbufferedIO="YES",
         ))
         (home / ".zshrc").write_text('export PATH="$PROWL_STUB_ROOT:$PATH"\n')
         if stub is None:
@@ -202,7 +206,7 @@ class Instance(ProwlInstance):
         """Input that a person types elsewhere goes into a pane when the app comes to the front. The result is then
         about that input and not about Prowl, so end the run. Do not clear or send anything again."""
         log = self.logs / "app.log"
-        require(not log.exists() or b"applicationDidBecomeActive" not in log.read_bytes(),
+        require(not self.background or not log.exists() or b"applicationDidBecomeActive" not in log.read_bytes(),
                 f"The app came to the front, so input of a person can be in a pane. This run is not valid: {log}")
 
     def log_name(self, *parts):
@@ -340,6 +344,9 @@ class Instance(ProwlInstance):
         raise AssertionError(f"No agent in {pane}")
 
     def state(self, pane, status, reason, event=None):
+        if status == FOCUSED_REST and not self.background:
+            status = "idle"
+
         def matches():
             for agent in self.run("agents")["agents"]:
                 if agent["id"] != pane:
@@ -394,6 +401,7 @@ class Instance(ProwlInstance):
         return self.run("read", "--pane", pane)["text"]
 
     def wait_in_background(self, key):
+        self.require_background()
         # A loss must end this wait at once, long before its timeout.
         return subprocess.Popen([self.cli, "agents", "wait", "--dispatch", key, "--timeout", "60", "--json"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -947,7 +955,7 @@ steps:
             app.state(pane, "blocked", "blocked.permission", "needs-input")
             require("Allow access?" in app.screen(pane), "Missing permission prompt")
         elif value == "done" and role in (self.senders[key] for key in self.notified):
-            app.state(pane, FOCUSED_REST, "done", "turn-ended")
+            app.state(pane, FOCUSED_REST if self.has_focus(role) else "done", "done", "turn-ended")
         elif value in ("done", "background", "error"):
             app.state(pane, "done", "error" if value == "error" else "done", "turn-ended")
             if value == "background":
@@ -3230,7 +3238,7 @@ def report_facts(facts, tag):
             print(summary, file=log)
 
 
-def run_pack(bundle, names, export_window=None, shard=None, every=False):
+def run_pack(bundle, names, export_window=None, shard=None, every=False, background=True):
     output = Path("build/acceptance").resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest, tag = None, ""
@@ -3252,7 +3260,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
             for label, case, prefix in runs(name, every):
                 try:
                     export = export_window == name and prefix is None
-                    checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag)
+                    checked = run_scenario(bundle, output, stub, case, label, prefix, export, tag, background)
                     # Other scenarios also inspect answers, but the report and its limit are about this one.
                     if name == "adjudicate":
                         facts.update(checked)
@@ -3282,14 +3290,14 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
     require(not failed, f"Acceptance failed: {', '.join(failed)}")
 
 
-def run_scenario(bundle, output, stub, case, label, prefix, export, tag=""):
+def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", background=True):
     started = time.monotonic()
     root = Path(tempfile.mkdtemp(dir=output))
     print(f"{tag}{label}: {root}/logs", flush=True)
     (root / "logs").mkdir()
     (root / "logs/scenario").write_text(label)
-    with private_bundle(bundle, root) as copy:
-        instance = Instance(copy, root, stub, label)
+    with private_bundle(bundle, root, background) as copy:
+        instance = Instance(copy, root, stub, label, background)
         if export:
             (root / "windows").mkdir(mode=0o700)
             instance.env["PROWL_ACCEPTANCE_WINDOW"] = "1"
@@ -3337,9 +3345,13 @@ if __name__ == "__main__":
     parser.add_argument("--all", action="store_true",
                         help="Run all distinct restart points and continue after a failed run")
     parser.add_argument("--export-window", choices=names, help="Local main-window evidence for a full scenario")
+    parser.add_argument("--foreground", action="store_true",
+                        help="Let the app take the focus, as it does for a person. CI uses this. Do not use it on a Mac "
+                             "that a person uses: it interrupts them, and their input can go into a pane")
     args = parser.parse_args()
     if args.scenario and args.export_window and args.scenario != args.export_window:
         parser.error("The export must name a selected scenario")
     bundle = args.app.resolve()
     require(bundle.name == "Prowl Debug.app" and bundle.parent.name == "Debug", "Expected a Debug product")
-    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window, args.shard, args.all)
+    run_pack(bundle, [args.scenario] if args.scenario else names, args.export_window, args.shard, args.all,
+             background=not args.foreground)

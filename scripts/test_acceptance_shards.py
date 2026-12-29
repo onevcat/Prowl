@@ -127,7 +127,7 @@ class TestManifest(unittest.TestCase):
         """Fail the second run of the pack, and return the manifest."""
         ran = []
 
-        def scenario(bundle, output, stub, case, label, prefix, export, tag):
+        def scenario(bundle, output, stub, case, label, prefix, export, tag, background):
             ran.append(label)
             if len(ran) == 2:
                 raise AssertionError("second run")
@@ -158,7 +158,7 @@ class TestManifest(unittest.TestCase):
             plan = run.plan(run.scenario_names(), every=every)
             ran, manifests = [], []
 
-            def scenario(bundle, output, stub, case, label, prefix, export, tag):
+            def scenario(bundle, output, stub, case, label, prefix, export, tag, background):
                 ran.append(label)
                 return {"complete": 1}
 
@@ -182,7 +182,7 @@ class TestManifest(unittest.TestCase):
                 names = ["adjudicate", "two-tasks"]
                 labels = run.plan(names, every)["adjudicate"]
 
-                def scenario(bundle, output, stub, case, label, prefix, export, tag):
+                def scenario(bundle, output, stub, case, label, prefix, export, tag, background):
                     if label == "two-tasks":
                         raise AssertionError("two-tasks failed")
                     return {"complete": 1} if label in labels else {}

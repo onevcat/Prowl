@@ -8,6 +8,11 @@ The app copy opens a window, but it stays in the background: macOS never gives i
 use the Mac during a run. If the copy comes to the front anyway, the run ends with a failure, because
 your typing can be in one of its panes. `make acceptance-live` obeys the same rule.
 
+Some product states depend on the focus. For example, a result in the selected pane counts as seen, and
+its agent goes from **Done** to **Idle**, only while Prowl is in front. CI therefore runs the pack with
+`--foreground`, the way a person uses Prowl, and accepts only **Idle** there. A run in the background accepts
+both states. For a local run in front, use `ACCEPTANCE_ARGS=--foreground` on a Mac that nobody uses.
+
 In CI, `scripts/ci_test_scope.py` selects changes that need acceptance. The pack includes each
 full trace and its listed restarts. The job **build (0)** packs the Debug app that it tested. When both
 **build** jobs pass, four **scenarios** jobs download that app, and each runs one part on its own copy

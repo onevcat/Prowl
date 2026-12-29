@@ -238,7 +238,36 @@ class TestInstance(unittest.TestCase):
                 log.write("applicationDidBecomeActive hasVisibleMainWindow=true\n")
             with self.assertRaisesRegex(AssertionError, "came to the front"):
                 self.app.run("send", text="next line")
-        self.assertEqual(cli.call_count, 1)
+            self.assertEqual(cli.call_count, 1)
+            self.app.background = False
+            self.app.run("list")
+
+    def test_an_activation_is_visible_while_the_app_runs(self):
+        # The app logs with `print`, which keeps the lines in a buffer when stdout is a file.
+        source = self.app.root / "child.swift"
+        source.write_text('import Foundation\nprint("applicationDidBecomeActive")\n'
+                          'FileHandle.standardError.write(Data([10]))\n_ = readLine()\n')
+        child = self.app.root / "child"
+        subprocess.run(["xcrun", "swiftc", source, "-o", child], check=True)
+        with (self.app.logs / "app.log").open("wb") as log, \
+             subprocess.Popen([child], env=self.app.env, stdin=subprocess.PIPE, stdout=log,
+                              stderr=subprocess.PIPE) as process:
+            process.stderr.read(1)
+            with self.assertRaisesRegex(AssertionError, "came to the front"):
+                self.app.require_background()
+            self.assertIsNone(process.poll())
+
+    def test_in_front_the_result_of_the_focused_pane_is_always_seen(self):
+        roster = lambda status: {"text": "", "agents": [{"id": "pane", "type": "prowl-stub", "status": status,
+                                                         "detection_reason": "osc.done", "screen_reason": "screen.delegated"}]}
+        self.app.inline_panes.add("pane")
+        for background, status, valid in ((True, "done", True), (True, "idle", True),
+                                          (False, "idle", True), (False, "done", False)):
+            self.app.background = background
+            with self.subTest(background=background, status=status), patch.object(run, "wait_for", observe_twice), \
+                 patch.object(self.app, "run", return_value=roster(status)), \
+                 nullcontext() if valid else self.assertRaises(TimeoutError):
+                self.app.state("pane", run.FOCUSED_REST, "done")
 
     def test_stop_reports_that_the_app_came_to_the_front_after_the_cleanup(self):
         process = Mock(pid=1234)
