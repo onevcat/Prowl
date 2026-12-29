@@ -1322,7 +1322,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
-      missionsEnabled: FeatureFlags.liveValue.missions,
+      flags: FeatureFlags.liveValue,
       isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),

@@ -298,9 +298,10 @@ The **main worktree cannot be archived.**
 
 An open **Mission** prevents both archive and delete, even if it stopped after a restart.
 Prowl skips automatic cleanup. The app lists the affected Missions, including child Missions
-in other worktrees. **Close Missions** stops their panes, not other panes. You cannot undo
-that action. To archive or delete the worktree, ask again. The CLI lists the Mission IDs
-and returns `WORKTREE_BUSY` even with `--force`.
+in other worktrees. **Close Missions** stops their panes, not other panes. You can use
+`prowl mission reopen <id>` to reopen a Mission before you archive or delete its worktree.
+This does not restore cancelled work. To archive or delete the worktree, ask again. The CLI
+lists the Mission IDs and returns `WORKTREE_BUSY` even with `--force`.
 
 **From the CLI:** `prowl worktree archive <worktree>` archives in the background: no
 alert and no toast, and the archive script runs as above. An archive closes each

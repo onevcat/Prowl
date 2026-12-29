@@ -529,6 +529,9 @@ struct WorktreeArchiveIntegrationTests {
     #expect(result.error?.code == CLIErrorCode.worktreeBusy)
     #expect(result.error?.message.contains("team") == true)
     #expect(result.error?.message.contains("Close Missions") == true)
+    #expect(result.error?.message.contains("archive or delete") == true)
+    #expect(result.error?.message.contains("Missions off") == true)
+    #expect(result.error?.message.contains("prowl mission close <id>") == true)
     #expect(
       try #require(result.error?.details).decode(as: WorktreeBusyDetails.self)
         == .init(reason: .mission, missionIDs: ["team"]))

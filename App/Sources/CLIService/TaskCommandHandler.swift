@@ -4,7 +4,7 @@ import ProwlCLIShared
 @MainActor
 final class TaskCommandHandler: CommandHandler {
   private let store: AgentDispatchStore
-  private let missionsEnabled: Bool
+  private let flags: FeatureFlags
   private let resolveCaller: AgentDispatchCompleteCommandHandler.ResolveCaller
   private let formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
 
@@ -25,10 +25,10 @@ final class TaskCommandHandler: CommandHandler {
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
-    missionsEnabled: Bool = false,
+    flags: FeatureFlags = .init(environment: [:]),
     isPerson: @escaping @MainActor (CLICommandContext) -> Bool = { _ in false }
   ) {
-    self.missionsEnabled = missionsEnabled
+    self.flags = flags
     self.isPerson = isPerson
     self.senderLabel = senderLabel
     self.queue = queue
@@ -65,10 +65,8 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.invalidArgument, "Expected a task command.")
     }
     if let message = input.validationErrorMessage { return failure(CLIErrorCode.invalidArgument, message) }
-    if input.action == .gate, !missionsEnabled {
-      return failure(
-        CLIErrorCode.missionsDisabled,
-        "Missions are an experiment and are off. Start a Debug build of Prowl with \(MissionSwitch.name)=1.")
+    if input.action == .gate, !flags.missions {
+      return failure(CLIErrorCode.missionsDisabled, flags.missionsDisabledMessage)
     }
     let callerHint = hint(for: input.action)
     guard context.callerProcessID != nil, let caller = resolveCaller(context) else {

@@ -1156,6 +1156,12 @@ You can omit it if you want to type directly into the lead's pane.
   a specific Mission, even after it closes.
 - `prowl mission log <id>` shows its events in order. Use `--after <sequence>` to continue
   after the last event you read, or `--limit <count>` to change the page size.
+- `prowl mission close <id>` closes a Mission and its panes and releases the worktree. If
+  the Mission has open work, the command lists that work and changes nothing. To close the
+  Mission anyway, choose **Close Missions…** in the context menu of its worktree.
+- `prowl mission reopen <id>` opens a closed Mission in the same worktree. The lead and the
+  members that were running at the close resume their sessions. Cancelled tasks stay cancelled.
+  Give the lead a new brief with `prowl mission assign lead --mission <id> --prompt brief.txt`.
 
 ### `prowl worktree archive`
 

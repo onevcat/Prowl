@@ -31,12 +31,7 @@ final class MissionCommandHandler: CommandHandler {
     let schema = "prowl.cli.\(name).v1"
     do {
       guard flags.missions else {
-        let override = flags.missionsDisabledByEnvironment ? "Unset \(MissionSwitch.name) in the app environment. " : ""
-        throw CommandFailure(
-          CLIErrorCode.missionsDisabled,
-          "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
-            + "Turning Missions off does not close them. If Prowl blocks an archive or deletion, "
-            + "the person can choose Close Missions in the app without removing the worktree.")
+        throw CommandFailure(CLIErrorCode.missionsDisabled, flags.missionsDisabledMessage)
       }
       guard case .mission(let input) = envelope.command else {
         throw CommandFailure(CLIErrorCode.invalidArgument, "Expected a mission command.")
@@ -307,5 +302,14 @@ extension MissionStatusParent {
     case .person: self.init(agentID: nil)
     case .agent(let id): self.init(agentID: id, isGone: try store.isAway(agentID: id))
     }
+  }
+}
+
+extension FeatureFlags {
+  var missionsDisabledMessage: String {
+    let override = missionsDisabledByEnvironment ? "Unset \(MissionSwitch.name) in the app environment. " : ""
+    return "Missions are off. \(override)Turn on Enable Missions in Settings > Advanced, then restart Prowl. "
+      + "Turning Missions off does not close them. If Prowl blocks an archive or deletion, "
+      + "the person can choose Close Missions in the app without removing the worktree."
   }
 }
