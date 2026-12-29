@@ -33,6 +33,7 @@ nonisolated enum WorkflowWatchdogAttention: Equatable, Sendable {
 
 nonisolated enum WorkflowWatchdogVerdict: Equatable, Sendable {
   case nudge
+  case inputResolved
   case attention(WorkflowWatchdogAttention)
   case timeout
 }
@@ -1071,6 +1072,12 @@ nonisolated struct WorkflowRunMachine {
     case .nudge:
       typeNudge(activation, effects: &effects)
       effects.append(.log("Step '\(activation.stepID)': nudged role '\(activation.role)'."))
+    case .inputResolved:
+      guard let attention = run.status.attention, attention.ordinal == ordinal,
+        attention.reason == .needsInput || attention.reason == .blocked
+      else { return }
+      run.status = .running
+      effects.append(.persist)
     case .attention(let reason):
       let mapped: WorkflowAttentionReason =
         switch reason {
@@ -1131,7 +1138,11 @@ nonisolated struct WorkflowRunMachine {
         effects.append(deliveryPersistenceEffect(activation: activation, delivery: delivery))
         return
       }
-      retryCurrentStep(effects: &effects)
+      if attention.reason == .turnFailed, case .launch? = run.currentStep?.action {
+        relaunchCurrentStep(effects: &effects)
+      } else {
+        retryCurrentStep(effects: &effects)
+      }
     case .relaunch:
       guard let attention, attention.actions.contains(.relaunch) else { return }
       relaunchCurrentStep(effects: &effects)

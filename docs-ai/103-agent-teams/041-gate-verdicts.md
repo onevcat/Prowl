@@ -57,6 +57,9 @@ the workflow, attempt and state. The full evidence stays in the task read.
 For a permission prompt on a role pane of an active gate, only the gate notifies the lead.
 Use the role pane’s run ID to find the running attempt. A member’s own pane and a role outside
 a gate use the member notification in 038. Clear the unread notice when the prompt ends.
+If the turn fails before the next working observation, replace the prompt with the failure.
+Retrying a failed launch step starts a new reviewer with a fresh delivery token. A message
+step retries in the same pane.
 The workflow watchdog may observe a blocked pane later than the terminal detector. The
 integration of the two paths must handle either order, including a quick answer.
 

@@ -51,7 +51,10 @@ extension CoordinationStore {
       }
       return
     }
-    guard try attentionID(gate) == nil else { return try database.transaction { try commit() } }
+    let replacing = try attentionID(gate) != nil
+    if replacing, let previous = try workflowRun(id: run.id), Self.sameAttention(previous, run) {
+      return try database.transaction { try commit() }
+    }
     let item = InboxItem(
       id: UUID().uuidString, kind: .message, sender: "Prowl", senderAgentID: gate.member, wake: false,
       task: .init(id: gate.task, assignment: gate.assignment, submission: gate.submission))
@@ -59,6 +62,7 @@ extension CoordinationStore {
       "Gate \(gate.workflow) on task \(gate.task), attempt \(gate.attempt) needs attention. "
       + Self.gateAttention(run) + " Check the current state with prowl task read \(gate.task)."
     try writeBody(body) { name in
+      if replacing { try clearGateAttention(gate) }
       try commit()
       try database.run(
         "UPDATE gate_attempts SET notice = ? WHERE task = ? AND submission = ? AND attempt = ?", [item.id] + gate.key)
@@ -78,7 +82,8 @@ extension CoordinationStore {
       else { return nil }
       guard let time = Double(row[0]) else { throw Failure.invalidRecord }
       let attention = run.status.attention
-      let role = try missionWorkflowPanes(of: gate.mission).first {
+      // A Retry can start the role again in a new pane.
+      let role = try missionWorkflowPanes(of: gate.mission).last {
         $0.pane.runID == run.id && $0.pane.role == attention?.role
       }
       var item = NeedsYouItem(
@@ -98,6 +103,17 @@ extension CoordinationStore {
         + String(localized: "Resolve the issue, then choose Retry in the workflow panel.")
     }
     return attention.isPrompt ? attention.message : attention.message + " " + check
+  }
+
+  // A permission prompt can be reported by both the hook and the detector. A failed
+  // turn can follow it without an intervening working observation.
+  private static func sameAttention(_ previous: WorkflowHistoryIndex, _ current: WorkflowHistoryIndex) -> Bool {
+    guard let old = previous.status.attention, let new = current.status.attention else {
+      return previous.status == current.status
+    }
+    guard old.ordinal == new.ordinal, old.step == new.step else { return false }
+    let prompt = [WorkflowAttentionReason.needsInput.code, WorkflowAttentionReason.blocked.code]
+    return old.reason == new.reason || (prompt.contains(old.reason) && prompt.contains(new.reason))
   }
 
   private func attentionID(_ gate: GateAttempt) throws -> String? {

@@ -140,6 +140,17 @@ struct WorkflowWatchdogPolicyTests {
     #expect(heuristicPolicy.apply(.detectorRemoved) == [.emit(.attention(.agentGone(.processGone))), .stop])
   }
 
+  @Test func aGateClearsBlockedAttentionOnceWhenTheReviewerResumes() {
+    var policy = WorkflowWatchdogPolicy(settings: settings, timeoutSeconds: nil, nudgedAlready: false, isGate: true)
+    _ = policy.apply(.armed(heuristic))
+    _ = policy.apply(.detector(state: "blocked"))
+    let blocked = WorkflowWatchdogSnapshot(
+      state: "blocked", liveChannelCoversTurnEnded: false, liveChannelCoversSessionEnd: false)
+    #expect(policy.apply(.deadline(.blockedGrace, blocked)) == [.emit(.attention(.blocked))])
+    #expect(policy.apply(.detector(state: "working")) == [.emit(.inputResolved)])
+    #expect(policy.apply(.detector(state: "working")) == [])
+  }
+
   @Test func heuristicModeUsesDetectorLevelsWithGrace() {
     var policy = WorkflowWatchdogPolicy(settings: settings, timeoutSeconds: nil, nudgedAlready: false)
     #expect(policy.apply(.armed(heuristic)) == [])

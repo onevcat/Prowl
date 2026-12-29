@@ -95,8 +95,11 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
   private var pending: Set<WorkflowWatchdogDeadline> = []
   /// Activity seen since the last `turn-ended`: a `working` detector state, `session-start`, or `progress`.
   private var sawActivity = false
+  private let isGate: Bool
+  private var waitingForInput = false
 
-  init(settings: WorkflowWatchdogSettings, timeoutSeconds: Int?, nudgedAlready: Bool) {
+  init(settings: WorkflowWatchdogSettings, timeoutSeconds: Int?, nudgedAlready: Bool, isGate: Bool = false) {
+    self.isGate = isGate
     self.settings = settings
     timeout = timeoutSeconds.map { .seconds($0) }
     nudged = nudgedAlready
@@ -105,6 +108,10 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
   mutating func apply(_ input: WorkflowWatchdogInput) -> WorkflowWatchdogCommands {
     guard !stopped else { return [] }
     var commands: WorkflowWatchdogCommands = []
+    if waitingForInput, input == .detector(state: "working") || input == .signal(.progress) || input == .turnEnded {
+      waitingForInput = false
+      commands.append(.emit(.inputResolved))
+    }
     switch input {
     case .armed(let snapshot):
       mode =
@@ -140,9 +147,7 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
       if event == .sessionStart || event == .progress {
         sawActivity = true
       }
-    case .turnFailed:
-      finish(with: .attention(.turnFailed), &commands)
-    case .needsInput, .turnEnded, .detectorRemoved, .surfaceClosed, .gone, .activationClosed:
+    case .turnFailed, .needsInput, .turnEnded, .detectorRemoved, .surfaceClosed, .gone, .activationClosed:
       applyEvidence(input, &commands)
     case .deadline(let deadline, let snapshot):
       pending.remove(deadline)
@@ -157,6 +162,7 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
     case .needsInput:
       cancel(.turnGrace, &commands)
       cancel(.idleGrace, &commands)
+      waitingForInput = isGate
       commands.append(.emit(.attention(.needsInput)))
     case .turnEnded:
       sawActivity = false
@@ -174,7 +180,9 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
       finish(with: .attention(.agentGone(reason)), &commands)
     case .activationClosed:
       stopAll(&commands)
-    case .armed, .detector, .signal, .deadline, .turnFailed:
+    case .turnFailed:
+      finish(with: .attention(.turnFailed), &commands)
+    case .armed, .detector, .signal, .deadline:
       break
     }
   }
@@ -228,6 +236,7 @@ nonisolated struct WorkflowWatchdogPolicy: Equatable, Sendable {
       escalate(after: .idleGrace, &commands)
     case .blockedGrace:
       if snapshot.state == "blocked" {
+        waitingForInput = isGate
         commands.append(.emit(.attention(.blocked)))
       }
     case .appearanceGrace:
@@ -330,7 +339,8 @@ final class WorkflowWatchdog {
     self.sources = sources
     self.clock = clock
     policy = WorkflowWatchdogPolicy(
-      settings: settings, timeoutSeconds: request.timeoutSeconds, nudgedAlready: request.nudgedAlready)
+      settings: settings, timeoutSeconds: request.timeoutSeconds, nudgedAlready: request.nudgedAlready,
+      isGate: request.gateStep != nil)
   }
 
   var ordinal: Int { request.ordinal }
