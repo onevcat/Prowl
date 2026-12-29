@@ -224,7 +224,6 @@ final class MissionCommandHandler: CommandHandler {
     isResuming: (MissionMember) -> Bool = { $0.state == .starting }
   ) throws -> MissionStatus {
     let needsYou = try store.needsYouWithoutText(in: mission.id)
-    let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
       id: mission.id, name: mission.name, state: mission.state,
