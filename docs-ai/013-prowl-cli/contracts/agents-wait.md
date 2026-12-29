@@ -130,7 +130,7 @@ attempt or an already decided task returns `TASK_INVALID_DECISION` with the reas
 The completion notice reports the run outcome. Refusal, cancellation, failure, interruption
 and missing files give no verdict. Starting Prowl never repeats interrupted steps.
 
-When a running gate needs attention, the giver gets one message per stop and the task keeps
+When a running gate needs attention, the giver gets one silent message per stop and the task keeps
 waiting. Read `gate.attention` for the next step. Resuming or ending the workflow clears that
 message. A refused or failed attempt can include a diagnostic in `gate.detail`. The notice gives
 the retry command with the current version. To supply an acceptance reason on stdin use

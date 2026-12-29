@@ -48,7 +48,9 @@ the live workflow still reports the same status. A resumed or finished run drops
 Record its ID on the running attempt and retire it when the workflow continues or the gate ends.
 Include the cause and, when available, the Retry action in the run panel. Retrying while
 the same prompt still blocks the pane keeps the original notice. Clear the prompt first,
-then choose Retry. Count queued messages and results during a pause.
+then choose Retry. This notice does not wake the giver or count toward an automatic pause.
+While paused, count the queued notice or final result once in the lead's inbox, not as a
+report to the parent.
 A queued gate waiting for a missing member gives the resume command. Task rows include
 the workflow, attempt and state. The full evidence stays in the task read.
 
@@ -68,7 +70,9 @@ snapshot is missing or dirty, the commits differ, or the verdict cannot be read,
 coverage. Only a verified `clean` verdict allows acceptance without a reason. Even on an
 unchanged clean tree, accepting `not clean` or `needs user decision` requires a nonblank
 reason. Record the actor ID, member name when available, reason and versions so a later
-reader can inspect the decision.
+reader can inspect the decision. The CLI and Needs You sample the current version at the same
+point. At the return limit, the person can enter an acceptance reason in the same field as the
+return instructions. A refusal leaves the question open and explains why a reason is required.
 
 Use the existing schema 10. Stage the review sample in a file referenced by the running attempt.
 Replace the reference atomically when saving the verdict, summary and end facts. Keep decision

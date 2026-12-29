@@ -51,6 +51,8 @@ nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
   var detectRepositoryIconsAutomatically: Bool = true
   /// Whether sidebar rows show their `+N -N` change counts.
   var showSidebarChangeCounts: Bool = true
+  /// Whether the sidebar shows Missions and agents under their worktrees (docs-ai 103.036).
+  var showSidebarMissions: Bool = true
   /// How the Active Agents panel orders its rows (docs-ai 092).
   var activeAgentsSortOrder: ActiveAgentsSortOrder = .startTime
   /// A Ghostty config file used instead of Ghostty's default files; `nil` shares Ghostty's config.
@@ -263,6 +265,7 @@ nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     try container.encode(externalDiffCustomCommand, forKey: .externalDiffCustomCommand)
     try container.encode(detectRepositoryIconsAutomatically, forKey: .detectRepositoryIconsAutomatically)
     try container.encode(showSidebarChangeCounts, forKey: .showSidebarChangeCounts)
+    try container.encode(showSidebarMissions, forKey: .showSidebarMissions)
     try container.encode(activeAgentsSortOrder, forKey: .activeAgentsSortOrder)
     try container.encodeIfPresent(ghosttyConfigPath, forKey: .ghosttyConfigPath)
     try container.encode(remoteAgentDetection, forKey: .remoteAgentDetection)
@@ -324,6 +327,7 @@ nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     case externalDiffCustomCommand
     case detectRepositoryIconsAutomatically
     case showSidebarChangeCounts
+    case showSidebarMissions
     case activeAgentsSortOrder
     case ghosttyConfigPath
     case remoteAgentDetection
@@ -425,8 +429,8 @@ nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
     (windowTintMode, windowTintCustomColor) = try Self.decodeWindowTint(from: container)
     (shelfSpineTintFallback, shelfSpineTintFollowsRepositoryColor) = try Self.decodeShelfSpineTint(from: container)
     (externalDiffToolID, externalDiffCustomCommand) = try Self.decodeExternalDiffSettings(from: container)
-    (detectRepositoryIconsAutomatically, showSidebarChangeCounts) = try Self.decodeSidebarDisplaySettings(
-      from: container)
+    (detectRepositoryIconsAutomatically, showSidebarChangeCounts) = try Self.decodeSidebarDisplay(from: container)
+    showSidebarMissions = try container.decodeIfPresent(Bool.self, forKey: .showSidebarMissions) ?? true
     remoteAgentDetection = try Self.decodeRemoteAgentDetection(from: container)
     remoteMirrorEnabled = try container.decodeIfPresent(Bool.self, forKey: .remoteMirrorEnabled) ?? false
     remoteMirrorStartsHostOnLaunch =
@@ -563,7 +567,7 @@ nonisolated struct GlobalSettings: Codable, Equatable, Sendable {
   }
 
   /// Repository icon detection and sidebar change counts; both default on.
-  private static func decodeSidebarDisplaySettings(
+  private static func decodeSidebarDisplay(
     from container: KeyedDecodingContainer<CodingKeys>
   ) throws -> (detectRepositoryIcons: Bool, showChangeCounts: Bool) {
     let detectRepositoryIcons =

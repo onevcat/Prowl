@@ -375,6 +375,11 @@ final class WorktreeTerminalState {
   var commandFinishedNotificationEnabled = true
   var commandFinishedNotificationThreshold = 10
   var lastKeyInputTimeBySurface: [UUID: ContinuousClock.Instant] = [:]
+  /// Who gave each pane its present work (docs-ai 103.039).
+  var turnAuthors: [UUID: PaneTurnAuthor] = [:]
+  var missionPrompts: [UUID: MissionPromptReminder] = [:]
+  /// Nil for a pane that has no part in an open Mission.
+  var missionPaneRole: (UUID) -> MissionPaneRole? = { _ in nil }
   var commandFinishedWaiters: [UUID: AsyncStream<(exitCode: Int?, durationMs: Int)>.Continuation] = [:]
   /// Surfaces that should auto-close on the next `command_finished` event with exit code 0.
   /// Populated by `markSurfaceForAutoClose` and consumed (one-shot) in `handleCommandFinished`.
@@ -408,6 +413,10 @@ final class WorktreeTerminalState {
   @ObservationIgnored var agentExitHandoffBySurface: [UUID: AgentExitHandoff] = [:]
   var hasUnseenNotification: Bool {
     notifications.contains { !$0.isRead }
+  }
+
+  var unreadNotificationIDs: [WorktreeTerminalNotification.ID] {
+    notifications.filter { !$0.isRead }.map(\.id)
   }
 
   func hasUnseenNotification(forSurfaceID surfaceID: UUID) -> Bool {
@@ -590,10 +599,11 @@ final class WorktreeTerminalState {
   }
 
   @discardableResult
-  func submitLine(in surfaceID: UUID) -> Bool {
+  func submitLine(in surfaceID: UUID, origin: TerminalInputOrigin = .interactive) -> Bool {
     guard let surface = surfaceView(for: surfaceID) else { return false }
-    let submitted = surface.submitLine()
+    let submitted = surface.submitLine(origin: origin)
     if submitted {
+      if origin == .automated { noteDelivery(surfaceID: surfaceID) }
       wakeAgentDetection(forSurfaceID: surface.id)
     }
     return submitted

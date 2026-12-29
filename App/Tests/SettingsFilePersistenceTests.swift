@@ -69,6 +69,15 @@ struct SettingsFilePersistenceTests {
     #expect(!decoded.showSidebarChangeCounts)
   }
 
+  @Test func sidebarMissionsDefaultOnAndRoundTrip() throws {
+    #expect(try storedGlobalSettings(removing: "showSidebarMissions").showSidebarMissions)
+
+    var settings = GlobalSettings.default
+    settings.showSidebarMissions = false
+    let decoded = try JSONDecoder().decode(GlobalSettings.self, from: JSONEncoder().encode(settings))
+    #expect(!decoded.showSidebarMissions)
+  }
+
   @Test func activeAgentsSortOrderDefaultsToStartTimeAndRoundTrips() throws {
     #expect(try storedGlobalSettings(removing: "activeAgentsSortOrder").activeAgentsSortOrder == .startTime)
     #expect(

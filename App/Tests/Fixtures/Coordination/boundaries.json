@@ -23,6 +23,7 @@
     ["allow", "outsider", "message", "parent"],
     ["allow", "dev-1", "message", "lead"],
     ["workflow", "dev-1", "completed"],
+    ["workflow", "dev-1", "closed"],
     ["done", "one"],
     ["shell", "dev-1"],
     ["refuse", "shell", "accept", "one"],

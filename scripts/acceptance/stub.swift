@@ -39,6 +39,8 @@ final class Stub {
   } ?? UUID().uuidString
   let log: URL
   let script: URL
+  let control: URL
+  let notifies: Bool
   var job: Process?
   var jobInput: Pipe?
   var composer = ""
@@ -50,6 +52,8 @@ final class Stub {
     let pane = try required("PROWL_PANE_ID")
     log = root.appendingPathComponent("logs/\(pane)")
     script = root.appendingPathComponent("\(pane).json")
+    control = log.appendingPathComponent("control")
+    notifies = FileManager.default.fileExists(atPath: root.appendingPathComponent("notify").path)
     try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
     try String(getpid()).write(to: log.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
   }
@@ -97,6 +101,20 @@ final class Stub {
     let status = state == "permission" ? "blocked:kind=permission" : state
     write("\u{1b}[2J\u{1b}[H\(label)\r\nStub> \(composer)")
     write("\u{1b}]7501;state=\(status):app=prowl-stub\u{7}")
+    // Some agents also send a desktop notification for their prompt and for the end of a turn.
+    // The terminal drops a second notification with the same text within 5 seconds, so each has its turn.
+    if notifies, ["permission", "done"].contains(state) { write("\u{1b}]9;Stub \(state) \(turn)\u{7}") }
+  }
+
+  /// The next text for this pane. A file from the runner is work of the agent itself: nobody types it in the terminal.
+  func nextInput() throws -> Data? {
+    while true {
+      var source = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+      if poll(&source, 1, 50) > 0 { return FileHandle.standardInput.availableData }
+      guard let text = try? String(contentsOf: control, encoding: .utf8) else { continue }
+      try FileManager.default.removeItem(at: control)
+      guard try play(text) else { return nil }
+    }
   }
 
   func stopJob() {
@@ -243,6 +261,12 @@ final class Stub {
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
+    // Record the mode, not the session ID or the contents of an arbitrary prompt.
+    let arguments = CommandLine.arguments.dropFirst()
+    if arguments.first == "--resume" || arguments.last == "This Mission is paused. Do not work. End your turn and wait for Prowl." {
+      let mode = arguments.first == "--resume" ? "resume" : "wait"
+      try mode.write(to: log.appendingPathComponent("launch-mode"), atomically: true, encoding: .utf8)
+    }
     if CommandLine.arguments.contains("--review-error") {
       render("working")
       render("error")
@@ -265,8 +289,7 @@ final class Stub {
     var buffer: [UInt8] = []
     var pasting = false
     while true {
-      let data = FileHandle.standardInput.availableData
-      if data.isEmpty { return }
+      guard let data = try nextInput(), !data.isEmpty else { return }
       try input.write(contentsOf: data)
       for byte in data {
         if !pasting && (byte == 13 || byte == 10) {

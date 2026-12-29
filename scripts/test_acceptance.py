@@ -42,6 +42,24 @@ class TestPause(unittest.TestCase):
                 list(run.mission_effects(case["steps"][:index] + case["steps"][index + 1:]))
 
 
+class TestMissionSignals(unittest.TestCase):
+    def test_exchange_pauses_and_a_person_releases_it(self):
+        case = run.load_scenario("message-loop")
+        run.validate(case)
+        self.assertEqual(case["events"][-5:-3], [["mission.paused", "mission"], ["mission.continued", "mission"]])
+        with self.assertRaises(AssertionError):
+            list(run.mission_effects(case["steps"][:-4] + [["release-loop"]]))
+
+    def test_a_prompt_does_not_prevent_another_member_from_submitting(self):
+        case = run.load_scenario("blocked-member")
+        run.validate(case)
+        steps = case["steps"]
+        self.assertLess(steps.index(["permission", "dev-1"]), steps.index(["done", "two"]))
+        self.assertLess(steps.index(["done", "two"]), steps.index(["prompt-again", "dev-1"]))
+        with self.assertRaises(AssertionError):
+            list(run.mission_effects([step for step in steps if step[0] != "permission"]))
+
+
 class TestAcceptanceSignals(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
@@ -229,6 +247,67 @@ class TestInstance(unittest.TestCase):
              self.assertRaisesRegex(AssertionError, "Ghostty overrides"):
             self.app.start()
 
+    def test_a_command_stops_the_run_when_the_app_came_to_the_front(self):
+        (self.app.logs / "app.log").write_text("applicationDidFinishLaunching\n")
+        answer = subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {}}))
+        with patch.object(run.subprocess, "run", return_value=answer) as cli:
+            self.app.run("list")
+            with (self.app.logs / "app.log").open("a") as log:
+                log.write(run.ACTIVATION + "true\n")
+            with self.assertRaisesRegex(AssertionError, "came to the front"):
+                self.app.run("send", text="next line")
+            self.assertEqual(cli.call_count, 1)
+
+    def test_a_copy_that_may_come_to_the_front_keeps_running(self):
+        (self.app.logs / "app.log").write_text(run.ACTIVATION + "true\n")
+        (self.app.logs / "foreground").touch()
+        self.app.require_background()
+
+    def test_the_app_still_writes_the_line_that_shows_an_activation(self):
+        source = (Path(__file__).parents[1] / "App/Sources/App/ProwlApp.swift").read_text()
+        body = source.split("func applicationDidBecomeActive(", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn(f'"{run.ACTIVATION}', body)
+
+    def test_an_activation_is_visible_while_the_app_runs(self):
+        # The app logs with `print`, which keeps the lines in a buffer when stdout is a file.
+        source = self.app.root / "child.swift"
+        source.write_text('import Foundation\nprint("' + run.ACTIVATION + '")\n'
+                          'FileHandle.standardError.write(Data([10]))\n_ = readLine()\n')
+        child = self.app.root / "child"
+        subprocess.run(["xcrun", "swiftc", source, "-o", child], check=True)
+        with (self.app.logs / "app.log").open("wb") as log, \
+             subprocess.Popen([child], env=self.app.env, stdin=subprocess.PIPE, stdout=log,
+                              stderr=subprocess.PIPE) as process:
+            process.stderr.read(1)
+            with self.assertRaisesRegex(AssertionError, "came to the front"):
+                self.app.require_background()
+            self.assertIsNone(process.poll())
+
+    def test_in_front_the_result_of_the_focused_pane_is_always_seen(self):
+        roster = lambda status: {"text": "", "agents": [{"id": "pane", "type": "prowl-stub", "status": status,
+                                                         "detection_reason": "osc.done", "screen_reason": "screen.delegated"}]}
+        self.app.inline_panes.add("pane")
+        for background, status, valid in ((True, "done", True), (True, "idle", True),
+                                          (False, "idle", True), (False, "done", False)):
+            if not background:
+                (self.app.logs / "foreground").touch()
+            with self.subTest(background=background, status=status), patch.object(run, "wait_for", observe_twice), \
+                 patch.object(self.app, "run", return_value=roster(status)), \
+                 nullcontext() if valid else self.assertRaises(TimeoutError):
+                self.app.state("pane", run.FOCUSED_REST, "done")
+
+    def test_stop_reports_that_the_app_came_to_the_front_after_the_cleanup(self):
+        process = Mock(pid=1234)
+        process.poll.side_effect = [None, 0]
+        process.wait.return_value = 0
+        self.app.process = process
+        (self.app.logs / "app.log").write_text(run.ACTIVATION + "true\n")
+        with patch.object(run, "descendants", return_value=set()), patch.object(run.subprocess, "run"), \
+             self.assertRaisesRegex(AssertionError, "came to the front"):
+            self.app.stop()
+        self.assertIsNone(self.app.process)
+        self.app.require_background()  # One report is sufficient.
+
     def test_command_results_skip_other_output(self):
         log = self.app.root / "commands.jsonl"
         caller = {"caller": {"pane": {"id": "worker"}}}
@@ -300,19 +379,27 @@ class TestPrivateBundle(unittest.TestCase):
                 self.assertFalse(owned.exists())
                 self.assertEqual((neighbor / "marker").read_text(), "keep")
 
+    def test_the_copy_can_come_to_the_front_only_on_request(self):
+        for options, background in (({}, True), ({"background": False}, False)):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                commands = self.run_bundle(Path(tmp), Path.mkdir, **options)
+                edits = [c.args[0] for c in commands.call_args_list if "LSBackgroundOnly" in c.args[0]]
+                self.assertEqual(bool(edits), background)
+                self.assertEqual((Path(tmp) / "logs/foreground").exists(), not background)
+
     def bundle_paths(self, root):
         cache = root / "cache"
         domain = (root / "logs/domain").read_text()
         return root / "Library/Preferences" / f"{domain}.plist", root / "Debug.app", cache / domain
 
-    def run_bundle(self, root, body, run_side_effect=None):
+    def run_bundle(self, root, body, run_side_effect=None, **options):
         (root / "logs").mkdir()
         cache = root / "cache"
         cache.mkdir()
         with patch.object(run.subprocess, "check_output", return_value=str(cache) + "\n"), \
              patch.object(run.subprocess, "run", side_effect=run_side_effect) as commands, \
              patch.object(run.Path, "home", return_value=root):
-            with run.private_bundle(Path("Debug.app"), root) as app:
+            with run.private_bundle(Path("Debug.app"), root, **options) as app:
                 body(app)
         return commands
 

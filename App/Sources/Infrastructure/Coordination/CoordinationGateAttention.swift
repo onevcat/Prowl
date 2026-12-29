@@ -53,7 +53,7 @@ extension CoordinationStore {
     }
     guard try attentionID(gate) == nil else { return try database.transaction { try commit() } }
     let item = InboxItem(
-      id: UUID().uuidString, kind: .message, sender: "Prowl", senderAgentID: gate.member, wake: true,
+      id: UUID().uuidString, kind: .message, sender: "Prowl", senderAgentID: gate.member, wake: false,
       task: .init(id: gate.task, assignment: gate.assignment, submission: gate.submission))
     let body =
       "Gate \(gate.workflow) on task \(gate.task), attempt \(gate.attempt) needs attention. "
@@ -82,17 +82,5 @@ extension CoordinationStore {
       try saveInboxState(read, actor: Self.actor)
     }
     try database.run("UPDATE gate_attempts SET notice = '' WHERE notice = ?", [id])
-  }
-
-  func waitingGateReports(_ mission: String) throws -> Int {
-    let rows = try database.run(
-      """
-      SELECT g.giver, g.notice FROM gate_attempts g JOIN inbox_items i ON i.id = g.notice
-      WHERE g.mission = ? AND json_extract(i.header, '$.state') = 'queued'
-      """, [mission])
-    let ids = Set(rows.map { $0[1] })
-    return try Set(rows.map { $0[0] }).reduce(0) { count, giver in
-      try count + unreadInbox(for: giver, forDelivery: true).count { ids.contains($0.id) }
-    }
   }
 }

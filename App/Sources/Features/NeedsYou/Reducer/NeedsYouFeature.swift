@@ -1,0 +1,143 @@
+import ComposableArchitecture
+import Foundation
+
+/// The items that only the person can settle, in the bell popover (docs-ai 103.032).
+@Reducer
+struct NeedsYouFeature {
+  @ObservableState
+  struct State: Equatable {
+    /// Also has an item that ended while the person wrote or sent an answer, until the person knows that.
+    var items: [NeedsYouItem] = []
+    /// The items that the store does not have.
+    var ended: Set<String> = []
+    /// By the version of the item. A draft stays when the popover closes.
+    var drafts: [String: String] = [:]
+    var sending: Set<String> = []
+    var failures: [String: NeedsYouFailure] = [:]
+    /// "Cancel Task" was clicked and needs a second step, because nobody can undo it.
+    var confirming: Set<String> = []
+
+    /// The answer went to nobody, and no answer is possible.
+    func isLost(_ item: NeedsYouItem) -> Bool {
+      ended.contains(item.version) && !sending.contains(item.version)
+    }
+
+    func canSend(_ answer: NeedsYouAnswer, to item: NeedsYouItem) -> Bool {
+      !sending.contains(item.version) && !ended.contains(item.version)
+        && NeedsYouDecision(answer, to: item, text: drafts[item.version, default: ""]) != nil
+    }
+
+    fileprivate mutating func remove(_ version: String) {
+      items.removeAll { $0.version == version }
+      ended.remove(version)
+      drafts[version] = nil
+      failures[version] = nil
+      confirming.remove(version)
+    }
+  }
+
+  enum Action: Equatable {
+    case itemsChanged([NeedsYouItem])
+    case draftChanged(version: String, String)
+    case answerTapped(NeedsYouAnswer, version: String)
+    case cancelConfirmed(version: String)
+    case cancelKept(version: String)
+    case answerFinished(version: String, NeedsYouFailure?)
+    case openPaneTapped(version: String)
+    case dismissTapped(version: String)
+    case popoverClosed
+    case delegate(Delegate)
+  }
+
+  @CasePathable
+  enum Delegate: Equatable {
+    case openPane(AgentPane)
+  }
+
+  @Dependency(TerminalClient.self) private var terminalClient
+
+  var body: some Reducer<State, Action> {
+    Reduce { state, action in
+      switch action {
+      case .itemsChanged(let items):
+        let open = Set(items.map(\.version))
+        // The end of an item and the answer about it come in any order.
+        let kept = state.items.filter { item in
+          let version = item.version
+          return !open.contains(version)
+            && (state.ended.contains(version) || state.sending.contains(version)
+              || state.failures[version] == .changed || state.drafts[version] != nil)
+        }
+        state.items = (kept + items).sorted { $0.time < $1.time }
+        state.ended = Set(kept.map(\.version))
+        let versions = open.union(state.ended)
+        state.drafts = state.drafts.filter { versions.contains($0.key) }
+        state.failures = state.failures.filter { versions.contains($0.key) }
+        state.confirming.formIntersection(open)
+        return .none
+
+      case .draftChanged(let version, let text):
+        state.drafts[version] = text.isEmpty ? nil : text
+        return .none
+
+      case .answerTapped(.cancel, let version):
+        guard let item = state.items.first(where: { $0.version == version }), state.canSend(.cancel, to: item)
+        else { return .none }
+        state.confirming.insert(version)
+        return .none
+
+      case .answerTapped(let answer, let version):
+        return send(answer, version: version, state: &state)
+
+      case .cancelConfirmed(let version):
+        guard state.confirming.remove(version) != nil else { return .none }
+        return send(.cancel, version: version, state: &state)
+
+      case .cancelKept(let version):
+        state.confirming.remove(version)
+        return .none
+
+      case .answerFinished(let version, let failure):
+        state.sending.remove(version)
+        guard state.items.contains(where: { $0.version == version }) else { return .none }
+        if let failure {
+          state.failures[version] = failure
+        } else {
+          // The next list from the store has no such item. Until then nobody can answer it again.
+          state.remove(version)
+        }
+        return .none
+
+      case .dismissTapped(let version):
+        guard state.ended.contains(version), !state.sending.contains(version) else { return .none }
+        state.remove(version)
+        return .none
+
+      case .popoverClosed:
+        state.confirming = []
+        return .none
+
+      case .openPaneTapped(let version):
+        guard let agentID = state.items.first(where: { $0.version == version })?.agentID else { return .none }
+        return .run { send in
+          guard let pane = await terminalClient.agentPane(agentID) else { return }
+          await send(.delegate(.openPane(pane)))
+        }
+
+      case .delegate:
+        return .none
+      }
+    }
+  }
+
+  private func send(_ answer: NeedsYouAnswer, version: String, state: inout State) -> Effect<Action> {
+    guard let item = state.items.first(where: { $0.version == version }), state.canSend(answer, to: item),
+      let decision = NeedsYouDecision(answer, to: item, text: state.drafts[version, default: ""])
+    else { return .none }
+    state.sending.insert(version)
+    state.failures[version] = nil
+    return .run { send in
+      await send(.answerFinished(version: version, await terminalClient.answerNeedsYou(decision)))
+    }
+  }
+}

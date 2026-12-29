@@ -19,6 +19,8 @@ nonisolated struct MemberActivity: Equatable, Sendable {
   var hasBackgroundWork = false
   /// It shows a permission prompt or a question of its runtime.
   var isBlocked = false
+  /// The most recent turn ended with a runtime error.
+  var failed = false
   /// The lines that cannot go into its pane now, for example because of a draft.
   var heldMessages = 0
 }
@@ -86,7 +88,7 @@ extension CoordinationStore {
   private func unreadWork(of agentID: String) throws -> [String] {
     try unreadInbox(for: agentID).filter { item in
       switch item.kind {
-      case .question, .submission, .reminder, .noAction: false
+      case .question, .submission, .reminder, .noAction, .missionPaused: false
       default: item.wake
       }
     }.map(\.id)

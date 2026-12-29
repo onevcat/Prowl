@@ -17,6 +17,7 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
   let body: String
   let targetSurfaceID: UUID?
   let postsNotification: Bool
+  var subject = WorkflowRuntimeNotification.Subject.end
 
   static func statusEdge(
     from previous: WorkflowRunStatus?,
@@ -26,11 +27,13 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
     let kind: Kind
     let title: String
     let body: String
+    var subject = WorkflowRuntimeNotification.Subject.end
     switch run.status {
     case .needsAttention(let attention):
       kind = .needsAttention
       title = String(localized: "\(run.definition.name) needs attention")
       body = attention.message
+      subject = [.needsInput, .blocked].contains(attention.reason) ? .prompt : .message
     case .completed:
       kind = .completed
       title = String(localized: "\(run.definition.name) completed")
@@ -54,17 +57,31 @@ nonisolated struct WorkflowRunNotice: Equatable, Sendable {
       title: title,
       body: body,
       targetSurfaceID: targetSurfaceID(for: run),
-      postsNotification: true
+      postsNotification: true,
+      subject: subject
     )
   }
 
   static func targetSurfaceID(for run: WorkflowRun) -> UUID? {
+    surfaceIDs(of: run).first
+  }
+
+  /// The notice can be about a pane that closed. A different pane of the run, or the one that started it, is then the
+  /// best place for it.
+  static func openSurfaceID(
+    for target: UUID?, in session: WorkflowRunSession?, isOpen: (UUID) -> Bool
+  ) -> UUID? {
+    let others = session.map { surfaceIDs(of: $0.run) + [$0.maker?.surfaceID].compactMap { $0 } } ?? []
+    return ([target].compactMap { $0 } + others).first(where: isOpen)
+  }
+
+  /// The panes of the roles, the best one for a notice first.
+  private static func surfaceIDs(of run: WorkflowRun) -> [UUID] {
     let attentionRole = run.status.attention?.role
     let currentRole = run.definition.roles.first { $0.source == .current }?.name
-    return [attentionRole, currentRole, run.currentInvocation?.role]
-      .compactMap { $0 }
+    return
+      ([attentionRole, currentRole, run.currentInvocation?.role].compactMap { $0 }
+      + run.definition.roles.map(\.name))
       .compactMap { run.bindings[$0]?.pane?.surfaceID }
-      .first
-      ?? run.definition.roles.lazy.compactMap { run.bindings[$0.name]?.pane?.surfaceID }.first
   }
 }

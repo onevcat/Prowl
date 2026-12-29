@@ -188,7 +188,7 @@ extension WorktreeTerminalState {
     var next = previous
     next.state = decision.state
     next.decision = decision
-    next.seen = Self.resolvedSeen(previous: previous, decision: decision, isViewed: isViewedSurface(surfaceID))
+    next.seen = resolvedSeen(surfaceID, previous: previous, decision: decision)
     next.lastChangedAt = previous.state != decision.state ? now : previous.lastChangedAt
     commitAgentState(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
   }
@@ -196,6 +196,12 @@ extension WorktreeTerminalState {
   func commitAgentState(_ next: PaneAgentState, previous: PaneAgentState, surfaceID: UUID, tabId: TerminalTabID) {
     guard next != previous else { return }
     surfaceAgentStates[surfaceID] = next
+    if previous.isBusy, !next.isBusy { turnAuthors[surfaceID]?.turnEnded() }
+    if !previous.isBusy, next.isBusy, turnAuthors[surfaceID]?.isUnknownInNextTurn == true {
+      turnAuthors.removeValue(forKey: surfaceID)
+    }
+    if previous.state != .blocked, next.state == .blocked { beginMissionPrompt(surfaceID: surfaceID) }
+    if previous.state == .blocked, next.state != .blocked { endMissionPrompt(surfaceID: surfaceID) }
     applyDetectedAgentIconIfNeeded(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
     updateTabAgentBusyState(for: tabId)
     emitAgentEntry(surfaceID: surfaceID, tabId: tabId, state: next)
@@ -204,8 +210,12 @@ extension WorktreeTerminalState {
   /// Done is a completed turn the user has not looked at. Every legacy path earns it
   /// on a busy → idle transition; an OSC decision earns it only for `done` and
   /// `error`, because `idle` is sent at mount, on interrupt, and on a session reset.
-  nonisolated static func resolvedSeen(previous: PaneAgentState, decision: AgentStateDecision, isViewed: Bool) -> Bool {
+  /// The end of a quiet turn is no reminder, but it does not hide an earlier one.
+  nonisolated static func resolvedSeen(
+    previous: PaneAgentState, decision: AgentStateDecision, isViewed: Bool, isQuiet: Bool = false
+  ) -> Bool {
     if isViewed { return true }
+    if isQuiet { return previous.seen }
     guard previous.state == .working || previous.state == .blocked, decision.state == .idle else {
       return previous.seen
     }
@@ -213,6 +223,11 @@ extension WorktreeTerminalState {
       return previous.seen
     }
     return false
+  }
+
+  func resolvedSeen(_ surfaceID: UUID, previous: PaneAgentState, decision: AgentStateDecision) -> Bool {
+    Self.resolvedSeen(
+      previous: previous, decision: decision, isViewed: isViewedSurface(surfaceID), isQuiet: isQuietTurn(surfaceID))
   }
 
   // MARK: Wake

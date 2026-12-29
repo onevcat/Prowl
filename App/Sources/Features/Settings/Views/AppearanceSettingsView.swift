@@ -204,6 +204,7 @@ struct AppearanceSettingsView: View {
           )
           .help("Show the added and removed line counts on sidebar rows. Show Diff still works when they are hidden.")
         }
+        SidebarMissionsSection(isOn: $store.showSidebarMissions)
         Section("Run") {
           Toggle(
             "Show in toolbar",
@@ -248,5 +249,20 @@ struct AppearanceSettingsView: View {
     store.shelfSpineTintFollowsRepositoryColor
       ? String(localized: "Repositories with a custom color still use that color.")
       : String(localized: "Repository colors are ignored for Shelf spines.")
+  }
+}
+
+/// There is no sign of this setting while Missions are off.
+struct SidebarMissionsSection: View {
+  @Binding var isOn: Bool
+  @Dependency(FeatureFlags.self) private var featureFlags
+
+  var body: some View {
+    if featureFlags.missions {
+      Section("Missions") {
+        Toggle("Show Missions and agents in the sidebar", isOn: $isOn)
+          .help("Show each Mission and each agent below its worktree. Active Agents shows the agents in all cases.")
+      }
+    }
   }
 }

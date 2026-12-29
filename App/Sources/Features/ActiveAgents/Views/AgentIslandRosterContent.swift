@@ -59,7 +59,8 @@ struct AgentIslandRosterContent: View {
                 repositoryName: repositoryName(for: entry),
                 subtitle: subtitle(for: entry),
                 repositoryColor: repositoryColor(for: entry),
-                isDimmed: isDimmed(entry)
+                isDimmed: isDimmed(entry),
+                wait: store.waits[entry.surfaceID]
               )
               ShortcutHintView(text: "\(visibleIndex + 1)", color: .secondary, font: .caption)
                 .monospaced()
@@ -75,7 +76,7 @@ struct AgentIslandRosterContent: View {
           }
           .buttonStyle(.plain)
           // An empty help string shows no tooltip, so local rows keep none.
-          .help(ActiveAgentRowPresentation.remoteHelpText(for: entry) ?? "")
+          .help(ActiveAgentRowPresentation.stateHelpText(for: entry, wait: store.waits[entry.surfaceID]) ?? "")
           .accessibilityValue(
             store.islandNavigation.selectedEntryID == entry.id ? "Selected" : ""
           )

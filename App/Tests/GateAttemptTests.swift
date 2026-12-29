@@ -256,6 +256,17 @@ extension GateAttemptTests {
     try team.store.saveWorkflowRun(row, gate: gate)
     let record = try #require(try team.store.mission(id: mission))
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gatePending(gate.workflow))
+    let facts = try team.store.missionFacts(of: record, needsYou: [])
+    #expect([.lead, .member("dev-1")].allSatisfy { facts.wait(of: $0) == .gatePending(gate.workflow) })
+    let maker = PaneMaker(surfaceID: dev, agentID: team.agentID(dev))
+    let launch = try #require(
+      try team.store.reserve(MissionWorkflowPane(runID: id, role: "reviewer"), startedBy: maker))
+    let reviewer = UUID()
+    try team.store.bind(launch, to: reviewer, agentID: nil)
+    team.store.memberActivity = { .init(isWorking: $0 == reviewer) }
+    let working = try team.store.missionFacts(of: record, needsYou: [])
+    #expect(working.members.contains { $0.activity.hasBackgroundWork })
+    #expect([.lead, .member("dev-1")].allSatisfy { working.wait(of: $0) == .gatePending(gate.workflow) })
     try team.store.database.run("UPDATE workflow_runs SET state = 'needs_attention' WHERE id = ?", [id.uuidString])
     #expect(try team.store.missionSummary(of: record, needsYou: [])?.reason == .gateAttention(gate.workflow))
     #expect(try team.store.readyGates().isEmpty)
@@ -344,7 +355,8 @@ extension GateAttemptTests {
     #expect(!explanation([.focusPane, .cancel]).contains("Retry"))
   }
 
-  @Test func gateAttentionNotifiesOnceAndRetractsOnResume() async throws {
+  @Test(arguments: [true, false])
+  func gateAttentionNotifiesOnceAndRetractsOnResume(paneFirst: Bool) async throws {
     let store = team.store
     #expect(await answer(first) == nil)
     let gate = try #require(try store.latestGate(first))
@@ -357,27 +369,38 @@ extension GateAttemptTests {
         participants: [:], sessions: [:])
     }
     try store.saveWorkflowRun(row("running"), gate: gate)
+    let launch = try #require(
+      try store.reserve(
+        MissionWorkflowPane(runID: id, role: "reviewer"),
+        startedBy: PaneMaker(surfaceID: dev, agentID: team.agentID(dev))))
+    let reviewer = UUID()
+    try store.bind(launch, to: reviewer, agentID: nil)
     try store.setPaused(true, missionID: mission)
     let record = try #require(try store.mission(id: mission))
+    if paneFirst { try store.notifyLeadOfPermission(at: reviewer, id: "permission") }
     try store.saveWorkflowRun(row("needs_attention"))
+    if !paneFirst { try store.notifyLeadOfPermission(at: reviewer, id: "permission") }
     try store.saveWorkflowRun(row("needs_attention"))
-    let notices = try store.unreadInbox(for: gate.giver).filter { $0.task?.id == first }
+    let notices = try store.unreadInbox(for: gate.giver)
     #expect(notices.map(\.kind) == [.message])
-    #expect(try store.pauseStatus(of: record)?.waitingReports == 1)
+    #expect(notices.first?.wake == false)
+    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == 1)
     let payload = try await team.run(TaskInput(action: .read, id: first), from: lead).get(TaskReadPayload.self)
     #expect(payload.gate?.attention?.contains("review") == true)
     #expect(payload.awaitingDecision == false)
     try store.saveWorkflowRun(row("running"))
-    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
     #expect(try store.unreadInbox(for: gate.giver).allSatisfy { $0.task?.id != first })
     let active = try #require(try store.latestGate(first))
     try store.finishGate(active, outcome: .interrupted)
-    #expect(try store.pauseStatus(of: record)?.waitingReports == 1)
+    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == 1)
     let notice = try #require(try store.unreadInbox(for: gate.giver).first { $0.kind == .submission })
     let body = try #require(try store.readInbox(id: notice.id, for: gate.giver)?.body)
     #expect(body.contains("prowl task gate \(first) --assignment 1 --submission 1 --attempt 1 --retry"))
     #expect(body.contains("Prowl stopped"))
-    #expect(try store.pauseStatus(of: record)?.waitingReports == 0)
+    #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
   }
 
   @Test func refusalIncludesTheReasonAndRequiresAnExplanationToAccept() async throws {

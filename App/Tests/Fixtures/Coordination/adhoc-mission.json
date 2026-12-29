@@ -1,6 +1,7 @@
 {
   "version": 2,
   "trace": "mission",
+  "reminders": true,
   "roles": ["parent"],
   "scripts": {
     "parent": {"[Prowl] Task": [["state", "working"]]},

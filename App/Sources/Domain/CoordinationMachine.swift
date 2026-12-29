@@ -144,7 +144,7 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   case alreadyDecided(TaskDecision)
   case gateOpen(GateAttempt)
   case noGate
-  case unverified(String)
+  case unverified(TaskGateReview?, current: TaskFacts?)
   case failedAnswer
   /// The question about the return limit is with the person. An agent could type a command.
   case onlyInApp

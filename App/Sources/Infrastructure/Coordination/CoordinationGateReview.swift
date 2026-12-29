@@ -83,13 +83,7 @@ extension CoordinationStore {
     if review?.allowsAcceptanceWithoutReason(at: current) != true,
       reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
     {
-      let why =
-        review?.covers(current) == true
-        ? "Gate verdict: \(review?.verdict.rawValue ?? "unknown")." : "Coverage not verified."
-      throw TaskReviewFailure.unverified(
-        "\(why) At review: \(TaskGateReview.version(review?.review)). "
-          + "At gate end: \(TaskGateReview.version(review?.end)). Now: \(TaskGateReview.version(current)). "
-          + "Retry the gate or supply --reason to accept this version.")
+      throw TaskReviewFailure.unverified(review, current: current)
     }
     return .init(
       actor: actor, member: try missionMember(agentID: actor)?.name, reason: reason, facts: current ?? .init())

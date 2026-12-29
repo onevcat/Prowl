@@ -41,6 +41,14 @@ nonisolated enum WorkflowLaunchError: Error, Equatable, Sendable {
 }
 
 nonisolated struct WorkflowRuntimeNotification: Equatable, Sendable {
+  enum Subject: Equatable, Sendable {
+    case message
+    /// A role shows a prompt in its pane.
+    case prompt
+    case end
+  }
+
+  let subject: Subject
   let title: String
   let body: String
   let targetSurfaceID: UUID?
@@ -52,8 +60,10 @@ nonisolated struct WorkflowRuntimeNotification: Equatable, Sendable {
     body: String,
     targetSurfaceID: UUID?,
     treatAsViewedWhenWorktreeIsVisible: Bool = true,
-    workflowRunID: UUID? = nil
+    workflowRunID: UUID? = nil,
+    subject: Subject = .message
   ) {
+    self.subject = subject
     self.workflowRunID = workflowRunID
     self.title = title
     self.body = body
