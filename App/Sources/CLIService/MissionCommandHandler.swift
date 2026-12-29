@@ -170,6 +170,16 @@ final class MissionCommandHandler: CommandHandler {
     case .worktreeChanged:
       CommandFailure(
         CLIErrorCode.missionStateConflict, "The path of the Mission now has a different worktree than at its start.")
+    case .allPaused:
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "All Missions are paused. Only the person can choose Resume All Missions "
+          + "in Active Agents or the Command Palette."
+      )
+    case .paused(let id):
+      CommandFailure(
+        CLIErrorCode.missionStateConflict,
+        "Mission \(id) is paused. Only the person can resume it in Active Agents or the Command Palette.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
@@ -224,7 +234,7 @@ final class MissionCommandHandler: CommandHandler {
     isResuming: (MissionMember) -> Bool = { $0.state == .starting }
   ) throws -> MissionStatus {
     let needsYou = try store.needsYouWithoutText(in: mission.id)
-    let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
+    let facts = try store.missionFacts(of: mission, needsYou: needsYou)
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
       id: mission.id, name: mission.name, state: mission.state,
@@ -256,7 +266,7 @@ final class MissionCommandHandler: CommandHandler {
           member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
       },
-      summary: try store.missionSummary(of: mission, needsYou: needsYou).map {
+      summary: MissionSummary(facts).map {
         .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
       },
       needsYou: needsYou.map { item in
@@ -264,7 +274,7 @@ final class MissionCommandHandler: CommandHandler {
           kind: need(item.kind), id: item.id,
           member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
           time: CoordinationStore.eventTime(item.time))
-      })
+      }, pause: facts.pause)
   }
 
   private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {

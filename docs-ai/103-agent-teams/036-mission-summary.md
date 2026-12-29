@@ -21,13 +21,16 @@ The first one that applies wins.
 | --- | --- |
 | `needs_you` | An item for the person is open, or a member shows a prompt in its pane |
 | `completed` | The parent accepted the result |
-| `problem` | The Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member or a workflow role and sees no agent there; a task was interrupted |
+| `problem` | The person paused the Mission or all Missions; the Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member or a workflow role and sees no agent there; a task was interrupted |
 | `running` | A member works, starts, or has a background job |
 | `waiting` | All other cases: nobody works, and the work is not finished |
 
-A closed Mission has no summary. "Paused" comes with B4a, and the gate of a member with C3a.
+A closed Mission has no summary. A [pause](038-mission-pause.md) does not change the lifecycle.
+If the person has a decision to make, `needs_you` stays first. A completed Mission keeps its result.
+Otherwise the pause takes priority over an interruption. Its reason names the controls and includes
+the number of reports that cannot reach the parent yet. The gate of a member comes with C3a.
 
-- **`waiting` names the cause that stops the others.** In this order: messages that cannot go into the pane of a member
+- **`waiting` names the cause that stops the others.** In this order: a paused child Mission; messages that cannot go into the pane of a member
   (usually because of a forgotten draft); a question or a decision at the return limit; a result without a decision,
   also the one of a child Mission; a member that did not read a message; a member that stopped before its result; a
   child Mission; the lead that stopped before its result; a lead with no task. When the agent that gives this lead its

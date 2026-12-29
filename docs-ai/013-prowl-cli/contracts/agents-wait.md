@@ -34,6 +34,9 @@ An existing agent receives a single pointer line. Working and idle agents receiv
 it immediately. Permission prompts, drafts, composition, recent local edits and
 older queued lines hold it. The default draft policy protects the draft. Explicit
 replacement or discard applies only to the initial attempt. Retries protect input.
+If a Mission pause changes while Prowl clears the draft, the task can queue before
+insertion. The receipt still includes `replaced_draft`. The next attempt checks the
+current pauses and rebuilds the line, including any notices that can now go out.
 The response adds `status` (`delivered` or `queued`) and `assignment` (1) to
 `target`, `dispatch` and optional `replaced_draft`. Pointers and messages share a FIFO
 of 50 per pane (`MESSAGE_QUEUE_FULL`). Concurrent delivery can fail with

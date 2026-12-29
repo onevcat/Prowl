@@ -45,6 +45,12 @@ any state. Any caller can read.
 - `needs_you` has the open questions and results that only the person can settle, in the app, the oldest first. `kind`
   is `judgment`, `approval`, `return_limit` or `result`. `id` is the question, or the brief of a result. `member` is
   absent when the parent passed the question on, and `task` when the question names none.
+- `pause` is present only while automatic delivery is on hold for an open Mission. It does not change `state`.
+  `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
+  Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
+  parent agent, not reports that the person can already read and decide. `reason` tells the person how to
+  end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
+  output shows this reason once. The summary starts with it and keeps the current description of the work.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
@@ -81,7 +87,8 @@ is from 1 to 5000 (default 1000). When `next` is present, pass it as `--after`.
 
 ## `prowl mission start --adhoc --seat <seat>=<profile>… [options]`
 
-Starts the lead. The other members start with their first task.
+Starts the lead. The other members start with their first task. If all Missions or the parent Mission are
+paused, the command fails with `MISSION_STATE_CONFLICT` before it creates a worktree.
 
 | Option | Meaning |
 | --- | --- |
@@ -106,6 +113,14 @@ in this worktree, with its seats. The team starts, and the person answers in the
   its one live member. With more than one, name the member.
 - The parent, or the person, gives the next brief: `prowl mission assign lead --mission <id> --prompt -`. It is
   refused while the last brief has no decision. A closed Mission needs a `prowl mission reopen` first.
+- During a pause, a task for a live member stays queued. Do not send it again. A new member or `--new`
+  requires the person to end the pause first. `--resume` can restore a session but does not end a pause or
+  deliver the digest. A turn already in progress can finish.
+- `warnings` includes `MISSION_PAUSED` when a pause holds the task or the recovery digest. A member that
+  leaves before delivery keeps the task. Resume the member without a new prompt. Do not cancel its brief.
+- If the parent Mission is paused, a brief that its agent gives or returns to a child waits in the queue.
+  The agent cannot replace the lead with `--new`. The person can still give the child a brief directly.
+  A pause on the child still applies. The parent receives the result in either case.
 - `--resume` continues the native session of a member that is gone. `--new` gives a member a new session, and
   closes the pane of a live one first; it is refused while the member works. In both cases the member keeps its
   agent ID, so its open tasks, its questions and its inbox stay. Each open task has the next assignment number.
@@ -277,6 +292,9 @@ its members start, the command fails with `MISSION_STATE_CONFLICT`, and the Miss
 }
 ```
 
+- Reopening restores sessions, not permission to work. It keeps the individual pause and uses the current global
+  switch. While either applies, `pause` has the same fields as in `mission status`. Its `reason` tells the person
+  how to continue. A new brief stays queued until both pauses end.
 - `members` has the members that the command tried to start, the lead first.
 - `target` is absent when the member did not start. It is then gone, and `problem` says why and gives the command for a
   new try. The other members continue.
@@ -302,6 +320,10 @@ before those below it, and in each Mission the lead starts first.
 - The lead comes back, and the members that ran at the quit. A member that was gone before stays gone. In a completed
   Mission, only a member whose own child Mission is not completed comes back.
 - All members need a free place, or nothing starts (`MISSION_LIMIT`).
+- The command does not end a pause. Each entry in `missions` has the same optional `pause` as in
+  `mission status`, with the settings in effect after the starts. A paused team gets no automatic work.
+  A replacement session that needs a first line gets only a request to wait. Notices to agents about
+  a missing member or a new session wait while either Mission is paused.
 - A member whose session cannot continue gets a new one when it has open work. The agents that gave it that work get
   one inbox item of the kind `member_new_session`, which wakes them. Without open work it stays gone.
 - You can repeat the command. It does not touch a live member, and it waits in a pane that an earlier resume opened.

@@ -172,6 +172,30 @@ public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
   }
 }
 
+/// A pause is independent of the lifecycle. Both the global and individual holds can apply.
+public struct MissionStatusPause: Codable, Sendable, Equatable {
+  public enum Individual: String, Codable, Sendable {
+    case person
+  }
+
+  public let all: Bool
+  public let individual: Individual?
+  public let waitingReports: Int
+  public let reason: String
+
+  public init(all: Bool, individual: Individual?, waitingReports: Int, reason: String) {
+    self.all = all
+    self.individual = individual
+    self.waitingReports = waitingReports
+    self.reason = reason
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case all, individual, reason
+    case waitingReports = "waiting_reports"
+  }
+}
+
 /// The one state that all surfaces show for a Mission that is not closed, the most urgent first.
 public enum MissionSummaryState: String, Codable, Sendable, CaseIterable {
   /// The person must answer, decide, or act in a pane.
@@ -240,6 +264,7 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let summary: MissionStatusSummary?
   /// The open questions and results that wait for the person, the oldest first.
   public let needsYou: [MissionStatusNeed]
+  public let pause: MissionStatusPause?
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
@@ -247,7 +272,7 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     seats: [MissionStatusSeat], members: [MissionStatusMember],
     tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil,
     workflowPanes: [MissionStatusWorkflowPane] = [], summary: MissionStatusSummary? = nil,
-    needsYou: [MissionStatusNeed] = []
+    needsYou: [MissionStatusNeed] = [], pause: MissionStatusPause? = nil
   ) {
     self.id = id
     self.name = name
@@ -262,10 +287,11 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.workflowPanes = workflowPanes
     self.summary = summary
     self.needsYou = needsYou
+    self.pause = pause
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, name, state, created, worktree, parent, seats, members, tasks, progress, summary
+    case id, name, state, created, worktree, parent, seats, members, tasks, progress, summary, pause
     case workflowPanes = "workflow_panes"
     case needsYou = "needs_you"
   }
@@ -554,11 +580,13 @@ public struct MissionReopenPayload: Codable, Sendable, Equatable {
   public let mission: String
   public let members: [Member]
   public let warnings: [MissionWarning]
+  public let pause: MissionStatusPause?
 
-  public init(mission: String, members: [Member], warnings: [MissionWarning] = []) {
+  public init(mission: String, members: [Member], warnings: [MissionWarning] = [], pause: MissionStatusPause? = nil) {
     self.mission = mission
     self.members = members
     self.warnings = warnings
+    self.pause = pause
   }
 }
 
@@ -626,12 +654,14 @@ public struct MissionResumePayload: Codable, Sendable, Equatable {
     public let state: MissionState
     public let parent: MissionStatusParent
     public let members: [Member]
+    /// The current hold, after all the sessions of the tree started or failed.
+    public let pause: MissionStatusPause?
     /// Why no member of this Mission started.
     public let problem: String?
 
     public init(
       id: String, name: String, state: MissionState, parent: MissionStatusParent, members: [Member],
-      problem: String? = nil
+      problem: String? = nil, pause: MissionStatusPause? = nil
     ) {
       self.id = id
       self.name = name
@@ -639,6 +669,7 @@ public struct MissionResumePayload: Codable, Sendable, Equatable {
       self.parent = parent
       self.members = members
       self.problem = problem
+      self.pause = pause
     }
   }
 

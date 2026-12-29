@@ -47,6 +47,7 @@ extension CoordinationStore {
     return MissionFacts(
       state: mission.state, parent: try party(parentID),
       isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
+      pause: try pauseStatus(of: mission),
       isReopened: try mission.state == .interrupted && wasReopened(mission.id),
       members: members.map {
         .init(agentID: $0.agentID, party: Self.party($0), state: $0.state, activity: activity($0))
@@ -114,7 +115,8 @@ extension CoordinationStore {
       let child = task.mission == missionID ? nil : try task.mission.flatMap(mission(id:))
       return .init(
         id: item.record.id, isBrief: isBrief, holder: try child.map { .mission($0.name) } ?? party(binding.agentID),
-        giver: try party(task.giverAgentID), state: state)
+        giver: try party(task.giverAgentID), state: state,
+        isPausedChild: child.map { $0.state != .closed && pauses.holds($0.id) } ?? false)
     }
   }
 

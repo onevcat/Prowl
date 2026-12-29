@@ -159,6 +159,25 @@ struct MissionTeamTests {
     #expect(again.mission.state == .running && team.launches.count == 1)
   }
 
+  @Test func aPauseBeforeTheStartCreatesNoWorktreeAndOneDuringPreparationRollsBack() async throws {
+    let team = try MissionTeamFixture()
+    let parent = try team.openAgent("root")
+    try team.store.setPaused(true)
+    let create = team.request(place: .new(.init(repository: "repo")))
+    #expect(await team.run(.start(create), from: parent).error?.code == CLIErrorCode.missionStateConflict)
+    #expect(team.createdWorktrees.isEmpty)
+    try team.store.setPaused(false)
+    team.holdsPreparations = true
+    let request = team.request()
+    let first = await team.runToPreparation(.start(request), from: parent)
+    try team.store.setPaused(true)
+    team.finishPreparation(succeeds: true)
+    #expect(await first.value.error?.code == CLIErrorCode.missionStateConflict)
+    #expect(team.launches.isEmpty)
+    #expect(try team.store.mission(id: request.id) == nil)
+    #expect(try team.store.missionTasks(of: request.id).isEmpty)
+  }
+
   @Test func aFailedStartIsNoAnswerWhileALockDelaysItsRemoval() async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")
@@ -347,6 +366,145 @@ struct MissionTeamTests {
     #expect(try team.store.mission(id: mission.id)?.state == .running)
   }
 
+  @Test(arguments: [false, true])
+  func aPausedChildDoesNotWakeTheParentOrBlockItsSibling(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let first = try await team.start(from: root)
+    let second = try await team.start(from: root, place: .new(.init(repository: "repo")))
+    let firstLead = try team.pane(of: "lead", in: first.mission.id)
+    let secondLead = try team.pane(of: "lead", in: second.mission.id)
+    try team.store.setPaused(true, missionID: first.mission.id)
+    if recover { team.queue.delivering.insert(root.uuidString) }
+    _ = try await team.report("First", from: firstLead)
+    _ = try await team.report("Second", from: secondLead)
+    let inbox = try team.store.unreadInbox(for: "root")
+    let held = try #require(inbox.first { $0.task?.id == first.brief })
+    let ready = try #require(inbox.first { $0.task?.id == second.brief })
+    if recover {
+      try team.queue.restoreInbox("root", at: root, moved: [])
+      team.queue.delivering.remove(root.uuidString)
+    }
+    func lines() -> [String] { team.typed.filter { $0.pane == root }.map(\.line) }
+    await team.queue.flushAll()
+    #expect(lines().count == 1)
+    let firstLine = try #require(lines().first)
+    #expect(firstLine.contains(ready.id))
+    #expect(!firstLine.contains(held.id))
+    let brief = try #require(first.brief)
+    #expect(!firstLine.contains(brief))
+    #expect(try team.store.inboxEntry(id: held.id, for: "root")?.0.state == .queued)
+    try team.store.setPaused(false, missionID: first.mission.id)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines().count == 2)
+    let secondLine = try #require(lines().last)
+    #expect(secondLine.contains(held.id))
+    #expect(!secondLine.contains(ready.id))
+    if recover { #expect(secondLine.contains(brief)) }
+  }
+
+  @Test(arguments: [false, true])
+  func aParentTurnAdvancesOnlyWorkFromChildrenThatCanWakeIt(pauseDuringSave: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let first = try await team.start(from: root)
+    let other = try await team.start(from: root, place: .new(.init(repository: "repo")))
+    let held = try #require(first.brief)
+    let ready = try #require(other.brief)
+    for child in [first, other] {
+      _ = try await team.report("Done", from: team.pane(of: "lead", in: child.mission.id))
+    }
+    if !pauseDuringSave { try team.store.setPaused(true, missionID: first.mission.id) }
+    try team.store.turnEnded(
+      for: "root",
+      save: { id, write in
+        if id == held && pauseDuringSave { try team.store.setPaused(true, missionID: first.mission.id) }
+        try write()
+      })
+    func nudged() throws -> [String] {
+      try team.store.obligations(of: "root", hasBackgroundWork: false)
+        .filter { $0.progress?.nudge != nil }.map(\.record)
+    }
+    #expect(try nudged() == [ready])
+    try team.store.setPaused(false, missionID: first.mission.id)
+    try team.store.turnEnded(for: "root")
+    #expect(try Set(nudged()) == [held, ready])
+  }
+
+  @Test(arguments: [false, true])
+  func decidingAPausedResultLeavesNoReminderOnContinue(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let child = try await team.start(from: root)
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    try team.store.setPaused(true, missionID: child.mission.id)
+    let report = try await team.report("Done", from: lead)
+    if recover { try team.queue.restoreInbox("root", at: root, moved: []) }
+    let item = try #require(try team.store.unreadInbox(for: "root").first)
+    _ = try team.store.readInbox(id: item.id, for: "root")
+    try await team.decide(.accept, report.task, assignment: 1, submission: 1, from: root)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    await team.queue.flushAll()
+    #expect(team.typed.allSatisfy { $0.pane != root })
+    #expect(!team.queue.holds(target: root.uuidString))
+  }
+
+  @Test(arguments: [false, true])
+  func aPausedChildDoesNotSuppressANudgeForAnotherChild(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let first = try await team.start(from: root)
+    let other = try await team.start(from: root, place: .new(.init(repository: "repo")))
+    let ready = try #require(other.brief)
+    try team.store.setPaused(true, missionID: first.mission.id)
+    if recover { team.queue.delivering.insert(root.uuidString) }
+    for child in [first, other] {
+      _ = try await team.report("Done", from: team.pane(of: "lead", in: child.mission.id))
+    }
+    if recover {
+      try team.queue.restoreInbox("root", at: root, moved: [])
+      team.queue.delivering.remove(root.uuidString)
+    }
+    await team.queue.flushAll()
+    let item = try #require(try team.store.unreadInbox(for: "root").first { $0.task?.id == ready })
+    _ = try team.store.readInbox(id: item.id, for: "root")
+    team.queue.targetChanged(root.uuidString, state: .working)
+    team.queue.targetChanged(root.uuidString, state: .done)
+    let owed = try team.store.obligations(of: "root", hasBackgroundWork: false)
+    #expect(owed.filter { $0.progress?.nudge != nil }.map(\.record) == [ready])
+  }
+
+  @Test func statusKeepsTheLifecycleAndCountsReportsWaitingForTheParent() async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let id = try await team.start(from: root).mission.id
+    let lead = try team.pane(of: "lead", in: id)
+    func status() async throws -> MissionStatus {
+      let payload = try await team.run(.status(id: id), from: root).get(MissionStatusPayload.self)
+      return try #require(payload.missions.first)
+    }
+    #expect(try await status().pause == nil)
+    try team.store.setPaused(true, missionID: id)
+    try team.store.setPaused(true)
+    _ = try await team.report("Private answer", from: lead)
+    let result = try await status()
+    #expect(result.state == .running)
+    let both = try #require(result.pause)
+    #expect(both.all && both.individual == .person)
+    #expect(both.waitingReports == 1)
+    #expect(!both.reason.contains("Private answer"))
+    #expect(both.reason.contains("Active Agents") && both.reason.contains("Command Palette"))
+    try team.store.setPaused(false)
+    let individual = try #require(try await status().pause)
+    #expect(!individual.all && individual.individual == .person)
+    let item = try #require(try team.store.unreadInbox(for: "root").first)
+    _ = try team.store.readInbox(id: item.id, for: "root")
+    #expect(try await status().pause?.waitingReports == 0)
+    try team.store.setPaused(false, missionID: id)
+    #expect(try await status().pause == nil)
+  }
+
   @Test func theParentAgentGetsTheResultAndGivesTheNextBrief() async throws {
     let team = try MissionTeamFixture()
     let parent = try team.openAgent("root")
@@ -447,6 +605,111 @@ struct MissionTeamTests {
       #expect(await team.run(command, from: team.openShell(by: parent)).error?.code == code, "\(command.name)")
     }
     #expect(try team.tasks(mission.id) == before && team.launches.count == 1)
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func aGoneLeadDoesNotWakeTheParentDuringAPause(global: Bool, recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let mission = try await team.start(from: root).mission
+    let lead = try team.pane(of: "lead", in: mission.id)
+    try team.store.setPaused(true, missionID: global ? nil : mission.id)
+    if recover { team.queue.delivering.insert(root.uuidString) }
+    team.close(lead)
+    let notice = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
+    #expect(notice.missionID == mission.id)
+    if recover {
+      try team.queue.restoreInbox("root", at: root, moved: [])
+      team.queue.delivering.remove(root.uuidString)
+    }
+    func lines() -> [String] { team.typed.filter { $0.pane == root }.map(\.line) }
+    await team.queue.flushAll()
+    #expect(lines().isEmpty)
+    #expect(try team.store.inboxEntry(id: notice.id, for: "root")?.0.state == .queued)
+    try team.store.setPaused(false, missionID: global ? nil : mission.id)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines().count == 1 && lines().first?.contains(notice.id) == true)
+    #expect(try team.store.inboxEntry(id: notice.id, for: "root")?.0.state == .delivered)
+  }
+
+  @Test(arguments: [false, true], [false, true])
+  func aBriefUsesTheCallerForDeliveryButKeepsItsParent(person: Bool, returned: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try team.store.setPaused(true, missionID: parent)
+    let caller = person ? team.person : giver
+    let task: String
+    if returned {
+      try await team.decide(.return, first.task, assignment: 1, submission: 1, from: caller)
+      task = first.task
+    } else {
+      try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+      let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "More")
+      let next = try await team.run(.assign(input), from: caller).get(MissionAssignPayload.self)
+      #expect(next.status == (person ? .delivered : .queued))
+      #expect(next.warnings.contains { $0.code == "MISSION_PAUSED" } == !person)
+      task = try #require(next.task)
+    }
+    func lines() -> Int { team.typed.count { $0.pane == lead && $0.line.contains(task) } }
+    await team.queue.flushAll()
+    #expect(lines() == (person ? 1 : 0))
+    #expect(try team.store.dispatch(id: task)?.binding?.task?.giverAgentID == child.mission.parent.agentID)
+    _ = try await team.assign("dev", "Local", from: lead)
+    let more = try await team.assign("dev-1", "Still local", from: lead)
+    #expect(more.status == .delivered)
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines() == 1)
+  }
+
+  @Test(arguments: [false, true])
+  func aPausedParentCannotReplaceTheChildLead(duringPreparation: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+    let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "Next", session: .new)
+    let count = team.launches.count
+    let reply: CommandResponse
+    if duringPreparation {
+      team.holdsPreparations = true
+      let work = await team.runToPreparation(.assign(input), from: giver)
+      try team.store.setPaused(true, missionID: parent)
+      team.finishPreparation(succeeds: true)
+      reply = await work.value
+    } else {
+      try team.store.setPaused(true, missionID: parent)
+      reply = await team.run(.assign(input), from: giver)
+      #expect(team.openPanes.contains(lead))
+    }
+    #expect(reply.error?.code == CLIErrorCode.missionStateConflict)
+    #expect(team.launches.count == count)
+    #expect(try team.tasks(child.mission.id).count == 1)
+
+    // Only the child's own pause stops the person. A later return comes from its actual caller.
+    team.holdsPreparations = false
+    try team.store.setPaused(true, missionID: child.mission.id)
+    #expect(await team.run(.assign(input), from: team.person).error?.code == CLIErrorCode.missionStateConflict)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    let next = try await team.run(.assign(input), from: team.person).get(MissionAssignPayload.self)
+    #expect(next.session == .new && next.status == .delivered)
+    let replacement = try team.pane(of: "lead", in: child.mission.id)
+    let result = try await team.report("Next result", from: replacement)
+    try await team.decide(.return, result.task, assignment: 1, submission: 1, from: giver)
+    func returns() -> Int { team.typed.count { $0.pane == replacement && $0.line.contains(result.task) } }
+    #expect(returns() == 0)
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    #expect(returns() == 1)
   }
 
   @Test(arguments: [true, false])
