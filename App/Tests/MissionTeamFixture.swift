@@ -105,13 +105,9 @@ final class MissionTeamFixture {
   func openShell(by pane: UUID, title: String = "") -> UUID {
     let shell = UUID()
     titles[shell] = title
-    setMaker(of: shell, to: pane)
+    makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
     shells.append(shell)
     return shell
-  }
-
-  func setMaker(of pane: UUID, to maker: UUID) {
-    makers[pane] = PaneMaker(surfaceID: maker, agentID: agentID(maker))
   }
 
   func close(_ pane: UUID) { end(pane, reason: .paneClosed) }

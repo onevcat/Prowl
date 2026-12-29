@@ -283,6 +283,11 @@ its members start, the command fails with `MISSION_STATE_CONFLICT`, and the Miss
 - When the lead does not start, no other member starts, and the command fails with the code of
   [`agents resume`](agents.md). The Mission is then `interrupted`: start its lead with `prowl mission assign lead`, or
   close it.
+- When the lead starts, but its pane closes or its agent ends before the command is complete, the command fails with
+  `MISSION_MEMBER_UNAVAILABLE`, and the Mission is `interrupted`. Members that started already continue, and the message
+  names them.
+- When the lead gets a newer session before the command is complete, the command fails with `MISSION_STATE_CONFLICT`.
+  The Mission and its members stay as they are.
 
 ## `prowl mission card`
 
