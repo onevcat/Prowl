@@ -170,6 +170,8 @@ nonisolated struct MissionMember: Equatable {
   let state: MissionMemberState
 
   var isLead: Bool { seat == MissionSeat.lead }
+  /// It has no pane and no place among the live members, and can come back.
+  var isAway: Bool { state == .gone || state == .dismissed }
 
   /// The command that gives work to it. The parent and the person must name the Mission.
   var assignCommand: String {

@@ -77,7 +77,7 @@ struct TaskCommand: ParsableCommand {
 
     @OptionGroup var version: Version
     @Option(help: "Current submission number, required when a submission exists.") var submission: Int?
-    @Option(help: "A different live agent pane (pN or UUID).") var to: String
+    @Option(help: "A different live agent pane (pN or UUID), or a seat or member of the Mission of the task.") var to: String
 
     func run() throws {
       try TaskCommand.execute(

@@ -217,7 +217,7 @@ struct MissionCommandGuard {
     switch input {
     case .status, .log, .card: []
     // `MissionTeamCommands` checks which agent is the parent or the lead.
-    case .start, .assign: [(.task, nil)]
+    case .start, .assign, .dismiss: [(.task, nil)]
     case .report, .message: [(.report, .caller)]
     case .reply(let input): [(.reply, .asker(questionID: input.id))]
     }
