@@ -38,7 +38,7 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "limit", "allow", "refuse", "shell", "other", "workflow", "fill",
+    "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "tell", "stays",
   ]
 
   let team: MissionTeamFixture
@@ -54,6 +54,8 @@ private final class MissionTracePlayer {
   var questions: [String: (asker: String, receiver: String)] = [:]
   /// The members in a turn. The lead is always in one.
   var working: Set<UUID> = []
+  /// The messages that a member did not read, by the name of the member.
+  var unread: [String: [String]] = [:]
 
   init(role: String) throws {
     team = try MissionTeamFixture()
@@ -106,14 +108,11 @@ private final class MissionTracePlayer {
       guard step[0] == "return" else { return }
       tasks[step[1]]?.assignment += 1
       try await read(step[1])
+    case "tell", "stays", "dismiss", "force-dismiss", "move":
+      try await playTeam(step)
     case "progress":
       #expect(await team.run(.message(.init(kind: .progress, text: "Half")), from: try pane("lead")).ok)
       #expect(try team.store.unreadInbox(for: "parent").allSatisfy { !$0.wake })
-    case "end":
-      working.remove(try pane(step[1]))
-      try team.store.turnEnded(for: agent(step[1]))
-      // The party that passed a question up owes no answer.
-      #expect(try team.store.unreadInbox(for: agent(step[1])).allSatisfy { !$0.wake })
     default: try await playSilent(step)
     }
   }
@@ -136,6 +135,11 @@ private final class MissionTracePlayer {
   private func playSilent(_ step: [String]) async throws {
     switch step[0] {
     case "ask", "reply", "forward", "limit": try await playQuestion(step)
+    case "end":
+      working.remove(try pane(step[1]))
+      try team.store.turnEnded(for: agent(step[1]))
+      // The party that passed a question up owes no answer.
+      #expect(try team.store.unreadInbox(for: agent(step[1])).allSatisfy { !$0.wake })
     case "message":
       let message = Command.message(.init(pane: try pane(step[2]).uuidString, text: "Look"))
       #expect(await team.run(message, from: try pane("lead")).ok)
@@ -170,6 +174,42 @@ private final class MissionTracePlayer {
     }
   }
 
+  /// The lead speaks to a member, dismisses one, or moves a task.
+  private func playTeam(_ step: [String]) async throws {
+    let lead = try team.pane(of: "lead", in: mission)
+    let force = step[0] == "force-dismiss"
+    switch step[0] {
+    case "tell":
+      let input = MessageInput(pane: try team.pane(of: step[1], in: mission).uuidString, text: "Hello")
+      let id = try await team.run(.message(input), from: lead).get(MessageCommandPayload.self).messageID
+      unread[step[1], default: []].append(id)
+    case "stays":
+      let error = await team.run(.dismiss(.init(member: step[1])), from: lead).error
+      #expect(error?.code == CLIErrorCode.missionOpenWork)
+    case "dismiss", "force-dismiss":
+      let payload = try await team.run(.dismiss(.init(member: step[1], force: force)), from: lead)
+        .get(MissionDismissPayload.self)
+      #expect(payload.cancelled.isEmpty != force)
+      for (alias, task) in tasks where task.holder == step[1] && !force {
+        let (id, before) = (try #require(ids[alias]), try team.tasks(mission))
+        let input = TaskInput(
+          action: .return, id: id, assignment: task.assignment, submission: task.submissions, reason: "Add a test")
+        #expect(await team.run(input, from: lead).error != nil)
+        #expect(try team.tasks(mission) == before)
+      }
+    default:
+      let (id, task) = (try #require(ids[step[1]]), try #require(tasks[step[1]]))
+      let input = TaskInput(
+        action: .move, id: id, assignment: task.assignment, submission: task.submissions, destination: step[2])
+      _ = try await team.run(input, from: lead).get(TaskReadPayload.self)
+      await team.queue.flushAll()
+      let holder = try #require(try team.tasks(mission).first { $0.id == id }?.member)
+      tasks[step[1]] = HeldTask(
+        holder: holder, giver: lead, givenBy: "lead", assignment: task.assignment + 1, submissions: task.submissions)
+      try await read(step[1])
+    }
+  }
+
   private func reopen(_ step: [String]) async throws {
     let member = try #require(step.last)
     let isLead = member == "lead"
@@ -184,6 +224,11 @@ private final class MissionTracePlayer {
     for alias in ids.filter({ payload.continued.contains($0.value) }).keys {
       tasks[alias]?.assignment += 1
       try await read(alias)
+    }
+    for id in unread.removeValue(forKey: member) ?? [] {
+      let agent = try #require(try team.store.missionMembers(of: mission).first { $0.name == member }?.agentID)
+      #expect(team.typed.last?.line.contains("prowl inbox read \(id)") == true)
+      #expect(try team.store.readInbox(id: id, for: agent)?.body == "Hello")
     }
     // The tasks of the member name its new pane as their giver.
     let pane = try team.pane(of: member, in: mission)
@@ -354,12 +399,13 @@ private final class MissionTracePlayer {
   func checkRestart(events: [[String]]) throws {
     let before = try team.tasks(mission)
     let state = try #require(try team.store.mission(id: mission)?.state)
+    let members = try team.store.missionMembers(of: mission).map { $0.state == .dismissed ? $0.state : .gone }
     let needsYou = try team.store.needsYou()
     for _ in 0..<2 {
       try team.restart()
       #expect(try log().prefix(events.count) == events[...])
       #expect(try team.store.mission(id: mission)?.state == (state == .completed ? .completed : .interrupted))
-      #expect(try team.store.missionMembers(of: mission).allSatisfy { $0.state == .gone })
+      #expect(try team.store.missionMembers(of: mission).map(\.state) == members)
       #expect(try team.store.needsYou() == needsYou)
       let after = try team.tasks(mission)
       #expect(after.map(\.id) == before.map(\.id))

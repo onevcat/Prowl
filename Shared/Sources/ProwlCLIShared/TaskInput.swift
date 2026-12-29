@@ -36,11 +36,16 @@ public struct TaskInput: Codable, Sendable {
       && Int(digits).map({ $0 > 0 }) == true
   }
 
+  /// A seat or a member of a Mission, such as `dev` or `dev-1`. A name that is also a pane handle means the pane.
+  public static func isMember(_ value: String) -> Bool {
+    !isPane(value) && value.wholeMatch(of: /[a-z][a-z0-9-]*/) != nil
+  }
+
   public var validationErrorMessage: String? {
     guard !id.isEmpty, !id.contains("\0") else { return "A task ID is required." }
     if action == .move {
-      guard let destination, Self.isPane(destination) else {
-        return "Supply --to with a pane handle (pN) or pane UUID."
+      guard let destination, Self.isPane(destination) || Self.isMember(destination) else {
+        return "Supply --to with a pane handle (pN), a pane UUID, or a seat or member of the Mission."
       }
     } else if destination != nil {
       return "Only move takes a destination."

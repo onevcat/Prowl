@@ -383,6 +383,8 @@ final class CoordinationStore {
     let id: String
     let assignment: Int
     let agentID: String?
+    /// The command that brings the holder back, when it is a member of a Mission.
+    var assignCommand: String?
   }
 
   /// Shared by the recovery digest and both counts. A workflow step or a legacy task
@@ -426,7 +428,10 @@ final class CoordinationStore {
       """, [agentID]
     ).map { row in
       guard let assignment = Int(row[1]) else { throw Failure.invalidRecord }
-      return InterruptedTask(id: row[0], assignment: assignment, agentID: row[2].isEmpty ? nil : row[2])
+      let agentID = row[2].isEmpty ? nil : row[2]
+      return InterruptedTask(
+        id: row[0], assignment: assignment, agentID: agentID,
+        assignCommand: try agentID.flatMap(missionMember)?.assignCommand)
     }
   }
 

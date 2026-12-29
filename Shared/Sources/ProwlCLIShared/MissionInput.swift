@@ -6,6 +6,7 @@ public enum MissionInput: Codable, Sendable, Equatable {
   case log(MissionLogInput)
   case start(MissionStartInput)
   case assign(MissionAssignInput)
+  case dismiss(MissionDismissInput)
   /// `mission report --kind result`.
   case report(MissionReportInput)
   /// `mission report` with each other kind.
@@ -147,6 +148,18 @@ public struct MissionAssignInput: Codable, Sendable, Equatable {
     guard !target.isEmpty else { return "Name a seat or a member." }
     guard let prompt else { return session == nil ? "Give the task with --prompt." : nil }
     return MissionText.problem(in: prompt, name: "task")
+  }
+}
+
+public struct MissionDismissInput: Codable, Sendable, Equatable {
+  /// A member such as `dev-1`, not a seat.
+  public let member: String
+  /// Cancels the tasks that the member holds, and ends the questions to it.
+  public let force: Bool
+
+  public init(member: String, force: Bool = false) {
+    self.member = member
+    self.force = force
   }
 }
 

@@ -162,6 +162,12 @@ enum OutputRenderer {
         print(missionAssignText(payload))
         return
       }
+      if response.command == "mission.dismiss", let data = response.data,
+        let payload = try? data.decode(as: MissionDismissPayload.self)
+      {
+        print(missionDismissText(payload))
+        return
+      }
       if response.command == "mission.report", let data = response.data,
         let payload = try? data.decode(as: MissionReportPayload.self)
       {
@@ -778,6 +784,16 @@ enum OutputRenderer {
     lines.append("  pane: \(payload.target.pane.id)")
     if !payload.continued.isEmpty { lines.append("  open tasks: \(payload.continued.joined(separator: ", "))") }
     if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
+    lines += payload.warnings.map { "Warning: \($0.message)" }
+    return readableText(lines.joined(separator: "\n"))
+  }
+
+  static func missionDismissText(_ payload: MissionDismissPayload) -> String {
+    var lines = [payload.replayed ? "\(payload.member) was dismissed before." : "Dismissed \(payload.member)."]
+    if !payload.cancelled.isEmpty { lines.append("  cancelled tasks: \(payload.cancelled.joined(separator: ", "))") }
+    if !payload.unanswered.isEmpty {
+      lines.append("  questions with no answer: \(payload.unanswered.joined(separator: ", "))")
+    }
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))
   }

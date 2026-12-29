@@ -155,7 +155,7 @@ struct MissionSpeakerPolicyTests {
   }
 
   @Test func onlyAMemberIsStoppedFromStartingAgents() {
-    #expect(refusal(.startAgent, Self.lead, nil)?.contains("mission assign") == true)
+    #expect(refusal(.startAgent, Self.lead, nil)?.contains("--resume") == true)
     #expect(refusal(.startAgent, Self.dev, nil, isItself: false) != nil)
     #expect(refusal(.startAgent, Self.coordinator, nil) == nil)
   }

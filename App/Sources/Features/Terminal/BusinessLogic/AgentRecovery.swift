@@ -78,12 +78,15 @@ struct AgentRecovery: Equatable {
     for task in interrupted {
       let holder = task.agentID.map { ", agent " + $0 } ?? ""
       digest.append(
-        "Interrupted task \(task.id) (assignment \(task.assignment)\(holder)). Run prowl task read \(task.id).")
+        "Interrupted task \(task.id) (assignment \(task.assignment)\(holder)). Run prowl task read \(task.id)."
+          + (task.assignCommand.map { " Its member is gone. To continue the task, run \($0) --resume." } ?? ""))
     }
-    if !interrupted.isEmpty {
+    // An agent cannot resume a member of a Mission with the command for other agents.
+    let isMixed = interrupted.contains { $0.assignCommand != nil }
+    if interrupted.contains(where: { $0.assignCommand == nil }) {
       digest.append(
-        "For interrupted tasks you assigned, do not wait for a result. Run prowl agents --gone. "
-          + "Check for work still running. If authorized, resume the agent or move the task. "
+        "For \(isMixed ? "other " : "")interrupted tasks you assigned, do not wait for a result. "
+          + "Run prowl agents --gone. Check for work still running. If authorized, resume the agent or move the task. "
           + "Ask before resuming an agent whose pane the user closed.")
     }
     guard !parts.isEmpty || !inbox.isEmpty || !digest.isEmpty else { return nil }
