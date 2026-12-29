@@ -234,9 +234,9 @@ nonisolated extension MissionFacts {
 
   fileprivate var problem: Reason? {
     if state == .interrupted {
-      guard isReopened else { return .interrupted }
-      // The reopen still starts it.
-      return members.contains { $0.party == .lead && $0.state == .starting } ? nil : .leadNotStarted
+      // A reopen or a resume still starts the lead.
+      if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
+      return isReopened ? .leadNotStarted : .interrupted
     }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
