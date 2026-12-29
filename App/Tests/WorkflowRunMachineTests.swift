@@ -354,6 +354,7 @@ struct WorkflowRunMachineTests {
       ordinal: 1, selector: .token("TOKEN-1"), body: "# Brief\n## Objective\nx", verdict: nil)
     _ = try result.get()
     #expect(effects.first == .disarmWatchdog(ordinal: 1))
+    #expect(machine.apply(.watchdog(ordinal: 1, .attention(.turnFailed))).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .timeout)).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .attention(.agentGone(.sessionEnded)))).isEmpty)
     #expect(machine.apply(.watchdog(ordinal: 1, .nudge)).isEmpty)
@@ -405,6 +406,100 @@ struct WorkflowRunMachineTests {
         return false
       })
     #expect(machine.run.bindings["reviewer"]?.pane?.handle == "p2")
+  }
+
+  @Test func retryAfterAFailedLaunchTurnReplacesTheReviewer() throws {
+    var (machine, _) = try makeMachine()
+    _ = machine.apply(.roleIdle(ordinal: 1))
+    _ = machine.apply(.injectionSucceeded(ordinal: 1, dispatchID: "d1"))
+    try deliverPersisted(&machine, ordinal: 1, token: "TOKEN-1", body: "## Scope\nx\n## Claims\ny")
+    _ = machine.apply(.launched(ordinal: 2, pane: Self.reviewerPane, dispatchID: "d2"))
+    _ = machine.apply(.watchdog(ordinal: 2, .attention(.turnFailed)))
+    #expect(machine.run.status.attention?.actions == [.focusPane, .retry, .cancel])
+    let effects = machine.apply(.user(.retry))
+    guard
+      case .launch(let request)? = effects.first(where: { if case .launch = $0 { return true } else { return false } })
+    else {
+      Issue.record("Retry must launch a new reviewer")
+      return
+    }
+    #expect(request.ordinal == 3)
+    #expect(request.environment["PROWL_WORKFLOW_TOKEN"] == "TOKEN-3")
+    #expect(machine.run.status == .running)
+    #expect(machine.run.bindings["reviewer"]?.pane == nil)
+    #expect(machine.run.invocations[1].activation?.state == .revoked)
+    #expect(machine.run.participants["reviewer"]?.contains(Self.reviewerPane) == true)
+
+    let pane = WorkflowPaneIdentity(
+      surfaceID: UUID(), tabID: nil, handle: "p3", displayName: "Pi Reviewer", agent: "pi")
+    _ = machine.apply(.launched(ordinal: 3, pane: pane, dispatchID: "d3"))
+    #expect(machine.apply(.watchdog(ordinal: 2, .attention(.turnFailed))).isEmpty)
+    #expect(
+      machine.deliver(ordinal: 3, selector: .token("TOKEN-2"), body: "# Findings", verdict: "clean").result
+        == .failure(.tokenInvalid))
+    try deliverPersisted(&machine, ordinal: 3, token: "TOKEN-3", body: "# Findings", verdict: "clean")
+  }
+
+  @MainActor
+  @Test(arguments: [true, false])
+  func aFailedGateTurnReplacesTheInputNotice(observedWorking: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let task = try await team.assignTask("dev", "Change", from: lead)
+    let dev = try team.pane(of: "dev-1", in: mission)
+    let store = team.store
+    try store.database.run(
+      "UPDATE missions SET body = json_set(body, '$.submitGates', json_object('dev', 'stub-review')) WHERE id = ?",
+      [mission])
+    let response = await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Done"), from: dev)
+    try #require(response.error == nil)
+    let gate = try #require(try store.latestGate(task))
+
+    var (machine, _) = try makeMachine()
+    _ = machine.apply(.roleIdle(ordinal: 1))
+    _ = machine.apply(.injectionSucceeded(ordinal: 1, dispatchID: "d1"))
+    try store.saveWorkflowRun(WorkflowHistoryIndex(run: machine.run), gate: gate)
+    var policy = WorkflowWatchdogPolicy(settings: .init(), timeoutSeconds: nil, nudgedAlready: false, isGate: true)
+    func observe(_ input: WorkflowWatchdogInput) throws {
+      for case .emit(let verdict) in policy.apply(input) {
+        let effects = machine.apply(.watchdog(ordinal: 1, verdict))
+        if effects.contains(.persist) { try store.saveWorkflowRun(WorkflowHistoryIndex(run: machine.run)) }
+      }
+    }
+    let blocked = WorkflowWatchdogSnapshot(
+      state: "blocked", liveChannelCoversTurnEnded: false, liveChannelCoversSessionEnd: false)
+    try observe(.armed(blocked))
+    try observe(.deadline(.blockedGrace, blocked))
+    let original = try #require(try store.unreadInbox(for: gate.giver).first)
+    try observe(.needsInput)
+    #expect(try store.unreadInbox(for: gate.giver).map(\.id) == [original.id])
+    if observedWorking {
+      try observe(.detector(state: "working"))
+      #expect(machine.run.status == .running)
+      #expect(try store.unreadInbox(for: gate.giver).isEmpty)
+    }
+    try observe(.turnFailed)
+    let notices = try store.unreadInbox(for: gate.giver)
+    #expect(notices.count == 1)
+    let notice = try #require(notices.first)
+    #expect(notice.id != original.id && !notice.wake)
+    let body = try #require(try store.readInbox(id: notice.id, for: gate.giver)?.body)
+    #expect(body.contains("turn failed") && body.contains("Retry"))
+  }
+
+  @Test func aFailedTurnNamesTheRoleAndOffersRetry() throws {
+    var (machine, _) = try makeMachine()
+    _ = machine.apply(.roleIdle(ordinal: 1))
+    _ = machine.apply(.injectionSucceeded(ordinal: 1, dispatchID: "d1"))
+    _ = machine.apply(.watchdog(ordinal: 1, .attention(.turnFailed)))
+    let attention = try #require(machine.run.status.attention)
+    let role = try #require(attention.role)
+    #expect(attention.message.contains(role))
+    #expect(attention.message.contains("turn failed"))
+    #expect(attention.actions == [.focusPane, .retry, .cancel])
+    _ = machine.apply(.user(.retry))
+    #expect(machine.run.status == .running)
   }
 
   @Test func strictStepsRejectMissingSectionsAndVerdicts() throws {

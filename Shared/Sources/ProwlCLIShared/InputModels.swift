@@ -109,7 +109,10 @@ public struct DispatchCompleteInput: Codable, Sendable {
       ?? CLIInputTextValidator.validate(
         summary,
         name: "--summary",
-        maximumBytes: Self.maximumSummaryBytes
+        maximumBytes: Self.maximumSummaryBytes,
+        controlError: "Write --summary on one line without control characters. "
+          + "Send details with prowl message <pane> --text - or, as lead, "
+          + "prowl mission report --kind progress --text -."
       )
   }
 }
@@ -269,13 +272,13 @@ private enum CLIInputTextValidator {
     validate(value, name: name, maximumBytes: 256)
   }
 
-  static func validate(_ value: String, name: String, maximumBytes: Int) -> String? {
+  static func validate(_ value: String, name: String, maximumBytes: Int, controlError: String? = nil) -> String? {
     guard !value.isEmpty else { return "\(name) must not be empty." }
     guard value.utf8.count <= maximumBytes else {
       return "\(name) must be at most \(maximumBytes) UTF-8 bytes."
     }
     guard !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-      return "\(name) must not contain control characters."
+      return controlError ?? "\(name) must not contain control characters."
     }
     return nil
   }

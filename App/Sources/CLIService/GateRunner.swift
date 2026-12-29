@@ -43,6 +43,11 @@ final class GateRunner {
       scheduled = false
       do {
         var complete = try store.collectFinishedGates(excluding: Set(draining.keys))
+        let saved = store.retryGateProgress { id in
+          guard let session = runtime?.dependencies.sessions().first(where: { $0.run.id == id }) else { return nil }
+          return WorkflowHistoryIndex(run: session.run)
+        }
+        if !saved { complete = false }
         for gate in try store.readyGates() where !draining.values.contains(gate.member) {
           do {
             if try start(gate) == .waitingForDetection { complete = false }

@@ -62,6 +62,9 @@ final class AgentsCommandParsingTests: XCTestCase {
     XCTAssertThrowsError(try TaskCommand.Accept.parse(assignment))
     let command = try TaskCommand.Return.parse(args + ["--reason", "-"])
     XCTAssertThrowsError(try command.makeInput(terminal: true))
+    XCTAssertThrowsError(try command.makeInput(terminal: false) { nil }) { error in
+      XCTAssertTrue(String(describing: error).contains("piped reason is empty"))
+    }
     XCTAssertThrowsError(try command.makeInput(terminal: false) { Data("  ".utf8) })
     let input = try command.makeInput(terminal: false) { Data("fix\nthis\n".utf8) }
     XCTAssertEqual(input.reason, "fix\nthis")

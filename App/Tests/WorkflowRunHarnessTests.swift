@@ -183,6 +183,7 @@ final class WorkflowRunHarness {
           try await apply(
             .actionFailed(stepID: stepID, reason: "\(error)", executionID: machine.run.actionExecutionID ?? ""))
         }
+      case .stateAssigned: break
       case .yieldControl:
         try await apply(.continueControlFlow)
       case .notify(let text):

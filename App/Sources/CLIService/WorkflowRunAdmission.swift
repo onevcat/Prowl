@@ -479,7 +479,7 @@ enum WorkflowRunAdmission {
         try environment.checkGateCapacity()
         return nil
       } catch {
-        return .init(code: CLIErrorCode.workflowFailed, message: "No Mission pane available: \(error)")
+        return .init(code: CLIErrorCode.workflowFailed, message: MissionCommandHandler.failure(error).error.message)
       }
     }
 

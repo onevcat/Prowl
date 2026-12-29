@@ -78,6 +78,8 @@ extension CoordinationStore {
       (mission, name, sender) = (member.missionID, member.name, member.agentID)
     case .other(let id, _):
       guard let role = try missionWorkflowPanes(of: id).first(where: { $0.surfaceID == pane }) else { return }
+      // The gate owns the notice even when the pane reports the prompt before the workflow does.
+      guard try gateForRun(role.pane.runID)?.state != .running else { return }
       (mission, name, sender) = (id, "Workflow role “\(role.pane.role)”", nil)
     default: return
     }
@@ -90,7 +92,9 @@ extension CoordinationStore {
 
   // Project the status at query time. A notice remains in the inbox after its task changes.
   private static let historicalSubmission = """
-    json_extract(header, '$.kind') IN ('submission', 'reminder')
+    (json_extract(header, '$.kind') IN ('submission', 'reminder')
+      OR (json_extract(header, '$.kind') = 'question' AND EXISTS (
+        SELECT 1 FROM gate_attempts WHERE notice = inbox_items.id)))
       AND json_extract(header, '$.task.submission') IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM dispatches WHERE id = json_extract(inbox_items.header, '$.task.id')
         AND state = 'completed' AND json_extract(binding, '$.task.decision') IS NULL
@@ -156,11 +160,13 @@ extension CoordinationStore {
     } else if item.kind == .missionPaused, let id = item.missionID, let mission = try mission(id: id) {
       body = "Prowl automatically paused “\(mission.name)” (\(id)). Only the person can resume it in the app."
     }
-    if item.kind == .submission, item.historical != true, let version = item.task,
-      let gate = try latestGate(version.id, submission: version.submission)
+    if item.historical != true, let version = item.task, let submission = version.submission,
+      item.kind == .submission || item.kind == .question,
+      let gate = try latestGate(version.id, submission: submission),
+      try item.kind == .submission || isGateQuestion(item.id)
     {
       if gate.isOpen {
-        body = gate.payload.description + " Wait for the gate to finish."
+        body = try gateStatus(gate).description + " Wait for the gate to finish."
       } else if let row = try database.run(
         """
         SELECT body FROM inbox_items WHERE id = (
@@ -179,6 +185,10 @@ extension CoordinationStore {
     }
     let read = try advanceInbox(current, to: .read, actor: Self.actor)
     return InboxReadPayload(item: read, body: body)
+  }
+
+  private func isGateQuestion(_ id: String) throws -> Bool {
+    try database.run("SELECT 1 FROM gate_attempts WHERE notice = ?", [id]).first != nil
   }
 
   private func historicalBody(_ item: InboxItem) throws -> String {
@@ -214,12 +224,15 @@ extension CoordinationStore {
 
   private func advanceInbox(_ item: InboxItem, to state: InboxItem.State, actor: String) throws -> InboxItem {
     guard let next = CoordinationMachine.advance(item, to: state) else { return item }
-    try database.transaction {
-      try database.run(
-        "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
-      try requireChange()
-      try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
-    }
+    try database.transaction { try saveInboxState(next, actor: actor) }
     return next
+  }
+
+  func saveInboxState(_ item: InboxItem, actor: String) throws {
+    let state = item.state
+    try database.run(
+      "UPDATE inbox_items SET header = json_set(header, '$.state', ?) WHERE id = ?", [state.rawValue, item.id])
+    try requireChange()
+    try event("inbox.\(state.rawValue)", id: item.id, actor: actor)
   }
 }

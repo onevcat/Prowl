@@ -980,6 +980,46 @@ struct TaskAdjudicationTests {
 }
 
 struct TaskFactTests {
+  @Test func aCommitBetweenGitCommandsCannotMakeThePreviousVersionLookClean() async {
+    let previous = String(repeating: "a", count: 40)
+    let committed = String(repeating: "b", count: 40)
+    let calls = LockIsolated(0)
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        calls.withValue { $0 += 1 }
+        let output: String
+        if arguments.contains("rev-parse") {
+          output = previous
+        } else if arguments.contains("--branch") && arguments.contains("--porcelain=v2") {
+          output = "# branch.oid \(committed)\n# branch.head main\n"
+        } else {
+          output = ""
+        }
+        return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) })
+    let client = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
+    let facts = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
+    #expect(facts == TaskFacts(head: committed, changedFiles: 0))
+    #expect(calls.value == 1)
+  }
+
+  @Test func ambiguousOrMissingGitStatusCannotVerifyCoverage() async {
+    let oid = String(repeating: "a", count: 40)
+    for output in ["# branch.oid \(oid)\n# branch.oid \(oid)", "# branch.oid (initial)", "", nil] {
+      let shell = ShellClient(
+        run: { _, _, _ in
+          guard let output else { throw CocoaError(.fileReadUnknown) }
+          return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+        },
+        runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) })
+      let client = GitClient(shell: shell, resolveGit: { _ in .testExecutable })
+      let facts = await TaskFactReader.sample(at: FileManager.default.temporaryDirectory, using: client)
+      #expect(facts.head == nil)
+      if output == nil { #expect(facts.changedFiles == nil) }
+    }
+  }
+
   @Test func changedFilesCountsARenameOnceEvenWhenStatusRenamesIsDisabled() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -991,6 +1031,10 @@ struct TaskFactTests {
     try runFixtureGit(["config", "status.renames", "false"], in: root)
     try runFixtureGit(["mv", "before", "after"], in: root)
     let client = GitClient(shell: .live, resolveGit: { _ in GitExecutable.xcodeGit ?? .testExecutable })
-    #expect(try await client.changedFileCount(at: root) == 1)
+    let status = try await client.taskStatus(at: root)
+    let commit = try await client.commitID(of: "HEAD", for: root)
+    #expect(status.head != nil)
+    #expect(status.head == commit)
+    #expect(status.changedFiles == 1)
   }
 }

@@ -781,7 +781,7 @@ enum OutputRenderer {
       if mission.parent.gone == true, mission.state != .closed {
         lines.append("  " + goneParentText(mission.id))
       }
-      lines.append("  seats: \(mission.seats.map(\.name).joined(separator: ", "))")
+      lines.append("  seats: \(mission.seats.map { seat in seat.name + (seat.gate.map { " (gate: \($0))" } ?? "") }.joined(separator: ", "))")
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
       }
@@ -793,6 +793,8 @@ enum OutputRenderer {
         "  \(task.brief ? "brief" : "task") \(task.id): \(task.decision?.rawValue ?? task.state.rawValue)"
           + (task.member.map { ", \($0)" } ?? "") + ", assignment \(task.assignment)"
           + (task.submission.map { ", submission \($0)" } ?? "")
+          + (task.gate.map { "\n    " + $0.description } ?? "")
+          + (task.acceptance.map { "\n    " + $0.description } ?? "")
           + (task.resuming == true ? " (the member starts again and continues it, do not give it again)" : "")
       }
       if let progress = mission.progress { lines.append("  progress (\(progress.time)): \(progress.text)") }

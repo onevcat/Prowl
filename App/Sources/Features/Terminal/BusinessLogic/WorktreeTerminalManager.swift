@@ -14,6 +14,7 @@ final class WorktreeTerminalManager {
   private let layoutPersistence: TerminalLayoutPersistenceClient
   private let skipsSurfaceCreationForTesting: Bool
   private let targetHandleRegistry = TerminalTargetHandleRegistry()
+  @ObservationIgnored var transientLayoutPanes: () -> Set<UUID> = { [] }
   /// App-wide undo history for pane and tab closes (docs-ai 069). One stack
   /// for every worktree: ⌘Z undoes the most recent close wherever it happened.
   @ObservationIgnored let closeUndoStack: TerminalCloseUndoStack
@@ -2028,8 +2029,9 @@ final class WorktreeTerminalManager {
 
     var snapshotWorktrees: [TerminalLayoutSnapshotPayload.SnapshotWorktree] = []
     snapshotWorktrees.reserveCapacity(activeStates.count)
+    let transient = transientLayoutPanes()
     for state in activeStates {
-      guard let snapshot = state.makeLayoutSnapshotWorktree() else {
+      guard let snapshot = state.makeLayoutSnapshotWorktree(excludingSplits: transient) else {
         terminalLogger.warning(
           "[LayoutRestore] makePayload: failed to snapshot worktree \(state.worktreeID)"
         )

@@ -69,7 +69,9 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
     func words(_ start: String) -> Self { .text(question: item.id, text.isEmpty ? start : start + "\n" + text) }
     func decide(_ action: TaskInput.Action) -> Self? {
       let subject: Subject = if case .result = item.kind { .result } else { .question(item.id) }
-      return item.task.map { .task(action, $0, attempt: item.attempt, subject, reason: action == .return ? text : nil) }
+      let acceptsGate = action == .accept && item.attempt != nil
+      let reason = (action == .return || acceptsGate) && !text.isEmpty ? text : nil
+      return item.task.map { .task(action, $0, attempt: item.attempt, subject, reason: reason) }
     }
     let decision: Self? =
       switch answer {
@@ -91,6 +93,7 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
   case changed
   case openWork([String])
   case holderGone
+  case gateReason(TaskGateReview.Verdict?)
   case queueFull
   /// The text breaks a limit of the command that sends it.
   case invalidText
@@ -103,6 +106,8 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
         if case .unsettled(let items) = failure { .openWork(items.map(\.text)) } else { .other }
       case TaskReviewFailure.holderGone: .holderGone
       case TaskReviewFailure.full: .queueFull
+      case TaskReviewFailure.unverified(let review, let current):
+        .gateReason(review?.covers(current) == true ? review?.verdict : nil)
       case is TaskReviewFailure, is QuestionFailure, AgentDispatchStoreError.notFound,
         AgentDispatchStoreError.sourceMismatch:
         .changed
@@ -116,6 +121,12 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
     case .openWork(let items):
       String(localized: "The Mission still has open work: \(items.formatted(.list(type: .and))).")
     case .holderGone: String(localized: "The agent that did this work is gone, so it cannot continue.")
+    case .gateReason(.notClean):
+      String(localized: "The gate found issues. Explain why you want to accept this version.")
+    case .gateReason(.decision):
+      String(localized: "The gate needs your decision. Explain why you want to accept this version.")
+    case .gateReason:
+      String(localized: "Prowl could not verify that the gate reviewed this version. Enter a reason to accept it.")
     case .queueFull: String(localized: "Too many messages wait for this agent. Try again later.")
     case .invalidText:
       String(localized: "Your text is too long, or it has control characters. Change it and try again.")

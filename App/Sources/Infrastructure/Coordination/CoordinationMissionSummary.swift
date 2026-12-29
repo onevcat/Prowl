@@ -47,6 +47,9 @@ extension CoordinationStore {
       return activity
     }
     let gates = try openGates(in: mission.id)
+    let blocked = gates.first { gate in
+      gate.state == .queued && members.contains { $0.agentID == gate.member && $0.state == .gone }
+    }
     return MissionFacts(
       state: mission.state, parent: try party(parentID),
       isParentGone: try parentID != Self.personID && agent(id: parentID)?.state != .live, isSeen: mission.isSeen,
@@ -75,7 +78,8 @@ extension CoordinationStore {
         guard let run = gate.run else { return false }
         return try workflowRun(id: run)?.state == "needs_attention"
       }?.workflow,
-      gatePending: gates.first?.workflow,
+      gatePending: (blocked ?? gates.first)?.workflow,
+      gateMemberGone: blocked.flatMap { gate in members.first { $0.agentID == gate.member }?.name },
       unseenRoles: unseenRoles, blockedRoles: blockedRoles, failedRoles: failedRoles,
       stoppedRoles: try idleRoles.filter { !helped.contains($0.startedBy) }.map {
         .init(name: $0.name, startedBy: try party($0.startedBy))

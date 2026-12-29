@@ -442,7 +442,8 @@ holds more than one task, or an agent has more than one open task, the command m
   pane belongs to one workflow run at a time. This queue is for gates only; it holds no item.
 - **Verdicts of Review Loop.** `clean` and `not clean` go to the lead as the verdict of the
   submission. `needs user decision` goes to the lead as a question: in a Mission, the party
-  above a member is the lead. The lead returns the task with the answer, accepts it, or sends
+  above a member is the lead. Only a verified `clean` verdict allows acceptance without a
+  reason. The lead returns the task with the answer, accepts it with a reason, or sends
   the question up as a `question` report while the submission stays open. Only the root of the
   tree reaches Needs You (spike finding 10). This rule does not move a decision that only the
   person can make: permission prompts, limits, and changes to a team protocol or a repository
@@ -450,7 +451,8 @@ holds more than one task, or an agent has more than one open task, the command m
   approve"; the second kind goes to the person from each depth, and a lead cannot answer it.
 - **Panes of a workflow.** A pane that a gate workflow starts, or a workflow that a member
   starts, belongs to the Mission. It counts for the limits, and the close of the Mission closes
-  it. A workflow role can bind to a seat; then the gate uses the member of that seat, and the
+  it. A gate closes its own launched role panes when the attempt ends, keeping them open
+  while the run needs attention. A role can bind to a seat; then the gate uses that member, and the
   workflow cannot close that pane or start a different one in its place.
 - **An ad hoc team can have gates.** The rules of a gate are in Prowl; a team file is one way
   to set them. `prowl mission start --adhoc … --gate <seat>=<workflow>` sets a submit gate with
@@ -1022,4 +1024,5 @@ Mission runs normally; a drill-down does not leave the view.
   See [004-worktree-create.md](004-worktree-create.md).
 - Updated 2026-12-20: A1b adds the experimental `prowl worktree archive` command.
   See [005-worktree-archive.md](005-worktree-archive.md).
+- Updated 2026-12-29: C3b maps Review Loop verdicts for ad hoc teams. See [041-gate-verdicts.md](041-gate-verdicts.md).
 - Updated 2026-12-29: C3a records and runs submit gates. See [040-gate-attempts.md](040-gate-attempts.md).

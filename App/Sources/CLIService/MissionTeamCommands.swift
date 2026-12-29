@@ -119,7 +119,7 @@ final class MissionTeamCommands {
       MissionRegistration(
         id: input.id, name: input.name ?? worktree.name, worktree: worktree, parent: parent,
         seats: seats.map { MissionSeat(name: $0.seat, profileID: $0.profile.id.uuidString) },
-        protocolText: input.protocolText))
+        protocolText: input.protocolText, submitGates: input.gates))
     guard let place = reservation.lead else { return (reservation.mission, []) }
     let mission = reservation.mission
     var request = MissionLauncher.Request(

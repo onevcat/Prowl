@@ -901,6 +901,24 @@ struct WorktreeTerminalManagerTests {
     #expect(manager.hasUnseenNotifications(for: worktree.id) == false)
   }
 
+  @Test func aTemporarySplitIsLeftOutOfTheSavedLayoutOnly() throws {
+    let manager = makeManager()
+    let state = manager.state(for: makeWorktree())
+    let tab = try #require(state.createTab())
+    let source = try #require(state.focusedSurfaceId(in: tab))
+    let reviewer = try state.createSplit(of: source, direction: .right, initialInput: nil).get()
+    let extra = try state.createSplit(of: reviewer, direction: .right, initialInput: nil).get()
+    let other = try #require(state.createTab())
+    let dedicated = try #require(state.focusedSurfaceId(in: other))
+
+    let snapshot = try #require(state.makeLayoutSnapshotWorktree(excludingSplits: [reviewer, dedicated]))
+    let children = try #require(snapshot.tabs.first?.splitRoot.children)
+    #expect(children.compactMap(\.surfaceID) == [source.uuidString, extra.uuidString])
+    #expect(snapshot.tabs.last?.splitRoot.surfaceID == dedicated.uuidString)
+    #expect(snapshot.selectedTabID == other.rawValue.uuidString)
+    #expect(state.surfaceView(for: reviewer) != nil)
+  }
+
   @Test func makeLayoutSnapshotPersistsCustomTabTitle() throws {
     let manager = makeManager()
     let worktree = makeWorktree()

@@ -443,6 +443,11 @@ class Instance(ProwlInstance):
                                 text=True, env=self.env, cwd=self.root)
 
 def load_scenario(name):
+    if name == "the-spike":
+        return {"trace": "spike", "roles": ["person"], "steps": [["workflow"]], "receipts": {}, "events": [],
+                "scripts": {"lead": {"[Prowl] Task": [["state", "working"]]},
+                            "dev-1": {"[Prowl] Task": [["state", "working"]],
+                                                  "[Prowl] Review Loop": [["state", "working"]]}}}
     if name == "gate-run":
         return {"trace": "gate", "roles": ["person"], "steps": [["workflow"], ["pause"]], "receipts": {}, "events": [],
                 # After a restart, the lead can get its recovery line before or after its first command.
@@ -3106,7 +3111,7 @@ class GateReplay(MissionReplay):
 
         def token():
             data = path.read_text() if path.exists() else ""
-            tokens = re.findall(r"PROWL_WORKFLOW_TOKEN=([^ ]+)", data)
+            tokens = list(dict.fromkeys(re.findall(r"PROWL_WORKFLOW_TOKEN=([^ ]+)", data)))
             return len(tokens) >= number and tokens[number - 1]
         return wait_for(f"Missing gate step {number}", token)
 
@@ -3161,10 +3166,6 @@ class GateReplay(MissionReplay):
         require("--attempt 2" in body, body)
         self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1",
                               "--attempt", "1"], error="TASK_STALE_SUBMISSION")
-        # A finished role may leave its pane open. Stabilize the count before filling to the limit.
-        reviewers = self.sql("SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE 'workflow %'")
-        for pane, in reviewers:
-            self.app.run_as_person("close", pane, "--force", text="")
         wait_for("The previous reviewer kept a place", lambda: not self.sql(
             "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'"))
         self.fill()
@@ -3275,6 +3276,155 @@ class GateReplay(MissionReplay):
         self.app.stop()
         self.app.start()
         require(self.answers() == [one, two, one, two, two], "The same attempt notified twice")
+
+
+
+class SpikeReplay(GateReplay):
+    """Drive the bundled Review Loop through its two rounds, including a change during the summary."""
+
+    def add_workflow(self):
+        # The launch profile is a local stand-in. It submits both reviews from its own pane.
+        app = self.app
+        reviewer = app.root / "claude"
+        report = app.root / "review.md"
+        report.write_text("## Findings\nNo issues.\n## Verification\nInspected the change.\n")
+        reviewer.write_text(r"""#!/bin/bash
+cli=%s
+report=%s
+until "$cli" workflow deliver --verdict clean --file "$report" --json; do sleep 0.2; done
+export PROWL_STUB_CLI="$cli"
+exec "$PROWL_STUB_ROOT/prowl-stub" --reviewer
+""" % (shlex.quote(str(app.cli)), shlex.quote(str(report))))
+        reviewer.chmod(0o755)
+        app.run("profiles", "add", "--runtime", "claude", "--name", "Reviewer")
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid", *args],
+            env=self.app.env, text=True).strip()
+
+    def deliver_step(self, number, sections, verdict=None):
+        token = self.token(number)
+        path = self.app.root / "step.md"
+        path.write_text("".join(f"## {name}\nChecked the change.\n" for name in sections))
+        flags = ["--verdict", verdict] if verdict else []
+        self.command("dev-1", ["prowl", "workflow", "deliver", "--token", token, "--file", str(path), *flags])
+        self.finish_member_turn()
+
+    def play(self, stop):
+        self.setup()
+        result = self.ask("person", "", "mission", "start", "--adhoc", "--seat", "lead=Acceptance",
+                          "--seat", "dev=Acceptance", "--gate", "dev=prowl.review-loop")
+        self.mission = result["mission"]["id"]
+        self.add_member("lead")
+        # The first text can reach a pane before the session hook reaches the durable record.
+        wait_for("The lead has no session to resume", lambda: self.sql(
+            "SELECT 1 FROM agents WHERE id=? AND json_extract(body, '$.session_id') != ''", self.agent_ids["lead"]))
+        self.quit()
+        mission, = self.ask("person", "", "mission", "resume", self.mission)["missions"]
+        lead, = mission["members"]
+        self.panes["lead"] = lead["target"]["pane"]["id"]
+        self.app.signal_before_input[self.panes["lead"]] = ""
+        self.write_script("lead")
+        require(any(seat.get("gate") == "prowl.review-loop" for seat in self.status()["seats"]), self.status())
+        self.action("assign", "one", "dev")
+        task = self.ids["one"]
+        self.submit("one")
+        if stop == "turn-error":
+            self.reviewer_error(task)
+            return
+        if stop == "question":
+            self.question_and_retry(task)
+            return
+        self.review(0, "unchanged")
+        reviewed = self.git("rev-parse", "HEAD")
+        self.git("commit", "-qm", "Concurrent change", "--allow-empty")
+        end = self.git("rev-parse", "HEAD")
+        self.deliver_step(4, ["Summary", "Remaining Work"])
+        wait_for("The verdict was not collected", lambda: self.answers() == [task])
+        _, body = self.line("lead", "submission")
+        require(body.startswith("clean, coverage not verified") and reviewed in body and end in body, body)
+        accept = ["task", "accept", task, "--assignment", "1", "--submission", "1", "--attempt", "1"]
+        error = self.command("lead", ["refusal", *accept], error="TASK_INVALID_DECISION")
+        require(reviewed in error["message"] and end in error["message"], error)
+        answer = self.ask("lead", "", *accept, "--reason", "Inspected B")
+        gate = answer["gate"]
+        require(gate["review"]["review"]["head"] == reviewed and gate["review"]["end"]["head"] == end, gate)
+        require(gate["acceptance"]["facts"]["head"] == end, gate)
+        record, = [row for row in self.status()["tasks"] if row["id"] == task]
+        require(record["acceptance"]["reason"] == "Inspected B", record)
+        require(record["acceptance"]["actor"] == self.agent_ids["lead"], record)
+        require(record["acceptance"]["member"] == "lead", record)
+        self.check_role_cleanup()
+        require(record["gate"]["state"] == "completed" and record["gate"]["attempt"] == 1, record)
+        self.action("report", "brief")
+        self.end_turn("lead")
+        self.action("return", "brief")
+        self.action("report", "brief")
+        self.action("accept", "brief")
+        require(self.status()["state"] == "completed", self.status())
+
+    def review(self, offset, verdict):
+        self.deliver_step(offset + 1, ["Scope", "Plan", "Verification"])
+        sections = ["Disposition", "Verification", "Review State"]
+        self.deliver_step(offset + 2, sections, "unchanged")
+        self.deliver_step(offset + 3, sections, verdict)
+        self.token(offset + 4)
+
+    def check_role_cleanup(self):
+        def released():
+            panes = self.app.run("list")["items"]
+            tab = next(item["tab"]["id"] for item in panes if item["pane"]["id"] == self.panes["dev-1"])
+            return sum(item["tab"]["id"] == tab for item in panes) == 1 and not self.sql(
+                "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'")
+
+        wait_for("A terminal gate retained a role pane or a slot", released)
+
+    def reviewer_error(self, task):
+        # A failed first turn can leave the reviewer alive at its prompt.
+        (self.app.root / "claude").write_text(
+            "#!/bin/bash\nexport PROWL_STUB_CLI=" + shlex.quote(str(self.app.cli))
+            + '\nexec "$PROWL_STUB_ROOT/prowl-stub" --review-error\n')
+        self.deliver_step(1, ["Scope", "Plan", "Verification"])
+        run_id = self.attempts()[0][2]
+        wait_for("No attention after reviewer failure", lambda: self.sql(
+            "SELECT 1 FROM workflow_runs WHERE id=? AND state='needs_attention'", run_id), 10)
+        gate = self.ask("lead", "", "task", "read", task)["gate"]
+        require("reviewer" in gate["attention"] and "turn failed" in gate["attention"], gate)
+        notices = [item for owner, item in self.inspect()[1] if owner == self.agent_ids["lead"]
+                   and item["kind"] == "message" and item.get("task", {}).get("id") == task]
+        require(len(notices) == 1, notices)
+        self.ask("lead", "", "task", "gate", task, "--assignment", "1", "--submission", "1", "--attempt", "1", "--cancel")
+        wait_for("Gate still running", lambda: self.attempts()[0][1] == "cancelled")
+        self.check_role_cleanup()
+
+    def question_and_retry(self, task):
+        # A changing file can have the same HEAD and the same count at all three observations.
+        path = self.repo / "notes.txt"
+        path.write_text("First")
+        self.review(0, "decision")
+        path.write_text("Second")
+        self.deliver_step(4, ["Summary", "Remaining Work"])
+        wait_for("No question", lambda: self.attempts()[-1][1] == "completed")
+        self.check_role_cleanup()
+        item, body = self.line("lead", "question")
+        require("--attempt 1 --reason -" in body and "answer" in body, body)
+        require(not self.answers() and not self.status()["needs_you"], body)
+        require(body.startswith("Question for the lead: needs user decision, coverage not verified"), body)
+        accept = ["task", "accept", task, "--assignment", "1", "--submission", "1", "--attempt"]
+        error = self.command("lead", ["refusal", *accept, "1"], error="TASK_INVALID_DECISION")
+        require(error["message"].count("(1 changed)") == 3, error)
+        self.git("add", path.name)
+        self.git("commit", "-qm", "Resolve the question")
+        self.retry(task, 1)
+        self.review(4, "unchanged")
+        self.deliver_step(8, ["Summary", "Remaining Work"])
+        wait_for("No second verdict", lambda: self.answers() == [task])
+        self.check_role_cleanup()
+        _, body = self.line("lead", "submission")
+        require(body.startswith("clean. Gate") and self.git("rev-parse", "HEAD") in body, body)
+        accepted = self.ask("lead", "", *accept, "2")
+        require(accepted["decision"] == "accepted" and accepted["gate"]["attempt"] == 2, accepted)
 
 
 def validate_inbox(case):
@@ -3474,11 +3624,14 @@ def run_label(name, stop):
 
 
 def scenario_names():
-    return sorted({"gate-run"} | {path.stem for path in FIXTURES.glob("*.json")})
+    return sorted({"gate-run", "the-spike"} | {path.stem for path in FIXTURES.glob("*.json")})
 
 
 def runs(name, every):
     case = load_scenario(name)
+    if name == "the-spike" and every:
+        yield "the-spike (reviewer error)", case, "turn-error"
+        yield "the-spike (question and retry)", case, "question"
     if name == "gate-run" and every:
         yield "gate-run (force close)", case, "force-close"
         yield "gate-run (new session)", case, "new-session"
@@ -3571,7 +3724,7 @@ def run_scenario(bundle, output, stub, case, label, prefix, export, tag="", back
         try:
             runner = InboxReplay if "deliveryStops" in case else Replay
             traces = {"questions": QuestionReplay, "nudges": NudgeReplay, "mission": MissionReplay,
-                      "gate": GateReplay}
+                      "gate": GateReplay, "spike": SpikeReplay}
             runner = traces.get(case.get("trace"), runner)
             if label == "resume":
                 runner = RecoveryReplay
@@ -3609,7 +3762,7 @@ if __name__ == "__main__":
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
              "forced-result", "boundaries", "member-sessions", "merged-while-working",
-             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "gate-run"}.issubset(names),
+             "close-reopen", "restart-tree", "pause", "message-loop", "blocked-member", "gate-run", "the-spike"}.issubset(names),
             "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
