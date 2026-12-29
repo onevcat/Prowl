@@ -2546,6 +2546,7 @@ class MissionReplay(InboxCommands):
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
+        require(before["state"] != "closed" or "summary" not in before, before)
         self.check_person()
         self.app.stop()
         if merge and deferred:
