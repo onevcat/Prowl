@@ -36,6 +36,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case memberGoneWithQuestion(Party, asker: Party)
     case taskInterrupted(Party)
     case unseen(Party)
+    case unseenRole(String)
     // Running
     case starting([Party])
     case working([Party], accepted: Int, tasks: Int)
@@ -84,9 +85,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     var state = MissionMemberState.live
     var activity = MemberActivity()
 
-    /// The pane is there before Prowl sees its agent.
-    fileprivate var isStarting: Bool { state == .starting || state == .live && activity.isStarting }
-    fileprivate var isUnseen: Bool { state == .live && activity.isUnseen }
+    fileprivate var isUnseen: Bool { state == .live && activity.launch == .unseen }
   }
 
   /// A result with no decision.
@@ -149,6 +148,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var questions: [Question] = []
   /// The items of this Mission for the person, the oldest first.
   var items: [Item] = []
+  /// The roles of open workflow runs whose agent Prowl did not see in time.
+  var unseenRoles: [String] = []
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
 }
@@ -161,6 +162,17 @@ nonisolated extension MissionFacts {
 
   private func parties(where condition: (MemberActivity) -> Bool) -> [Party] {
     members.filter { $0.state == .live && condition($0.activity) }.map(\.party)
+  }
+
+  /// A pane is there before Prowl sees its agent, and an agent with a task before its first turn. An agent with no task
+  /// can rest from the start.
+  private func isStarting(_ member: Member) -> Bool {
+    guard member.state == .live else { return member.state == .starting }
+    return switch member.activity.launch {
+    case .opening: true
+    case .ready: tasks.contains { $0.holder == member.party && $0.state == .open }
+    case .unseen, nil: false
+    }
   }
 
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
@@ -203,7 +215,7 @@ nonisolated extension MissionFacts {
     if task.state == .interrupted { return .taskInterrupted(task.holder) }
     let member = members.first { $0.party == task.holder }
     if let member, member.isUnseen { return .unseen(member.party) }
-    if member?.isStarting == true { return .starting([task.holder]) }
+    if let member, isStarting(member) { return .starting([task.holder]) }
     if member?.activity.isWorking == true {
       return .working([task.holder], accepted: acceptedCount, tasks: parts.count)
     }
@@ -228,6 +240,7 @@ nonisolated extension MissionFacts {
       }
     }
     if let member = members.first(where: \.isUnseen) { return .unseen(member.party) }
+    if let role = unseenRoles.first { return .unseenRole(role) }
     return tasks.first { !$0.isOfChildMission && $0.state == .interrupted }.map { .taskInterrupted($0.holder) }
   }
 
@@ -236,7 +249,7 @@ nonisolated extension MissionFacts {
     if !working.isEmpty {
       return .working(working, accepted: acceptedCount, tasks: parts.count)
     }
-    let starting = members.filter(\.isStarting).map(\.party)
+    let starting = members.filter(isStarting).map(\.party)
     if !starting.isEmpty { return .starting(starting) }
     let background = parties(where: \.hasBackgroundWork)
     return background.isEmpty ? nil : .background(background)
@@ -311,7 +324,8 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
-    case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen: problemText
+    case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
+      problemText
     case .starting(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) is starting.")
@@ -349,6 +363,8 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "The task of \(member.name) was interrupted, and nobody works on it.")
     case .unseen(let member):
       String(localized: "Prowl has not detected the agent of \(member.name). Check its pane.")
+    case .unseenRole(let role):
+      String(localized: "Prowl has not detected the agent of the workflow role “\(role)”. Check its pane.")
     default: String(localized: "The lead is gone, and its work is not finished.")
     }
   }

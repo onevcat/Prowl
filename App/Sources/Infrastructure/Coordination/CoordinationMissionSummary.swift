@@ -24,14 +24,20 @@ extension CoordinationStore {
       .init(id: task, holder: try party(dispatch(id: task)?.binding?.agentID))
     }
     // A member that started a workflow can end its turn while the agent of a role works.
-    let helped = Set(
-      try missionWorkflowPanes(of: mission.id).filter { item in
-        // A pane that is not there yet starts its agent.
-        guard let activity = item.surfaceID.map(memberActivity) else { return true }
-        if activity.isWorking || activity.hasBackgroundWork { return true }
-        // A short role can do its work and end before Prowl sees its agent.
-        return try activity.isStarting && workflowRun(id: item.pane.runID)?.finishedAt == nil
-      }.compactMap(\.pane.startedBy))
+    var helped: Set<String> = []
+    var unseenRoles: [String] = []
+    for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
+      // A pane that is not there yet starts its agent.
+      let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+      // A short role can do its work and end before Prowl sees its agent.
+      let launch = try workflowRun(id: pane.runID)?.finishedAt == nil ? activity.launch : nil
+      if launch == .unseen { unseenRoles.append(pane.role) }
+      if let member = pane.startedBy,
+        activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
+      {
+        helped.insert(member)
+      }
+    }
     func activity(_ member: MissionMember) -> MemberActivity {
       var activity = self.activity(of: member)
       if let id = member.agentID, helped.contains(id) { activity.hasBackgroundWork = true }
@@ -56,7 +62,7 @@ extension CoordinationStore {
         case .result: .result
         }
       },
-      openWork: try openWork(of: mission.id))
+      unseenRoles: unseenRoles, openWork: try openWork(of: mission.id))
   }
 
   private static func party(_ member: MissionMember) -> MissionSummary.Party {

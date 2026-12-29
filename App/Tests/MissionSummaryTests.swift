@@ -138,15 +138,23 @@ struct MissionSummaryTests {
     #expect(result.reason.text == "The lead and dev-1 are working.")
     result = try Self.summary { $0.members[1].state = .starting }
     #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
-    result = try Self.summary { $0.members[1].activity.isStarting = true }
+    result = try Self.summary { $0.members[1].activity.launch = .opening }
     #expect(result.state == .running && result.reason.text == "dev-1 is starting.")
     result = try Self.summary {
       $0.members[0].activity = Self.working
-      $0.members[1].activity.isUnseen = true
+      $0.members[1].activity.launch = .unseen
     }
     #expect(
       result.state == .problem
         && result.reason.text == "Prowl has not detected the agent of dev-1. Check its pane.")
+    // Only an agent with a task has a first turn to come.
+    result = try Self.summary { $0.members[0].activity.launch = .ready }
+    #expect(result.state == .running && result.reason == .starting([.lead]))
+    result = try Self.summary {
+      $0.members[0].activity.launch = .ready
+      $0.tasks = []
+    }
+    #expect(result.state == .waiting && result.reason == .noTask(.person))
     result = try Self.summary { $0.members[1].activity.hasBackgroundWork = true }
     #expect(result.state == .running && result.reason.text == "dev-1 waits for its background job.")
   }
@@ -275,6 +283,28 @@ struct MissionSummaryTests {
     #expect(try await start() == "Prowl has not detected the agent of the lead. Check its pane.")
   }
 
+  /// The agent shows an idle screen before it takes its first text.
+  @Test func anAgentWithATaskIsStartingUntilItsFirstTurn() async throws {
+    let fixture = try MissionTeamFixture()
+    fixture.store.memberActivity = { [weak fixture] in
+      fixture.map { [pane = $0] in $0.queue.activity(in: pane.uuidString, at: $0.now) } ?? .init()
+    }
+    let mission = try await fixture.start(from: fixture.person, brief: "Ship it").mission.id
+    let lead = try fixture.pane(of: "lead", in: mission).uuidString
+    fixture.queue.targetChanged(lead, state: .idle)
+    #expect(try summary(fixture, mission).reason == .starting([.lead]))
+    // An agent that never takes its text ends the start too.
+    fixture.now += HeldMessageQueue.launchGrace
+    #expect(try summary(fixture, mission).reason == .result(.lead))
+    let dev = try await fixture.assign("dev", "Write it", from: #require(UUID(uuidString: lead)))
+    let pane = dev.target.pane.id
+    fixture.queue.targetChanged(pane, state: .idle)
+    #expect(try summary(fixture, mission).reason == .starting([.member("dev-1")]))
+    fixture.queue.targetChanged(pane, state: .working)
+    fixture.queue.targetChanged(pane, state: .idle) { .interrupted }
+    #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+  }
+
   /// Prowl does not accept a failed result, so the line must not ask for it.
   @Test func aFailedResultCanOnlyBeReturnedOrCancelled() async throws {
     let fixture = try MissionTeamFixture()
@@ -355,19 +385,23 @@ struct MissionSummaryTests {
     #expect(try summary(fixture, mission).reason == waits)
     let reviewer = UUID()
     try fixture.store.bind(launch, to: reviewer, agentID: nil)
-    for activity in [MemberActivity(isStarting: true), .init(isWorking: true)] {
+    for activity in [MemberActivity(launch: .opening), .init(launch: .ready), .init(isWorking: true)] {
       fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
       #expect(try summary(fixture, mission).reason == waits)
     }
     fixture.store.memberActivity = { .init(hasBackgroundWork: $0 == reviewer) }
     #expect(try summary(fixture, mission).reason == waits)
+    fixture.store.memberActivity = { .init(launch: $0 == reviewer ? .unseen : nil) }
+    let unseen = try summary(fixture, mission)
+    #expect(unseen.state == .problem)
+    #expect(unseen.text == "Prowl has not detected the agent of the workflow role “reviewer”. Check its pane.")
     // The pane can stay open after the run, the command of the role can fail, and a short role can end unseen.
     try fixture.store.saveWorkflowRun(
       .init(
         id: run, name: "Pair", worktreeID: "wt", root: "/w",
         status: .init(state: "completed", step: nil, dependent: nil, attention: nil), startedAt: .now, updatedAt: .now,
         finishedAt: .now, directory: "pair", sourcePaneID: dev, participants: [:], sessions: [:]))
-    for activity in [MemberActivity(), .init(isUnseen: true), .init(isStarting: true)] {
+    for activity in [MemberActivity(), .init(launch: .unseen), .init(launch: .opening)] {
       fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
       #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
     }

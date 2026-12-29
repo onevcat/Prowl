@@ -21,7 +21,7 @@ The first one that applies wins.
 | --- | --- |
 | `needs_you` | An item for the person is open, or a member shows a prompt in its pane |
 | `completed` | The parent accepted the result |
-| `problem` | The Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member and sees no agent there; a task was interrupted |
+| `problem` | The Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member or a workflow role and sees no agent there; a task was interrupted |
 | `running` | A member works, starts, or has a background job |
 | `waiting` | All other cases: nobody works, and the work is not finished |
 
@@ -44,10 +44,11 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
 - A result with a lead that is gone is no problem: its parent can still decide.
 - The count "2 of 5 tasks accepted" has the tasks of the current brief, without the cancelled ones, and the tasks of an
   earlier brief that are not finished.
-- A member starts until Prowl sees the agent in its pane, also when this agent rests. `mission start` answers before
-  that, and a lead that did not begin is not a lead that stopped. After 60 seconds without an agent it is a problem,
-  because a command that fails leaves a shell and no other sign. The count begins with each launch of a pane, and an
-  agent that comes late ends the problem.
+- A member starts until Prowl sees the agent in its pane, and an agent with a task until its first turn. `mission start`
+  answers before that, and a lead that did not begin is not a lead that stopped. A start has at most 60 seconds, counted
+  from the launch of the pane. Then an agent that rests has stopped, and an agent that Prowl did not see is a problem,
+  because a command that fails leaves a shell and no other sign. An agent that comes late ends the problem. The same
+  applies to the role of a workflow.
 - A member that waits for the agent of its workflow has a background job, although its own turn ended. An agent that
   Prowl did not see yet counts only while the run is open: a short role can end before that.
 - A coordinator has no summary, because it is not a Mission.
