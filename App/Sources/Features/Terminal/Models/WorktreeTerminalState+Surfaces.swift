@@ -710,9 +710,10 @@ extension WorktreeTerminalState {
       guard let self, let view else { return false }
       return self.createTab(inheritingFromSurfaceId: view.id) != nil
     }
-    view.bridge.onCloseTab = { [weak self] _ in
+    view.bridge.onCloseTab = { [weak self] mode in
       guard let self else { return false }
-      return self.closeTab(tabId)
+      self.handleCloseTabRequest(mode, from: tabId)
+      return true
     }
     view.bridge.onGotoTab = { [weak self] target in
       guard let self else { return false }
@@ -1179,6 +1180,15 @@ extension WorktreeTerminalState {
     }
     // The pane may have gone while the alert was up; then this returns false.
     return closeSurface(id: surfaceID, confirmation: .skip)
+  }
+
+  /// Ghostty asked to close this tab, the other tabs, or the tabs to the right.
+  private func handleCloseTabRequest(_ mode: ghostty_action_close_tab_mode_e, from tabId: TerminalTabID) {
+    switch mode {
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER: closeOtherTabs(keeping: tabId)
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT: closeTabsToRight(of: tabId)
+    default: closeTab(tabId)
+    }
   }
 
   /// Ghostty asked to close the surface. `processAlive` is Ghostty's
