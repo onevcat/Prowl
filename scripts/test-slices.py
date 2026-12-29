@@ -157,10 +157,13 @@ def verify_results(report, selected):
             for child in node.get("children", []):
                 yield from cases(child)
 
+    # Xcode reports success, and leaves out the bundles, when a filter matches no test.
+    if not any(True for node in report["testNodes"] for _ in cases(node)):
+        raise SystemExit("This run executed 0 tests. Check that -only-testing names the right test bundle.")
     identifiers = []
     found = set()
     for plan in report["testNodes"]:
-        for bundle in plan["children"]:
+        for bundle in plan.get("children", []):
             name = bundle["name"]
             tests = list(cases(bundle))
             if not tests or bundle.get("result") != "Passed" or name in found:

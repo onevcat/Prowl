@@ -83,7 +83,14 @@ class TestSlices(unittest.TestCase):
             for key in ("One", "Two")
         ]
         with self.assertRaisesRegex(ValueError, "Duplicate test identifiers"):
-            module.verify_results({"testNodes": [{"children": bundles}]}, ["One", "Two"])
+            module.verify_results({"testNodes": [{"nodeType": "Test Plan", "children": bundles}]}, ["One", "Two"])
+
+    def test_result_without_tests_is_explained(self):
+        plan = {"name": "ProwlChecks", "nodeType": "Test Plan", "result": "unknown"}
+        empty = {"name": "One", "nodeType": "Unit test bundle", "result": "Passed"}
+        for nodes in [[], [plan], [{**plan, "children": [empty]}]]:
+            with self.subTest(nodes=nodes), self.assertRaisesRegex(SystemExit, "executed 0 tests"):
+                module.verify_results({"testNodes": nodes}, ["One"])
 
     def test_explicit_groups_are_disjoint(self):
         self.assertEqual(len(set.union(*module.GROUPS)), sum(map(len, module.GROUPS)))
