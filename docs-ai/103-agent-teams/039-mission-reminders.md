@@ -49,6 +49,11 @@ person takes part in it.
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
   workflow is a message to the person, so it also stays.
+- **The lead of a Mission that the person started is gone.** The person gets one system notification with the name of
+  the Mission, also when `prowl mission resume` could not start the lead. It makes no unread mark and no number, because
+  no answer settles it: the row of the Mission shows the problem and the next step. There is one until the lead has a
+  session again, so a resume that fails again sends nothing. When a reopen opens no pane for the lead, only the result
+  of the command says so. A member that gets a new session sends nothing to the person.
 - **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
   that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
   all of these.
@@ -78,7 +83,8 @@ the rows of the sidebar, Active Agents, and the Agent Island.
 
 ## Tests
 
-`PaneTurnAuthorTests` and `MissionReminderTests` have the rules. The scenario `adhoc-mission` runs with
+`PaneTurnAuthorTests` and `MissionReminderTests` have the rules. `MissionResumeTests` and `NeedsYouListTests` have the
+notice about the lead. The scenario `adhoc-mission` runs with
 `"reminders": true`: the stubs get their work with no key press, they send a desktop notification for each prompt and
 each end, and a Debug copy records what the app sends to the person. From the first task to the result there is
 nothing. Then the scenario checks one prompt, and the text of the person at rest, before a delivery, and in the turn of
