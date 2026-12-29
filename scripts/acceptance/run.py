@@ -2040,7 +2040,7 @@ class MissionReplay(InboxCommands):
         """A gone member continues, or a live one gets a new session. The agent stays the same."""
         giver = self.parent if name == "lead" else "lead"
         mission = ["--mission", self.mission] if name == "lead" else []
-        before, agent = self.panes.pop(name), self.agent_ids[name]
+        before, agent = self.panes.pop(name, None), self.agent_ids[name]
         result = self.ask(giver, text, "mission", "assign", name, *mission, *flags)
         require(not result["started"] and result["target"]["pane"]["id"] != before, result)
         member, = [m for m in self.status()["members"] if m["name"] == name]
