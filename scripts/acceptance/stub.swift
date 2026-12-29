@@ -231,6 +231,12 @@ final class Stub {
     write("\u{1b}[?2004h")
     render("idle")
     try signal("start")
+    // Record the mode, not the session ID or the contents of an arbitrary prompt.
+    let arguments = CommandLine.arguments.dropFirst()
+    if arguments.first == "--resume" || arguments.last == "This Mission is paused. Do not work. End your turn and wait for Prowl." {
+      let mode = arguments.first == "--resume" ? "resume" : "wait"
+      try mode.write(to: log.appendingPathComponent("launch-mode"), atomically: true, encoding: .utf8)
+    }
     // The first text of a member of a Mission: its card, and the line of its first task or a line to wait.
     if let text = CommandLine.arguments.dropFirst().last, text.hasPrefix("# Prowl Mission ") {
       try text.write(to: log.appendingPathComponent("first-text"), atomically: true, encoding: .utf8)

@@ -45,6 +45,7 @@ struct NeedsYouFeature {
     case answerFinished(version: String, NeedsYouFailure?)
     case openPaneTapped(version: String)
     case dismissTapped(version: String)
+    case popoverClosed
     case delegate(Delegate)
   }
 
@@ -110,6 +111,10 @@ struct NeedsYouFeature {
       case .dismissTapped(let version):
         guard state.ended.contains(version), !state.sending.contains(version) else { return .none }
         state.remove(version)
+        return .none
+
+      case .popoverClosed:
+        state.confirming = []
         return .none
 
       case .openPaneTapped(let version):

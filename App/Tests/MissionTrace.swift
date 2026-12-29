@@ -52,7 +52,7 @@ private final class MissionTracePlayer {
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
     "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell", "stays",
-    "paused-child",
+    "paused-child", "permission", "prompt-again",
     "stranger",
   ]
 
@@ -106,7 +106,8 @@ private final class MissionTracePlayer {
       let payload = try await team.run(.assign(input), from: lead).get(MissionAssignPayload.self)
       try await add(step[1], #require(payload.task), holder: payload.member, giver: lead)
       tasks[step[1]]?.givenBy = "lead"
-    case "pause", "continue", "queue-task", "paused-child": try await playPause(step)
+    case "pause", "continue", "queue-task", "paused-child", "exchange", "release-loop": try await playPause(step)
+    case "permission", "prompt-again", "turn-error": try await signal(step[0], member: step[1])
     case "type": break
     case "done", "report":
       try await submit(step[1], isReport: step[0] == "report")
@@ -167,9 +168,53 @@ private final class MissionTracePlayer {
     }
   }
 
+  /// Use the production limit here. Only the private app copy uses a shorter exchange.
+  private func exchange(_ first: String, _ second: String) async throws {
+    var (sender, receiver) = (first, second)
+    for number in 1...MissionWakes.limit {
+      let input = MessageInput(pane: try pane(receiver).uuidString, text: "Again")
+      let result = try await team.run(.message(input), from: pane(sender)).get(MessageCommandPayload.self)
+      await team.queue.flushAll()
+      let item = try receive(.message, by: receiver)
+      #expect(item.id == result.messageID && item.state == .delivered)
+      #expect(team.store.pauses.holds(mission) == (number == MissionWakes.limit))
+      swap(&sender, &receiver)
+    }
+    #expect(team.store.pauses.automatic.contains(mission))
+    let notice = try receive(.missionPaused, by: "parent")
+    #expect(notice.missionID == mission && notice.state == .delivered)
+  }
+
+  private func signal(_ action: String, member: String) async throws {
+    let target = try pane(member).uuidString
+    team.store.memberActivity = { [weak queue = team.queue] in queue?.activity(in: $0.uuidString) ?? .init() }
+    if action != "permission" {
+      #expect(try summary()?.first == "needs_you")
+      team.queue.targetChanged(target, state: .idle)
+      #expect(try summary()?.first != "problem")
+      team.queue.targetChanged(target, state: .working)
+    }
+    if action == "turn-error" {
+      team.queue.targetChanged(target, state: .done) { .failed }
+      #expect(try summary()?.first == "problem")
+      try receive(.noAction, by: "lead")
+      team.queue.targetChanged(target, state: .working)
+      return
+    }
+    for _ in 0..<2 {
+      team.queue.targetChanged(target, state: .blocked, reason: .programStatus(.blocked(.permission)))
+    }
+    await team.queue.flushAll()
+    let notice = try receive(.memberBlocked, by: "lead", wake: false)
+    #expect(notice.state == .queued)
+    #expect(try summary()?.first == "needs_you")
+  }
+
   private func playPause(_ step: [String]) async throws {
     let lead = try pane("lead")
     switch step[0] {
+    case "exchange": try await exchange(step[1], step[2])
+    case "release-loop": try team.store.setPaused(false, missionID: mission)
     case "pause":
       try team.store.setPaused(true, missionID: mission)
       try team.store.setPaused(true)
@@ -444,9 +489,9 @@ private final class MissionTracePlayer {
 
   /// Reads the only new item of this kind.
   @discardableResult
-  private func receive(_ kind: InboxItem.Kind, by role: String) throws -> InboxItem {
+  private func receive(_ kind: InboxItem.Kind, by role: String, wake: Bool = true) throws -> InboxItem {
     let items = try team.store.unreadInbox(for: agent(role)).filter { $0.kind == kind }
-    try #require(items.count == 1 && items[0].wake, "\(items)")
+    try #require(items.count == 1 && items[0].wake == wake, "\(items)")
     _ = try team.store.readInbox(id: items[0].id, for: agent(role))
     return items[0]
   }
@@ -537,7 +582,11 @@ private final class MissionTracePlayer {
       let (id, task) = (try #require(ids[alias]), try #require(tasks[alias]))
       let input = TaskInput(action: .done, id: id, assignment: task.assignment, summary: "Done " + alias)
       #expect(await team.run(input, from: try team.pane(of: task.holder, in: mission)).error == nil)
-      working.remove(try pane(task.holder))
+      let holder = try pane(task.holder)
+      working.remove(holder)
+      if team.queue.activity(in: holder.uuidString).isWorking {
+        team.queue.targetChanged(holder.uuidString, state: .done)
+      }
     }
     tasks[alias]?.submissions += 1
   }
