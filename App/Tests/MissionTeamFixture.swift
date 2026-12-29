@@ -429,7 +429,7 @@ final class MissionTeamFixture {
   private var waiting: [String: UUID] = [:]
 
   /// The record of a gone agent is live again in the pane.
-  private func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
+  func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
     try store.resumeAgent(
       id: id, lastPane: pane.uuidString, worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
       newRuntime: newRuntime, actor: "app")

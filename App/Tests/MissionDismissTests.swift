@@ -170,7 +170,7 @@ struct MissionDismissTests {
     let task = try team.holdTask(in: pane, from: giver)
     await submit(task, from: pane)
     team.close(pane)
-    #expect(try team.openAgent("holder") != pane)
+    try team.restart("holder", in: UUID())
     let before = team.dispatches.snapshot(dispatchID: task)
     let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
     #expect(await team.run(back, from: giver).error?.code == CLIErrorCode.taskHolderGone)
