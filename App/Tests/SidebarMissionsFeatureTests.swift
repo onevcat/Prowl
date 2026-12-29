@@ -80,6 +80,23 @@ struct SidebarMissionsFeatureTests {
     }
   }
 
+  /// Active Agents and the island show the same reason as the row.
+  @Test(.dependencies) func theReasonsOfTheAgentsThatWaitReachActiveAgents() async throws {
+    let (lead, coordinator) = (UUID(), UUID())
+    let pane = AgentPane(worktreeID: Self.worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: lead)
+    let summary = try Self.row("a").summary
+    let row = MissionRow(
+      id: "a", name: "a", worktreeID: Self.worktree, summary: summary, leadPane: pane,
+      agents: [.init(id: "1", name: "lead", state: .waiting, pane: pane, wait: "It waits for dev-1.")],
+      coordinator: .init(surfaceID: coordinator, reason: "It waits for the Mission."))
+    let store = TestStore(initialState: RepositoriesFeature.State()) { RepositoriesFeature() }
+    store.exhaustivity = .off
+    await store.send(.missions(.rowsChanged([row])))
+    #expect(store.state.activeAgents.waits == [lead: "It waits for dev-1.", coordinator: "It waits for the Mission."])
+    await store.send(.missions(.rowsChanged([])))
+    #expect(store.state.activeAgents.waits.isEmpty)
+  }
+
   @Test func aTapOnAnAgentShowsItsPane() async throws {
     let store = makeStore([])
     let pane = AgentPane(

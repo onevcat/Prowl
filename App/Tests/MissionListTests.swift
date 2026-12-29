@@ -204,7 +204,9 @@ struct MissionListTests {
     // The next step of dev-1 is its own, so it stopped and does not wait.
     #expect(team.row?.agents.map(\.state) == [.waiting, .idle])
     #expect(team.row?.agents.map(\.wait) == ["The lead waits for the result of dev-1.", nil])
-    #expect(team.row?.coordinator == .init(surfaceID: root, reason: "It waits for the result of this Mission."))
+    #expect(
+      team.row?.coordinator
+        == .init(surfaceID: root, reason: "It waits for the result of the Mission “\(try #require(team.row).name)”."))
     #expect(
       team.changes.rows.last?.waits.keys.sorted { $0.uuidString < $1.uuidString }
         == [team.lead, root].sorted { $0.uuidString < $1.uuidString })

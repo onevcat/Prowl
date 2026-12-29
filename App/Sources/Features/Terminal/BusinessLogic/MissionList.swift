@@ -142,10 +142,12 @@ final class MissionList {
   private func coordinator(
     of mission: MissionRecord, _ facts: MissionFacts, in store: CoordinationStore
   ) throws -> PaneWait? {
-    guard case .agent(let id) = mission.parent, let reason = facts.parentWait else { return nil }
+    guard case .agent(let id) = mission.parent, facts.isParentWaiting else { return nil }
     let surfaceID = try store.inboxPane(for: id) ?? store.agent(id: id).flatMap { UUID(uuidString: $0.lastPane) }
     return surfaceID.map {
-      .init(surfaceID: $0, reason: reason.text, showsPrompt: store.memberActivity($0).isBlocked)
+      .init(
+        surfaceID: $0, reason: String(localized: "It waits for the result of the Mission “\(mission.name)”."),
+        showsPrompt: store.memberActivity($0).isBlocked)
     }
   }
 }

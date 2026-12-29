@@ -49,8 +49,6 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case decision(holder: Party, giver: Party, MissionFacts.Result, wasAsked: Bool = false)
     case unread(Party)
     case child(Party, mission: Party)
-    /// Only for the agent that started this Mission.
-    case childMission
     case result(Party)
     /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
     case role(String, startedBy: Party)
@@ -218,11 +216,8 @@ nonisolated extension MissionFacts {
   }
 
   /// The agent that started this Mission waits for its result, until something here needs that agent.
-  var parentWait: Reason? {
-    guard parent == .parent, brief?.state == .open, !questions.contains(where: { $0.receiver == .parent }) else {
-      return nil
-    }
-    return .childMission
+  var isParentWaiting: Bool {
+    parent == .parent && brief?.state == .open && !questions.contains { $0.receiver == .parent }
   }
 
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
@@ -490,7 +485,6 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
-    case .childMission: String(localized: "It waits for the result of this Mission.")
     case .result(let party):
       String(localized: "\(party.start) stopped and did not send its result. The Mission waits for it.")
     case .role(let role, let starter):

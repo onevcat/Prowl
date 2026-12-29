@@ -1,0 +1,67 @@
+# B8 — Reminders inside a Mission
+
+Each turn of an agent made a reminder: Done, a bell, the number of the Dock, a move of the worktree. In a Mission,
+Prowl starts most of the turns, and the Mission reports what it needs. So a turn there makes a reminder only when the
+person takes part in it.
+
+## Who started the turn
+
+`PaneTurnAuthor` keeps this for each pane, in memory.
+
+- **Text of the person makes the turn theirs**, also in a turn that a delivery started. Typed text, a paste, a Return
+  from a phone, and `prowl send` count. No agent can use `prowl send` into the pane of a member.
+- **In a pane at rest, each Return of the person counts.** An arrow key shows the last prompt, and Prowl sees no typed
+  text then. In a turn, a Return in an empty line sends nothing. A Return in a permission prompt is an answer and no
+  text.
+- **The turn stays theirs until the pane rests and a delivery starts the next one.** A delivery that arrives in the turn
+  of the person changes nothing.
+- **Text in a running turn protects the next turn too.** The runtime can add the text to this turn or keep it for the
+  next one, and nothing says which.
+
+## A quiet turn
+
+- A turn in a pane of a Mission is quiet when the person did not take part. A pane of a Mission is the pane of a member,
+  or of a role of its workflow.
+- The end of a quiet turn is Idle and not Done. It makes no notification, no bell, no number, and no move of the
+  worktree. Prowl also drops the notifications that the agent sends itself, and a phone gets no "completed" push.
+- A line that Prowl types does not mark the notifications of the pane as read.
+- **The agent that started a Mission and waits for it is a coordinator.** Its turn is quiet only when a delivery started
+  it. Prowl does not see each way in which a person starts this agent, for example a prompt in its launch command, and
+  a missing reminder is worse than an extra one. When the Mission needs the coordinator, or has ended, the reminders of
+  today apply.
+
+## What makes a reminder
+
+- **An item in Needs You**, as before. It is now in the number of the Dock.
+- **A prompt in the pane of a member or of a coordinator.** The Mission needs you, and the person gets one notification
+  with the name of the Mission. When the agent reports its prompt itself, the first of the two is the only one, within
+  5 seconds. After the answer, also from a phone, the notification is read.
+- **The number of the Dock** is the number of worktrees with unread notifications, plus the open items, plus the panes
+  that show a prompt. The notification about a prompt does not count again. The setting of the Dock number applies to
+  all of these.
+
+## Waiting
+
+An agent that ended its turn and waits for a different party shows **Waiting**, and the tooltip has the reason:
+the rows of the sidebar, Active Agents, and the Agent Island.
+
+- `MissionFacts.wait(of:)` gives the reason of a member: the answer to its question, the result of a task that it gave,
+  its background job, or the decision about its result. It is nil when the next step is its own.
+- `MissionFacts.isParentWaiting` is for the coordinator. Its reason names the Mission.
+- **The label and the reminder are separate.** When the person asked a coordinator something and it still waits for its
+  Mission, the label is Waiting, and the reminder comes as today, with the mark of an unread end.
+- Waiting is no state of an agent. `prowl agents` and the protocol of the phone have the same states as before.
+
+## Limits
+
+- Prowl does not keep the author over a quit. The turn after a restart belongs to nobody until the person types.
+- Text in a running turn can make one extra Done, for the turn after it.
+- The tab label of the Shelf shows no Waiting.
+
+## Tests
+
+`PaneTurnAuthorTests` and `MissionReminderTests` have the rules. The scenario `adhoc-mission` runs with
+`"reminders": true`: the stubs get their work with no key press, they send a desktop notification for each prompt and
+each end, and a Debug copy records what the app sends to the person. From the first task to the result there is
+nothing. Then the scenario checks one prompt, and the text of the person at rest, before a delivery, and in the turn of
+a delivery.

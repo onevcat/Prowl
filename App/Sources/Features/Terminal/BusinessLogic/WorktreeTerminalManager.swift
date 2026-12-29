@@ -1812,6 +1812,9 @@ final class WorktreeTerminalManager {
 
   private func emit(_ event: TerminalClient.Event) {
     guard eventCoalescer.shouldEmit(event) else { return }
+    #if DEBUG
+      ReminderRecorder.shared?.record(event)
+    #endif
     guard let eventContinuation else {
       if pendingEvents.count >= Self.pendingEventCap {
         pendingEvents.removeFirst()

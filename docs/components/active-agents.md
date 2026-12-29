@@ -47,6 +47,7 @@ Command Palette → "Toggle Active Agents Panel".
 | **Blocked** | waiting for you (a prompt) | red |
 | **Done** | finished, not yet seen | blue |
 | **Idle** | nothing running / seen | grey |
+| **Waiting** | an agent of a Mission that waits for a different agent or for you; the tooltip has the reason | grey, or blue while you did not see its end |
 
 The **Sort agents by** setting orders the rows (see [agent-detection](agent-detection.md)
 for how the states are determined):
