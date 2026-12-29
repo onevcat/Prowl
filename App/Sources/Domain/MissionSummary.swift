@@ -30,6 +30,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case prompt([Party])
     case several(Reason, others: Int)
     // Problem
+    case paused(MissionStatusPause)
     case interrupted
     case leadGone
     case memberGone(Party, tasks: Int)
@@ -48,6 +49,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case decision(holder: Party, giver: Party, MissionFacts.Result)
     case unread(Party)
     case child(Party, mission: Party)
+    case pausedChild(Party, mission: Party)
     case result(Party)
     /// `blocker` is the open work that stops the accept.
     case resultDecision(Party, MissionFacts.Result, blocker: Reason? = nil)
@@ -112,6 +114,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     let holder: Party
     var giver = Party.lead
     var state = TaskState.open
+    var isPausedChild = false
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
@@ -142,6 +145,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var state = MissionState.running
   var parent = Party.person
   var isSeen = false
+  var pause: MissionStatusPause?
   var members: [Member] = []
   /// Without the cancelled ones. A task of an earlier brief is here only while it is not finished.
   var tasks: [Task] = []
@@ -209,6 +213,7 @@ nonisolated extension MissionFacts {
 
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
+    if task.isPausedChild { return .pausedChild(task.giver, mission: task.holder) }
     if let result = task.result { return .decision(holder: task.holder, giver: task.giver, result) }
     if task.isOfChildMission { return .child(task.giver, mission: task.holder) }
     if let gone = gone(task.holder) { return gone }
@@ -229,6 +234,7 @@ nonisolated extension MissionFacts {
   }
 
   fileprivate var problem: Reason? {
+    if let pause { return .paused(pause) }
     if state == .interrupted { return .interrupted }
     let gone = members.filter { $0.state == .gone }.map(\.party)
     // The party above can still accept a result that is there.
@@ -258,6 +264,8 @@ nonisolated extension MissionFacts {
   /// Nobody works. The first cause is the one that stops the others: a member that waits for an answer cannot send
   /// its result, and the lead cannot send its own before that.
   fileprivate var waiting: Reason {
+    // A queued report from a paused child does not mean the parent has a draft.
+    if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {
       return .held(member.party, messages: member.activity.heldMessages)
     }
@@ -324,6 +332,7 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
+    case .paused(let pause): pause.reason
     case .interrupted, .leadGone, .memberGone, .memberGoneWithQuestion, .taskInterrupted, .unseen, .unseenRole:
       problemText
     case .starting(let members):
@@ -394,6 +403,8 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(member.start) did not answer a question of another member.")
     case .decision(let holder, let giver, .acceptable):
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
+    case .pausedChild(let party, let mission):
+      String(localized: "\(party.start) waits for \(mission.name), which you paused.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
     case .result(let party):

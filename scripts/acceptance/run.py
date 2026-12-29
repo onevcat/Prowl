@@ -2318,9 +2318,14 @@ class MissionReplay(InboxCommands):
             # The lead becomes the parent of a second team in the original worktree.
             child, brief = self.start_other("lead", "--worktree", self.worktree)
             self.change_pause("pause-child", child, True)
+            self.end_turn("lead")
             self.ask("other", "Done", "mission", "report", "--kind", "result", "--summary", "-")
             status, = self.app.run("mission", "status", child)["missions"]
             require(status["pause"]["waiting_reports"] == 1, status)
+            require(status["summary"] == {"state": "problem", "reason": status["pause"]["reason"]}, status)
+            parent = self.status()["summary"]
+            require(parent["state"] == "waiting" and status["name"] in parent["reason"]
+                    and "paused" in parent["reason"], parent)
             pending = self.held_result(brief, "lead")
             self.change_pause("continue-child", child, False)
             item, _ = self.line("lead", "submission")

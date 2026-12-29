@@ -750,7 +750,7 @@ enum OutputRenderer {
         "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
         "  seats: \(mission.seats.map(\.name).joined(separator: ", "))",
       ]
-      if let pause = mission.pause { lines.append("  \(pause.reason)") }
+      if let pause = mission.pause, pause.reason != mission.summary?.reason { lines.append("  \(pause.reason)") }
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
       }

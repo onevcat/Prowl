@@ -211,6 +211,7 @@ final class MissionCommandHandler: CommandHandler {
     of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state
   ) throws -> MissionStatus {
     let needsYou = try store.needsYouWithoutText(in: mission.id)
+    let facts = try store.missionFacts(of: mission, needsYou: needsYou)
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
@@ -242,7 +243,7 @@ final class MissionCommandHandler: CommandHandler {
           member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
       },
-      summary: try store.missionSummary(of: mission, needsYou: needsYou).map {
+      summary: MissionSummary(facts).map {
         .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
       },
       needsYou: needsYou.map { item in
@@ -250,7 +251,7 @@ final class MissionCommandHandler: CommandHandler {
           kind: need(item.kind), id: item.id,
           member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
           time: CoordinationStore.eventTime(item.time))
-      }, pause: try store.pauseStatus(of: mission))
+      }, pause: facts.pause)
   }
 
   private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {

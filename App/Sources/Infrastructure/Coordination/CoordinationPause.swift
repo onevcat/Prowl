@@ -95,12 +95,14 @@ extension CoordinationStore {
     let individual = pauses.individual.contains(mission.id)
     let count = try waitingReports(of: mission)
     var parts: [String] = []
-    if pauses.all { parts.append("All Missions are paused.") }
-    if individual { parts.append("The person paused this Mission.") }
-    if count == 1 { parts.append("One report is waiting for delivery.") }
-    if count > 1 { parts.append("\(count) reports are waiting for delivery.") }
-    let action = pauses.all && individual ? "end both pauses" : "end the pause"
-    parts.append("Only the person can \(action) in Active Agents or the Command Palette.")
+    if pauses.all { parts.append(String(localized: "All Missions are paused.")) }
+    if individual { parts.append(String(localized: "The person paused this Mission.")) }
+    if count == 1 { parts.append(String(localized: "One report is waiting for delivery.")) }
+    if count > 1 { parts.append(String(localized: "\(count) reports are waiting for delivery.")) }
+    parts.append(
+      pauses.all && individual
+        ? String(localized: "Only the person can end both pauses in Active Agents or the Command Palette.")
+        : String(localized: "Only the person can end the pause in Active Agents or the Command Palette."))
     return .init(
       all: pauses.all, individual: individual ? .person : nil, waitingReports: count,
       reason: parts.joined(separator: " "))

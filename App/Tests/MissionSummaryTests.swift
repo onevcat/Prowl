@@ -432,6 +432,49 @@ struct MissionSummaryTests {
     #expect(await fixture.run(.status(id: second), from: fixture.person).ok)
   }
 
+  @Test func aPausedChildKeepsItsReportAndExplainsTheWaitOnBothSides() async throws {
+    let fixture = try MissionTeamFixture()
+    let parent = try await fixture.start(from: fixture.person).mission
+    let lead = try fixture.pane(of: "lead", in: parent.id)
+    let child = try await fixture.start(from: lead, place: .new(.init(repository: "repo"))).mission
+    let childLead = try fixture.pane(of: "lead", in: child.id)
+    try fixture.store.setPaused(true, missionID: child.id)
+    let wait = "The lead waits for the Mission “\(child.name)”, which you paused."
+    #expect(try summary(fixture, parent.id).text == wait)
+    _ = try await fixture.report("Private answer", from: childLead)
+    // A queued result is not a draft that the person should delete.
+    fixture.store.memberActivity = { .init(heldMessages: $0 == lead ? 1 : 0) }
+    let held = try summary(fixture, child.id)
+    #expect(held.state == .problem)
+    #expect(held.text.contains("One report is waiting"))
+    #expect(!held.text.contains("Private answer"))
+    #expect(try summary(fixture, parent.id).state == .waiting)
+    #expect(try summary(fixture, parent.id).text == wait)
+    try fixture.store.setPaused(true)
+    #expect(try summary(fixture, child.id).text.contains("both pauses"))
+    try fixture.store.setPaused(false)
+    try fixture.store.setPaused(false, missionID: child.id)
+    await fixture.queue.flushAll()
+    fixture.store.memberActivity = { _ in .init() }
+    #expect(try summary(fixture, parent.id).text.contains("accept or return"))
+  }
+
+  @Test func aPauseOutranksAnInterruptionButNotAPersonsDecision() async throws {
+    let fixture = try MissionTeamFixture()
+    let mission = try await fixture.start(from: fixture.person).mission
+    let lead = try fixture.pane(of: "lead", in: mission.id)
+    try fixture.store.setPaused(true, missionID: mission.id)
+    _ = try await fixture.report("Private result", from: lead)
+    #expect(try summary(fixture, mission.id).state == .needsYou)
+    let other = try await fixture.start(from: fixture.person, place: .new(.init(repository: "repo"))).mission
+    try fixture.store.setPaused(true)
+    try fixture.restart()
+    #expect(try summary(fixture, mission.id).state == .needsYou)
+    #expect(try summary(fixture, other.id).text.contains("All Missions are paused"))
+    try fixture.store.setPaused(false)
+    #expect(try summary(fixture, other.id).reason == .interrupted)
+  }
+
   /// A Mission that a lead started is a part of its work.
   @Test func aLeadWaitsForItsChildMission() async throws {
     let fixture = try MissionTeamFixture()

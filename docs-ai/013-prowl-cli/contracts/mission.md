@@ -49,7 +49,8 @@ any state. Any caller can read.
   `all` is true when the person paused all Missions. `individual` is `person` when the person paused this
   Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
   parent agent, not reports that the person can already read and decide. `reason` tells the person how to
-  end the pause in Active Agents or the Command Palette. No agent command can end a pause.
+  end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
+  output shows this reason once, even when it is also the reason in `summary`.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
