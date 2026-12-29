@@ -378,6 +378,14 @@ struct MissionSummaryTests {
     _ = try await fixture.assign("dev", "Write it", from: lead)
     let dev = try fixture.pane(of: "dev-1", in: mission)
     let run = UUID()
+    func save(_ state: String, finished: Date? = nil) throws {
+      try fixture.store.saveWorkflowRun(
+        .init(
+          id: run, name: "Pair", worktreeID: "wt", root: "/w",
+          status: .init(state: state, step: nil, dependent: nil, attention: nil), startedAt: .now, updatedAt: .now,
+          finishedAt: finished, directory: "pair", sourcePaneID: dev, participants: [:], sessions: [:]))
+    }
+    try save("running")
     let launch = try #require(
       try fixture.store.reserve(
         MissionWorkflowPane(runID: run, role: "reviewer"), startedBy: .init(surfaceID: dev, agentID: "dev")))
@@ -395,15 +403,17 @@ struct MissionSummaryTests {
     let unseen = try summary(fixture, mission)
     #expect(unseen.state == .problem)
     #expect(unseen.text == "Prowl has not detected the agent of the workflow role “reviewer”. Check its pane.")
-    // The pane can stay open after the run, the command of the role can fail, and a short role can end unseen.
-    try fixture.store.saveWorkflowRun(
-      .init(
-        id: run, name: "Pair", worktreeID: "wt", root: "/w",
-        status: .init(state: "completed", step: nil, dependent: nil, attention: nil), startedAt: .now, updatedAt: .now,
-        finishedAt: .now, directory: "pair", sourcePaneID: dev, participants: [:], sessions: [:]))
-    for activity in [MemberActivity(), .init(launch: .unseen), .init(launch: .opening)] {
-      fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
-      #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+    // The pane can stay open after the run, also when the person deletes the run from the history. A short role can end
+    // unseen, and an agent that still works counts.
+    try save("completed", finished: .now)
+    for isDeleted in [false, true] {
+      if isDeleted { try fixture.store.deleteWorkflowRuns([run]) }
+      for activity in [MemberActivity(), .init(launch: .unseen), .init(launch: .opening)] {
+        fixture.store.memberActivity = { $0 == reviewer ? activity : .init() }
+        #expect(try summary(fixture, mission).reason == .result(.member("dev-1")))
+      }
+      fixture.store.memberActivity = { .init(isWorking: $0 == reviewer) }
+      #expect(try summary(fixture, mission).reason == waits)
     }
   }
 

@@ -29,8 +29,9 @@ extension CoordinationStore {
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
       // A pane that is not there yet starts its agent.
       let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
-      // A short role can do its work and end before Prowl sees its agent.
-      let launch = try workflowRun(id: pane.runID)?.finishedAt == nil ? activity.launch : nil
+      // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
+      let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
+      let launch = isOpen ? activity.launch : nil
       if launch == .unseen { unseenRoles.append(pane.role) }
       if let member = pane.startedBy,
         activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch)
