@@ -2844,6 +2844,9 @@ class GateReplay(MissionReplay):
         self.submit("two")
         first, second = self.attempts()
         require(first[:2] == (one, "running") and second[:2] == (two, "queued") and not self.answers(), (first, second))
+        if stop == "new-session":
+            self.resume_in_new_session(two)
+            return
         self.command("dev-1", ["refusal", "workflow", "cancel", first[2]], error="MISSION_NOT_PERMITTED")
         self.finish_member_turn()
         self.check_close(two)
@@ -2879,6 +2882,21 @@ class GateReplay(MissionReplay):
         self.line("lead", "submission")
         self.retry(two, 2)
         self.recover_result(one, two)
+
+    def resume_in_new_session(self, task):
+        # With no old session the inbox can be ready before workflow admission sees the new agent.
+        self.quit("dev-1")
+        result = self.ask("person", "", "mission", "resume", self.mission)
+        for item in result["missions"][0]["members"]:
+            name = item["name"]
+            require(item["result"] == ("new_session" if name == "dev-1" else "resumed"), item)
+            self.panes[name] = item["target"]["pane"]["id"]
+            self.app.signal_before_input[self.panes[name]] = ""
+            self.write_script(name)
+        wait_for("The gate did not leave the queue", lambda: self.attempts()[1][1] != "queued")
+        require(self.attempts()[1][:2] == (task, "running"), self.attempts())
+        self.token(1)
+        require(len(self.attempts()) == 2, "Resuming created another attempt")
 
     def force_close(self, token):
         # Hold the reviewer before it submits. The person's action must stop the workflow and close its role.
@@ -3171,6 +3189,7 @@ def runs(name, every):
     case = load_scenario(name)
     if name == "gate-run" and every:
         yield "gate-run (force close)", case, "force-close"
+        yield "gate-run (new session)", case, "new-session"
     for stop, prefix in variants(case, every).items():
         label = run_label(name, stop)
         if "mergeAfterRestart" in case:

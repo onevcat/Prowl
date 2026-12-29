@@ -142,7 +142,7 @@ nonisolated enum TaskReviewFailure: Error, Equatable {
   /// The brief of a Mission belongs to its lead.
   case brief
   case alreadyDecided(TaskDecision)
-  case gateOpen
+  case gateOpen, noGate
   case failedAnswer
   /// The question about the return limit is with the person. An agent could type a command.
   case onlyInApp

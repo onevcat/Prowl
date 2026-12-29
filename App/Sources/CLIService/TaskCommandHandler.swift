@@ -129,10 +129,13 @@ final class TaskCommandHandler: CommandHandler {
     case .alreadyDecided(let decision):
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision, message: "This task has already been \(decision.rawValue).")
+    case .noGate:
+      return CommandError(
+        code: CLIErrorCode.taskInvalidDecision, message: "Task \(input.id) has no gate attempt to retry or cancel.")
     case .gateOpen:
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision,
-        message: "Wait for the gate to finish or cancel it with prowl task gate before deciding.")
+        message: "Wait for the gate to finish. Only the task giver or the person can cancel the gate.")
     case .failedAnswer:
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
     case .invalid:
@@ -145,7 +148,7 @@ final class TaskCommandHandler: CommandHandler {
       return CommandError(
         code: CLIErrorCode.invalidArgument, message: "Choose a different pane with a live local agent.")
     case .holderGone:
-      return CommandError(code: CLIErrorCode.taskHolderGone, message: holderGoneMessage(input.id))
+      return CommandError(code: CLIErrorCode.taskHolderGone, message: holderGoneMessage(input))
     case .brief:
       return CommandError(
         code: CLIErrorCode.taskIsBrief,
@@ -161,7 +164,8 @@ final class TaskCommandHandler: CommandHandler {
     }
   }
 
-  private func holderGoneMessage(_ id: String) -> String {
+  private func holderGoneMessage(_ input: TaskInput) -> String {
+    let id = input.id
     let binding = store.snapshot(dispatchID: id)?.binding
     if binding?.task?.isBrief == true { return "The lead of the Mission is gone. Use task cancel to end the brief." }
     guard let agentID = binding?.agentID, let member = try? store.coordination?.missionMember(agentID: agentID) else {
@@ -169,6 +173,7 @@ final class TaskCommandHandler: CommandHandler {
     }
     let version = [
       binding?.task.map { "--assignment \($0.assignment)" }, binding?.task?.number.map { "--submission \($0)" },
+      input.attempt.map { "--attempt \($0)" },
     ].compactMap(\.self).joined(separator: " ")
     let cause = member.isAway ? "has no session" : "has a pane, but no confirmed session there"
     return "The holder \(member.name) \(cause), so nothing changed. Bring it back with "

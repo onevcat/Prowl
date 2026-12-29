@@ -120,11 +120,13 @@ extension CoordinationStore {
   }
 
   func changeGate(_ input: TaskInput, by party: TaskParty) throws -> AgentDispatchSnapshot {
-    guard let gate = try latestGate(input.id), let snapshot = try dispatch(id: input.id),
-      let task = snapshot.binding?.task
-    else { throw AgentDispatchStoreError.notFound }
+    guard let gate = try latestGate(input.id) else { throw TaskReviewFailure.noGate }
     try authorizeGate(gate, party: party)
-    guard task.decision == nil, task.number == gate.submission, task.assignment == gate.assignment,
+    guard let snapshot = try dispatch(id: input.id), let task = snapshot.binding?.task else {
+      throw AgentDispatchStoreError.notFound
+    }
+    if let decision = task.decision { throw TaskReviewFailure.alreadyDecided(decision) }
+    guard task.number == gate.submission, task.assignment == gate.assignment,
       input.assignment == gate.assignment, input.submission == gate.submission, input.attempt == gate.attempt
     else { throw TaskReviewFailure.stale }
     switch input.gate {

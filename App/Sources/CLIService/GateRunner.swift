@@ -45,7 +45,7 @@ final class GateRunner {
         var complete = try store.collectFinishedGates(excluding: Set(draining.keys))
         for gate in try store.readyGates() where !draining.values.contains(gate.member) {
           do {
-            try start(gate)
+            if try start(gate) == .waitingForDetection { complete = false }
           } catch {
             complete = false
             Self.logger.warning("Could not start a submit gate.", error: error)
@@ -60,28 +60,33 @@ final class GateRunner {
     }
   }
 
-  private func start(_ gate: GateAttempt) throws {
-    guard let runtime else { return }
+  private enum StartResult { case settled, waitingForDetection }
+
+  private func start(_ gate: GateAttempt) throws -> StartResult {
+    guard let runtime else { return .settled }
     guard let member = try store.missionMember(agentID: gate.member), member.missionID == gate.mission else {
       try store.finishGate(gate, outcome: .refused)
-      return
+      return .settled
     }
     // A quit removed all panes. Resume can bind this member after its lead.
     let mission = try store.mission(id: gate.mission)
-    if member.state == .starting || mission?.state == .interrupted { return }
+    if member.state == .starting || mission?.state == .interrupted { return .settled }
     if mission?.membersAtQuit.contains(member.id) == true {
-      return
+      return .settled
     }
     let snapshot = snapshot()
     guard member.state == .live, let pane = member.pane, store.inboxOwner(at: pane) == gate.member,
       let tree = snapshot.resolution.worktrees.first(where: { $0.tabs.flatMap(\.panes).contains { $0.id == pane } })
     else {
       try store.finishGate(gate, outcome: .refused)
-      return
+      return .settled
     }
     let dependencies = runtime.dependencies
     let live = dependencies.sessions().filter { !$0.run.status.isTerminal }
     var environment = dependencies.admissionEnvironment().busy(live)
+    // A replacement session can own the inbox one roster update before workflow admission sees it.
+    // Reuse the collector's retry, which rechecks the place, owner and pause before starting.
+    guard environment.detectedAgent(pane) != nil else { return .waitingForDetection }
     environment.gate = gate
     environment.checkGateCapacity = { [store] in try store.requireLivePlace() }
     environment.maker = PaneMaker(surfaceID: pane, agentID: gate.member)
@@ -101,5 +106,6 @@ final class GateRunner {
       draining[admitted.session.run.id] = gate.member
       dependencies.send(.started(admitted.session, effects: admitted.effects))
     }
+    return .settled
   }
 }

@@ -103,7 +103,7 @@ class ScenarioTests(unittest.TestCase):
     def test_gate_includes_recovery_on_pull_requests_and_force_close_daily(self):
         names = run.scenario_names()
         self.assertEqual(run.plan(names)["gate-run"], ["gate-run"])
-        self.assertEqual(run.plan(names, every=True)["gate-run"], ["gate-run (force close)", "gate-run"])
+        self.assertEqual(run.plan(names, every=True)["gate-run"], ["gate-run (force close)", "gate-run (new session)", "gate-run"])
 
     def test_every_write_has_a_quit_point(self):
         for name, writes in [("adjudicate", 10), ("two-tasks", 4), ("task-and-workflow", 6), ("delivery-states", 5), ("two-workers", 10), ("message-states", 3), ("resume", 8)]:

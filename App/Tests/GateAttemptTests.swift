@@ -60,6 +60,8 @@ struct GateAttemptTests {
   @Test func failedAnswerSkipsGate() async throws {
     #expect(await answer(first, success: false) == nil)
     #expect(try team.store.latestGate(first) == nil)
+    let noGate = await team.run(control(first, .retry), from: lead).error
+    #expect(noGate?.message.contains("has no gate attempt") == true)
     let giver = try #require(team.store.inboxOwner(at: lead))
     #expect(try team.store.unreadInbox(for: giver).contains { $0.kind == .submission })
   }
@@ -83,6 +85,10 @@ extension GateAttemptTests {
     let store = team.store
     let member = try #require(store.inboxOwner(at: dev))
     let giver = try #require(store.inboxOwner(at: lead))
+    let ownAnswer = TaskInput(action: .accept, id: first, assignment: 1, submission: 1, attempt: 1)
+    let refusal = try #require(await team.run(ownAnswer, from: dev).error)
+    #expect(refusal.code == CLIErrorCode.dispatchSourceMismatch)
+    #expect(!refusal.message.contains("cancel"))
     let cancel = control(first, .cancel)
     #expect(await team.run(cancel, from: dev).error != nil)
     #expect(try store.latestGate(first)?.state == .queued)
@@ -119,6 +125,20 @@ extension GateAttemptTests {
     let accept = TaskInput(action: .accept, id: first, assignment: 1, submission: 1, attempt: 2)
     #expect(await team.run(accept, from: lead).error == nil)
     #expect(await team.run(control(first, .retry, attempt: 2), from: lead).error != nil)
+  }
+
+  @Test func aMissingHolderOffersCommandsForTheCurrentAttempt() async throws {
+    #expect(await answer(first) == nil)
+    #expect(await team.run(control(first, .cancel), from: lead).error == nil)
+    team.close(dev)
+    let back = TaskInput(action: .return, id: first, assignment: 1, submission: 1, reason: "Fix", attempt: 1)
+    let error = try #require(await team.run(back, from: lead).error)
+    #expect(error.code == CLIErrorCode.taskHolderGone)
+    let version = "\(first) --assignment 1 --submission 1 --attempt 1"
+    #expect(error.message.contains("prowl task move \(version) --to <member>"))
+    #expect(error.message.hasSuffix("prowl task cancel \(version)"))
+    let cancel = TaskInput(action: .cancel, id: first, assignment: 1, submission: 1, attempt: 1)
+    #expect(await team.run(cancel, from: lead).error == nil)
   }
 
   @Test func theAttemptBelongsOnlyToTheSubmittedVersion() async throws {
@@ -160,6 +180,8 @@ extension GateAttemptTests {
     try team.dispatches.closeMissions([mission], by: .person, actor: "person")
     try store.finishGate(attempt, outcome: .completed)
     #expect(try store.latestGate(first)?.state == .cancelled)
+    let refused = try #require(await team.run(control(first, .retry), from: team.person).error)
+    #expect(refused.message.contains("already been cancelled"))
     #expect(try store.readyGates().isEmpty)
   }
 

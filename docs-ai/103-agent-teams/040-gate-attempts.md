@@ -40,7 +40,9 @@ a completed run across a quit before notification and across the history retenti
 
 A resumed pane can bind before its session is confirmed. A hook can confirm that session before
 the detector sees the agent. Leave the attempt in the queue through both intervals. Recheck on
-confirmation, failure and inbox restoration. Never launch against a different inbox owner.
+confirmation, failure and inbox restoration. A new session can also receive its inbox before the
+workflow roster sees the agent. Keep the same attempt queued until admission sees it. Each collection
+pass checks ownership again. Never launch against a different inbox owner.
 
 A retry changes only the attempt number. Accept, return, move and cancel must echo that number
 for a gated submission. Check the submission named by the command, including a repeated return.

@@ -124,7 +124,8 @@ While queued or running it blocks task decisions (`TASK_INVALID_DECISION`). Only
 or a person can cancel the attempt or retry a finished attempt. This permission also applies
 to `workflow cancel`. A stale attempt returns `TASK_STALE_SUBMISSION`. A retry appends an
 attempt and keeps the previous record. A cancellation ends the attempt and leaves the answer
-for the giver. A gate command returns the same data as a task read.
+for the giver. A gate command returns the same data as a task read. A readable task with no
+attempt or an already decided task returns `TASK_INVALID_DECISION` with the reason.
 
 The completion notice reports the run outcome. Refusal, cancellation, failure, interruption
 and missing files give no verdict. Starting Prowl never repeats interrupted steps.
