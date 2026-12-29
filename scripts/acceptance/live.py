@@ -306,6 +306,8 @@ def main(bundle, output, background=True):
     before = {str(folder): snapshot(folder) for folder in personal}
     root = Path(tempfile.mkdtemp(dir="/tmp", prefix="prowl-live-")).resolve()
     (root / "logs").mkdir()
+    capture = root / "capture"
+    capture.mkdir()
     report = {"passed": False, "models": MODELS, "roles": ROLES}
     completed = False
     print(f"Live run: {root}", flush=True)
@@ -318,12 +320,12 @@ def main(bundle, output, background=True):
                 panes = play(app, repo, clock + LIMIT)
             finally:
                 try:
-                    # After an activation, a pane can contain the input of the person. Do not read or keep it.
+                    # After an activation, a pane can contain the input of the person. Do not read it.
                     if app.process and not app.interrupted_a_person:
                         for agent in app.run("agents")["agents"]:
-                            (output / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
+                            (capture / f"screen-{agent['id'][:8]}.txt").write_text(app.screen(agent["id"]))
                         events, commands = app.export()
-                        (output / "recording.json").write_text(json.dumps(
+                        (capture / "recording.json").write_text(json.dumps(
                             dict(panes=panes, events=events, commands=commands), indent=1))
                 finally:
                     app.stop()
@@ -335,10 +337,12 @@ def main(bundle, output, background=True):
         report |= {"passed": completed and not left and not changed, "seconds": round(time.monotonic() - clock), "killed": left,
                    "personal_data_changed": sorted({path for path, _ in changed}),
                    "sessions": session_records(WORKSPACE / "repo", started), "trusted_folder": str(WORKSPACE / "repo")}
-        interrupted = app is not None and app.interrupted_a_person
-        for name in ("app.log",) if interrupted else ("cli.jsonl", "app.log"):
-            if (root / "logs" / name).exists():
-                shutil.copy2(root / "logs" / name, output / name)
+        kept = [root / "logs/app.log"]
+        # The activation can also occur during the capture, so decide only after the quit.
+        if app is None or not app.interrupted_a_person:
+            kept += [root / "logs/cli.jsonl", *capture.iterdir()]
+        for path in filter(Path.exists, kept):
+            shutil.copy2(path, output / path.name)
         (output / "report.json").write_text(json.dumps(report, indent=1))
         shutil.rmtree(root, ignore_errors=True)
         print(json.dumps(report, indent=1), flush=True)

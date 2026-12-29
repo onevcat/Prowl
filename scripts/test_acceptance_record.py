@@ -371,12 +371,20 @@ class TestLiveGuards(unittest.TestCase):
         self.assertEqual([process.poll() for process in others], [None] * 3)
 
     def test_a_run_that_came_to_the_front_keeps_no_input_of_the_person(self):
-        for front in (False, True):
+        for front in (None, "play", "screen", "stop"):
             with self.subTest(front=front), tempfile.TemporaryDirectory() as folder:
-                app = MagicMock(interrupted_a_person=front)
+                app = MagicMock(interrupted_a_person=front == "play")
                 app.run.return_value = {"agents": [{"id": "pane"}]}
-                app.screen.return_value = "typed by a person"
                 app.export.return_value = ([], [])
+
+                def at(step, answer=None):
+                    def answered(*args):
+                        app.interrupted_a_person |= front == step
+                        return answer
+                    return answered
+
+                app.screen.side_effect = at("screen", "typed by a person")
+                app.stop.side_effect = at("stop")
 
                 def play(app, repo, deadline):
                     for name in ("cli.jsonl", "app.log"):
@@ -398,6 +406,7 @@ class TestLiveGuards(unittest.TestCase):
                         patch.object(live, "end_survivors", return_value={}), patch("sys.stdout", io.StringIO()), \
                         self.assertRaises(run.CameToFront):
                     live.main(Path(folder), Path(folder) / "out")
+                self.assertEqual(app.screen.called, front != "play")
                 kept = {path.name for path in (Path(folder) / "out").iterdir()}
                 content = {"screen-pane.txt", "recording.json", "cli.jsonl"}
                 self.assertEqual(kept, {"report.json", "app.log"} | (set() if front else content))
