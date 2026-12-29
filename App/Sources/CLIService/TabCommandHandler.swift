@@ -69,18 +69,25 @@ final class TabCommandHandler: CommandHandler {
   private let resolveProvider: ResolveProvider
   private let createTab: CreateTabProvider
   private let closeTab: CloseTabProvider
+  private let closeRules: CLICloseRules
 
   init(
     resolveProvider: @escaping ResolveProvider,
     createTab: @escaping CreateTabProvider,
-    closeTab: @escaping CloseTabProvider
+    closeTab: @escaping CloseTabProvider,
+    closeRules: CLICloseRules = CLICloseRules()
   ) {
     self.resolveProvider = resolveProvider
     self.createTab = createTab
     self.closeTab = closeTab
+    self.closeRules = closeRules
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
+    await handle(envelope: envelope, context: CLICommandContext())
+  }
+
+  func handle(envelope: CommandEnvelope, context: CLICommandContext) async -> CommandResponse {
     guard case .tab(let input) = envelope.command else {
       return errorResponse(code: CLIErrorCode.tabFailed, message: "Invalid command.")
     }
@@ -104,7 +111,7 @@ final class TabCommandHandler: CommandHandler {
     case .create:
       return handleCreate(input: input, target: target)
     case .close:
-      return await handleClose(input: input, target: target)
+      return await handleClose(input: input, target: target, context: context)
     }
   }
 
@@ -124,11 +131,17 @@ final class TabCommandHandler: CommandHandler {
     return success(action: .create, target: createdTarget)
   }
 
-  private func handleClose(input: TabInput, target: TabResolvedTarget) async -> CommandResponse {
-    guard await closeTab(target, input.force) else {
-      return errorResponse(code: CLIErrorCode.tabFailed, message: "Failed to close tab.")
+  private func handleClose(
+    input: TabInput, target: TabResolvedTarget, context: CLICommandContext
+  ) async -> CommandResponse {
+    do {
+      _ = try await closeRules.close(
+        .init(resource: .tab, target: target), force: input.force, context: context,
+        failureCode: CLIErrorCode.tabFailed, using: closeTab)
+      return success(action: .close, target: target)
+    } catch {
+      return CommandResponse(ok: false, command: "tab", schemaVersion: "prowl.cli.tab.v1", error: error.error)
     }
-    return success(action: .close, target: target)
   }
 
   private func success(action: TabAction, target: TabResolvedTarget) -> CommandResponse {
