@@ -770,7 +770,9 @@ enum OutputRenderer {
         "  worktree: \(mission.worktree.path) (started on \(mission.worktree.branch))",
         "  parent: \(mission.parent.agentID.map { "agent " + $0 } ?? "person")",
       ]
-      if mission.parent.gone == true { lines.append("  " + goneParentText(mission.id)) }
+      if mission.parent.gone == true, mission.state != .closed {
+        lines.append("  " + goneParentText(mission.id))
+      }
       lines.append("  seats: \(mission.seats.map(\.name).joined(separator: ", "))")
       lines += mission.members.map { member in
         "  \(member.name): \(member.state.rawValue)" + (member.paneID.map { ", pane " + $0 } ?? "")
@@ -883,12 +885,16 @@ enum OutputRenderer {
     }
     for mission in payload.missions {
       lines.append("\(mission.id)  \(mission.name) (\(mission.state.rawValue))")
-      if let problem = mission.problem { lines.append("  Nothing started here. \(problem)") }
+      if let problem = mission.problem {
+        lines.append("  " + (mission.state == .closed ? "" : "Nothing started here. ") + problem)
+      }
       lines += mission.members.map { member in
         "  " + line(member.name, member.result, member.target?.pane.id, member.problem)
           + (member.continued.isEmpty ? "" : ", open tasks: \(member.continued.joined(separator: ", "))")
       }
-      if mission.parent.gone == true { lines.append("  " + goneParentText(mission.id)) }
+      if mission.parent.gone == true, mission.state != .closed {
+        lines.append("  " + goneParentText(mission.id))
+      }
     }
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))

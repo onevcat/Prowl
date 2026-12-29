@@ -853,7 +853,7 @@ struct ProwlApp: App {
         resume: { await resume.resume($0, member: $1, context: $2) },
         agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
         resumeAgent: { await resume.resume($0, member: nil, context: $1) },
-        canResume: { terminalManager.agentRecords.canResume($0) },
+        canResume: { try terminalManager.agentRecords.checkResume($0) },
         isResuming: { terminalManager.agentRecords.isResuming($0) },
         isSettling: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
         closePane: { terminalManager.closeReplacedPane($0) }))

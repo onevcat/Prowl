@@ -43,6 +43,10 @@ final class MissionTeamFixture {
   var failingResumes: Set<String> = []
   /// The agents whose sessions Prowl never knew.
   var sessionless: Set<String> = []
+  /// The records of agents cannot be read.
+  var failsRecordReads = false
+  /// Runs while a new session waits for the end of the last one.
+  var duringSettle: () -> Void = {}
   var working: Set<UUID> = []
   /// The time of each launch.
   var now = Date.now
@@ -400,9 +404,15 @@ final class MissionTeamFixture {
         },
         agentID: { [unowned self] in agentID($0) },
         resumeAgent: { [unowned self] input, _ in await resumeCoordinator(input.agentID) },
-        canResume: { [unowned self] in !sessionless.contains($0) },
+        canResume: { [unowned self] in
+          if failsRecordReads { throw CoordinationStore.Failure.database }
+          return !sessionless.contains($0)
+        },
         isResuming: { [unowned self] in waiting[$0] != nil },
-        isSettling: { [unowned self] in dispatches.isSettlingLoss(agentID: $0) },
+        isSettling: { [unowned self] in
+          duringSettle()
+          return dispatches.isSettlingLoss(agentID: $0)
+        },
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,

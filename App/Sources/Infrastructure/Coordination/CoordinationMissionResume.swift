@@ -9,12 +9,12 @@ extension CoordinationStore {
     let roots: [MissionRecord]
   }
 
-  /// Goes up from the Mission while its parent agent is gone.
+  /// Goes up from the Mission while its parent agent is gone, or starts and has no pane: that launch can still fail.
   func resumeTree(of mission: MissionRecord) throws -> ResumeTree {
     var top = mission
-    while case .agent(let parent) = top.parent, let above = top.parentMissionID, try isAway(agentID: parent),
-      try missionMember(agentID: parent)?.state != .dismissed
-    {
+    while case .agent(let parent) = top.parent, let above = top.parentMissionID {
+      let state = try missionMember(agentID: parent)?.state
+      guard try state == .starting || (state != .dismissed && isAway(agentID: parent)) else { break }
       guard let next = try self.mission(id: above) else {
         return ResumeTree(coordinator: parent, roots: try childMissions(of: above))
       }
@@ -45,16 +45,26 @@ extension CoordinationStore {
   }
 
   /// The member did not start. The next resume tries again. Its giver got no digest about it, because the digest
-  /// skips a member with a place.
-  func resumeFailed(_ member: MissionMember, hadPane: Bool) throws {
+  /// skips a member with a place. `launch` is the place of this start, or nil when it joined an earlier one.
+  func resumeFailed(_ member: MissionMember, at launch: MissionLaunch?) throws {
+    // This write can wait for a lock. A close, a dismissal or a later start of the member is newer than the failure.
+    guard try mission(id: member.missionID)?.state != .closed,
+      let current = try missionMembers(of: member.missionID).first(where: { $0.id == member.id }),
+      current.state == .gone, current.launchID == launch?.id || current.launchID == member.launchID
+    else { return }
+    let hadPane = try launch.map(hadPane) ?? true
     // The end of a pane has its own notice.
     let notices = hadPane ? [] : try memberGoneNotices(memberID: member.id, reason: .restart)
     try send(notices, actor: Self.actor) { try keepForResume([member.id], of: member.missionID) }
   }
 
   /// Tells the agents that gave work to the member that its new session does not know what the last one learned.
-  func memberHasNewSession(_ member: MissionMember, tasks: [String]) throws {
-    guard let mission = try mission(id: member.missionID) else { return }
+  func memberHasNewSession(_ member: MissionMember, at launch: MissionLaunch?, tasks: [String]) throws {
+    // As for a failure, the session can be over when this write runs.
+    guard let mission = try mission(id: member.missionID), mission.state != .closed,
+      let current = try missionMembers(of: mission.id).first(where: { $0.id == member.id }),
+      current.state == .live, current.launchID == launch?.id
+    else { return }
     let lead = try missionMembers(of: mission.id).first(where: \.isLead)?.agentID
     let above: String? =
       if member.isLead {

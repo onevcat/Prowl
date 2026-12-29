@@ -355,14 +355,18 @@ final class AgentRecordBook {
   /// True when `agents resume` could start the agent of the record `id` again: its runtime has a resume
   /// form and Prowl knows its session. A dispatch of such an agent is interrupted, not gone, when it is lost.
   func canResume(_ id: String) -> Bool {
-    let record: Record?
     do {
-      record = try store?.agent(id: id)
+      return try checkResume(id)
     } catch {
       agentRecordLogger.warning("Could not read the record of an agent.", error: error)
       return false
     }
-    guard let record, record.sessionID != nil || pendingWrites.hasWrite(withPrefix: "session:" + id + ":"),
+  }
+
+  /// As `canResume`, for a caller that must not take a failed read for a session that cannot continue.
+  func checkResume(_ id: String) throws -> Bool {
+    guard let record = try store?.agent(id: id),
+      record.sessionID != nil || pendingWrites.hasWrite(withPrefix: "session:" + id + ":"),
       let runtime = AgentProfileRuntime(rawValue: record.runtime)
     else {
       return false

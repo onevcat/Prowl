@@ -192,6 +192,9 @@ final class MissionCommandTests: XCTestCase {
       """)
     XCTAssertTrue(
       OutputRenderer.missionStatusText(.init(missions: [mission(parent: "a9", isGone: true)])).contains(gone))
+    // `mission resume` refuses a closed Mission.
+    let closed = mission(parent: "a9", isGone: true, state: .closed)
+    XCTAssertFalse(OutputRenderer.missionStatusText(.init(missions: [closed])).contains("mission resume"))
   }
 
   private var resumedTree: MissionResumePayload {
@@ -356,9 +359,9 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: text).isValid)
   }
 
-  private func mission(parent: String?, isGone: Bool = false) -> MissionStatus {
+  private func mission(parent: String?, isGone: Bool = false, state: MissionState = .running) -> MissionStatus {
     MissionStatus(
-      id: "m1", name: "Work\u{1b}", state: .running, created: "2026-12-28T00:00:00.000Z",
+      id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
       worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent, isGone: isGone),
       seats: [.init(name: "lead", profileID: "x"), .init(name: "dev", profileID: "y")],
       members: [

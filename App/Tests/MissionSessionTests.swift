@@ -200,6 +200,18 @@ struct MissionSessionTests {
     #expect(try await team.reopen("dev-1", .new, from: lead).continued == [task])
   }
 
+  @Test func aWorktreeThatVanishesBeforeANewSessionGivesThePlaceBack() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let folder = URL(filePath: try #require(try team.store.mission(id: setup.mission)).worktree.path)
+    team.duringSettle = { try? FileManager.default.removeItem(at: folder) }
+    let launches = team.launches.count
+    #expect(await team.run(.assign(.init(target: "dev-1", session: .new)), from: lead).error != nil)
+    #expect(team.launches.count == launches)
+    #expect(try team.store.missionMembers(of: setup.mission).last?.state == .gone)
+  }
+
   @Test func aRuntimeWithoutAResumeKeepsTheTaskForANewSession() async throws {
     let setup = try await makeTeam(runtime: .pi)
     let (team, lead) = (setup.team, setup.lead)

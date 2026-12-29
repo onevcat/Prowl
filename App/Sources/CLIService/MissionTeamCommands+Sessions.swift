@@ -12,8 +12,8 @@ extension MissionTeamCommands {
     var agentID: @MainActor (UUID) -> String?
     /// `agents resume`, for a coordinator.
     var resumeAgent: @MainActor (AgentsResumeInput, CLICommandContext) async -> CommandResponse
-    /// The runtime has a resume form and Prowl knows the session.
-    var canResume: @MainActor (String) -> Bool
+    /// The runtime has a resume form and Prowl knows the session. A failed read is not a "no".
+    var canResume: @MainActor (String) throws -> Bool
     /// A resume opened a pane and waits for the agent there.
     var isResuming: @MainActor (String) -> Bool
     /// The last session did not lose its tasks completely yet.
@@ -95,11 +95,18 @@ extension MissionTeamCommands {
     }
   }
 
-  /// The last session of the member settled its tasks already.
+  /// The last session of the member settled its tasks already. A start that fails gives the place back.
   func startNew(
     _ member: MissionMember, of mission: MissionRecord, at place: MissionLaunch, agentID: String, task: NewTask? = nil
   ) async throws -> MissionAssignPayload {
-    var request = try launchRequest(for: member, of: mission)(place, .new(agentID: agentID))
+    var request: MissionLauncher.Request
+    do {
+      // Read again: the Profile or the worktree can go away while the last session ends.
+      request = try launchRequest(for: member, of: mission)(place, .new(agentID: agentID))
+    } catch {
+      store.release(place, pendingWrites: tasks.pendingWrites)
+      throw error
+    }
     if let task { request.task = { (try task.make(), body: task.prompt) } }
     let launched = try await launcher.launch(request)
     return MissionAssignPayload(

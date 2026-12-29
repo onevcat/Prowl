@@ -34,6 +34,14 @@ agent can name a Mission that it started, or one below that. A member that start
 4. Each Mission starts from the top down with `resumeTeam` of [035](035-close-and-reopen.md): the lead first, then its
    other members together. When the lead does not start, its Mission stays `interrupted`, and the Missions below it do
    not start. A different failure is only that of its member.
+5. **The store is read again at each step**, because a person can close a pane or a Mission while the command waits.
+   Before the Missions below start, their Mission must be open and its lead must have a pane. Otherwise their places go
+   back. At the end, a member whose pane closed is `failed` and not `resumed`. A late write about a failure or a new
+   session does nothing when the Mission is closed, or when the member has a later start.
+
+**A lead that starts by a different command holds its tree.** `mission assign lead --resume` can wait before its launch,
+and that launch can fail. The lead then has a place and no pane, so nothing else starts in its Mission or below it, also
+when the command names a Mission below. The command says to try again.
 
 A repeated command is safe. Prowl skips a live member, and joins a pane that still waits for its session. The result
 has one line for each member: resumed, new session, live, waiting, gone or failed, and why.
@@ -41,7 +49,8 @@ has one line for each member: resumed, new session, live, waiting, gone or faile
 ## A session that cannot continue
 
 Prowl decides this before the launch, from the record of the agent: the runtime has no resume form, or Prowl never
-knew the session.
+knew the session. When it cannot read the record, the command fails before it reserves a place: a failed read must not
+replace a session that can continue.
 
 - **With open work, the member gets a new session** and its card, tasks and items. Open work is also a question to
   answer and a submission to decide. The agents that gave the work get one item of the kind `member_new_session`, which

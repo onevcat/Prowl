@@ -245,6 +245,83 @@ struct MissionResumeTests {
     #expect(try results(await tree.resume().missions.first) == ["lead": .live, "dev-1": .resumed, "dev-2": .live])
   }
 
+  /// The person closes the pane of the lead while the resume waits for another member.
+  @Test func aLeadThatLeavesWhileTheOthersStartKeepsTheMissionsBelowItGone() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let dev = try tree.agentID("dev-1")
+    try team.restart()
+    team.duringResume = { id, _ in
+      if id == dev, let lead = try? team.pane(of: "lead", in: tree.mission) { team.close(lead) }
+    }
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .resumed, "dev-2": .resumed])
+    #expect(payload.missions[0].members[0].target == nil)
+    #expect(payload.missions[1].problem != nil && payload.missions[1].members.isEmpty)
+    #expect(try tree.states(tree.child).values.allSatisfy { $0 == .gone })
+    #expect(try team.store.missionPanesInUse() == 2)
+  }
+
+  @Test func aCloseDuringTheResumeIsNotUndone() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    // `dev-1` gets a new session, and the Mission closes while `dev-2` waits.
+    let dev = try tree.agentID("dev-2")
+    team.sessionless = [try tree.agentID("dev-1")]
+    try team.restart()
+    team.duringResume = { id, _ in
+      guard id == dev else { return }
+      #expect(throws: Never.self) {
+        try team.closer?.forceClose([tree.child, tree.mission].compactMap { try team.store.mission(id: $0) })
+      }
+    }
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .failed, "dev-2": .failed])
+    #expect(payload.missions[0].state == .closed && payload.missions[0].problem?.contains("closed") == true)
+    #expect(payload.missions[0].members.allSatisfy { $0.problem?.contains("prowl mission assign") == false })
+    #expect(payload.missions[1].members.isEmpty)
+    #expect(try team.store.mission(id: tree.mission)?.membersAtQuit.isEmpty == true)
+    #expect(try team.store.missionPanesInUse() == 0)
+    let kinds = try ["root", tree.agentID("lead")].flatMap { try team.store.unreadInbox(for: $0).map(\.kind) }
+    #expect(!kinds.contains(.memberGone) && !kinds.contains(.memberNewSession))
+  }
+
+  /// `assign lead --resume` waits before its launch, so the lead has a place and no pane.
+  @Test(arguments: [false, true])
+  func aLeadThatStartsWithoutAPaneHoldsItsTree(_ namesTheChild: Bool) async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.restart()
+    team.holdsPreparations = true
+    let input = MissionAssignInput(target: "lead", mission: tree.mission, session: .resume)
+    let first = await team.runToPreparation(.assign(input), from: team.person)
+    let launches = team.launches.count
+    let payload = try await tree.resume(namesTheChild ? tree.child : nil)
+    #expect(results(payload.missions.first) == ["lead": .waiting, "dev-1": .gone, "dev-2": .gone])
+    #expect(payload.missions[0].problem != nil && payload.missions[1].problem != nil)
+    #expect(team.launches.count == launches)
+    #expect(try team.store.missionPanesInUse() == 1)
+    team.holdsPreparations = false
+    team.finishPreparation(succeeds: false)
+    #expect(await first.value.error != nil)
+    #expect(try team.store.missionPanesInUse() == 0)
+    #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+  }
+
+  @Test func aRecordThatCannotBeReadStartsNothing() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.restart()
+    team.failsRecordReads = true
+    let launches = team.launches.count
+    #expect(await team.run(.resume(id: tree.mission), from: team.person).error != nil)
+    #expect(team.launches.count == launches && team.resumedCoordinators.isEmpty)
+    #expect(try team.store.missionPanesInUse() == 0)
+    team.failsRecordReads = false
+    #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+    #expect(try team.store.unreadInbox(for: tree.agentID("lead")).allSatisfy { $0.kind != .memberNewSession })
+  }
+
   @Test func anInterruptedTaskSaysThatItsMemberStartsAgain() async throws {
     let tree = try await Tree()
     let team = tree.team

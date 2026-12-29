@@ -91,7 +91,7 @@ extension MissionTeamCommands {
           name: member.name, result: .gone,
           problem: "It was gone before the last quit. The lead can start it: \(member.assignCommand) --resume")
       case .gone:
-        let canResume = sessions.canResume(agentID)
+        let canResume = try sessions.canResume(agentID)
         guard try canResume || store.hasOpenWork(agentID: agentID) else {
           branch.others[member.name] = .init(
             name: member.name, result: .gone,
@@ -107,7 +107,9 @@ extension MissionTeamCommands {
 
   /// No place is reserved for a team that cannot start.
   private func checkStart(of branch: inout Branch) throws {
-    if branch.mission.state != .completed, branch.others[MissionSeat.lead]?.result == .gone {
+    if try isLeadStarting(in: branch) {
+      stop(&branch, "The lead starts now because of a different command. Try again when it has a pane.")
+    } else if branch.mission.state != .completed, branch.others[MissionSeat.lead]?.result == .gone {
       stop(&branch, "The lead does not start, so no other member starts.")
     } else if !branch.seats.isEmpty {
       do {
@@ -116,6 +118,13 @@ extension MissionTeamCommands {
         stop(&branch, Self.failure(error).error.message)
       }
     }
+  }
+
+  /// A different command reserved the place of the lead, and its launch can still fail. No other member starts without
+  /// a pane of the lead.
+  private func isLeadStarting(in branch: Branch) throws -> Bool {
+    try branch.others[MissionSeat.lead] != nil
+      && store.missionMembers(of: branch.mission.id).contains { $0.isLead && $0.state == .starting }
   }
 
   private func stop(_ branch: inout Branch, _ reason: String) {
@@ -134,7 +143,9 @@ extension MissionTeamCommands {
 
   private struct BranchResult: Sendable {
     let missionID: String
-    let starts: [TeamStart]
+    var starts: [TeamStart]
+    /// The members of `starts`, in the same order.
+    var seats: [TeamSeat] = []
     let others: [String: MissionResumePayload.Member]
     let newSessions: Set<String>
     let problem: String?
@@ -149,11 +160,10 @@ extension MissionTeamCommands {
       others[seat.member.name] = .init(
         name: seat.member.name, result: .gone, problem: "The lead did not start, so no other member started.")
     }
-    let isStuck = starts.count < seats.count || starts.first?.target == nil && seats.first?.member.isLead == true
     let result = BranchResult(
-      missionID: branch.mission.id, starts: starts, others: others,
+      missionID: branch.mission.id, starts: starts, seats: seats, others: others,
       newSessions: Set(seats.filter(\.isNew).map(\.member.name)), problem: branch.problem)
-    guard !isStuck else {
+    guard canStartChildren(of: branch) else {
       // The plan reserved places in the Missions below.
       return [result]
         + branch.children.flatMap(\.all).map { child in
@@ -162,13 +172,22 @@ extension MissionTeamCommands {
           }
           return BranchResult(
             missionID: child.mission.id, starts: [], others: [:], newSessions: [],
-            problem: child.problem ?? "The lead of the Mission above it did not start.")
+            problem: child.problem ?? "The lead of the Mission above it is not there.")
         }
     }
     return [result]
       + (await together(
         branch.children.map { child in { await self.resume(child, places: places, context: context) } }
       ).flatMap(\.self))
+  }
+
+  /// Reads the store again: a person can close the Mission or its lead while the other members start.
+  private func canStartChildren(of branch: Branch) -> Bool {
+    guard !branch.blocksChildren, let mission = try? store.mission(id: branch.mission.id), mission.state != .closed
+    else { return false }
+    let needsLead = branch.seats.first?.member.isLead == true || branch.others[MissionSeat.lead] != nil
+    let lead = try? store.missionMembers(of: mission.id).first(where: \.isLead)
+    return !needsLead || lead?.state == .live
   }
 
   /// Tells the agents that wait for the member what they cannot see themselves.
@@ -178,14 +197,14 @@ extension MissionTeamCommands {
       tasks.pendingWrites.save(
         id: "mission-resume:" + member.id, onFailure: "Could not record a failed resume of a member."
       ) { [store] in
-        try store.resumeFailed(member, hadPane: seat.place.map(store.hadPane) ?? true)
+        try store.resumeFailed(member, at: seat.place)
       }
     } else if seat.isNew, start.failure == nil {
       let (member, continued) = (seat.member, start.continued)
       tasks.pendingWrites.save(
         id: "mission-new-session:" + member.id, onFailure: "Could not report the new session of a member."
       ) { [store] in
-        try store.memberHasNewSession(member, tasks: continued)
+        try store.memberHasNewSession(member, at: seat.place, tasks: continued)
       }
     }
   }
@@ -213,28 +232,36 @@ extension MissionTeamCommands {
   /// Nil for a completed Mission where nothing waits for a member.
   private func payload(_ result: BranchResult) throws -> MissionResumePayload.Mission? {
     guard let mission = try store.mission(id: result.missionID) else { return nil }
+    var result = result
+    try updatePanes(of: &result.starts, at: result.seats, in: mission.id)
     let members = try store.missionMembers(of: mission.id).compactMap { member in
-      result.starts.first { $0.member == member.name }.map { payload($0, of: member, in: result) }
-        ?? result.others[member.name]
+      result.starts.first { $0.member == member.name }
+        .map { payload($0, of: member, in: result, canRetry: mission.state != .closed) }
+        ?? result.others[member.name].map { other in
+          guard other.result == .live, member.isAway else { return other }
+          return .init(
+            name: member.name, result: .gone, problem: "Its pane closed or its agent ended during this command.")
+        }
     }
     guard mission.state != .completed || !members.isEmpty else { return nil }
     return .init(
       id: mission.id, name: mission.name, state: mission.state, parent: try .init(mission.parent, in: store),
-      members: members, problem: result.problem)
+      members: members,
+      problem: result.problem ?? (mission.state == .closed ? "The Mission was closed during this command." : nil))
   }
 
   private func payload(
-    _ start: TeamStart, of member: MissionMember, in result: BranchResult
+    _ start: TeamStart, of member: MissionMember, in result: BranchResult, canRetry: Bool
   ) -> MissionResumePayload.Member {
     let started: MissionResumePayload.Result = result.newSessions.contains(member.name) ? .newSession : .resumed
     guard let failure = start.failure else {
       return .init(name: member.name, result: started, target: start.target, continued: start.continued)
     }
     guard let target = start.target else {
+      let advice =
+        " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
       return .init(
-        name: member.name, result: .failed,
-        problem: failure.error.message
-          + " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new.")
+        name: member.name, result: .failed, problem: failure.error.message + (canRetry ? advice : ""))
     }
     // The agent can run although a later step failed.
     return .init(
