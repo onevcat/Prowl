@@ -53,12 +53,17 @@ struct CLICloseRules {
     }
     let status = Set(details.workflowSteps.map(\.runID)).sorted().map { "`prowl workflow status \($0)`" }
     let look = status.isEmpty ? "" : " Look with \(status.joined(separator: " or "))."
+    let wait =
+      steps.isEmpty && reasons == [.recentInput]
+      ? "Wait until the user confirms or cancels text that an input method composes. "
+        + "Try again 10 seconds after the last input there."
+      : "Wait until that ends, then try again."
     let reason = (steps + texts.filter { reasons.contains($0.0) }.map(\.1)).joined(separator: ", and ")
     return CommandFailure(
       CommandError(
         code: CLIErrorCode.closeProtected,
-        message: "Prowl did not close the \(resource): \(reason).\(look) Wait until that ends, then try again. "
-          + "Use --force only when nobody needs that work.",
+        message: "Prowl did not close the \(resource): \(reason).\(look) \(wait) "
+          + "Ask the user before you use --force.",
         details: try? RawJSON(encoding: details)))
   }
 }

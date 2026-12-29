@@ -33,6 +33,15 @@ struct CLICloseRulesTests {
     #expect(wait.lowerBound < force.lowerBound)
   }
 
+  @Test func aRefusalForInputSaysHowLongToWait() async throws {
+    let terminal = Terminal(.pane)
+    terminal.work.protectedPanes = [.init(id: "P1", tabID: "T1", reasons: [.recentInput])]
+    let message = try #require(await terminal.close().error).message
+    #expect(message.contains("confirms or cancels text"))
+    #expect(message.contains("Try again 10 seconds after the last input there. Ask the user before you use --force."))
+    #expect(!message.contains("Wait until that ends"))
+  }
+
   @Test func aResultThatNobodySawIsOnlyAWarning() async throws {
     let terminal = Terminal(.pane)
     terminal.work.unseenResultPaneIDs = ["P1"]

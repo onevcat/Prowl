@@ -37,7 +37,9 @@ the protection has no time limit: someone must confirm or cancel the text). With
   while the current step of a workflow run waits for a delivery from the agent in the
   pane, also when that agent is done and its result was viewed: Prowl cannot start each
   role again. A role that the run does not wait for now has no such protection. A command
-  in a shell pane that an agent made also counts as a command of that agent.
+  in a shell pane that an agent made also counts as a command of that agent. An agent
+  cannot close its own pane without `--force`: it works while its command runs. This is
+  intended, because the close would end that work.
 
 `--force` skips the check and must only be used after identifying the target. A tab is
 protected when one of its panes is. The old commands `pane close` and `tab close` have
