@@ -21,16 +21,16 @@ struct TerminalCloseProtectedPane: Equatable {
   let reasons: Set<TerminalCloseProtectionReason>
 }
 
-/// What an archive without a person closes in a worktree (docs-ai 013.003).
-struct TerminalArchiveCloseCheck: Equatable {
+/// What a close without a person ends: an archive from the CLI (docs-ai 013.003), or a close from an agent.
+struct TerminalUnattendedCloseCheck: Equatable {
   struct Pane: Equatable {
     let surfaceID: UUID
     let tabID: TerminalTabID
   }
 
-  /// The panes that the archive does not close without `--force`.
+  /// The panes that the command does not close without `--force`.
   var protectedPanes: [TerminalCloseProtectedPane] = []
-  /// The panes with an agent result that nobody saw in Prowl. They do not stop the archive:
+  /// The panes with an agent result that nobody saw in Prowl. They do not stop the command:
   /// a caller reads a result with `prowl read`, which does not mark it as seen.
   var unseenResultPanes: [Pane] = []
 }
@@ -49,7 +49,7 @@ enum TerminalCloseConfirmationPolicy {
   static let longRunningCommandThreshold: TimeInterval = 10
 
   /// `protectsUnseenResult` false: an agent that is done with a result that nobody saw is
-  /// not protected. Only an archive from the CLI uses it, because nobody there views panes.
+  /// not protected. Only a close without a person uses it, because nobody there views panes.
   static func decision(
     for candidates: [TerminalCloseProtectionCandidate],
     threshold: TimeInterval = Self.longRunningCommandThreshold,
