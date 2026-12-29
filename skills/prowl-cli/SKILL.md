@@ -224,6 +224,8 @@ To review successful answers, add `--gate dev=prowl.review-loop` to
 before the worker report. A decision question goes to the lead. Only a `clean` verdict with
 verified coverage allows acceptance without a reason. Otherwise retry, return the task with
 your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
+The gate keeps its role panes open while it needs attention and closes them when it ends.
+The member’s pane stays open.
 
 If `.data.gate.state` is `queued` or `running`, wait for its notice before deciding.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
@@ -361,9 +363,10 @@ prowl workflow status --json | jq '.data.activation'       # what this pane stil
 — then the run waits for the user, not for another `deliver`. A pane whose step moved on gets
 `STEP_NOT_EXPECTING`; a wrong token `TOKEN_INVALID`. A dispatch may stay open throughout a run.
 `task done` and `task fail` settle only the named task. If only the step is pending, `agents dispatch-complete` returns
-`WORKFLOW_DELIVERY_REQUIRED` with the delivery command. `prowl
-workflow cancel <run-id>` ends a run and keeps every pane and output; `status <run-id>` reads a
-run even after an app restart (`.data.source: record`).
+`WORKFLOW_DELIVERY_REQUIRED` with the delivery command.
+`prowl workflow cancel <run-id>` stops a run. Ordinary runs keep their panes and output.
+Only the task giver or the person can cancel a gate. The gate closes its own role panes.
+`prowl workflow status <run-id>` reads a run even after an app restart (`.data.source: record`).
 
 Create a fresh tab in a listed worktree:
 

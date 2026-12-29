@@ -153,7 +153,7 @@ public struct MissionStatusProgress: Codable, Sendable, Equatable {
 }
 
 /// A pane that a workflow run of a member opened. It counts for the limit of live panes until it closes or its
-/// agent ends, also after the end of the run.
+/// agent ends. Ordinary runs can leave panes open. Gates close their own role panes when they end.
 public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
   public let runID: String
   public let role: String

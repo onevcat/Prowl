@@ -1052,6 +1052,10 @@ struct WorkflowRunsFeatureTests {
     #expect(store.state.sessions[runID]?.boundSurfaceIDs == [Self.authorPane.surfaceID, second.surfaceID])
     #expect(store.state.paneOwners[first.surfaceID] == runID, "the pane the relaunch left stays owned")
     #expect(store.state.paneOwners[second.surfaceID] == runID)
+    #expect(store.state.transientGatePanes == (gated ? [first.surfaceID, second.surfaceID] : []))
+    var rebound = store.state
+    rebound.paneOwners[first.surfaceID] = UUID()
+    #expect(!rebound.transientGatePanes.contains(first.surfaceID))
     #expect(
       reservations.pending(for: store.state, isLive: { _ in true }).isEmpty,
       "admission no longer holds the pane the relaunch left, even while it lives")

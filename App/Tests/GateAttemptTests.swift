@@ -28,6 +28,12 @@ struct GateAttemptTests {
       """, [id])
   }
 
+  @Test func thePaneLimitExplainsGateCleanup() {
+    let message = MissionCommandHandler.failure(MissionRefusal.liveLimit).error.message
+    #expect(message.contains("Gates close their own role panes"))
+    #expect(message.contains("prowl mission status"))
+  }
+
   private func answer(_ id: String, success: Bool = true) async -> CommandError? {
     await team.run(TaskInput(action: success ? .done : .fail, id: id, assignment: 1, summary: "Report"), from: dev)
       .error

@@ -31,7 +31,11 @@ task with an answer, report a question to the next level, retry, or accept with 
 On completion, failure or cancellation, close the role panes this gate launched, including
 those from earlier launches of the same role. A pane now owned by another run stays open.
 Keep the member pane, any picked panes and all role panes while the run needs attention.
-This releases the Mission slots and restores space for the member’s next assignment.
+Closing the gate's panes releases slots and restores space for the member’s next assignment.
+
+When saving the terminal layout, omit splits still owned by an active gate if the tab
+also contains a regular pane. Otherwise a restart would restore an empty shell next to
+the member. Keep dedicated tabs and their selection. Saving never closes a live pane.
 
 ## While the workflow waits
 

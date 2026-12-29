@@ -581,6 +581,8 @@ To review successful answers, add `--gate dev=prowl.review-loop` to
 before the worker report. A decision question goes to the lead. Only a `clean` verdict with
 verified coverage allows acceptance without a reason. Otherwise retry, return the task with
 your feedback, or give `task accept` a nonempty `--reason` explaining your decision.
+The gate keeps its role panes open while it needs attention and closes them when it ends.
+The member’s pane stays open.
 
 In a Mission a successful answer can have a submit gate.
 For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
@@ -1518,9 +1520,9 @@ prowl workflow schema [--action] [--json]                          # workflow or
   toolbar success toast; background attention/completion also enters Notifications and focuses the
   relevant pane when selected. When that worktree is already being viewed, the existing active-
   surface notification preference decides whether external delivery stays quiet.
-- `cancel <run-id>` stops a live run: it stops advancing and injecting, abandons the pending
-  activation, keeps every pane and output, and reports the ended run. Attention states a run
-  reaches (an agent that went idle without delivering, a blocked or vanished pane, a
+- `cancel <run-id>` stops a live run, abandons the pending activation and reports the ended run.
+  Ordinary runs keep their panes and output. A gate closes its own role panes on cancellation.
+  Only the task giver or the person can cancel a gate. Attention states a run reaches (an agent that went idle without delivering, a blocked or vanished pane, a
   provisional delivery, a failed launch) are visible through `status` and the toolbar run panel.
 - `validate` prints every diagnostic as `path:line:column: error[code]: message` (warnings
   likewise) and ends with `OK <id> (<name>)` or `INVALID …`. Errors make the command fail

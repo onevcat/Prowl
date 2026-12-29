@@ -120,6 +120,15 @@ struct WorkflowRunsFeature {
       sessions.values.filter { !$0.run.status.isTerminal }
     }
 
+    /// Restoring these temporary splits as shells would take space from the member on every restart.
+    var transientGatePanes: Set<UUID> {
+      var panes = Set<UUID>()
+      for session in activeSessions where session.gate != nil {
+        panes.formUnion(session.gateRolePanes.filter { paneOwners[$0] == session.run.id })
+      }
+      return panes
+    }
+
     var recentlyFinishedSessions: [WorkflowRunSession] {
       recentlyFinishedRunIDs.compactMap { sessions[$0] }.filter { $0.run.status.isTerminal }
     }

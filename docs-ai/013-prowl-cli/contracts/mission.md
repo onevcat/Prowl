@@ -62,7 +62,8 @@ any state. Any caller can read.
   starts again now and continues it: do not give this work again. It is absent when the member did not come back.
 - `progress` has the `time` and the `text` of the last progress report. It is absent before the first one.
 - `workflow_panes` has the open panes of the workflow runs that a member started, and `member` is that member. Such a
-  pane counts for the limit of 20 live panes until it closes or its agent ends, also when its run ended or was cancelled.
+  pane counts for the limit of 20 live panes until it closes or its agent ends, even after an ordinary run ends.
+  A gate closes its own role panes on completion, failure or cancellation.
   It is `starting`, with no `pane_id`, or `live`.
 
 ## `prowl mission log <mission> [--after <sequence>] [--limit <count>]`

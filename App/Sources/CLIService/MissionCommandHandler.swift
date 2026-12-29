@@ -188,8 +188,9 @@ final class MissionCommandHandler: CommandHandler {
     case .liveLimit:
       CommandFailure(
         CLIErrorCode.missionLimit,
-        "All Missions together have \(MissionLimits.live) live panes, the maximum. This includes the panes of workflow "
-          + "roles, also after the end of their run. prowl mission status shows them. Close one that is not necessary.")
+        "All Missions together have \(MissionLimits.live) live panes, the maximum. This includes open workflow "
+          + "role panes. Gates close their own role panes when they end. "
+          + "Use prowl mission status to find a pane you can close.")
     case .parentNotDurable:
       CommandFailure(
         CLIErrorCode.missionParentNotDurable,

@@ -82,8 +82,9 @@ ordinary launch waits 1 second), and stops with an error when Prowl cannot add `
   the step stops for the person with `launch_failed`. The record of the pane has the run, the role and the member
   (`MissionWorkflowPane`), so a run leads back to its Mission. The record is valid only while the app runs: each start
   of the app removes these records, so a new version never reads the format of an old one.
-- The place ends when the pane closes or its agent ends, not when the run ends: the agent can still work. `mission status`
-  lists these panes (`workflow_panes`), and each error at the limit names that command.
+- The place ends when the pane closes or its agent ends, even after an ordinary run ends. A gate closes its own
+  role panes when it ends (041). `mission status` lists open panes (`workflow_panes`).
+  Each error at the limit names that command.
 - When the person starts the run, the role panes are panes of the person and take no place.
 
 ## Folder trust

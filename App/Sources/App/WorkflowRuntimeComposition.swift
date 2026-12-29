@@ -75,6 +75,7 @@ extension ProwlApp {
     terminalManager: WorktreeTerminalManager,
     storeBox: ProwlAppStoreBox
   ) -> WorkflowRuntimeInstallation {
+    terminalManager.transientLayoutPanes = { storeBox.store?.state.workflowRuns.transientGatePanes ?? [] }
     let bridge = makeWorkflowActivationBridge(terminalManager: terminalManager, storeBox: storeBox)
     let coordinatorBox = WorkflowCoordinatorBox()
     let reservations = WorkflowPaneReservations()
