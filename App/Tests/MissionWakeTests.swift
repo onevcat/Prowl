@@ -127,9 +127,9 @@ struct MissionWakeTests {
       for _ in 1...20 {
         try team.store.recordWake(in: mission, obligations: [obligation], agent: agent, at: .now)
       }
-      let text = try team.store.needsYou().first { $0.kind == .paused }?.text
+      let items = try team.store.needsYou()
       try team.store.setPaused(false, missionID: mission)
-      return text ?? ""
+      return items.first { $0.kind == .paused }?.text ?? ""
     }
     let old = try reason(nil, brief)
     #expect(old.contains("20 times in 1 minute without") && !old.contains("The last time"))
