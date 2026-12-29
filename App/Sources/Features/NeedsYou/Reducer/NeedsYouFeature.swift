@@ -16,6 +16,8 @@ struct NeedsYouFeature {
     var failures: [String: NeedsYouFailure] = [:]
     /// "Cancel Task" was clicked and needs a second step, because nobody can undo it.
     var confirming: Set<String> = []
+    /// The versions that took over the draft or the refused answer of an older version.
+    var renewed: Set<String> = []
 
     /// The answer went to nobody, and no answer is possible.
     func isLost(_ item: NeedsYouItem) -> Bool {
@@ -33,6 +35,18 @@ struct NeedsYouFeature {
       drafts[version] = nil
       failures[version] = nil
       confirming.remove(version)
+      renewed.remove(version)
+    }
+
+    /// One item has one row, so its new version takes the draft of the old one. The person must send it again.
+    fileprivate mutating func renew(_ item: NeedsYouItem) {
+      let old = items.filter { $0.id == item.id && $0.version != item.version && !sending.contains($0.version) }
+      for version in old.map(\.version) {
+        let draft = drafts[version]
+        if draft != nil || failures[version] == .changed { renewed.insert(item.version) }
+        remove(version)
+        if let draft, drafts[item.version] == nil { drafts[item.version] = draft }
+      }
     }
   }
 
@@ -60,6 +74,7 @@ struct NeedsYouFeature {
     Reduce { state, action in
       switch action {
       case .itemsChanged(let items):
+        for item in items { state.renew(item) }
         let open = Set(items.map(\.version))
         // The end of an item and the answer about it come in any order.
         let kept = state.items.filter { item in
@@ -74,6 +89,7 @@ struct NeedsYouFeature {
         state.drafts = state.drafts.filter { versions.contains($0.key) }
         state.failures = state.failures.filter { versions.contains($0.key) }
         state.confirming.formIntersection(open)
+        state.renewed.formIntersection(versions)
         return .none
 
       case .draftChanged(let version, let text):
@@ -102,6 +118,12 @@ struct NeedsYouFeature {
         guard state.items.contains(where: { $0.version == version }) else { return .none }
         if let failure {
           state.failures[version] = failure
+          // The new version came while the answer was on its way.
+          if let item = state.items.first(where: { $0.version == version }), state.ended.contains(version),
+            let new = state.items.first(where: { $0.id == item.id && !state.ended.contains($0.version) })
+          {
+            state.renew(new)
+          }
         } else {
           // The next list from the store has no such item. Until then nobody can answer it again.
           state.remove(version)
@@ -118,9 +140,9 @@ struct NeedsYouFeature {
         return .none
 
       case .openPaneTapped(let version):
-        guard let agentID = state.items.first(where: { $0.version == version })?.agentID else { return .none }
+        guard let item = state.items.first(where: { $0.version == version }) else { return .none }
         return .run { send in
-          guard let pane = await terminalClient.agentPane(agentID) else { return }
+          guard let pane = await terminalClient.pane(of: item) else { return }
           await send(.delegate(.openPane(pane)))
         }
 

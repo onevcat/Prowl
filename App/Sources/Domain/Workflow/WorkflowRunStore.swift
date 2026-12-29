@@ -92,6 +92,9 @@ nonisolated struct WorkflowRunRecord: Codable, Equatable, Sendable {
     let ordinal: Int?
     /// Issue codes of a provisional delivery (`delivery_issues` only).
     let issues: [String]?
+
+    /// The pane of the role shows a prompt.
+    var isPrompt: Bool { ["needs_input", "blocked", "injection_failed:role_blocked"].contains(reason) }
   }
 
   struct Status: Codable, Equatable, Sendable {

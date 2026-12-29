@@ -72,6 +72,11 @@ extension CoordinationStore {
     try gates("mission = ? AND state IN ('queued','running') ORDER BY position", [mission])
   }
 
+  /// The running gates whose workflow waits for the person.
+  func gatesWithAttention() throws -> [GateAttempt] {
+    try gates("state = 'running' AND notice != '' ORDER BY position", [])
+  }
+
   func readyGates() throws -> [GateAttempt] {
     try gates(
       """

@@ -49,12 +49,15 @@ final class NeedsYouList {
       if let known {
         // An item of a paused Mission stays unknown, so the read after the pause gives its reminder.
         new = try current.filter { try !known.contains($0.version) && !store.holdsReminder(of: $0) }
+      } else {
+        // A reopen shows an old pause again, and the person already knows it.
+        known = try Set((current + store.pausesForThePerson(isClosed: true)).map(\.version))
       }
     } catch {
       needsYouLogger.warning("Could not read the items for the person.", error: error)
       return
     }
-    known = (known ?? Set(current.map(\.version))).union(new.map(\.version))
+    known?.formUnion(new.map(\.version))
     guard current != items || !new.isEmpty else { return }
     items = current
     changed(current, new)
@@ -84,6 +87,16 @@ final class NeedsYouList {
           action: action, id: task.id, assignment: task.assignment, submission: task.submission, reason: reason,
           attempt: attempt),
         subject)
+    case .continueMission(let mission, let pause):
+      guard let store else { return .other }
+      do {
+        // A late click must not end a different pause.
+        guard try store.pausesForThePerson().contains(where: { $0.id == pause }) else { return .changed }
+        try store.setPaused(false, missionID: mission)
+        return nil
+      } catch {
+        return NeedsYouFailure(error)
+      }
     case .recover(let mission, let event, let recovery):
       guard let store else { return .other }
       do {

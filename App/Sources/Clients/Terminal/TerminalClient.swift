@@ -33,6 +33,8 @@ struct TerminalClient {
   var answerNeedsYou: @MainActor @Sendable (NeedsYouDecision) async -> NeedsYouFailure? = { _ in .other }
   /// The open pane of an agent record (by ID), or its last pane when the agent ended and the pane is still open.
   var agentPane: @MainActor @Sendable (String) -> AgentPane? = { _ in nil }
+  /// Nil when the pane is not open.
+  var openPane: @MainActor @Sendable (UUID) -> AgentPane? = { _ in nil }
   /// The person saw the end of a Mission.
   var markMissionSeen: @MainActor @Sendable (String) -> Void = { _ in }
 
@@ -175,6 +177,13 @@ extension TerminalClient: DependencyKey {
     markNotificationRead: { _, _ in },
     markNotificationsReadForSurface: { _, _ in }
   )
+}
+
+extension TerminalClient {
+  /// The pane that needs the person, or the one of the agent when that pane is closed.
+  @MainActor func pane(of item: NeedsYouItem) -> AgentPane? {
+    item.surfaceID.flatMap(openPane) ?? item.agentID.flatMap(agentPane)
+  }
 }
 
 extension DependencyValues {

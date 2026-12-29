@@ -66,16 +66,7 @@ extension CoordinationStore {
         return .init(
           asker: try party(row[0]), receiver: try party(row[1]), returned: isReturnLimit ? try returned(row[3]) : nil)
       },
-      items: try needsYou.compactMap { item in
-        switch item.kind {
-        case .question(.judgment): .question(item.id, from: try party(item.agentID))
-        case .question(.approval): .approval(item.id, from: try party(item.agentID))
-        case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
-        case .result: .result
-        // The Mission itself says that its lead is gone.
-        case .leadGone: nil
-        }
-      },
+      items: try needsYou.compactMap { try fact(of: $0, party: party, returned: returned) },
       gateAttention: try gates.first { gate in
         guard let run = gate.run else { return false }
         return try workflowRun(id: run)?.state == "needs_attention"
@@ -133,6 +124,20 @@ extension CoordinationStore {
     case "mission.reopened": .reopen
     case "mission.resume_failed": .resume
     default: .quit
+    }
+  }
+
+  private func fact(
+    of item: NeedsYouItem, party: (String?) throws -> MissionSummary.Party,
+    returned: (String) throws -> MissionFacts.ReturnedTask
+  ) throws -> MissionFacts.Item? {
+    switch item.kind {
+    case .question(.judgment): .question(item.id, from: try party(item.agentID))
+    case .question(.approval): .approval(item.id, from: try party(item.agentID))
+    case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
+    case .result: .result
+    // The facts have the state of the lead, the gate and the pause.
+    case .leadGone, .gate, .paused: nil
     }
   }
 

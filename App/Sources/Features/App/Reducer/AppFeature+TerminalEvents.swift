@@ -184,13 +184,15 @@ extension AppFeature {
     case .needsYouChanged(let items, let new):
       return .merge(
         [.send(.needsYou(.itemsChanged(items)))]
-          + new.map { attentionEffect($0.notification, agentID: $0.agentID, state: state) })
+          + new.map { item in
+            attentionEffect(item.notification, state: state) { terminalClient.pane(of: item) }
+          })
 
     case .missionsChanged(let rows):
       return .send(.repositories(.missions(.rowsChanged(rows))))
 
     case .missionNotice(let notice):
-      return attentionEffect(notice.notification, agentID: notice.agentID, state: state)
+      return attentionEffect(notice.notification, state: state) { notice.agentID.flatMap(terminalClient.agentPane) }
 
     case .remoteAgentConsentNeeded(let worktreeID, let surfaceID, let destination):
       return reduceRemoteAgentConsentNeeded(
@@ -259,13 +261,14 @@ extension AppFeature {
     return .merge(effects)
   }
 
-  /// A Mission needs the person. A click on the banner opens the pane of the agent.
+  /// A Mission needs the person. A click on the banner opens the pane.
   func attentionEffect(
-    _ notification: (title: String, body: String), agentID: String?, state: State
+    _ notification: (title: String, body: String), state: State,
+    pane: @escaping @MainActor @Sendable () -> AgentPane?
   ) -> Effect<Action> {
     let (title, body) = notification
     return attentionEffect(state: state) {
-      let pane = agentID.flatMap(terminalClient.agentPane)
+      let pane = pane()
       await systemNotificationClient.send(title, body, pane?.worktreeID, pane?.surfaceID)
     }
   }

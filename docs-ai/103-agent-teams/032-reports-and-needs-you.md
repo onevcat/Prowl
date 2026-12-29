@@ -90,8 +90,11 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
   For a question about the return limit this includes the ID of the question: the giver can withdraw it and ask again
   about the same submission for a different reason.
   When a gate checked the submission ([040](040-gate-attempts.md)), it includes the gate attempt too. While a new attempt
-  waits or runs, nobody can decide, so the question is not in the list. After the attempt it is there as a new item,
+  waits or runs, nobody can decide, so the question is not in the list. After the attempt it is there as a new version,
   with one new notification.
+- **One item has one row.** The new version of an item takes the draft of the old one. The row says what changed, for
+  example the number of the gate attempt, and that nothing was sent. The person must send the text again. A question
+  about "Cancel Task" ends. Only an item that ended for good keeps its old row until "Dismiss".
 - The answers about a task use the handler of `prowl task`, and a text has the limits of `prowl message`, thus the same
   checks apply.
 - `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not
@@ -108,6 +111,14 @@ the task, from its own pane, and for the person. Outside Missions it stays as it
   agent. The items of the last launch give none: the bell shows them.
 - An item of a paused Mission is in the list, but its notification waits for the end of the pause
   ([038](038-mission-pause.md)). An item that the person settles during the pause gives none.
+- **A gate that waits for the person is an item**, one for each stop of its workflow, and with the reason of
+  [041](041-gate-verdicts.md). It has no text field. "Open Pane" goes to the pane of the role, or to the pane of the
+  member when that one is closed. Retry stays in the workflow panel. The item ends when the workflow continues or the
+  gate ends.
+- **An automatic pause is an item**, also for a Mission that an agent started, because only the person can end it
+  ([038](038-mission-pause.md)). It says how often Prowl woke the agents, in what time, and who woke whom last.
+  "Continue Mission" ends the pause. The same pause gives no second notification after a restart or a reopen.
+- `prowl mission status` does not list these two items in `needs_you`. It has its own fields for the gate and the pause.
 - One event is a notice and not an item, because no answer settles it: the lead stopped again after its reminder with
   no result.
 - **A lead that is gone is an item**, for a Mission that the person started. Without its lead the Mission stands still,

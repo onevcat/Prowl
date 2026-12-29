@@ -74,7 +74,7 @@ final class MissionList {
       prompts = current.prompts
       // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
       for row in current {
-        for prompt in row.prompts { prompted(row, prompt) }
+        for prompt in row.prompts where try !store.holdsPromptReminder(in: prompt.surfaceID) { prompted(row, prompt) }
       }
       guard isChanged else { return }
       changed(current)

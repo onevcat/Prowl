@@ -1393,7 +1393,7 @@ nonisolated struct WorkflowRunMachine {
     case .injectionFailed(.roleBusy):
       return "\(subject) is busy."
     case .injectionFailed(.roleBlocked):
-      return "The line could not be typed: \(subject) is blocked."
+      return "The line could not be typed, because \(subject) showed a prompt."
     case .injectionFailed(.surfaceMissing):
       return "The line could not be typed: \(subject)'s pane is gone."
     case .injectionFailed(.insertFailed):

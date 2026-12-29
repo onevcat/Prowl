@@ -33,7 +33,8 @@ extension CoordinationStore {
     var places: [MissionMemberPlace] = []
     try database.transaction {
       try setState(state, of: mission.id, event: "reopened", actor: actor)
-      try resetWakes(in: mission.id)
+      // The person must still see why Prowl paused it. The end of the pause starts a new window.
+      if !pauses.automatic.contains(mission.id) { try resetWakes(in: mission.id) }
       let launches = try insertPlaces(members.map { .relaunch(memberID: $0.id) }, in: mission)
       places = zip(members, launches).map(MissionMemberPlace.init)
       guard let record = try self.mission(id: mission.id) else { throw MissionRefusal.notFound }

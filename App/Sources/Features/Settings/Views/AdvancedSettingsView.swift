@@ -2,6 +2,7 @@ import ComposableArchitecture
 import SwiftUI
 
 struct AdvancedSettingsView: View {
+  @AppStorage(FeatureFlags.missionsKey) private var missionsEnabled = false
   @Bindable var store: StoreOf<SettingsFeature>
 
   var body: some View {
@@ -20,6 +21,14 @@ struct AdvancedSettingsView: View {
           Text("Requires app restart.")
         }
         .help("Share anonymous crash reports with Prowl (requires restart)")
+      }
+
+      Section("Experiments") {
+        Toggle(isOn: $missionsEnabled) {
+          Text("Enable Missions")
+          Text("Open Missions keep their worktrees even if you turn this off.")
+          Text("Requires app restart.")
+        }
       }
     }
     .formStyle(.grouped)

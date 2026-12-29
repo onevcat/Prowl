@@ -728,7 +728,7 @@ final class HeldMessageQueue {
       id: "wake:" + UUID().uuidString, onFailure: "Could not record an automatic wake.", retry: .afterAnyFailure
     ) {
       guard let member = try store.missionMember(agentID: agentID) else { return }
-      try store.recordWake(in: member.missionID, obligations: obligations, at: time)
+      try store.recordWake(in: member.missionID, obligations: obligations, agent: agentID, at: time)
     }
   }
 
