@@ -761,6 +761,10 @@ enum OutputRenderer {
       if let summary = mission.summary {
         let state = summary.state.rawValue.replacingOccurrences(of: "_", with: " ")
         lines.append("  \(state)\(summary.seen == false ? " (not seen)" : ""): \(summary.reason)")
+        // The line about a parent that is gone has the same command.
+        if mission.state == .interrupted, summary.state == .problem, mission.parent.gone != true {
+          lines.append("  To bring back its sessions: prowl mission resume \(mission.id)")
+        }
       }
       lines += mission.needsYou.map { need in
         "  waits for the person: \(need.kind.rawValue.replacingOccurrences(of: "_", with: " ")) \(need.id)"
@@ -954,6 +958,9 @@ enum OutputRenderer {
     }
     if command == "worktree.create" || command == "worktree.archive" || command == "worktree.list" {
       return (lines + worktreeErrorDetailLines(error)).joined(separator: "\n")
+    }
+    if command == "mission.resume", let details = try? error.details?.decode(as: MissionResumePayload.self) {
+      return (lines + [missionResumeText(details)]).joined(separator: "\n")
     }
     if command == "agents.resume", let details = try? error.details?.decode(as: AgentsResumeErrorDetails.self) {
       if let reason = details.reason { lines.append("  reason: \(reason)") }

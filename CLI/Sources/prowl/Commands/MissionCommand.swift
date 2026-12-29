@@ -270,6 +270,13 @@ struct MissionCommand: ParsableCommand {
     @OptionGroup var options: GlobalOptions
 
     func run() throws {
+      // An agent can stop at a prompt in its pane, and then the command waits for minutes.
+      let notice = DispatchWorkItem {
+        FileHandle.standardError.write(
+          Data("Prowl waits for the sessions to continue. If a pane shows a prompt, answer it there.\n".utf8))
+      }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: notice)
+      defer { notice.cancel() }
       try MissionCommand.execute(.resume(id: id), options: options)
     }
   }

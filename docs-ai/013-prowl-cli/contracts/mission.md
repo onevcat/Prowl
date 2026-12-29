@@ -334,7 +334,10 @@ before those below it, and in each Mission the lead starts first.
 - `parent.gone` is `true` when the parent agent has no session. Results and questions wait for it. The person can decide
   on a result with `prowl task accept` or `prowl task return`. `mission status` has the same field.
 
-The command succeeds also when a member did not start, so read `result`.
+The command succeeds also when a member did not start, or a different Mission of the tree, so read `result`. It fails
+when the named Mission has no lead with a pane at the end (`MISSION_MEMBER_UNAVAILABLE`), or was closed during the
+command (`MISSION_STATE_CONFLICT`). `error.details` then has the object above. A lead that opened its pane and lost it
+leaves the Mission `interrupted`. A completed Mission needs a lead only when a Mission below it is not completed.
 
 ## `prowl mission card`
 

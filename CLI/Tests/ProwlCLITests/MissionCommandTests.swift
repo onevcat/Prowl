@@ -199,6 +199,24 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertFalse(OutputRenderer.missionStatusText(.init(missions: [closed])).contains("mission resume"))
   }
 
+  func testAFailedResumeShowsTheWholeResult() throws {
+    let error = CommandError(code: "X", message: "No lead.", details: try RawJSON(encoding: resumedTree))
+    XCTAssertEqual(
+      OutputRenderer.errorText(error, command: "mission.resume"),
+      "error [X]: No lead.\n" + OutputRenderer.missionResumeText(resumedTree))
+  }
+
+  func testAnInterruptedMissionNamesTheCommand() {
+    func text(_ summary: MissionSummaryState, isGone: Bool = false) -> String {
+      let mission = mission(parent: "a9", isGone: isGone, state: .interrupted, summary: summary)
+      return OutputRenderer.missionStatusText(.init(missions: [mission]))
+    }
+    XCTAssertTrue(text(.problem).contains("To bring back its sessions: prowl mission resume m1"))
+    // Its lead starts already.
+    XCTAssertFalse(text(.running).contains("mission resume"))
+    XCTAssertEqual(text(.problem, isGone: true).components(separatedBy: "mission resume").count, 2)
+  }
+
   private var resumedTree: MissionResumePayload {
     .init(
       mission: "m1", coordinator: .init(agentID: "a9", result: .failed, problem: "No session"),
@@ -361,7 +379,9 @@ final class MissionCommandTests: XCTestCase {
     XCTAssertTrue(try schema.validate(instance: text).isValid)
   }
 
-  private func mission(parent: String?, isGone: Bool = false, state: MissionState = .running) -> MissionStatus {
+  private func mission(
+    parent: String?, isGone: Bool = false, state: MissionState = .running, summary: MissionSummaryState = .needsYou
+  ) -> MissionStatus {
     MissionStatus(
       id: "m1", name: "Work\u{1b}", state: state, created: "2026-12-28T00:00:00.000Z",
       worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"), parent: .init(agentID: parent, isGone: isGone),
@@ -382,7 +402,7 @@ final class MissionCommandTests: XCTestCase {
         .init(runID: "r1", role: "reviewer", member: "dev-1", state: .live, paneID: "p2"),
         .init(runID: "r2", role: "reviewer", member: nil, state: .starting, paneID: nil),
       ],
-      summary: .init(state: .needsYou, reason: "The lead asks for your approval."),
+      summary: .init(state: summary, reason: "The lead asks for your approval."),
       needsYou: [.init(kind: .approval, id: "q1", member: "lead", task: "b1", time: "2026-12-28T00:00:00.000Z")])
   }
 

@@ -30,7 +30,11 @@ extension MissionTeamCommands {
         CLIErrorCode.missionNotPermitted,
         "Only the agent that started this Mission or one above it, or the person, resumes it.")
     }
-    guard mission.state != .starting, mission.state != .closed else { throw MissionRefusal.wrongState(mission.state) }
+    guard mission.state != .closed else {
+      throw CommandFailure(
+        CLIErrorCode.missionStateConflict, "The Mission is closed. Open it again with prowl mission reopen \(id).")
+    }
+    guard mission.state != .starting else { throw MissionRefusal.wrongState(mission.state) }
 
     // No suspension until all places are reserved.
     let tree = try store.resumeTree(of: mission)
@@ -49,9 +53,29 @@ extension MissionTeamCommands {
     let results = await together(
       branches.map { branch in { await self.resume(branch, places: places, context: context) } }
     ).flatMap(\.self)
-    return MissionResumePayload(
+    let payload = MissionResumePayload(
       mission: id, coordinator: coordinator, missions: try results.compactMap(payload),
       warnings: results.flatMap(\.starts).flatMap(\.warnings))
+    try requireLead(in: payload)
+    return payload
+  }
+
+  /// The command fails when the Mission that the caller named has no lead at the end. The error has the whole result,
+  /// because other Missions and members can run. Without a lead that has to be there, a completed Mission is as before.
+  private func requireLead(in payload: MissionResumePayload) throws {
+    guard let mission = try store.mission(id: payload.mission) else { throw MissionRefusal.notFound }
+    let result = payload.missions.first { $0.id == mission.id }
+    let isExpected = mission.state != .completed || result?.members.contains { $0.name == MissionSeat.lead } == true
+    let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
+    guard mission.state == .closed || isExpected && lead?.state != .live else { return }
+    let isClosed = mission.state == .closed
+    throw CommandFailure(
+      CommandError(
+        code: isClosed ? CLIErrorCode.missionStateConflict : CLIErrorCode.missionMemberUnavailable,
+        message: isClosed
+          ? "The Mission \(mission.id) was closed during this command."
+          : "The Mission \(mission.id) has no lead, so its work does not continue.",
+        details: try RawJSON(encoding: payload)))
   }
 
   // MARK: - Plan
@@ -155,6 +179,7 @@ extension MissionTeamCommands {
     let seats = branch.seats.map { TeamSeat(member: $0.member, place: places[$0.member.id], isNew: $0.isNew) }
     let starts = await resumeTeam(seats, of: branch.mission, context: context)
     for (seat, start) in zip(seats, starts) { settle(seat, start) }
+    endResume(of: seats)
     var others = branch.others
     for seat in seats.dropFirst(starts.count) {
       others[seat.member.name] = .init(
@@ -188,6 +213,15 @@ extension MissionTeamCommands {
     let needsLead = branch.seats.first?.member.isLead == true || branch.others[MissionSeat.lead] != nil
     let lead = try? store.missionMembers(of: mission.id).first(where: \.isLead)
     return !needsLead || lead?.state == .live
+  }
+
+  private func endResume(of seats: [TeamSeat]) {
+    guard let lead = seats.first, lead.member.isLead else { return }
+    tasks.pendingWrites.save(
+      id: "mission-resume-end:" + lead.member.missionID, onFailure: "Could not record the failed resume of a Mission."
+    ) { [store] in
+      try store.endResume(ofLead: lead.member, at: lead.launchID)
+    }
   }
 
   /// Tells the agents that wait for the member what they cannot see themselves.
@@ -231,6 +265,8 @@ extension MissionTeamCommands {
 
   /// Nil for a completed Mission where nothing waits for a member.
   private func payload(_ result: BranchResult) throws -> MissionResumePayload.Mission? {
+    // The lead can also leave while the Missions below start.
+    endResume(of: result.seats)
     guard let mission = try store.mission(id: result.missionID) else { return nil }
     var result = result
     try updatePanes(of: &result.starts, at: result.seats, in: mission.id)

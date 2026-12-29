@@ -39,6 +39,16 @@ agent can name a Mission that it started, or one below that. A member that start
    back. At the end, a member whose pane closed is `failed` and not `resumed`. A late write about a failure or a new
    session does nothing when the Mission is closed, or when the member has a later start.
 
+**The Mission that the caller named needs its lead.** When that lead has no pane at the end, or the Mission is closed,
+the command fails, and the error has the whole result. A failure in a different Mission of the tree is only in the
+result. When the pane of a lead opened and closed again during the command, its Mission is `interrupted` again, as after
+a reopen, and the log has `mission.resume_failed`.
+
+**A lead with a pane has started, also when Prowl did not confirm its session.** The usual cause is a prompt at the
+start, for example about an update. The members and the Missions below start all the same: they have their own tasks, the
+person answers the prompt in the pane, and the lead then reads what happened. To hold them would need one more command
+for each level of the tree. When the command waits longer than five seconds, it says so on the standard error.
+
 **A lead that starts by a different command holds its tree.** `mission assign lead --resume` can wait before its launch,
 and that launch can fail. The lead then has a place and no pane, so nothing else starts in its Mission or below it, also
 when the command names a Mission below. The command says to try again.

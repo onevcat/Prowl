@@ -58,6 +58,16 @@ extension CoordinationStore {
     try send(notices, actor: Self.actor) { try keepForResume([member.id], of: member.missionID) }
   }
 
+  /// The pane of the lead opened and closed again before the end of the resume, so the Mission is `interrupted` again.
+  /// A later start of the lead belongs to a different command.
+  func endResume(ofLead lead: MissionMember, at launchID: String?) throws {
+    guard let current = try missionMembers(of: lead.missionID).first(where: { $0.id == lead.id }),
+      current.isAway, current.launchID == launchID, let mission = try mission(id: lead.missionID),
+      mission.state == .running
+    else { return }
+    try endFailedReopen(of: mission.id, event: "resume_failed", actor: Self.actor)
+  }
+
   /// Tells the agents that gave work to the member that its new session does not know what the last one learned.
   func memberHasNewSession(_ member: MissionMember, at launch: MissionLaunch?, tasks: [String]) throws {
     // As for a failure, the session can be over when this write runs.

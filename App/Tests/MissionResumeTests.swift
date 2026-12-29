@@ -37,6 +37,17 @@ struct MissionResumeTests {
       return payload
     }
 
+    /// The named Mission has no lead at the end. The error has the whole result.
+    @MainActor
+    func failedResume(
+      _ id: String? = nil, code: String = CLIErrorCode.missionMemberUnavailable
+    ) async throws -> MissionResumePayload {
+      let error = try #require(await team.run(.resume(id: id ?? mission), from: team.person).error)
+      #expect(error.code == code)
+      await team.queue.flushAll()
+      return try #require(error.details).decode(as: MissionResumePayload.self)
+    }
+
     @MainActor
     func agentID(_ name: String, in id: String? = nil) throws -> String {
       try #require(try team.store.missionMembers(of: id ?? mission).first { $0.name == name }?.agentID)
@@ -189,7 +200,8 @@ struct MissionResumeTests {
     team.sessionless = ["lead"]
     try team.restart()
     let launches = team.launches.count
-    let payload = try await team.run(.resume(id: mission), from: team.person).get(MissionResumePayload.self)
+    let error = try #require(await team.run(.resume(id: mission), from: team.person).error)
+    let payload = try #require(error.details).decode(as: MissionResumePayload.self)
     #expect(payload.missions.first?.members.first?.result == .gone && payload.missions.first?.problem != nil)
     #expect(team.launches.count == launches)
     #expect(try team.store.mission(id: mission)?.state == .interrupted)
@@ -217,7 +229,7 @@ struct MissionResumeTests {
     let team = tree.team
     team.failingResumes = [try tree.agentID("lead")]
     try team.restart()
-    let payload = try await tree.resume()
+    let payload = try await tree.failedResume()
     #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .gone, "dev-2": .gone])
     #expect(payload.missions[1].problem != nil && payload.missions[1].members.isEmpty)
     #expect(try tree.state() == .interrupted && tree.state(tree.child) == .interrupted)
@@ -245,6 +257,23 @@ struct MissionResumeTests {
     #expect(try results(await tree.resume().missions.first) == ["lead": .live, "dev-1": .resumed, "dev-2": .live])
   }
 
+  @Test func aLeadThatClosesBeforeItsSessionLeavesTheMissionInterrupted() async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let lead = try tree.agentID("lead")
+    try team.restart()
+    team.duringResume = { id, pane in if id == lead { team.close(pane) } }
+    let payload = try await tree.failedResume()
+    #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .gone, "dev-2": .gone])
+    #expect(payload.missions[0].state == .interrupted)
+    #expect(try tree.state() == .interrupted && tree.state(tree.child) == .interrupted)
+    #expect(try team.log(tree.mission).last { $0.hasPrefix("mission.") } == "mission.resume_failed")
+    #expect(try team.store.missionPanesInUse() == 0)
+    team.duringResume = { _, _ in }
+    #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
+    #expect(try tree.state() == .running)
+  }
+
   /// The person closes the pane of the lead while the resume waits for another member.
   @Test func aLeadThatLeavesWhileTheOthersStartKeepsTheMissionsBelowItGone() async throws {
     let tree = try await Tree()
@@ -254,8 +283,9 @@ struct MissionResumeTests {
     team.duringResume = { id, _ in
       if id == dev, let lead = try? team.pane(of: "lead", in: tree.mission) { team.close(lead) }
     }
-    let payload = try await tree.resume()
+    let payload = try await tree.failedResume()
     #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .resumed, "dev-2": .resumed])
+    #expect(try tree.state() == .interrupted)
     #expect(payload.missions[0].members[0].target == nil)
     #expect(payload.missions[1].problem != nil && payload.missions[1].members.isEmpty)
     #expect(try tree.states(tree.child).values.allSatisfy { $0 == .gone })
@@ -275,12 +305,16 @@ struct MissionResumeTests {
         try team.closer?.forceClose([tree.child, tree.mission].compactMap { try team.store.mission(id: $0) })
       }
     }
-    let payload = try await tree.resume()
+    let payload = try await tree.failedResume(code: CLIErrorCode.missionStateConflict)
     #expect(results(payload.missions.first) == ["lead": .failed, "dev-1": .failed, "dev-2": .failed])
     #expect(payload.missions[0].state == .closed && payload.missions[0].problem?.contains("closed") == true)
     #expect(payload.missions[0].members.allSatisfy { $0.problem?.contains("prowl mission assign") == false })
     #expect(payload.missions[1].members.isEmpty)
-    #expect(try team.store.mission(id: tree.mission)?.membersAtQuit.isEmpty == true)
+    for id in [tree.mission, tree.child] {
+      #expect(try team.store.mission(id: id)?.membersAtQuit.isEmpty == true)
+    }
+    let refusal = await team.run(.resume(id: tree.mission), from: team.person).error
+    #expect(refusal?.message.contains("prowl mission reopen \(tree.mission)") == true)
     #expect(try team.store.missionPanesInUse() == 0)
     let kinds = try ["root", tree.agentID("lead")].flatMap { try team.store.unreadInbox(for: $0).map(\.kind) }
     #expect(!kinds.contains(.memberGone) && !kinds.contains(.memberNewSession))
@@ -296,7 +330,7 @@ struct MissionResumeTests {
     let input = MissionAssignInput(target: "lead", mission: tree.mission, session: .resume)
     let first = await team.runToPreparation(.assign(input), from: team.person)
     let launches = team.launches.count
-    let payload = try await tree.resume(namesTheChild ? tree.child : nil)
+    let payload = try await tree.failedResume(namesTheChild ? tree.child : nil)
     #expect(results(payload.missions.first) == ["lead": .waiting, "dev-1": .gone, "dev-2": .gone])
     #expect(payload.missions[0].problem != nil && payload.missions[1].problem != nil)
     #expect(team.launches.count == launches)
