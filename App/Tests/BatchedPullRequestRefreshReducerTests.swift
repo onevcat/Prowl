@@ -354,6 +354,114 @@ struct BatchedPullRequestRefreshReducerTests {
     #expect(store.state.pullRequestRefreshForcedWorktreeIDs == [context.featureWorktree.id])
   }
 
+  @Test func aBranchWithoutAnAnswerFromGitlabSaysSoUntilTheNextAnswer() async {
+    let context = makeContext()
+    let host = "git.example.com"
+    var initialState = context.state
+    initialState.worktreeInfoByID[context.featureWorktree.id] = WorktreeInfoEntry(pullRequest: makePullRequestFixture())
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date.now = refreshDate
+      $0.pullRequestRefreshCoordinator = .unimplemented
+    }
+    store.exhaustivity = .off
+    func info(_ worktree: Worktree) -> WorktreeInfoEntry? { store.state.worktreeInfoByID[worktree.id] }
+    func receive(_ outcome: PullRequestRefreshCoordinator.Outcome) async {
+      await store.send(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
+      await store.finish()
+      await store.skipReceivedActions(strict: false)
+    }
+
+    await receive(
+      .failed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "slow",
+        uncheckedGitlabHost: host))
+    // The old state stays and the row can say that it is old. The other branch does not look like one with no request.
+    #expect(info(context.featureWorktree)?.pullRequest != nil)
+    #expect(info(context.featureWorktree)?.uncheckedGitlabHost == host)
+    #expect(info(context.mainWorktree)?.pullRequest == nil)
+    #expect(info(context.mainWorktree)?.uncheckedGitlabHost == host)
+
+    // One remote answered with a merge request, and a different one did not answer.
+    await receive(
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs,
+        prsByBranch: ["feature": makePullRequestFixture()], confirmedNoPrBranches: [], isPartial: true,
+        uncheckedGitlabHost: host))
+    #expect(info(context.featureWorktree)?.uncheckedGitlabHost == nil)
+    #expect(info(context.mainWorktree)?.uncheckedGitlabHost == host)
+
+    await receive(
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, prsByBranch: [:],
+        confirmedNoPrBranches: ["main", "feature"]))
+    #expect(info(context.featureWorktree) == nil && info(context.mainWorktree) == nil)
+
+    // GitHub failures keep their own way to tell it.
+    await receive(
+      .failed(repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "host down"))
+    #expect(info(context.mainWorktree) == nil)
+  }
+
+  /// The repository has a remote on GitLab, which has no merge request now, and one on GitHub, which fails.
+  @Test(arguments: [true, false])
+  func aMergeRequestThatStaysDoesNotLookCurrent(gitlabIsFirst: Bool) async {
+    let context = makeContext()
+    let host = "git.example.com"
+    var initialState = context.state
+    initialState.inFlightPullRequestRefreshRepositoryIDs = [context.repository.id]
+    initialState.prRefreshBatchCountsByRepositoryID[context.repository.id] = 2
+    initialState.worktreeInfoByID[context.featureWorktree.id] = WorktreeInfoEntry(
+      pullRequest: makePullRequestFixture(url: "https://\(host)/group/app/-/merge_requests/7"),
+      uncheckedGitlabHost: host)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date.now = refreshDate
+      $0.pullRequestRefreshCoordinator = .unimplemented
+    }
+    store.exhaustivity = .off
+
+    let outcomes: [PullRequestRefreshCoordinator.Outcome] = [
+      .refreshed(
+        repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, prsByBranch: [:],
+        confirmedNoPrBranches: ["main", "feature"]),
+      .failed(repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "GitHub is down"),
+    ]
+    for outcome in gitlabIsFirst ? outcomes : outcomes.reversed() {
+      await store.send(.githubIntegration(.pullRequestRefreshBatchOutcome(outcome)))
+    }
+    await store.finish()
+    await store.skipReceivedActions(strict: false)
+
+    let info = store.state.worktreeInfoByID[context.featureWorktree.id]
+    #expect(info?.pullRequest?.reference == "!7" && info?.uncheckedGitlabHost == host)
+    // GitLab answered, so the failure of GitHub is not a merge request that nobody checked.
+    #expect(store.state.worktreeInfoByID[context.mainWorktree.id]?.uncheckedGitlabHost == nil)
+  }
+
+  @Test func aLateAnswerChangesNothingAfterTheIntegrationIsOff() async {
+    let context = makeContext()
+    var initialState = context.state
+    initialState.githubIntegrationAvailability = .disabled
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    }
+    await store.send(
+      .githubIntegration(
+        .pullRequestRefreshBatchOutcome(
+          .failed(
+            repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs, message: "slow",
+            uncheckedGitlabHost: "git.example.com"))))
+    await store.send(
+      .githubIntegration(
+        .pullRequestRefreshBatchOutcome(
+          .refreshed(
+            repositoryID: context.repository.id, worktreeIDs: context.worktreeIDs,
+            prsByBranch: ["feature": makePullRequestFixture()], confirmedNoPrBranches: []))))
+  }
+
   @Test func pullRequestActionMarksItsWorktreeForTheNextRefresh() async {
     let context = makeContext()
     let store = TestStore(initialState: context.state) {

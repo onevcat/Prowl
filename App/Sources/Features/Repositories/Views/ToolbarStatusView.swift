@@ -8,6 +8,7 @@ struct ToolbarStatusView: View {
   let githubRateLimit: GithubRateLimitStatus?
   let workflow: WorkflowStatusCenterPresentation
   let pullRequest: GithubPullRequest?
+  var isPullRequestUnchecked = false
   let codeHost: CodeHost
   var remoteAgentConsent: RemoteAgentConsentPrompt?
   var remoteChannel: RemoteChannelToolbarStatus?
@@ -24,6 +25,7 @@ struct ToolbarStatusView: View {
       workflow: featureFlags.workflowUI
         ? workflow : WorkflowStatusCenterPresentation(state: .init(), selectedWorktreeID: nil, now: .distantPast),
       pullRequest: pullRequest,
+      isPullRequestUnchecked: isPullRequestUnchecked,
       githubRateLimit: githubRateLimit,
       remoteAgentConsent: remoteAgentConsent,
       remoteChannel: remoteChannel,
@@ -126,6 +128,7 @@ enum ToolbarStatusSelection: Equatable {
     toast: RepositoriesFeature.StatusToast?,
     workflow: WorkflowStatusCenterPresentation,
     pullRequest: GithubPullRequest?,
+    isPullRequestUnchecked: Bool = false,
     githubRateLimit: GithubRateLimitStatus? = nil,
     remoteAgentConsent: RemoteAgentConsentPrompt? = nil,
     remoteChannel: RemoteChannelToolbarStatus? = nil,
@@ -147,7 +150,9 @@ enum ToolbarStatusSelection: Equatable {
       // A folder whose host does not answer as it should, after the focused pane's own
       // channel (docs-ai 084 C1); a connected folder yields to the pull request.
       self = .remoteFolder(remoteFolder)
-    } else if let pullRequest = PullRequestStatusModel(pullRequest: pullRequest) {
+    } else if let pullRequest = PullRequestStatusModel(
+      pullRequest: pullRequest, isUnchecked: isPullRequestUnchecked)
+    {
       self = .pullRequest(pullRequest)
     } else if let remoteFolder {
       self = .remoteFolder(remoteFolder)

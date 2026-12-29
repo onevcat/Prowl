@@ -923,6 +923,21 @@ struct GithubSettingsRateLimitTests {
     #expect(viewModel.state == .authenticated(Self.snapshot))
   }
 
+  /// The integration is available with `glab` alone, so a missing `gh` is not an error.
+  @Test func loadWithOnlyGlabSaysThatGhIsNotInstalled() async {
+    let viewModel = withDependencies {
+      $0.githubIntegration.isAvailable = { true }
+      $0.githubCLI.authStatusSnapshot = { throw GithubCLIError.unavailable }
+      $0.githubCLI.rateLimitBlocks = { AsyncStream { $0.yield([]) } }
+    } operation: {
+      GithubSettingsViewModel()
+    }
+
+    await viewModel.load()
+
+    #expect(viewModel.state == .notInstalled)
+  }
+
   @Test func loadRefusedWhileTheGateIsClosedShowsTheRetryTime() async {
     let retryAt = Date(timeIntervalSince1970: 1_000_060)
     let calls = LockIsolated(0)

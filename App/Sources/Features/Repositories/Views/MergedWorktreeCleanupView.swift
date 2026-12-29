@@ -144,7 +144,7 @@ struct MergedWorktreeCleanupView: View {
             .controlSize(.mini)
             .help("Checking for work that exists only in this worktree")
         }
-        if let style = PullRequestBadgeStyle.style(state: item.pullRequestState, number: item.pullRequestNumber) {
+        if let style = PullRequestBadgeStyle.style(state: item.pullRequestState, reference: item.pullRequestReference) {
           PullRequestBadgeView(text: style.text, color: style.color)
         }
         if item.isMerged {

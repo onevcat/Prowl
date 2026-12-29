@@ -1,3 +1,4 @@
+import Clocks
 import Foundation
 import Testing
 
@@ -19,6 +20,20 @@ struct GitlabCLITests {
     try await GitlabHosts.$current.withValue(GitlabHosts([GitlabHost(host: Self.host)])) {
       try await operation()
     }
+  }
+
+  /// Moves the time on until `operation` ends, because its timer can start late.
+  private func whileTimePasses<Value>(
+    on clock: TestClock<Duration>, by step: Duration, _ operation: () async throws -> Value
+  ) async rethrows -> Value {
+    let timer = Task {
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(5))
+        await clock.advance(by: step)
+      }
+    }
+    defer { timer.cancel() }
+    return try await operation()
   }
 
   private func client(
@@ -222,6 +237,81 @@ struct GitlabCLITests {
         Self.host, [CrossRepoPullRequestRequest(owner: "group/sub", repo: "app", branches: ["feat"])], nil)
       #expect(result.failedRepos[Self.remote.key]?.allowsFallback == false)
     }
+  }
+
+  @Test func aProjectThatDoesNotAnswerDoesNotTakeTheOthersWithIt() async throws {
+    let output = response([mergeRequest(iid: 7)])
+    let clock = TestClock()
+    let shell = ShellClient(
+      run: { _, arguments, _ in ShellOutput(stdout: "/usr/bin/\(arguments[0])", stderr: "", exitCode: 0) },
+      runLoginImpl: { _, arguments, _, _ in
+        if arguments.contains(where: { $0.contains("group/slow") }) { try await Task.sleep(for: .seconds(600)) }
+        return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+      })
+    let client = GithubCLIClient.live(shell: shell, fallbackExecutableURLs: [])
+      .routingGitlabHosts(to: GitlabCLI(shell: shell, clock: clock, fallbackExecutableURLs: []))
+    try await withHost {
+      let result = try await whileTimePasses(on: clock, by: .milliseconds(100)) {
+        try await client.batchPullRequestsAcrossRepositories(
+          Self.host,
+          [
+            CrossRepoPullRequestRequest(owner: "group", repo: "slow", branches: ["feat"]),
+            CrossRepoPullRequestRequest(owner: "group/sub", repo: "app", branches: ["feat"]),
+          ], nil)
+      }
+      #expect(result.successByRepo[Self.remote.key]?["feat"]?.number == 7)
+      #expect(Array(result.failedRepos.keys) == [RepoKey(owner: "group", repo: "slow")])
+    }
+  }
+
+  /// 26 branches are two queries. Each is faster than the limit, but both together are not.
+  @Test func theLimitIsForAllQueriesOfAProject() async throws {
+    let output = response([mergeRequest(iid: 7)])
+    let clock = TestClock()
+    let probe = CallProbe()
+    let shell = ShellClient(
+      run: { _, arguments, _ in ShellOutput(stdout: "/usr/bin/\(arguments[0])", stderr: "", exitCode: 0) },
+      runLoginImpl: { _, arguments, _, _ in
+        if arguments.contains(where: { $0.contains("group/slow") }) {
+          await probe.record(arguments)
+          try await clock.sleep(for: GitlabCLI.projectLimit * 0.7)
+        }
+        return ShellOutput(stdout: output, stderr: "", exitCode: 0)
+      })
+    let gitlab = GitlabCLI(shell: shell, clock: clock, fallbackExecutableURLs: [])
+    let branches = (0..<26).map { "branch-\($0)" }
+    let result = try await whileTimePasses(on: clock, by: .milliseconds(100)) {
+      try await gitlab.pullRequests(
+        host: Self.host,
+        requests: [
+          CrossRepoPullRequestRequest(owner: "group", repo: "slow", branches: branches),
+          CrossRepoPullRequestRequest(owner: "group/sub", repo: "app", branches: ["feat"]),
+        ])
+    }
+    #expect(Array(result.successByRepo.keys) == [Self.remote.key])
+    #expect(Array(result.failedRepos.keys) == [RepoKey(owner: "group", repo: "slow")])
+    #expect(await probe.calls.count == 2)
+  }
+
+  @Test func aMergeRequestHasTheReferenceOfGitlab() async throws {
+    let output = response([mergeRequest(iid: 7)])
+    let client = client { _ in output }
+    try await withHost {
+      let result = try await client.batchPullRequests(Self.host, "group/sub", "app", ["feat"], [], nil)
+      let mergeRequest = try #require(result["feat"])
+      #expect(mergeRequest.isMergeRequest && mergeRequest.reference == "!7")
+      let display = WorktreePullRequestDisplay(worktreeName: "feat", pullRequest: mergeRequest)
+      #expect(display.pullRequestBadgeStyle?.text == "!7")
+      #expect(PullRequestStatusModel(pullRequest: mergeRequest)?.badgeText == "!7")
+      let status = try #require(PullRequestStatusModel(pullRequest: mergeRequest)).statusText
+      let old = PullRequestStatusModel(pullRequest: mergeRequest, isUnchecked: true)
+      #expect(old?.statusText == "Not updated - \(status)")
+    }
+    let pullRequest = GithubPullRequest(
+      number: 1, title: "T", state: "OPEN", additions: 0, deletions: 0, isDraft: false, reviewDecision: nil,
+      mergeable: nil, mergeStateStatus: nil, updatedAt: nil, url: "https://github.com/octo/repo/pull/1",
+      headRefName: nil, baseRefName: "main", commitsCount: 1, authorLogin: nil, statusCheckRollup: nil)
+    #expect(!pullRequest.isMergeRequest && pullRequest.reference == "#1")
   }
 
   @Test func actionsRunGlabForGitlabAndGhForGithub() async throws {

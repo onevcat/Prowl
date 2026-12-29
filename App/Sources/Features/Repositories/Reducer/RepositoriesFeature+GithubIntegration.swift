@@ -759,6 +759,7 @@ extension RepositoriesFeature {
       clearAllPullRequestRefreshTracking(state: &state)
       let worktreeIDs = Array(state.worktreeInfoByID.keys)
       for worktreeID in worktreeIDs {
+        state.worktreeInfoByID[worktreeID]?.uncheckedGitlabHost = nil
         updateWorktreePullRequest(
           worktreeID: worktreeID,
           pullRequest: nil,
@@ -775,6 +776,8 @@ extension RepositoriesFeature {
       return .none
 
     case .pullRequestRefreshBatchOutcome(let outcome):
+      // A request that was on its way when the person turned the integration off.
+      guard state.githubIntegrationAvailability != .disabled else { return .none }
       return reduceBatchOutcome(state: &state, outcome: outcome)
 
     case .rateLimitBlocksChanged(let blocks):
@@ -811,8 +814,11 @@ extension RepositoriesFeature {
     state: inout State,
     outcome: PullRequestRefreshCoordinator.Outcome
   ) -> Effect<Action> {
+    if let (repositoryID, host) = outcome.unchecked {
+      state.prRefreshUncheckedHostByRepositoryID[repositoryID] = host
+    }
     switch outcome {
-    case .refreshed(let repositoryID, let worktreeIDs, let prsByBranch, let confirmedNoPrBranches, let isPartial):
+    case .refreshed(let repositoryID, let worktreeIDs, let prsByBranch, let confirmedNoPrBranches, let isPartial, _):
       guard let repository = state.repositories[id: repositoryID] else {
         state.inFlightPullRequestRefreshRepositoryIDs.remove(repositoryID)
         clearPullRequestRefreshTracking(repositoryID: repositoryID, state: &state)
@@ -846,6 +852,9 @@ extension RepositoriesFeature {
       // it arrived before this final refreshed outcome — suppress confirmed clears.
       let confirmedNoPrBranches = hadFailedBatch ? [] : accumulatedConfirmedNoPrBranches
       state.prRefreshResultPrioritiesByRepositoryID.removeValue(forKey: repositoryID)
+      markUncheckedMergeRequests(
+        repository: repository, worktreeIDs: worktreeIDs,
+        answeredBranches: confirmedNoPrBranches.union(mergedPRsByBranch.keys), state: &state)
       // A branch's status is settled only when every host batch came back complete: a found pull
       // request or a confirmed absence then records a checkpoint from the answer and drops its mark.
       // Otherwise the branch stays due, and a sent mark goes back on completion.
@@ -875,7 +884,7 @@ extension RepositoriesFeature {
         ),
         .send(.githubIntegration(.repositoryPullRequestRefreshCompleted(repositoryID)))
       )
-    case .failed(let repositoryID, let worktreeIDs, _):
+    case .failed(let repositoryID, let worktreeIDs, _, _):
       state.prRefreshFailedBatchRepositoryIDs.insert(repositoryID)
       guard consumePullRequestRefreshBatch(repositoryID: repositoryID, state: &state) else {
         return .none
@@ -887,9 +896,13 @@ extension RepositoriesFeature {
       state.prRefreshFailedBatchRepositoryIDs.remove(repositoryID)
       _ = state.prRefreshNoPrBranchesByID.removeValue(forKey: repositoryID)
       state.prRefreshResultPrioritiesByRepositoryID.removeValue(forKey: repositoryID)
-      guard !mergedPRsByBranch.isEmpty,
-        let repository = state.repositories[id: repositoryID]
-      else {
+      let repository = state.repositories[id: repositoryID]
+      if let repository {
+        markUncheckedMergeRequests(
+          repository: repository, worktreeIDs: worktreeIDs, answeredBranches: Set(mergedPRsByBranch.keys),
+          state: &state)
+      }
+      guard !mergedPRsByBranch.isEmpty, let repository else {
         return .send(.githubIntegration(.repositoryPullRequestRefreshCompleted(repositoryID)))
       }
       return .merge(
@@ -908,6 +921,24 @@ extension RepositoriesFeature {
         ),
         .send(.githubIntegration(.repositoryPullRequestRefreshCompleted(repositoryID)))
       )
+    }
+  }
+
+  /// Ends the refresh cycle: a branch with no answer from GitLab must not look like one with no merge request, and a
+  /// merge request that stays from an earlier cycle must not look current, whatever host failed.
+  private func markUncheckedMergeRequests(
+    repository: Repository,
+    worktreeIDs: [Worktree.ID],
+    answeredBranches: Set<String>,
+    state: inout State
+  ) {
+    let host = state.prRefreshUncheckedHostByRepositoryID.removeValue(forKey: repository.id)
+    for worktreeID in worktreeIDs {
+      guard let worktree = repository.worktrees[id: worktreeID] else { continue }
+      var entry = state.worktreeInfoByID[worktreeID] ?? WorktreeInfoEntry()
+      let old = entry.pullRequest.flatMap { $0.isMergeRequest ? URL(string: $0.url)?.host : nil }
+      entry.uncheckedGitlabHost = answeredBranches.contains(worktree.name) ? nil : old ?? host
+      state.worktreeInfoByID[worktreeID] = entry.isEmpty ? nil : entry
     }
   }
 
@@ -960,6 +991,7 @@ extension RepositoriesFeature {
     state.prRefreshResultsByRepositoryID.removeValue(forKey: repositoryID)
     state.prRefreshNoPrBranchesByID.removeValue(forKey: repositoryID)
     state.prRefreshFailedBatchRepositoryIDs.remove(repositoryID)
+    state.prRefreshUncheckedHostByRepositoryID.removeValue(forKey: repositoryID)
     state.prRefreshRemotePrioritiesByRepositoryID.removeValue(forKey: repositoryID)
     state.prRefreshResultPrioritiesByRepositoryID.removeValue(forKey: repositoryID)
   }
@@ -969,6 +1001,7 @@ extension RepositoriesFeature {
     state.prRefreshResultsByRepositoryID.removeAll()
     state.prRefreshNoPrBranchesByID.removeAll()
     state.prRefreshFailedBatchRepositoryIDs.removeAll()
+    state.prRefreshUncheckedHostByRepositoryID.removeAll()
     state.prRefreshRemotePrioritiesByRepositoryID.removeAll()
     state.prRefreshResultPrioritiesByRepositoryID.removeAll()
   }

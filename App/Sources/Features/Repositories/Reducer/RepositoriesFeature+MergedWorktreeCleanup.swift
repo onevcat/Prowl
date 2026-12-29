@@ -45,7 +45,7 @@ struct MergedWorktreeCleanup: Equatable {
     let id: Worktree.ID
     let name: String
     let path: String
-    let pullRequestNumber: Int?
+    let pullRequestReference: String?
     let pullRequestState: String?
     let isMerged: Bool
     let isPinned: Bool
@@ -314,7 +314,7 @@ private func makeMergedWorktreeCleanup(
         id: worktree.id,
         name: worktree.name,
         path: worktree.location.displayPath,
-        pullRequestNumber: info?.pullRequest?.number,
+        pullRequestReference: info?.pullRequest?.reference,
         pullRequestState: info?.pullRequest?.state.uppercased(),
         isMerged: state.isWorktreeMerged(worktree),
         isPinned: state.isWorktreePinned(worktree),

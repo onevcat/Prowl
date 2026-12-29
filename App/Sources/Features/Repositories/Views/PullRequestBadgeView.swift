@@ -6,17 +6,17 @@ enum PullRequestBadgeStyle {
   static let closedColor = Color.orange
   static let queuedColor = Color.brown
 
-  static func style(state: String?, number: Int?, isQueued: Bool = false) -> (text: String, color: Color)? {
+  static func style(state: String?, reference: String?, isQueued: Bool = false) -> (text: String, color: Color)? {
     guard let state = state?.uppercased() else {
       return nil
     }
     switch state {
     case "MERGED":
-      return (text: number.map { "#\($0)" } ?? "MERGED", color: mergedColor)
+      return (text: reference ?? "MERGED", color: mergedColor)
     case "OPEN":
-      return (text: number.map { "#\($0)" } ?? "OPEN", color: isQueued ? queuedColor : openColor)
+      return (text: reference ?? "OPEN", color: isQueued ? queuedColor : openColor)
     case "CLOSED":
-      return (text: number.map { "#\($0)" } ?? "CLOSED", color: closedColor)
+      return (text: reference ?? "CLOSED", color: closedColor)
     default:
       return nil
     }

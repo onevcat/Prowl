@@ -271,6 +271,8 @@ struct WorktreeDetailView: View {
         for: input.actionTargetWorktree,
         repositories: input.repositories
       ),
+      isPullRequestUnchecked: input.actionTargetWorktree
+        .flatMap { input.repositories.worktreeInfo(for: $0.id)?.uncheckedGitlabHost } != nil,
       codeHost: input.repositories.codeHost(forWorktreeID: input.actionTargetWorktree?.id),
       notificationGroups: input.notificationGroups,
       unseenNotificationWorktreeCount: input.unseenNotificationWorktreeCount,
@@ -339,6 +341,7 @@ struct WorktreeDetailView: View {
         githubRateLimit: state.githubRateLimit,
         workflow: state.workflowStatus,
         pullRequest: state.pullRequest,
+        isPullRequestUnchecked: state.isPullRequestUnchecked,
         codeHost: state.codeHost,
         remoteAgentConsent: state.remoteAgentConsent,
         remoteChannel: state.remoteChannel,
@@ -995,6 +998,7 @@ struct WorktreeDetailView: View {
     let githubRateLimit: GithubRateLimitStatus?
     let workflowStatus: WorkflowStatusCenterPresentation
     let pullRequest: GithubPullRequest?
+    let isPullRequestUnchecked: Bool
     let codeHost: CodeHost
     let notificationGroups: [ToolbarNotificationRepositoryGroup]
     let unseenNotificationWorktreeCount: Int
@@ -1150,6 +1154,7 @@ struct WorktreeDetailView: View {
           githubRateLimit: toolbarState.shared.githubRateLimit,
           workflow: toolbarState.shared.workflowStatus,
           pullRequest: toolbarState.shared.pullRequest,
+          isPullRequestUnchecked: toolbarState.shared.isPullRequestUnchecked,
           codeHost: toolbarState.shared.codeHost,
           remoteAgentConsent: toolbarState.shared.remoteAgentConsent,
           remoteChannel: toolbarState.shared.remoteChannel,

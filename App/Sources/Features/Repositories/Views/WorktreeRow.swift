@@ -259,7 +259,8 @@ struct WorktreeRow: View {
       WorktreeRowInfoView(
         worktreeName: detailText,
         showsPullRequestTag: showsPullRequestTag,
-        pullRequestNumber: display.pullRequest?.number,
+        pullRequest: display.pullRequest,
+        uncheckedGitlabHost: showsPullRequestInfo ? info?.uncheckedGitlabHost : nil,
         pullRequestState: display.pullRequestState,
         mergeReadiness: mergeReadiness,
         isQueued: isQueued,
@@ -310,7 +311,8 @@ private struct RunScriptIndicator: View {
 private struct WorktreeRowInfoView: View {
   let worktreeName: String
   let showsPullRequestTag: Bool
-  let pullRequestNumber: Int?
+  let pullRequest: GithubPullRequest?
+  let uncheckedGitlabHost: String?
   let pullRequestState: String?
   let mergeReadiness: PullRequestMergeReadiness?
   let isQueued: Bool
@@ -323,6 +325,7 @@ private struct WorktreeRowInfoView: View {
         .lineLimit(1)
         .truncationMode(.tail)
         .layoutPriority(1)
+        .help(uncheckedHelp)
       Spacer(minLength: 0)
       if let shortcutHint {
         ShortcutHintView(text: shortcutHint, color: .secondary)
@@ -333,6 +336,15 @@ private struct WorktreeRowInfoView: View {
     .font(.caption)
     .frame(minHeight: 14)
     .animation(.easeInOut(duration: 0.15), value: showsShortcutHint)
+  }
+
+  private var uncheckedHelp: String {
+    guard let uncheckedGitlabHost else { return "" }
+    guard !showsPullRequestTag else {
+      return String(localized: "This status is of an earlier check. Prowl asks again at the next refresh.")
+    }
+    return String(
+      localized: "\(uncheckedGitlabHost) did not answer about merge requests. Prowl asks again at the next refresh.")
   }
 
   private var summaryText: Text {
@@ -349,9 +361,9 @@ private struct WorktreeRowInfoView: View {
       segment.foregroundColor = .secondary
       result.append(segment)
     }
-    if showsPullRequestTag, let pullRequestNumber {
+    if showsPullRequestTag, let pullRequest {
       appendSeparator()
-      var segment = AttributedString("PR #\(pullRequestNumber)")
+      var segment = AttributedString("\(pullRequest.isMergeRequest ? "MR" : "PR") \(pullRequest.reference)")
       // Plain text, not a link: a click anywhere on the row selects the worktree.
       // The row's context menu, the toolbar PR button and its shortcut open the PR.
       segment.foregroundColor = .secondary
@@ -361,6 +373,13 @@ private struct WorktreeRowInfoView: View {
       appendSeparator()
       var segment = AttributedString(String(localized: "Merged"))
       segment.foregroundColor = PullRequestBadgeStyle.mergedColor
+      result.append(segment)
+    } else if uncheckedGitlabHost != nil {
+      // In the place of the old status: a line of this width has no room for both.
+      appendSeparator()
+      var segment = AttributedString(
+        showsPullRequestTag ? String(localized: "Not updated") : String(localized: "MR not checked"))
+      segment.foregroundColor = .secondary
       result.append(segment)
     } else if pullRequestState == "CLOSED" {
       appendSeparator()

@@ -26,6 +26,11 @@ nonisolated struct GithubPullRequest: Decodable, Equatable, Hashable {
 }
 
 extension GithubPullRequest {
+  /// GitLab writes `!12` for a merge request, because `#12` is an issue there.
+  nonisolated var reference: String { isMergeRequest ? "!\(number)" : "#\(number)" }
+
+  nonisolated var isMergeRequest: Bool { url.contains("/-/merge_requests/") }
+
   nonisolated var codeHostName: String {
     CodeHost.from(host: URL(string: url)?.host).displayName
   }

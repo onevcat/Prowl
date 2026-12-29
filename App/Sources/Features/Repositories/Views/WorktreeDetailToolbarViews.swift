@@ -261,6 +261,7 @@ private struct WorktreeToolbarPreview: View {
           now: Date()
         ),
         pullRequest: nil,
+        isPullRequestUnchecked: false,
         codeHost: .github,
         notificationGroups: [],
         unseenNotificationWorktreeCount: 0,
