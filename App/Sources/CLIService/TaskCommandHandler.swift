@@ -156,10 +156,11 @@ final class TaskCommandHandler: CommandHandler {
       + "prowl task move \(id) \(version) --to <member>, or cancel it with prowl task cancel \(id) \(version)"
   }
 
-  /// The holder can have a different pane since its submission: a resume or a new session gives it one. The
-  /// submission keeps the old pane until the giver returns it.
+  /// A member can have a different pane since its submission: a resume or a new session gives it one. The submission
+  /// keeps the old pane until the giver returns it. A task outside Missions stays with its pane (docs-ai 103.015).
   private func holderPane(_ binding: AgentDispatchBinding) -> AgentDispatchBinding {
-    guard let agentID = binding.agentID, let pane = store.coordination?.inboxPane(for: agentID),
+    guard binding.task?.mission != nil, let agentID = binding.agentID,
+      let pane = store.coordination?.inboxPane(for: agentID),
       pane != binding.surfaceID, var current = try? moveTarget(pane.uuidString), current.agentID == agentID
     else { return binding }
     current.task = binding.task

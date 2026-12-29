@@ -164,6 +164,19 @@ struct MissionDismissTests {
     try await team.decide(.accept, setup.task, assignment: 1, submission: 1, from: setup.lead)
   }
 
+  @Test func aTaskOutsideMissionsStaysWithItsPane() async throws {
+    let giver = try team.openAgent("giver")
+    let pane = try team.openAgent("holder")
+    let task = try team.holdTask(in: pane, from: giver)
+    await submit(task, from: pane)
+    team.close(pane)
+    #expect(try team.openAgent("holder") != pane)
+    let before = team.dispatches.snapshot(dispatchID: task)
+    let back = TaskInput(action: .return, id: task, assignment: 1, submission: 1, reason: "Add a test")
+    #expect(await team.run(back, from: giver).error?.code == CLIErrorCode.taskHolderGone)
+    #expect(before != nil && team.dispatches.snapshot(dispatchID: task) == before)
+  }
+
   @Test(arguments: [true, false])
   func aRefusedReturnKeepsTheSubmission(isFull: Bool) async throws {
     let setup = try await start()
