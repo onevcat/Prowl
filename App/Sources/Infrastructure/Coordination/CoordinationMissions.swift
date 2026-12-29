@@ -7,6 +7,10 @@ nonisolated private struct MissionBody: Codable {
   let worktree: MissionWorktree
   let seats: [MissionSeat]
   var protocolBody: String?
+  /// Set at each accept. A new task leaves it.
+  var isSeen: Bool?
+  /// The IDs of the dismissed members.
+  var dismissed: [String]?
 }
 
 /// Missions, their members and their panes (docs-ai 103.029).
@@ -32,7 +36,7 @@ extension CoordinationStore {
     }
     let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
-    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
+    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
 
     let now = Date()
@@ -103,23 +107,6 @@ extension CoordinationStore {
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
   }
 
-  /// Ends the use of the worktree and frees all places. It does not close a pane.
-  func closeMission(id: String, actor: String) throws {
-    guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
-    let children = try childMissions(of: id).map(\.id)
-    guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else { return }
-    var withdrawals: [TaskNotice] = []
-    try database.transaction {
-      try setState(state, of: id, actor: actor)
-      withdrawals = try withdrawQuestions(ofMission: id, actor: actor)
-      // A launch without a pane can never bind now.
-      try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
-      try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
-      try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
-    }
-    withdrawals.forEach(offerQuestion)
-  }
-
   func setState(_ state: MissionState, of id: String, actor: String) throws {
     let now = Date()
     try database.run(
@@ -127,6 +114,18 @@ extension CoordinationStore {
       [state.rawValue, String(now.timeIntervalSinceReferenceDate), id])
     try requireChange()
     try event("mission." + (state == .running ? "started" : state.rawValue), id: id, actor: actor, at: now)
+  }
+
+  /// The person saw the end of a completed Mission. It stays seen after a quit.
+  func markMissionSeen(_ id: String) throws {
+    guard let mission = try mission(id: id), mission.state == .completed, !mission.isSeen else { return }
+    try setSeen(true, of: id)
+  }
+
+  func setSeen(_ isSeen: Bool, of id: String) throws {
+    try database.run(
+      "UPDATE missions SET body = json_set(body, '$.isSeen', json(?)) WHERE id = ?", [isSeen ? "true" : "false", id])
+    try requireChange()
   }
 
   /// No pane survives a quit. A Mission whose lead never got a pane was not started: nobody got an answer.
@@ -172,7 +171,7 @@ extension CoordinationStore {
           guard let member = try missionMembers(of: missionID).first(where: { $0.id == id }) else {
             throw MissionRefusal.notFound
           }
-          guard member.state == .gone else { throw MissionRefusal.memberNotGone }
+          guard member.isAway else { throw MissionRefusal.memberNotGone }
           try requireMemberPlace(in: missionID)
           (memberID, memberName) = (id, member.name)
         case .pane(let text): (memberID, detail) = (nil, text)
@@ -186,11 +185,18 @@ extension CoordinationStore {
     return launches
   }
 
+  /// The person can close the Mission while a launch prepares. Check this directly before the pane opens, because
+  /// its agent starts at that moment.
+  func requirePlace(_ launch: MissionLaunch) throws {
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]] else {
+      throw MissionRefusal.launchEnded
+    }
+  }
+
   /// The launch has its pane. For the lead of a new Mission this completes the start.
   func bind(_ launch: MissionLaunch, to surfaceID: UUID, agentID: String?) throws {
-    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]],
-      let mission = try mission(id: launch.missionID)
-    else { throw MissionRefusal.launchEnded }
+    try requirePlace(launch)
+    guard let mission = try mission(id: launch.missionID) else { throw MissionRefusal.launchEnded }
     try database.transaction {
       try database.run(
         "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])
@@ -199,6 +205,7 @@ extension CoordinationStore {
       try database.run(
         "UPDATE mission_members SET agent_id = ?1 WHERE id = ?2 AND agent_id IN ('', ?1)", [agentID, memberID])
       try requireChange()
+      try setDismissed(false, memberID: memberID, of: mission.id)
       try event("member.started", id: memberID, actor: Self.actor)
       // The lead brings a new Mission to life, and one that a quit interrupted.
       if launch.memberName == MissionSeat.lead, [.starting, .interrupted].contains(mission.state),
@@ -277,6 +284,29 @@ extension CoordinationStore {
     }
     try commit(files[...])
     notices.forEach(offerQuestion)
+  }
+
+  /// The member gives its place away. The caller settled its tasks and its questions, and closes the pane after this.
+  func dismiss(_ member: MissionMember) throws {
+    try database.transaction {
+      try setDismissed(true, memberID: member.id, of: member.missionID)
+      try database.run(
+        "UPDATE mission_panes SET state = 'ended' WHERE member_id = ? AND state = 'live'", [member.id])
+      try event("member.dismissed", id: member.id, actor: Self.actor)
+    }
+  }
+
+  private func setDismissed(_ isDismissed: Bool, memberID: String, of missionID: String) throws {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [missionID]).first else {
+      throw MissionRefusal.notFound
+    }
+    var body = try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8))
+    let others = (body.dismissed ?? []).filter { $0 != memberID }
+    let next = isDismissed ? others + [memberID] : others
+    guard next != body.dismissed ?? [] else { return }
+    body.dismissed = next.isEmpty ? nil : next
+    guard let text = String(data: try JSONEncoder().encode(body), encoding: .utf8) else { throw Failure.invalidRecord }
+    try database.run("UPDATE missions SET body = ? WHERE id = ?", [text, missionID])
   }
 
   private func requireLivePlace() throws {
@@ -414,7 +444,7 @@ extension CoordinationStore {
       return MissionRecord(
         id: row[0], name: body.name, created: Date(timeIntervalSinceReferenceDate: created), state: state,
         parent: row[4].isEmpty ? .person : .agent(agentID: row[4]), parentMissionID: row[3].isEmpty ? nil : row[3],
-        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody)
+        worktree: body.worktree, seats: body.seats, protocolBody: body.protocolBody, isSeen: body.isSeen == true)
     }
   }
 
@@ -438,7 +468,8 @@ extension CoordinationStore {
     try database.run(
       """
       SELECT m.mission_id, m.id, m.name, m.seat, m.agent_id,
-        coalesce(p.id, ''), coalesce(p.surface_id, ''), coalesce(p.state, 'ended')
+        coalesce(p.id, ''), coalesce(p.surface_id, ''), coalesce(p.state, 'ended'),
+        EXISTS (SELECT 1 FROM json_each(team.body, '$.dismissed') WHERE value = m.id)
       FROM mission_members m JOIN missions team ON team.id = m.mission_id AND team.kind = 'team'
       LEFT JOIN mission_panes p ON p.rowid = (SELECT max(rowid) FROM mission_panes WHERE member_id = m.id)
       WHERE \(condition) ORDER BY m.rowid
@@ -447,7 +478,7 @@ extension CoordinationStore {
       MissionMember(
         missionID: row[0], id: row[1], name: row[2], seat: row[3], agentID: row[4].isEmpty ? nil : row[4],
         launchID: row[5].isEmpty ? nil : row[5], pane: UUID(uuidString: row[6]),
-        state: MissionMemberState(rawValue: row[7]) ?? .gone)
+        state: MissionMemberState(rawValue: row[7]) ?? (row[8] == "1" ? .dismissed : .gone))
     }
   }
 

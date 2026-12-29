@@ -52,7 +52,7 @@ nonisolated enum MissionLimits {
 }
 
 nonisolated enum MissionRefusal: Error, Equatable {
-  case worktreeInUse([String])
+  case worktreeInUse([MissionRecord])
   case worktreeMissing
   /// The path has a different worktree than at the start of the Mission.
   case worktreeChanged
@@ -129,6 +129,8 @@ nonisolated struct MissionRecord: Equatable {
   let seats: [MissionSeat]
   /// The name of the body with the instructions of the team.
   let protocolBody: String?
+  /// The person saw that the Mission is completed.
+  var isSeen = false
 }
 
 /// One reserved place among the live members. A new launch of a member has a new ID.
@@ -170,6 +172,8 @@ nonisolated struct MissionMember: Equatable {
   let state: MissionMemberState
 
   var isLead: Bool { seat == MissionSeat.lead }
+  /// It has no pane and no place among the live members, and can come back.
+  var isAway: Bool { state == .gone || state == .dismissed }
 
   /// The command that gives work to it. The parent and the person must name the Mission.
   var assignCommand: String {

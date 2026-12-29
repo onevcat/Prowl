@@ -5,7 +5,9 @@ import ProwlCLIShared
 struct MissionCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mission", abstract: "Start and run Missions (experimental, off by default).", shouldDisplay: false,
-    subcommands: [Start.self, Assign.self, Report.self, Reply.self, Status.self, Log.self, Card.self])
+    subcommands: [
+      Start.self, Assign.self, Dismiss.self, Report.self, Reply.self, Close.self, Status.self, Log.self, Card.self,
+    ])
 
   struct Status: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -146,6 +148,25 @@ struct MissionCommand: ParsableCommand {
     }
   }
 
+  struct Dismiss: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "End the work of a member and close its pane.",
+      discussion: """
+        Only the lead does this. Prowl refuses it while the member works, holds a task or must answer a question, and \
+        lists this work. A submission that waits for your decision does not stop it. The member can come back with \
+        prowl mission assign <member> --resume or --new.
+        """)
+
+    @Argument(help: "A member such as dev-1.") var member: String
+    @Flag(help: "Cancel the tasks of the member, end the questions to it, and close its pane also while it works.")
+    var force = false
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.dismiss(.init(member: member, force: force)), options: options)
+    }
+  }
+
   struct Report: ParsableCommand {
     static let configuration = CommandConfiguration(
       abstract: "Send a report from the lead to its parent.",
@@ -198,6 +219,23 @@ struct MissionCommand: ParsableCommand {
         task: task, assignment: assignment, force: force)
       try MissionText.check(input.validationErrorMessage)
       return .report(input)
+    }
+  }
+
+  struct Close: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      abstract: "Close a Mission that you started, and its panes.",
+      discussion: """
+        It changes nothing and lists the open work while a task has no decision, a question has no answer, a child \
+        Mission or a workflow run is open, or a pane is protected. A closed Mission releases its worktree. Only the \
+        person can force a close, in the app.
+        """)
+
+    @Argument(help: "Mission ID.") var id: String
+    @OptionGroup var options: GlobalOptions
+
+    func run() throws {
+      try MissionCommand.execute(.close(id: id), options: options)
     }
   }
 

@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-/// `mission start`, `assign`, `report` and `card` (docs-ai 103.029).
+/// `mission start`, `assign`, `report`, `close` and `card` (docs-ai 103.029).
 @MainActor
 final class MissionTeamCommands {
   struct Environment {
@@ -20,6 +20,7 @@ final class MissionTeamCommands {
         AgentDispatchCommandPayload, CommandFailure
       >
     var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
+    var closer: MissionCloser
     var clock: any Clock<Duration> = ContinuousClock()
   }
 
@@ -173,7 +174,7 @@ final class MissionTeamCommands {
 
   private func payload(_ mission: MissionRecord, warnings: [MissionWarning] = []) throws -> MissionStartPayload {
     MissionStartPayload(
-      mission: try MissionCommandHandler.status(of: mission, in: store),
+      mission: try MissionCommandHandler.status(of: mission, in: store, state: shownState),
       brief: try store.missionTasks(of: mission.id).first { $0.binding?.task?.isBrief == true }?.record.id,
       warnings: warnings)
   }
@@ -314,10 +315,18 @@ final class MissionTeamCommands {
   /// A brief from the parent. One brief is open at a time.
   private func brief(of mission: MissionRecord) throws -> MissionTask {
     if let open = try store.currentBrief(of: mission.id) {
+      let lead = try store.missionMembers(of: mission.id).first(where: \.isLead)
+      let change =
+        if let lead, lead.isAway {
+          "The lead is gone. To continue the brief, use \(lead.assignCommand) --resume, or --new, without --prompt."
+        } else {
+          "To change the work, send the lead a message."
+        }
       throw CommandFailure(
         CLIErrorCode.missionBriefOpen,
-        "The brief \(open.record.id) has no decision. Accept, return or cancel its result first "
-          + "(prowl task read \(open.record.id)). To change the work, send the lead a message.")
+        "The brief \(open.record.id) has no decision. "
+          + (open.record.state == .completed ? "Accept, return or cancel its result first" : "Cancel it first")
+          + " (prowl task read \(open.record.id)). \(change)")
     }
     let giver: TaskParty
     var giverID: String?
@@ -432,6 +441,13 @@ final class MissionTeamCommands {
     }
   }
 
+  // MARK: - Close
+
+  func close(_ id: String, context: CLICommandContext) async throws -> MissionClosePayload {
+    let (caller, pane) = try environment.caller(context)
+    return try await environment.closer.close(id, by: parent(caller, pane: pane), clock: environment.clock)
+  }
+
   // MARK: - Card
 
   func card(context: CLICommandContext) throws -> MissionCardPayload {
@@ -453,7 +469,7 @@ final class MissionTeamCommands {
   }
 
   /// The member whose agent runs in this pane now. It is nil in the shell that a member left.
-  private func member(at pane: CallerPane) throws -> MissionMember? {
+  func member(at pane: CallerPane) throws -> MissionMember? {
     guard case .member(let member) = try store.missionPane(at: pane.surfaceID),
       member.state == .live, member.pane == pane.surfaceID
     else { return nil }
@@ -478,10 +494,17 @@ final class MissionTeamCommands {
 
   /// Nil also while a resumed pane does not host its agent yet: a task there would belong to no agent.
   private func livePane(of member: MissionMember) -> TabResolvedTarget? {
-    guard member.state == .live, let pane = member.pane, let agentID = sessions.agentID(pane),
-      agentID == member.agentID
-    else { return nil }
+    guard shownState(of: member) == .live, let pane = member.pane else { return nil }
     return environment.resolvePane(pane)
+  }
+
+  /// The store counts a resumed pane as live from its start. Here it is live when Prowl confirmed the session.
+  func shownState(of member: MissionMember) -> MissionMemberState {
+    guard member.state == .live else { return member.state }
+    guard let pane = member.pane, let agentID = member.agentID, sessions.agentID(pane) == agentID else {
+      return .unconfirmed
+    }
+    return .live
   }
 
   func profile(_ reference: String) throws -> AgentProfile {

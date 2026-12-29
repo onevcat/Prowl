@@ -61,7 +61,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .report, .card:
+    case .start, .assign, .dismiss, .report, .close, .card:
       break
     }
     guard let team else {
@@ -70,7 +70,9 @@ final class MissionCommandHandler: CommandHandler {
     switch input {
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
+    case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
+    case .close(let id): return try RawJSON(encoding: await team.close(id, context: context))
     case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
     }
   }
@@ -141,6 +143,17 @@ final class MissionCommandHandler: CommandHandler {
     }
   }
 
+  private static func worktreeInUse(_ missions: [MissionRecord]) -> String {
+    let users = missions.map { mission in
+      mission.state == .completed
+        ? "The Mission \(mission.id) is completed but not closed yet, so it keeps this worktree."
+        : "The Mission \(mission.id) uses this worktree. It is \(mission.state.rawValue)."
+    }
+    return users.joined(separator: " ")
+      + " Use --new-worktree, or close the Mission: its parent uses prowl mission close <id>, and the person can "
+      + "choose Close Missions… in the context menu of the worktree in Prowl. A close does not remove the worktree."
+  }
+
   // swiftlint:disable:next cyclomatic_complexity
   private static func failure(_ refusal: MissionRefusal) -> CommandFailure {
     switch refusal {
@@ -149,11 +162,7 @@ final class MissionCommandHandler: CommandHandler {
         CLIErrorCode.missionNotFound,
         "No Mission has this ID. prowl mission status lists only those that are not closed.")
     case .worktreeInUse(let missions):
-      CommandFailure(
-        CLIErrorCode.missionWorktreeInUse,
-        "Mission \(missions.joined(separator: ", ")) keeps this worktree even when completed. "
-          + "Use --new-worktree, or ask the person to choose Close Missions in Prowl when archiving or deleting "
-          + "this worktree. Closing the Mission releases the worktree without removing it.")
+      CommandFailure(CLIErrorCode.missionWorktreeInUse, worktreeInUse(missions))
     case .worktreeMissing: CommandFailure(CLIErrorCode.targetNotFound, "The worktree is not available.")
     case .worktreeChanged:
       CommandFailure(
@@ -191,12 +200,16 @@ final class MissionCommandHandler: CommandHandler {
   // MARK: - Status and log
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
+    let state = { [team] (member: MissionMember) in team?.shownState(of: member) ?? member.state }
+    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store, state: state) } }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-    return [try Self.status(of: mission, in: store)]
+    return [try Self.status(of: mission, in: store, state: state)]
   }
 
-  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+  static func status(
+    of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state
+  ) throws -> MissionStatus {
+    let needsYou = try store.needsYouWithoutText(in: mission.id)
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
@@ -209,7 +222,7 @@ final class MissionCommandHandler: CommandHandler {
       seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
       members: members.map {
         .init(
-          name: $0.name, seat: $0.seat, lead: $0.isLead, state: $0.state, agentID: $0.agentID,
+          name: $0.name, seat: $0.seat, lead: $0.isLead, state: state($0), agentID: $0.agentID,
           paneID: $0.state == .live ? $0.pane?.uuidString : nil)
       },
       tasks: try store.missionTasks(of: mission.id).compactMap { item in
@@ -227,7 +240,25 @@ final class MissionCommandHandler: CommandHandler {
           runID: pane.runID.uuidString, role: pane.role,
           member: members.first { $0.agentID != nil && $0.agentID == pane.startedBy }?.name,
           state: surfaceID == nil ? .starting : .live, paneID: surfaceID?.uuidString)
+      },
+      summary: try store.missionSummary(of: mission, needsYou: needsYou).map {
+        .init(state: $0.state, reason: $0.text, seen: $0.isSeen)
+      },
+      needsYou: needsYou.map { item in
+        .init(
+          kind: need(item.kind), id: item.id,
+          member: members.first { $0.agentID != nil && $0.agentID == item.agentID }?.name, task: item.task?.id,
+          time: CoordinationStore.eventTime(item.time))
       })
+  }
+
+  private static func need(_ kind: NeedsYouItem.Kind) -> MissionStatusNeed.Kind {
+    switch kind {
+    case .question(.judgment): .judgment
+    case .question(.approval): .approval
+    case .question(.returnLimit): .returnLimit
+    case .result: .result
+    }
   }
 
   private func log(_ input: MissionLogInput, from store: CoordinationStore) throws -> MissionLogPayload {

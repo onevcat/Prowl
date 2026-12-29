@@ -606,10 +606,12 @@ final class AgentDispatchStore {
     try reviewTask(input, party: .pane(caller), moveTarget: moveTarget, checkReturn: checkReturn)
   }
 
-  /// `isInApp` is true for the answer of the person to a question. No command can give it.
+  /// `isInApp` is true for the answer of the person to a question. No command can give it. `holderPane` finds the
+  /// pane where the holder of a returned task is now.
   func reviewTask(
     _ input: TaskInput, party: TaskParty, sender: String? = nil, isInApp: Bool = false,
     moveTarget: (String) throws -> AgentDispatchBinding = { _ in throw TaskReviewFailure.invalidTarget },
+    holderPane: (AgentDispatchBinding) -> AgentDispatchBinding = { $0 },
     checkReturn: (AgentDispatchBinding) throws -> Void = { _ in throw TaskReviewFailure.holderGone }
   ) throws -> TaskReviewResult {
     guard deferred[input.id]?.releasesPane != true else { throw AgentDispatchStoreError.storageFailed }
@@ -631,8 +633,11 @@ final class AgentDispatchStore {
     // An evicted receipt may still have a readable summary but no readable prompt.
     // Resolve the response text before making any decision visible or queueing work.
     let prompt = try prompt(for: current)
-    guard let change = decision else {
+    guard var change = decision else {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
+    }
+    if change.kind == "returned", let binding = change.snapshot.binding {
+      change.snapshot = .init(record: change.snapshot.record, binding: holderPane(binding))
     }
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
@@ -688,6 +693,14 @@ final class AgentDispatchStore {
     adopt(change.snapshot, prompt: prompt)
     if let notice, coordination != nil { offerNotice(notice) }
     return .init(snapshot: change.snapshot, replayed: false)
+  }
+
+  /// Closes the Missions in the store and shows the end of their tasks.
+  func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws {
+    var closure = MissionClosure()
+    try persist { closure = try $0.closeMissions(ids, by: closer, actor: actor) }
+    for snapshot in closure.cancelled { adopt(snapshot) }
+    closure.notices.forEach(offerNotice)
   }
 
   /// Shows a task change that the store saved.
@@ -1193,11 +1206,14 @@ final class AgentDispatchStore {
     return result
   }
 
-  /// True while a dispatch that the agent lost is not settled yet: its completion window is open, or the store
-  /// tries again. False after the last try, so a failing store does not hold a resume.
+  /// True while a lost dispatch that the agent held or gave is not settled yet: its completion window is open, or the
+  /// store tries again. The digest of a giver that comes back has only the settled ones. False after the
+  /// last try, so a failing store does not hold a resume.
   func isSettlingLoss(agentID: String) -> Bool {
     entries.contains { id, entry in
-      guard entry.snapshot.record.state == .pending, entry.snapshot.binding?.agentID == agentID else { return false }
+      guard entry.snapshot.record.state == .pending, let binding = entry.snapshot.binding,
+        binding.agentID == agentID || binding.task?.giverAgentID == agentID
+      else { return false }
       if deferred[id]?.retry != nil { return true }
       switch candidates[id]?.kind {
       case .gone, .lost: return true

@@ -19,8 +19,12 @@ public enum MissionState: String, Codable, Sendable, CaseIterable {
 public enum MissionMemberState: String, Codable, Sendable {
   case starting
   case live
+  /// Its pane is open, but Prowl has not confirmed its session there. It gets no task yet.
+  case unconfirmed
   /// Its pane closed or its agent ended.
   case gone
+  /// The lead ended its work. The lead can bring it back.
+  case dismissed
 }
 
 public struct MissionStatusWorktree: Codable, Sendable, Equatable {
@@ -81,7 +85,7 @@ public struct MissionStatusMember: Codable, Sendable, Equatable {
   public let state: MissionMemberState
   /// Absent until the agent started for the first time.
   public let agentID: String?
-  /// Absent while the member is not live.
+  /// Absent while the member has no open pane.
   public let paneID: String?
 
   public init(name: String, seat: String, lead: Bool, state: MissionMemberState, agentID: String?, paneID: String?) {
@@ -162,6 +166,56 @@ public struct MissionStatusWorkflowPane: Codable, Sendable, Equatable {
   }
 }
 
+/// The one state that all surfaces show for a Mission that is not closed, the most urgent first.
+public enum MissionSummaryState: String, Codable, Sendable, CaseIterable {
+  /// The person must answer, decide, or act in a pane.
+  case needsYou = "needs_you"
+  /// The Mission cannot continue by itself.
+  case problem
+  case running
+  /// Nobody works, and the work is not finished.
+  case waiting
+  case completed
+}
+
+public struct MissionStatusSummary: Codable, Sendable, Equatable {
+  public let state: MissionSummaryState
+  /// One line for a reader. Its words can change.
+  public let reason: String
+  /// Only for `completed`: the person saw the end.
+  public let seen: Bool?
+
+  public init(state: MissionSummaryState, reason: String, seen: Bool? = nil) {
+    self.state = state
+    self.reason = reason
+    self.seen = seen
+  }
+}
+
+/// Something that only the person can settle, in the app.
+public struct MissionStatusNeed: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    case judgment, approval, result
+    case returnLimit = "return_limit"
+  }
+
+  public let kind: Kind
+  /// The ID of the question, or of the brief for a result.
+  public let id: String
+  /// The member that asks. Absent when the parent passed the question on.
+  public let member: String?
+  public let task: String?
+  public let time: String
+
+  public init(kind: Kind, id: String, member: String?, task: String?, time: String) {
+    self.kind = kind
+    self.id = id
+    self.member = member
+    self.task = task
+    self.time = time
+  }
+}
+
 /// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
@@ -176,13 +230,18 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let tasks: [MissionStatusTask]
   public let progress: MissionStatusProgress?
   public let workflowPanes: [MissionStatusWorkflowPane]
+  /// Absent for a closed Mission.
+  public let summary: MissionStatusSummary?
+  /// The open questions and results that wait for the person, the oldest first.
+  public let needsYou: [MissionStatusNeed]
 
   public init(
     id: String, name: String, state: MissionState, created: String, worktree: MissionStatusWorktree,
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
     tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil,
-    workflowPanes: [MissionStatusWorkflowPane] = []
+    workflowPanes: [MissionStatusWorkflowPane] = [], summary: MissionStatusSummary? = nil,
+    needsYou: [MissionStatusNeed] = []
   ) {
     self.id = id
     self.name = name
@@ -195,11 +254,14 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.tasks = tasks
     self.progress = progress
     self.workflowPanes = workflowPanes
+    self.summary = summary
+    self.needsYou = needsYou
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, name, state, created, worktree, parent, seats, members, tasks, progress
+    case id, name, state, created, worktree, parent, seats, members, tasks, progress, summary
     case workflowPanes = "workflow_panes"
+    case needsYou = "needs_you"
   }
 }
 
@@ -324,7 +386,7 @@ public struct MissionAssignPayload: Codable, Sendable, Equatable {
   }
 }
 
-/// One reason why the result of a Mission cannot be sent or accepted.
+/// One reason why the result of a Mission cannot be sent or accepted, or why a member cannot be dismissed.
 public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
     /// A task that a member gave has no decision.
@@ -336,17 +398,30 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
     case working
     /// A member has a background job.
     case background
+    /// Only for a close, as the next two: a child Mission is not closed.
+    case child
+    /// A workflow run did not end.
+    case workflow
+    /// The close confirmation protects the pane.
+    case pane
   }
 
   public let kind: Kind
-  /// The member that must act. Absent for a task.
+  /// The member that must act, or whose pane it is. Absent for a task, and when no member must act.
   public let member: String?
-  /// The ID of the task, the question or the inbox item.
+  /// The ID of the task, the question, the inbox item, the Mission, the run or the pane.
   public let id: String?
   public let assignment: Int?
   public let submission: Int?
 
-  public init(kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil) {
+  /// Only for a pane.
+  public let reasons: [WorktreeProtectedPane.Reason]?
+
+  public init(
+    kind: Kind, member: String? = nil, id: String? = nil, assignment: Int? = nil, submission: Int? = nil,
+    reasons: [WorktreeProtectedPane.Reason]? = nil
+  ) {
+    self.reasons = reasons
     self.kind = kind
     self.member = member
     self.id = id
@@ -355,14 +430,44 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
   }
 
   public var text: String {
-    let (member, id) = (member ?? "a member", id ?? "")
+    let owner = self.member
+    let (member, id) = (owner ?? "a member", id ?? "")
     return switch kind {
     case .task: submission.map { "submission \($0) of task \(id) has no decision" } ?? "task \(id) has no result"
-    case .question: "\(member) did not answer the question \(id)"
+    case .question: owner == nil ? "the question \(id) has no answer" : "\(member) did not answer the question \(id)"
     case .unread: "\(member) did not read the item \(id)"
     case .working: "\(member) works"
     case .background: "\(member) has a background job"
+    case .child: "the child Mission \(id) is not closed"
+    case .workflow: "the workflow run \(id) did not end"
+    case .pane:
+      "the pane \(id)" + (owner.map { " of \($0)" } ?? "")
+        + " is protected (\((reasons ?? []).map(\.rawValue).joined(separator: ", ")))"
     }
+  }
+}
+
+public struct MissionDismissPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let member: String
+  /// The tasks that `--force` cancelled.
+  public let cancelled: [String]
+  /// The questions to the member that ended with no answer.
+  public let unanswered: [String]
+  /// True when the member was dismissed before.
+  public let replayed: Bool
+  public let warnings: [MissionWarning]
+
+  public init(
+    mission: String, member: String, cancelled: [String] = [], unanswered: [String] = [], replayed: Bool = false,
+    warnings: [MissionWarning] = []
+  ) {
+    self.mission = mission
+    self.member = member
+    self.cancelled = cancelled
+    self.unanswered = unanswered
+    self.replayed = replayed
+    self.warnings = warnings
   }
 }
 
@@ -407,6 +512,20 @@ public struct MissionCardPayload: Codable, Sendable, Equatable {
     self.mission = mission
     self.member = member
     self.text = text
+  }
+}
+
+public struct MissionClosePayload: Codable, Sendable, Equatable {
+  public let mission: String
+  /// The panes that this command closed.
+  public let panes: [String]
+  /// True when the Mission was closed before.
+  public let replayed: Bool
+
+  public init(mission: String, panes: [String], replayed: Bool) {
+    self.mission = mission
+    self.panes = panes
+    self.replayed = replayed
   }
 }
 

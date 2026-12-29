@@ -2,10 +2,25 @@ import Foundation
 import ProwlCLIShared
 
 /// What the agent in a live pane does now.
-nonisolated struct MemberActivity: Equatable {
+nonisolated struct MemberActivity: Equatable, Sendable {
+  enum Launch: Equatable, Sendable {
+    /// Prowl opened the pane for the agent and did not see it there yet.
+    case opening
+    /// The agent is there, but its first turn did not begin.
+    case ready
+    /// Prowl did not see the agent for too long: the command failed, or Prowl cannot read its screen.
+    case unseen
+  }
+
+  /// Nil after the first turn began, and for an agent that rests longer than a start takes.
+  var launch: Launch?
   /// Its turn did not end. A permission prompt is a part of the turn.
   var isWorking = false
   var hasBackgroundWork = false
+  /// It shows a permission prompt or a question of its runtime.
+  var isBlocked = false
+  /// The lines that cannot go into its pane now, for example because of a draft.
+  var heldMessages = 0
 }
 
 /// The check of a `result` report and of its accept (docs-ai 103.032).
@@ -62,7 +77,7 @@ extension CoordinationStore {
       tasks: tasks, openQuestions: questions)
   }
 
-  private func activity(of member: MissionMember) -> MemberActivity {
+  func activity(of member: MissionMember) -> MemberActivity {
     guard member.state == .live, let pane = member.pane else { return .init() }
     return memberActivity(pane)
   }

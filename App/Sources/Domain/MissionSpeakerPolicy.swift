@@ -113,7 +113,8 @@ nonisolated enum MissionSpeakerPolicy {
       guard sender.membership != nil else { return nil }
       return .init(
         message: "A member of a Mission does not start agents with this command. "
-          + "Use prowl mission assign for a seat, or prowl mission start for a separate piece of work.")
+          + "Use prowl mission assign for a seat (with --resume for a member that is gone), "
+          + "or prowl mission start for a separate piece of work.")
     case .startWorkflow, .takeWorkflowRole, .deliverForRole, .cancelWorkflow:
       return workflowRefusal(action, from: sender, to: target)
     case .task:

@@ -56,6 +56,9 @@
       "$ref": "#/$defs/missionAssignResponse"
     },
     {
+      "$ref": "#/$defs/missionDismissResponse"
+    },
+    {
       "$ref": "#/$defs/missionReportResponse"
     },
     {
@@ -63,6 +66,9 @@
     },
     {
       "$ref": "#/$defs/missionCardResponse"
+    },
+    {
+      "$ref": "#/$defs/missionCloseResponse"
     },
     {
       "$ref": "#/$defs/messageResponse"
@@ -4000,7 +4006,8 @@
             "moved",
             "member_gone",
             "result_void",
-            "progress"
+            "progress",
+            "mission_closed"
           ]
         },
         "sender": {
@@ -4355,7 +4362,8 @@
         "seats",
         "members",
         "tasks",
-        "workflow_panes"
+        "workflow_panes",
+        "needs_you"
       ],
       "properties": {
         "id": {
@@ -4432,6 +4440,65 @@
             }
           ]
         },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "needs_you",
+                "problem",
+                "running",
+                "waiting",
+                "completed"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "seen": {
+              "type": "boolean"
+            }
+          }
+        },
+        "needs_you": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "time"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "judgment",
+                  "approval",
+                  "return_limit",
+                  "result"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "member": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "progress": {
           "type": "object",
           "additionalProperties": false,
@@ -4493,7 +4560,9 @@
                 "enum": [
                   "starting",
                   "live",
-                  "gone"
+                  "unconfirmed",
+                  "gone",
+                  "dismissed"
                 ]
               },
               "agent_id": {
@@ -4699,6 +4768,47 @@
         }
       }
     },
+    "missionDismissData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mission",
+        "member",
+        "cancelled",
+        "unanswered",
+        "replayed",
+        "warnings"
+      ],
+      "properties": {
+        "mission": {
+          "type": "string"
+        },
+        "member": {
+          "type": "string"
+        },
+        "cancelled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unanswered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/missionWarning"
+          }
+        }
+      }
+    },
     "missionOpenWork": {
       "type": "array",
       "minItems": 1,
@@ -4715,7 +4825,10 @@
               "question",
               "unread",
               "working",
-              "background"
+              "background",
+              "child",
+              "workflow",
+              "pane"
             ]
           },
           "member": {
@@ -4731,6 +4844,17 @@
           "submission": {
             "type": "integer",
             "minimum": 1
+          },
+          "reasons": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "recent_input",
+                "agent_active",
+                "long_running_command"
+              ]
+            }
           }
         }
       }
@@ -4823,6 +4947,29 @@
         "text": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "missionCloseData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mission",
+        "panes",
+        "replayed"
+      ],
+      "properties": {
+        "mission": {
+          "type": "string"
+        },
+        "panes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replayed": {
+          "type": "boolean"
         }
       }
     },
@@ -5036,6 +5183,59 @@
         }
       ]
     },
+    "missionDismissResponse": {
+      "description": "Experimental response for prowl mission dismiss.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.dismiss"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.dismiss.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionDismissData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.dismiss"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.dismiss.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
     "missionReportResponse": {
       "description": "Experimental response for prowl mission report.",
       "oneOf": [
@@ -5190,6 +5390,59 @@
             },
             "schema_version": {
               "const": "prowl.cli.mission.card.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionCloseResponse": {
+      "description": "Experimental response for prowl mission close.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.close"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.close.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionCloseData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.close"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.close.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

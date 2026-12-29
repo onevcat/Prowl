@@ -34,12 +34,17 @@ final class MissionTeamFixture {
   /// A resume opens the pane and then waits there, until `isWaitingForAgent` is false.
   var isWaitingForAgent = false
   var working: Set<UUID> = []
+  /// The time of each launch.
+  var now = Date.now
+  var background: Set<UUID> = []
   private(set) var typed: [(pane: UUID, line: String)] = []
   private(set) var createdWorktrees: [String] = []
   /// The open panes of agents, with the ID of the agent. A pane whose agent ended has nil.
   private var agents: [(pane: UUID, agentID: String?)] = []
 
   private var makers: [UUID: PaneMaker] = [:]
+  private var shells: [UUID] = []
+  private var titles: [UUID: String] = [:]
 
   var openPanes: [UUID] { agents.map(\.pane) }
 
@@ -58,8 +63,8 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, missionGuard, messages) = (nil, nil, nil)
-    agents = []
+    (router, missionGuard, messages, closer) = (nil, nil, nil, nil)
+    (agents, shells) = ([], [])
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
     store = try CoordinationStore(baseDirectory: empty)
@@ -69,6 +74,15 @@ final class MissionTeamFixture {
     dispatches = AgentDispatchStore(coordination: store)
     queue = HeldMessageQueue(store: store, clock: TestClock(), collect: {})
     connect()
+  }
+
+  /// The files of the texts, as after a fault of the disk.
+  func removeBodies() throws {
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+    for case let file as URL in try #require(files)
+    where file.deletingLastPathComponent().lastPathComponent == "coordination-bodies" {
+      try FileManager.default.removeItem(at: file)
+    }
   }
 
   // MARK: - Panes
@@ -81,9 +95,11 @@ final class MissionTeamFixture {
   }
 
   /// A shell that an agent made with `prowl create tab`.
-  func openShell(by pane: UUID) -> UUID {
+  func openShell(by pane: UUID, title: String = "") -> UUID {
     let shell = UUID()
+    titles[shell] = title
     makers[shell] = PaneMaker(surfaceID: pane, agentID: agentID(pane))
+    shells.append(shell)
     return shell
   }
 
@@ -293,6 +309,9 @@ final class MissionTeamFixture {
   }
 
   private func connect() {
+    store.memberActivity = { [unowned self] in
+      .init(isWorking: working.contains($0), hasBackgroundWork: background.contains($0))
+    }
     dispatches.canResumeAgent = { [unowned self] in (try? store.openMissionMember(agentID: $0)) != nil }
     dispatches.liveAgentID = { [unowned self] in agentID($0) }
     dispatches.offerNotice = { [weak queue] in queue?.offerNotice($0) }
@@ -338,6 +357,8 @@ final class MissionTeamFixture {
       conditionSnapshot: { [unowned self] in snapshot($0) },
       deliverPrompt: { target, line, _, _ in deliver(target, line) },
       cancelDispatch: { [unowned self] in dispatches.cancelIssuance(dispatchID: $0) })
+    let closer = makeCloser()
+    self.closer = closer
     let team = MissionTeamCommands(
       store: store, tasks: dispatches,
       launcher: MissionLauncher(store: store, tasks: dispatches, queue: queue, environment: launchEnvironment()),
@@ -354,7 +375,7 @@ final class MissionTeamFixture {
         currentBinding: { [unowned self] in try binding($0) },
         trustQuestion: { [unowned self] _, _ in trustQuestion },
         assign: { await dispatch.assign($0, issue: $1) },
-        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, clock: clock),
+        report: { try await taskHandler.report($0, pane: $1, isForced: $2) }, closer: closer, clock: clock),
       sessions: .init(
         resume: { [unowned self] in
           _ = $2
@@ -363,7 +384,6 @@ final class MissionTeamFixture {
         agentID: { [unowned self] in agentID($0) },
         isResuming: { [unowned self] in waiting[$0] != nil },
         isSettling: { [unowned self] in dispatches.isSettlingLoss(agentID: $0) },
-        isWorking: { [unowned self] target in working.contains { $0.uuidString == target.paneID } },
         closePane: { [unowned self] in close($0) }))
     router = CLICommandRouter(
       resolveDispatchCaller: resolveCaller, missionGuard: missionGuard, taskHandler: taskHandler,
@@ -372,6 +392,29 @@ final class MissionTeamFixture {
   }
 
   private var messages: MessageCommandHandler?
+  private(set) var closer: MissionCloser?
+  /// The reasons of the close confirmation for a pane.
+  var protected: [UUID: [WorktreeProtectedPane.Reason]] = [:]
+  var workflowRuns: [WorkflowRunSession] = []
+  /// The runs that a close cancelled, then the panes that it closed.
+  private(set) var ended: [UUID] = []
+
+  private func makeCloser() -> MissionCloser {
+    MissionCloser(
+      tasks: dispatches,
+      panes: { [unowned self] in
+        (openPanes + shells).map {
+          .init(id: $0, title: titles[$0] ?? "", maker: makers[$0], reasons: protected[$0] ?? [])
+        }
+      },
+      runs: { [unowned self] in workflowRuns },
+      cancelRun: { [unowned self] in ended.append($0) },
+      closePane: { [unowned self] pane in
+        ended.append(pane)
+        shells.removeAll { $0 == pane }
+        close(pane)
+      })
+  }
 
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(
@@ -384,6 +427,7 @@ final class MissionTeamFixture {
         guard fault != .launch else { return .failure(.createFailed("No tab")) }
         launches.append(request)
         let pane = UUID()
+        queue.agentLaunched(in: pane.uuidString, at: now)
         if let resume = request.resume {
           waiting[resume.agentID] = pane
           agents.append((pane, nil))
@@ -426,7 +470,7 @@ final class MissionTeamFixture {
   private var waiting: [String: UUID] = [:]
 
   /// The record of a gone agent is live again in the pane.
-  private func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
+  func restart(_ id: String, in pane: UUID, newRuntime: String? = nil) throws {
     try store.resumeAgent(
       id: id, lastPane: pane.uuidString, worktree: .init(id: "/w", path: "/w", root: "/w", branch: "main"),
       newRuntime: newRuntime, actor: "app")

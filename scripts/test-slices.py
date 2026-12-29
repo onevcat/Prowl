@@ -45,6 +45,7 @@ GROUPS = (
         "RemoteAgentDetectionTests", "RemoteCommandRunnerTests", "WorkflowNativeActionsTests",
     },
     {
+        "MissionCloseTests",  # Uses the fixtures of WorkflowRunMachineTests.
         "ReviewLoopWorkflowTests", "WorkflowDeliveryValidatorTests", "WorkflowRunAdmissionTests",
         "WorkflowRunHarnessTests", "WorkflowRunMachineTests", "WorkflowRunStoreTests", "WorkflowRunsFeatureTests",
         "WorkflowRuntimeCoordinatorTests",
@@ -69,7 +70,8 @@ GROUPS = (
         "AppFeaturePlainFolderTerminalTests", "BatchedPullRequestRefreshReducerTests", "GithubRateLimitTests",
         "AgentRecordTests", "AgentRecoveryTests", "AgentResumeWaitTests", "CoordinationLockTests",
         "StoppedAgentsNoticeTests",  # Share RecordFixture.
-        "CoordinationMachineTests", "MissionReportTests", "NudgeTests", "QuestionTests", "TaskAdjudicationTests",
+        "CoordinationMachineTests", "MissionDismissTests", "MissionReportTests", "NudgeTests", "QuestionTests",
+        "TaskAdjudicationTests",
         "MirrorTerminalIntegrationTests", "PullRequestRefreshCadenceTests", "PullRequestRefreshCoordinatorTests",
         "RepositorySettingsFeatureTests", "RepositorySettingsKeyTests", "UserRepositorySettingsKeyTests",
         "WorkflowStatusCenterPresentationTests",

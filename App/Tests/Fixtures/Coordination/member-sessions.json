@@ -5,11 +5,13 @@
   "scripts": {
     "parent": {"[Prowl] Task": [["state", "working"]]},
     "lead": {"[Prowl] Task": [["state", "working"]]},
-    "dev-1": {"[Prowl] Task": [["state", "working"]]}
+    "dev-1": {"[Prowl] Task": [["state", "working"]]},
+    "dev-2": {"[Prowl] Task": [["state", "working"]]}
   },
   "steps": [
     ["start", "parent", "current", "brief"],
     ["assign", "one", "dev"],
+    ["tell", "dev-1"],
     ["close", "dev-1"],
     ["resume", "dev-1"],
     ["close", "lead"],
@@ -19,6 +21,17 @@
     ["renew", "two", "dev-1"],
     ["done", "two"],
     ["accept", "two"],
+    ["assign", "three", "dev-1"],
+    ["stays", "dev-1"],
+    ["done", "three"],
+    ["dismiss", "dev-1"],
+    ["resume", "dev-1"],
+    ["return", "three"],
+    ["done", "three"],
+    ["dismiss", "dev-1"],
+    ["assign", "four", "dev"],
+    ["move", "three", "dev"],
+    ["force-dismiss", "dev-2"],
     ["report", "brief"],
     ["accept", "brief"]
   ],
@@ -54,6 +67,27 @@
     ["task.read", "two"],
     ["completed", "two"],
     ["accepted", "two"],
+    ["bound", "three"],
+    ["task.delivered", "three"],
+    ["task.read", "three"],
+    ["completed", "three"],
+    ["member.dismissed", "dev-1"],
+    ["member.started", "dev-1"],
+    ["returned", "three"],
+    ["task.delivered", "three"],
+    ["task.read", "three"],
+    ["completed", "three"],
+    ["member.dismissed", "dev-1"],
+    ["bound", "four"],
+    ["member.started", "dev-2"],
+    ["task.delivered", "four"],
+    ["task.read", "four"],
+    ["moved", "three"],
+    ["task.delivered", "three"],
+    ["task.read", "three"],
+    ["cancelled", "three"],
+    ["cancelled", "four"],
+    ["member.dismissed", "dev-2"],
     ["completed", "brief"],
     ["accepted", "brief"],
     ["mission.completed", "mission"]
@@ -61,5 +95,6 @@
   "restarts": {
     "member.gone lead": "The lead is gone with an open brief. Its member still works."
   },
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }
