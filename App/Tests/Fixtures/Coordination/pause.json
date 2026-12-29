@@ -47,5 +47,6 @@
     ["mission.completed", "mission"]
   ],
   "restarts": {},
+  "summary": ["completed", "The result is accepted."],
   "receipts": {}
 }

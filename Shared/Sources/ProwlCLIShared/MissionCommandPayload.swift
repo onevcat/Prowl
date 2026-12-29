@@ -190,6 +190,56 @@ public struct MissionStatusPause: Codable, Sendable, Equatable {
   }
 }
 
+/// The one state that all surfaces show for a Mission that is not closed, the most urgent first.
+public enum MissionSummaryState: String, Codable, Sendable, CaseIterable {
+  /// The person must answer, decide, or act in a pane.
+  case needsYou = "needs_you"
+  /// The Mission cannot continue by itself.
+  case problem
+  case running
+  /// Nobody works, and the work is not finished.
+  case waiting
+  case completed
+}
+
+public struct MissionStatusSummary: Codable, Sendable, Equatable {
+  public let state: MissionSummaryState
+  /// One line for a reader. Its words can change.
+  public let reason: String
+  /// Only for `completed`: the person saw the end.
+  public let seen: Bool?
+
+  public init(state: MissionSummaryState, reason: String, seen: Bool? = nil) {
+    self.state = state
+    self.reason = reason
+    self.seen = seen
+  }
+}
+
+/// Something that only the person can settle, in the app.
+public struct MissionStatusNeed: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    case judgment, approval, result
+    case returnLimit = "return_limit"
+  }
+
+  public let kind: Kind
+  /// The ID of the question, or of the brief for a result.
+  public let id: String
+  /// The member that asks. Absent when the parent passed the question on.
+  public let member: String?
+  public let task: String?
+  public let time: String
+
+  public init(kind: Kind, id: String, member: String?, task: String?, time: String) {
+    self.kind = kind
+    self.id = id
+    self.member = member
+    self.task = task
+    self.time = time
+  }
+}
+
 /// It contains no text of a task or a message, only the last progress report of the lead.
 public struct MissionStatus: Codable, Sendable, Equatable {
   public let id: String
@@ -204,6 +254,10 @@ public struct MissionStatus: Codable, Sendable, Equatable {
   public let tasks: [MissionStatusTask]
   public let progress: MissionStatusProgress?
   public let workflowPanes: [MissionStatusWorkflowPane]
+  /// Absent for a closed Mission.
+  public let summary: MissionStatusSummary?
+  /// The open questions and results that wait for the person, the oldest first.
+  public let needsYou: [MissionStatusNeed]
   public let pause: MissionStatusPause?
 
   public init(
@@ -211,7 +265,8 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     parent: MissionStatusParent,
     seats: [MissionStatusSeat], members: [MissionStatusMember],
     tasks: [MissionStatusTask] = [], progress: MissionStatusProgress? = nil,
-    workflowPanes: [MissionStatusWorkflowPane] = [], pause: MissionStatusPause? = nil
+    workflowPanes: [MissionStatusWorkflowPane] = [], summary: MissionStatusSummary? = nil,
+    needsYou: [MissionStatusNeed] = [], pause: MissionStatusPause? = nil
   ) {
     self.id = id
     self.name = name
@@ -224,13 +279,15 @@ public struct MissionStatus: Codable, Sendable, Equatable {
     self.tasks = tasks
     self.progress = progress
     self.workflowPanes = workflowPanes
+    self.summary = summary
+    self.needsYou = needsYou
     self.pause = pause
   }
 
   enum CodingKeys: String, CodingKey {
-    case id, name, state, created, worktree, parent, seats, members, tasks, progress
-    case pause
+    case id, name, state, created, worktree, parent, seats, members, tasks, progress, summary, pause
     case workflowPanes = "workflow_panes"
+    case needsYou = "needs_you"
   }
 }
 

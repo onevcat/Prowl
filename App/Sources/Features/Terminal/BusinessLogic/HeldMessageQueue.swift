@@ -108,8 +108,13 @@ final class HeldMessageQueue {
   private let collect: @MainActor () async -> Void
   private var queues: [String: [Message]] = [:]
   private var turns: [String: AgentTurnTracker] = [:]
+  /// The panes that Prowl opened for an agent whose first turn did not begin yet.
+  private var launches: [String: (date: Date, isSeen: Bool)] = [:]
+  static let launchGrace: TimeInterval = 60
   private var background: Set<String> = []
   private var working: Set<String> = []
+  /// They show a prompt. The turn did not end, so they are also in `working`.
+  private var blocked: Set<String> = []
   private var awaitingTurnEnd: [String: [Message]] = [:]
   // A full queue defers reminders until older entries leave. Never displace a task.
   private var dueReminders: [String: [Message]] = [:]
@@ -351,16 +356,23 @@ final class HeldMessageQueue {
     startRetrying()
   }
 
+  /// Prowl opened a pane for an agent. Its first state comes later, or never when the command fails.
+  func agentLaunched(in target: String, at date: Date = .now) {
+    launches[target] = (date, false)
+  }
+
   /// The target's agent changed: try its messages now rather than at the next tick.
   func targetChanged(
     _ target: String, state: AgentDisplayState, hookCountsTurns: Bool = false,
     turnEnd: () -> AgentTurnEnd = { .finished }
   ) {
+    if [.working, .done].contains(state) { launches[target] = nil } else { launches[target]?.isSeen = true }
     let end = turns[target, default: .init()].displayed(state, hookCounts: hookCountsTurns, end: turnEnd)
     if let end {
       if end == .settled { background.remove(target) }
       turnEnded(target, end)
     }
+    if state == .blocked { blocked.insert(target) } else { blocked.remove(target) }
     switch state {
     case .working: working.insert(target)
     case .blocked: break
@@ -374,12 +386,21 @@ final class HeldMessageQueue {
   }
 
   /// What the agent of the pane does now, as far as its screen and its hooks tell.
-  func activity(in target: String) -> MemberActivity {
-    .init(isWorking: working.contains(target), hasBackgroundWork: background.contains(target))
+  func activity(in target: String, at date: Date = .now) -> MemberActivity {
+    let launch = launches[target].flatMap { launch -> MemberActivity.Launch? in
+      let isRecent = date.timeIntervalSince(launch.date) < Self.launchGrace
+      if launch.isSeen { return isRecent ? .ready : nil }
+      return isRecent ? .opening : .unseen
+    }
+    return .init(
+      launch: launch, isWorking: working.contains(target),
+      hasBackgroundWork: background.contains(target), isBlocked: blocked.contains(target),
+      heldMessages: delivering.contains(target) ? 0 : messages(for: target).count)
   }
 
   /// The hook of a runtime that names its turns reports the end of one.
   func hookEndedTurn(_ target: String, turn: AgentTurnTracker.Turn, end: AgentTurnEnd) {
+    launches[target] = nil
     let owner = inboxOwner(target)
     let waiting = turns[target, default: .init()].hookEnded(turn) { unread($0, for: owner) }
     guard let waiting else { return }
@@ -779,7 +800,9 @@ final class HeldMessageQueue {
 
   private func drop(_ target: String, cause: String) {
     turns[target] = nil
+    launches[target] = nil
     working.remove(target)
+    blocked.remove(target)
     let hadBackgroundWork = background.remove(target) != nil
     awaitingTurnEnd[target] = nil
     collectingNotices.remove(target)

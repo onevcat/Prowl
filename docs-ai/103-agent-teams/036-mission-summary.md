@@ -1,0 +1,67 @@
+# B5 — The Mission summary
+
+A Mission has one state and one line that says why. Each surface shows this summary and computes no other.
+Part 1 is the summary and `prowl mission status`. Part 2 is the rows of the sidebar.
+
+## Shape
+
+- `MissionFacts` is a Mission at one moment, from the store and from the live panes. `MissionSummary(facts)` is a pure
+  function, so a unit test can give each state.
+- The reason is an enum with its values, and `text` makes the line. The app and the CLI use the same line. A person that
+  read no documentation must understand it, so it names who must act, and what is missing.
+- `mission status` adds the summary, and the open items of the person. It has no text of a question, and it does not
+  read the file: a question is for its receiver, and any caller can run this command. The line names the party that asks
+  and the ID of the question. The sidebar of part 2 is for the person, so it can show the first line.
+
+## The states
+
+The first one that applies wins.
+
+| State | When |
+| --- | --- |
+| `needs_you` | An item for the person is open, or a member shows a prompt in its pane |
+| `completed` | The parent accepted the result |
+| `problem` | The Mission is interrupted; the lead is gone and there is no result; a member is gone with an open task or an open question to it; Prowl opened a pane for a member or a workflow role and sees no agent there; a task was interrupted |
+| `running` | A member works, starts, or has a background job |
+| `waiting` | All other cases: nobody works, and the work is not finished |
+
+A closed Mission has no summary. "Paused" comes with B4a, and the gate of a member with C3a.
+
+- **`waiting` names the cause that stops the others.** In this order: messages that cannot go into the pane of a member
+  (usually because of a forgotten draft); a question or a decision at the return limit; a result without a decision,
+  also the one of a child Mission; a member that did not read a message; a member that stopped before its result; a
+  child Mission; the lead that stopped before its result; a lead with no task.
+- **A question waits at the last party of its chain.** A question can go up from a child Mission to the person. Each
+  Mission on the way names the party that must answer now. The Mission of a member that got a question from a child
+  Mission has this question too, so it is a problem there when that member is gone.
+- **The line asks for an accept only when Prowl allows it.** A result that the lead sent with force can have open work.
+  Then the line says that the party cannot accept it yet, and gives the first open work of the
+  [check of the accept](032-reports-and-needs-you.md). For a child Mission it says only that the Mission has open work:
+  the summary of that Mission names it. A failed result can only be returned or cancelled.
+- **A task at the return limit is not a problem.** The slice said so before B2 made it a question to the party above.
+  When the person has the question, it is `needs_you`. When an agent has it, the Mission is `waiting` for the decision
+  of that agent: somebody has the work, so a problem would call the person for nothing.
+- A result with a lead that is gone is no problem: its parent can still decide.
+- The count "2 of 5 tasks accepted" has the tasks of the current brief, without the cancelled ones, and the tasks of an
+  earlier brief that are not finished.
+- A member starts until Prowl sees the agent in its pane, and an agent with a task until its first turn. `mission start`
+  answers before that, and a lead that did not begin is not a lead that stopped. A start has at most 60 seconds, counted
+  from the launch of the pane. Then an agent that rests has stopped, and an agent that Prowl did not see is a problem,
+  because a command that fails leaves a shell and no other sign. An agent that comes late ends the problem. The same
+  applies to the role of a workflow.
+- A member that waits for the agent of its workflow has a background job, although its own turn ended. An agent that
+  Prowl did not see yet counts only while the run is open: a short role can end before that.
+- A coordinator has no summary, because it is not a Mission.
+
+## Seen
+
+- `seen` is about the end of a completed Mission. It is most useful when the person was away, so it must stay after a
+  quit. It is in the JSON body of the Mission, so the database keeps its version.
+- An accept by the person in the app sets it. An accept by an agent clears it, also when an earlier end was seen.
+- Part 2 also sets it when the person focuses the pane of the lead or opens the row.
+
+## Tests
+
+Each `mission` scenario has the expected summary after its last step, when each member ended its turn.
+`CoordinationMachineTests` compares it in one process, and `scripts/acceptance/run.py` in real panes with
+`mission status`. After each quit, the summary must be `needs_you`, `completed` or `problem`.
