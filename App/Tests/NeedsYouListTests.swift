@@ -158,13 +158,25 @@ struct NeedsYouListTests {
   }
 
   /// A task whose last result the lead does not accept after the limit, so the person got a question.
-  private func reachReturnLimit(_ team: Team) async throws -> (task: String, dev: UUID) {
+  private func reachReturnLimit(_ team: Team, hasGate: Bool = false) async throws -> (task: String, dev: UUID) {
+    let store = team.fixture.store
+    if hasGate {
+      try store.database.run(
+        """
+        UPDATE missions SET body = json_set(body, '$.submitGates', json_object('dev', 'stub-review'))
+        WHERE id = ?
+        """, [team.mission])
+    }
     let task = try await team.fixture.assignTask("dev", "Write it", from: team.lead)
     let dev = try team.fixture.pane(of: "dev-1", in: team.mission)
     for number in 1...3 {
       let done = TaskInput(action: .done, id: task, assignment: number, summary: "Try \(number)")
       #expect(await team.fixture.run(done, from: dev).ok)
-      try await team.fixture.decide(.return, task, assignment: number, submission: number, from: team.lead)
+      let gate = try store.latestGate(task, submission: number)
+      #expect((gate != nil) == hasGate)
+      if let gate { try store.finishGate(gate, outcome: .completed) }
+      try await team.fixture.decide(
+        .return, task, assignment: number, submission: number, attempt: gate?.attempt, from: team.lead)
     }
     team.list.refresh()
     return (task, dev)
@@ -203,6 +215,47 @@ struct NeedsYouListTests {
     team.list.refresh()
     #expect(try await answer(decision, "Stop", team) == nil)
     #expect(try store.needsYou().isEmpty)
+  }
+
+  @Test(arguments: [NeedsYouAnswer.cancel, .return, .accept])
+  func anAnswerNamesTheGateAttemptThatThePersonSaw(decision: NeedsYouAnswer) async throws {
+    let team = try await makeTeam()
+    let store = team.fixture.store
+    let (task, _) = try await reachReturnLimit(team, hasGate: true)
+    let changes = Changes()
+    team.list.changed = { changes.new.append($1.map(\.version)) }
+    let old = try #require(team.list.items.first)
+    let oldAnswer = try #require(NeedsYouDecision(decision, to: old, text: "Stop"))
+    let retry = TaskInput(action: .gate, id: task, assignment: 3, submission: 3, gate: .retry, attempt: 1)
+    #expect(await team.fixture.run(retry, from: team.lead).ok)
+
+    // Nobody can decide while the gate checks the submission again.
+    #expect(await team.list.answer(oldAnswer) == .changed)
+    team.list.refresh()
+    #expect(team.list.items.isEmpty)
+    #expect(try store.needsYouWithoutText(in: team.mission).isEmpty)
+
+    // The answer must not go to the attempt that the person did not see.
+    try store.finishGate(try #require(try store.latestGate(task)), outcome: .completed)
+    let before = try store.dispatch(id: task)
+    #expect(await team.list.answer(oldAnswer) == .changed)
+    #expect(try store.dispatch(id: task) == before)
+    team.list.refresh()
+    team.list.refresh()
+    let new = try #require(team.list.items.first)
+    #expect(new.id == old.id && new.version != old.version)
+    #expect(changes.new == [[], [new.version]])
+    #expect(try await answer(decision, "Stop", team) == nil)
+    #expect(try store.needsYou().isEmpty)
+  }
+
+  /// The person can also decide about the first attempt.
+  @Test(arguments: [NeedsYouAnswer.cancel, .return, .accept])
+  func thePersonDecidesAboutATaskWithAGate(decision: NeedsYouAnswer) async throws {
+    let team = try await makeTeam()
+    _ = try await reachReturnLimit(team, hasGate: true)
+    #expect(try await answer(decision, "Stop", team) == nil)
+    #expect(try team.fixture.store.needsYou().isEmpty)
   }
 
   // MARK: - A Mission that stopped
