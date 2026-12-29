@@ -2574,7 +2574,7 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         index, count = shard
         manifest = shards.Manifest(output / "manifest.json", index, count)
         tag = f"[shard {index}/{count}] "
-        names = shards.assign(plan(names, every), count)[index]
+        names = shards.assign(plan(names, every), count, every=every)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
     failed = []
     facts = Counter()
