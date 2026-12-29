@@ -45,7 +45,9 @@ extension MissionTeamCommands {
     let ids = Set(branches.flatMap(\.all).map(\.mission.id))
     // Two commands for one tree would end in a different way each time: it depends on which panes are open already.
     guard store.resumingMissions.isDisjoint(with: ids) else {
-      throw CommandFailure(CLIErrorCode.missionMemberUnavailable, Self.startsElsewhere(id))
+      throw CommandFailure(
+        CLIErrorCode.missionMemberUnavailable,
+        "A different command starts the Mission \(id) now. Try again in a moment.")
     }
     store.resumingMissions.formUnion(ids)
     defer { store.resumingMissions.subtract(ids) }
@@ -90,7 +92,7 @@ extension MissionTeamCommands {
       if wasClosed {
         "The Mission \(mission.id) was closed during this command."
       } else if startsElsewhere {
-        Self.startsElsewhere(mission.id)
+        "A different command was starting the Mission \(mission.id) when this one began. Try again."
       } else {
         "The Mission \(mission.id) has no lead, so its work does not continue."
       }
@@ -103,11 +105,7 @@ extension MissionTeamCommands {
   // MARK: - Plan
 
   private static let leadStartsElsewhere =
-    "The lead starts now because of a different command. Try again when it has a pane."
-
-  private static func startsElsewhere(_ id: String) -> String {
-    "A different command starts the Mission \(id) now. Try again in a moment."
-  }
+    "A different command was starting the lead when this one began."
 
   private func plan(_ mission: MissionRecord, below parent: Branch?) throws -> Branch {
     var branch = Branch(mission: mission, lastClose: try store.lastClose(of: mission.id))
@@ -317,20 +315,29 @@ extension MissionTeamCommands {
     let members = try store.missionMembers(of: mission.id).compactMap { member in
       result.starts.first { $0.member == member.name }
         .map { payload($0, of: member, in: result) }
-        ?? result.others[member.name].map { other in
-          // A different command started it meanwhile.
-          if other.result == .waiting, shownState(of: member) == .live {
-            return .init(name: member.name, result: .live)
-          }
-          guard other.result == .live, member.isAway else { return other }
-          return .init(
-            name: member.name, result: .gone, problem: "Its pane closed or its agent ended during this command.")
-        }
+        ?? result.others[member.name].map { updated($0, of: member) }
     }
     guard mission.state != .completed || !members.isEmpty else { return nil }
     return .init(
       id: mission.id, name: mission.name, state: mission.state, parent: try .init(mission.parent, in: store),
       members: members, problem: result.problem.map { "Nothing started here. " + $0 }, pause: pause)
+  }
+
+  /// A member that this command did not start can change until the end.
+  private func updated(
+    _ planned: MissionResumePayload.Member, of member: MissionMember
+  ) -> MissionResumePayload.Member {
+    switch planned.result {
+    case .waiting where shownState(of: member) == .live:
+      .init(name: member.name, result: .live)
+    case .waiting where member.isAway:
+      .init(
+        name: member.name, result: .gone,
+        problem: "A different command did not start it. Try again with \(member.resumeCommand).")
+    case .live where member.isAway:
+      .init(name: member.name, result: .gone, problem: "Its pane closed or its agent ended during this command.")
+    default: planned
+    }
   }
 
   private func payload(

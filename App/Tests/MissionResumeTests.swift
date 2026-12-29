@@ -412,7 +412,7 @@ struct MissionResumeTests {
     let launches = team.launches.count
     let id = namesTheChild ? tree.child : tree.mission
     let refusal = await team.run(.resume(id: id), from: team.person).error
-    #expect(refusal?.message == "A different command starts the Mission \(id) now. Try again in a moment.")
+    #expect(refusal?.message == "A different command was starting the Mission \(id) when this one began. Try again.")
     let payload = try await tree.failedResume(id)
     #expect(results(payload.missions.first) == ["lead": .waiting, "dev-1": .gone, "dev-2": .gone])
     #expect(payload.missions[0].problem != nil && payload.missions[1].problem != nil)
@@ -425,8 +425,10 @@ struct MissionResumeTests {
     #expect(try await tree.resume().missions.flatMap(\.members).allSatisfy { $0.result == .resumed })
   }
 
-  /// The lead gets its pane while this command waits for the coordinator. The result must not depend on that moment.
-  @Test func aLeadThatIsReadyBeforeTheEndIsStillTheStartOfAnotherCommand() async throws {
+  /// The start of the lead ends while this command waits for the coordinator. The command still fails, and the line of
+  /// the lead says what happened.
+  @Test(arguments: [true, false])
+  func aStartOfAnotherCommandThatEndsFirstIsStillItsStart(succeeds: Bool) async throws {
     let tree = try await Tree()
     let team = tree.team
     try team.restart()
@@ -437,14 +439,18 @@ struct MissionResumeTests {
     let second = Task { await team.run(.resume(id: tree.mission), from: team.person) }
     for _ in 0..<1_000 where team.heldResumes.isEmpty { await Task.yield() }
     team.holdsPreparations = false
-    team.finishPreparation(succeeds: true)
-    #expect(await first.value.error == nil)
+    team.finishPreparation(succeeds: succeeds)
+    #expect(await (first.value.error == nil) == succeeds)
     try #require(team.heldResumes.first).resume()
     let error = try #require(await second.value.error)
-    #expect(error.message == "A different command starts the Mission \(tree.mission) now. Try again in a moment.")
+    let began = "A different command was starting the Mission \(tree.mission) when this one began. Try again."
+    #expect(error.message == began)
     let payload = try #require(error.details).decode(as: MissionResumePayload.self)
-    #expect(results(payload.missions.first) == ["lead": .live, "dev-1": .gone, "dev-2": .gone])
-    #expect(payload.missions[0].members[0].problem == nil)
+    #expect(results(payload.missions.first) == ["lead": succeeds ? .live : .gone, "dev-1": .gone, "dev-2": .gone])
+    #expect(
+      payload.missions[0].problem?.hasSuffix("A different command was starting the lead when this one began.") == true)
+    let problem = payload.missions[0].members[0].problem
+    #expect(succeeds ? problem == nil : problem?.contains("A different command did not start it.") == true)
   }
 
   /// The lead of one child Mission fails, and a different command starts the lead of the other one.

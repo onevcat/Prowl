@@ -350,7 +350,7 @@ before those below it, and in each Mission the lead starts first.
 - `coordinator` is absent when the resume does not start at an agent outside of the Missions. When it fails, the
   Missions below it start all the same, and their results wait.
 - `missions` has each Mission before those below it. `problem` says why nothing started in one of them: its worktree is
-  missing or is a different one, its lead did not start or starts now because of a different command, or the Mission
+  missing or is a different one, its lead did not start, a different command was starting that lead already, or the Mission
   above it did not start. When the Mission was closed during the command, `problem` says so and `members` is empty, also
   when the Mission is open again.
 - `result` is `resumed`, `new_session`, `live` (it ran before), `waiting` (the pane is open and Prowl waits for the
