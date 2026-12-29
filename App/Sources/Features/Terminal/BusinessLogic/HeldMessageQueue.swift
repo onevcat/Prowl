@@ -393,13 +393,20 @@ final class HeldMessageQueue {
   ) {
     guard let owner = inboxOwner(target), let pane = UUID(uuidString: target), !awaitingRecovery(pane) else { return }
     reclaimSpace(target)
-    if queues[target]?.contains(where: { $0.recovery != nil }) == true
-      || dueReminders[target]?.contains(where: { $0.recovery != nil }) == true
-    {
-      return
+    // A held child must not make every turn of the parent stop counting. A line from another
+    // child that is on its way still starts one more turn, and only that turn counts.
+    var pending = messages(for: target)
+    if let overflow = dueReminders[target] { pending += overflow }
+    if let store, !store.pauses.isEmpty {
+      do {
+        pending = try pending.filter { try !sourcePaused($0, in: store) }
+      } catch {
+        heldMessageLogger.warning("Could not check pauses at turn end.", error: error)
+        return
+      }
     }
-    // A line on its way starts one more turn. The end of that turn counts.
-    let counts = !holds(target: target) && !delivering.contains(target)
+    guard !pending.contains(where: { $0.recovery != nil }) else { return }
+    let counts = pending.isEmpty && !paused(target) && !delivering.contains(target)
     advanceObligations(of: owner, end, hasBackgroundWork: hasBackgroundWork, counts: counts, except: waiting)
   }
 
@@ -467,6 +474,14 @@ final class HeldMessageQueue {
     return await drain(target, reporting: firstID)
   }
 
+  private func sourcePaused(_ message: Message, in store: CoordinationStore) throws -> Bool {
+    if let recovery = message.recovery {
+      return try recovery.splitForDelivery(in: store).ready.eventCount == 0
+    }
+    if let owner = message.recipient { return try store.holdsInbox(message.id, for: owner) }
+    return try message.isTask && store.holdsTask(message.id)
+  }
+
   /// Preserve order among eligible lines and among holds. Include overflow so a full queue from
   /// one child cannot prevent delivery of another child's result. No pointer leaves the queue here.
   private func deferPausedSources(_ target: String) throws -> Set<String> {
@@ -474,15 +489,7 @@ final class HeldMessageQueue {
     var ready: [Message] = []
     var held: [Message] = []
     for message in queued + (dueReminders[target] ?? []) {
-      let waits: Bool
-      if let recovery = message.recovery {
-        waits = try recovery.splitForDelivery(in: store).ready.eventCount == 0
-      } else if let owner = message.recipient {
-        waits = try store.holdsInbox(message.id, for: owner)
-      } else {
-        waits = try message.isTask && store.holdsTask(message.id)
-      }
-      if waits { held.append(message) } else { ready.append(message) }
+      if try sourcePaused(message, in: store) { held.append(message) } else { ready.append(message) }
     }
     guard !held.isEmpty else { return [] }
     let sorted = ready + held

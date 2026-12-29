@@ -404,6 +404,77 @@ struct MissionTeamTests {
     if recover { #expect(secondLine.contains(brief)) }
   }
 
+  @Test(arguments: [false, true])
+  func aParentTurnAdvancesOnlyWorkFromChildrenThatCanWakeIt(pauseDuringSave: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let first = try await team.start(from: root)
+    let other = try await team.start(from: root, place: .new(.init(repository: "repo")))
+    let held = try #require(first.brief)
+    let ready = try #require(other.brief)
+    for child in [first, other] {
+      _ = try await team.report("Done", from: team.pane(of: "lead", in: child.mission.id))
+    }
+    if !pauseDuringSave { try team.store.setPaused(true, missionID: first.mission.id) }
+    try team.store.turnEnded(
+      for: "root",
+      save: { id, write in
+        if id == held && pauseDuringSave { try team.store.setPaused(true, missionID: first.mission.id) }
+        try write()
+      })
+    func nudged() throws -> [String] {
+      try team.store.obligations(of: "root", hasBackgroundWork: false)
+        .filter { $0.progress?.nudge != nil }.map(\.record)
+    }
+    #expect(try nudged() == [ready])
+    try team.store.setPaused(false, missionID: first.mission.id)
+    try team.store.turnEnded(for: "root")
+    #expect(try Set(nudged()) == [held, ready])
+  }
+
+  @Test(arguments: [false, true])
+  func decidingAPausedResultLeavesNoReminderOnContinue(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let child = try await team.start(from: root)
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    try team.store.setPaused(true, missionID: child.mission.id)
+    let report = try await team.report("Done", from: lead)
+    if recover { try team.queue.restoreInbox("root", at: root, moved: []) }
+    let item = try #require(try team.store.unreadInbox(for: "root").first)
+    _ = try team.store.readInbox(id: item.id, for: "root")
+    try await team.decide(.accept, report.task, assignment: 1, submission: 1, from: root)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    await team.queue.flushAll()
+    #expect(team.typed.allSatisfy { $0.pane != root })
+    #expect(!team.queue.holds(target: root.uuidString))
+  }
+
+  @Test(arguments: [false, true])
+  func aPausedChildDoesNotSuppressANudgeForAnotherChild(recover: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let first = try await team.start(from: root)
+    let other = try await team.start(from: root, place: .new(.init(repository: "repo")))
+    let ready = try #require(other.brief)
+    try team.store.setPaused(true, missionID: first.mission.id)
+    if recover { team.queue.delivering.insert(root.uuidString) }
+    for child in [first, other] {
+      _ = try await team.report("Done", from: team.pane(of: "lead", in: child.mission.id))
+    }
+    if recover {
+      try team.queue.restoreInbox("root", at: root, moved: [])
+      team.queue.delivering.remove(root.uuidString)
+    }
+    await team.queue.flushAll()
+    let item = try #require(try team.store.unreadInbox(for: "root").first { $0.task?.id == ready })
+    _ = try team.store.readInbox(id: item.id, for: "root")
+    team.queue.targetChanged(root.uuidString, state: .working)
+    team.queue.targetChanged(root.uuidString, state: .done)
+    let owed = try team.store.obligations(of: "root", hasBackgroundWork: false)
+    #expect(owed.filter { $0.progress?.nudge != nil }.map(\.record) == [ready])
+  }
+
   @Test func statusKeepsTheLifecycleAndCountsReportsWaitingForTheParent() async throws {
     let team = try MissionTeamFixture()
     let root = try team.openAgent("root")

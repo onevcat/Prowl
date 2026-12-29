@@ -31,6 +31,11 @@ number of reports on hold. The parent summary identifies a paused child it is wa
 idle member that failed to submit. A person can still read and decide results and questions in
 Needs You. Do not send a system notification for these items during the pause.
 
+A turn of the parent counts only for work it can act on. Do not nudge the parent for a paused
+child's report, even if the pause started after delivery. Check again if the write had to wait for
+the store. Conversely, a line on hold for one child does not stop the parent from getting a nudge
+for another child. This also applies when one recovery digest contains work from both children.
+
 `mission_closed` comes from Prowl, not from the child. Only a hold on the recipient can delay it.
 Closing a Mission does not end its pause. A closed Mission has no active reminder. If reopened, it
 keeps its own pause and obeys the current global switch. Reopening can restore members but cannot
