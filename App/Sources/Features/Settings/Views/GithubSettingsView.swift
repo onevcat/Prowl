@@ -15,6 +15,7 @@ final class GithubSettingsViewModel {
 
   var state: State = .loading
   var rateLimitBlocks: [GithubRateLimitBlock] = []
+  var gitlabHosts: [String]?
 
   // The scope of the `gh auth status` call that loads the account list.
   private static let accountListScope = GithubRateLimitRequest(arguments: ["auth", "status"]).scope
@@ -45,6 +46,10 @@ final class GithubSettingsViewModel {
 
   private static func holdsBackAccountList(_ blocks: [GithubRateLimitBlock]) -> Bool {
     blocks.contains { $0.scope == accountListScope }
+  }
+
+  func loadGitlabHosts() async {
+    gitlabHosts = await githubCLI.refreshGitlabHosts()
   }
 
   func load() async {
@@ -187,6 +192,24 @@ struct GithubSettingsView: View {
             }
           }
         }
+        Section("GitLab CLI") {
+          if let hosts = viewModel.gitlabHosts {
+            ForEach(hosts, id: \.self) { host in
+              LabeledContent("Host") {
+                Text(host)
+                  .font(.body)
+              }
+            }
+            if hosts.isEmpty {
+              Text("Install glab CLI and run `glab auth login` in terminal to use merge requests from GitLab.")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+            }
+          } else {
+            ProgressView()
+              .controlSize(.small)
+          }
+        }
         Section("Pull Requests") {
           Picker(selection: $store.pullRequestMergeStrategy) {
             ForEach(PullRequestMergeStrategy.allCases) { strategy in
@@ -226,6 +249,9 @@ struct GithubSettingsView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .task {
       await viewModel.load()
+    }
+    .task {
+      await viewModel.loadGitlabHosts()
     }
     .task {
       await viewModel.observeRateLimit()

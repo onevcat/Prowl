@@ -142,7 +142,7 @@ reads have no scheduled removal date.
 | `commandFinishedNotificationThreshold` | Int (seconds) | `10` | Minimum duration before that notification fires. |
 | `analyticsEnabled` | Bool | `true` | Send usage analytics (PostHog; off in Debug). |
 | `crashReportsEnabled` | Bool | `true` | Send crash reports (Sentry). |
-| `githubIntegrationEnabled` | Bool | `true` | Enable GitHub/PR features (via `gh`). |
+| `githubIntegrationEnabled` | Bool | `true` | Enable GitHub/PR features (via `gh`) and GitLab merge requests (via `glab`). |
 | `deleteBranchOnAutomaticCleanup` | Bool | `false` | Delete the local branch when automatic cleanup (merged-PR delete action, archived auto-delete) removes a Prowl-created worktree. Migrates the legacy `deleteBranchOnDeleteWorktree` key. The manual delete dialog is independent: it remembers the last confirmed choice in UserDefaults (`deleteBranchOnManualWorktreeDelete`). |
 | `mergedWorktreeAction` | enum? | `nil` | What to do with a merged worktree (e.g. auto-archive); `nil` = ask. |
 | `promptForWorktreeCreation` | Bool | `true` | Show the creation dialog vs. auto-create. |

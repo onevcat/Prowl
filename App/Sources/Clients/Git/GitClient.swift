@@ -997,6 +997,13 @@ struct GitClient {
     guard let pullRequestInfo = parseRepositoryWebInfo(pullRequestURL) else {
       return nil
     }
+    if let mergeRequest = pullRequestInfo.repositoryPath.firstRange(of: "/-/merge_requests/") {
+      return GitRemoteWebInfo(
+        host: pullRequestInfo.host,
+        repositoryPath: String(pullRequestInfo.repositoryPath[..<mergeRequest.lowerBound]),
+        port: pullRequestInfo.port
+      )
+    }
     let components = pullRequestInfo.repositoryPath.split(separator: "/", omittingEmptySubsequences: true)
     guard components.count >= 4,
       components[2].caseInsensitiveCompare("pull") == .orderedSame
@@ -1756,6 +1763,9 @@ struct GitClient {
 
   nonisolated private static func parseGithubRemoteInfo(_ remoteWebInfo: GitRemoteWebInfo) -> GithubRemoteInfo? {
     let normalizedHost = remoteWebInfo.host.lowercased()
+    if GitlabHosts.contains(normalizedHost) {
+      return GitlabHosts.remoteInfo(host: remoteWebInfo.host, path: remoteWebInfo.repositoryPath)
+    }
     guard normalizedHost.contains("github") else {
       return nil
     }
