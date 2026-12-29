@@ -758,6 +758,46 @@ struct AgentDispatchCommandHandlerTests {
     #expect(cancelled.isEmpty)
   }
 
+  @Test(arguments: [false, true])
+  func aPauseAfterDraftClearingHoldsOnlyAutomaticInput(interactive: Bool) async throws {
+    let target = resolvedTarget()
+    let queue = HeldMessageQueue(store: nil, clock: TestClock(), collect: {})
+    let tasks = AgentDispatchStore()
+    queue.tasks = tasks
+    let issued = try tasks.issue(taskBody: "Round two.")
+    let id = issued.record.id
+    try tasks.bind(
+      dispatchID: id,
+      binding: AgentDispatchBinding(
+        surfaceID: surfaceID(of: target), target: TabTarget(from: target), evidenceEpoch: UUID()))
+    let task = try #require(tasks.snapshot(dispatchID: id))
+    let draft = AgentReplacedDraftPayload(text: "original draft", isComplete: true, recovery: .stash)
+    var pasted = false
+    let handler = AgentDispatchCommandHandler(
+      resolveTarget: { _ in .success(target) }, queue: queue,
+      conditionSnapshot: { _ in self.snapshot(target, status: .idle, signal: self.turnEnded) },
+      issueDispatch: { _, _ in .success(task) },
+      deliverPrompt: { _, _, policy, origin in
+        #expect(policy == .replace)
+        return await AgentLineOutcome.submit(replacing: draft, origin: origin, canInsert: { false }) {
+          pasted = true
+          return .submitted
+        }
+      })
+    let input = DispatchInput(pane: target.paneID, prompt: "Round two.", onDraft: .replace)
+    let response = await handler.handle(envelope: envelope(interactive ? .agentsInput(input) : .agentsDispatch(input)))
+    #expect(pasted == interactive)
+    let data = try #require(response.data)
+    if interactive {
+      #expect(try data.decode(as: ReplacedInputPayload.self).input.replacedDraft == draft)
+    } else {
+      let payload = try data.decode(as: AgentDispatchCommandPayload.self)
+      #expect(payload.status == .queued)
+      #expect(payload.replacedDraft == draft)
+      #expect(queue.messages(for: target.paneID).map(\.id) == [id])
+    }
+  }
+
   @Test func concurrentInteractiveAndAutomatedInputsCannotInterleave() async {
     let target = resolvedTarget()
     let started = AsyncStream.makeStream(of: Void.self)

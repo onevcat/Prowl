@@ -44,6 +44,34 @@ struct AgentPromptDeliveryTests {
     #expect(DevinComposerAdapter().pasteConfirmation(for: .send) == .whenComposerIsEmpty)
   }
 
+  @Test func aPauseAfterInsertionStillConfirmsEnterOnce() async {
+    var pauses = MissionPauses()
+    let prepared = pauses
+    var composer = ""
+    var enters = 0
+    var delivery = AgentPromptDelivery(
+      observe: { .init(composer: composer, editingRevision: nil, hasMarkedText: false) },
+      insert: {
+        composer += $0
+        return true
+      },
+      submit: {
+        enters += 1
+        return true
+      }, clock: YieldingClock())
+    delivery.paste.didInsert = { pauses.apply("missions.paused", id: "") }
+    let draft = AgentReplacedDraftPayload(text: "original", isComplete: true, recovery: .stash)
+    let outcome = await AgentLineOutcome.submit(
+      replacing: draft, origin: .automated, canInsert: { pauses == prepared }
+    ) {
+      await delivery.deliver("pointer")
+    }
+    #expect(pauses.all)
+    #expect(outcome == .submitted(replacedDraft: draft))
+    #expect(composer == "pointer")
+    #expect(enters == 1)
+  }
+
   @Test func runFenceAfterPastePreventsEnter() async {
     let clock = TestClock()
     let fence = RunFence()

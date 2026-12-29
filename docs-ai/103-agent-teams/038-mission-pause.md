@@ -52,7 +52,9 @@ the database but does not enforce a pause.
 
 Check the pause again after asynchronous preparation and before a new launch or paste. A line already
 inserted belongs to the existing submission. Do not paste it again. A pause must not make a pointer
-obsolete. When the last hold ends, use the normal queue, including its checks for a draft, a prompt,
+obsolete. If the pause settings change while clearing a draft, queue the pointer and rebuild its
+silent notices. Keep the receipt for the draft. Do not clear the input box a second time.
+When the last hold ends, use the normal queue, including its checks for a draft, a prompt,
 the current assignment and the identity of the recipient. Do not build a second list of deliveries.
 
 `mission status`, the shared summary and the results of `mission resume` and `mission reopen`

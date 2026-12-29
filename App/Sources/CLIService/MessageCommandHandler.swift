@@ -137,7 +137,7 @@ final class MessageCommandHandler: CommandHandler {
     switch outcome {
     case .submitted:
       return success(.delivered, message: message, target: target)
-    case .refused, .notInserted:
+    case .refused, .heldAfterClearing, .notInserted:
       // Nothing was typed: the box changed between the check and the delivery.
       return hold(message, target: target)
     case .notSubmitted:
@@ -281,7 +281,7 @@ final class MessageCommandHandler: CommandHandler {
     case .submitted:
       queue.finishSilent(silent, submitted: true)
       return .delivered
-    case .refused, .notInserted: return .hold
+    case .refused, .heldAfterClearing, .notInserted: return .hold
     case .notSubmitted:
       queue.finishSilent(silent, submitted: false)
       return .discard(cause: HeldMessageQueue.unconfirmedCause)

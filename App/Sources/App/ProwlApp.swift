@@ -1332,7 +1332,13 @@ struct ProwlApp: App {
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(text, surfaceID: surfaceID, policy: policy, origin: origin)
+        // A prepared pointer can include silent notices from several Missions. If the holds
+        // changed while clearing, let the queue rebuild the whole line before it goes in.
+        let store = terminalManager.heldMessages.store
+        let pauses = store?.pauses
+        return await state.deliverAgentInput(
+          text, surfaceID: surfaceID, policy: policy, origin: origin,
+          canInsertAfterClearing: { store?.pauses == pauses })
       },
       cancelDispatch: { dispatchID in
         terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID)

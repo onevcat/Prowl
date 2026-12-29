@@ -125,7 +125,7 @@ final class AgentDispatchCommandHandler: CommandHandler {
       switch await deliverPrompt(target, deliveryText, policy, .interactive) {
       case .submitted(let replacedDraft): replaced = replacedDraft
       case .refused(let refusal): return refusalFailure(refusal, target: target)
-      case .notInserted, .notSubmitted:
+      case .heldAfterClearing, .notInserted, .notSubmitted:
         return failure(
           code: CLIErrorCode.sendFailed, message: "Input delivery is unconfirmed. Check the pane before retrying.")
       }
@@ -250,6 +250,8 @@ final class AgentDispatchCommandHandler: CommandHandler {
         queue.finishSilent(silent, submitted: true)
         replaced = draft
         status = .delivered
+      case .heldAfterClearing(let draft):
+        replaced = draft
       case .refused, .notInserted:
         break
       case .notSubmitted:
