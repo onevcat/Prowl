@@ -28,7 +28,7 @@ struct MissionResultTests {
     let started = try await fixture.start(
       from: root, place: fixture.launches.isEmpty ? .current : .new(.init(repository: "repo")))
     let lead = try fixture.pane(of: "lead", in: started.mission.id)
-    let task = try await fixture.assign("dev", "Write it", from: lead).task
+    let task = try await fixture.assignTask("dev", "Write it", from: lead)
     return Team(
       fixture: fixture, mission: started.mission.id, brief: try #require(started.brief), root: root, lead: lead,
       dev: try fixture.pane(of: "dev-1", in: started.mission.id), task: task)
@@ -174,7 +174,7 @@ struct MissionResultTests {
     let team = try await makeTeam()
     try await settle(team, team.task)
     _ = try await report(team).get(MissionReportPayload.self)
-    let next = try await team.fixture.assign("dev", "One more", from: team.lead).task
+    let next = try await team.fixture.assignTask("dev", "One more", from: team.lead)
     // The old command changes nothing, and the parent has one notice that does not wake it.
     let stale = await accept(team).error
     #expect(stale?.code == CLIErrorCode.taskStaleAssignment)
@@ -220,7 +220,7 @@ struct MissionResultTests {
     let (mission, brief) = (started.mission.id, try #require(started.brief))
     let lead = try fixture.pane(of: "lead", in: mission)
     if fault == .deliver {
-      let task = try await fixture.assign("dev", "Write it", from: lead).task
+      let task = try await fixture.assignTask("dev", "Write it", from: lead)
       let dev = try fixture.pane(of: "dev-1", in: mission)
       #expect(await fixture.run(TaskInput(action: .done, id: task, assignment: 1, summary: "Written"), from: dev).ok)
       try await fixture.decide(.accept, task, assignment: 1, submission: 1, from: lead)
@@ -299,7 +299,7 @@ struct MissionResultTests {
     let second = try store.forwardQuestion(id: first.id, by: "root", sender: "root")
     #expect(try store.needsYou().map(\.id) == [second.id])
 
-    let task = try await fixture.assign("dev", "One more", from: child.lead).task
+    let task = try await fixture.assignTask("dev", "One more", from: child.lead)
     #expect(try [first.id, second.id].map { try store.question(id: $0).state } == [.withdrawn, .withdrawn])
     #expect(try store.needsYou().isEmpty)
     #expect(try store.unreadInbox(for: "lead").allSatisfy { $0.kind != .withdrawal })

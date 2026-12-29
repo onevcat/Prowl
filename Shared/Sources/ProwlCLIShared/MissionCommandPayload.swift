@@ -268,34 +268,58 @@ public struct MissionStartPayload: Codable, Sendable, Equatable {
 }
 
 public struct MissionAssignPayload: Codable, Sendable, Equatable {
+  public enum Session: String, Codable, Sendable {
+    case new, resumed
+  }
+
+  /// The task of this command.
+  public struct Task: Sendable, Equatable {
+    public let id: String
+    public let status: MessageDeliveryStatus
+    public let queueReason: DeliveryQueueReason?
+
+    public init(id: String, status: MessageDeliveryStatus, queueReason: DeliveryQueueReason? = nil) {
+      self.id = id
+      self.status = status
+      self.queueReason = queueReason
+    }
+  }
+
   public let mission: String
   public let member: String
-  /// True when this task started the member.
+  /// True when this command added the member.
   public let started: Bool
+  /// What the command did to the session of a member that existed before.
+  public let session: Session?
   public let target: TabTarget
-  public let task: String
-  public let assignment: Int
-  public let status: MessageDeliveryStatus
+  /// Nil without a new task. Then `assignment` and `status` are nil too.
+  public let task: String?
+  public let assignment: Int?
+  public let status: MessageDeliveryStatus?
   public let queueReason: DeliveryQueueReason?
+  /// The open tasks that the member takes to its session.
+  public let continued: [String]
   public let warnings: [MissionWarning]
 
   public init(
-    mission: String, member: String, started: Bool, target: TabTarget, task: String, assignment: Int = 1,
-    status: MessageDeliveryStatus, queueReason: DeliveryQueueReason? = nil, warnings: [MissionWarning] = []
+    mission: String, member: String, started: Bool = false, session: Session? = nil, target: TabTarget,
+    task: Task?, continued: [String] = [], warnings: [MissionWarning] = []
   ) {
     self.mission = mission
     self.member = member
     self.started = started
+    self.session = session
     self.target = target
-    self.task = task
-    self.assignment = assignment
-    self.status = status
-    self.queueReason = queueReason
+    self.task = task?.id
+    assignment = task == nil ? nil : 1
+    status = task?.status
+    queueReason = task?.queueReason
+    self.continued = continued
     self.warnings = warnings
   }
 
   enum CodingKeys: String, CodingKey {
-    case mission, member, started, target, task, assignment, status, warnings
+    case mission, member, started, session, target, task, assignment, status, continued, warnings
     case queueReason = "queue_reason"
   }
 }

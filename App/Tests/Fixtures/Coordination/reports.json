@@ -66,8 +66,6 @@
     ["accepted", "two"],
     ["completed", "brief"]
   ],
-  "restarts": {
-    "mission.progress mission": "The parent passed a question up, and it waits for the person."
-  },
+  "restarts": {},
   "receipts": {}
 }

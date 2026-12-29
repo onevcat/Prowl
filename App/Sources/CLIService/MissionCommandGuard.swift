@@ -123,7 +123,10 @@ struct MissionCommandGuard {
       return (.agent(party, isItself: false), PaneMaker(surfaceID: pane, agentID: party.agentID))
     }
     let place = try place(pane)
-    if let place, place.isItself { return itself(place.party, at: pane) }
+    // A resumed pane has its place at once. It has the authority of the member only when Prowl confirmed its session.
+    if let place, place.isItself, let id = place.party.agentID, id == agentID(pane) {
+      return itself(place.party, at: pane)
+    }
     let maker = maker(pane)
     // An agent that a member started in its own shell pane is still inside the limits of that member.
     if let maker, let party = try party(of: maker), party.membership != nil {

@@ -26,8 +26,8 @@ struct MissionCloseTests {
       let started = try await fixture.start(from: root)
       (mission, brief) = (started.mission.id, try #require(started.brief))
       lead = try fixture.pane(of: "lead", in: mission)
-      let assigned = try await fixture.assign("dev", "Write", from: lead)
-      (task, dev) = (assigned.task, try fixture.pane(of: "dev-1", in: mission))
+      task = try await fixture.assignTask("dev", "Write", from: lead)
+      dev = try fixture.pane(of: "dev-1", in: mission)
     }
 
     @MainActor

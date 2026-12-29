@@ -31,7 +31,7 @@ def findings(plan, manifests):
     count, newest = shards.newest_manifests(manifests)
     failed = [f"Shard {shard} failed: {label}" for shard in sorted(newest) for label in newest[shard]["failed"]]
     stopped = []
-    for shard, names in enumerate(shards.assign(plan, count)):
+    for shard, names in enumerate(shards.assign(plan, count, every=True)):
         total = sum(len(plan[name]) for name in names)
         manifest = newest.get(shard)
         if manifest is None:

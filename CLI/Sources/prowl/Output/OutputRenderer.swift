@@ -775,10 +775,16 @@ enum OutputRenderer {
   }
 
   static func missionAssignText(_ payload: MissionAssignPayload) -> String {
-    var lines = [
-      "\(payload.started ? "Started \(payload.member) with" : "Gave \(payload.member)") task \(payload.task)",
-      "  status: \(payload.status.rawValue)", "  pane: \(payload.target.pane.id)",
-    ]
+    let task = payload.task.map { " task \($0)" }
+    var lines: [String]
+    switch payload.session {
+    case .new: lines = ["\(payload.member) has a new session" + (task.map { " with" + $0 } ?? "")]
+    case .resumed: lines = ["Resumed \(payload.member)" + (task.map { " and gave it" + $0 } ?? "")]
+    case nil: lines = [(payload.started ? "Started \(payload.member) with" : "Gave \(payload.member)") + (task ?? "")]
+    }
+    if let status = payload.status { lines.append("  status: \(status.rawValue)") }
+    lines.append("  pane: \(payload.target.pane.id)")
+    if !payload.continued.isEmpty { lines.append("  open tasks: \(payload.continued.joined(separator: ", "))") }
     if let reason = payload.queueReason { lines.append(queueReasonText(reason)) }
     lines += payload.warnings.map { "Warning: \($0.message)" }
     return readableText(lines.joined(separator: "\n"))

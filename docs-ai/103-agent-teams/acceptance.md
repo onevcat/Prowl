@@ -11,8 +11,13 @@ full trace and its listed restarts. Each of the three Mac test slices runs one p
 (`run.py --shard <index>/3`) on the Debug app that it built for its tests.
 Look for **Run coordination acceptance** in **build (0–2)** and the
 **acceptance-logs-…-shard<index>** artifacts. A scenario and its restarts stay in one
-shard. The number of runs is the weight, so a new scenario joins a shard without a change to the
-workflow. CI allows 8 minutes for each part.
+shard. CI allows 8 minutes for each part.
+
+`scripts/acceptance/shards.py` assigns the longest scenario first, then puts each remaining
+scenario on the lightest shard. `PR_SECONDS` estimates the first run and each additional run
+separately. New scenarios use a default estimate until there are CI logs. When extending a trace,
+check the `PASS` times on the Mac runners and update its estimate if needed. Allow for startup
+before the first run. The daily pack still uses the number of runs.
 
 The **acceptance** job checks that the parts cover the pack. Each part writes the runs that passed
 to `build/acceptance/manifest.json`. `scripts/acceptance/shards.py` takes the newest attempt of
@@ -96,8 +101,9 @@ out the `agent.*` events ([011](011-a6a-agent-resume.md#pr-1-durable-agent-recor
 `DISPATCH_INTERRUPTED` with the cause and the agent ID well before the timeout of the wait.
 
 `inbox-states` checks a forged ID, a single reminder at turn end, a blocked batch,
-a draft and replay of reads. Its restarts stop before insertion (the first queued write), after paste,
-after Enter and between the two deliveries of a batch. An item that was read before the quit must not
+a draft and replay of reads. The PR pack stops after paste, after Enter and between the two
+deliveries of a batch. The daily pack also stops before insertion (the first queued write).
+An item that was read before the quit must not
 appear in the input of the new pane. The second private launch locates the same
 stub only after its session resumes. This tests persistence and reuse of the original ID.
 Product builds cannot reconnect the inbox yet. See [017](017-inbox.md).
