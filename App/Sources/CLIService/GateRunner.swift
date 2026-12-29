@@ -73,7 +73,7 @@ final class GateRunner {
       return
     }
     let snapshot = snapshot()
-    guard member.state == .live, let pane = member.pane,
+    guard member.state == .live, let pane = member.pane, store.inboxOwner(at: pane) == gate.member,
       let tree = snapshot.resolution.worktrees.first(where: { $0.tabs.flatMap(\.panes).contains { $0.id == pane } })
     else {
       try store.finishGate(gate, outcome: .refused)

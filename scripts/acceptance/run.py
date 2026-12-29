@@ -2850,11 +2850,25 @@ class GateReplay(MissionReplay):
         self.token(2)
         require(self.answers() == [one], self.answers())
         require([row[1] for row in self.attempts()] == ["completed", "running"], self.attempts())
+        self.line("lead", "submission")
+        self.retry(one, 1)
         self.interrupt(two)
+        self.recover_queue(one)
+        _, body = self.line("lead", "submission")
+        require("--attempt 2" in body, body)
+        self.command("lead", ["refusal", "task", "accept", one, "--assignment", "1", "--submission", "1",
+                              "--attempt", "1"], error="TASK_STALE_SUBMISSION")
+        # A finished role may leave its pane open. Stabilize the count before filling to the limit.
+        reviewers = self.sql("SELECT surface_id FROM mission_panes WHERE state='live' AND detail LIKE 'workflow %'")
+        for pane, in reviewers:
+            self.app.run_as_person("close", pane, "--force", text="")
+        wait_for("The previous reviewer kept a place", lambda: not self.sql(
+            "SELECT 1 FROM mission_panes WHERE state!='ended' AND detail LIKE 'workflow %'"))
         self.fill()
         self.retry(two, 1)
         wait_for("The limit did not refuse the gate", lambda: self.attempts()[-1][1] == "refused")
         self.sql("DELETE FROM mission_panes WHERE id LIKE 'fill-%'")
+        self.line("lead", "submission")
         self.retry(two, 2)
         self.recover_result(one, two)
 
@@ -2885,7 +2899,7 @@ class GateReplay(MissionReplay):
 
     def interrupt(self, task):
         self.quit()
-        require(self.attempts()[-1][:2] == (task, "interrupted"), self.attempts())
+        require(self.attempts()[1][:2] == (task, "interrupted"), self.attempts())
         result = self.ask("person", "", "mission", "resume", self.mission)
         for item in result["missions"][0]["members"]:
             require(item["result"] == "resumed", item)
@@ -2894,7 +2908,26 @@ class GateReplay(MissionReplay):
             self.app.signal_before_input[self.panes[name]] = ""
             self.write_script(name)
         current = self.ask("lead", "", "task", "read", task)
-        require(current["gate"]["state"] == "interrupted" and len(self.attempts()) == 2, current)
+        require(current["gate"]["state"] == "interrupted" and len(self.attempts()) == 3, current)
+
+    def recover_queue(self, task):
+        # The waiting attempt must survive binding before session confirmation.
+        token = self.token(1)
+        require(self.attempts()[2][:2] == (task, "running"), self.attempts())
+        run = self.attempts()[2][2]
+        self.sql("CREATE TRIGGER delay_end BEFORE UPDATE ON workflow_runs WHEN NEW.state='completed' "
+                 "BEGIN SELECT RAISE(ABORT, 'no room for the workflow result'); END")
+        self.deliver(token)
+        self.finish_member_turn()
+        history = self.app.data / "logs/workflow-runs"
+        record = wait_for("No history", lambda: next(history.glob(f"*/*/{run}/run.json"), None))
+        wait_for("No summary", lambda: "summary" in json.loads(record.read_text())["deliveries"])
+        # Outlast both 300 ms index retries. No second execution or app restart should be necessary.
+        time.sleep(1)
+        require(self.attempts()[2][1] == "running", self.attempts())
+        self.sql("DROP TRIGGER delay_end")
+        wait_for("The finished run was not collected", lambda: self.attempts()[2][1] == "completed")
+        require(self.attempts()[2][2] == run and self.answers().count(task) == 2, self.attempts())
 
     def retry(self, task, attempt):
         value = self.ask("lead", "", "task", "gate", task, "--retry", "--assignment", "1",
@@ -2903,7 +2936,7 @@ class GateReplay(MissionReplay):
 
     def recover_result(self, one, two):
         # Keep the app between the final workflow write and the transaction that makes the notice.
-        token = self.token(1)
+        token = self.token(2)
         self.sql("CREATE TRIGGER delay_gate BEFORE UPDATE OF state ON gate_attempts WHEN NEW.state='completed' "
                  "BEGIN SELECT RAISE(ABORT, 'no room for the notice'); END")
         self.deliver(token)
@@ -2911,19 +2944,19 @@ class GateReplay(MissionReplay):
         wait_for("The reviewer did not deliver", lambda: self.sql(
             "SELECT 1 FROM workflow_runs WHERE id=? AND state='completed'", run))
         self.app.stop()
-        require(self.answers() == [one, two, two], self.answers())
+        require(self.answers() == [one, two, one, two], self.answers())
         self.sql("DROP TRIGGER delay_gate")
         self.sql("UPDATE workflow_runs SET finished=finished-4*86400 WHERE id=?", run)
         self.app.start()
-        require([row[1] for row in self.attempts()] == ["completed", "interrupted", "refused", "completed"],
+        require([row[1] for row in self.attempts()] == ["completed", "interrupted", "completed", "refused", "completed"],
                 self.attempts())
-        require(self.answers() == [one, two, two, two], self.answers())
+        require(self.answers() == [one, two, one, two, two], self.answers())
         name, = self.sql("SELECT result FROM gate_attempts WHERE run=?", run)[0]
         evidence = json.loads((self.app.data / "state/coordination-bodies" / name).read_text())
         require(evidence.get("summary") == "Brief verified.\n", evidence)
         self.app.stop()
         self.app.start()
-        require(self.answers() == [one, two, two, two], "The same attempt notified twice")
+        require(self.answers() == [one, two, one, two, two], "The same attempt notified twice")
 
 
 def validate_inbox(case):

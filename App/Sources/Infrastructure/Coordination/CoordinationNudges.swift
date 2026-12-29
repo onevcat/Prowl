@@ -231,7 +231,8 @@ extension CoordinationStore {
     }
     guard let answer = task.current, let number = task.number else { throw Failure.invalidRecord }
     let submission = TaskChange.submissionBody(
-      id: id, submission: number, returns: task.returns, answer: answer, summary: summary)
+      id: id, submission: number, returns: task.returns, answer: answer, summary: summary,
+      attempt: try latestGate(id, submission: number)?.attempt)
     return TaskNotice(recipient: agent, item: item, body: NudgeText.undecided + "\n" + submission)
   }
 

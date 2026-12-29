@@ -94,10 +94,16 @@ extension CoordinationStore {
     if item.kind == .submission, item.historical != true, let version = item.task,
       let gate = try latestGate(version.id, submission: version.submission)
     {
-      body =
-        gate.isOpen
-        ? gate.payload.description + " Wait for the gate to finish."
-        : gate.payload.description + "\n" + body.split(separator: "\n", maxSplits: 1).dropFirst().joined()
+      if gate.isOpen {
+        body = gate.payload.description + " Wait for the gate to finish."
+      } else if let row = try database.run(
+        """
+        SELECT body FROM inbox_items WHERE id = (
+          SELECT notice FROM gate_attempts WHERE task = ? AND submission = ? AND attempt = ?)
+        """, gate.key
+      ).first {
+        body = try readBody(row[0])
+      }
     }
     var current = item
     if item.kind == .question || item.kind == .reminder, let receipt = item.question {

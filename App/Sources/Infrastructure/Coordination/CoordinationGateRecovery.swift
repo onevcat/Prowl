@@ -7,6 +7,19 @@ extension CoordinationStore {
   /// A failed write keeps the run protected. Let the other members progress and retry after startup.
   func collectFinishedGates(excluding live: Set<UUID> = []) throws -> Bool {
     var collected = true
+    // The executor releases its panes even when the index is temporarily unwritable. Retry the
+    // terminal row separately per run so other members can collect their results immediately.
+    for (id, row) in pendingGateResults where !live.contains(id) {
+      do {
+        if let current = try workflowRun(id: id), current.finishedAt == nil {
+          try saveWorkflowRun(row)
+        }
+        pendingGateResults[id] = nil
+      } catch {
+        collected = false
+        gateRecoveryLogger.warning("Could not save the terminal state of a gate.", error: error)
+      }
+    }
     for gate in try runningGates() where gate.run.map(live.contains) != true {
       do {
         try collectGate(gate)

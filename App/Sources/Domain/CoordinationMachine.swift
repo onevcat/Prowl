@@ -163,13 +163,15 @@ nonisolated struct TaskChange {
 
   static func submissionBody(
     id: String, submission: Int, returns: Int, answer: AgentDispatchBinding.Submission, summary: String,
-    isMission: Bool = false
+    isMission: Bool = false, attempt: Int? = nil
   ) -> String {
     let assignment = answer.assignment
     let outcome = answer.outcome
     let facts = answer.facts
     let result = outcome == .succeeded ? "success" : "failure"
-    let version = "\(id) --assignment \(assignment) --submission \(submission)"
+    let version =
+      "\(id) --assignment \(assignment) --submission \(submission)"
+      + (attempt.map { " --attempt \($0)" } ?? "")
     var lines = [
       "Worker reports \(result) on task \(id). It awaits your decision.",
       "Read the task and verify the answer against the request:",

@@ -55,7 +55,12 @@ public struct TaskInput: Codable, Sendable {
     } else if destination != nil {
       return "Only move takes a destination."
     }
-    if action != .gate, gate != nil || attempt != nil { return "Only gate takes a gate action and attempt." }
+    if action != .gate, gate != nil { return "Only gate takes a gate action." }
+    if let attempt {
+      guard [.gate, .accept, .return, .move, .cancel].contains(action), attempt > 0, submission != nil else {
+        return "Supply a positive --attempt with --submission only for a gated decision."
+      }
+    }
     switch action {
     case .gate:
       guard gate != nil, (attempt ?? 0) > 0, (assignment ?? 0) > 0, (submission ?? 0) > 0,

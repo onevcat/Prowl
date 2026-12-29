@@ -884,6 +884,10 @@ struct WorkflowRunsFeature {
       guard attempt < 2 else { break }
       try? await clock.sleep(for: .milliseconds(300))
     }
+    if session.gate != nil {
+      runIndex.deferGateResult(row)
+      return
+    }
     runtime.notify(
       session.worktree,
       WorkflowRuntimeNotification(

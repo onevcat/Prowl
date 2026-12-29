@@ -44,6 +44,7 @@ nonisolated struct WorkflowRunIndexClient: Sendable {
   var protectedRuns: @MainActor @Sendable () throws -> Set<UUID> = { [] }
   var gateWait: @MainActor @Sendable (UUID, String) -> AsyncStream<Void>? = { _, _ in nil }
   var wakeGate: @MainActor @Sendable (UUID) -> Void = { _ in }
+  var deferGateResult: @MainActor @Sendable (WorkflowHistoryIndex) -> Void = { _ in }
   var released: @MainActor @Sendable (UUID) -> Void = { _ in }
 }
 
@@ -68,6 +69,7 @@ nonisolated extension WorkflowRunIndexClient {
       protectedRuns: { try Set(store.runningGates().compactMap(\.run)) },
       gateWait: { store.gateWait($0, mission: $1) },
       wakeGate: { store.wakeGate($0) },
+      deferGateResult: { store.pendingGateResults[$0.id] = $0 },
       released: { store.gateReleased($0) }
     )
   }

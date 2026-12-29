@@ -35,3 +35,17 @@ C3a uses test seat configuration. It reports how the run ended. C3b adds ad hoc 
 and maps review evidence to a verdict. Exercise transaction rollback, duplicates, stale actions,
 concurrent submissions, permission checks, pause, close and recovery with a stub workflow. Preserve
 a completed run across a quit before notification and across the history retention boundary.
+
+## Boundaries between attempts
+
+A resumed pane can bind before its session is confirmed. A hook can confirm that session before
+the detector sees the agent. Leave the attempt in the queue through both intervals. Recheck on
+confirmation, failure and inbox restoration. Never launch against a different inbox owner.
+
+A retry changes only the attempt number. Accept, return, move and cancel must echo that number
+for a gated submission. Check the submission named by the command, including a repeated return.
+The next pending assignment has no submission and takes no attempt number.
+
+If the executor exhausts the ordinary index retries, keep the final row in memory until the
+collector can publish it. The run still owns its place in the member queue, but other members
+can finish. Losing this process before the write leaves an interrupted run on disk.

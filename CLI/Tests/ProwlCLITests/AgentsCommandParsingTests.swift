@@ -29,7 +29,12 @@ final class AgentsCommandParsingTests: XCTestCase {
     XCTAssertThrowsError(try TaskCommand.Gate.parse(Array(args.dropLast(2)) + ["--cancel"]))
     XCTAssertNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, gate: .retry, attempt: 4).validationErrorMessage)
     XCTAssertNotNil(TaskInput(action: .gate, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
-    XCTAssertNotNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 4).validationErrorMessage)
+    XCTAssertNotNil(TaskInput(action: .accept, id: "t1", assignment: 2, submission: 3, attempt: 0).validationErrorMessage)
+    for decision in ["accept", "return", "cancel", "move"] {
+      let rest = decision == "return" ? ["--reason", "-"] : (decision == "move" ? ["--to", "p2"] : [])
+      XCTAssertNoThrow(try ProwlCommand.parseAsRoot(["task", decision] + args + rest))
+    }
   }
 
   func testMoveVersionsAndParentTask() throws {

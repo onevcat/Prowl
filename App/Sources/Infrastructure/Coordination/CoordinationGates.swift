@@ -80,7 +80,7 @@ extension CoordinationStore {
       ORDER BY position
       """, []
     )
-    .filter { !pauses.holds($0.mission) }
+    .filter { !pauses.holds($0.mission) && !isResumingGateMember($0.member) }
   }
 
   func runningGates() throws -> [GateAttempt] {
@@ -164,7 +164,7 @@ extension CoordinationStore {
       ended.payload.description + "\n"
       + TaskChange.submissionBody(
         id: gate.task, submission: gate.submission, returns: task.returns, answer: answer,
-        summary: try readBody(answer.body), isMission: true)
+        summary: try readBody(answer.body), isMission: true, attempt: gate.attempt)
     let version = InboxItem.TaskVersion(id: gate.task, assignment: gate.assignment, submission: gate.submission)
     let item = InboxItem(
       id: UUID().uuidString, kind: .submission, sender: "Prowl", senderAgentID: gate.member, wake: true, task: version)

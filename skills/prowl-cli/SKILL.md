@@ -220,6 +220,9 @@ verify the result. The numbers apply to the entire checkout. Missing facts are
 unknown. Use the exact `.data.assignment` and `.data.submission` you reviewed.
 
 If `.data.gate.state` is `queued` or `running`, wait for its notice before deciding.
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
+
 Only the giver or the user may stop the gate with
 `prowl task gate <id> --assignment <n> --submission <s> --attempt <a> --cancel`.
 Use the latest `.data.gate.attempt`. A retry (`--retry` in place of `--cancel`) repeats

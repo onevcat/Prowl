@@ -106,9 +106,29 @@ extension GateAttemptTests {
     #expect(body.contains("attempt 2: queued") && !body.contains("task accept"))
     #expect(await team.run(control(first, .cancel, attempt: 2), from: lead).error == nil)
     #expect(try store.database.run("SELECT count(*) FROM gate_attempts") == [["2"]])
-    let accept = TaskInput(action: .accept, id: first, assignment: 1, submission: 1)
+    for action in [TaskInput.Action.accept, .return, .move, .cancel] {
+      for attempt in [nil, 1] {
+        let stale = TaskInput(
+          action: action, id: first, assignment: 1, submission: 1, reason: action == .return ? "Fix" : nil,
+          destination: action == .move ? "dev" : nil, attempt: attempt)
+        let error = await team.run(stale, from: lead).error
+        #expect(error?.code == CLIErrorCode.taskStaleSubmission)
+        #expect(error?.message.contains("attempt: 2") == true)
+      }
+    }
+    let accept = TaskInput(action: .accept, id: first, assignment: 1, submission: 1, attempt: 2)
     #expect(await team.run(accept, from: lead).error == nil)
     #expect(await team.run(control(first, .retry, attempt: 2), from: lead).error != nil)
+  }
+
+  @Test func theAttemptBelongsOnlyToTheSubmittedVersion() async throws {
+    #expect(await answer(first) == nil)
+    #expect(await team.run(control(first, .cancel), from: lead).error == nil)
+    let retry = TaskInput(action: .return, id: first, assignment: 1, submission: 1, reason: "Fix", attempt: 1)
+    #expect(await team.run(retry, from: lead).error == nil)
+    let repeated = try await team.run(retry, from: lead).get(TaskReadPayload.self)
+    #expect(repeated.replayed == true)
+    #expect(await team.run(TaskInput(action: .cancel, id: first, assignment: 2), from: lead).error == nil)
   }
 
   @Test func onlyTheNewestNoticeCanWakeTheGiver() async throws {
@@ -141,6 +161,55 @@ extension GateAttemptTests {
     try store.finishGate(attempt, outcome: .completed)
     #expect(try store.latestGate(first)?.state == .cancelled)
     #expect(try store.readyGates().isEmpty)
+  }
+
+  @Test func queuedGateWaitsUntilResumeSettles() async throws {
+    #expect(await answer(first) == nil)
+    let store = team.store
+    let records = AgentRecordBook(store: store)
+    let id = try #require(store.inboxOwner(at: dev))
+    let record = try #require(try store.agent(id: id))
+    #expect(records.beginResume(record, agent: .claude, worktree: record.worktree, actor: "test"))
+    records.resumeLaunched(agentID: id, surfaceID: dev)
+    #expect(try store.readyGates().isEmpty)
+    var requests = 0
+    store.gatesChanged = { requests += 1 }
+    records.endResume(agentID: id)
+    #expect(requests == 1)
+    #expect(try store.readyGates().map(\.task) == [first])
+  }
+
+  @Test func aFailedTerminalWriteCanBeCollectedWithoutRestart() async throws {
+    #expect(await answer(first) == nil)
+    let store = team.store
+    let id = UUID()
+    let date = Date()
+    func row(_ completed: Bool) -> WorkflowHistoryIndex {
+      WorkflowHistoryIndex(
+        id: id, name: "Review", worktreeID: "tree", root: "/project",
+        status: .init(state: completed ? "completed" : "running", step: nil, dependent: nil, attention: nil),
+        startedAt: date, updatedAt: date, finishedAt: completed ? date : nil, directory: "missing", sourcePaneID: dev,
+        participants: [:], sessions: [:])
+    }
+    let gate = try #require(try store.latestGate(first))
+    try store.saveWorkflowRun(row(false), gate: gate)
+    try store.database.run(
+      """
+      CREATE TRIGGER block_end BEFORE UPDATE ON workflow_runs WHEN NEW.state='completed'
+      BEGIN SELECT RAISE(ABORT, 'full'); END
+      """)
+    let client = WorkflowRunIndexClient.store(store)
+    client.deferGateResult(row(true))
+    #expect(try !store.collectFinishedGates())
+    #expect(try store.latestGate(first)?.state == .running)
+    try store.database.run("DROP TRIGGER block_end")
+    #expect(try store.collectFinishedGates(excluding: [id]))
+    #expect(try store.workflowRun(id: id)?.finishedAt == nil)
+    #expect(try store.collectFinishedGates())
+    #expect(try store.workflowRun(id: id)?.state == "completed")
+    #expect(try store.latestGate(first)?.state == .missing)
+    #expect(try store.collectFinishedGates())
+    #expect(try store.unreadInbox(for: gate.giver).filter { $0.kind == .submission }.count == 1)
   }
 
   @Test func missingHistoryCannotReplayAnAttempt() async throws {

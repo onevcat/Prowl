@@ -627,9 +627,11 @@ final class AgentDispatchStore {
     guard let current = try isAsked ? lookup(input.id) : readableTask(id: input.id, party: party) else {
       throw AgentDispatchStoreError.notFound
     }
-    if current.binding?.task?.mission != nil, try coordination?.latestGate(input.id)?.isOpen == true {
-      throw TaskReviewFailure.gateOpen
+    let gate = try input.submission.flatMap { number in
+      try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
     }
+    if gate?.isOpen == true { throw TaskReviewFailure.gateOpen }
+    guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
     let previousReason = try returnReason(current)
     let decision: TaskChange?
     do {

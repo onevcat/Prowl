@@ -9,6 +9,7 @@ Current versions:
 - `prowl.cli.agents.dispatch-abandon.v1`
 - `prowl.cli.agents.wait.v1`
 
+- `prowl.cli.task.gate.v1`
 - `prowl.cli.task.accept.v1`, `prowl.cli.task.return.v1`, `prowl.cli.task.cancel.v1`, `prowl.cli.task.move.v1`
 - `prowl.cli.task.read.v1`, `prowl.cli.task.done.v1`, `prowl.cli.task.fail.v1`
 
@@ -18,10 +19,10 @@ Current versions:
 prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
 prowl task gate <id> --assignment <n> --submission <s> --attempt <a> (--retry | --cancel) [--json]
 prowl task read <id> [--json]
-prowl task accept <id> --assignment <n> --submission <s> [--json]
-prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
-prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--json]
-prowl task cancel <id> --assignment <n> [--submission <s>] [--json]
+prowl task accept <id> --assignment <n> --submission <s> [--attempt <a>] [--json]
+prowl task return <id> --assignment <n> --submission <s> --reason - [--attempt <a>] [--json]
+prowl task move <id> --to <pane, seat or member> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
+prowl task cancel <id> --assignment <n> [--submission <s>] [--attempt <a>] [--json]
 prowl task done <id> --assignment <n> --summary <text> [--json]
 prowl task fail <id> --assignment <n> --summary <text> [--json]
 ```
@@ -113,6 +114,9 @@ A workflow step alone retains `WORKFLOW_DELIVERY_REQUIRED`. The launch environme
 never selects a receipt.
 
 ## Submit gate attempts
+
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
 
 A successful submission can have a gate. Read the current assignment, submission and
 `gate.attempt` before acting. The gate names a workflow and, once started, its run UUID.

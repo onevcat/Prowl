@@ -114,7 +114,7 @@ final class TaskCommandHandler: CommandHandler {
         let decision: TaskDecision?
         let record: DispatchRecordPayload
       }
-      let attempt = input.action == .gate ? try? store.coordination?.latestGate(input.id)?.attempt : nil
+      let attempt = try? task.number.flatMap { try store.coordination?.latestGate(input.id, submission: $0)?.attempt }
       let details = Current(
         assignment: task.assignment, submission: task.number, attempt: attempt, decision: task.decision,
         record: current.payload(using: formatter))

@@ -106,6 +106,8 @@ final class CoordinationStore {
   private let bodies: URL
   var pauses = MissionPauses()
   var gateWaiters: [UUID: (mission: String, signal: AsyncStream<Void>.Continuation)] = [:]
+  var isResumingGateMember: (String) -> Bool = { _ in false }
+  var pendingGateResults: [UUID: WorkflowHistoryIndex] = [:]
   var gatesChanged: () -> Void = {}
   var gateReleased: (UUID) -> Void = { _ in }
   var cancelGateRun: (UUID) -> Void = { _ in }

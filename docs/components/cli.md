@@ -576,7 +576,10 @@ prowl task read j0a23456789bc --json
 prowl task accept j0a23456789bc --assignment 2 --submission 2
 ```
 
-In a Mission a successful answer can have a submit gate. Check `gate.state` in the
+In a Mission a successful answer can have a submit gate.
+For a gated submission, pass the current `--attempt` from the gate to `task accept`, `return`,
+`move` or `cancel`. Omit it for a task without a gate or a pending assignment.
+Check `gate.state` in the
 task response. Wait for the gate to end before deciding. The giver or a person can
 stop a queued or running attempt without deciding the task. Use the three numbers
 from the latest task read. To run the workflow again after an attempt ends, replace
