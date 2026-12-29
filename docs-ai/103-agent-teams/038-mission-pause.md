@@ -118,6 +118,9 @@ to a task or an answer marks the progress boundary in the same transaction. A li
 Enter, even when it points to multiple inbox items. A recovery digest does not count. The window and
 the pause event commit together. If the write fails, retry the write, not the line. Use the original
 recipient and delivery time. A write from before the progress boundary cannot start the new count.
+A closed Mission counts no wakes, even if an agent resumes outside it. Reopening the Mission starts
+a new count but keeps an existing pause. Both reopening and ending an automatic pause exclude delayed
+writes from before that action. Resuming a session alone does not reset the count.
 
 When a member returns, retire its outstanding absence notices in the transaction that binds its pane.
 They do not become current again if the member leaves a second time. A direct read by ID explains

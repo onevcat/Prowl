@@ -1,5 +1,7 @@
+import Clocks
 import Foundation
 import ProwlCLIShared
+import SQLite3
 import Testing
 
 @testable import Prowl
@@ -201,5 +203,89 @@ struct MissionWakeTests {
     await team.queue.flushAll()
     #expect(try team.store.unreadInbox(for: owner).allSatisfy { $0.id != item.id })
     #expect(team.typed.count { $0.line.contains(item.id) } == (held ? 0 : 1))
+  }
+
+  @Test(arguments: [false, true])
+  func aClosedMissionGetsNoWakeFromAnOutsideSessionOrALateWrite(late: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let root = try team.openAgent("root")
+    let started = try await team.start(from: root)
+    let mission = started.mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(lead))
+    _ = try await team.report("Done", from: lead)
+    try await team.decide(.accept, #require(started.brief), assignment: 1, submission: 1, from: root)
+    for _ in 1...19 { try team.store.recordWake(in: mission, obligations: ["earlier"], at: .now) }
+    func send(to pane: UUID) async throws {
+      let item = InboxItem(id: "twentieth", kind: .message, sender: "Peer", wake: true)
+      _ = try team.queue.enqueueInbox(item, body: "Hello", target: pane.uuidString, recipient: owner)
+      await team.queue.flushAll()
+      #expect(team.typed.count { $0.pane == pane && $0.line.contains(item.id) } == 1)
+      _ = try team.store.readInbox(id: item.id, for: owner)
+    }
+    if late {
+      try team.store.database.run(
+        """
+        CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.kind = 'mission.paused'
+        BEGIN SELECT RAISE(ABORT, 'test'); END
+        """)
+      try await send(to: lead)
+      #expect(!team.store.pauses.holds(mission))
+    }
+    _ = try await team.run(.close(id: mission), from: root).get(MissionClosePayload.self)
+    if late {
+      try team.store.database.run("DROP TRIGGER refuse")
+      await team.queue.flushAll()
+    } else {
+      let outside = try team.resumeOutside(owner)
+      try await send(to: outside)
+      team.close(outside)
+    }
+    #expect(!team.store.pauses.holds(mission))
+    #expect(try team.store.unreadInbox(for: "root").allSatisfy { $0.kind != .missionPaused })
+    #expect(try !team.log(mission).contains("mission.paused"))
+    let reopened = try await team.run(.reopen(id: mission), from: root).get(MissionReopenPayload.self)
+    #expect(reopened.pause == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func aReopenAndEndingAnAutomaticPauseBothExcludeOldWrites(tripped: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try team.pane(of: "lead", in: mission)
+    let owner = try #require(team.agentID(lead))
+    func wake() throws { try team.store.recordWake(in: mission, obligations: ["item"], at: .now) }
+    for _ in 1...19 { try wake() }
+    if tripped { try wake() }
+    _ = try await team.run(.close(id: mission), from: team.person).get(MissionClosePayload.self)
+    let outside = try team.resumeOutside(owner)
+
+    // The write queue stops on a lock just as the outside session receives a line.
+    let writes = CoordinationPendingWrites()
+    let queue = HeldMessageQueue(store: team.store, pendingWrites: writes, clock: TestClock())
+    queue.attempt = { _ in
+      var first = true
+      writes.save(id: "lock", onFailure: "Test lock") {
+        guard first else { return }
+        first = false
+        throw SQLiteFailure(code: SQLITE_BUSY)
+      }
+      return .delivered
+    }
+    let item = InboxItem(id: "outside", kind: .message, sender: "Peer", wake: true)
+    _ = try queue.enqueueInbox(item, body: "Hello", target: outside.uuidString, recipient: owner)
+    await queue.flushAll()
+    try #require(writes.hasWrite(withPrefix: "wake:"))
+    _ = try team.store.readInbox(id: item.id, for: owner)
+    team.close(outside)
+    let reopened = try await team.run(.reopen(id: mission), from: team.person).get(MissionReopenPayload.self)
+    #expect((reopened.pause?.individual == .automatic) == tripped)
+    if tripped { try team.store.setPaused(false, missionID: mission) }
+    await queue.flushAll()
+    #expect(writes.isEmpty)
+    for _ in 1...19 { try wake() }
+    #expect(!team.store.pauses.holds(mission))
+    try wake()
+    #expect(team.store.pauses.automatic == [mission])
   }
 }

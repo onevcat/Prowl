@@ -27,6 +27,10 @@ nonisolated struct MissionWakes: Codable, Equatable {
   private var recent: [Wake] = []
   private var lastProgress: Date?
 
+  init(startingAt time: Date? = nil) {
+    lastProgress = time
+  }
+
   mutating func madeProgress() {
     lastProgress = .now
     guard !recent.isEmpty else { return }
