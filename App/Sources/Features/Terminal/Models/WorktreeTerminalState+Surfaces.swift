@@ -23,7 +23,10 @@ extension WorktreeTerminalState {
     if purpose == .dispatch, dispatchInputProtection(surfaceID: surfaceID, delivering: text) != nil {
       return .notInserted
     }
-    return await deliverLine(text, surface: surface, surfaceID: surfaceID, purpose: purpose, isLive: isLive)
+    // No agent can send into the pane of a member, so `prowl send` there is a person at a command line.
+    return await deliverLine(
+      text, surface: surface, purpose: purpose,
+      origin: purpose == .send ? .interactive : .automated, isLive: isLive)
   }
 
   /// `agents.input` and `agents dispatch` (docs-ai 090): the input box must be clear, or, under
@@ -80,21 +83,24 @@ extension WorktreeTerminalState {
     }
     return await AgentLineOutcome.submit(replacing: replaced, origin: origin, canInsert: canInsertAfterClearing) {
       await deliverLine(
-        text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
+        text, surface: surface, purpose: .dispatch, origin: origin,
         overDraft: replaced?.cleared == false, paste: paste, isLive: isLive)
     }
   }
 
   private func deliverLine(
-    _ text: String, surface: GhosttySurfaceView, surfaceID: UUID, purpose: AgentLinePurpose,
-    origin: TerminalInputOrigin = .interactive, overDraft: Bool = false,
+    _ text: String, surface: GhosttySurfaceView, purpose: AgentLinePurpose,
+    origin: TerminalInputOrigin, overDraft: Bool = false,
     paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool
   ) async -> AgentLineSubmission {
+    let surfaceID = surface.id
     let agent = surfaceAgentStates[surfaceID]?.detectedAgent
     guard let adapter = agent.flatMap(AgentComposerAdapters.adapter(for:)),
       let confirmation = adapter.pasteConfirmation(for: purpose),
       confirmation == .required || composerReading(of: surface, adapter: adapter) == .empty
-    else { return submitDirectly(text, surfaceID: surfaceID, origin: origin, isLive: isLive) }
+    else {
+      return submitDirectly(text, surfaceID: surfaceID, origin: origin, isLive: isLive)
+    }
     var delivery = AgentPromptDelivery(
       observe: { [weak self, weak surface] in
         guard isLive(), let self, let surface, self.surfaces[surfaceID] === surface,
@@ -106,7 +112,7 @@ extension WorktreeTerminalState {
           inputGeneration: surface.inputGeneration)
       },
       insert: { [weak self] in self?.insertCommittedText($0, in: surfaceID, origin: origin) == true },
-      submit: { [weak self] in isLive() && self?.submitLine(in: surfaceID) == true },
+      submit: { [weak self] in isLive() && self?.submitLine(in: surfaceID, origin: origin) == true },
       adapter: adapter, unsent: unsentAgentLines[surfaceID],
       // The text may stay in the box. Remember exactly what Prowl left, so a retry of the same
       // text can press Enter instead of refusing it as someone's draft.
@@ -124,7 +130,7 @@ extension WorktreeTerminalState {
     guard isLive(), !Task.isCancelled, insertCommittedText(text, in: surfaceID, origin: origin) else {
       return .notInserted
     }
-    return submitLine(in: surfaceID) ? .submitted : .notSubmitted
+    return submitLine(in: surfaceID, origin: origin) ? .submitted : .notSubmitted
   }
 
   private func composerAdapter(for surfaceID: UUID) -> (any AgentComposerAdapter)? {
@@ -738,7 +744,7 @@ extension WorktreeTerminalState {
     }
     view.bridge.onDesktopNotification = { [weak self, weak view] title, body in
       guard let self, let view else { return }
-      self.appendNotification(title: title, body: body, surfaceId: view.id)
+      self.receiveNotification(title: title, body: body, surfaceID: view.id)
     }
     view.bridge.onCommandFinished = { [weak self, weak view] exitCode, durationNs in
       guard let self, let view else { return }
@@ -765,7 +771,11 @@ extension WorktreeTerminalState {
       self.agentDetectionCoordinators[view.id]?.interacted()
       self.recordKeyInput(forSurfaceID: view.id)
       self.wakeAgentDetection(for: view, tabId: tabId)
-      self.markNotificationsRead(forSurfaceID: view.id)
+      // Return of a delivery is a key press too, and the person did not see anything.
+      if !view.isAutomaticSubmit, !view.isPromptKey { self.markNotificationsRead(forSurfaceID: view.id) }
+    }
+    view.onLineSubmitted = { [weak self, id = view.id] in
+      self?.notePersonSubmit(hadText: $0, surfaceID: id)
     }
     view.isAgentPromptOpen = { [weak self, id = view.id] in
       self?.surfaceAgentStates[id]?.state == .blocked
@@ -954,6 +964,8 @@ extension WorktreeTerminalState {
     launchHookRegistrationsBySurface.removeValue(forKey: surfaceID)
     forgetRemoteLaunch(surfaceID: surfaceID)
     surfaceRunningStartedAtById.removeValue(forKey: surfaceID)
+    turnAuthors.removeValue(forKey: surfaceID)
+    missionPrompts.removeValue(forKey: surfaceID)
     autoCloseSurfaceIds.remove(surfaceID)
     pendingCustomCommands.removeValue(forKey: surfaceID)
     cleanupCommandDetectorState(forSurfaceId: surfaceID)
@@ -961,9 +973,9 @@ extension WorktreeTerminalState {
     if let tabId = tabId(containing: surfaceID) {
       updateTabAgentBusyState(for: tabId)
     }
-    let previousHasUnseen = hasUnseenNotification
+    let previousUnread = unreadNotificationIDs
     notifications = Self.prunedNotifications(from: notifications, removingSurfaceID: surfaceID)
-    emitNotificationIndicatorIfNeeded(previousHasUnseen: previousHasUnseen)
+    emitNotificationIndicatorIfNeeded(previousUnread: previousUnread)
     onSurfaceClosed?(surfaceID)
   }
 
@@ -1076,8 +1088,9 @@ extension WorktreeTerminalState {
     onFocusChanged?(surfaceId)
   }
 
-  func emitNotificationIndicatorIfNeeded(previousHasUnseen: Bool) {
-    if previousHasUnseen != hasUnseenNotification {
+  /// The number of the Dock depends on which notifications are unread, not only on whether one is.
+  func emitNotificationIndicatorIfNeeded(previousUnread: [WorktreeTerminalNotification.ID]) {
+    if previousUnread != unreadNotificationIDs {
       onNotificationIndicatorChanged?()
     }
   }

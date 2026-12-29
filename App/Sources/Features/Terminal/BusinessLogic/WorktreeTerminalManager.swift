@@ -46,7 +46,7 @@ final class WorktreeTerminalManager {
   private var commandFinishedNotificationThreshold = 10
   private var remoteAgentDetectionConsent: RemoteAgentDetectionConsent = .undecided
   private var preferredFontSize: Float32?
-  private var lastNotificationIndicatorCount: Int?
+  private var lastNotificationCounts: (unread: Int, dock: Int)?
   private var eventContinuation: AsyncStream<TerminalClient.Event>.Continuation?
   private var pendingEvents: [TerminalClient.Event] = []
   private var eventCoalescer = TerminalEventCoalescer()
@@ -135,7 +135,10 @@ final class WorktreeTerminalManager {
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
     agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
     agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
-    needsYou.changed = { [weak self] in self?.emit(.needsYouChanged($0, new: $1)) }
+    needsYou.changed = { [weak self] in
+      self?.emit(.needsYouChanged($0, new: $1))
+      self?.emitNotificationIndicatorCountIfNeeded()
+    }
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
@@ -143,7 +146,11 @@ final class WorktreeTerminalManager {
       guard let self, !commandFocus.isUnattended else { return false }
       return states[pane.worktreeID]?.isViewedInItsWindow(pane.surfaceID) == true
     }
-    missionList.changed = { [weak self] in self?.emit(.missionsChanged($0)) }
+    missionList.prompted = { [weak self] in self?.remind(of: $1, in: $0) }
+    missionList.changed = { [weak self] in
+      self?.emit(.missionsChanged($0))
+      self?.emitNotificationIndicatorCountIfNeeded()
+    }
     missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
     missions?.pausesChanged = { [weak self] in
       self?.refreshMissionPauseCommands()
@@ -1131,7 +1138,7 @@ final class WorktreeTerminalManager {
       bufferingPolicy: .bufferingNewest(Self.eventBufferCap)
     )
     eventContinuation = continuation
-    lastNotificationIndicatorCount = nil
+    lastNotificationCounts = nil
     // A new subscriber must be re-seeded with current state, so the dedup cache
     // can't suppress the next emit as a duplicate of one the old stream saw.
     eventCoalescer.reset()
@@ -1240,6 +1247,7 @@ final class WorktreeTerminalManager {
     state.isSelected = { [weak self] in
       self?.selectedWorktreeID == worktree.id
     }
+    state.missionPaneRole = { [weak missionList] in missionList?.panes[$0] }
     state.onNotificationReceived = { [weak self] surfaceID, title, body, isViewed in
       self?.emit(
         .notificationReceived(
@@ -1821,6 +1829,9 @@ final class WorktreeTerminalManager {
 
   private func emit(_ event: TerminalClient.Event) {
     guard eventCoalescer.shouldEmit(event) else { return }
+    #if DEBUG
+      ReminderRecorder.shared?.record(event)
+    #endif
     guard let eventContinuation else {
       if pendingEvents.count >= Self.pendingEventCap {
         pendingEvents.removeFirst()
@@ -1836,10 +1847,33 @@ final class WorktreeTerminalManager {
     let count = states.values.reduce(0) { count, state in
       count + (state.hasUnseenNotification ? 1 : 0)
     }
-    if count != lastNotificationIndicatorCount {
-      lastNotificationIndicatorCount = count
-      emit(.notificationIndicatorChanged(count: count))
+    let prompts = missionList.prompts
+    let dockCount = Self.dockCount(
+      unread: states.values.map(\.unreadNotificationIDs),
+      promptNotices: Set(states.values.flatMap { state in prompts.compactMap { state.missionPrompts[$0]?.sent } }),
+      prompts: prompts.count, openItems: needsYou.items.count)
+    if lastNotificationCounts.map({ $0 == (count, dockCount) }) != true {
+      lastNotificationCounts = (count, dockCount)
+      emit(.notificationIndicatorChanged(count: count, dockCount: dockCount))
     }
+  }
+
+  /// `unread` has the unread notifications of each worktree. A prompt counts until its answer, so the notification
+  /// about it does not count again.
+  nonisolated static func dockCount(
+    unread: [[WorktreeTerminalNotification.ID]], promptNotices: Set<WorktreeTerminalNotification.ID>, prompts: Int,
+    openItems: Int
+  ) -> Int {
+    unread.count { !promptNotices.isSuperset(of: $0) } + prompts + openItems
+  }
+
+  private func remind(of prompt: MissionPrompt, in row: MissionRow) {
+    let state = states.values.first { $0.surfaceView(for: prompt.surfaceID) != nil }
+    state?.remindOfMissionPrompt(
+      title: String(localized: "\(row.name) needs you"),
+      body: prompt.agent.map { String(localized: "\($0) shows a prompt in its pane and waits for your answer.") }
+        ?? String(localized: "The agent that started it shows a prompt in its pane and waits for your answer."),
+      surfaceID: prompt.surfaceID)
   }
 
   func persistLayoutSnapshot() async {

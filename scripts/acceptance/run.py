@@ -170,6 +170,8 @@ class Instance(ProwlInstance):
         self.signal_before_input = {}
         self.inline_panes = set()
         self.person_shell, self.typed = None, 0
+        # The stubs get the next text of the runner with no key press in their terminal.
+        self.is_silent = False
         super().__init__(app, root, environment=dict(
             USER=os.environ["USER"], LANG="en_US.UTF-8", SHELL="/bin/zsh",
             ZDOTDIR=str(home),
@@ -405,6 +407,13 @@ class Instance(ProwlInstance):
     def send(self, pane, text):
         if pane not in self.inline_panes:
             self.signal_before_input[pane] = self.signal_time(pane)
+        if self.is_silent:
+            control = self.logs / pane / "control"
+            require(not control.exists(), "The stub did not take the last text")
+            control.with_suffix(".tmp").write_text(text)
+            control.with_suffix(".tmp").replace(control)
+            wait_for("The stub took no text", lambda: not control.exists())
+            return
         run = self.run_as_person if self.person_shell else self.run
         sent = run("send", "--no-wait", "--pane", pane, text=text)
         require(sent["input"]["source"] == "stdin" and sent["input"]["bytes"] == len(text.encode()), sent)
@@ -922,7 +931,7 @@ steps:
     def after_local_edit(self, role):
         # Only the runner's simulated keystrokes (prowl send) start the edit guard.
         # Never wait between two automated deliveries to the same pane.
-        if role in self.last_send:
+        if role in self.last_send and not self.app.is_silent:
             time.sleep(max(0, self.last_send.pop(role) + 2.5 - time.monotonic()))
 
     def message(self, alias, role, text, status):
@@ -1827,6 +1836,7 @@ steps:
 """
 # A workflow cannot launch the stub, so its role is a `claude` that delivers and stays open.
 REVIEWER = """#!/bin/sh
+while [ -e {hold} ]; do sleep 0.2; done
 until {cli} workflow deliver --file {brief} --json; do sleep 0.2; done
 exec cat
 """
@@ -2026,6 +2036,11 @@ class MissionReplay(InboxCommands):
     def setup(self):
         app = self.app
         app.env["PROWL_MISSIONS"] = "1"
+        has_workflow = any(step[0] == "workflow" for step in self.case["steps"])
+        if self.case.get("reminders") or has_workflow:
+            app.env["PROWL_ACCEPTANCE_REMINDERS"] = "1"
+        if self.case.get("reminders"):
+            (app.root / "notify").touch()
         if ["pause"] in self.case["steps"] or ["release-loop"] in self.case["steps"]:
             app.env["PROWL_ACCEPTANCE_PAUSE"] = "1"
         require(not app.start(), "The test instance must start empty")
@@ -2033,7 +2048,7 @@ class MissionReplay(InboxCommands):
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "Seed", "--allow-empty"], check=True, env=app.env)
-        if any(step[0] == "workflow" for step in self.case["steps"]):
+        if has_workflow:
             self.add_workflow()
         if self.case.get("merge"):
             self.worktree = merged_worktree.open_team(app, self.repo)
@@ -2055,6 +2070,7 @@ class MissionReplay(InboxCommands):
         self.tasks = {}
         # The messages that a member did not read.
         self.unread = {}
+        self.has_unread = False
         # The members whose sessions cannot continue after the quit.
         self.new_sessions = ()
 
@@ -2068,7 +2084,8 @@ class MissionReplay(InboxCommands):
         (folder / "workflow.yaml").write_text(definition)
         (app.root / "brief.md").write_text("Brief verified.")
         (app.root / "claude").write_text(REVIEWER.format(
-            cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md"))))
+            cli=shlex.quote(str(app.cli)), brief=shlex.quote(str(app.root / "brief.md")),
+            hold=shlex.quote(str(app.root / "hold"))))
         (app.root / "claude").chmod(0o755)
         subprocess.run(["git", "-C", self.repo, "add", "."], check=True, env=app.env)
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=Stub", "-c", "user.email=test@example.invalid",
@@ -2134,9 +2151,17 @@ class MissionReplay(InboxCommands):
             self.line(target, "message")  # An unread message is open work.
         return result
 
+    def open_panes(self):
+        return {item["pane"]["id"] for item in self.app.run("list")["items"]}
+
     def run_workflow(self, member, outcome):
         app = self.app
-        panes = len(app.run("list")["items"])
+        panes, before = self.open_panes(), len(self.reminders())
+        # The process of a closed pane runs until its undo ends, so the role must not get further.
+        if outcome == "closed":
+            (app.root / "hold").touch()
+        else:
+            (app.root / "hold").unlink(missing_ok=True)
         run = self.ask(member, "", "workflow", "run", "pair", "--role", "reviewer=Reviewer")
         token = run["self_initiated"]["completion"][0].split("=", 1)[1].split()[0]
         self.ask(member, "", "workflow", "deliver", "--token", token, "--file", str(app.root / "brief.md"))
@@ -2145,12 +2170,24 @@ class MissionReplay(InboxCommands):
             return app.run("workflow", "status", run["id"])["status"]
         if outcome == "completed":
             wait_for("The run did not complete", lambda: status()["state"] == "completed")
+        elif outcome == "closed":
+            role, = wait_for("The role has no pane", lambda: self.open_panes() - panes)
+            app.run_as_person("close", role, "--force", text="")
+            attention = wait_for("The run did not stop", lambda: status().get("attention"))
+            require(attention["reason"].startswith("agent_gone"), attention)
         else:
             attention = wait_for("The run did not stop", lambda: status().get("attention"))
             require(attention["reason"].startswith("launch_failed")
                     and f"{MISSION_LIVE_LIMIT} live panes" in json.dumps(attention), attention)
-        opened = len(app.run("list")["items"]) - panes
+        opened = len(self.open_panes() - panes)
         require(opened == (outcome == "completed"), f"The workflow opened {opened} panes")
+        # The member gets the result. A run that stopped waits for the person.
+        time.sleep(1)
+        ends = [(entry["text"], entry.get("pane")) for entry in self.reminders()[before:]
+                if entry.get("text", "").startswith("Pair ")]
+        require(ends == ([] if outcome == "completed" else [("Pair needs attention", self.panes[member])]), ends)
+        if outcome == "closed":
+            app.run_as_person("workflow", "cancel", run["id"], text="")
 
     def fill(self):
         """Records of live panes up to the limit. Real panes would add only time."""
@@ -2273,7 +2310,76 @@ class MissionReplay(InboxCommands):
         if role == self.parent and value == "done":
             self.states[role] = value
             return self.app.state(self.panes[role], FOCUSED_REST, "done", "turn-ended")
+        if self.app.is_silent and value == "done":
+            self.states[role] = value
+            return self.app.state(self.panes[role], "idle", "done", "turn-ended")
         super().state(role, value)
+
+    def reminders(self):
+        """The notifications and the counts of the Dock that the app recorded."""
+        path = self.app.root / "reminders.jsonl"
+        lines = path.read_text().splitlines() if path.exists() else []
+        # A stub adds the number of its turn.
+        return [json.loads(re.sub(r"(Stub [a-z]+) [0-9]+", r"\1", line)) for line in lines]
+
+    def begin_silence(self):
+        """The person asked the parent for the team. The end of that turn is a reminder, also while the parent waits."""
+        self.end_turn(self.parent)
+        parent = self.panes[self.parent]
+        require([entry["text"] for entry in self.reminders() if entry.get("pane") == parent] == ["Stub done"],
+                self.reminders())
+        self.last_reminders = self.reminders()
+        self.app.is_silent = True
+
+    def new_reminders(self, titles, dock):
+        """The panes of the team made only these reminders. `dock` is the change of the number of the Dock."""
+        time.sleep(1)  # A second reminder would come soon after the first.
+        before, found = self.last_reminders, self.reminders()
+        new = found[len(before):]
+        counts = [[entry["dock"] for entry in entries if "dock" in entry][-1] for entries in (before, found)]
+        require([entry["text"] for entry in new if "pane" in entry] == titles, (titles, new))
+        require(counts[1] - counts[0] == dock, (dock, counts, new))
+        self.last_reminders = found
+        return new
+
+    def check_reminders(self):
+        # From the first task to the result: no notification, and no change of a count.
+        require(self.new_reminders([], 0) == [], "A turn that Prowl started made a reminder")
+        name, pane = "dev-1", self.panes["dev-1"]
+
+        def play(text, *states, by_person=False):
+            self.write_script(name, text, [["state", state] for state in states])
+            self.app.is_silent = not by_person
+            self.app.send(pane, text)
+            self.app.is_silent = True
+
+        def message():
+            self.command("lead", ["message", "Look", pane])
+            self.line(name, "message")
+
+        # The Mission and the stub both report the prompt. The person gets one reminder until the answer.
+        play("ask", "permission")
+        self.state(name, "permission")
+        title = f"{self.status()['name']} needs you"
+        wait_for("No reminder of the prompt", lambda: title in [entry.get("text") for entry in self.reminders()])
+        self.new_reminders([title], 1)
+        play("go on", "working", "done")
+        self.state(name, "done")
+        self.new_reminders([], -1)
+
+        # Text of the person: in a pane at rest with a delivery after it, and in the turn of a delivery.
+        for is_first in (True, False):
+            if not is_first:
+                message()
+            play("Fix the bug", "working", by_person=True)
+            self.state(name, "working")
+            if is_first:
+                message()
+            play("end", "done")
+            self.app.state(pane, "done", "done", "turn-ended")
+            # The worktree has an unread notification already after the first one.
+            self.new_reminders(["Stub done"], 0 if self.has_unread else 1)
+            self.has_unread = True
 
     def line(self, role, kind):
         """The role gets its newest item of this kind as one line and reads it."""
@@ -2908,6 +3014,8 @@ class MissionReplay(InboxCommands):
             require(log[:start] == self.seen_log[:start] if start else True, log)
             require(sorted(log[start:]) == sorted(events), (step, log))
             self.seen_log = log
+            if self.case.get("reminders") and step[0] == "start":
+                self.begin_silence()
             # One command can make several events, so a stop is at the end of its step.
             if stop and len(self.expected) >= stop:
                 break
@@ -2922,6 +3030,8 @@ class MissionReplay(InboxCommands):
                 wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
             except TimeoutError:
                 require(False, (summary(), self.case.get("summary")))
+            if self.case.get("reminders"):
+                self.check_reminders()
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()

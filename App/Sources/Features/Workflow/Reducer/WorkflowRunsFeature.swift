@@ -318,7 +318,8 @@ struct WorkflowRunsFeature {
       title: base.title,
       body: base.body,
       targetSurfaceID: base.targetSurfaceID,
-      postsNotification: !(base.kind == .completed && hasExplicitNotification)
+      postsNotification: !(base.kind == .completed && hasExplicitNotification),
+      subject: base.subject
     )
     return .send(.delegate(.notice(notice)))
   }

@@ -144,6 +144,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     /// The question about one more return of this result ended with no decision.
     var wasAsked = false
     var childPause: MissionStatusPause.Individual?
+    /// The workflow that checks this result now. Its giver gets the result at the end of the workflow.
+    var gate: String?
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
@@ -201,6 +203,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   var gatePending: String?
   /// The roles of open workflow runs whose agent Prowl did not see in time.
   var unseenRoles: [String] = []
+  /// The workflow roles whose agent shows a prompt.
   var blockedRoles: [String] = []
   var failedRoles: [String] = []
   var stoppedRoles: [StoppedRole] = []
@@ -229,6 +232,38 @@ nonisolated extension MissionFacts {
     case .ready: pause == nil && tasks.contains { $0.holder == member.party && $0.state == .open }
     case .unseen, nil: false
     }
+  }
+
+  /// What a member that ended its turn waits for. Nil when the next step is its own, or when it has nothing to do.
+  func wait(of party: Party) -> Reason? {
+    if let question = questions.first(where: { $0.asker == party }) {
+      return question.returned.map { .returnLimit($0, receiver: question.receiver) }
+        ?? .answer(asker: party, receiver: question.receiver)
+    }
+    // A pause holds the result of a child Mission, and a gate the one of a member. Its giver has nothing to decide.
+    let mine = tasks.filter { !$0.isBrief && $0.giver == party }
+    let held = mine.first { $0.childPause != nil } ?? mine.first { $0.gate != nil }
+    let given = mine.filter { $0.childPause == nil && $0.gate == nil }
+    guard !given.contains(where: { $0.result == .acceptable || $0.result == .failed }) else { return nil }
+    if let task = given.first(where: { $0.state == .open && !isGone($0.holder) }) {
+      return .child(party, mission: task.holder)
+    }
+    if let held { return missing(held) }
+    // The roles of a gate are background work of the member, so the gate comes first.
+    if let task = tasks.first(where: { $0.holder == party && $0.gate != nil }) { return missing(task) }
+    if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
+    guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
+    return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }
+  }
+
+  /// The agent that started this Mission waits for its result, until something here needs that agent.
+  var isParentWaiting: Bool {
+    parent == .parent && brief?.state == .open && !questions.contains { $0.receiver == .parent }
+  }
+
+  /// The agent that started this Mission has the next step: an answer, or the decision about the result.
+  var needsParent: Bool {
+    parent == .parent && (brief?.result != nil || questions.contains { $0.receiver == .parent })
   }
 
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
@@ -269,6 +304,7 @@ nonisolated extension MissionFacts {
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
     if let pause = task.childPause { return .pausedChild(task.giver, mission: task.holder, cause: pause) }
+    if let gate = task.gate { return .gatePending(gate) }
     if let result = task.result {
       return .decision(holder: task.holder, giver: task.giver, result, wasAsked: task.wasAsked)
     }

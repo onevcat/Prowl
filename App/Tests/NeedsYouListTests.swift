@@ -42,6 +42,11 @@ struct NeedsYouListTests {
     return await team.list.answer(try #require(NeedsYouDecision(answer, to: item, text: text)))
   }
 
+  private func leadWait(_ team: Team) throws -> MissionSummary.Reason? {
+    let mission = try #require(try team.fixture.store.mission(id: team.mission))
+    return try team.fixture.store.missionFacts(of: mission, needsYou: []).wait(of: .lead)
+  }
+
   @Test func aCommitBringsTheNewItemsOnce() async throws {
     let team = try await makeTeam()
     try ask(.judgment, team, id: "old")
@@ -230,16 +235,20 @@ struct NeedsYouListTests {
     let old = try #require(team.list.items.first)
     let oldAnswer = try #require(NeedsYouDecision(decision, to: old, text: "Stop"))
     let retry = TaskInput(action: .gate, id: task, assignment: 3, submission: 3, gate: .retry, attempt: 1)
+    #expect(try leadWait(team) == .returnLimit(.init(id: task, holder: .member("dev-1")), receiver: .person))
     #expect(await team.fixture.run(retry, from: team.lead).ok)
 
     // Nobody can decide while the gate checks the submission again.
+    let gate = try #require(try store.latestGate(task))
+    #expect(try leadWait(team) == .gatePending(gate.workflow))
     #expect(await team.list.answer(oldAnswer) == .changed)
     team.list.refresh()
     #expect(team.list.items.isEmpty)
     #expect(try store.needsYouWithoutText(in: team.mission).isEmpty)
 
     // The answer must not go to the attempt that the person did not see.
-    try store.finishGate(try #require(try store.latestGate(task)), outcome: .completed)
+    try store.finishGate(gate, outcome: .completed)
+    #expect(try leadWait(team) == .returnLimit(.init(id: task, holder: .member("dev-1")), receiver: .person))
     let before = try store.dispatch(id: task)
     #expect(await team.list.answer(oldAnswer) == .changed)
     #expect(try store.dispatch(id: task) == before)
@@ -250,6 +259,16 @@ struct NeedsYouListTests {
     #expect(changes.new == [[], [new.version]])
     #expect(try await answer(decision, "Stop", team) == nil)
     #expect(try store.needsYou().isEmpty)
+  }
+
+  @Test func aRetryHidesOnlyTheQuestionAboutItsTask() async throws {
+    let team = try await makeTeam()
+    let (task, _) = try await reachReturnLimit(team, hasGate: true)
+    try ask(.judgment, team, id: "other")
+    let retry = TaskInput(action: .gate, id: task, assignment: 3, submission: 3, gate: .retry, attempt: 1)
+    #expect(await team.fixture.run(retry, from: team.lead).ok)
+    #expect(try team.fixture.store.needsYouWithoutText(in: team.mission).map(\.id) == ["other"])
+    #expect(try leadWait(team) == .answer(asker: .lead, receiver: .person))
   }
 
   /// The person can also decide about the first attempt.

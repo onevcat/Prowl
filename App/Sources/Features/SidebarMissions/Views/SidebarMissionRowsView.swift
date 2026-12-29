@@ -11,7 +11,8 @@ struct SidebarMissionRowsView: View {
   var body: some View {
     if store.missions.isVisible {
       let agents = SidebarAgentRow.rows(
-        in: worktreeID, entries: store.activeAgents.entries.elements, missionPanes: store.missions.missionPanes)
+        in: worktreeID, entries: store.activeAgents.entries.elements, missionPanes: store.missions.missionPanes,
+        waits: store.activeAgents.waits)
       ForEach(store.missions.rows(in: worktreeID)) { row in
         SidebarMissionRowView(
           row: row,
@@ -42,12 +43,14 @@ struct SidebarAgentRow: Equatable, Identifiable {
   let help: String
 
   static func rows(
-    in worktreeID: Worktree.ID, entries: [ActiveAgentEntry], missionPanes: Set<UUID>
+    in worktreeID: Worktree.ID, entries: [ActiveAgentEntry], missionPanes: Set<UUID>, waits: [UUID: String] = [:]
   ) -> [SidebarAgentRow] {
     entries.filter { $0.worktreeID == worktreeID && !missionPanes.contains($0.surfaceID) }.map { entry in
-      .init(
+      let wait = AgentWaitStatus(entry.displayState, wait: waits[entry.surfaceID])
+      return .init(
         id: entry.id, name: entry.displayName, icon: entry.iconSource?.storageString,
-        state: entry.displayState.missionState, help: ActiveAgentRowPresentation.paneTitle(for: entry))
+        state: wait == nil ? entry.displayState.missionState : .waiting,
+        help: wait?.reason ?? ActiveAgentRowPresentation.paneTitle(for: entry))
     }
   }
 }
@@ -132,7 +135,8 @@ private struct SidebarMissionRowView: View {
         ForEach(row.agents) { agent in
           SidebarAgentRowView(
             name: agent.name, state: agent.state,
-            help: agent.pane == nil ? String(localized: "The pane is closed") : String(localized: "Show the pane"),
+            help: agent.wait
+              ?? (agent.pane == nil ? String(localized: "The pane is closed") : String(localized: "Show the pane")),
             action: agent.pane.map { pane in { onOpenPane(pane) } }
           ) {
             SidebarMemberIcon(agent: agent)
@@ -266,6 +270,7 @@ extension MissionRowAgent.State {
     case .starting: String(localized: "Starting")
     case .working: AgentDisplayState.working.label
     case .blocked: AgentDisplayState.blocked.label
+    case .waiting: String(localized: "agentState.waiting", defaultValue: "Waiting")
     case .idle: AgentDisplayState.idle.label
     case .gone: String(localized: "Gone")
     }

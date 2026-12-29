@@ -16,6 +16,12 @@ final class MissionList {
   private var watch: Task<Void, Never>?
 
   var changed: ([MissionRow]) -> Void = { _ in }
+  /// A pane of a Mission shows a prompt. Each read reports it, because an answer and the next prompt can come between
+  /// two reads. The pane knows if the person got its reminder.
+  var prompted: (MissionRow, MissionPrompt) -> Void = { _, _ in }
+  /// The panes of the open Missions, and the ones that show a prompt.
+  private(set) var panes: [UUID: MissionPaneRole] = [:]
+  private(set) var prompts: Set<UUID> = []
   /// Nil when the pane is not open.
   var pane: (UUID) -> AgentPane? = { _ in nil }
   /// The person looks at this pane now.
@@ -54,14 +60,34 @@ final class MissionList {
     guard let store, isStarted else { return }
     waitForLaunchEnd()
     do {
-      let current = try store.openMissions().compactMap { try row(for: $0, in: store) }
-      guard current != rows else { return }
+      let missions = try store.openMissions().map { mission in
+        (mission, try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id)))
+      }
+      let needed = missions.filter(\.1.needsParent).map(\.0.parent)
+      let current = try missions.compactMap { mission, facts in
+        // An agent that one of its Missions needs does not wait, also when a different one still runs.
+        try row(for: mission, facts, waitingParent: needed.contains(mission.parent) ? nil : mission.parent, in: store)
+      }
+      let isChanged = current != rows
       rows = current
+      panes = current.paneRoles
+      prompts = current.prompts
+      // First the notifications, so the number of the Dock does not count a prompt two times for a moment.
+      for row in current {
+        for prompt in row.prompts { prompted(row, prompt) }
+      }
+      guard isChanged else { return }
       changed(current)
       watchForLook()
     } catch {
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
     }
+  }
+
+  /// A pane or an agent of an open Mission.
+  func hasMember(_ maker: PaneMaker) -> Bool {
+    guard let id = (try? store?.missionParty(of: maker))?.membership?.missionID else { return false }
+    return rows?.contains { $0.id == id } == true
   }
 
   /// Only for an act of the person.
@@ -103,8 +129,9 @@ final class MissionList {
     }
   }
 
-  private func row(for mission: MissionRecord, in store: CoordinationStore) throws -> MissionRow? {
-    let facts = try store.missionFacts(of: mission, needsYou: store.needsYouWithoutText(in: mission.id))
+  private func row(
+    for mission: MissionRecord, _ facts: MissionFacts, waitingParent: MissionParent?, in store: CoordinationStore
+  ) throws -> MissionRow? {
     guard let summary = MissionSummary(facts) else { return nil }
     let profiles = Dictionary(mission.seats.map { ($0.name, $0.profileID) }, uniquingKeysWith: { first, _ in first })
     let members = try store.missionMembers(of: mission.id).filter { $0.state != .dismissed }
@@ -125,6 +152,25 @@ final class MissionList {
     return MissionRow(
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
       question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
-      agents: agents + roles)
+      agents: agents + roles,
+      coordinator: facts.isParentWaiting
+        ? coordinator(waitingParent, of: mission, pause: facts.pause, in: store) : nil)
+  }
+
+  /// The pane of an agent that ended can have a different agent now, so only a live one counts.
+  private func coordinator(
+    _ parent: MissionParent?, of mission: MissionRecord, pause: MissionStatusPause?, in store: CoordinationStore
+  ) -> PaneWait? {
+    guard case .agent(let id) = parent else { return nil }
+    let reason =
+      switch pause.map({ $0.individual ?? .person }) {
+      case .automatic:
+        String(localized: "It waits for the Mission “\(mission.name)”, which Prowl paused automatically.")
+      case .person: String(localized: "It waits for the Mission “\(mission.name)”, which you paused.")
+      case nil: String(localized: "It waits for the result of the Mission “\(mission.name)”.")
+      }
+    return store.inboxPane(for: id).map {
+      .init(surfaceID: $0, reason: reason, showsPrompt: store.memberActivity($0).isBlocked)
+    }
   }
 }
