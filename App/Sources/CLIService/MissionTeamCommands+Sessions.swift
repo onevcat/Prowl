@@ -84,7 +84,7 @@ extension MissionTeamCommands {
       let launch = try placeForResume(of: member, agentID: agentID).map { place in
         (place, { request(place, .resume($0)) }) as ReservedLaunch
       }
-      return try await resume(member, of: mission, launch: launch, task: task, context: context)
+      return try await resume(member, of: mission, launch: launch, task: task, context: context, forAssignment: true)
     case .new:
       let source = member.isLead && !isPerson ? mission.parentMissionID : nil
       try store.pauses.checkLaunch(in: mission.id)
@@ -130,7 +130,7 @@ extension MissionTeamCommands {
   /// `launch` is nil when an earlier resume has a pane and waits there.
   private func resume(
     _ member: MissionMember, of mission: MissionRecord, launch: ReservedLaunch?, task: NewTask?,
-    context: CLICommandContext
+    context: CLICommandContext, forAssignment: Bool = false
   ) async throws -> MissionAssignPayload {
     guard let agentID = member.agentID else { throw unavailable(member) }
     let outcome = LaunchOutcome()
@@ -173,13 +173,18 @@ extension MissionTeamCommands {
       if let task { try await give(task.prompt, to: member, at: target, in: mission, task: task.make) } else {
         MissionAssignPayload?.none
       }
+    var warnings = outcome.launched?.warnings ?? []
+    if forAssignment {
+      warnings += given?.warnings ?? []
+      warnings += pauseWarnings(in: mission.id, for: result.dispatchIDs ?? [], resumed: true)
+    }
     return MissionAssignPayload(
       mission: mission.id, member: member.name, session: .resumed, target: TabTarget(from: target),
       task: given.flatMap { given in
         guard let id = given.task, let status = given.status else { return nil }
         return .init(id: id, status: status, queueReason: given.queueReason)
       },
-      continued: result.dispatchIDs ?? [], warnings: outcome.launched?.warnings ?? [])
+      continued: result.dispatchIDs ?? [], warnings: warnings)
   }
 
   /// Nil when an earlier resume has a pane and waits there: this call joins it.

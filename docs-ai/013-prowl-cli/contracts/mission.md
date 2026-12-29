@@ -50,7 +50,7 @@ any state. Any caller can read.
   Mission separately, and absent otherwise. Both can apply. `waiting_reports` counts queued reports to the
   parent agent, not reports that the person can already read and decide. `reason` tells the person how to
   end the pause in Active Agents or the Command Palette. No agent command can end a pause. The text
-  output shows this reason once, even when it is also the reason in `summary`.
+  output shows this reason once. The summary starts with it and keeps the current description of the work.
 - `worktree.branch` is the branch at the start.
 - `parent.kind` is `person` or `agent`. Only an agent has `agent_id`.
 - A member is `starting`, `live`, `unconfirmed`, `gone` or `dismissed`. An `unconfirmed` member has an open pane, but
@@ -115,6 +115,8 @@ in this worktree, with its seats. The team starts, and the person answers in the
 - During a pause, a task for a live member stays queued. Do not send it again. A new member or `--new`
   requires the person to end the pause first. `--resume` can restore a session but does not end a pause or
   deliver the digest. A turn already in progress can finish.
+- `warnings` includes `MISSION_PAUSED` when a pause holds the task or the recovery digest. A member that
+  leaves before delivery keeps the task. Resume the member without a new prompt. Do not cancel its brief.
 - If the parent Mission is paused, a brief that its agent gives or returns to a child waits in the queue.
   The agent cannot replace the lead with `--new`. The person can still give the child a brief directly.
   A pause on the child still applies. The parent receives the result in either case.

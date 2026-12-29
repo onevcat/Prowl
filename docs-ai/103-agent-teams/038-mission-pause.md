@@ -42,6 +42,9 @@ Check both Missions before `--new` closes a live pane and again before starting 
 For workflow roles, check after preparation as well as at reservation. If a pause now applies,
 discard the prepared launch and release the place without opening a pane.
 
+If the pause prevents a workflow role from starting, the run needs attention. After the pause ends,
+choose Retry in the workflow. The pause does not schedule a retry.
+
 A turn of the parent counts only for work it can act on. Do not nudge the parent for a paused
 child's report, even if the pause started after delivery. Check again if the write had to wait for
 the store. Conversely, a line on hold for one child does not stop the parent from getting a nudge
@@ -72,6 +75,11 @@ the current assignment and the identity of the recipient. Do not build a second 
 
 `mission status`, the shared summary and the results of `mission resume` and `mission reopen`
 identify each Mission that is still paused. They name the reason and tell the person how to continue.
+Put the pause first and keep the description of the work, including members that are gone.
+If a pane closes or the agent exits before it gets a queued task, interrupt the task with the other
+work of the member. A resume can then move that assignment to the new pane. This does not change
+what happens to a task outside a Mission or a paste with an unknown outcome.
+
 A manual pause is a problem. A trip of the breaker needs the person. If both holds apply, show both.
 
 ## Part 2 — Automatic wakes and signals

@@ -301,7 +301,22 @@ final class MissionTeamCommands {
     }.get()
     return MissionAssignPayload(
       mission: mission.id, member: member.name, target: payload.target,
-      task: .init(id: payload.dispatch.id, status: payload.status ?? .queued, queueReason: payload.queueReason))
+      task: .init(id: payload.dispatch.id, status: payload.status ?? .queued, queueReason: payload.queueReason),
+      warnings: payload.status == .delivered ? [] : pauseWarnings(in: mission.id, for: [payload.dispatch.id]))
+  }
+
+  func pauseWarnings(in mission: String, for ids: [String], resumed: Bool = false) -> [MissionWarning] {
+    let pauses = store.pauses
+    guard !pauses.isEmpty else { return [] }
+    let local = pauses.holds(mission)
+    guard local || ids.contains(where: { tasks.snapshot(dispatchID: $0)?.binding?.task.map(pauses.holds) == true })
+    else { return [] }
+    let reason = local ? "The Mission is paused." : "The parent Mission is paused."
+    let wait =
+      resumed
+      ? (local ? "The digest waits until the pause ends." : "The digest omits its tasks until the pause ends.")
+      : "The task stays queued until the pause ends. Do not send it again."
+    return [.init(code: "MISSION_PAUSED", message: reason + " " + wait)]
   }
 
   private func issue(_ task: MissionTask, body: String, at target: TabResolvedTarget) throws -> AgentDispatchSnapshot {

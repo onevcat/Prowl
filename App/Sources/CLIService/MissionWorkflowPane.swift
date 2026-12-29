@@ -80,7 +80,9 @@ struct MissionWorkflowPlace {
   private static func failure(_ error: Error) -> WorkflowLaunchError {
     switch error as? MissionRefusal {
     case .paused, .allPaused:
-      .failed(MissionCommandHandler.failure(error).error.message)
+      .failed(
+        MissionCommandHandler.failure(error).error.message
+          + " After the pause ends, choose Retry in the workflow. It does not continue automatically.")
     case .liveLimit:
       .failed(
         "the Missions already have \(MissionLimits.live) live panes. "

@@ -45,7 +45,11 @@ struct MissionSessionTests {
     let next = try await team.run(.assign(input), from: person ? team.person : giver).get(MissionAssignPayload.self)
     let task = try #require(next.task)
     #expect(next.status == .queued)
-    team.close(lead)
+    #expect(next.warnings.contains { $0.code == "MISSION_PAUSED" && $0.message.contains("task") })
+    let owner = try #require(team.agentID(lead))
+    if person { team.close(lead) } else { team.endAgent(in: lead) }
+    while team.dispatches.isSettlingLoss(agentID: owner) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(try team.store.dispatch(id: task)?.record.state == .interrupted)
     try team.store.setPaused(true, missionID: parent)
     let resumed = try await team.reopen("lead", .resume, mission: child.mission.id, from: giver)
     #expect(resumed.continued == [task])
@@ -88,6 +92,7 @@ struct MissionSessionTests {
     try team.store.setPaused(true, missionID: setup.mission)
     let result = try await team.reopen("dev-1", .resume, from: lead)
     #expect(result.continued == [task])
+    #expect(result.warnings.contains { $0.code == "MISSION_PAUSED" && $0.message.contains("digest") })
     #expect(team.launches.last?.firstText == nil)
     let pane = try team.pane(of: "dev-1", in: setup.mission)
     #expect(!team.typed.contains { $0.pane == pane })

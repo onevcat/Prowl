@@ -307,7 +307,12 @@ struct MissionCloseTests {
     let place = MissionWorkflowPlace(store: store, launch: launch)
     #expect(place.launchFailure() == nil)
     try store.setPaused(true, missionID: global ? nil : team.mission)
-    #expect(place.launchFailure() != nil)
+    guard case .failed(let message) = place.launchFailure() else {
+      Issue.record("A paused Mission must refuse the launch.")
+      return
+    }
+    #expect(message.contains("Active Agents") && message.contains("Retry"))
+    #expect(!message.contains("Ask the person"))
     place.release(pendingWrites: team.fixture.dispatches.pendingWrites)
     try store.setPaused(false, missionID: global ? nil : team.mission)
     #expect(place.launchFailure() != nil)

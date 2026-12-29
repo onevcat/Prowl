@@ -6,6 +6,7 @@ import ProwlCLIShared
 nonisolated struct MissionSummary: Equatable, Sendable {
   let state: MissionSummaryState
   let reason: Reason
+  private let pause: MissionStatusPause?
   /// Only for a completed Mission.
   var isSeen: Bool?
 
@@ -30,7 +31,6 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case prompt([Party])
     case several(Reason, others: Int)
     // Problem
-    case paused(MissionStatusPause)
     case interrupted
     /// A reopen that did not bring the lead back.
     case leadNotStarted
@@ -68,6 +68,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   /// Nil for a closed Mission: nothing of it can change.
   init?(_ facts: MissionFacts) {
     guard facts.state != .closed else { return nil }
+    pause = facts.pause
     if let reason = facts.needsYou {
       (state, self.reason) = (.needsYou, reason)
     } else if facts.state == .completed {
@@ -75,9 +76,9 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     } else if let reason = facts.problem {
       (state, self.reason) = (.problem, reason)
     } else if let reason = facts.running {
-      (state, self.reason) = (.running, reason)
+      (state, self.reason) = (pause == nil ? .running : .problem, reason)
     } else {
-      (state, self.reason) = (.waiting, facts.waiting)
+      (state, self.reason) = (pause == nil ? .waiting : .problem, facts.waiting)
     }
   }
 }
@@ -243,7 +244,6 @@ nonisolated extension MissionFacts {
   }
 
   fileprivate var problem: Reason? {
-    if let pause { return .paused(pause) }
     if state == .interrupted {
       // A reopen or a resume still starts the lead.
       if members.contains(where: { $0.party == .lead && $0.state == .starting }) { return nil }
@@ -330,7 +330,7 @@ nonisolated extension MissionSummary.Party {
 nonisolated extension MissionSummary {
   /// A person that did not read any documentation must understand this line. An agent reads it too, but must not
   /// parse it.
-  var text: String { reason.text }
+  var text: String { (pause.map { $0.reason + " " } ?? "") + reason.text }
 }
 
 nonisolated extension MissionSummary.Reason {
@@ -347,7 +347,6 @@ nonisolated extension MissionSummary.Reason {
       } else {
         String(localized: "\(Self.list(members)) show prompts in their panes and wait for your answers.")
       }
-    case .paused(let pause): pause.reason
     case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
       .taskInterrupted, .unseen, .unseenRole:
       problemText

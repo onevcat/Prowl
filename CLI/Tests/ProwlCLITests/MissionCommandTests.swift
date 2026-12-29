@@ -301,7 +301,8 @@ final class MissionCommandTests: XCTestCase {
     let response = try JSONDecoder().decode(CommandResponse.self, from: Data(paused.utf8))
     let payload = try XCTUnwrap(response.data).decode(as: MissionStatusPayload.self)
     XCTAssertTrue(OutputRenderer.missionStatusText(payload).contains("Both pauses apply."))
-    let matching = paused.replacingOccurrences(of: "The lead asks for your approval.", with: pause.reason)
+    let matching = paused.replacingOccurrences(
+      of: "The lead asks for your approval.", with: pause.reason + " The lead is gone.")
     XCTAssertNotEqual(matching, paused)
     let same = try JSONDecoder().decode(CommandResponse.self, from: Data(matching.utf8))
     let samePayload = try XCTUnwrap(same.data).decode(as: MissionStatusPayload.self)

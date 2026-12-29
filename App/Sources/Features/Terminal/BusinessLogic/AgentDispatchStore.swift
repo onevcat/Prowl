@@ -1032,6 +1032,15 @@ final class AgentDispatchStore {
         actor: cause)
       return
     }
+    // Losing the pane drops the queued line, not the work of a Mission member. Allow the same
+    // completion window as for an assignment that reached the pane before it closed.
+    if snapshot.binding?.task?.mission != nil,
+      cause == HeldMessageQueue.paneClosedCause || cause == HeldMessageQueue.agentGoneCause
+    {
+      scheduleCandidate(
+        dispatchID: id, kind: .lost(cause == HeldMessageQueue.paneClosedCause ? .paneClosed : .agentGone))
+      return
+    }
     let reason: DispatchGoneReason = cause == HeldMessageQueue.paneClosedCause ? .surfaceClosed : .sessionEnd
     settleAutomatically(snapshot, event: .gone(reason), actor: cause)
   }

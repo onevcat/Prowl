@@ -503,7 +503,9 @@ struct MissionSummaryTests {
     try fixture.store.setPaused(true)
     try fixture.restart()
     #expect(try summary(fixture, mission.id).state == .needsYou)
-    #expect(try summary(fixture, other.id).text.contains("All Missions are paused"))
+    let held = try summary(fixture, other.id)
+    #expect(held.text.hasPrefix("All Missions are paused"))
+    #expect(held.text.hasSuffix(MissionSummary.Reason.interrupted.text))
     try fixture.store.setPaused(false)
     #expect(try summary(fixture, other.id).reason == .interrupted)
   }

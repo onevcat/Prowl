@@ -1288,7 +1288,7 @@ final class WorktreeTerminalManager {
     }
     state.onLaunchedAgentEnded = { [weak self] surfaceID in
       guard let self else { return }
-      // A pointer that the agent never got is gone (A4b), not interrupted, as at a close.
+      // A Mission member keeps its work. Other undelivered task pointers are gone (A4b).
       heldMessages.targetAgentGone(surfaceID.uuidString)
       // Before the record ends: the settlement reads it after the completion window.
       if let agentID = agentRecords.agentID(surfaceID: surfaceID) {

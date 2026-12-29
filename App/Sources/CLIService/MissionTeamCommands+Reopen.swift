@@ -39,14 +39,20 @@ extension MissionTeamCommands {
       mission: id,
       members: starts.map { start in
         // Prowl knows the next step for a pane that waits. For a member with no pane, only the lead can start it.
-        let subject = pause == nil ? "The lead" : "After the pause ends, the lead"
         let advice =
           start.target == nil
-          ? " \(subject) can start it with prowl mission assign \(start.member) --resume --prompt -, or with --new."
+          ? " The lead can start it with prowl mission assign \(start.member) --resume --prompt -"
+            + Self.newSessionAdvice(paused: pause != nil)
           : ""
         return .init(name: start.member, target: start.target, problem: start.failure.map { $0.error.message + advice })
       },
       warnings: starts.flatMap(\.warnings), pause: pause)
+  }
+
+  private static func newSessionAdvice(paused: Bool) -> String {
+    paused
+      ? ". The task stays queued. After the pause ends, --new is also available for a new session."
+      : ", or with --new for a new session."
   }
 
   /// Without a lead, the reopen failed, also when other members run already.
@@ -54,10 +60,10 @@ extension MissionTeamCommands {
     guard let lead = starts.first, lead.target == nil, let failure = lead.failure else { return }
     let others = starts.dropFirst().filter { $0.target != nil }.map(\.member)
     let team = others.isEmpty ? "No other member runs." : "These members run: \(others.joined(separator: ", "))."
-    let next = pause.map { "\($0.reason) After the pause ends, start" } ?? "Start"
+    let next = pause.map { "\($0.reason) Start" } ?? "Start"
     let advice =
       " The Mission has no lead, so it is interrupted. \(team) \(next) the lead with "
-      + "\(Self.leadCommand(missionID)) --resume --prompt -, or with --new for a new session."
+      + "\(Self.leadCommand(missionID)) --resume --prompt -" + Self.newSessionAdvice(paused: pause != nil)
     throw CommandFailure(
       CommandError(code: failure.error.code, message: failure.error.message + advice, details: failure.error.details))
   }

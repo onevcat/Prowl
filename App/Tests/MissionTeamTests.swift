@@ -652,6 +652,7 @@ struct MissionTeamTests {
       let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "More")
       let next = try await team.run(.assign(input), from: caller).get(MissionAssignPayload.self)
       #expect(next.status == (person ? .delivered : .queued))
+      #expect(next.warnings.contains { $0.code == "MISSION_PAUSED" } == !person)
       task = try #require(next.task)
     }
     func lines() -> Int { team.typed.count { $0.pane == lead && $0.line.contains(task) } }

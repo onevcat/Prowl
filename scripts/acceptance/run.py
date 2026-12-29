@@ -2340,6 +2340,7 @@ class MissionReplay(InboxCommands):
             alias, member = args
             result = self.ask("lead", f"Do {alias}", "mission", "assign", member, "--prompt", "-")
             require(result["status"] == "queued" and not result["started"], result)
+            require(any(w["code"] == "MISSION_PAUSED" for w in result["warnings"]), result)
             self.ids[alias], self.owners[alias], self.senders[alias] = result["task"], member, "lead"
             self.tasks[alias] = [1, 0]
         elif op == "continue":
@@ -2362,7 +2363,9 @@ class MissionReplay(InboxCommands):
             self.ask("other", "Done", "mission", "report", "--kind", "result", "--summary", "-")
             status, = self.app.run("mission", "status", child)["missions"]
             require(status["pause"]["waiting_reports"] == 1, status)
-            require(status["summary"] == {"state": "problem", "reason": status["pause"]["reason"]}, status)
+            summary = status["summary"]
+            require(summary["state"] == "problem" and summary["reason"].startswith(status["pause"]["reason"] + " ")
+                    and "accept or return" in summary["reason"], status)
             parent = self.status()["summary"]
             require(parent["state"] == "waiting" and status["name"] in parent["reason"]
                     and "paused" in parent["reason"], parent)

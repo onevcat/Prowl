@@ -172,12 +172,13 @@ final class MissionCommandHandler: CommandHandler {
     case .allPaused:
       CommandFailure(
         CLIErrorCode.missionStateConflict,
-        "All Missions are paused. Ask the person to choose Resume All Missions in Active Agents or the Command Palette."
+        "All Missions are paused. Only the person can choose Resume All Missions "
+          + "in Active Agents or the Command Palette."
       )
     case .paused(let id):
       CommandFailure(
         CLIErrorCode.missionStateConflict,
-        "Mission \(id) is paused. Ask the person to resume it in Active Agents or the Command Palette.")
+        "Mission \(id) is paused. Only the person can resume it in Active Agents or the Command Palette.")
     case .worktreeBusy(let reason): CommandFailure(CLIErrorCode.missionWorktreeInUse, reason)
     case .depthLimit:
       CommandFailure(CLIErrorCode.missionLimit, "Missions can have \(MissionLimits.depth) levels. This is one more.")
