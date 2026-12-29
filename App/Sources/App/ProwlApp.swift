@@ -854,10 +854,6 @@ struct ProwlApp: App {
         agentID: { terminalManager.agentRecords.agentID(surfaceID: $0) },
         isResuming: { terminalManager.agentRecords.isResuming($0) },
         isSettling: { terminalManager.agentDispatchStore.isSettlingLoss(agentID: $0) },
-        isWorking: { target in
-          appStore.state.repositories.activeAgents.entries
-            .contains { $0.surfaceID.uuidString == target.paneID && $0.displayState == .working }
-        },
         closePane: { terminalManager.closeReplacedPane($0) }))
   }
 

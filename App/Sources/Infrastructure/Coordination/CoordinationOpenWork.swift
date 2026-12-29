@@ -62,7 +62,7 @@ extension CoordinationStore {
       tasks: tasks, openQuestions: questions)
   }
 
-  private func activity(of member: MissionMember) -> MemberActivity {
+  func activity(of member: MissionMember) -> MemberActivity {
     guard member.state == .live, let pane = member.pane else { return .init() }
     return memberActivity(pane)
   }

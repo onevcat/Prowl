@@ -56,6 +56,9 @@
       "$ref": "#/$defs/missionAssignResponse"
     },
     {
+      "$ref": "#/$defs/missionDismissResponse"
+    },
+    {
       "$ref": "#/$defs/missionReportResponse"
     },
     {
@@ -4497,7 +4500,9 @@
                 "enum": [
                   "starting",
                   "live",
-                  "gone"
+                  "unconfirmed",
+                  "gone",
+                  "dismissed"
                 ]
               },
               "agent_id": {
@@ -4694,6 +4699,47 @@
           "items": {
             "type": "string"
           }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/missionWarning"
+          }
+        }
+      }
+    },
+    "missionDismissData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mission",
+        "member",
+        "cancelled",
+        "unanswered",
+        "replayed",
+        "warnings"
+      ],
+      "properties": {
+        "mission": {
+          "type": "string"
+        },
+        "member": {
+          "type": "string"
+        },
+        "cancelled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unanswered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replayed": {
+          "type": "boolean"
         },
         "warnings": {
           "type": "array",
@@ -5069,6 +5115,59 @@
             },
             "schema_version": {
               "const": "prowl.cli.mission.assign.v1"
+            },
+            "error": {
+              "$ref": "#/$defs/error"
+            }
+          }
+        }
+      ]
+    },
+    "missionDismissResponse": {
+      "description": "Experimental response for prowl mission dismiss.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "data"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "command": {
+              "const": "mission.dismiss"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.dismiss.v1"
+            },
+            "data": {
+              "$ref": "#/$defs/missionDismissData"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok",
+            "command",
+            "schema_version",
+            "error"
+          ],
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "command": {
+              "const": "mission.dismiss"
+            },
+            "schema_version": {
+              "const": "prowl.cli.mission.dismiss.v1"
             },
             "error": {
               "$ref": "#/$defs/error"

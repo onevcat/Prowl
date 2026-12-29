@@ -61,7 +61,7 @@ final class MissionCommandHandler: CommandHandler {
       return try RawJSON(encoding: log(input, from: store))
     case .message(let input): return try RawJSON(encoding: send(input, from: sender(context), in: store))
     case .reply(let input): return try RawJSON(encoding: reply(input, from: sender(context), in: store))
-    case .start, .assign, .report, .close, .card:
+    case .start, .assign, .dismiss, .report, .close, .card:
       break
     }
     guard let team else {
@@ -70,6 +70,7 @@ final class MissionCommandHandler: CommandHandler {
     switch input {
     case .start(let input): return try RawJSON(encoding: await team.start(input, context: context))
     case .assign(let input): return try RawJSON(encoding: await team.assign(input, context: context))
+    case .dismiss(let input): return try RawJSON(encoding: await team.dismiss(input, context: context))
     case .report(let input): return try RawJSON(encoding: await team.report(input, context: context))
     case .close(let id): return try RawJSON(encoding: await team.close(id, context: context))
     case .card, .status, .log, .message, .reply: return try RawJSON(encoding: team.card(context: context))
@@ -199,12 +200,15 @@ final class MissionCommandHandler: CommandHandler {
   // MARK: - Status and log
 
   private func status(of id: String?, in store: CoordinationStore) throws -> [MissionStatus] {
-    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store) } }
+    let state = { [team] (member: MissionMember) in team?.shownState(of: member) ?? member.state }
+    guard let id else { return try store.openMissions().map { try Self.status(of: $0, in: store, state: state) } }
     guard let mission = try store.mission(id: id) else { throw MissionRefusal.notFound }
-    return [try Self.status(of: mission, in: store)]
+    return [try Self.status(of: mission, in: store, state: state)]
   }
 
-  static func status(of mission: MissionRecord, in store: CoordinationStore) throws -> MissionStatus {
+  static func status(
+    of mission: MissionRecord, in store: CoordinationStore, state: (MissionMember) -> MissionMemberState = \.state
+  ) throws -> MissionStatus {
     let agentID: String? = if case .agent(let id) = mission.parent { id } else { nil }
     let members = try store.missionMembers(of: mission.id)
     return MissionStatus(
@@ -217,7 +221,7 @@ final class MissionCommandHandler: CommandHandler {
       seats: mission.seats.map { .init(name: $0.name, profileID: $0.profileID) },
       members: members.map {
         .init(
-          name: $0.name, seat: $0.seat, lead: $0.isLead, state: $0.state, agentID: $0.agentID,
+          name: $0.name, seat: $0.seat, lead: $0.isLead, state: state($0), agentID: $0.agentID,
           paneID: $0.state == .live ? $0.pane?.uuidString : nil)
       },
       tasks: try store.missionTasks(of: mission.id).compactMap { item in

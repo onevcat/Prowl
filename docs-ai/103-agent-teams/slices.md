@@ -540,7 +540,7 @@ release.
 | B1a | Mission core and ad hoc teams | L | A1a, A6b | [In review: #1338, #1342](029-b1a-mission-core.md) |
 | B13a | The worktree guard | S–M | B1a, A1b | [In review: #1340](030-b13a-worktree-guard.md) |
 | B1b | Mission boundaries | M | B1a, A9 | [Merged, #1339, #1343, #1350, #1351](031-mission-boundaries.md) |
-| B1c | Member sessions | M | B1b | [In review: #1345](034-member-sessions.md) |
+| B1c | Member sessions | M | B1b | [#1345; part 2 in review](034-member-sessions.md) |
 | B2 | Reports and Needs You (data, CLI, minimal list) | M–L | B1b | [In progress](032-reports-and-needs-you.md) |
 | B12 | Resume a tree after a restart | M | B1c, B2 | Planned |
 | B3a | Close and reopen | M | B1c, B2, B13a | [In progress](035-close-and-reopen.md) |

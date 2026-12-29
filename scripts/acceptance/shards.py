@@ -32,7 +32,7 @@ PR_SECONDS = {
     "forced-result": (38, 32),
     "inbox-states": (35, 20),
     "manual-start": (25, 21),
-    "member-sessions": (52, 24),
+    "member-sessions": (88, 25),
     "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
     "nudges": (44, 20),
     "reports": (90, 32),

@@ -19,8 +19,12 @@ public enum MissionState: String, Codable, Sendable, CaseIterable {
 public enum MissionMemberState: String, Codable, Sendable {
   case starting
   case live
+  /// Its pane is open, but Prowl has not confirmed its session there. It gets no task yet.
+  case unconfirmed
   /// Its pane closed or its agent ended.
   case gone
+  /// The lead ended its work. The lead can bring it back.
+  case dismissed
 }
 
 public struct MissionStatusWorktree: Codable, Sendable, Equatable {
@@ -81,7 +85,7 @@ public struct MissionStatusMember: Codable, Sendable, Equatable {
   public let state: MissionMemberState
   /// Absent until the agent started for the first time.
   public let agentID: String?
-  /// Absent while the member is not live.
+  /// Absent while the member has no open pane.
   public let paneID: String?
 
   public init(name: String, seat: String, lead: Bool, state: MissionMemberState, agentID: String?, paneID: String?) {
@@ -324,7 +328,7 @@ public struct MissionAssignPayload: Codable, Sendable, Equatable {
   }
 }
 
-/// One reason why the result of a Mission cannot be sent or accepted.
+/// One reason why the result of a Mission cannot be sent or accepted, or why a member cannot be dismissed.
 public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
     /// A task that a member gave has no decision.
@@ -382,6 +386,30 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
       "the pane \(id)" + (owner.map { " of \($0)" } ?? "")
         + " is protected (\((reasons ?? []).map(\.rawValue).joined(separator: ", ")))"
     }
+  }
+}
+
+public struct MissionDismissPayload: Codable, Sendable, Equatable {
+  public let mission: String
+  public let member: String
+  /// The tasks that `--force` cancelled.
+  public let cancelled: [String]
+  /// The questions to the member that ended with no answer.
+  public let unanswered: [String]
+  /// True when the member was dismissed before.
+  public let replayed: Bool
+  public let warnings: [MissionWarning]
+
+  public init(
+    mission: String, member: String, cancelled: [String] = [], unanswered: [String] = [], replayed: Bool = false,
+    warnings: [MissionWarning] = []
+  ) {
+    self.mission = mission
+    self.member = member
+    self.cancelled = cancelled
+    self.unanswered = unanswered
+    self.replayed = replayed
+    self.warnings = warnings
   }
 }
 
