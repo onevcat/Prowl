@@ -27,6 +27,7 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let agentDispatchStore: AgentDispatchStore
   /// `prowl message` lines that wait for their pane (docs-ai 103 A2).
   @ObservationIgnored let heldMessages: HeldMessageQueue
+  @ObservationIgnored let needsYou: NeedsYouList
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
@@ -96,6 +97,7 @@ final class WorktreeTerminalManager {
       store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
     self.agentRecords = AgentRecordBook(
       store: agentDispatchStore.coordination, pendingWrites: agentDispatchStore.pendingWrites)
+    self.needsYou = NeedsYouList(store: agentDispatchStore.coordination)
     self.heldMessages.tasks = agentDispatchStore
     agentRecords.tasks = agentDispatchStore
     heldMessages.awaitingRecovery = { [weak agentRecords] in agentRecords?.awaitingRecovery(in: $0) == true }
@@ -106,8 +108,6 @@ final class WorktreeTerminalManager {
       agentObservationStore?.launchGeneration(surfaceID: $0)
     }
     agentRecords.restoreInbox = { [weak heldMessages] in try heldMessages?.restoreInbox($0, at: $1, moved: $2) }
-    agentDispatchStore.offerNotice = { [weak heldMessages] in heldMessages?.offerNotice($0) }
-    agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
     agentDispatchStore.coordination?.memberActivity = { [weak heldMessages] in
       heldMessages?.activity(in: $0.uuidString) ?? .init()
     }
@@ -128,6 +128,9 @@ final class WorktreeTerminalManager {
       return MirrorShellPrompt.refusal(for: job) != nil
     }
     agentRecords.stoppedAgentsChanged = { [weak self] in self?.emit(.stoppedAgentsChanged($0)) }
+    agentDispatchStore.offerNotice = { [weak self] in self?.offerNotice($0) }
+    agentDispatchStore.coordination?.offerQuestion = agentDispatchStore.offerNotice
+    needsYou.changed = { [weak self] in self?.emit(.needsYouChanged($0, new: $1)) }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -1124,7 +1127,27 @@ final class WorktreeTerminalManager {
     if !agentRecords.stoppedAgents.isEmpty {
       emit(.stoppedAgentsChanged(agentRecords.stoppedAgents))
     }
+    if !needsYou.items.isEmpty {
+      emit(.needsYouChanged(needsYou.items, new: []))
+    }
     return stream
+  }
+
+  private func offerNotice(_ notice: TaskNotice) {
+    guard notice.recipient == CoordinationStore.personID else { return heldMessages.offerNotice(notice) }
+    do {
+      if let notice = try agentDispatchStore.coordination?.missionNotice(notice) { emit(.missionNotice(notice)) }
+    } catch {
+      terminalLogger.warning("Could not read the Mission of a notice.", error: error)
+    }
+  }
+
+  func pane(ofAgent agentID: String) -> AgentPane? {
+    guard let store = agentDispatchStore.coordination else { return nil }
+    let pane =
+      store.inboxPane(for: agentID) ?? (try? store.agent(id: agentID)).flatMap { UUID(uuidString: $0.lastPane) }
+    guard let pane, let state = states.values.first(where: { $0.surfaceView(for: pane) != nil }) else { return nil }
+    return AgentPane(worktreeID: state.worktreeID, surfaceID: pane)
   }
 
   func state(
@@ -2018,6 +2041,7 @@ final class WorktreeTerminalManager {
       self.agentObservationStore = AgentObservationStore(bufferCapacity: 64)
       self.agentDispatchStore = AgentDispatchStore()
       self.heldMessages = HeldMessageQueue(store: nil)
+      self.needsYou = NeedsYouList(store: nil)
       self.agentRecords = AgentRecordBook(store: nil)
       self.heldMessages.tasks = agentDispatchStore
       self.codexConfigReadProcess = CodexConfigReadProcess()

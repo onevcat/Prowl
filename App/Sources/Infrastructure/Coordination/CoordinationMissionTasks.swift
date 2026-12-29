@@ -114,8 +114,7 @@ extension CoordinationStore {
       || !obligations(of: agentID, hasBackgroundWork: false).isEmpty
   }
 
-  /// One notice for each agent that gave this member a task without a result, and for the parent when the lead is
-  /// gone. The person has no inbox: the log and the status show it.
+  /// One notice for each party that gave this member a task without a result, and for the parent when the lead is gone.
   func memberGoneNotices(memberID: String, reason: AgentRecord.GoneReason) throws -> [TaskNotice] {
     guard
       let row = try database.run("SELECT agent_id FROM mission_members WHERE id = ?", [memberID]).first,
@@ -125,21 +124,30 @@ extension CoordinationStore {
     let tasks = try dispatches(
       where: """
         json_extract(binding, '$.task.mission') = ? AND json_extract(binding, '$.agent_id') = ?
-          AND json_extract(binding, '$.task.giverAgentID') IS NOT NULL
           AND json_extract(binding, '$.task.decision') IS NULL AND state IN ('pending', 'interrupted', 'gone')
         """, [mission.id, row[0]])
     var givers: [String] = []
     // Without its lead a Mission stands still, also when the brief is submitted. A completed one has nothing to do.
-    if member.isLead, mission.state != .completed, case .agent(let parent) = mission.parent { givers.append(parent) }
-    for giver in tasks.compactMap({ $0.binding?.task?.giverAgentID }) where !givers.contains(giver) {
+    if member.isLead, ![.completed, .closed].contains(mission.state) {
+      switch mission.parent {
+      case .agent(let parent): givers.append(parent)
+      case .person: givers.append(Self.personID)
+      }
+    }
+    for giver in tasks.compactMap({ $0.binding?.task?.giverID }) where !givers.contains(giver) {
       givers.append(giver)
     }
     return givers.map { giver in
-      TaskNotice(
-        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberGone, sender: "Prowl", wake: true),
+      let isPerson = giver == Self.personID
+      var item = InboxItem(
+        id: UUID().uuidString, kind: .memberGone, sender: "Prowl", senderAgentID: isPerson ? member.agentID : nil,
+        wake: true)
+      item.missionID = isPerson ? mission.id : nil
+      return TaskNotice(
+        recipient: giver, item: item,
         body: Self.memberGoneText(
           member, reason: reason,
-          tasks: tasks.filter { $0.binding?.task?.giverAgentID == giver }))
+          tasks: tasks.filter { $0.binding?.task?.giverID == giver }))
     }
   }
 

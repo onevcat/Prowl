@@ -79,6 +79,39 @@ parent. The person sees the last one in `mission status`. The log has the event 
 `agents dispatch-abandon` on a task that a member of a Mission holds or gave works only for the agent that gave
 the task, from its own pane, and for the person. Outside Missions it stays as it was.
 
+## The list in the app
+
+- Needs You is the first section of the bell popover. Each row has the text, a text field and the answers that the
+  item permits. The bell has its badge symbol while an item is open, but no count (B10).
+- The app reads the query again after each commit of the store. No writer must tell the list about a change.
+- **An answer names the version that the person saw.** When the item changed or ended meanwhile, nothing is sent, also
+  not as a message. The row stays with the text of the person until a click on "Dismiss".
+  For a question about the return limit this includes the ID of the question: the giver can withdraw it and ask again
+  about the same submission for a different reason.
+- The answers about a task use the handler of `prowl task`, and a text has the limits of `prowl message`, thus the same
+  checks apply.
+- `approve` and `decline` are texts with a fixed first line. An approval stays a question: Prowl does not
+  interpret the answer.
+- A failed result has "Cancel Task" and "Return". Nobody can accept it, so the list must have a way to end it.
+- The popover opens on hover, and then no field takes the keyboard from the terminal. A click into a field pins the
+  popover, so a move of the pointer does not hide the text.
+  A draft stays when the popover closes, and goes away with its item.
+
+## Notifications of the person
+
+- Each new item gives one system notification with the title and the start of the text. A click opens the pane of the
+  agent. The items of the last launch give none: the bell shows them.
+- Two events are notices and not items, because no answer settles them: the lead is gone, and the lead stopped again
+  after its reminder with no result.
+- The notice about a lead that is gone comes also with no brief, and with a result that waits for a decision. Without
+  its lead the Mission stands still. After the accept there is none.
+- A turn that ends with an error counts as stopped. The person gets one notice for one assignment, also when an error
+  and a normal end follow each other, or when several results wait for the decision of the lead. When the lead gives
+  work to others and stops again later, the count starts again. It also starts again when the last open result comes in
+  and the lead stops again after the new reminder.
+- The settings for system notifications, the sound and the Dock bounce apply. "Mute for the active pane" does not,
+  because the item is not text that the person sees in the pane.
+
 ## Checks
 
 The scenarios `reports` and `forced-result` run in the Swift harness, which restarts after each step, and in real
@@ -92,5 +125,8 @@ person, because only the app gives it.
   job, so the list does not have it.
 - The person answers questions and approvals only in the app. There is no CLI command, because an agent can
   type a command into a shell.
+- When a person types into a pane right after Prowl pasted the line of an item, Prowl does not press Enter and does not
+  paste that line again in this pane ([017](017-inbox.md#delivery)). If the person then clears the input box, a lead that
+  waits for a reply does not learn about it. The reply is still in its inbox.
 - An agent outside Missions can use a shell pane of the person to accept a result. The
   [boundaries](031-mission-boundaries.md#limits) do not restrict such an agent.

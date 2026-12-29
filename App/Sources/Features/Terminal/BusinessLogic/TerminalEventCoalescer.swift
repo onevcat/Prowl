@@ -41,7 +41,7 @@ struct TerminalEventCoalescer {
       .tabCreated, .tabClosed, .tabRestored, .agentEntryRemoved, .commandPaletteToggleRequested,
       .setupScriptConsumed, .layoutRestored, .layoutRestoreFailed,
       .agentProfileLaunched, .agentProfileLaunchWarning, .agentProfileLaunchFailed, .remoteAgentConsentNeeded,
-      .remoteTerminalFailed:
+      .remoteTerminalFailed, .needsYouChanged, .missionNotice:
       return nil
     }
   }

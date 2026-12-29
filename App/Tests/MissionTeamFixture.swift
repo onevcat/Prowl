@@ -60,7 +60,7 @@ final class MissionTeamFixture {
 
   /// Quits and starts the app: no pane survives.
   func restart() throws {
-    (router, missionGuard, messages) = (nil, nil, nil)
+    (router, missionGuard, messages, taskHandler) = (nil, nil, nil, nil)
     agents = []
     // The store is the owner of the folder, so the old one must go first.
     let empty = root.appending(path: "none")
@@ -328,6 +328,7 @@ final class MissionTeamFixture {
       },
       available: { [unowned self] in agentID($0.surfaceID) != nil },
       isPerson: { (try? missionGuard.caller($0)) == .person })
+    self.taskHandler = taskHandler
     let resolvePane: @MainActor (String) -> Result<TabResolvedTarget, TargetResolverError> = { [unowned self] pane in
       openPanes.contains { $0.uuidString == pane }
         ? .success(target(worktrees[0], pane: pane)) : .failure(.notFound(pane))
@@ -383,6 +384,7 @@ final class MissionTeamFixture {
   }
 
   private var messages: MessageCommandHandler?
+  private(set) var taskHandler: TaskCommandHandler?
 
   private func launchEnvironment() -> MissionLauncher.Environment {
     .init(
