@@ -155,7 +155,9 @@ extension GhosttySurfaceView: NSTextInputClient {
   }
 
   @discardableResult
-  func submitLine() -> Bool {
+  func submitLine(origin: TerminalInputOrigin = .interactive) -> Bool {
+    isAutomaticSubmit = origin == .automated
+    defer { isAutomaticSubmit = false }
     let timestamp = ProcessInfo.processInfo.systemUptime
     let windowNumber = window?.windowNumber ?? 0
     guard

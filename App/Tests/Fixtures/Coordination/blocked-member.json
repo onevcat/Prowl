@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "trace": "mission",
+  "roles": ["parent"],
+  "scripts": {
+    "parent": {"[Prowl] Task": [["state", "working"]]},
+    "lead": {"[Prowl] Task": [["state", "working"]]},
+    "dev-1": {"[Prowl] Task": [["state", "working"]]},
+    "dev-2": {"[Prowl] Task": [["state", "working"]]}
+  },
+  "steps": [
+    ["start", "parent", "new", "brief"],
+    ["assign", "one", "dev"],
+    ["permission", "dev-1"],
+    ["add", "two", "dev"],
+    ["done", "two"],
+    ["accept", "two"],
+    ["prompt-again", "dev-1"],
+    ["turn-error", "dev-1", "one"],
+    ["done", "one"],
+    ["accept", "one"],
+    ["report", "brief"],
+    ["accept", "brief"]
+  ],
+  "events": [
+    ["mission.registered", "mission"],
+    ["bound", "brief"],
+    ["member.started", "lead"],
+    ["mission.started", "mission"],
+    ["task.delivered", "brief"],
+    ["task.read", "brief"],
+    ["bound", "one"],
+    ["member.started", "dev-1"],
+    ["task.delivered", "one"],
+    ["task.read", "one"],
+    ["bound", "two"],
+    ["member.started", "dev-2"],
+    ["task.delivered", "two"],
+    ["task.read", "two"],
+    ["completed", "two"],
+    ["accepted", "two"],
+    ["task.turn_failed", "one"],
+    ["completed", "one"],
+    ["accepted", "one"],
+    ["completed", "brief"],
+    ["accepted", "brief"],
+    ["mission.completed", "mission"]
+  ],
+  "restarts": {},
+  "summary": ["completed", "The result is accepted."],
+  "receipts": {}
+}

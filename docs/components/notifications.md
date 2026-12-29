@@ -19,6 +19,13 @@ screen and come back exactly when you're needed:
 3. **Terminal bell / desktop notifications** — bell (BEL) and explicit terminal
    notifications increment unread indicators.
 
+Inside a [Mission](cli.md), an agent works mostly without you, so its turns are quiet:
+
+- A turn makes a reminder only when you submitted text in that pane, at rest or at any time in the turn.
+- Other turns end as **Idle**, with no notification, bell, Dock number, or move of the worktree.
+- You always get a reminder for a new item in Needs You, and for a prompt in the pane of an agent (one for each prompt).
+- An agent that waits for a different agent or for you shows **Waiting** and not Done. Its tooltip has the reason.
+
 ## When a notification fires
 
 **Command finished** posts a notification only when **all** hold:
@@ -46,12 +53,15 @@ sound.
   the unread count; opening the popover marks items read.
 - **Shelf:** orange highlight on the relevant tab slot + a dot on the spine.
 - **Canvas:** the card's title bar turns orange.
-- **Dock:** an optional numeric badge (count of worktrees with unseen
-  notifications).
+- **Dock:** an optional numeric badge: the worktrees with unseen notifications,
+  the open items in Needs You, and the agents of Missions that show a prompt.
 
 Unread clears when you **focus** the relevant worktree/surface or view the
 notification. `moveNotifiedWorktreeToTop` floats a freshly notified worktree to the
 top of its section. **Jump to Latest Unread** (`⌘⌥U`) takes you straight to it.
+
+A key press of yours in a pane also marks its notifications as read. A line that Prowl
+types itself, for example a message from a different agent, does not.
 
 ## Dock behavior
 

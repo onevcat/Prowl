@@ -19,6 +19,8 @@ struct WorktreeRow: View {
   let taskStatus: WorktreeTaskStatus?
   let hasBlockedAgent: Bool
   let hasBusyAgent: Bool
+  /// The most urgent state of its Missions that needs the person.
+  let missionAlert: MissionSummary.Attention?
   let isRunScriptRunning: Bool
   let showsNotificationIndicator: Bool
   let notifications: [WorktreeTerminalNotification]
@@ -51,6 +53,7 @@ struct WorktreeRow: View {
     taskStatus: WorktreeTaskStatus?,
     hasBlockedAgent: Bool = false,
     hasBusyAgent: Bool = false,
+    missionAlert: MissionSummary.Attention? = nil,
     isRunScriptRunning: Bool,
     showsNotificationIndicator: Bool,
     notifications: [WorktreeTerminalNotification],
@@ -78,6 +81,7 @@ struct WorktreeRow: View {
     self.taskStatus = taskStatus
     self.hasBlockedAgent = hasBlockedAgent
     self.hasBusyAgent = hasBusyAgent
+    self.missionAlert = missionAlert
     self.isRunScriptRunning = isRunScriptRunning
     self.showsNotificationIndicator = showsNotificationIndicator
     self.notifications = notifications
@@ -98,6 +102,7 @@ struct WorktreeRow: View {
       taskStatus: taskStatus,
       hasBlockedAgent: hasBlockedAgent,
       hasBusyAgent: hasBusyAgent,
+      missionAlert: missionAlert,
       reduceMotion: reduceMotion
     )
     let hidesBranchIcon = activityIndicator != .none
@@ -169,6 +174,10 @@ struct WorktreeRow: View {
               .font(.caption)
               .foregroundStyle(.red)
               .accessibilityLabel("Agent is waiting for your input")
+          case .mission(let alert):
+            MissionAttentionMark(attention: alert)
+              .font(.caption)
+              .help("A Mission in this worktree: \(alert.label)")
           }
         }
         .frame(width: 16, height: 16)

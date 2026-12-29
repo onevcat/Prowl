@@ -36,6 +36,7 @@ struct AppFeatureWorkflowNoticeTests {
     #expect(delivered.value.map(\.0) == [worktree.id])
     #expect(delivered.value.first?.1.title == "Review completed")
     #expect(delivered.value.first?.1.targetSurfaceID == notice.targetSurfaceID)
+    #expect(delivered.value.first?.1.subject == .end)
     // The toolbar status item holds the finished run itself; a toast would only cover it.
     #expect(store.state.repositories.statusToast == nil)
   }

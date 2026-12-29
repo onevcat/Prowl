@@ -50,13 +50,14 @@ struct AgentIslandAttentionPresentation: Equatable {
     for entry: ActiveAgentEntry,
     rowDisplay: ActiveAgentRowDisplay?,
     showTabTitles: Bool,
-    workflowBadge: String? = nil
+    workflowBadge: String? = nil,
+    wait: String? = nil
   ) -> Self {
     let repositoryName = rowDisplay?.repositoryName ?? entry.worktreeName
     let branchName = rowDisplay?.branchName ?? entry.worktreeName
     return Self(
       agentName: entry.displayName,
-      statusLabel: entry.displayState.label,
+      statusLabel: AgentWaitStatus(entry.displayState, wait: wait)?.label ?? entry.displayState.label,
       repositoryName: repositoryName,
       subtitle: ActiveAgentRowPresentation.subtitle(
         for: entry,
@@ -73,6 +74,7 @@ struct AgentIslandAttentionCollection: View {
   let rowDisplays: [ActiveAgentEntry.ID: ActiveAgentRowDisplay]
   let workflowBadges: [UUID: String]
   let showTabTitles: Bool
+  var waits: [UUID: String] = [:]
   let onTap: (ActiveAgentEntry.ID) -> Void
 
   var body: some View {
@@ -126,7 +128,8 @@ struct AgentIslandAttentionCollection: View {
       for: entry,
       rowDisplay: rowDisplays[entry.id],
       showTabTitles: showTabTitles,
-      workflowBadge: workflowBadges[entry.surfaceID]
+      workflowBadge: workflowBadges[entry.surfaceID],
+      wait: waits[entry.surfaceID]
     )
     return Button {
       onTap(entry.id)

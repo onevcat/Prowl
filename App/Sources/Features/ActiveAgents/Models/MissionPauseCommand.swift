@@ -34,7 +34,9 @@ nonisolated struct MissionPauseCommand: Identifiable, Equatable, Sendable {
       + missions.map { mission in
         let held = pauses.individual.contains(mission.id)
         let title: String
-        if held && pauses.all {
+        if pauses.automatic.contains(mission.id) {
+          title = String(localized: "End Automatic Pause: \(mission.name)")
+        } else if held && pauses.all {
           title = String(localized: "Remove Individual Pause: \(mission.name)")
         } else if held {
           title = String(localized: "Resume Mission: \(mission.name)")

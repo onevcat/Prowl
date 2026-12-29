@@ -618,6 +618,8 @@ struct MissionTeamTests {
     team.close(lead)
     let notice = try #require(try team.store.unreadInbox(for: "root").first { $0.kind == .memberGone })
     #expect(notice.missionID == mission.id)
+    let record = try #require(try team.store.mission(id: mission.id))
+    #expect(try team.store.pauseStatus(of: record)?.reason.contains("One inbox item is waiting") == true)
     if recover {
       try team.queue.restoreInbox("root", at: root, moved: [])
       team.queue.delivering.remove(root.uuidString)
@@ -778,8 +780,11 @@ struct MissionTeamTests {
     #expect(
       await team.run(TaskInput(action: .done, id: task, assignment: 1, summary: "ok"), from: dev).error == nil)
     team.close(dev)
+    let gone = "SELECT agent_id FROM inbox_items WHERE header LIKE '%member_gone%'"
+    #expect(try team.store.database.run(gone).isEmpty)
+    // The lead still holds the brief of the person.
     team.close(lead)
-    #expect(try team.store.database.run("SELECT 1 FROM inbox_items WHERE header LIKE '%member_gone%'").isEmpty)
+    #expect(try team.store.database.run(gone) == [[CoordinationStore.personID]])
     #expect(try team.log(mission.id).filter { $0 == "member.gone" }.count == 2)
   }
 

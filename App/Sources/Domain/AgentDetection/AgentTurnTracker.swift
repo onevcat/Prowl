@@ -71,7 +71,8 @@ nonisolated struct AgentTurnTracker: Sendable {
       let previous = phase
       phase = .resting
       guard previous != .resting else { return nil }
-      let end = previous == .blocked ? .interrupted : end()
+      let result = end()
+      let end = previous == .blocked && result != .failed ? .interrupted : result
       guard hookCounts else {
         arrivals = [:]
         return end
