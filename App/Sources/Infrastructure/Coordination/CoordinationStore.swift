@@ -104,6 +104,15 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   let storage: WorkflowHistoryStorage
   private let bodies: URL
+  var pauses = MissionPauses()
+  var gateWaiters: [UUID: (mission: String, signal: AsyncStream<Void>.Continuation)] = [:]
+  var isResumingGateMember: (String) -> Bool = { _ in false }
+  var pendingGateResults: [UUID: WorkflowHistoryIndex] = [:]
+  var gatesChanged: () -> Void = {}
+  var gateReleased: (UUID) -> Void = { _ in }
+  var cancelGateRun: (UUID) -> Void = { _ in }
+  var pausesChanged: () -> Void = {}
+  var missionListChanged: () -> Void = {}
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
@@ -144,11 +153,13 @@ final class CoordinationStore {
     bodies = directory.appending(path: "coordination-bodies")
     try storage.prepare(bodies)
     try database.migrate()
+    try restorePauses()
     try interruptPending()
     try dropHeldMessages()
     stoppedAgents = try retireLiveAgents()
     interruptedRuns = try interruptWorkflowRuns()
     try interruptMissions()
+    _ = try collectFinishedGates()
     database.waitForLocks(CoordinationDatabase.writeWait)
   }
 
@@ -446,7 +457,7 @@ final class CoordinationStore {
 
   func applyTaskChange(
     _ change: TaskChange, from previous: DispatchRecordState, actor: String, agentID: String?, notice: TaskNotice?,
-    answer: ReturnAnswer? = nil
+    answer: ReturnAnswer? = nil, gate: GateAttempt? = nil
   ) throws {
     let record = change.snapshot.record
     guard let task = change.snapshot.binding?.task else { throw Failure.invalidRecord }
@@ -456,6 +467,7 @@ final class CoordinationStore {
     let answerFile = UUID().uuidString
     func commit() throws {
       try saveTaskChange(change, from: previous, actor: actor)
+      if let gate { try enqueueGate(gate) }
       if change.kind == "accepted", task.isBrief == true, let mission = task.mission {
         try advanceMission(mission, .accepted, actor: actor)
       }

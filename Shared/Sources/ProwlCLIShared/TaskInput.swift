@@ -2,7 +2,7 @@ import Foundation
 
 public struct TaskInput: Codable, Sendable {
   public enum Action: String, Codable, Sendable {
-    case read, done, fail, accept, `return`, cancel, move
+    case read, done, fail, accept, `return`, cancel, move, gate
   }
 
   public let action: Action
@@ -12,10 +12,13 @@ public struct TaskInput: Codable, Sendable {
   public let submission: Int?
   public let reason: String?
   public let destination: String?
+  public enum GateAction: String, Codable, Sendable { case retry, cancel }
+  public let gate: GateAction?
+  public let attempt: Int?
 
   public init(
     action: Action, id: String, assignment: Int? = nil, summary: String? = nil, submission: Int? = nil,
-    reason: String? = nil, destination: String? = nil
+    reason: String? = nil, destination: String? = nil, gate: GateAction? = nil, attempt: Int? = nil
   ) {
     self.action = action
     self.id = id
@@ -24,6 +27,8 @@ public struct TaskInput: Codable, Sendable {
     self.submission = submission
     self.reason = reason
     self.destination = destination
+    self.gate = gate
+    self.attempt = attempt
   }
 
   public static func isPane(_ value: String) -> Bool {
@@ -50,7 +55,18 @@ public struct TaskInput: Codable, Sendable {
     } else if destination != nil {
       return "Only move takes a destination."
     }
+    if action != .gate, gate != nil { return "Only gate takes a gate action." }
+    if let attempt {
+      guard [.gate, .accept, .return, .move, .cancel].contains(action), attempt > 0, submission != nil else {
+        return "Supply a positive --attempt with --submission only for a gated decision."
+      }
+    }
     switch action {
+    case .gate:
+      guard gate != nil, (attempt ?? 0) > 0, (assignment ?? 0) > 0, (submission ?? 0) > 0,
+        summary == nil, reason == nil
+      else { return "Supply --retry or --cancel and positive --assignment, --submission and --attempt." }
+      return nil
     case .read:
       return assignment == nil && summary == nil && submission == nil && reason == nil
         ? nil : "Read takes only a task ID."
@@ -106,6 +122,7 @@ public struct TaskReadPayload: Codable, Sendable {
 
   public var viewer: Viewer?
   public var awaitingDecision: Bool?
+  public var gate: TaskGatePayload?
   public let id: String
   public let assignment: Int
   public let giver: String
@@ -130,7 +147,7 @@ public struct TaskReadPayload: Codable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case id, assignment, giver, target, prompt, state, submission, summary, outcome, facts, question
-    case decision, reason, replayed, serves, status, viewer, mission, brief
+    case decision, reason, replayed, serves, status, viewer, mission, brief, gate
     case awaitingDecision = "awaiting_decision"
     case queueReason = "queue_reason"
   }
@@ -144,5 +161,35 @@ public struct TaskReadPayload: Codable, Sendable {
     self.target = target
     self.prompt = prompt
     self.state = state
+  }
+}
+
+/// The newest gate of this submission. Older attempts remain in the Mission record.
+public struct TaskGatePayload: Codable, Sendable, Equatable {
+  public enum State: String, Codable, Sendable {
+    case queued, running, completed, refused, failed, cancelled, interrupted
+    case missing = "not_saved"
+  }
+
+  public let workflow: String
+  public let attempt: Int
+  public let state: State
+  public let run: UUID?
+
+  public init(workflow: String, attempt: Int, state: State, run: UUID?) {
+    self.workflow = workflow
+    self.attempt = attempt
+    self.state = state
+    self.run = run
+  }
+
+  public var isOpen: Bool { state == .queued || state == .running }
+
+  public var description: String {
+    let outcome =
+      isOpen || state == .completed
+      ? state.rawValue
+      : "no verdict: " + state.rawValue.replacingOccurrences(of: "_", with: " ")
+    return "Gate \(workflow), attempt \(attempt): \(outcome)." + (run.map { " Run \($0.uuidString)." } ?? "")
   }
 }

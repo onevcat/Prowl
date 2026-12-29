@@ -528,7 +528,7 @@ private struct CommandPaletteRowView: View {
       .toggleShelf, .showDiff, .outgoingChanges,
       .revealInFinder, .copyPath, .revealInSidebar,
       .runScript, .stopRunScript, .togglePinWorktree, .renameBranch,
-      .openRepositorySettings, .editWorkspace, .runCustomCommand, .launchAgentProfile, .runWorkflow:
+      .openRepositorySettings, .editWorkspace, .runCustomCommand, .launchAgentProfile, .missionPause, .runWorkflow:
       return nil
     case .deleteWorktree:
       return String(localized: "Delete")
@@ -629,6 +629,8 @@ private struct CommandPaletteRowView: View {
       return systemImage
     case .launchAgentProfile:
       return "play.circle"
+    case .missionPause(let command):
+      return command.icon
     case .runWorkflow:
       return "rectangle.stack.badge.play"
     #if DEBUG
@@ -658,7 +660,7 @@ private struct CommandPaletteRowView: View {
       .runScript, .stopRunScript, .togglePinWorktree, .renameBranch,
       .openRepositorySettings,
       .editWorkspace,
-      .deleteWorktree, .runCustomCommand, .launchAgentProfile, .runWorkflow:
+      .deleteWorktree, .runCustomCommand, .launchAgentProfile, .missionPause, .runWorkflow:
       return true
     case .worktreeSelect:
       return false
@@ -832,7 +834,7 @@ private struct CommandPaletteRowView: View {
       base = String(localized: "Run Custom Command: \(row.title)")
     case .launchAgentProfile:
       base = row.title
-    case .runWorkflow:
+    case .missionPause, .runWorkflow:
       base = row.title
     #if DEBUG
       case .debugTestToast, .debugSimulateUpdateFound, .debugLightDockNotificationDot:

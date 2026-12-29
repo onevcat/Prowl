@@ -61,6 +61,23 @@ struct MissionDismissTests {
 
   // MARK: - Dismiss
 
+  @Test func aPauseAllowsDismissalButNotAReplacementOrLateDelivery() async throws {
+    let setup = try await start()
+    try team.store.setPaused(true, missionID: setup.mission)
+    let held = try await team.assign("dev-1", "Two", from: setup.lead)
+    #expect(held.status == .queued)
+    let next = MissionAssignInput(target: "dev-1", prompt: "Replace", session: .new)
+    #expect(await team.run(.assign(next), from: setup.lead).error?.code == CLIErrorCode.missionStateConflict)
+    #expect(team.openPanes.contains(setup.dev))
+    let dismissed = try await dismiss("dev-1", force: true, from: setup.lead)
+    let task = try #require(held.task)
+    #expect(Set(dismissed.cancelled) == [setup.task, task])
+    #expect(try state(of: "dev-1", in: setup.mission) == .dismissed)
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    #expect(!team.typed.contains { $0.pane == setup.dev })
+  }
+
   @Test func aMemberWithOpenWorkStays() async throws {
     let setup = try await start()
     let (mission, lead) = (setup.mission, setup.lead)
@@ -120,6 +137,7 @@ struct MissionDismissTests {
         && error?.message.contains(
           "prowl task move \(task) --assignment 1 --submission 1 --to <member>") == true
     )
+    #expect(error?.message.hasSuffix("prowl task cancel \(task) --assignment 1 --submission 1") == true)
     #expect(try team.tasks(mission) == before)
     // One more member of the seat takes the submission.
     #expect(try await team.assign("dev", "Two", from: lead).member == "dev-2")

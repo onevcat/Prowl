@@ -23,8 +23,8 @@ and a mirror case exceeded its deadline. This ruled out simply overlapping every
   in one action. Each gets its own app host and main thread. The Swift Testing width
   is one per host. This keeps TCA's main serial executor out of concurrent I/O tests
   and avoids starting a worker pool for each shard.
-- CI uses three parallel jobs for the Mac suite. Each uses ProwlCIChecks to compile
-  three bundles. Source checks start immediately. A Linux job selects independent
+- CI uses two parallel jobs for the Mac suite (three before [015](015-shared-acceptance-app.md)).
+  Each uses ProwlCIChecks to compile three bundles. Source checks start immediately. A Linux job selects independent
   App and CLI jobs from the merge tree. Each test source belongs to one bundle
   across the jobs. The jobs share the same app and package definitions.
 - `scripts/test-slices.py` groups files that share fixtures and distributes the slowest

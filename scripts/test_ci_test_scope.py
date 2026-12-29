@@ -65,6 +65,13 @@ class TestScope(unittest.TestCase):
             for missing in ["", "0" * 40, "HEAD", git("rev-parse", "HEAD")]:
                 self.assertEqual(scope.jobs(scope.changed_paths(missing, tmp)), (True, True))
 
+    def test_a_draft_defers_only_a_required_pack(self):
+        needed = dict(checks=True, app=True, cli=False, acceptance=True)
+        self.assertEqual(scope.defer_acceptance(needed, True), dict(needed, acceptance="draft"))
+        self.assertEqual(scope.defer_acceptance(needed, False), needed)
+        unneeded = dict(needed, acceptance=False)
+        self.assertEqual(scope.defer_acceptance(unneeded, True), unneeded)
+
     def test_acceptance_covers_coordination_and_its_boundaries(self):
         for path in [
             "App/Sources/Features/App/Reducer/AppFeature.swift",
@@ -86,7 +93,7 @@ class TestScope(unittest.TestCase):
             with self.subTest(path=path):
                 paths = ["README.md", path]
                 self.assertTrue(scope.acceptance(paths))
-                # The first app slice supplies the Debug product and runs acceptance.
+                # The first app slice supplies the Debug product for acceptance.
                 self.assertTrue(scope.jobs(paths)[0])
         self.assertTrue(scope.acceptance([]))
         self.assertFalse(scope.acceptance(["docs/test.md", "App/Sources/Features/Settings/Views/X.swift"]))

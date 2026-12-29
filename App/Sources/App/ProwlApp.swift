@@ -280,6 +280,9 @@ struct ProwlApp: App {
       agentDispatchStore: dispatchStore
     )
     terminalManager.startAgentHookRuntimeMaintenance()
+    #if DEBUG
+      MissionPausePlayback.start(in: terminalManager.missions)
+    #endif
     _terminalManager = State(initialValue: terminalManager)
     let mirrors = Self.makeRemoteMirrorStore(manager: terminalManager, runtime: runtime)
     _remoteMirror = State(initialValue: mirrors)
@@ -370,8 +373,11 @@ struct ProwlApp: App {
       guard let appStore = storeBox.store else { return .worktreeMissing }
       return appStore.state.repositories.missionWorktreeRefusal(saved)
     }
-    return MissionWorktreeGuard(
-      closer: makeMissionCloser(terminalManager) { storeBox.store }, missionsEnabled: FeatureFlags.liveValue.missions)
+    let closer = makeMissionCloser(terminalManager) { storeBox.store }
+    #if DEBUG
+      GateClosePlayback.start(in: terminalManager.missions) { closer }
+    #endif
+    return MissionWorktreeGuard(closer: closer, missionsEnabled: FeatureFlags.liveValue.missions)
   }
 
   @MainActor
@@ -541,6 +547,15 @@ struct ProwlApp: App {
       },
       resumeAgent: { agentID in
         await terminalManager.agentRecords.resumeAgent(agentID)
+      },
+      setMissionPause: { command in
+        guard let store = terminalManager.missions else { return false }
+        do {
+          try store.setPaused(command.paused, missionID: command.missionID)
+          return true
+        } catch {
+          return false
+        }
       }
     )
   }
@@ -1307,6 +1322,7 @@ struct ProwlApp: App {
         }
         return await factReader.read(url)
       },
+      missionsEnabled: FeatureFlags.liveValue.missions,
       isPerson: { (try? missionGuard.caller($0)) == .person })
     terminalManager.heldMessages.reminder = { [weak terminalManager] target in
       guard let pane = UUID(uuidString: target),
@@ -1345,7 +1361,13 @@ struct ProwlApp: App {
         else {
           return .notInserted
         }
-        return await state.deliverAgentInput(text, surfaceID: surfaceID, policy: policy, origin: origin)
+        // A prepared pointer can include silent notices from several Missions. If the holds
+        // changed while clearing, let the queue rebuild the whole line before it goes in.
+        let store = terminalManager.heldMessages.store
+        let pauses = store?.pauses
+        return await state.deliverAgentInput(
+          text, surfaceID: surfaceID, policy: policy, origin: origin,
+          canInsertAfterClearing: { store?.pauses == pauses })
       },
       cancelDispatch: { dispatchID in
         terminalManager.cancelAgentDispatchIssuance(dispatchID: dispatchID)

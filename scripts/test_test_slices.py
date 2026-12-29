@@ -41,29 +41,32 @@ class TestSlices(unittest.TestCase):
 
     def test_matrix_runs_every_slice_once(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/test.yml").read_text()
-        matrix = re.search(r"^ +slice: .*needs.scope.outputs.acceptance == 'true' && '(\[.*?\])' \|\| '(\[.*?\])'",
-                           workflow, re.MULTILINE)
-        self.assertIsNotNone(matrix)
-        with_acceptance, ordinary = map(json.loads, matrix.groups())
-        self.assertEqual(ordinary, list(range(module.RUNNERS)))
-        self.assertEqual(with_acceptance, [*ordinary, 3])
+        slices, shards = (json.loads(re.search(rf"^ +{key}: (\[.*\])$", workflow, re.MULTILINE)[1])
+                          for key in ("slice", "shard"))
+        self.assertEqual(slices, list(range(len(module.CI_SLICES))))
         self.assertIn("PROWL_CI_TEST_SLICE: ${{ matrix.slice }}", workflow)
-        self.assertIn("Build app and run tests\n        if: matrix.slice != 3", workflow)
-        self.assertIn("Build app for acceptance\n        if: matrix.slice == 3", workflow)
-        self.assertIn("SHARD: ${{ matrix.slice }}/${{ strategy.job-total }}", workflow)
-        self.assertIn("shards.py build/acceptance-logs --expected-shards 4", workflow)
+        self.assertEqual(shards, list(range(len(shards))))
+        self.assertIn("SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}", workflow)
+        self.assertIn(f"shards.py build/acceptance-logs --expected-shards {len(shards)}", workflow)
 
     def test_ci_bundles_partition_the_local_build(self):
         names = [f"Test{i}.swift" for i in range(100)]
-        local = list(module.bundles(names, None).values())
-        jobs = [module.bundles(names, i) for i in range(module.RUNNERS)]
-        self.assertEqual(local, [part for job in jobs for part in job.values()])
+        jobs = [module.bundles(names, i) for i in range(len(module.CI_SLICES))]
+        files = [name for job in jobs for part in job.values() for name in part]
+        self.assertEqual(sorted(files), sorted(names))
+        groups = [group for job in module.CI_SLICES for bundle in job for group in bundle]
+        self.assertEqual(sorted(groups), list(range(len(module.GROUPS))))
+
+    def test_every_ci_slice_fills_the_ci_scheme(self):
+        project = (Path(__file__).resolve().parents[1] / "App/Project.swift").read_text()
+        width = int(re.search(r'"ProwlCIChecks", targets: Array\(testTargets.prefix\((\d+)\)', project)[1])
+        self.assertEqual([len(job) for job in module.CI_SLICES], [width] * len(module.CI_SLICES))
 
     def test_local_and_ci_reuse_scans_and_optimize_only_macro_tools(self):
         names = [f"Test{i}.swift" for i in range(100)]
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "settings.xcconfig"
-            for index in [None, *range(module.RUNNERS)]:
+            for index in [None, *range(len(module.CI_SLICES))]:
                 module.write_config(config, names, module.bundles(names, index))
                 text = config.read_text()
                 self.assertIn("SWIFT_ENABLE_INCREMENTAL_SCAN = YES\n", text)
@@ -81,6 +84,13 @@ class TestSlices(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "Duplicate test identifiers"):
             module.verify_results({"testNodes": [{"children": bundles}]}, ["One", "Two"])
+
+    def test_result_without_tests_is_explained(self):
+        plan = {"name": "ProwlChecks", "nodeType": "Test Plan", "result": "unknown"}
+        empty = {"name": "One", "nodeType": "Unit test bundle", "result": "Passed"}
+        for nodes in [[], [plan], [{**plan, "children": [empty]}]]:
+            with self.subTest(nodes=nodes), self.assertRaisesRegex(SystemExit, "executed 0 tests"):
+                module.verify_results({"testNodes": nodes}, ["One"])
 
     def test_explicit_groups_are_disjoint(self):
         self.assertEqual(len(set.union(*module.GROUPS)), sum(map(len, module.GROUPS)))

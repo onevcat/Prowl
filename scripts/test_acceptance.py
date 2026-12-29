@@ -29,6 +29,19 @@ def roster(at, reason="done", event="turn-ended"):
     }]}
 
 
+class TestPause(unittest.TestCase):
+    def test_only_continuing_the_team_delivers_its_queued_assignment(self):
+        case = run.load_scenario("pause")
+        run.validate(case)
+        events = list(run.mission_effects(case["steps"]))
+        self.assertEqual(events[3], [["bound", "two"]])
+        self.assertEqual(events[4], [["completed", "one"]])
+        self.assertEqual(events[5], [["mission.continued", "mission"], ["task.delivered", "two"], ["task.read", "two"]])
+        for index in (2, 3, 5):
+            with self.subTest(index=index), self.assertRaises(AssertionError):
+                list(run.mission_effects(case["steps"][:index] + case["steps"][index + 1:]))
+
+
 class TestAcceptanceSignals(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")

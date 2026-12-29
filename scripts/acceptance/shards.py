@@ -31,11 +31,13 @@ PR_SECONDS = {
     "close-reopen": (100, 52),
     "delivery-states": (25, 17),
     "forced-result": (38, 32),
+    "gate-run": (66, 19),  # Local runs scaled by 1.61 until the first CI sample.
     "inbox-states": (35, 20),
     "manual-start": (25, 21),
     "member-sessions": (88, 25),
     "merged-while-working": (23, 16),  # Includes both archive and delete in PR #1340.
     "nudges": (44, 20),
+    "pause": (65, 30),  # Local runs scaled by 1.61 until the first CI sample.
     "reports": (90, 32),
     "restart-tree": (45, 20),
     "resume": (76, 21),

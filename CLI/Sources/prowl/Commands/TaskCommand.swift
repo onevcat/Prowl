@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct TaskCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "task", abstract: "Read, answer or adjudicate a task.",
-    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self])
+    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self, Gate.self])
 
   struct Read: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -50,9 +50,32 @@ struct TaskCommand: ParsableCommand {
     @Option(help: "Current assignment number from task read.") var assignment: Int
     @OptionGroup var options: GlobalOptions
 
+    @Option(help: "Current gate attempt. Required only on gated submissions.") var attempt: Int?
+
     func send(_ action: TaskInput.Action, submission: Int?) throws {
       try TaskCommand.execute(
-        TaskInput(action: action, id: id, assignment: assignment, submission: submission), options: options)
+        TaskInput(action: action, id: id, assignment: assignment, submission: submission, attempt: attempt), options: options)
+    }
+  }
+
+  struct Gate: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Retry or cancel the current submit gate.")
+
+    @OptionGroup var version: Version
+    @Option(help: "Submission number from task read.") var submission: Int
+    @Flag(help: "Run the gate again.") var retry = false
+    @Flag(help: "Stop this gate without deciding the task.") var cancel = false
+
+    func validate() throws {
+      guard version.attempt != nil else { throw ValidationError("Supply --attempt from task read.") }
+    }
+
+    func run() throws {
+      try TaskCommand.execute(
+        TaskInput(
+          action: .gate, id: version.id, assignment: version.assignment, submission: submission,
+          gate: retry == cancel ? nil : (retry ? .retry : .cancel), attempt: version.attempt),
+        options: version.options)
     }
   }
 
@@ -81,7 +104,7 @@ struct TaskCommand: ParsableCommand {
 
     func run() throws {
       try TaskCommand.execute(
-        TaskInput(action: .move, id: version.id, assignment: version.assignment, submission: submission, destination: to),
+        TaskInput(action: .move, id: version.id, assignment: version.assignment, submission: submission, destination: to, attempt: version.attempt),
         options: version.options)
     }
   }
@@ -109,7 +132,7 @@ struct TaskCommand: ParsableCommand {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: "Use --reason - with piped UTF-8 input.")
       }
       while text.last?.isNewline == true { text.removeLast() }
-      let input = TaskInput(action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text)
+      let input = TaskInput(action: .return, id: version.id, assignment: version.assignment, submission: submission, reason: text, attempt: version.attempt)
       if let message = input.validationErrorMessage {
         throw ExitError(code: CLIErrorCode.invalidArgument, message: message)
       }

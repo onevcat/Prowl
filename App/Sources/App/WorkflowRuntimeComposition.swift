@@ -587,7 +587,16 @@ extension ProwlApp {
     )
     dependencies.missionGuard = makeMissionCommandGuard(
       appStore: appStore, terminalManager: terminalManager, resolveCaller: terminalManager.callerPane(for:))
-    return WorkflowRuntimeCoordinator(dependencies: dependencies)
+    dependencies.gateStore = terminalManager.missions
+    let coordinator = WorkflowRuntimeCoordinator(dependencies: dependencies)
+    if let store = dependencies.gateStore {
+      let runner = GateRunner(store: store, runtime: coordinator) {
+        makeWorkflowRuntimeSnapshot(appStore: appStore, terminalManager: terminalManager)
+      }
+      coordinator.gateRunner = runner
+      runner.install()
+    }
+    return coordinator
   }
 
   /// The `WORKFLOW_DELIVERY_REQUIRED` refusal of `agents dispatch-complete` for a pane whose

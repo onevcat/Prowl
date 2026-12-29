@@ -63,6 +63,8 @@ nonisolated enum MissionRefusal: Error, Equatable {
   case worktreeChanged
   /// Something else holds the worktree, for example an archive.
   case worktreeBusy(String)
+  case allPaused
+  case paused(String)
   case depthLimit
   case memberLimit
   case liveLimit

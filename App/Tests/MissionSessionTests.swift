@@ -31,6 +31,77 @@ struct MissionSessionTests {
 
   // MARK: - Members
 
+  @Test(arguments: [false, true])
+  func aRecoveredBriefRemembersWhoGaveTheAssignment(person: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let parent = try await team.start(from: team.person).mission.id
+    let giver = try team.pane(of: "lead", in: parent)
+    let child = try await team.start(from: giver, place: .new(.init(repository: "repo")))
+    let lead = try team.pane(of: "lead", in: child.mission.id)
+    let first = try await team.report("Ready", from: lead)
+    try await team.decide(.accept, first.task, assignment: 1, submission: 1, from: giver)
+    try team.store.setPaused(true, missionID: child.mission.id)
+    let input = MissionAssignInput(target: "lead", mission: child.mission.id, prompt: "Next")
+    let next = try await team.run(.assign(input), from: person ? team.person : giver).get(MissionAssignPayload.self)
+    let task = try #require(next.task)
+    #expect(next.status == .queued)
+    #expect(next.warnings.contains { $0.code == "MISSION_PAUSED" && $0.message.contains("task") })
+    let owner = try #require(team.agentID(lead))
+    if person { team.close(lead) } else { team.endAgent(in: lead) }
+    while team.dispatches.isSettlingLoss(agentID: owner) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(try team.store.dispatch(id: task)?.record.state == .interrupted)
+    try team.store.setPaused(true, missionID: parent)
+    let resumed = try await team.reopen("lead", .resume, mission: child.mission.id, from: giver)
+    #expect(resumed.continued == [task])
+    let pane = try team.pane(of: "lead", in: child.mission.id)
+    func lines() -> Int { team.typed.count { $0.pane == pane && $0.line.contains(task) } }
+    #expect(lines() == 0)
+    try team.store.setPaused(false, missionID: child.mission.id)
+    await team.queue.flushAll()
+    #expect(lines() == (person ? 1 : 0))
+    try team.store.setPaused(false, missionID: parent)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(lines() == 1)
+  }
+
+  @Test func anAssignmentWaitsForBothPausesAndGoesOutOnlyOnce() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    _ = try await team.assignTask("dev", "One", from: lead)
+    let dev = try team.pane(of: "dev-1", in: setup.mission)
+    try team.store.setPaused(true, missionID: setup.mission)
+    let assignment = try await team.assign("dev-1", "Two", from: lead)
+    let task = try #require(assignment.task)
+    #expect(assignment.status == .queued)
+    try team.store.setPaused(true)
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    #expect(!team.typed.contains { $0.pane == dev })
+    try team.store.setPaused(false)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(team.typed.filter { $0.pane == dev && $0.line.contains(task) }.count == 1)
+  }
+
+  @Test func resumingAMemberDoesNotDeliverItsDigestWhilePaused() async throws {
+    let setup = try await makeTeam()
+    let (team, lead) = (setup.team, setup.lead)
+    let task = try await team.assignTask("dev", "One", from: lead)
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    try team.store.setPaused(true, missionID: setup.mission)
+    let result = try await team.reopen("dev-1", .resume, from: lead)
+    #expect(result.continued == [task])
+    #expect(result.warnings.contains { $0.code == "MISSION_PAUSED" && $0.message.contains("digest") })
+    #expect(team.launches.last?.firstText == nil)
+    let pane = try team.pane(of: "dev-1", in: setup.mission)
+    #expect(!team.typed.contains { $0.pane == pane })
+    try team.store.setPaused(false, missionID: setup.mission)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(team.typed.filter { $0.pane == pane && $0.line.contains(task) }.count == 1)
+  }
+
   @Test(arguments: [MissionAssignInput.Session.resume, .new], [true, false])
   func aGoneMemberComesBackWithItsWork(_ session: MissionAssignInput.Session, closes: Bool) async throws {
     let setup = try await makeTeam()

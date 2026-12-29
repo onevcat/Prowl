@@ -87,6 +87,8 @@ nonisolated struct AgentDispatchBinding: Codable, Equatable, Sendable {
     var mission: String?
     /// The parent of the Mission gave it to the lead. Only a `result` report submits it.
     var isBrief: Bool?
+    /// The Mission that sent this assignment. The person can act in place of the giver.
+    var sourceMissionID: String?
 
     var current: Submission? { submissions?.last.flatMap { $0.assignment == assignment ? $0 : nil } }
     var number: Int? { current == nil ? nil : submissions?.count }
@@ -417,6 +419,7 @@ final class AgentDispatchStore {
     /// Nil when the giver is the person, who has no inbox.
     let giverAgentID: String?
     var serves: String?
+    var sourceMissionID: String?
   }
 
   func issue(_ mission: MissionTask, body: String) throws -> AgentDispatchSnapshot {
@@ -475,7 +478,8 @@ final class AgentDispatchStore {
       // Reminders and the wait for a decision follow only a task with notices.
       binding.task = .init(
         giver: mission.giver.stored, body: UUID().uuidString, assignment: 1, giverAgentID: mission.giverAgentID,
-        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil)
+        notify: true, serves: mission.serves, mission: mission.missionID, isBrief: mission.isBrief ? true : nil,
+        sourceMissionID: mission.sourceMissionID)
     } else if entry.prompt != nil {
       guard binding.purpose == .dispatch else { throw AgentDispatchStoreError.sourceMismatch }
       let giver = CoordinationStore.actor
@@ -552,6 +556,7 @@ final class AgentDispatchStore {
   func readableTask(id: String, party: TaskParty) throws -> AgentDispatchSnapshot {
     guard let item = try lookup(id), let binding = item.binding, binding.purpose == .dispatch, let task = binding.task
     else { throw AgentDispatchStoreError.notFound }
+    if party == .person, task.mission != nil, try coordination?.latestGate(id) != nil { return item }
     guard try party == .pane(binding.surfaceID) || party.decides(on: task) || isAsked(party, about: id) else {
       throw AgentDispatchStoreError.sourceMismatch
     }
@@ -577,7 +582,7 @@ final class AgentDispatchStore {
     try taskBody(id: id, party: .pane(caller))
   }
 
-  private func prompt(for item: AgentDispatchSnapshot) throws -> String {
+  func prompt(for item: AgentDispatchSnapshot) throws -> String {
     if let prompt = entries[item.record.id]?.prompt { return prompt }
     guard let name = item.binding?.task?.body, let coordination else { throw AgentDispatchStoreError.storageFailed }
     return try coordination.readBody(name)
@@ -622,6 +627,16 @@ final class AgentDispatchStore {
     guard let current = try isAsked ? lookup(input.id) : readableTask(id: input.id, party: party) else {
       throw AgentDispatchStoreError.notFound
     }
+    let gate = try input.submission.flatMap { number in
+      try current.binding?.task?.mission.flatMap { _ in try coordination?.latestGate(input.id, submission: number) }
+    }
+    if gate?.isOpen == true {
+      guard isAsked || current.binding?.task.map(party.decides(on:)) == true else {
+        throw AgentDispatchStoreError.sourceMismatch
+      }
+      throw TaskReviewFailure.gateOpen
+    }
+    guard input.attempt == gate?.attempt else { throw TaskReviewFailure.stale }
     let previousReason = try returnReason(current)
     let decision: TaskChange?
     do {
@@ -637,7 +652,15 @@ final class AgentDispatchStore {
       return .init(snapshot: current, replayed: true, prompt: prompt, reason: previousReason)
     }
     if change.kind == "returned", let binding = change.snapshot.binding {
-      change.snapshot = .init(record: change.snapshot.record, binding: holderPane(binding))
+      var currentHolder = holderPane(binding)
+      if binding.task?.mission != nil {
+        if case .pane(let pane) = party {
+          currentHolder.task?.sourceMissionID = try coordination?.missionPlace(at: pane)?.party.membership?.missionID
+        } else {
+          currentHolder.task?.sourceMissionID = nil
+        }
+      }
+      change.snapshot = .init(record: change.snapshot.record, binding: currentHolder)
     }
     if change.snapshot.record.state == .pending, let binding = change.snapshot.binding {
       try checkReturn(binding)
@@ -680,18 +703,22 @@ final class AgentDispatchStore {
   {
     let id = current.record.id
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
-    let notice = current.binding.flatMap {
-      change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
-    }
+    let gate = try coordination?.gateForSubmission(change)
+    let notice =
+      gate == nil
+      ? current.binding.flatMap {
+        change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
+      } : nil
     try persist {
       try $0.applyTaskChange(
-        change, from: current.record.state, actor: actor, agentID: agentID, notice: notice, answer: answer)
+        change, from: current.record.state, actor: actor, agentID: agentID, notice: notice, answer: answer, gate: gate)
     }
     if coordination == nil, change.snapshot.record.state == .pending, let body = change.body {
       fallbackReasons[id] = body.text
     }
     adopt(change.snapshot, prompt: prompt)
     if let notice, coordination != nil { offerNotice(notice) }
+    if gate != nil { coordination?.gatesChanged() }
     return .init(snapshot: change.snapshot, replayed: false)
   }
 
@@ -1018,6 +1045,15 @@ final class AgentDispatchStore {
       settleAutomatically(
         snapshot, event: .abandon("Task pointer submission was not confirmed. Check the pane before retrying."),
         actor: cause)
+      return
+    }
+    // Losing the pane drops the queued line, not the work of a Mission member. Allow the same
+    // completion window as for an assignment that reached the pane before it closed.
+    if snapshot.binding?.task?.mission != nil,
+      cause == HeldMessageQueue.paneClosedCause || cause == HeldMessageQueue.agentGoneCause
+    {
+      scheduleCandidate(
+        dispatchID: id, kind: .lost(cause == HeldMessageQueue.paneClosedCause ? .paneClosed : .agentGone))
       return
     }
     let reason: DispatchGoneReason = cause == HeldMessageQueue.paneClosedCause ? .surfaceClosed : .sessionEnd

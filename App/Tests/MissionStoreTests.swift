@@ -526,9 +526,107 @@ struct MissionStoreTests {
       try store.database.run("PRAGMA user_version = 8")
     }
     let store = try CoordinationStore(baseDirectory: root)
-    #expect(try store.database.run("PRAGMA user_version") == [["9"]])
+    #expect(try store.database.run("PRAGMA user_version") == [["10"]])
     #expect(try store.agent(id: "a")?.state == .gone)
     _ = try store.registerMission(registration("m1", makeWorktree("one")))
+  }
+
+  @Test func bothPauseMenusUseTheSameOpenMissionsAndDisappearWithoutTheFeature() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    var state = RepositoriesFeature.State()
+    func commands(_ source: CoordinationStore?) -> [MissionPauseCommand] {
+      let menu = MissionPauseCommand.commands(in: source)
+      state.activeAgents.missionPauseCommands = menu
+      let palette = CommandPaletteFeature.commandPaletteItems(from: state).filter { $0.id.hasPrefix("mission.") }
+      #expect(palette.map(\.id) == menu.map(\.id))
+      #expect(palette.map(\.title) == menu.map(\.title))
+      return menu
+    }
+    #expect(commands(nil).isEmpty)
+    #expect(commands(store).map(\.id) == ["mission.pause.all"])
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
+    try store.closeMissions(["m2"], actor: "person")
+    try store.setPaused(true, missionID: "m1")
+    try store.setPaused(true)
+    #expect(commands(store).map(\.id) == ["mission.continue.all", "mission.continue.one.m1"])
+    try store.setPaused(false)
+    #expect(commands(store).map(\.id) == ["mission.pause.all", "mission.continue.one.m1"])
+    #expect(commands(nil).isEmpty)
+  }
+
+  @Test func anUnreadableTeamCannotHideOrReverseTheGlobalPause() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+    let body = try #require(try store.database.run("SELECT body FROM missions WHERE id = 'm1'").first?.first)
+    try store.setPaused(true, missionID: "m1")
+    try store.setPaused(true)
+    try store.database.run("UPDATE missions SET body = '{}' WHERE id = 'm1'")
+    #expect(throws: DecodingError.self) { try store.openMissions() }
+    let commands = MissionPauseCommand.commands(in: store)
+    #expect(commands.map(\.id) == ["mission.continue.all"])
+    let resume = try #require(commands.first)
+    try store.setPaused(resume.paused, missionID: resume.missionID)
+    #expect(!store.pauses.all)
+    #expect(store.pauses.holds("m1"))
+    try store.database.run("UPDATE missions SET body = ? WHERE id = 'm1'", [body])
+    #expect(MissionPauseCommand.commands(in: store).map(\.id) == ["mission.pause.all", "mission.continue.one.m1"])
+  }
+
+  @Test func onlyACommittedChangePublishesTheNewPause() throws {
+    defer { cleanUp() }
+    let store = try CoordinationStore(baseDirectory: root)
+    var changes: [Bool] = []
+    store.pausesChanged = { [unowned store] in changes.append(store.pauses.all) }
+    try store.setPaused(true)
+    try store.setPaused(true)
+    try store.database.run("CREATE TRIGGER refuse BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'test'); END")
+    #expect(throws: SQLiteFailure.self) { try store.setPaused(false) }
+    #expect(store.pauses.all)
+    #expect(changes == [true])
+    try store.database.run("DROP TRIGGER refuse")
+    try store.setPaused(false)
+    #expect(changes == [true, false])
+    #expect(try events(store) == ["missions.paused", "missions.continued"])
+  }
+
+  @Test func aGlobalPauseSurvivesRestartAndRefusesANewMissionBeforeItTakesAPlace() throws {
+    defer { cleanUp() }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      try store.setPaused(true)
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    let request = registration("m1", try makeWorktree("one"))
+    #expect(throws: MissionRefusal.allPaused) { try store.checkStart(parent: .person) }
+    #expect(throws: MissionRefusal.allPaused) { try store.registerMission(request) }
+    #expect(try store.openMissions().isEmpty)
+    #expect(try livePlaces(store) == 0)
+  }
+
+  @Test func endingTheGlobalPauseDoesNotLetAPausedTeamLaunchOrBlockItsRecovery() throws {
+    defer { cleanUp() }
+    do {
+      let store = try CoordinationStore(baseDirectory: root)
+      try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
+      try store.setPaused(true, missionID: "m1")
+      try store.setPaused(true)
+      try store.setPaused(false)
+    }
+    let store = try CoordinationStore(baseDirectory: root)
+    try store.checkStart(parent: .person)
+    let lead = try #require(try store.missionMember(agentID: "a0"))
+    let place = try store.reserve([.relaunch(memberID: lead.id)], in: "m1")[0]
+    try store.bind(place, to: UUID(), agentID: "a0")
+    #expect(try store.mission(id: "m1")?.state == .running)
+    #expect(throws: MissionRefusal.paused("m1")) { try store.reserve([.member(seat: "dev")], in: "m1") }
+    #expect(throws: MissionRefusal.paused("m1")) { try store.reserve([.pane(detail: "run")], in: "m1") }
+    #expect(throws: MissionRefusal.paused("m1")) { try store.checkStart(parent: .agent(agentID: "a0")) }
+    #expect(try livePlaces(store) == 1)
+    try store.closeMissions(["m1"], actor: "person")
+    #expect(try store.openMissions().isEmpty)
   }
 
   // MARK: - Commands

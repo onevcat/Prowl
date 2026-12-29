@@ -33,7 +33,8 @@ extension WorktreeTerminalState {
   /// receipt says the draft was not cleared.
   func deliverAgentInput(
     _ text: String, surfaceID: UUID, policy: AgentDraftPolicy, origin: TerminalInputOrigin = .interactive,
-    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool = { true }
+    paste: AgentPromptDelivery.Paste = .init(), isLive: @escaping @MainActor () -> Bool = { true },
+    canInsertAfterClearing: @MainActor () -> Bool = { true }
   ) async -> AgentLineOutcome {
     guard isLive(), let surface = surfaces[surfaceID] else { return .notInserted }
     if let refusal = dispatchInputProtection(surfaceID: surfaceID, delivering: text, policy: policy) {
@@ -77,14 +78,10 @@ extension WorktreeTerminalState {
       }
       if composerReading(of: surface, adapter: adapter) != .empty { replaced = replaced?.notCleared }
     }
-    let delivery = await deliverLine(
-      text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
-      overDraft: replaced?.cleared == false, paste: paste,
-      isLive: isLive)
-    switch delivery {
-    case .submitted: return .submitted(replacedDraft: replaced)
-    case .notInserted: return .notInserted
-    case .notSubmitted: return .notSubmitted
+    return await AgentLineOutcome.submit(replacing: replaced, origin: origin, canInsert: canInsertAfterClearing) {
+      await deliverLine(
+        text, surface: surface, surfaceID: surfaceID, purpose: .dispatch, origin: origin,
+        overDraft: replaced?.cleared == false, paste: paste, isLive: isLive)
     }
   }
 
@@ -715,9 +712,12 @@ extension WorktreeTerminalState {
       guard let self, let view else { return false }
       return self.createTab(inheritingFromSurfaceId: view.id) != nil
     }
-    view.bridge.onCloseTab = { [weak self] _ in
+    view.bridge.onCloseTab = { [weak self] mode in
       guard let self else { return false }
-      return self.closeTab(tabId)
+      self.handleCloseTabRequest(mode, from: tabId)
+      // The request is handled, whatever the answer to a prompt is. With `false`,
+      // Ghostty sends the key of a `performable:` binding to the terminal.
+      return true
     }
     view.bridge.onGotoTab = { [weak self] target in
       guard let self else { return false }
@@ -1186,20 +1186,37 @@ extension WorktreeTerminalState {
     return closeSurface(id: surfaceID, confirmation: .skip)
   }
 
+  /// Ghostty asked to close this tab, the other tabs, or the tabs to the right.
+  private func handleCloseTabRequest(_ mode: ghostty_action_close_tab_mode_e, from tabId: TerminalTabID) {
+    let ids: [TerminalTabID]
+    switch mode {
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_OTHER: ids = otherTabs(than: tabId)
+    case GHOSTTY_ACTION_CLOSE_TAB_MODE_RIGHT: ids = tabsToRight(of: tabId)
+    default: return requestClose(of: [tabId], as: .tab)
+    }
+    requestClose(of: ids, as: .tabs(count: ids.count))
+  }
+
   /// Ghostty asked to close the surface. `processAlive` is Ghostty's
   /// `needsConfirmQuit()`: false for an idle shell at its prompt as well as for
   /// an exited child, so it only decides whether to confirm. Whether the close
   /// is undoable follows the child's real state, which Ghostty reports through
   /// `show_child_exited` before its close request.
+  ///
+  /// The request can come from a main-actor job (a menu item, a palette command),
+  /// so a prompt suspends in a task of its own. This then returns `false`.
   @discardableResult
   func handleCloseRequest(
     for view: GhosttySurfaceView,
     processAlive: Bool,
     retainForUndo: Bool? = nil
   ) -> Bool {
-    let confirmation: TerminalCloseConfirmationMode = processAlive ? .prompt(.pane) : .skip
+    if processAlive, closeConfirmationContent(surfaceIDs: [view.id], mode: .prompt(.pane)) != nil {
+      Task { await closeSurfaceSuspendingForConfirmation(id: view.id) }
+      return false
+    }
     return closeSurface(
-      view, confirmation: confirmation, retainForUndo: retainForUndo ?? !view.childProcessHasExited)
+      view, confirmation: .skip, retainForUndo: retainForUndo ?? !view.childProcessHasExited)
   }
 
   @discardableResult
