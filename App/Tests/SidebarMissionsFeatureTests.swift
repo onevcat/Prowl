@@ -16,13 +16,10 @@ struct SidebarMissionsFeatureTests {
   private static func row(
     _ id: String = "m", in worktree: String = worktree, _ facts: MissionFacts = .init(), pane: UUID? = nil
   ) throws -> MissionRow {
-    MissionRow(
-      id: id, name: id, worktreeID: worktree, summary: try #require(MissionSummary(facts)), leadPane: pane,
-      agents: [
-        .init(
-          id: id + "-lead", name: "lead", state: .idle,
-          pane: pane.map { AgentPane(worktreeID: worktree, surfaceID: $0) })
-      ])
+    let lead = pane.map { AgentPane(worktreeID: worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: $0) }
+    return MissionRow(
+      id: id, name: id, worktreeID: worktree, summary: try #require(MissionSummary(facts)), leadPane: lead,
+      agents: [.init(id: id + "-lead", name: "lead", state: .idle, pane: lead)])
   }
 
   private static func entry(_ surfaceID: UUID, in worktree: String = worktree) -> ActiveAgentEntry {
@@ -85,9 +82,57 @@ struct SidebarMissionsFeatureTests {
 
   @Test func aTapOnAnAgentShowsItsPane() async throws {
     let store = makeStore([])
-    let pane = AgentPane(worktreeID: Self.worktree, surfaceID: UUID())
+    let pane = AgentPane(
+      worktreeID: Self.worktree, tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
     await store.send(.agentTapped(pane))
     await store.receive(\.delegate.openPane, pane)
+  }
+
+  enum Place: CaseIterable {
+    case worktree, folder, workspace
+  }
+
+  /// The click on the row of an agent, its Needs You item and its banner go to the same place.
+  @Test(.dependencies, arguments: Place.allCases, [false, true])
+  func aPaneOpensWhereItIs(_ place: Place, isShowingCanvas: Bool) async throws {
+    let root = URL(filePath: "/tmp/repo")
+    let worktree = Worktree(
+      id: Self.worktree, name: "wt1", detail: "", workingDirectory: URL(filePath: Self.worktree),
+      repositoryRootURL: root)
+    let repository = Repository(
+      id: "/tmp/repo", rootURL: root, name: "repo", kind: place == .worktree ? .git : .plain,
+      worktrees: place == .worktree ? [worktree] : [],
+      workspace: place == .workspace ? ProjectWorkspace(title: "Workspace", repositories: []) : nil)
+    let id = place == .worktree ? worktree.id : repository.id
+    let pane = AgentPane(worktreeID: id, tabID: TerminalTabID(rawValue: UUID()), surfaceID: UUID())
+    let target: SidebarSelection = place == .worktree ? .worktree(id) : .repository(id)
+    let actions: [AppFeature.Action] = [
+      .repositories(.missions(.agentTapped(pane))), .needsYou(.delegate(.openPane(pane))),
+      .systemNotificationTapped(worktreeID: id, surfaceID: pane.surfaceID),
+    ]
+    // The banner leaves the canvas, as before.
+    for action in isShowingCanvas ? Array(actions.dropLast()) : actions {
+      var repositories = RepositoriesFeature.State(repositories: [repository])
+      repositories.snapshotPersistencePhase = .active
+      if isShowingCanvas { repositories.selection = .canvas }
+      let focused = LockIsolated<[AgentPane]>([])
+      let store = TestStore(initialState: AppFeature.State(repositories: repositories)) {
+        AppFeature()
+      } withDependencies: {
+        $0.terminalClient.focusSurface = { worktreeID, surfaceID in
+          focused.withValue { $0.append(.init(worktreeID: worktreeID, tabID: pane.tabID, surfaceID: surfaceID)) }
+          return true
+        }
+      }
+      store.exhaustivity = .off
+      await store.send(action)
+      await store.finish()
+      await store.skipReceivedActions()
+      #expect(focused.value == [pane])
+      #expect(store.state.repositories.selection == (isShowingCanvas ? .canvas : target))
+      #expect(
+        store.state.repositories.pendingCanvasFocusRequest?.target == (isShowingCanvas ? .tab(pane.tabID) : nil))
+    }
   }
 
   @Test func theWorktreeHasItsMissionsAndTheMostUrgentState() throws {

@@ -30,7 +30,6 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let needsYou: NeedsYouList
   /// The Missions of the sidebar (docs-ai 103.036).
   @ObservationIgnored let missionList: MissionList
-  @ObservationIgnored var isAppActive: () -> Bool = { NSApp?.isActive == true }
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
@@ -138,10 +137,9 @@ final class WorktreeTerminalManager {
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
-    missionList.changed = { [weak self] in
-      self?.emit(.missionsChanged($0))
-      self?.seeFocusedMission()
+    missionList.isViewed = { [weak self] pane in self?.states[pane.worktreeID]?.isViewedSurface(pane.surfaceID) == true
     }
+    missionList.changed = { [weak self] in self?.emit(.missionsChanged($0)) }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -613,7 +611,6 @@ final class WorktreeTerminalManager {
         + "next=\(id ?? "nil") leavingCanvas=\(leavingCanvas) states=\(states.count)"
     )
     terminalLogger.info("Selected worktree \(id ?? "nil")")
-    seeFocusedMission()
   }
 
   private func handleManagementCommand(_ command: TerminalClient.Command) {
@@ -640,8 +637,6 @@ final class WorktreeTerminalManager {
       }
     case .setSelectedWorktreeID(let id):
       select(worktreeID: id)
-    case .seeFocusedMission:
-      seeFocusedMission()
     case .saveLayoutSnapshot:
       terminalLogger.info("[LayoutRestore] received saveLayoutSnapshot command")
       Task { await persistLayoutSnapshot() }
@@ -1171,18 +1166,11 @@ final class WorktreeTerminalManager {
   }
 
   private func pane(at surfaceID: UUID) -> AgentPane? {
-    states.values.first { $0.surfaceView(for: surfaceID) != nil }.map {
-      AgentPane(worktreeID: $0.worktreeID, surfaceID: surfaceID)
-    }
-  }
-
-  /// The person looks at the pane of a lead. A command of an agent can also move the focus, but then the person sees
-  /// the pane too.
-  func seeFocusedMission() {
-    guard isAppActive(), let worktreeID = selectedWorktreeID ?? canvasFocusedWorktreeID,
-      let surfaceID = states[worktreeID]?.activeSurfaceID
-    else { return }
-    missionList.markSeen(leadIn: surfaceID)
+    states.values.lazy.compactMap { state in
+      state.tabId(containing: surfaceID).map {
+        AgentPane(worktreeID: state.worktreeID, tabID: $0, surfaceID: surfaceID)
+      }
+    }.first
   }
 
   func state(
@@ -1264,7 +1252,6 @@ final class WorktreeTerminalManager {
     }
     state.onFocusChanged = { [weak self] surfaceID in
       self?.emit(.focusChanged(worktreeID: worktree.id, surfaceID: surfaceID))
-      self?.seeFocusedMission()
     }
     state.onTaskStatusChanged = { [weak self] status in
       self?.emit(.taskStatusChanged(worktreeID: worktree.id, status: status))

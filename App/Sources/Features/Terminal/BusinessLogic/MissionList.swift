@@ -13,10 +13,13 @@ final class MissionList {
   private var isStarted = false
   private var isScheduled = false
   private var launchEnd: Task<Void, Never>?
+  private var watch: Task<Void, Never>?
 
   var changed: ([MissionRow]) -> Void = { _ in }
   /// Nil when the pane is not open.
   var pane: (UUID) -> AgentPane? = { _ in nil }
+  /// The person looks at this pane now.
+  var isViewed: (AgentPane) -> Bool = { _ in false }
   /// The time until the next agent had its time to start. Nothing reports that no agent came.
   var timeToLaunchEnd: () -> TimeInterval? = { nil }
 
@@ -25,7 +28,10 @@ final class MissionList {
     self.clock = clock
   }
 
-  deinit { launchEnd?.cancel() }
+  deinit {
+    launchEnd?.cancel()
+    watch?.cancel()
+  }
 
   func start() {
     guard !isStarted, let store else { return }
@@ -52,6 +58,7 @@ final class MissionList {
       guard current != rows else { return }
       rows = current
       changed(current)
+      watchForLook()
     } catch {
       missionListLogger.warning("Could not read the Missions for the sidebar.", error: error)
     }
@@ -66,10 +73,24 @@ final class MissionList {
     }
   }
 
-  /// The person looks at this pane now.
-  func markSeen(leadIn surfaceID: UUID) {
-    guard let row = rows?.first(where: { $0.leadPane == surfaceID && $0.summary.isSeen == false }) else { return }
-    markSeen(row.id)
+  /// A pane comes into view in many ways, and most report nothing: a different window becomes key, the canvas moves,
+  /// or the focus returns to the same pane. Thus this asks each second, and only while the end of a Mission is unseen.
+  private func watchForLook() {
+    watch?.cancel()
+    watch = nil
+    guard !unseenEnds.isEmpty else { return }
+    watch = Task { [weak self, clock] in
+      while !Task.isCancelled {
+        self?.markViewedEnds()
+        guard (try? await clock.sleep(for: .seconds(1))) != nil else { return }
+      }
+    }
+  }
+
+  private var unseenEnds: [MissionRow] { (rows ?? []).filter { $0.summary.isSeen == false && $0.leadPane != nil } }
+
+  private func markViewedEnds() {
+    for row in unseenEnds where row.leadPane.map(isViewed) == true { markSeen(row.id) }
   }
 
   private func waitForLaunchEnd() {
@@ -94,7 +115,7 @@ final class MissionList {
     }
     let roles = try store.missionWorkflowPanes(of: mission.id).compactMap { role, surfaceID -> MissionRowAgent? in
       guard let surfaceID, let pane = pane(surfaceID) else { return nil }
-      let activity = store.memberActivity(surfaceID)
+      let activity = try store.roleActivity(role, in: surfaceID)
       return .init(
         id: surfaceID.uuidString, name: role.role,
         state: .init(activity, isStarting: [.opening, .ready].contains(activity.launch)), pane: pane)
@@ -103,7 +124,7 @@ final class MissionList {
     let text = summary.questionID.flatMap { try? store.questionText(id: $0) }
     return MissionRow(
       id: mission.id, name: mission.name, worktreeID: mission.worktree.id, summary: summary,
-      question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane,
+      question: text.flatMap(MissionRow.firstLine), leadPane: members.first(where: \.isLead)?.pane.flatMap(pane),
       agents: agents + roles)
   }
 }

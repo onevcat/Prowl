@@ -653,6 +653,7 @@ struct RepositoriesFeature {
     case workspaceEditing(WorkspaceEditingAction)
     case activeAgents(ActiveAgentsFeature.Action)
     case missions(SidebarMissionsFeature.Action)
+    case showPane(AgentPane)
     case task
     case repositorySnapshotLoaded([Repository]?)
     case setOpenPanelPresented(Bool)

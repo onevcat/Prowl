@@ -28,16 +28,12 @@ extension CoordinationStore {
     var unseenRoles: [String] = []
     var idleRoles: [(name: String, startedBy: String)] = []
     for (pane, surfaceID) in try missionWorkflowPanes(of: mission.id) {
-      // A pane that is not there yet starts its agent.
-      let activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
-      // A short role can do its work and end before Prowl sees its agent, and the person can delete an ended run.
-      let isOpen = try workflowRun(id: pane.runID).map { $0.finishedAt == nil } ?? false
-      let launch = isOpen ? activity.launch : nil
-      if launch == .unseen { unseenRoles.append(pane.role) }
+      let activity = try roleActivity(pane, in: surfaceID)
+      if activity.launch == .unseen { unseenRoles.append(pane.role) }
       guard let member = pane.startedBy else { continue }
-      if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(launch) {
+      if activity.isWorking || activity.hasBackgroundWork || [.opening, .ready].contains(activity.launch) {
         helped.insert(member)
-      } else if isOpen, launch != .unseen {
+      } else if activity.launch != .unseen, try isOpen(pane) {
         idleRoles.append((pane.role, member))
       }
     }
@@ -71,6 +67,20 @@ extension CoordinationStore {
       },
       wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
       openWork: try openWork(of: mission.id))
+  }
+
+  /// What the agent of a workflow role does now. A short role can do its work and end before Prowl sees its agent, so
+  /// after the end of the run nobody waits for its launch.
+  func roleActivity(_ role: MissionWorkflowPane, in surfaceID: UUID?) throws -> MemberActivity {
+    // A pane that is not there yet starts its agent.
+    var activity = surfaceID.map(memberActivity) ?? .init(launch: .opening)
+    if try !isOpen(role) { activity.launch = nil }
+    return activity
+  }
+
+  /// The person can delete an ended run.
+  private func isOpen(_ role: MissionWorkflowPane) throws -> Bool {
+    try workflowRun(id: role.runID).map { $0.finishedAt == nil } ?? false
   }
 
   private func wasGoneBeforeQuit(_ member: MissionMember?) throws -> Bool {

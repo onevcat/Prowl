@@ -9,7 +9,7 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   let summary: MissionSummary
   /// The start of the question that the reason names. Only for the person.
   var question: String?
-  let leadPane: UUID?
+  let leadPane: AgentPane?
   let agents: [MissionRowAgent]
 
   /// The full line, with the start of the question.

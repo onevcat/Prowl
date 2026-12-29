@@ -229,9 +229,6 @@ struct AppFeature {
           effects.append(.send(.repositories(.reloadRepositories(animated: false))))
         }
         effects.append(.run { _ in await worktreeInfoWatcher.send(.refreshLineChanges) })
-        if state.repositories.missions.rows != nil {
-          effects.append(.run { _ in await terminalClient.send(.seeFocusedMission) })
-        }
         return .concatenate(effects)
 
       case .repositories(.delegate(.selectedWorktreeChanged(let worktree))):
@@ -1220,12 +1217,17 @@ struct AppFeature {
         )
 
       case .systemNotificationTapped(let worktreeID, let surfaceID):
-        guard state.repositories.worktree(for: worktreeID) != nil else {
+        guard state.repositories.terminalWorktree(for: worktreeID) != nil else {
           notificationJumpLogger.warning("Tapped notification worktree vanished: \(worktreeID)")
           return .none
         }
+        // A plain folder and a workspace have no worktree row: their target is the repository.
+        let isRepository = state.repositories.worktree(for: worktreeID) == nil
+        if isRepository { state.repositories.pendingTerminalFocusWorktreeIDs.insert(worktreeID) }
         return .merge(
-          .send(.repositories(.selectWorktree(worktreeID, focusTerminal: true))),
+          .send(
+            .repositories(
+              isRepository ? .selectRepository(worktreeID) : .selectWorktree(worktreeID, focusTerminal: true))),
           .run { _ in
             _ = await terminalClient.focusSurface(worktreeID, surfaceID)
             await terminalClient.markNotificationsReadForSurface(worktreeID, surfaceID)
@@ -1265,9 +1267,6 @@ struct AppFeature {
         return openWorkflowStart(
           state: &state, workflowKey: workflowKey, worktreeID: entry.worktreeID,
           sourceSurfaceID: entry.surfaceID, forceSheet: false)
-
-      case .repositories(.missions(.delegate(.openPane(let pane)))):
-        return .send(.systemNotificationTapped(worktreeID: pane.worktreeID, surfaceID: pane.surfaceID))
 
       case .repositories:
         return .none
@@ -1315,7 +1314,7 @@ struct AppFeature {
         return .none
 
       case .needsYou(.delegate(.openPane(let pane))):
-        return .send(.systemNotificationTapped(worktreeID: pane.worktreeID, surfaceID: pane.surfaceID))
+        return .send(.repositories(.showPane(pane)))
 
       case .needsYou:
         return .none

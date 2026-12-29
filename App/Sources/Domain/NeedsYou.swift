@@ -123,6 +123,7 @@ nonisolated enum NeedsYouFailure: Error, Equatable, Sendable {
 
 nonisolated struct AgentPane: Equatable, Sendable {
   let worktreeID: Worktree.ID
+  let tabID: TerminalTabID
   let surfaceID: UUID
 }
 
