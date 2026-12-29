@@ -62,10 +62,8 @@ struct AgentPromptDeliveryTests {
     delivery.paste.didInsert = { pauses.apply("missions.paused", id: "") }
     let draft = AgentReplacedDraftPayload(text: "original", isComplete: true, recovery: .stash)
     let outcome = await AgentLineOutcome.submit(
-      replacing: draft, origin: .automated, canInsert: { pauses == prepared }
-    ) {
-      await delivery.deliver("pointer")
-    }
+      replacing: draft, origin: .automated, canInsert: { pauses == prepared },
+      deliver: { await delivery.deliver("pointer") })
     #expect(pauses.all)
     #expect(outcome == .submitted(replacedDraft: draft))
     #expect(composer == "pointer")

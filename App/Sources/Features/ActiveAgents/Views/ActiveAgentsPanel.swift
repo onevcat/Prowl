@@ -34,6 +34,7 @@ struct ActiveAgentsPanel: View {
       }
     } label: {
       Image(systemName: paused ? "pause.circle.fill" : "pause.circle")
+        .accessibilityHidden(true)
         .font(.caption)
         .foregroundStyle(paused ? .primary : .secondary)
         .frame(width: 20, height: 16)

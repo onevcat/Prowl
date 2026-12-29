@@ -779,10 +779,12 @@ struct AgentDispatchCommandHandlerTests {
       issueDispatch: { _, _ in .success(task) },
       deliverPrompt: { _, _, policy, origin in
         #expect(policy == .replace)
-        return await AgentLineOutcome.submit(replacing: draft, origin: origin, canInsert: { false }) {
-          pasted = true
-          return .submitted
-        }
+        return await AgentLineOutcome.submit(
+          replacing: draft, origin: origin, canInsert: { false },
+          deliver: {
+            pasted = true
+            return .submitted
+          })
       })
     let input = DispatchInput(pane: target.paneID, prompt: "Round two.", onDraft: .replace)
     let response = await handler.handle(envelope: envelope(interactive ? .agentsInput(input) : .agentsDispatch(input)))

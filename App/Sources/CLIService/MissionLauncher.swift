@@ -91,17 +91,7 @@ final class MissionLauncher {
         throw CommandFailure(CLIErrorCode.timeout, "The command was cancelled before the member started.")
       }
 
-      try store.requirePlace(request.place)
-      // The person can pause while the profile is being prepared.
-      switch request.session {
-      case .first:
-        try store.pauses.checkLaunch(in: request.mission.id)
-        if request.mission.state == .starting {
-          try store.pauses.checkLaunch(in: request.mission.parentMissionID)
-        }
-      case .new: try store.pauses.checkLaunch(in: request.mission.id)
-      case .resume: break
-      }
+      try checkPreparedLaunch(request)
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
         let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }
@@ -128,6 +118,19 @@ final class MissionLauncher {
       if let target { environment.rollback(target) }
       store.release(request.place, pendingWrites: tasks.pendingWrites)
       throw error
+    }
+  }
+
+  /// A close can revoke the place during preparation. A pause still allows session recovery.
+  private func checkPreparedLaunch(_ request: Request) throws {
+    try store.requirePlace(request.place)
+    switch request.session {
+    case .first, .new:
+      try store.pauses.checkLaunch(in: request.mission.id)
+      if request.mission.state == .starting {
+        try store.pauses.checkLaunch(in: request.mission.parentMissionID)
+      }
+    case .resume: break
     }
   }
 
