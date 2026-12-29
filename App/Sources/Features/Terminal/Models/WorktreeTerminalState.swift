@@ -378,8 +378,8 @@ final class WorktreeTerminalState {
   /// Who gave each pane its present work (docs-ai 103.039).
   var turnAuthors: [UUID: PaneTurnAuthor] = [:]
   var missionPrompts: [UUID: MissionPromptReminder] = [:]
-  /// The pane is one of an open Mission: a member, or a role of its workflow.
-  var isMissionPane: (UUID) -> Bool = { _ in false }
+  /// Nil for a pane that has no part in an open Mission.
+  var missionPaneRole: (UUID) -> MissionPaneRole? = { _ in nil }
   var commandFinishedWaiters: [UUID: AsyncStream<(exitCode: Int?, durationMs: Int)>.Continuation] = [:]
   /// Surfaces that should auto-close on the next `command_finished` event with exit code 0.
   /// Populated by `markSurfaceForAutoClose` and consumed (one-shot) in `handleCommandFinished`.

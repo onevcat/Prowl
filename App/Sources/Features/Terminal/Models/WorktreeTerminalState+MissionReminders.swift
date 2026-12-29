@@ -15,8 +15,14 @@ extension WorktreeTerminalState {
   /// An agent can report its prompt itself, some time before or after Prowl sees the prompt.
   static let promptNoticeWindow: TimeInterval = 5
 
+  /// Prowl starts the members, so a turn there is quiet until the person takes part. The person can start a coordinator
+  /// with no Return that Prowl sees, so a turn there is quiet only when a delivery started it.
   func isQuietTurn(_ surfaceID: UUID) -> Bool {
-    isMissionPane(surfaceID) && turnAuthors[surfaceID]?.isPerson != true
+    switch missionPaneRole(surfaceID) {
+    case .agent: turnAuthors[surfaceID]?.isPerson != true
+    case .coordinator: turnAuthors[surfaceID]?.isPerson == false
+    case nil: false
+    }
   }
 
   /// In a pane at rest each Return counts, because a recalled prompt has no typed text. In a turn, Return in an empty
@@ -28,7 +34,10 @@ extension WorktreeTerminalState {
   }
 
   func noteDelivery(surfaceID: UUID) {
-    turnAuthors[surfaceID]?.delivered(isResting: isAgentResting(surfaceID))
+    let isResting = isAgentResting(surfaceID)
+    // A delivery in a turn of an unknown author does not tell who started that turn.
+    guard isResting || turnAuthors[surfaceID] != nil else { return }
+    turnAuthors[surfaceID, default: .init()].delivered(isResting: isResting)
   }
 
   private func isAgentResting(_ surfaceID: UUID) -> Bool {
@@ -37,7 +46,7 @@ extension WorktreeTerminalState {
 
   /// A notification that the program in the pane sent.
   func receiveNotification(title: String, body: String, surfaceID: UUID, at date: Date = .now) {
-    guard isMissionPane(surfaceID) else {
+    guard missionPaneRole(surfaceID) != nil else {
       appendNotification(title: title, body: body, surfaceId: surfaceID)
       return
     }

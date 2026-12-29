@@ -188,8 +188,7 @@ extension WorktreeTerminalState {
     var next = previous
     next.state = decision.state
     next.decision = decision
-    next.seen = Self.resolvedSeen(
-      previous: previous, decision: decision, isViewed: isViewedSurface(surfaceID), isQuiet: isQuietTurn(surfaceID))
+    next.seen = resolvedSeen(surfaceID, previous: previous, decision: decision)
     next.lastChangedAt = previous.state != decision.state ? now : previous.lastChangedAt
     commitAgentState(next, previous: previous, surfaceID: surfaceID, tabId: tabId)
   }

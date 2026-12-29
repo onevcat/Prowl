@@ -30,7 +30,6 @@ final class WorktreeTerminalManager {
   @ObservationIgnored let needsYou: NeedsYouList
   /// The Missions of the sidebar (docs-ai 103.036).
   @ObservationIgnored let missionList: MissionList
-  @ObservationIgnored var isAppActive: () -> Bool = { NSApp?.isActive == true }
   /// Durable records of the agents launched from a Profile (docs-ai 103 A6a).
   @ObservationIgnored let agentRecords: AgentRecordBook
   @ObservationIgnored private let codexConfigReadProcess: CodexConfigReadProcess
@@ -141,11 +140,12 @@ final class WorktreeTerminalManager {
     heldMessages.activityChanged = { [weak missionList] in missionList?.schedule() }
     missionList.timeToLaunchEnd = { [weak heldMessages] in heldMessages?.timeToLaunchEnd() }
     missionList.pane = { [weak self] in self?.pane(at: $0) }
-    missionList.prompted = { [weak self] in self?.remindOfPrompt(of: $1, in: $0) }
+    missionList.isViewed = { [weak self] pane in self?.states[pane.worktreeID]?.isViewedSurface(pane.surfaceID) == true
+    }
+    missionList.prompted = { [weak self] in self?.remind(of: $1, in: $0) }
     missionList.changed = { [weak self] in
       self?.emit(.missionsChanged($0))
       self?.emitNotificationIndicatorCountIfNeeded()
-      self?.seeFocusedMission()
     }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
@@ -618,7 +618,6 @@ final class WorktreeTerminalManager {
         + "next=\(id ?? "nil") leavingCanvas=\(leavingCanvas) states=\(states.count)"
     )
     terminalLogger.info("Selected worktree \(id ?? "nil")")
-    seeFocusedMission()
   }
 
   private func handleManagementCommand(_ command: TerminalClient.Command) {
@@ -645,8 +644,6 @@ final class WorktreeTerminalManager {
       }
     case .setSelectedWorktreeID(let id):
       select(worktreeID: id)
-    case .seeFocusedMission:
-      seeFocusedMission()
     case .saveLayoutSnapshot:
       terminalLogger.info("[LayoutRestore] received saveLayoutSnapshot command")
       Task { await persistLayoutSnapshot() }
@@ -1176,18 +1173,11 @@ final class WorktreeTerminalManager {
   }
 
   private func pane(at surfaceID: UUID) -> AgentPane? {
-    states.values.first { $0.surfaceView(for: surfaceID) != nil }.map {
-      AgentPane(worktreeID: $0.worktreeID, surfaceID: surfaceID)
-    }
-  }
-
-  /// The person looks at the pane of a lead. A command of an agent can also move the focus, but then the person sees
-  /// the pane too.
-  func seeFocusedMission() {
-    guard isAppActive(), let worktreeID = selectedWorktreeID ?? canvasFocusedWorktreeID,
-      let surfaceID = states[worktreeID]?.activeSurfaceID
-    else { return }
-    missionList.markSeen(leadIn: surfaceID)
+    states.values.lazy.compactMap { state in
+      state.tabId(containing: surfaceID).map {
+        AgentPane(worktreeID: state.worktreeID, tabID: $0, surfaceID: surfaceID)
+      }
+    }.first
   }
 
   func state(
@@ -1245,7 +1235,7 @@ final class WorktreeTerminalManager {
     state.isSelected = { [weak self] in
       self?.selectedWorktreeID == worktree.id
     }
-    state.isMissionPane = { [weak missionList] in missionList?.panes.contains($0) == true }
+    state.missionPaneRole = { [weak missionList] in missionList?.panes[$0] }
     state.onNotificationReceived = { [weak self] surfaceID, title, body, isViewed in
       self?.emit(
         .notificationReceived(
@@ -1270,7 +1260,6 @@ final class WorktreeTerminalManager {
     }
     state.onFocusChanged = { [weak self] surfaceID in
       self?.emit(.focusChanged(worktreeID: worktree.id, surfaceID: surfaceID))
-      self?.seeFocusedMission()
     }
     state.onTaskStatusChanged = { [weak self] status in
       self?.emit(.taskStatusChanged(worktreeID: worktree.id, status: status))
@@ -1837,24 +1826,28 @@ final class WorktreeTerminalManager {
     let count = states.values.reduce(0) { count, state in
       count + (state.hasUnseenNotification ? 1 : 0)
     }
-    // A prompt counts until its answer. The unread notification about it is the same reminder.
-    let prompts = missionList.prompts
-    let others = states.values.count { state in
-      state.notifications.contains { !$0.isRead && !prompts.contains($0.surfaceId) }
-    }
-    let dockCount = others + prompts.count + needsYou.items.count
+    let dockCount = Self.dockCount(
+      unread: states.values.map { $0.notifications.filter { !$0.isRead }.map(\.surfaceId) },
+      prompts: missionList.prompts, openItems: needsYou.items.count)
     if lastNotificationCounts.map({ $0 == (count, dockCount) }) != true {
       lastNotificationCounts = (count, dockCount)
       emit(.notificationIndicatorChanged(count: count, dockCount: dockCount))
     }
   }
 
-  private func remindOfPrompt(of agent: MissionRowAgent, in row: MissionRow) {
-    guard let pane = agent.pane else { return }
-    states[pane.worktreeID]?.remindOfMissionPrompt(
+  /// `unread` has the panes with unread notifications for each worktree. A prompt counts until its answer, so the
+  /// notification about it does not count again.
+  nonisolated static func dockCount(unread: [[UUID]], prompts: Set<UUID>, openItems: Int) -> Int {
+    unread.count { !prompts.isSuperset(of: $0) } + prompts.count + openItems
+  }
+
+  private func remind(of prompt: MissionPrompt, in row: MissionRow) {
+    let state = states.values.first { $0.surfaceView(for: prompt.surfaceID) != nil }
+    state?.remindOfMissionPrompt(
       title: String(localized: "\(row.name) needs you"),
-      body: String(localized: "\(agent.name) shows a prompt in its pane and waits for your answer."),
-      surfaceID: pane.surfaceID)
+      body: prompt.agent.map { String(localized: "\($0) shows a prompt in its pane and waits for your answer.") }
+        ?? String(localized: "The agent that started it shows a prompt in its pane and waits for your answer."),
+      surfaceID: prompt.surfaceID)
   }
 
   func persistLayoutSnapshot() async {

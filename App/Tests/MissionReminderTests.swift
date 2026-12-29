@@ -14,7 +14,7 @@ struct MissionReminderTests {
     let state: WorktreeTerminalState
     let view: GhosttySurfaceView
     let tab: TerminalTabID
-    var isMember = true
+    var role: MissionPaneRole? = .agent
     var received: [String] = []
 
     init() {
@@ -30,7 +30,7 @@ struct MissionReminderTests {
       state.surfaces[view.id] = view
       state.trees[tab] = SplitTree<GhosttySurfaceView>(view: view)
       state.configureSurfaceCallbacks(for: view, tabId: tab)
-      state.isMissionPane = { [weak self] _ in self?.isMember == true }
+      state.missionPaneRole = { [weak self] _ in self?.role }
       state.onNotificationReceived = { [weak self] _, title, _, _ in self?.received.append(title) }
       state.surfaceAgentStates[view.id] = PaneAgentState(detectedAgent: .claude, state: .idle)
     }
@@ -73,10 +73,32 @@ struct MissionReminderTests {
     try pane.finishTurn()
     #expect(pane.display == .idle && pane.unread == 0 && pane.received.isEmpty)
     // Outside of a Mission the behavior does not change.
-    pane.isMember = false
+    pane.role = nil
     try pane.show(.working)
     try pane.finishTurn()
     #expect(pane.display == .done && pane.unread == 1 && pane.received == ["Agent"])
+  }
+
+  /// Prowl does not see each way in which a person starts a coordinator.
+  @Test func aCoordinatorIsQuietOnlyInTheTurnOfADelivery() throws {
+    let pane = Pane()
+    pane.role = .coordinator
+    try pane.show(.working)
+    pane.pressReturn(origin: .automated)
+    try pane.finishTurn()
+    #expect(pane.display == .done && pane.received.count == 1)
+    pane.state.markAllNotificationsRead()
+    pane.state.surfaceAgentStates[pane.view.id]?.seen = true
+    pane.pressReturn(origin: .automated)
+    try pane.show(.working)
+    try pane.finishTurn()
+    #expect(pane.display == .idle && pane.received.count == 1 && pane.unread == 0)
+    // The Mission needs nothing more, so this end is for the person.
+    pane.pressReturn(origin: .automated)
+    try pane.show(.working)
+    pane.role = nil
+    try pane.finishTurn()
+    #expect(pane.display == .done && pane.received.count == 2)
   }
 
   enum Input: CaseIterable {
@@ -183,6 +205,18 @@ struct MissionReminderTests {
     pane.state.remindOfMissionPrompt(
       title: "Mission", body: "Prompt", surfaceID: pane.view.id, at: now.addingTimeInterval(60))
     #expect(pane.received.suffix(2) == ["Agent", "Mission"])
+  }
+
+  @Test func theDockCountsEachReminderOneTime() {
+    let (first, second, other) = (UUID(), UUID(), UUID())
+    func count(_ unread: [[UUID]], prompts: Set<UUID> = [], items: Int = 0) -> Int {
+      WorktreeTerminalManager.dockCount(unread: unread, prompts: prompts, openItems: items)
+    }
+    #expect(count([[], [other, other], [first]]) == 2)
+    // The notification about the prompt is read or not: the prompt is one reminder.
+    #expect(count([[first]], prompts: [first]) == 1 && count([[]], prompts: [first]) == 1)
+    #expect(count([[first, second]], prompts: [first, second]) == 2)
+    #expect(count([[first, other], [second]], prompts: [first], items: 3) == 6)
   }
 
   @Test func theStateOfAWaitingAgentIsWaiting() {

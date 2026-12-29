@@ -227,6 +227,52 @@ struct MissionSummaryTests {
     return try #require(try fixture.store.missionSummary(of: record, needsYou: needsYou))
   }
 
+  /// The state of one agent, and not of its Mission.
+  @Test func anAgentWaitsOnlyForOthers() {
+    let dev = MissionSummary.Party.member("dev-1")
+    var facts = MissionFacts(
+      members: [.init(party: .lead), .init(party: dev)], tasks: [.init(isBrief: true, holder: .lead)])
+    // The lead stopped, and nobody else has work.
+    #expect(facts.wait(of: .lead) == nil && facts.wait(of: dev) == nil)
+    facts.tasks.append(.init(id: "a", holder: dev))
+    #expect(facts.wait(of: .lead) == .child(.lead, mission: dev) && facts.wait(of: dev) == nil)
+    facts.members[1].activity.hasBackgroundWork = true
+    #expect(facts.wait(of: dev) == .background([dev]))
+    facts.members[1].state = .gone
+    #expect(facts.wait(of: .lead) == nil)
+    facts.members[1] = .init(party: dev)
+    // A result is the next work of the lead, also when a different member still works.
+    facts.tasks[1].state = .submitted(.acceptable)
+    facts.tasks.append(.init(id: "b", holder: .member("dev-2")))
+    #expect(facts.wait(of: .lead) == nil)
+    #expect(facts.wait(of: dev) == .decision(holder: dev, giver: .lead, .acceptable))
+    facts.questions = [.init(asker: .lead, receiver: .person)]
+    #expect(facts.wait(of: .lead) == .answer(asker: .lead, receiver: .person))
+    facts.questions = []
+    facts.tasks = [.init(isBrief: true, holder: .lead), .init(holder: .mission("Child"))]
+    #expect(facts.wait(of: .lead) == .child(.lead, mission: .mission("Child")))
+    facts.tasks = [.init(isBrief: true, holder: .lead, state: .submitted(.acceptable))]
+    #expect(facts.wait(of: .lead) != nil)
+  }
+
+  @Test func aCoordinatorWaitsUntilTheMissionNeedsIt() {
+    var facts = MissionFacts(
+      parent: .parent, members: [.init(party: .lead)], tasks: [.init(isBrief: true, holder: .lead)])
+    #expect(facts.parentWait == .childMission)
+    facts.questions = [.init(asker: .lead, receiver: .parent)]
+    #expect(facts.parentWait == nil)
+    facts.questions = [.init(asker: .lead, receiver: .person)]
+    #expect(facts.parentWait == .childMission)
+    for state in [MissionFacts.TaskState.submitted(.acceptable), .accepted, .interrupted] {
+      facts.tasks[0].state = state
+      #expect(facts.parentWait == nil)
+    }
+    facts.tasks = []
+    #expect(facts.parentWait == nil)
+    facts = .init(parent: .person, tasks: [.init(isBrief: true, holder: .lead)])
+    #expect(facts.parentWait == nil)
+  }
+
   @Test func theStoreGivesTheFactsOfATeam() async throws {
     let fixture = try MissionTeamFixture()
     let root = try fixture.openAgent("root")

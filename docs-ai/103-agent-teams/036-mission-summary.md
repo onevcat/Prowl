@@ -60,7 +60,8 @@ A closed Mission has no summary. "Paused" comes with B4a, and the gate of a memb
   quit. It is in the JSON body of the Mission, so the database keeps its version.
 - An accept by the person in the app sets it. An accept by an agent clears it, also when an earlier end was seen.
 - The person also sets it when they open the row of the Mission, or look at the pane of its lead: the pane has the
-  focus and Prowl is the active app. `mission status` never sets it.
+  focus and is in view: its window is the key window, and on the canvas the pane is in the visible part.
+  Prowl asks this each second, but only while the end of a Mission is unseen. `mission status` never sets it.
 
 - `interrupted` is for a lead that the quit stopped. When the lead was gone before the quit, the line says that.
 - A result with open work does not hide the other items of the person: an item that can end now comes first.

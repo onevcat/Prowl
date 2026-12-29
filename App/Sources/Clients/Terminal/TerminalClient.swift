@@ -84,7 +84,6 @@ struct TerminalClient {
     case setSelectedWorktreeID(Worktree.ID?)
     case saveLayoutSnapshot
     /// Prowl is active again, so the person sees the focused pane.
-    case seeFocusedMission
     /// Saved worktrees that `worktrees` does not hold are skipped. A provisional restore runs
     /// from the cached repository list before the live load. It restores only when that list
     /// holds every saved worktree, so a stale cache does not drop part of the layout; otherwise

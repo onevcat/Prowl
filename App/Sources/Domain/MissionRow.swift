@@ -9,7 +9,7 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   let summary: MissionSummary
   /// The start of the question that the reason names. Only for the person.
   var question: String?
-  let leadPane: UUID?
+  let leadPane: AgentPane?
   let agents: [MissionRowAgent]
   /// The agent that started the Mission and waits for it. It is in no Mission itself.
   var coordinator: PaneWait?
@@ -31,13 +31,46 @@ nonisolated struct MissionRow: Equatable, Identifiable, Sendable {
   }
 }
 
+/// A pane of a Mission that shows a prompt.
+nonisolated struct MissionPrompt: Equatable, Sendable {
+  let surfaceID: UUID
+  /// Nil for the agent that started the Mission.
+  let agent: String?
+}
+
+nonisolated extension MissionRow {
+  var prompts: [MissionPrompt] {
+    let agents = agents.filter { $0.state == .blocked }.compactMap { agent in
+      agent.pane.map { MissionPrompt(surfaceID: $0.surfaceID, agent: agent.name) }
+    }
+    return agents
+      + [coordinator].compactMap(\.self).filter(\.showsPrompt).map { .init(surfaceID: $0.surfaceID, agent: nil) }
+  }
+}
+
 /// Why the agent of a pane ended its turn and is not done.
 nonisolated struct PaneWait: Equatable, Sendable {
   let surfaceID: UUID
   let reason: String
+  var showsPrompt = false
+}
+
+/// What a pane is for the reminders of a Mission.
+nonisolated enum MissionPaneRole: Equatable, Sendable {
+  /// A member, or a role of its workflow.
+  case agent
+  /// The agent outside that started the Mission and waits for it.
+  case coordinator
 }
 
 nonisolated extension [MissionRow] {
+  /// The panes of the Missions. A pane that is both has the stricter role.
+  var paneRoles: [UUID: MissionPaneRole] {
+    let agents = flatMap(\.agents).compactMap { $0.pane?.surfaceID }.map { ($0, MissionPaneRole.agent) }
+    let coordinators = compactMap(\.coordinator).map { ($0.surfaceID, MissionPaneRole.coordinator) }
+    return Dictionary(agents + coordinators) { first, _ in first }
+  }
+
   /// The reasons of all agents that wait, by pane.
   var waits: [UUID: String] {
     let members = flatMap(\.agents).compactMap { agent in
@@ -48,7 +81,7 @@ nonisolated extension [MissionRow] {
 
   /// The panes that show a prompt.
   var prompts: Set<UUID> {
-    Set(flatMap(\.agents).filter { $0.state == .blocked }.compactMap { $0.pane?.surfaceID })
+    Set(flatMap(\.prompts).map(\.surfaceID))
   }
 }
 
