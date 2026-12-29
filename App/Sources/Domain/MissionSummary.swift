@@ -6,6 +6,7 @@ import ProwlCLIShared
 nonisolated struct MissionSummary: Equatable, Sendable {
   let state: MissionSummaryState
   let reason: Reason
+  private let pause: MissionStatusPause?
   /// Only for a completed Mission.
   var isSeen: Bool?
 
@@ -53,6 +54,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case decision(holder: Party, giver: Party, MissionFacts.Result, wasAsked: Bool = false)
     case unread(Party)
     case child(Party, mission: Party)
+    case pausedChild(Party, mission: Party)
     case result(Party)
     /// The agent of a workflow role stopped, and the member that started the workflow waits for it.
     case role(String, startedBy: Party)
@@ -80,6 +82,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
   /// Nil for a closed Mission: nothing of it can change.
   init?(_ facts: MissionFacts) {
     guard facts.state != .closed else { return nil }
+    pause = facts.pause
     if let reason = facts.needsYou {
       (state, self.reason) = (.needsYou, reason)
     } else if facts.state == .completed {
@@ -87,9 +90,9 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     } else if let reason = facts.problem {
       (state, self.reason) = (.problem, reason)
     } else if let reason = facts.running {
-      (state, self.reason) = (.running, reason)
+      (state, self.reason) = (pause == nil ? .running : .problem, reason)
     } else {
-      (state, self.reason) = (.waiting, facts.waiting)
+      (state, self.reason) = (pause == nil ? .waiting : .problem, facts.waiting)
     }
   }
 }
@@ -133,6 +136,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
     var state = TaskState.open
     /// The question about one more return of this result ended with no decision.
     var wasAsked = false
+    var isPausedChild = false
 
     fileprivate var isOfChildMission: Bool { if case .mission = holder { true } else { false } }
     fileprivate var result: Result? { if case .submitted(let result) = state { result } else { nil } }
@@ -171,6 +175,7 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   /// The parent is an agent with no session.
   var isParentGone = false
   var isSeen = false
+  var pause: MissionStatusPause?
   /// An interrupted Mission is so because of a reopen, and not because Prowl quit.
   var isReopened = false
   var members: [Member] = []
@@ -273,6 +278,7 @@ nonisolated extension MissionFacts {
 
   /// Why this task is not accepted.
   private func missing(_ task: Task) -> Reason {
+    if task.isPausedChild { return .pausedChild(task.giver, mission: task.holder) }
     if let result = task.result {
       return .decision(holder: task.holder, giver: task.giver, result, wasAsked: task.wasAsked)
     }
@@ -342,6 +348,8 @@ nonisolated extension MissionFacts {
   /// Nobody works. The first cause is the one that stops the others: a member that waits for an answer cannot send
   /// its result, and the lead cannot send its own before that.
   fileprivate var waiting: Reason {
+    // A queued report from a paused child does not mean the parent has a draft.
+    if let task = tasks.first(where: \.isPausedChild) { return missing(task) }
     if let member = members.first(where: { $0.state == .live && $0.activity.heldMessages > 0 }) {
       return .held(member.party, messages: member.activity.heldMessages)
     }
@@ -420,7 +428,7 @@ nonisolated extension MissionSummary.Party {
 nonisolated extension MissionSummary {
   /// A person that did not read any documentation must understand this line. An agent reads it too, but must not
   /// parse it.
-  var text: String { reason.text }
+  var text: String { (pause.map { $0.reason + " " } ?? "") + reason.text }
 }
 
 nonisolated extension MissionSummary.Reason {
@@ -523,6 +531,8 @@ nonisolated extension MissionSummary.Reason {
       String(localized: "\(member.start) did not answer a question of another member.")
     case .decision(let holder, let giver, .acceptable, _):
       String(localized: "\(holder.start) sent its result. \(giver.start) must accept or return it.")
+    case .pausedChild(let party, let mission):
+      String(localized: "\(party.start) waits for \(mission.name), which you paused.")
     case .child(let party, let mission):
       String(localized: "\(party.start) waits for the result of \(mission.name).")
     case .result(let party):

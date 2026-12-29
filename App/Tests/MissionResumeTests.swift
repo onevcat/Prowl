@@ -84,6 +84,60 @@ struct MissionResumeTests {
 
   // MARK: - The tree
 
+  @Test(arguments: [false, true])
+  func aTreeResumeKeepsThePauseOfEachBranch(all: Bool) async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    try team.store.setPaused(true, missionID: tree.child)
+    try team.store.setPaused(all)
+    let holder = try tree.agentID("lead", in: tree.child)
+    team.sessionless = [holder]
+    try team.restart()
+    let payload = try await tree.resume()
+    #expect(results(payload.missions.last) == ["lead": .newSession, "dev-1": .resumed])
+    #expect(payload.missions.first?.pause?.all == (all ? true : nil))
+    #expect(payload.missions.last?.pause?.individual == .person)
+    #expect(payload.missions.last?.pause?.all == all)
+    let replacement = try #require(team.launches.last { $0.restartedAgentID == holder })
+    let line = try #require(replacement.firstText)
+    #expect(line.contains("paused") && !line.contains("prowl task") && !line.contains("Ship it"))
+    let notice = try #require(
+      try team.store.unreadInbox(for: tree.agentID("lead")).first { $0.kind == .memberNewSession })
+    #expect(notice.missionID == tree.child && notice.state == .queued)
+    #expect(try tree.lines("lead", in: tree.child).isEmpty)
+    #expect(try tree.lines("dev-1", in: tree.child).isEmpty)
+    #expect(try tree.lines("dev-2").isEmpty == all)
+    try team.store.setPaused(false)
+    await team.queue.flushAll()
+    #expect(try tree.lines("lead", in: tree.child).isEmpty)
+    #expect(try !tree.lines("dev-2").isEmpty)
+    try team.store.setPaused(false, missionID: tree.child)
+    await team.queue.flushAll()
+    await team.queue.flushAll()
+    #expect(try tree.lines("lead", in: tree.child).count == 1)
+    #expect(try tree.lines("dev-1", in: tree.child).count == 1)
+    #expect(try tree.lines("lead").count { $0.contains(notice.id) } == 1)
+  }
+
+  @Test(arguments: [false, true])
+  func aTreeShowsTheFinalPauseEvenWhenTheLeadFails(paused: Bool) async throws {
+    let tree = try await Tree()
+    let team = tree.team
+    let lead = try tree.agentID("lead")
+    team.failingResumes = [lead]
+    try team.store.setPaused(!paused)
+    try team.restart()
+    team.duringResume = { id, _ in
+      if id == "root" { try? team.store.setPaused(paused) }
+    }
+    let result = try await tree.failedResume()
+    #expect(result.missions.count == 2)
+    #expect(result.missions.allSatisfy { $0.pause?.all == (paused ? true : nil) })
+    let problem = try #require(result.missions.first?.members.first?.problem)
+    #expect(problem.contains("After the pause ends") == paused)
+    #expect(problem.contains("--new"))
+  }
+
   @Test func theWholeTreeComesBackFromTheTop() async throws {
     let tree = try await Tree()
     let team = tree.team

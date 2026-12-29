@@ -134,7 +134,8 @@ extension MissionTeamCommands {
           branch.others[member.name] = .init(
             name: member.name, result: .gone,
             problem: "Its last session cannot continue, and it has no open work. "
-              + "Give it work in a new session: \(member.assignCommand) --new --prompt -")
+              + "When not paused, give it work with: \(member.assignCommand) --new --prompt -"
+          )
           continue
         }
         branch.seats.append(.init(member: member, place: nil, isNew: !canResume))
@@ -294,6 +295,7 @@ extension MissionTeamCommands {
     } else {
       try updatePanes(of: &result.starts, at: result.seats, in: mission.id)
     }
+    let pause = try store.pauseStatus(of: mission)
     let members = try store.missionMembers(of: mission.id).compactMap { member in
       result.starts.first { $0.member == member.name }
         .map { payload($0, of: member, in: result, canRetry: !wasClosed) }
@@ -307,7 +309,7 @@ extension MissionTeamCommands {
     return .init(
       id: mission.id, name: mission.name, state: mission.state, parent: try .init(mission.parent, in: store),
       members: members,
-      problem: result.problem ?? (wasClosed ? "The Mission was closed during this command." : nil))
+      problem: result.problem ?? (wasClosed ? "The Mission was closed during this command." : nil), pause: pause)
   }
 
   private func payload(
@@ -319,7 +321,9 @@ extension MissionTeamCommands {
     }
     guard let target = start.target else {
       let advice =
-        " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
+        store.pauses.holds(member.missionID)
+        ? " Try again with \(member.resumeCommand). After the pause ends, use \(member.assignCommand) --new."
+        : " Try again with \(member.resumeCommand), or give it a new session with \(member.assignCommand) --new."
       return .init(
         name: member.name, result: .failed, problem: failure.error.message + (canRetry ? advice : ""))
     }

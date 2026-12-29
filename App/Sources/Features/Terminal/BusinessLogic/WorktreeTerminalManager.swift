@@ -151,6 +151,11 @@ final class WorktreeTerminalManager {
       self?.emit(.missionsChanged($0))
       self?.emitNotificationIndicatorCountIfNeeded()
     }
+    missions?.missionListChanged = { [weak self] in self?.refreshMissionPauseCommands() }
+    missions?.pausesChanged = { [weak self] in
+      self?.refreshMissionPauseCommands()
+      Task { [weak self] in await self?.heldMessages.flushAll() }
+    }
     configureDispatchEvidence()
     // A remembered size equal to the config's size means "follow the config".
     // Builds that read the config size as 0 saved such sizes, so clear them here
@@ -1148,6 +1153,7 @@ final class WorktreeTerminalManager {
       }
     }
     emitNotificationIndicatorCountIfNeeded()
+    refreshMissionPauseCommands()
     if !agentRecords.stoppedAgents.isEmpty {
       emit(.stoppedAgentsChanged(agentRecords.stoppedAgents))
     }
@@ -1342,7 +1348,7 @@ final class WorktreeTerminalManager {
     }
     state.onLaunchedAgentEnded = { [weak self] surfaceID in
       guard let self else { return }
-      // A pointer that the agent never got is gone (A4b), not interrupted, as at a close.
+      // A Mission member keeps its work. Other undelivered task pointers are gone (A4b).
       heldMessages.targetAgentGone(surfaceID.uuidString)
       // Before the record ends: the settlement reads it after the completion window.
       if let agentID = agentRecords.agentID(surfaceID: surfaceID) {
@@ -1814,6 +1820,11 @@ final class WorktreeTerminalManager {
   }
 
   private static let previewBaselineFontSize: Float32 = 13
+
+  private func refreshMissionPauseCommands() {
+    guard let missions else { return }
+    emit(.missionPauseCommandsChanged(MissionPauseCommand.commands(in: missions)))
+  }
 
   private func emit(_ event: TerminalClient.Event) {
     guard eventCoalescer.shouldEmit(event) else { return }

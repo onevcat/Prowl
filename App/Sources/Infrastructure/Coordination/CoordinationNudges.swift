@@ -84,11 +84,14 @@ extension CoordinationStore {
       guard let step = obligation.step(after: end, hasNudge: hasNudge), step == .clear || counts && isSeen
       else { continue }
       do {
+        // A turn for a sibling is not an opportunity to act on a paused child's report.
+        guard try !holdsObligation(obligation, for: agent) else { continue }
         try save(obligation.record) {
           // The obligation can change while this write waits for a lock.
           let all = try self.obligations(of: agent, hasBackgroundWork: hasBackgroundWork)
           let current = all.first { $0.record == obligation.record && $0.version == obligation.version }
           guard let current, current.progress == obligation.progress,
+            try !self.holdsObligation(current, for: agent),
             current.step(after: end, hasNudge: current.hasNudge) == step
           else { return }
           // A failed commit must never publish a pointer.

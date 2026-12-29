@@ -166,6 +166,9 @@ extension AppFeature {
     case .agentEntryRemoved(let id):
       return .send(.repositories(.activeAgents(.agentEntryRemoved(id))))
 
+    case .missionPauseCommandsChanged(let commands):
+      return .send(.repositories(.activeAgents(.missionPauseCommandsChanged(commands))))
+
     case .stoppedAgentsChanged(let agents):
       let count = agents.count
       let activeAgents = state.repositories.activeAgents

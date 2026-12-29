@@ -104,6 +104,9 @@ final class CoordinationStore {
   let database: CoordinationDatabase
   let storage: WorkflowHistoryStorage
   private let bodies: URL
+  var pauses = MissionPauses()
+  var pausesChanged: () -> Void = {}
+  var missionListChanged: () -> Void = {}
   var didResumeGiver: ([String], String) -> Void = { _, _ in }
   var offerQuestion: (TaskNotice) -> Void = { _ in }
   /// The last check before a Mission uses a worktree. It runs in the same step as the registration.
@@ -144,6 +147,7 @@ final class CoordinationStore {
     bodies = directory.appending(path: "coordination-bodies")
     try storage.prepare(bodies)
     try database.migrate()
+    try restorePauses()
     try interruptPending()
     try dropHeldMessages()
     stoppedAgents = try retireLiveAgents()

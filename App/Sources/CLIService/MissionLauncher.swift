@@ -22,6 +22,8 @@ final class MissionLauncher {
     case first
     /// The member keeps its agent ID, and so its tasks and its inbox.
     case new(agentID: String)
+    /// Only the tree resume can replace a session that cannot continue. It gives no new task.
+    case recovery(agentID: String)
     /// The caller waits until the pane hosts the agent, and then moves the tasks.
     case resume(CLIProfileResume)
   }
@@ -52,6 +54,7 @@ final class MissionLauncher {
     let profile: AgentProfile
     let worktree: TabResolvedTarget
     var session = Session.first
+    var sourceMissionID: String?
     /// Evaluated after the preparation, because the open brief can change meanwhile.
     var task: (() throws -> (AgentDispatchStore.MissionTask, body: String))?
   }
@@ -70,7 +73,7 @@ final class MissionLauncher {
       var restartedID: String?
       switch request.session {
       case .first: break
-      case .new(let agentID): restartedID = agentID
+      case .new(let agentID), .recovery(let agentID): restartedID = agentID
       case .resume(let value): resume = value
       }
       // A session that continues has the card already.
@@ -91,13 +94,11 @@ final class MissionLauncher {
         throw CommandFailure(CLIErrorCode.timeout, "The command was cancelled before the member started.")
       }
 
-      try store.requirePlace(request.place)
+      try checkPreparedLaunch(request)
       if let (mission, body) = try request.task?() { task = try tasks.issue(mission, body: body) }
       if hasFirstText {
-        let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }
-        let wait = restartedID == nil ? Self.wait : Self.waitForOpenTasks
-        let texts = [isInSystemPrompt ? nil : card, pointer ?? (isInSystemPrompt ? nil : wait)]
-        launch.firstText = texts.compactMap(\.self).joined(separator: "\n\n---\n")
+        launch.firstText = firstText(
+          for: request, task: task, card: isInSystemPrompt ? nil : card, restarted: restartedID != nil)
       }
       let opened = try environment.launch(launch).get()
       prepared = nil
@@ -118,6 +119,28 @@ final class MissionLauncher {
       if let target { environment.rollback(target) }
       store.release(request.place, pendingWrites: tasks.pendingWrites)
       throw error
+    }
+  }
+
+  private func firstText(
+    for request: Request, task: AgentDispatchSnapshot?, card: String?, restarted: Bool
+  ) -> String {
+    if case .recovery = request.session, store.pauses.holds(request.mission.id) {
+      return "This Mission is paused. Do not work. End your turn and wait for Prowl."
+    }
+    let pointer = task.map { AgentDispatchPrompt.pointer(id: $0.record.id, isBrief: request.member.isLead) }
+    let wait = restarted ? Self.waitForOpenTasks : Self.wait
+    return [card, pointer ?? (card == nil ? nil : wait)].compactMap(\.self).joined(separator: "\n\n---\n")
+  }
+
+  /// A close can revoke the place during preparation. A pause still allows session recovery.
+  private func checkPreparedLaunch(_ request: Request) throws {
+    try store.requirePlace(request.place)
+    switch request.session {
+    case .first, .new:
+      try store.pauses.checkLaunch(in: request.mission.id)
+      if let source = request.sourceMissionID { try store.pauses.checkLaunch(in: source) }
+    case .resume, .recovery: break
     }
   }
 

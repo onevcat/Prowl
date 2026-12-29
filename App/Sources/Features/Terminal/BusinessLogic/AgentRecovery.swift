@@ -119,3 +119,27 @@ struct AgentRecovery: Equatable {
     return parts.joined(separator: " ")
   }
 }
+
+extension AgentRecovery {
+  /// A parent can have work from several children in the same digest. Keep the versions on hold,
+  /// not a rendered line: the person may decide one of them before delivery resumes.
+  func splitForDelivery(in store: CoordinationStore) throws -> (ready: Self, held: Self?) {
+    guard !store.pauses.isEmpty else { return (self, nil) }
+    func split<T>(_ entries: [T], held: (T) throws -> Bool) rethrows -> ([T], [T]) {
+      var ready: [T] = []
+      var waiting: [T] = []
+      for entry in entries {
+        if try held(entry) { waiting.append(entry) } else { ready.append(entry) }
+      }
+      return (ready, waiting)
+    }
+    let (lines, later) = try split(pointers) {
+      try $0.isTask ? store.holdsTask($0.id) : store.holdsInbox($0.id, for: owner)
+    }
+    let (owed, deferred) = try split(obligations) { try store.holdsObligation($0, for: owner) }
+    let (lost, waiting) = try split(interrupted) { try store.holdsTask($0.id) }
+    let ready = Self(owner: owner, pointers: lines, obligations: owed, interrupted: lost)
+    let held = Self(owner: owner, pointers: later, obligations: deferred, interrupted: waiting)
+    return (ready, held.eventCount == 0 ? nil : held)
+  }
+}

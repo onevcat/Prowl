@@ -28,9 +28,10 @@ extension PerformanceBenchmarks {
       )
       BenchmarkMeasurement.report(suite: "MirrorTranscriptLines", name: "replay", medians: medians)
       // The old reader is quadratic, so the gap grows with the input: about 5x at the 8 MB Debug
-      // size, far more at the 32 MB replay window that `make bench` uses.
+      // size, far more at the 32 MB replay window that `make bench` uses. A busy CI runner measured
+      // 2.8x, and a reader that is quadratic again would be near 1x.
       #expect(
-        BenchmarkMeasurement.ratio(medians) >= (BenchmarkMeasurement.isFullMode ? 20 : 3),
+        BenchmarkMeasurement.ratio(medians) >= (BenchmarkMeasurement.isFullMode ? 20 : 2),
         "the line reader was only \(BenchmarkMeasurement.ratio(medians))x the front-removing reader"
       )
     }

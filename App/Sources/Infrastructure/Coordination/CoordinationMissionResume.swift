@@ -96,8 +96,10 @@ extension CoordinationStore {
     // The person has nothing to do about it, and sees it in the result of the command.
     let agents = givers(of: items, startingWith: above).filter { $0 != Self.personID }
     let notices = agents.map { giver in
-      TaskNotice(
-        recipient: giver, item: InboxItem(id: UUID().uuidString, kind: .memberNewSession, sender: "Prowl", wake: true),
+      var item = InboxItem(id: UUID().uuidString, kind: .memberNewSession, sender: "Prowl", wake: true)
+      item.missionID = member.missionID
+      return TaskNotice(
+        recipient: giver, item: item,
         body: Self.newSessionText(member, tasks: items.filter { $0.binding?.task?.giverAgentID == giver }))
     }
     try send(notices, actor: Self.actor)
