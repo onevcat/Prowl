@@ -231,6 +231,34 @@ The parent agent answers a question of the lead. The data is the question receip
 [`prowl message --reply`](message.md). To pass the question up, use `prowl message --forward <question>`. The
 person answers in the app and not with this command.
 
+## `prowl mission close <id>`
+
+Closes a Mission and its panes, and releases its worktree. The caller is the agent that started the Mission, or the
+person. The lead cannot close its own Mission. A Mission that the person started can be closed only by the person.
+
+`data` has `mission`, `panes` (the IDs of the panes that closed) and `replayed`. `replayed` is `true` when the Mission
+was closed before. A child Mission closes on its own, before its parent.
+
+The command changes nothing and fails with `MISSION_OPEN_WORK` while the Mission has open work.
+`error.details.open_work` lists all of it, with these kinds:
+
+| `kind` | Meaning | Other fields |
+| --- | --- | --- |
+| `task` | A task of the Mission has no decision, also the brief | `id`, `assignment`, `submission` when it has a result |
+| `question` | A question of a member, or about a task of the Mission, has no answer | `id`, `member` when a member must answer |
+| `child` | A child Mission is not closed | `id` |
+| `workflow` | A workflow run of a member, or with a pane of the Mission, did not end | `id` |
+| `pane` | The close confirmation protects a pane | `id`, `reasons` as in [`worktree archive`](worktree.md), `member` when it is known |
+
+A shell pane that a member made belongs to the Mission here. Items that a member did not read and results that the
+person did not look at do not prevent the close.
+
+There is no `--force`. The person can close a Mission that has open work in the app. Prowl then cancels its open tasks
+and its workflow runs, withdraws its questions, and closes its child Missions too.
+
+When the person closes the Mission of an agent, with this command or in the app, the agent gets one inbox item of the
+kind `mission_closed`, which wakes it.
+
 ## `prowl mission card`
 
 Prints the rules and commands of the calling member again. `data` has `mission`, `member` and `text`.
@@ -247,7 +275,7 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `MISSION_NOT_PERMITTED` | The seat of the caller does not permit it, or the caller is not the parent |
 | `MISSION_BOUNDARY` | A member of a Mission made the pane that runs `start`, `assign` or `dismiss`, its member ended, an agent that is not the lead uses `report`, an agent that is not the parent uses `reply`, or Prowl did not confirm the resumed session there yet |
 | `MISSION_PARENT_NOT_DURABLE` | The calling agent has no record or no native session, so it cannot be a parent |
-| `MISSION_WORKTREE_IN_USE` | An open Mission holds the worktree, even when completed. Use `--new-worktree`, or have the person choose **Close Missions** in the app when archiving or deleting the worktree. This releases the worktree without removing it |
+| `MISSION_WORKTREE_IN_USE` | A Mission that is not closed holds the worktree, also when it is completed. Use `--new-worktree`, or close that Mission: its parent with `prowl mission close`, or the person with **Close Missions…** in the context menu of the worktree |
 | `MISSION_LIMIT` | The depth, the live members of the Mission (six) or those of the app are at the limit. A member that is gone does not count, and needs a free place to come back |
 | `MISSION_SEAT_NOT_FOUND` | The Mission has no such seat or member |
 | `MISSION_OPEN_WORK` | The member has open work, so it cannot be dismissed without `--force` |
@@ -255,6 +283,6 @@ Prints the rules and commands of the calling member again. `data` has `mission`,
 | `TARGET_NOT_UNIQUE` | The seat has more than one member that fits |
 | `AGENT_RESUME_UNSUPPORTED`, `AGENT_RESUME_REFUSED`, `AGENT_RESUME_FAILED` | `--resume` failed, as in `agents resume` |
 | `MISSION_BRIEF_OPEN` | The last brief has no decision |
-| `MISSION_OPEN_WORK` | The result cannot be sent or accepted: the Mission has open work |
+| `MISSION_OPEN_WORK` | The result cannot be sent or accepted, or the Mission cannot close: it has open work |
 | `MISSION_STATE_CONFLICT` | The state of the Mission or of the member does not permit it, a session would have nothing to do, the worktree was replaced, or a different request used the same ID |
 | `MISSION_FAILED` | The store cannot be read, or this is a second instance of Prowl |

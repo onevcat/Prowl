@@ -151,11 +151,11 @@ struct MissionStoreTests {
     #expect(try store.missions(using: PathPolicy.trimmingTrailingSlashes(worktree.id)).map(\.id) == ["m1"])
     for state in [MissionState.starting, .running, .interrupted, .completed] {
       try store.database.run("UPDATE missions SET state = ?", [state.rawValue])
-      #expect(throws: MissionRefusal.worktreeInUse(["m1"])) {
+      #expect(throws: MissionRefusal.worktreeInUse(try store.openMissions())) {
         try store.registerMission(registration("m2", worktree))
       }
     }
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     #expect(try store.missions(using: worktree.id).isEmpty)
     _ = try store.registerMission(registration("m2", worktree))
   }
@@ -187,7 +187,7 @@ struct MissionStoreTests {
     let worktree = try makeWorktree("one")
     let old = try store.registerMission(registration("m1", worktree)).mission.worktree
     #expect(try store.mission(id: "m1")?.worktree == old)
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     try FileManager.default.removeItem(at: #require(worktree.location.localURL))
     _ = try makeWorktree("one", created: Date(timeIntervalSince1970: 1_000))
     let new = try store.registerMission(registration("m2", worktree)).mission.worktree
@@ -410,11 +410,11 @@ struct MissionStoreTests {
     try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", pane) }
     try launch(registration("m2", makeWorktree("two"), parent: .agent(agentID: "a0")), in: store) { ("a1", UUID()) }
     let waiting = try store.reserve([.member(seat: "dev")], in: "m1")[0]
-    #expect(throws: MissionRefusal.openChildren(["m2"])) { try store.closeMission(id: "m1", actor: "app") }
-    #expect(throws: MissionRefusal.notFound) { try store.closeMission(id: "none", actor: "app") }
-    try store.closeMission(id: "m2", actor: "app")
-    try store.closeMission(id: "m1", actor: "pane:x")
-    try store.closeMission(id: "m1", actor: "pane:x")
+    #expect(throws: MissionRefusal.openChildren(["m2"])) { try store.closeMissions(["m1"], actor: "app") }
+    #expect(throws: MissionRefusal.notFound) { try store.closeMissions(["none"], actor: "app") }
+    try store.closeMissions(["m2"], actor: "app")
+    try store.closeMissions(["m1"], actor: "pane:x")
+    try store.closeMissions(["m1"], actor: "pane:x")
     #expect(try livePlaces(store) == 0)
     #expect(throws: MissionRefusal.launchEnded) { try store.bind(waiting, to: UUID(), agentID: "a2") }
     store.release(waiting, pendingWrites: writes)
@@ -438,7 +438,7 @@ struct MissionStoreTests {
     defer { cleanUp() }
     let store = try CoordinationStore(baseDirectory: root)
     let lead = try #require(try store.registerMission(registration("m1", makeWorktree("one"))).lead)
-    try store.closeMission(id: "m1", actor: "app")
+    try store.closeMissions(["m1"], actor: "app")
     #expect(throws: MissionRefusal.launchEnded) { try store.bind(lead, to: UUID(), agentID: "a0") }
     store.release(lead, pendingWrites: writes)
     #expect(try store.mission(id: "m1")?.state == .closed)
@@ -534,7 +534,7 @@ struct MissionStoreTests {
     #expect(commands(store).map(\.id) == ["mission.pause.all"])
     try launch(registration("m1", makeWorktree("one")), in: store) { ("a0", UUID()) }
     try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
-    try store.closeMission(id: "m2", actor: "person")
+    try store.closeMissions(["m2"], actor: "person")
     try store.setPaused(true, missionID: "m1")
     try store.setPaused(true)
     #expect(commands(store).map(\.id) == ["mission.continue.all", "mission.continue.one.m1"])
@@ -612,7 +612,7 @@ struct MissionStoreTests {
     #expect(throws: MissionRefusal.paused("m1")) { try store.reserve([.pane(detail: "run")], in: "m1") }
     #expect(throws: MissionRefusal.paused("m1")) { try store.checkStart(parent: .agent(agentID: "a0")) }
     #expect(try livePlaces(store) == 1)
-    try store.closeMission(id: "m1", actor: "person")
+    try store.closeMissions(["m1"], actor: "person")
     #expect(try store.openMissions().isEmpty)
   }
 
@@ -626,7 +626,7 @@ struct MissionStoreTests {
     try launch(registration("m1", worktree), in: store) { ("a0", pane) }
     try launch(registration("m2", makeWorktree("two")), in: store) { ("a1", UUID()) }
     _ = try store.reserve([.member(seat: "dev")], in: "m1")
-    try store.closeMission(id: "m2", actor: "app")
+    try store.closeMissions(["m2"], actor: "app")
 
     let all = try #require(await run(.status(id: nil), store).data).decode(as: MissionStatusPayload.self)
     let mission = try #require(all.missions.first)

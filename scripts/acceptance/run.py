@@ -399,12 +399,26 @@ def stops(scenario):
     return result | {name: name for name in scenario.get("deliveryStops", [])}
 
 
+def merged_stops(scenario):
+    """The names of the same stop. `MissionReplay` stops at the end of a step, so the last event of the step stands
+    for the others."""
+    # In these scenarios the event also selects a merge before or after the restart.
+    if scenario.get("trace") != "mission" or "mergeAfterRestart" in scenario:
+        return {}
+    names, merged = iter(stops(scenario)), {}
+    for events in mission_effects(scenario["steps"]):
+        *others, last = [next(names) for _ in events] or [None]
+        merged |= dict.fromkeys(others, last)
+    return merged
+
+
 def variants(scenario, every=False):
     """The daily pack also restarts at each distinct recovery point."""
     points = stops(scenario)
     selected = scenario.get("restarts", {})
     if every:
-        selected = (name for name in points if name not in scenario.get("coveredBy", {}))
+        covered = scenario.get("coveredBy", {}) | merged_stops(scenario)
+        selected = (name for name in points if name not in covered)
     return {None: None} | {name: points[name] for name in selected}
 
 
@@ -1878,10 +1892,14 @@ def mission_effects(steps):
         elif op == "limit":
             require(tasks[args[0]] == "completed", args)
             questions.add(args[1])
+        elif op == "close-mission":
+            require(completed and args, args)
+            events.append(["mission.closed", "mission"])
         elif op in ("refuse-accept", "stale", "abandon"):
             require(tasks[args[0]] == ("completed" if op == "refuse-accept" else "pending"), (op, args))
         else:
-            require(op in BOUNDARY_STEPS or op in ("end", "message", "read", "refused", "tell", "stays") and args
+            require(op in BOUNDARY_STEPS or op == "archive"
+                    or op in ("end", "message", "read", "refused", "refuse-close", "tell", "stays") and args
                     or op == "type" and args == ["lead"], (op, args))
         yield events
 
@@ -1892,6 +1910,8 @@ def validate_mission(case):
         require(set(case["mergeAfterRestart"]) <= variants(case, every=True).keys(), case)
     events = [event for step in mission_effects(case["steps"]) for event in step]
     require(events == case["events"], events)
+    # Nothing changes in a closed Mission, so it has no summary.
+    require(("summary" in case) == (events[-1] != ["mission.closed", "mission"]), "A summary is for an open Mission")
 
 
 class MissionReplay(InboxCommands):
@@ -2258,6 +2278,12 @@ class MissionReplay(InboxCommands):
             error = self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
                                  error="MISSION_OPEN_WORK")
             self.check_open_work(error["details"]["open_work"], work)
+        elif op == "refuse-close":
+            role, *work = args
+            panes = self.app.run("list")["items"]
+            error = self.command(role, ["refusal", "mission", "close", self.mission], error="MISSION_OPEN_WORK")
+            self.check_open_work(error["details"]["open_work"], work)
+            require(len(self.app.run("list")["items"]) == len(panes), "A refused close changed a pane")
         elif op == "stale":
             alias, = args
             self.command(self.senders[alias], ["refusal", "task", "accept", *self.version(alias)],
@@ -2332,12 +2358,33 @@ class MissionReplay(InboxCommands):
             require(item["id"] == pending, item)
             self.ask("lead", "", "task", "accept", brief, "--assignment", "1", "--submission", "1")
 
+    def close(self, role):
+        """The panes of the members close, and all other panes stay."""
+        members = {member["pane_id"] for member in self.status()["members"]}
+        # The close protects a pane for 10 seconds after an input, and `end` is an input.
+        sent = [moment for name, moment in self.last_send.items() if self.panes[name] in members]
+        time.sleep(max(0, max(sent, default=0) + 10.5 - time.monotonic()))
+        others = {item["pane"]["id"] for item in self.app.run("list")["items"]} - members
+        result = self.ask(role, "", "mission", "close", self.mission)
+        require(set(result["panes"]) == members and not result["replayed"], result)
+        wait_for("The panes of the Mission did not close", lambda: {
+            item["pane"]["id"] for item in self.app.run("list")["items"]} == others)
+        again = self.ask(role, "", "mission", "close", self.mission)
+        require(again["replayed"] and not again["panes"], again)
+        mission = self.status()
+        require(mission["state"] == "closed" and all(m["state"] == "gone" for m in mission["members"]), mission)
+
     def action(self, op, *args):
         if op in ("pause", "queue-task", "continue", "paused-child"):
             self.pause_action(op, *args)
         elif op in ("ask", "reply", "forward", "limit"):
             self.question(op, *args)
-        elif op in ("refused", "refuse-accept", "stale", "abandon"):
+        elif op == "close-mission":
+            self.close(*args)
+        elif op == "archive":
+            # The closed Mission does not hold its worktree.
+            self.app.run("worktree", "archive", self.status()["worktree"]["path"])
+        elif op in ("refused", "refuse-accept", "refuse-close", "stale", "abandon"):
             self.refusal(op, *args)
         elif op == "end":
             self.end_turn(*args)
@@ -2533,13 +2580,13 @@ class MissionReplay(InboxCommands):
             self.end_turns()
 
             def summary():
-                found = self.status()["summary"]
-                return [found["state"], found["reason"]]
+                found = self.status().get("summary")
+                return found and [found["state"], found["reason"]]
 
             try:
-                wait_for("The summary did not settle", lambda: summary() == self.case["summary"])
+                wait_for("The summary did not settle", lambda: summary() == self.case.get("summary"))
             except TimeoutError:
-                require(False, (summary(), self.case["summary"]))
+                require(False, (summary(), self.case.get("summary")))
         if merge and not deferred:
             merged_worktree.check(self, merge, wait_for, require)
         before, log = self.status(), self.log()
@@ -2553,15 +2600,18 @@ class MissionReplay(InboxCommands):
         require(not self.app.run("agents")["agents"], "A stub survived restart")
         after = self.status()
         require(before.get("pause") == after.get("pause"), (before, after))
-        require(after["state"] == ("completed" if before["state"] == "completed" else "interrupted"), after)
+        require(after["state"] == (before["state"] if before["state"] in ("completed", "closed") else "interrupted"), after)
         away = {member["name"]: "dismissed" if member["state"] == "dismissed" else "gone" for member in before["members"]}
         require({member["name"]: member["state"] for member in after["members"]} == away, after)
         expected = [dict(task, state="interrupted") if task["state"] == "pending" else task for task in before["tasks"]]
         require(after["tasks"] == expected, (after, expected))
         require(self.log()[:len(log)] == log, (self.log(), log))
         require(after["needs_you"] == before["needs_you"], (after, before))
-        state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
-        require(after["summary"]["state"] == state, after)
+        if after["state"] == "closed":
+            require("summary" not in after and not after["needs_you"], after)
+        else:
+            state = "needs_you" if after["needs_you"] else "completed" if after["state"] == "completed" else "problem"
+            require(after["summary"]["state"] == state, after)
         self.check_person()
         if merge and deferred:
             merged_worktree.check(self, merge, wait_for, require)
@@ -2802,6 +2852,9 @@ def run_pack(bundle, names, export_window=None, shard=None, every=False):
         tag = f"[shard {index}/{count}] "
         names = shards.assign(plan(names, every), count, every=every)[index]
         print(f"{tag}{', '.join(names)}", flush=True)
+    for name in names if every else ():
+        for event, stop in merged_stops(load_scenario(name)).items():
+            print(f"{tag}{run_label(name, event)}: the same stop as {stop}", flush=True)
     failed = []
     facts = Counter()
     with tempfile.TemporaryDirectory(dir=output) as build:
@@ -2884,8 +2937,8 @@ if __name__ == "__main__":
     names = scenario_names()
     require({"delivery-states", "two-workers", "message-states", "task-and-workflow", "two-tasks", "adjudicate",
              "resume", "inbox-states", "questions", "nudges", "adhoc-mission", "manual-start", "reports",
-             "forced-result", "boundaries", "member-sessions", "merged-while-working", "pause"}.issubset(names),
-            "Missing required scenarios")
+             "forced-result", "boundaries", "member-sessions", "merged-while-working",
+             "close-reopen", "pause"}.issubset(names), "Missing required scenarios")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     selection = parser.add_mutually_exclusive_group()

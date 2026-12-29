@@ -441,40 +441,13 @@ final class CoordinationStore {
     answer: ReturnAnswer? = nil
   ) throws {
     let record = change.snapshot.record
-    guard let binding = change.snapshot.binding, let task = binding.task else { throw Failure.invalidRecord }
-    guard let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8) else {
-      throw Failure.invalidRecord
-    }
+    guard let task = change.snapshot.binding?.task else { throw Failure.invalidRecord }
     var withdrawals: [TaskNotice] = []
     var replies: [TaskNotice] = []
     let noticeFile = UUID().uuidString
     let answerFile = UUID().uuidString
     func commit() throws {
-      let detail: String
-      let body: String
-      let time: Date
-      switch record {
-      case .pending:
-        (detail, body, time) = ("", "", task.assignedAt ?? Date())
-      case .completed(_, let outcome, _, _, let completed):
-        guard let current = task.current else { throw Failure.invalidRecord }
-        (detail, body, time) = (outcome.rawValue, current.body, completed)
-      case .abandoned(_, _, let cancelled, _):
-        guard let name = change.body?.name else { throw Failure.invalidRecord }
-        (detail, body, time) = ("", name, cancelled)
-      default: throw Failure.invalidRecord
-      }
-      try database.run(
-        """
-        UPDATE dispatches SET binding = ?, state = ?, changed = ?, detail = ?, body = ?
-        WHERE id = ? AND state = ?
-        """,
-        [
-          encoded, record.state.rawValue, String(time.timeIntervalSinceReferenceDate), detail, body,
-          record.id, previous.rawValue,
-        ])
-      try requireChange()
-      try event("dispatch." + change.kind, id: record.id, actor: actor)
+      try saveTaskChange(change, from: previous, actor: actor)
       if change.kind == "accepted", task.isBrief == true, let mission = task.mission {
         try advanceMission(mission, .accepted, actor: actor)
       }
@@ -501,6 +474,39 @@ final class CoordinationStore {
       try saveAnswer()
     }
     (withdrawals + replies).forEach(offerQuestion)
+  }
+
+  /// Runs in the transaction of the change. The file of its body must exist.
+  func saveTaskChange(_ change: TaskChange, from previous: DispatchRecordState, actor: String) throws {
+    let record = change.snapshot.record
+    guard let binding = change.snapshot.binding, let task = binding.task,
+      let encoded = String(data: try JSONEncoder().encode(binding), encoding: .utf8)
+    else { throw Failure.invalidRecord }
+    let detail: String
+    let body: String
+    let time: Date
+    switch record {
+    case .pending:
+      (detail, body, time) = ("", "", task.assignedAt ?? Date())
+    case .completed(_, let outcome, _, _, let completed):
+      guard let current = task.current else { throw Failure.invalidRecord }
+      (detail, body, time) = (outcome.rawValue, current.body, completed)
+    case .abandoned(_, _, let cancelled, _):
+      guard let name = change.body?.name else { throw Failure.invalidRecord }
+      (detail, body, time) = ("", name, cancelled)
+    default: throw Failure.invalidRecord
+    }
+    try database.run(
+      """
+      UPDATE dispatches SET binding = ?, state = ?, changed = ?, detail = ?, body = ?
+      WHERE id = ? AND state = ?
+      """,
+      [
+        encoded, record.state.rawValue, String(time.timeIntervalSinceReferenceDate), detail, body,
+        record.id, previous.rawValue,
+      ])
+    try requireChange()
+    try event("dispatch." + change.kind, id: record.id, actor: actor)
   }
 
   func dispatch(id: String) throws -> AgentDispatchSnapshot? {

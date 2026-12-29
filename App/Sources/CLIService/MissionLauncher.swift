@@ -91,6 +91,7 @@ final class MissionLauncher {
         throw CommandFailure(CLIErrorCode.timeout, "The command was cancelled before the member started.")
       }
 
+      try store.requirePlace(request.place)
       // The person can pause while the profile is being prepared.
       switch request.session {
       case .first:

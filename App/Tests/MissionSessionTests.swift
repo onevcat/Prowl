@@ -282,6 +282,20 @@ struct MissionSessionTests {
     #expect(!line.contains("agents --gone"))
   }
 
+  /// The task of the member settles a moment after its pane closes, and the lead waits for that too.
+  @Test func aLeadThatComesBackFirstStillLearnsOfTheInterruptedTask() async throws {
+    let setup = try await makeTeam()
+    let team = setup.team
+    let task = try await team.assignTask("dev", "One", from: setup.lead)
+    team.close(setup.lead)
+    let lead = try #require(try agent(of: "lead", in: setup))
+    while team.dispatches.isSettlingLoss(agentID: lead) { try await Task.sleep(for: .milliseconds(5)) }
+    team.close(try team.pane(of: "dev-1", in: setup.mission))
+    _ = try await team.reopen("lead", .resume, mission: setup.mission, from: setup.parent)
+    let line = try #require(team.typed.last?.line)
+    #expect(line.contains("Interrupted task \(task)") && line.contains("prowl mission assign dev-1 --resume"))
+  }
+
   /// The same work for a member and for an agent outside the open Mission. The first try meets a draft.
   @Test(arguments: [true, false])
   func onlyAMemberReadsItsMessagesBeforeItsTasks(isMember: Bool) async throws {

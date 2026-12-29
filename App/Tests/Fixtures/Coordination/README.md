@@ -38,7 +38,7 @@ The runners resolve each alias to the ID returned at runtime. Do not put dates, 
 | `events` | Pairs of event kind and alias in commit order. Dispatch events omit the prefix. Message events keep `message.`. |
 | `restarts` | Points where the real app also quits and starts again, each with its reason. A point is an event such as `returned x`. A repeated event has a number: `completed x 2`. `inbox-states` adds the points in `deliveryStops`. The Swift harness ignores this field and quits after every event. |
 | `recorded` | Only in a recording: the commands that each agent sent, in order, and the ends of its turns. The runners ignore it. `record.py compare` shows how two recordings differ. |
-| `summary` | Only in a `mission` trace: the state and the line of `prowl mission status` after the last step, when each agent ended its turn. |
+| `summary` | Only in a `mission` trace: the state and the line of `prowl mission status` after the last step, when each agent ended its turn. Absent when the Mission is closed then. |
 | `receipts` | Final summary by task alias, checked against the dispatch ID and worker pane. |
 
 A trigger can write at most one event. A worker receiving a dispatch must first
@@ -101,7 +101,8 @@ original app's preferences domain in use.
 
 Run `make test` for the in-process harness and `make acceptance` for real panes.
 The in-process harness also runs once per nonempty event prefix. The real app runs only the prefixes in
-`restarts`, or all of them with `--all`. Restart reads the
+`restarts`, or all of them with `--all`. The events of one step in a `mission` trace are the same stop, so
+`--all` runs it once, with the name of the last event. Restart reads the
 same database with no live workers. A completed receipt survives unchanged and
 a pending dispatch produces one interruption. A task that was already interrupted keeps its
 cause and writes no event. Each inline message still held at quit
@@ -131,6 +132,7 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 - `forced-result` sends a result with open work, and gives new work after a result.
 - `boundaries` tries commands from inside and outside of the team.
 - `member-sessions` closes the panes of a member and of the lead, and gives them a session again.
+- `close-reopen` closes a team. Reopen comes with the next part of B3a.
 
 | Step | Meaning |
 | --- | --- |
@@ -155,6 +157,9 @@ agent. A second role is an agent in no Mission. The members are new panes, and `
 | `["force", brief, item…]`, `["refuse-accept", brief, item…]` | The same list for a forced report, and for its accept. |
 | `["limit", alias, question]` | The third return of the lead asks its parent and changes nothing. |
 | `["stale", brief]` | The parent accepts a result that new work made void. Prowl refuses it. |
+| `["refuse-close", caller, item…]` | The caller tries `mission close`. Prowl refuses it with this open work, for example `pane lead` for an agent in a turn. No pane closes. |
+| `["close-mission", caller]` | The Mission closes. The panes of its members close, and all other panes stay. |
+| `["archive"]` | The worktree of the closed Mission can be archived. |
 | `["abandon", alias, role]` | An agent that did not give the task tries `agents dispatch-abandon`. |
 
 A member ends its turn after `done`. A task is read at once after each delivery, and so is each line to the parent

@@ -695,6 +695,14 @@ final class AgentDispatchStore {
     return .init(snapshot: change.snapshot, replayed: false)
   }
 
+  /// Closes the Missions in the store and shows the end of their tasks.
+  func closeMissions(_ ids: [String], by closer: MissionParent, actor: String) throws {
+    var closure = MissionClosure()
+    try persist { closure = try $0.closeMissions(ids, by: closer, actor: actor) }
+    for snapshot in closure.cancelled { adopt(snapshot) }
+    closure.notices.forEach(offerNotice)
+  }
+
   /// Shows a task change that the store saved.
   private func adopt(_ snapshot: AgentDispatchSnapshot, prompt: String? = nil) {
     let id = snapshot.record.id
@@ -1198,11 +1206,14 @@ final class AgentDispatchStore {
     return result
   }
 
-  /// True while a dispatch that the agent lost is not settled yet: its completion window is open, or the store
-  /// tries again. False after the last try, so a failing store does not hold a resume.
+  /// True while a lost dispatch that the agent held or gave is not settled yet: its completion window is open, or the
+  /// store tries again. The digest of a giver that comes back has only the settled ones. False after the
+  /// last try, so a failing store does not hold a resume.
   func isSettlingLoss(agentID: String) -> Bool {
     entries.contains { id, entry in
-      guard entry.snapshot.record.state == .pending, entry.snapshot.binding?.agentID == agentID else { return false }
+      guard entry.snapshot.record.state == .pending, let binding = entry.snapshot.binding,
+        binding.agentID == agentID || binding.task?.giverAgentID == agentID
+      else { return false }
       if deferred[id]?.retry != nil { return true }
       switch candidates[id]?.kind {
       case .gone, .lost: return true
