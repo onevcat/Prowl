@@ -403,6 +403,67 @@ extension GateAttemptTests {
     #expect(try store.pauseStatus(of: record)?.waitingInbox == nil)
   }
 
+  /// Only the person can answer the prompt or choose Retry, so each stop of the workflow is one item.
+  @Test(arguments: ["needs_input", "turn_failed"])
+  func eachStopOfAGateIsOneItemForThePerson(reason: String) async throws {
+    let store = team.store
+    #expect(await answer(first) == nil)
+    let gate = try #require(try store.latestGate(first))
+    let id = UUID()
+    let isPrompt = reason == "needs_input"
+    func save(isStopped: Bool, gate: GateAttempt? = nil) throws {
+      let attention = WorkflowRunRecord.Attention(
+        reason: reason, message: "reviewer (Codex) stopped.", actions: isPrompt ? [.focusPane] : [.focusPane, .retry],
+        step: "review", role: "reviewer", ordinal: 1, issues: nil)
+      try store.saveWorkflowRun(
+        WorkflowHistoryIndex(
+          id: id, name: "Review", worktreeID: "tree", root: "/project",
+          status: .init(
+            state: isStopped ? "needs_attention" : "running", step: "review", dependent: nil,
+            attention: isStopped ? attention : nil),
+          startedAt: Date(), updatedAt: Date(), finishedAt: nil, directory: "missing", sourcePaneID: dev,
+          participants: [:], sessions: [:]), gate: gate)
+    }
+    try save(isStopped: false, gate: gate)
+    let launch = try #require(
+      try store.reserve(
+        MissionWorkflowPane(runID: id, role: "reviewer"),
+        startedBy: PaneMaker(surfaceID: dev, agentID: team.agentID(dev))))
+    let reviewer = UUID()
+    try store.bind(launch, to: reviewer, agentID: nil)
+    let list = NeedsYouList(store: store)
+    var new: [String] = []
+    list.changed = { new += $1.map(\.id) }
+    list.refresh()
+    #expect(list.items.isEmpty)
+    // The person paused all Missions, so the reminder waits for the end of the pause.
+    try store.setPaused(true)
+    try save(isStopped: true)
+    list.refresh()
+    let item = try #require(list.items.first)
+    #expect(list.items.count == 1 && new.isEmpty)
+    #expect(item.kind == .gate(gate.workflow, isPrompt: isPrompt) && item.answers.isEmpty)
+    #expect(item.surfaceID == reviewer && item.agentID == team.agentID(dev) && item.missionID == mission)
+    #expect(item.text.contains("reviewer (Codex) stopped.") && item.text.contains("Retry") != isPrompt)
+    try store.setPaused(false)
+    // A Retry that changes nothing saves the same state again.
+    for _ in 1...2 {
+      try save(isStopped: true)
+      list.refresh()
+    }
+    #expect(new == [item.id])
+    #expect(try store.needsYouWithoutText(in: mission).isEmpty)
+    try save(isStopped: false)
+    list.refresh()
+    #expect(list.items.isEmpty)
+    try save(isStopped: true)
+    list.refresh()
+    #expect(new.count == 2 && list.items.map(\.id) == [new[1]] && new[1] != item.id)
+    try store.finishGate(gate, outcome: .interrupted)
+    list.refresh()
+    #expect(list.items.isEmpty && new.count == 2)
+  }
+
   @Test func refusalIncludesTheReasonAndRequiresAnExplanationToAccept() async throws {
     let store = team.store
     try store.database.run(

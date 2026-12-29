@@ -49,6 +49,93 @@ struct MissionWakeTests {
     #expect(!team.store.pauses.holds(mission))
   }
 
+  /// The pause of all Missions holds the reminder. The automatic one is its reason.
+  @Test(arguments: [false, true])
+  func anAutomaticPauseIsOneItemForThePerson(isHeld: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    let lead = try #require(team.agentID(try team.pane(of: "lead", in: mission)))
+    let message = InboxItem(id: "message", kind: .message, sender: "Codex", senderAgentID: "outside", wake: true)
+    try team.store.insertInbox(message, for: lead, name: "", actor: "app")
+    let list = NeedsYouList(store: team.store)
+    var new: [String] = []
+    list.changed = { new += $1.map(\.id) }
+    list.refresh()
+    let first = Date.now.addingTimeInterval(-130)
+    try team.store.recordWake(in: mission, obligations: ["gone"], agent: lead, at: first)
+    for _ in 1...18 { try team.store.recordWake(in: mission, obligations: ["gone"], agent: lead, at: .now) }
+    list.refresh()
+    #expect(list.items.isEmpty)
+    if isHeld { try team.store.setPaused(true) }
+    try team.store.recordWake(in: mission, obligations: ["message"], agent: lead, at: .now)
+    list.refresh()
+    let item = try #require(list.items.first)
+    #expect(item.kind == .paused && item.agentID == lead && item.missionID == mission)
+    #expect(item.text.contains("20 times in 3 minutes") && item.text.contains("“Codex” woke “lead”"))
+    #expect(new == (isHeld ? [] : [item.id]))
+    try team.store.setPaused(false)
+    for _ in 1...2 { list.refresh() }
+    #expect(new == [item.id])
+
+    let answer = try #require(NeedsYouDecision(.continueMission, to: item, text: ""))
+    #expect(!item.takesText && item.answers == [.continueMission])
+    #expect(await list.answer(answer) == nil)
+    #expect(!team.store.pauses.holds(mission))
+    list.refresh()
+    #expect(list.items.isEmpty)
+    // The pause of the person is no item, and a late click does not end it.
+    try team.store.setPaused(true, missionID: mission)
+    list.refresh()
+    #expect(list.items.isEmpty && new.count == 1)
+    #expect(await list.answer(answer) == .changed)
+    #expect(team.store.pauses.holds(mission))
+  }
+
+  @Test(arguments: [false, true])
+  func aReopenShowsTheAutomaticPauseAgainWithNoReminder(isRestarted: Bool) async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person).mission.id
+    for _ in 1...20 { try team.store.recordWake(in: mission, obligations: ["item"], at: .now) }
+    let item = try #require(try team.store.needsYou().first)
+    var list = NeedsYouList(store: team.store)
+    list.refresh()
+    _ = try await team.run(.close(id: mission), from: team.person).get(MissionClosePayload.self)
+    if isRestarted {
+      try team.restart()
+      list = NeedsYouList(store: team.store)
+    }
+    var new = 0
+    list.changed = { new += $1.count }
+    list.refresh()
+    #expect(list.items.isEmpty)
+    _ = try await team.run(.reopen(id: mission), from: team.person).get(MissionReopenPayload.self)
+    list.refresh()
+    #expect(list.items == [item] && new == 0)
+  }
+
+  /// An old record has no agent, and the sender can be gone.
+  @Test func theReasonOfAPauseNamesOnlyWhatProwlKnows() async throws {
+    let team = try MissionTeamFixture()
+    let mission = try await team.start(from: team.person, brief: "Work").mission.id
+    let lead = try #require(team.agentID(try team.pane(of: "lead", in: mission)))
+    let brief = try #require(try team.tasks(mission).first?.id)
+    try team.store.insertInbox(
+      InboxItem(id: "notice", kind: .reminder, sender: "Prowl", wake: true), for: lead, name: "", actor: "app")
+    let texts: [(agent: String?, obligation: String, text: String?)] = [
+      (nil, brief, nil), (lead, "gone", "it woke “lead”"), (lead, "notice", "Prowl woke “lead”"),
+      (lead, brief, "you woke “lead”"),
+    ]
+    for (agent, obligation, text) in texts {
+      for _ in 1...20 {
+        try team.store.recordWake(in: mission, obligations: [obligation], agent: agent, at: .now)
+      }
+      let item = try #require(try team.store.needsYou().first { $0.kind == .paused })
+      #expect(item.text.contains("20 times in 1 minute without"))
+      #expect(text.map(item.text.contains) ?? !item.text.contains("The last time"))
+      try team.store.setPaused(false, missionID: mission)
+    }
+  }
+
   @Test(arguments: [3_599.0, 3_600.0, 3_601.0])
   func onlyWakesWithinAnHourCount(seconds: Double) async throws {
     let team = try MissionTeamFixture()

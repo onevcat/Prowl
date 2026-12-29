@@ -371,7 +371,7 @@ extension CoordinationStore {
   }
 
   /// Keep the window in the Mission row. A wake and the pause it causes commit together.
-  func recordWake(in id: String, obligations: [String], at time: Date) throws {
+  func recordWake(in id: String, obligations: [String], agent: String? = nil, at time: Date) throws {
     guard !pauses.automatic.contains(id), !obligations.isEmpty else { return }
     var pausesNow = false
     var notice: TaskNotice?
@@ -380,7 +380,7 @@ extension CoordinationStore {
       guard let mission = try mission(id: id), mission.state != .closed else { return }
       try updateBody(of: id) { body in
         var wakes = body.wakes ?? MissionWakes()
-        pausesNow = wakes.append(obligations, at: time)
+        pausesNow = wakes.append(obligations, agent: agent, at: time)
         body.wakes = wakes
       }
       guard pausesNow else { return }
@@ -397,6 +397,11 @@ extension CoordinationStore {
       pausesChanged()
       if let notice { offerQuestion(notice) }
     }
+  }
+
+  func wakes(in id: String) throws -> [MissionWakes.Wake] {
+    guard let row = try database.run("SELECT body FROM missions WHERE id = ?", [id]).first else { return [] }
+    return try JSONDecoder().decode(MissionBody.self, from: Data(row[0].utf8)).wakes?.recent ?? []
   }
 
   /// Part of the transaction that changed the task or resolved the question. A restart is not progress.

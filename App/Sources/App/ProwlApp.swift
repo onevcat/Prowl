@@ -554,6 +554,9 @@ struct ProwlApp: App {
       agentPane: { agentID in
         terminalManager.pane(ofAgent: agentID)
       },
+      openPane: { surfaceID in
+        terminalManager.pane(at: surfaceID)
+      },
       markMissionSeen: { missionID in
         terminalManager.missionList.markSeen(missionID)
       },

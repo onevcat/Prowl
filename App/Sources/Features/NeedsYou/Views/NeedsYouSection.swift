@@ -27,6 +27,7 @@ struct NeedsYouSection: View {
             }),
           failure: store.failures[item.version],
           isLost: store.state.isLost(item),
+          isRenewed: store.renewed.contains(item.version),
           isConfirming: store.confirming.contains(item.version),
           isPinned: isPinned,
           onEdit: onEdit,
@@ -50,6 +51,8 @@ private struct NeedsYouRow: View {
   @Binding var draft: String
   let failure: NeedsYouFailure?
   let isLost: Bool
+  /// The text of the person is about an older version of the item.
+  let isRenewed: Bool
   /// The person clicked "Cancel Task", and the row asks again.
   let isConfirming: Bool
   let isPinned: Bool
@@ -71,7 +74,7 @@ private struct NeedsYouRow: View {
         Text(item.time, format: .relative(presentation: .named))
           .font(.caption)
           .foregroundStyle(.secondary)
-        if item.agentID != nil {
+        if item.agentID != nil, !item.isInPane {
           Button("Open Pane", systemImage: "arrow.up.forward.square", action: onOpenPane)
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
@@ -98,6 +101,7 @@ private struct NeedsYouRow: View {
 
   @ViewBuilder
   private var answer: some View {
+    if isRenewed { warning(item.renewal) }
     if item.takesText { textField }
     if let failure { warning(failure.message) }
     if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
@@ -123,6 +127,12 @@ private struct NeedsYouRow: View {
   private var answers: some View {
     HStack {
       Spacer(minLength: 0)
+      if item.isInPane {
+        Button("Open Pane", action: onOpenPane)
+          .buttonStyle(.borderedProminent)
+          .help("Go to the pane that waits for you")
+          .accessibilityIdentifier("needs-you-open-pane")
+      }
       ForEach(item.answers, id: \.self) { answer in
         button(answer)
           .disabled(!canSend(answer))
@@ -174,12 +184,13 @@ private struct NeedsYouRow: View {
     switch item.kind {
     case .question(.judgment): "Your answer"
     case .question(.approval): "Add a condition or a reason (optional)"
-    case .question(.returnLimit), .result, .leadGone:
+    case .question(.returnLimit), .result:
       if item.attempt != nil && item.answers.contains(.accept) {
         "What must change, or why you accept this version"
       } else {
         "What must change (for Return)"
       }
+    case .leadGone, .gate, .paused: ""
     }
   }
 }
@@ -252,6 +263,7 @@ extension NeedsYouAnswer {
     case .return: "Return"
     case .cancel: "Cancel Task"
     case .recover(let recovery): "\(recovery.label)"
+    case .continueMission: "Continue Mission"
     }
   }
 
@@ -264,6 +276,7 @@ extension NeedsYouAnswer {
     case .return: "Send the task back with your text as the reason"
     case .cancel: "End the task without a result"
     case .recover(let recovery): "\(recovery.help)"
+    case .continueMission: "End the pause, so Prowl wakes the agents again"
     }
   }
 }

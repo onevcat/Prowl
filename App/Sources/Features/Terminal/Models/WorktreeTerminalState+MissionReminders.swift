@@ -88,17 +88,25 @@ extension WorktreeTerminalState {
   private func remindOfPrompt(
     title: String, body: String, surfaceID: UUID, at date: Date, workflowRunID: UUID? = nil
   ) {
+    let id = UUID()
+    guard takePromptReminder(id, surfaceID: surfaceID, at: date) else { return }
+    appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID, id: id)
+  }
+
+  /// Returns true for the first reminder of a prompt. The caller then tells the person.
+  func takePromptReminder(
+    _ id: WorktreeTerminalNotification.ID = UUID(), surfaceID: UUID, at date: Date = .now
+  ) -> Bool {
     let known = missionPrompts[surfaceID]
-    guard known?.sent == nil else { return }
+    guard known?.sent == nil else { return false }
     let own = known?.recentNotice(at: date)
-    let id = own?.id ?? UUID()
+    let id = own?.id ?? id
     // Known before the notification changes the number of the Dock. A run can report the prompt before Prowl sees it,
     // and then no end of the prompt is sure to come.
     missionPrompts[surfaceID] =
       surfaceAgentStates[surfaceID]?.state == .blocked
       ? .init(sent: id) : .init(ownNotice: .init(id: id, date: own?.date ?? date, isPrompt: true))
-    guard own == nil else { return }
-    appendNotification(title: title, body: body, surfaceId: surfaceID, workflowRunID: workflowRunID, id: id)
+    return own == nil
   }
 
   /// Presses a key for an answer from a phone. The end of the prompt reads its reminder, and a move of the selection

@@ -155,8 +155,8 @@ extension CoordinationStore {
 
   /// The oldest item is first.
   func needsYou() throws -> [NeedsYouItem] {
-    let items = try questionsForThePerson() + resultsForThePerson() + lostLeadsForThePerson()
-    return try items.sorted { $0.time < $1.time }.map { item in
+    let stops = try lostLeadsForThePerson() + gatesForThePerson() + pausesForThePerson()
+    return try (questionsForThePerson() + resultsForThePerson() + stops).sorted { $0.time < $1.time }.map { item in
       var item = item
       item.missionName = try item.missionID.flatMap(mission(id:))?.name
       return item
@@ -172,7 +172,7 @@ extension CoordinationStore {
     return MissionNotice(kind: .noResult, missionName: mission.name, agentID: notice.item.senderAgentID)
   }
 
-  /// Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
+  /// The items that wait for a decision. Without the text of the questions. A file that cannot be read must not stop a command about a different Mission.
   func needsYouWithoutText(in mission: String) throws -> [NeedsYouItem] {
     try (questionsForThePerson(in: mission) + resultsForThePerson(in: mission)).sorted { $0.time < $1.time }
   }

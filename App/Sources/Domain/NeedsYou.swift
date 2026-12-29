@@ -9,6 +9,10 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
     case result(DispatchCompletionOutcome)
     /// A Mission of the person has no lead and no result. `id` is the Mission, and `event` is the loss of the lead.
     case leadGone(event: Int, [MissionRecovery])
+    /// The workflow of a gate waits for the person. `isPrompt` is true when a prompt in the pane of a role is the reason.
+    case gate(String, isPrompt: Bool)
+    /// Prowl paused the Mission, because its agents woke each other without progress.
+    case paused
   }
 
   let id: String
@@ -24,6 +28,8 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   var outcome: DispatchCompletionOutcome?
   /// The gate attempt of the submission. An answer must name it too. Nil when the submission has no gate.
   var attempt: Int?
+  /// The pane that needs the person. Nil when it is the pane of `agentID`.
+  var surfaceID: UUID?
 
   /// A new submission of the same task is a new item for the person, and so is a new gate attempt.
   var version: String {
@@ -36,7 +42,15 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
   /// reminder knows which loss of the lead it is about.
   var reminder: String { if case .leadGone(let event, _) = kind { "\(version).\(event)" } else { version } }
 
-  var takesText: Bool { if case .leadGone = kind { false } else { true } }
+  var takesText: Bool {
+    switch kind {
+    case .question, .result: true
+    case .leadGone, .gate, .paused: false
+    }
+  }
+
+  /// The person settles it in a pane, not in the list.
+  var isInPane: Bool { if case .gate = kind { true } else { false } }
 
   /// The answers, with the usual one last.
   var answers: [NeedsYouAnswer] {
@@ -48,6 +62,8 @@ nonisolated struct NeedsYouItem: Equatable, Identifiable, Sendable {
     case .result(.succeeded): [.return, .accept]
     // Nobody can accept a failed result, so the person needs a way to end the work.
     case .result(.failed): [.cancel, .return]
+    case .gate: []
+    case .paused: [.continueMission]
     }
   }
 }
@@ -56,6 +72,7 @@ nonisolated enum NeedsYouAnswer: Equatable, Hashable, Sendable {
   case reply, approve, decline
   case accept, `return`, cancel
   case recover(MissionRecovery)
+  case continueMission
 
   /// A reply is only its text, and an agent cannot act on a return without a reason.
   var needsText: Bool { self == .reply || self == .return }
@@ -73,6 +90,7 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
   case text(question: String, String)
   case task(TaskInput.Action, InboxItem.TaskVersion, attempt: Int?, Subject, reason: String?)
   case recover(mission: String, MissionRecovery)
+  case continueMission(String, pause: String)
 
   init?(_ answer: NeedsYouAnswer, to item: NeedsYouItem, text: String) {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,6 +111,7 @@ nonisolated enum NeedsYouDecision: Equatable, Sendable {
       case .return: decide(.return)
       case .cancel: decide(.cancel)
       case .recover(let recovery): item.missionID.map { .recover(mission: $0, recovery) }
+      case .continueMission: item.missionID.map { .continueMission($0, pause: item.id) }
       }
     guard let decision else { return nil }
     self = decision
@@ -179,7 +198,22 @@ nonisolated extension NeedsYouItem {
     case .result(.succeeded): String(localized: "\(name) has a result")
     case .result(.failed): String(localized: "\(name) could not do its work")
     case .leadGone: String(localized: "The lead of \(name) is gone")
+    case .gate(let workflow, _): String(localized: "\(name) needs you in the gate “\(workflow)”")
+    case .paused: String(localized: "Prowl paused \(name)")
     }
+  }
+
+  /// For a draft or an answer about the version before this one.
+  var renewal: String {
+    let change =
+      if let attempt {
+        String(localized: "The gate ran again, and this is the result of attempt \(attempt).")
+      } else if let number = task?.submission {
+        String(localized: "The work was submitted again, and this is result \(number).")
+      } else {
+        String(localized: "This item changed.")
+      }
+    return change + " " + String(localized: "Nothing was sent. Read it again before you answer.")
   }
 
   var notification: (title: String, body: String) { (title, String(text.prefix(300))) }

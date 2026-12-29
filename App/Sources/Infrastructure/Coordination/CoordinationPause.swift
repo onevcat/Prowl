@@ -18,13 +18,15 @@ nonisolated struct MissionWakes: Codable, Equatable {
     ].joined(separator: " ")
   }
 
-  private struct Wake: Codable, Equatable {
+  struct Wake: Codable, Equatable {
     let time: Date
+    /// The agent that Prowl woke. Nil in a record of an older version.
+    var agent: String?
     let obligations: [String]
     var progress = false
   }
 
-  private var recent: [Wake] = []
+  private(set) var recent: [Wake] = []
   private var lastProgress: Date?
 
   init(startingAt time: Date? = nil) {
@@ -37,14 +39,14 @@ nonisolated struct MissionWakes: Codable, Equatable {
     recent[recent.count - 1].progress = true
   }
 
-  mutating func append(_ obligations: [String], at time: Date) -> Bool {
+  mutating func append(_ obligations: [String], agent: String? = nil, at time: Date) -> Bool {
     // A write can arrive after a later wake or a task submission. Count in delivery order.
     guard lastProgress.map({ time >= $0 }) ?? true else { return false }
     let latest = max(time, recent.last?.time ?? time)
     let cutoff = latest.addingTimeInterval(-Double(Self.minutes * 60))
     guard time >= cutoff else { return false }
     recent.removeAll { $0.time < cutoff }
-    recent.append(Wake(time: time, obligations: obligations))
+    recent.append(Wake(time: time, agent: agent, obligations: obligations))
     recent.sort { $0.time < $1.time }
     if recent.count > Self.limit { recent.removeFirst(recent.count - Self.limit) }
     return recent.count == Self.limit && !recent.contains(where: \.progress)
@@ -162,6 +164,9 @@ extension CoordinationStore {
     case .result: try holdsTask(item.id)
     // The end of the pause does not bring the lead back, so the Mission would stand still after it too.
     case .leadGone: false
+    case .gate: item.missionID.map(pauses.holds) == true
+    // The item is about the pause of this Mission itself, so only the pause of all Missions holds it.
+    case .paused: pauses.all
     }
   }
 
@@ -222,5 +227,69 @@ extension CoordinationStore {
       }
     }
     return (reports, inbox)
+  }
+}
+
+extension CoordinationStore {
+  /// The Missions that Prowl paused. Only the person can continue them, also when an agent started them.
+  func pausesForThePerson(isClosed: Bool = false) throws -> [NeedsYouItem] {
+    try pauses.automatic.compactMap { id in
+      guard let mission = try mission(id: id), (mission.state == .closed) == isClosed,
+        let row = try database.run(
+          """
+          SELECT sequence, time FROM events WHERE kind = 'mission.paused' AND actor = 'app' AND record_id = ?
+          ORDER BY sequence DESC LIMIT 1
+          """, [id]
+        ).first
+      else { return nil }
+      guard let time = Double(row[1]) else { throw Failure.invalidRecord }
+      return NeedsYouItem(
+        id: "pause-\(row[0])", kind: .paused, time: Date(timeIntervalSinceReferenceDate: time), missionID: id,
+        agentID: try missionMembers(of: id).first(where: \.isLead)?.agentID, task: nil, text: try pauseText(of: id))
+    }
+  }
+
+  /// The person must know what starts again: how often Prowl woke the agents, and who woke whom last.
+  private func pauseText(of mission: String) throws -> String {
+    let wakes = try wakes(in: mission)
+    var parts: [String] = []
+    if let first = wakes.first, let last = wakes.last {
+      let minutes = max(1, (last.time.timeIntervalSince(first.time) / 60).rounded(.up))
+      let time = Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .wide))
+      parts.append(String(localized: "Prowl woke its agents \(wakes.count) times in \(time) without progress."))
+      if let agent = try last.agent.flatMap(missionMember(agentID:))?.name {
+        let words =
+          switch try last.obligations.last.flatMap(waker) {
+          case .person: String(localized: "The last time, you woke “\(agent)”.")
+          case .agent(let name): String(localized: "The last time, “\(name)” woke “\(agent)”.")
+          case .prowl: String(localized: "The last time, Prowl woke “\(agent)” with a notice.")
+          case nil: String(localized: "The last time, it woke “\(agent)”.")
+          }
+        parts.append(words)
+      }
+    }
+    parts.append(String(localized: "Check the open tasks before you continue the Mission."))
+    return parts.joined(separator: " ")
+  }
+
+  private enum Waker {
+    case person
+    case prowl
+    case agent(String)
+  }
+
+  /// Who sent the inbox item or gave the task. Nil when the record is gone.
+  private func waker(_ obligation: String) throws -> Waker? {
+    let row = try database.run("SELECT header FROM inbox_items WHERE id = ?", [obligation]).first
+    if let row {
+      let item = try JSONDecoder().decode(InboxItem.self, from: Data(row[0].utf8))
+      return item.sender == "Prowl" ? .prowl : try waker(item.senderAgentID, name: item.sender)
+    }
+    return try waker(dispatch(id: obligation)?.binding?.task?.giverID, name: nil)
+  }
+
+  private func waker(_ agentID: String?, name: String?) throws -> Waker? {
+    if agentID == Self.personID || name == TaskParty.person.stored { return .person }
+    return (try agentID.flatMap(missionMember(agentID:))?.name ?? name).map(Waker.agent)
   }
 }

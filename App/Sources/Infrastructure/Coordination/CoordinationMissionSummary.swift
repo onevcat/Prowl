@@ -74,6 +74,8 @@ extension CoordinationStore {
         case .result: .result
         // The Mission itself says that its lead is gone.
         case .leadGone: nil
+        // The facts below have the gate and the pause.
+        case .gate, .paused: nil
         }
       },
       gateAttention: try gates.first { gate in

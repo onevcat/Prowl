@@ -67,6 +67,39 @@ extension CoordinationStore {
     offerQuestion(.init(recipient: gate.giver, item: item, body: body))
   }
 
+  /// Each entry into the state has its own notice, so a Retry that changes nothing makes no new item.
+  func gatesForThePerson() throws -> [NeedsYouItem] {
+    try gatesWithAttention().compactMap { gate in
+      guard let id = try attentionID(gate), let run = try gate.run.flatMap(workflowRun(id:)),
+        run.state == "needs_attention",
+        let row = try database.run(
+          "SELECT time FROM events WHERE kind = 'inbox.queued' AND record_id = ?", [id]
+        ).first
+      else { return nil }
+      guard let time = Double(row[0]) else { throw Failure.invalidRecord }
+      let attention = run.status.attention
+      let role = try missionWorkflowPanes(of: gate.mission).first {
+        $0.pane.runID == run.id && $0.pane.role == attention?.role
+      }
+      var item = NeedsYouItem(
+        id: id, kind: .gate(gate.workflow, isPrompt: attention?.isPrompt == true),
+        time: Date(timeIntervalSinceReferenceDate: time), missionID: gate.mission, agentID: gate.member, task: nil,
+        text: Self.gateAttentionForThePerson(run))
+      item.surfaceID = role?.surfaceID
+      return item
+    }
+  }
+
+  private static func gateAttentionForThePerson(_ run: WorkflowHistoryIndex) -> String {
+    let check = String(localized: "Check the workflow in its panel.")
+    guard let attention = run.status.attention else { return check }
+    if attention.actions.contains(.retry) {
+      return attention.message + " "
+        + String(localized: "Resolve the issue, then choose Retry in the workflow panel.")
+    }
+    return attention.isPrompt ? attention.message : attention.message + " " + check
+  }
+
   private func attentionID(_ gate: GateAttempt) throws -> String? {
     try database.run(
       "SELECT notice FROM gate_attempts WHERE task = ? AND submission = ? AND attempt = ? AND notice != ''",

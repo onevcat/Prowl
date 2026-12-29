@@ -290,6 +290,8 @@ final class MissionCommandHandler: CommandHandler {
     case .result: .result
     // The state of the lead and the summary say it.
     case .leadGone: nil
+    // The status has its own fields for the gate and the pause.
+    case .gate, .paused: nil
     }
   }
 
