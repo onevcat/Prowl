@@ -50,7 +50,8 @@ person takes part in it.
   waits for Retry, the item stays with no new notification.
 - **A pause holds the reminder about a prompt in a gate**, also when a pane of the member is the role. The Dock counts
   the pane, and the item is in the list. When the last pause ends and the prompt is still there, the person gets the one
-  notification. A pause does not hold the reminder about a prompt in a different pane of a member.
+  notification. The same applies when the person answered the prompt but the gate still waits for Retry: nothing else
+  tells the person about it. A pause does not hold the reminder about a prompt in a different pane of a member.
 - **A run that a member started ends with no notification**, also when it skipped a step or reached its limit. The member
   gets the result. But a run that stopped for a different reason still makes its notification, for example when the
   agent of a role is gone. Only the person can continue it, and nothing in the Mission reports it. The `notify` step of a
