@@ -131,7 +131,7 @@ struct MissionCommandGuard {
   // MARK: - Who
 
   private func identify(_ context: CLICommandContext) throws -> (caller: MissionCaller, maker: PaneMaker?) {
-    if context.origin == .remoteMirror { return (.person, nil) }
+    if context.origin != .socket { return (.person, nil) }
     guard let pane = resolveCaller(context)?.surfaceID else {
       guard let pane = tokenPane(context), let party = try place(pane)?.party else { return (.unknown, nil) }
       return (.agent(party, isItself: false), PaneMaker(surfaceID: pane, agentID: party.agentID))

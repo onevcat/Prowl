@@ -98,6 +98,12 @@ private struct NeedsYouRow: View {
 
   @ViewBuilder
   private var answer: some View {
+    if item.takesText { textField }
+    if let failure { warning(failure.message) }
+    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
+  }
+
+  private var textField: some View {
     TextField(prompt, text: $draft, axis: .vertical)
       .textFieldStyle(.roundedBorder)
       .lineLimit(1...6)
@@ -112,8 +118,6 @@ private struct NeedsYouRow: View {
         }
       }
       .accessibilityIdentifier("needs-you-text")
-    if let failure { warning(failure.message) }
-    if isConfirming { CancelConfirmation(onCancel: onCancel) } else { answers }
   }
 
   private var answers: some View {
@@ -123,7 +127,7 @@ private struct NeedsYouRow: View {
         button(answer)
           .disabled(!canSend(answer))
           .help(answer.help)
-          .accessibilityIdentifier("needs-you-\(answer)")
+          .accessibilityIdentifier("needs-you-\(answer.identifier)")
       }
     }
   }
@@ -170,7 +174,7 @@ private struct NeedsYouRow: View {
     switch item.kind {
     case .question(.judgment): "Your answer"
     case .question(.approval): "Add a condition or a reason (optional)"
-    case .question(.returnLimit), .result: "What must change (for Return)"
+    case .question(.returnLimit), .result, .leadGone: "What must change (for Return)"
     }
   }
 }
@@ -232,6 +236,8 @@ enum NeedsYouText {
 }
 
 extension NeedsYouAnswer {
+  fileprivate var identifier: String { if case .recover(let recovery) = self { "\(recovery)" } else { "\(self)" } }
+
   fileprivate var label: LocalizedStringKey {
     switch self {
     case .reply: "Reply"
@@ -240,6 +246,7 @@ extension NeedsYouAnswer {
     case .accept: "Accept"
     case .return: "Return"
     case .cancel: "Cancel Task"
+    case .recover(let recovery): "\(recovery.label)"
     }
   }
 
@@ -251,6 +258,7 @@ extension NeedsYouAnswer {
     case .accept: "Accept this result and end the task"
     case .return: "Send the task back with your text as the reason"
     case .cancel: "End the task without a result"
+    case .recover(let recovery): "\(recovery.help)"
     }
   }
 }

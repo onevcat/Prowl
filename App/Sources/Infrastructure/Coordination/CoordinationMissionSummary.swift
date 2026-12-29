@@ -63,12 +63,14 @@ extension CoordinationStore {
         return .init(
           asker: try party(row[0]), receiver: try party(row[1]), returned: isReturnLimit ? try returned(row[3]) : nil)
       },
-      items: try needsYou.map { item in
+      items: try needsYou.compactMap { item in
         switch item.kind {
         case .question(.judgment): .question(item.id, from: try party(item.agentID))
         case .question(.approval): .approval(item.id, from: try party(item.agentID))
         case .question(.returnLimit): .returnLimit(try returned(item.task?.id ?? ""))
         case .result: .result
+        // The Mission itself says that its lead is gone.
+        case .leadGone: nil
         }
       },
       gateAttention: try gates.first { gate in
@@ -81,6 +83,7 @@ extension CoordinationStore {
         .init(name: $0.name, startedBy: try party($0.startedBy))
       },
       wasLeadGone: try mission.state == .interrupted && wasGoneBeforeQuit(members.first(where: \.isLead)),
+      didLeadFail: try mission.state == .interrupted && didFailSinceQuit(members.first(where: \.isLead)),
       openWork: try openWork(of: mission.id))
   }
 
@@ -101,6 +104,16 @@ extension CoordinationStore {
   private func wasGoneBeforeQuit(_ member: MissionMember?) throws -> Bool {
     guard let id = member?.agentID, let reason = try agent(id: id)?.goneReason else { return false }
     return reason != .restart
+  }
+
+  private func didFailSinceQuit(_ member: MissionMember?) throws -> Bool {
+    guard let member else { return false }
+    return try !database.run(
+      """
+      SELECT 1 FROM events WHERE record_id = ?1 AND kind = 'member.start_failed' AND sequence >
+        (SELECT coalesce(max(sequence), 0) FROM events WHERE record_id = ?2 AND kind = 'mission.interrupted') LIMIT 1
+      """, [member.id, member.missionID]
+    ).isEmpty
   }
 
   /// The last event that made the Mission `interrupted`.

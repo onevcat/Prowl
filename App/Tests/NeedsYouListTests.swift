@@ -366,7 +366,7 @@ struct NeedsYouListTests {
 
   private enum Work: CaseIterable { case none, brief, result, accepted }
 
-  /// A Mission without its lead stands still, also when no task is open.
+  /// A Mission without its lead stands still, also when no task is open. A result has its own item.
   @Test(arguments: Work.allCases)
   private func thePersonLearnsOnceThatTheLeadIsGone(work: Work) async throws {
     let (team, name) = try await makeStoppedTeam(brief: work == .none ? nil : "Ship it")
@@ -378,15 +378,22 @@ struct NeedsYouListTests {
       #expect(try await answer(.accept, "", team) == nil)
     }
     let received = notices(team)
+    var new: [NeedsYouItem] = []
+    team.list.refresh()
+    team.list.changed = { new += $1 }
     team.fixture.endAgent(in: team.lead)
+    team.list.refresh()
     team.fixture.close(team.lead)
-    let notice = MissionNotice(kind: .leadGone(hasResult: work == .result), missionName: name, agentID: "lead")
-    #expect(received() == (work == .accepted ? [] : [notice]))
+    team.list.refresh()
+    let isStopped = work == .none || work == .brief
+    #expect(received().isEmpty && new.map(\.title) == (isStopped ? ["The lead of \(name) is gone"] : []))
+    #expect(team.list.items.contains { $0.id == team.mission } == isStopped)
+    #expect(team.list.items.count == (work == .accepted ? 0 : 1))
   }
 
-  /// Nothing shows the item after the notice, so it must not stay in the queue.
+  /// The Needs You list shows the lead that is gone, so the notice must not stay in the queue.
   @Test func aNoticeThatThePersonGotIsDelivered() async throws {
-    let (team, name) = try await makeStoppedTeam()
+    let (team, _) = try await makeStoppedTeam()
     let manager = WorktreeTerminalManager(
       runtime: GhosttyRuntime(), agentDispatchStore: team.fixture.dispatches, skipsSurfaceCreationForTesting: true)
     let events = manager.eventStream()
@@ -395,7 +402,7 @@ struct NeedsYouListTests {
     _ = manager.eventStream()
     var notices: [MissionNotice] = []
     for await case .missionNotice(let notice) in events { notices.append(notice) }
-    #expect(notices == [MissionNotice(kind: .leadGone(hasResult: false), missionName: name, agentID: "lead")])
+    #expect(notices.isEmpty)
     let states = try team.fixture.store.database.run(
       "SELECT json_extract(header, '$.state') FROM inbox_items WHERE agent_id = ?", [CoordinationStore.personID])
     #expect(states == [["delivered"]])
