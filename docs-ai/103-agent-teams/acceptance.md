@@ -25,7 +25,8 @@ Pull requests do not run the pack, and neither does a push to `main`
 - **Before you mark a pull request as ready**, run the scenarios that cover your change on your own Mac, for example
   `make acceptance ACCEPTANCE_ARGS="--scenario pause"`. Do this for changes of agents, Missions, workflows, terminals,
   the CLI and the launch of the app. Write the scenarios, the number of runs and the commit in the pull request.
-- **Each day**, the **acceptance-daily** workflow runs everything on `main`. A failure opens an issue.
+- **Each day**, the **acceptance-daily** workflow runs everything on `main`. A failure opens an issue. Nothing else runs
+  the pack on `main`, so fix a red run on the same day.
 - **Before a release**, start the full pack by hand on the commit of the release:
   `gh workflow run acceptance-daily.yml --ref main`.
 
