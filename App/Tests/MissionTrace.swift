@@ -44,7 +44,7 @@ private final class MissionTracePlayer {
   /// These steps add no event to the log of the team.
   static let silentSteps: Set = [
     "type", "end", "ask", "reply", "forward", "message", "read", "refused", "refuse-accept", "stale", "abandon",
-    "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "tell", "stays",
+    "limit", "allow", "refuse", "shell", "other", "workflow", "fill", "refuse-close", "archive", "tell", "stays",
   ]
 
   let team: MissionTeamFixture
@@ -58,7 +58,7 @@ private final class MissionTracePlayer {
   var tasks: [String: HeldTask] = [:]
   /// The agents that ask and answer each question.
   var questions: [String: (asker: String, receiver: String)] = [:]
-  /// The members in a turn. The lead is always in one.
+  /// The members in a turn.
   var working: Set<UUID> = []
   /// The messages that a member did not read, by the name of the member.
   var unread: [String: [String]] = [:]
@@ -96,10 +96,6 @@ private final class MissionTracePlayer {
       try await add(step[1], #require(payload.task), holder: payload.member, giver: lead)
       tasks[step[1]]?.givenBy = "lead"
     case "type": break
-    case "close":
-      try await close(step[1])
-    case "resume", "renew":
-      try await reopen(step)
     case "done", "report":
       try await submit(step[1], isReport: step[0] == "report")
       if step[0] == "report", parent != team.person {
@@ -125,6 +121,24 @@ private final class MissionTracePlayer {
     case "progress":
       #expect(await team.run(.message(.init(kind: .progress, text: "Half")), from: try pane("lead")).ok)
       #expect(try team.store.unreadInbox(for: "parent").allSatisfy { !$0.wake })
+    default: try await playSession(step)
+    }
+  }
+
+  /// The panes and the sessions of the members.
+  private func playSession(_ step: [String]) async throws {
+    switch step[0] {
+    case "close": try await close(step[1])
+    case "resume", "renew":
+      try await reopen(step)
+    case "close-mission":
+      let members = try Set(team.store.missionMembers(of: mission).compactMap(\.pane))
+      protectWorkingPanes()
+      let closed = try await team.run(.close(id: mission), from: pane(step[1])).get(MissionClosePayload.self)
+      #expect(Set(closed.panes) == Set(members.map(\.uuidString)) && !closed.replayed)
+      #expect(members.isDisjoint(with: team.openPanes))
+      #expect(try team.store.missionMembers(of: mission).allSatisfy { $0.state == .gone })
+      #expect(try team.store.needsYou().isEmpty)
     default: try await playSilent(step)
     }
   }
@@ -151,7 +165,8 @@ private final class MissionTracePlayer {
       working.remove(try pane(step[1]))
       try team.store.turnEnded(for: agent(step[1]))
       // The party that passed a question up owes no answer.
-      #expect(try team.store.unreadInbox(for: agent(step[1])).allSatisfy { !$0.wake })
+      let unread = try team.store.unreadInbox(for: agent(step[1]))
+      #expect(!unread.contains { [.reminder, .noAnswer].contains($0.kind) })
     case "message":
       let message = Command.message(.init(pane: try pane(step[2]).uuidString, text: "Look"))
       #expect(await team.run(message, from: try pane("lead")).ok)
@@ -163,6 +178,14 @@ private final class MissionTracePlayer {
       _ = try team.store.readInbox(id: try #require(ids[step[1]]), for: reader)
     case "refused":
       try expectOpenWork(step.dropFirst(), await sendResult())
+    case "refuse-close":
+      protectWorkingPanes()
+      let panes = team.openPanes
+      try expectOpenWork(step.dropFirst(2), await team.run(.close(id: mission), from: pane(step[1])))
+      #expect(team.openPanes == panes)
+    case "archive":
+      // The guard of the worktree asks for the open Missions.
+      #expect(try team.store.openMissions().isEmpty)
     case "refuse-accept", "stale", "abandon":
       let task = try #require(tasks[step[1]])
       let before = try team.tasks(mission)
@@ -338,6 +361,11 @@ private final class MissionTracePlayer {
     #expect(openWork(items) == names.sorted())
   }
 
+  /// As in the app, the close confirmation protects an agent in a turn.
+  private func protectWorkingPanes() {
+    team.protected = working.reduce(into: [:]) { $0[$1] = [.agentActive] }
+  }
+
   private func openWork(_ items: [MissionOpenWorkItem]?) -> [String]? {
     items?.map { item in
       "\(item.kind.rawValue) " + (item.member ?? ids.first { $0.value == item.id }?.key ?? item.id ?? "")
@@ -386,7 +414,7 @@ private final class MissionTracePlayer {
     let payload = try await team.read(id, from: team.pane(of: task.holder, in: mission))
     #expect(payload.assignment == task.assignment)
     #expect((payload.prompt == "Do " + alias) == !opened.contains(alias))
-    if task.holder != "lead" { working.insert(try pane(task.holder)) }
+    working.insert(try pane(task.holder))
   }
 
   private func submit(_ alias: String, isReport: Bool) async throws {
@@ -416,12 +444,18 @@ private final class MissionTracePlayer {
     for _ in 0..<2 {
       try team.restart()
       #expect(try log().prefix(events.count) == events[...])
-      #expect(try team.store.mission(id: mission)?.state == (state == .completed ? .completed : .interrupted))
+      let settled = [.completed, .closed].contains(state)
+      #expect(try team.store.mission(id: mission)?.state == (settled ? state : .interrupted))
       #expect(try team.store.missionMembers(of: mission).map(\.state) == members)
       #expect(try team.store.needsYou() == needsYou)
-      let expected: MissionSummaryState =
-        needsYou.contains { $0.missionID == mission } ? .needsYou : state == .completed ? .completed : .problem
-      #expect(try summary()?.first == expected.rawValue)
+      let expected: MissionSummaryState? =
+        switch state {
+        case .closed: nil
+        case _ where needsYou.contains { $0.missionID == mission }: .needsYou
+        case .completed: .completed
+        default: .problem
+        }
+      #expect(try summary()?.first == expected?.rawValue)
       let after = try team.tasks(mission)
       #expect(after.map(\.id) == before.map(\.id))
       for (old, new) in zip(before, after) {

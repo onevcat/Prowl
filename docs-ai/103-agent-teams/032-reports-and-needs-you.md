@@ -33,7 +33,8 @@ The lead of a Mission speaks to the party above it with `prowl mission report`, 
   the lead from an answer to that task. With two tasks Prowl does not guess.
 - A result withdraws the open questions about its task, as each answer to a task does. Thus an item of the person
   goes away when the lead sends its result without the answer.
-- When a Mission closes, the open questions of its members are withdrawn.
+- When a Mission closes, the open questions of its members and those about its tasks are withdrawn
+  ([035](035-close-and-reopen.md)).
 
 ## The third return
 

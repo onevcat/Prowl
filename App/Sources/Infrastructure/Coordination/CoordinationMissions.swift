@@ -36,7 +36,7 @@ extension CoordinationStore {
     }
     let worktree = try Self.currentWorktree(request.worktree)
     let users = try missions(using: worktree.id)
-    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users.map(\.id)) }
+    guard users.isEmpty else { throw MissionRefusal.worktreeInUse(users) }
     if let refusal = worktreeRefusal(worktree) { throw refusal }
 
     let now = Date()
@@ -105,23 +105,6 @@ extension CoordinationStore {
     }
     guard row[1] != MissionState.closed.rawValue else { throw MissionRefusal.wrongState(.closed) }
     guard try missionDepth(row[0]) < MissionLimits.depth else { throw MissionRefusal.depthLimit }
-  }
-
-  /// Ends the use of the worktree and frees all places. It does not close a pane.
-  func closeMission(id: String, actor: String) throws {
-    guard let mission = try mission(id: id) else { throw MissionRefusal.notFound }
-    let children = try childMissions(of: id).map(\.id)
-    guard let state = try MissionMachine(state: mission.state).apply(.close(openChildren: children)) else { return }
-    var withdrawals: [TaskNotice] = []
-    try database.transaction {
-      try setState(state, of: id, actor: actor)
-      withdrawals = try withdrawQuestions(ofMission: id, actor: actor)
-      // A launch without a pane can never bind now.
-      try database.run("DELETE FROM mission_panes WHERE mission_id = ? AND state = 'starting'", [id])
-      try database.run("DELETE FROM mission_members WHERE mission_id = ? AND agent_id = ''", [id])
-      try database.run("UPDATE mission_panes SET state = 'ended' WHERE mission_id = ?", [id])
-    }
-    withdrawals.forEach(offerQuestion)
   }
 
   func setState(_ state: MissionState, of id: String, actor: String) throws {
@@ -202,11 +185,18 @@ extension CoordinationStore {
     return launches
   }
 
+  /// The person can close the Mission while a launch prepares. Check this directly before the pane opens, because
+  /// its agent starts at that moment.
+  func requirePlace(_ launch: MissionLaunch) throws {
+    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]] else {
+      throw MissionRefusal.launchEnded
+    }
+  }
+
   /// The launch has its pane. For the lead of a new Mission this completes the start.
   func bind(_ launch: MissionLaunch, to surfaceID: UUID, agentID: String?) throws {
-    guard try database.run("SELECT state FROM mission_panes WHERE id = ?", [launch.id]) == [["starting"]],
-      let mission = try mission(id: launch.missionID)
-    else { throw MissionRefusal.launchEnded }
+    try requirePlace(launch)
+    guard let mission = try mission(id: launch.missionID) else { throw MissionRefusal.launchEnded }
     try database.transaction {
       try database.run(
         "UPDATE mission_panes SET surface_id = ?, state = 'live' WHERE id = ?", [surfaceID.uuidString, launch.id])

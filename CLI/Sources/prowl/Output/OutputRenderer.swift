@@ -186,6 +186,12 @@ enum OutputRenderer {
         print(readableText(payload.text))
         return
       }
+      if response.command == "mission.close", let data = response.data,
+        let payload = try? data.decode(as: MissionClosePayload.self)
+      {
+        print(missionCloseText(payload))
+        return
+      }
       if response.command == "mission.log", let data = response.data,
          let payload = try? data.decode(as: MissionLogPayload.self)
       {
@@ -716,6 +722,9 @@ enum OutputRenderer {
         }
       }
     }
+    if item.kind == .missionClosed, let mission = item.missionID {
+      lines.append("The person closed the Mission \(mission). Its open work is cancelled.")
+    }
     if item.kind == .resultVoid {
       lines.append("The Mission got new work after this result. It needs no decision. A new result follows.")
     }
@@ -813,6 +822,12 @@ enum OutputRenderer {
       + "\(payload.task) (assignment \(payload.assignment)). Your parent decides. End your turn."
     guard let open = payload.openWork else { return text }
     return readableText("\(text)\nIt lists this open work: \(open.map(\.text).joined(separator: "; ")).")
+  }
+
+  static func missionCloseText(_ payload: MissionClosePayload) -> String {
+    payload.replayed
+      ? "The Mission \(payload.mission) was closed before."
+      : "Closed the Mission \(payload.mission) and \(payload.panes.count) panes. Its worktree is free."
   }
 
   static func missionLogText(_ payload: MissionLogPayload) -> String {

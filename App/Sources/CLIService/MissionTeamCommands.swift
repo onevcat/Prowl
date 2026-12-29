@@ -1,7 +1,7 @@
 import Foundation
 import ProwlCLIShared
 
-/// `mission start`, `assign`, `report` and `card` (docs-ai 103.029).
+/// `mission start`, `assign`, `report`, `close` and `card` (docs-ai 103.029).
 @MainActor
 final class MissionTeamCommands {
   struct Environment {
@@ -20,6 +20,7 @@ final class MissionTeamCommands {
         AgentDispatchCommandPayload, CommandFailure
       >
     var report: @MainActor (TaskInput, CallerPane, _ isForced: Bool) async throws -> DispatchCompleteCommandPayload
+    var closer: MissionCloser
     var clock: any Clock<Duration> = ContinuousClock()
   }
 
@@ -438,6 +439,13 @@ final class MissionTeamCommands {
     return try await withBrief(of: mission, lead: lead, pane: pane.surfaceID) { brief in
       try await answer(brief, 1)
     }
+  }
+
+  // MARK: - Close
+
+  func close(_ id: String, context: CLICommandContext) async throws -> MissionClosePayload {
+    let (caller, pane) = try environment.caller(context)
+    return try await environment.closer.close(id, by: parent(caller, pane: pane), clock: environment.clock)
   }
 
   // MARK: - Card
