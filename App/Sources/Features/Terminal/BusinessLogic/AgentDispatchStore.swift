@@ -556,6 +556,7 @@ final class AgentDispatchStore {
   func readableTask(id: String, party: TaskParty) throws -> AgentDispatchSnapshot {
     guard let item = try lookup(id), let binding = item.binding, binding.purpose == .dispatch, let task = binding.task
     else { throw AgentDispatchStoreError.notFound }
+    if party == .person, task.mission != nil, try coordination?.latestGate(id) != nil { return item }
     guard try party == .pane(binding.surfaceID) || party.decides(on: task) || isAsked(party, about: id) else {
       throw AgentDispatchStoreError.sourceMismatch
     }
@@ -581,7 +582,7 @@ final class AgentDispatchStore {
     try taskBody(id: id, party: .pane(caller))
   }
 
-  private func prompt(for item: AgentDispatchSnapshot) throws -> String {
+  func prompt(for item: AgentDispatchSnapshot) throws -> String {
     if let prompt = entries[item.record.id]?.prompt { return prompt }
     guard let name = item.binding?.task?.body, let coordination else { throw AgentDispatchStoreError.storageFailed }
     return try coordination.readBody(name)
@@ -625,6 +626,9 @@ final class AgentDispatchStore {
     }
     guard let current = try isAsked ? lookup(input.id) : readableTask(id: input.id, party: party) else {
       throw AgentDispatchStoreError.notFound
+    }
+    if current.binding?.task?.mission != nil, try coordination?.latestGate(input.id)?.isOpen == true {
+      throw TaskReviewFailure.gateOpen
     }
     let previousReason = try returnReason(current)
     let decision: TaskChange?
@@ -692,18 +696,22 @@ final class AgentDispatchStore {
   {
     let id = current.record.id
     // The binding names the recipient. Another agent or a shell may now be using the caller's pane.
-    let notice = current.binding.flatMap {
-      change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
-    }
+    let gate = try coordination?.gateForSubmission(change)
+    let notice =
+      gate == nil
+      ? current.binding.flatMap {
+        change.notice(previous: $0, sender: sender ?? actor, senderAgentID: agentID)
+      } : nil
     try persist {
       try $0.applyTaskChange(
-        change, from: current.record.state, actor: actor, agentID: agentID, notice: notice, answer: answer)
+        change, from: current.record.state, actor: actor, agentID: agentID, notice: notice, answer: answer, gate: gate)
     }
     if coordination == nil, change.snapshot.record.state == .pending, let body = change.body {
       fallbackReasons[id] = body.text
     }
     adopt(change.snapshot, prompt: prompt)
     if let notice, coordination != nil { offerNotice(notice) }
+    if gate != nil { coordination?.gatesChanged() }
     return .init(snapshot: change.snapshot, replayed: false)
   }
 

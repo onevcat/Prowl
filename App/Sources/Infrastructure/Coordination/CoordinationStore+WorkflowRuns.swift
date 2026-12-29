@@ -1,4 +1,5 @@
 import Foundation
+import ProwlCLIShared
 
 /// The JSON `body` of a `workflow_runs` row: what the history list shows, and why the run waits.
 nonisolated private struct WorkflowRunBody: Codable {
@@ -49,7 +50,7 @@ extension CoordinationStore {
   }
 
   /// Adds or replaces the row of a run. Only a new state is an event.
-  func saveWorkflowRun(_ run: WorkflowHistoryIndex) throws {
+  func saveWorkflowRun(_ run: WorkflowHistoryIndex, gate: GateAttempt? = nil) throws {
     let body = WorkflowRunBody(
       name: run.name, worktreeID: run.worktreeID, root: run.root, sourcePaneID: run.sourcePaneID,
       participants: run.participants, sessions: run.sessions, step: run.status.step,
@@ -61,6 +62,7 @@ extension CoordinationStore {
     let id = run.id.uuidString
     func value(_ date: Date) -> String { String(date.timeIntervalSinceReferenceDate) }
     try database.transaction {
+      if let gate { try beginGate(gate, run: run.id) }
       let previous = try database.run("SELECT state FROM workflow_runs WHERE id = ?", [id]).first?.first
       try database.run(
         """
@@ -91,6 +93,7 @@ extension CoordinationStore {
     guard !ids.isEmpty else { return }
     try database.transaction {
       for id in ids {
+        if try gateForRun(id)?.isOpen == true { throw WorkflowHistoryError.protectedRun }
         let removed = try database.run("DELETE FROM workflow_runs WHERE id = ? RETURNING id", [id.uuidString])
         if !removed.isEmpty { try event("run.deleted", id: id.uuidString, actor: Self.actor) }
       }

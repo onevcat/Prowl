@@ -26,6 +26,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
 
   indirect enum Reason: Equatable, Sendable {
     // Needs you
+    case gateAttention(String)
     case question(String, from: Party)
     case approval(String, from: Party)
     case prompt([Party])
@@ -42,6 +43,7 @@ nonisolated struct MissionSummary: Equatable, Sendable {
     case unseen(Party)
     case unseenRole(String)
     // Running
+    case gatePending(String)
     case starting([Party])
     case working([Party], accepted: Int, tasks: Int)
     case background([Party])
@@ -163,6 +165,8 @@ nonisolated struct MissionFacts: Equatable, Sendable {
   /// The items of this Mission for the person, the oldest first.
   var items: [Item] = []
   /// The roles of open workflow runs whose agent Prowl did not see in time.
+  var gateAttention: String?
+  var gatePending: String?
   var unseenRoles: [String] = []
   /// What stops the result of this Mission, and its accept.
   var openWork: [MissionOpenWork] = []
@@ -192,6 +196,7 @@ nonisolated extension MissionFacts {
   private var acceptedCount: Int { parts.count { $0.state == .accepted } }
 
   fileprivate var needsYou: Reason? {
+    if let gateAttention { return .gateAttention(gateAttention) }
     guard let item = items.first else {
       let blocked = parties(where: \.isBlocked)
       return blocked.isEmpty ? nil : .prompt(blocked)
@@ -271,6 +276,7 @@ nonisolated extension MissionFacts {
   }
 
   fileprivate var running: Reason? {
+    if let gatePending { return .gatePending(gatePending) }
     let working = parties(where: \.isWorking)
     if !working.isEmpty {
       return .working(working, accepted: acceptedCount, tasks: parts.count)
@@ -355,6 +361,8 @@ nonisolated extension MissionSummary.Reason {
     case .interrupted, .leadNotStarted, .leadGone, .leadGoneWithNoTask, .memberGone, .memberGoneWithQuestion,
       .taskInterrupted, .unseen, .unseenRole:
       problemText
+    case .gateAttention(let workflow): String(localized: "The gate \(workflow) needs your attention.")
+    case .gatePending(let workflow): String(localized: "Waiting for the gate \(workflow).")
     case .starting(let members):
       if members.count == 1 {
         String(localized: "\(members[0].start) is starting.")

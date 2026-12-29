@@ -4,6 +4,7 @@ import ProwlCLIShared
 @MainActor
 final class TaskCommandHandler: CommandHandler {
   private let store: AgentDispatchStore
+  private let missionsEnabled: Bool
   private let resolveCaller: AgentDispatchCompleteCommandHandler.ResolveCaller
   private let formatter = AgentDispatchCompleteCommandHandler.makeFormatter()
 
@@ -24,8 +25,10 @@ final class TaskCommandHandler: CommandHandler {
     },
     available: @escaping @MainActor (AgentDispatchBinding) -> Bool = { _ in false },
     facts: @escaping @MainActor (TabTarget) async -> TaskFacts = { _ in .init() },
+    missionsEnabled: Bool = false,
     isPerson: @escaping @MainActor (CLICommandContext) -> Bool = { _ in false }
   ) {
+    self.missionsEnabled = missionsEnabled
     self.isPerson = isPerson
     self.senderLabel = senderLabel
     self.queue = queue
@@ -35,6 +38,15 @@ final class TaskCommandHandler: CommandHandler {
     self.facts = facts
     self.store = store
     self.resolveCaller = resolveCaller
+  }
+
+  private func hint(for action: TaskInput.Action) -> String {
+    switch action {
+    case .read: "Run this command in the pane that holds this task or the pane that dispatched it."
+    case .done, .fail: "Run this command in the task pane."
+    case .gate: "Run this command as the person or in the pane of the task giver."
+    case .accept, .return, .cancel, .move: "Run this command in the pane that dispatched this task."
+    }
   }
 
   func handle(envelope: CommandEnvelope) async -> CommandResponse {
@@ -53,12 +65,12 @@ final class TaskCommandHandler: CommandHandler {
       return failure(CLIErrorCode.invalidArgument, "Expected a task command.")
     }
     if let message = input.validationErrorMessage { return failure(CLIErrorCode.invalidArgument, message) }
-    let callerHint =
-      switch input.action {
-      case .read: "Run this command in the pane that holds this task or the pane that dispatched it."
-      case .done, .fail: "Run this command in the task pane."
-      case .accept, .return, .cancel, .move: "Run this command in the pane that dispatched this task."
-      }
+    if input.action == .gate, !missionsEnabled {
+      return failure(
+        CLIErrorCode.missionsDisabled,
+        "Missions are an experiment and are off. Start a Debug build of Prowl with \(MissionSwitch.name)=1.")
+    }
+    let callerHint = hint(for: input.action)
     guard context.callerProcessID != nil, let caller = resolveCaller(context) else {
       return failure(CLIErrorCode.dispatchContextRequired, callerHint)
     }
@@ -98,22 +110,29 @@ final class TaskCommandHandler: CommandHandler {
       struct Current: Encodable {
         let assignment: Int
         let submission: Int?
+        let attempt: Int?
         let decision: TaskDecision?
         let record: DispatchRecordPayload
       }
+      let attempt = input.action == .gate ? try? store.coordination?.latestGate(input.id)?.attempt : nil
       let details = Current(
-        assignment: task.assignment, submission: task.number, decision: task.decision,
+        assignment: task.assignment, submission: task.number, attempt: attempt, decision: task.decision,
         record: current.payload(using: formatter))
       let isVoid = input.assignment.map(task.isVoidResult) == true
       let reason = isVoid ? "This result is void: the lead gave a new task after it. Review the next result. " : ""
       return CommandError(
         code: input.assignment == task.assignment ? CLIErrorCode.taskStaleSubmission : CLIErrorCode.taskStaleAssignment,
         message: reason
-          + "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none").",
+          + "Current assignment: \(task.assignment), submission: \(task.number.map(String.init) ?? "none")."
+          + (attempt.map { " Current gate attempt: \($0)." } ?? ""),
         details: try? RawJSON(encoding: details))
     case .alreadyDecided(let decision):
       return CommandError(
         code: CLIErrorCode.taskInvalidDecision, message: "This task has already been \(decision.rawValue).")
+    case .gateOpen:
+      return CommandError(
+        code: CLIErrorCode.taskInvalidDecision,
+        message: "Wait for the gate to finish or cancel it with prowl task gate before deciding.")
     case .failedAnswer:
       return CommandError(code: CLIErrorCode.taskInvalidDecision, message: "A failed answer cannot be accepted.")
     case .invalid:
@@ -202,6 +221,14 @@ final class TaskCommandHandler: CommandHandler {
     _ input: TaskInput, caller pane: CallerPane, context: CLICommandContext
   ) async throws -> RawJSON {
     switch input.action {
+    case .gate:
+      guard let coordination = store.coordination else { throw AgentDispatchStoreError.storageFailed }
+      let caller: TaskParty = isPerson(context) ? .person : .pane(pane.surfaceID)
+      let current = try store.readableTask(id: input.id, party: caller)
+      let prompt = try store.prompt(for: current)
+      let reason = try store.returnReason(current)
+      let item = try coordination.changeGate(input, by: caller)
+      return try read(item, caller: caller, prompt: prompt, reason: reason)
     case .read:
       let caller = try party(pane, in: input.id, context: context)
       let item = try store.readableTask(id: input.id, party: caller)
@@ -262,7 +289,10 @@ final class TaskCommandHandler: CommandHandler {
       payload.summary = summary
     }
     payload.viewer = caller == .pane(binding.surfaceID) ? .holder : .giver
-    payload.awaitingDecision = payload.submission != nil && task.decision == nil
+    if task.mission != nil, let number = payload.submission {
+      payload.gate = try store.coordination?.latestGate(item.record.id, submission: number)?.payload
+    }
+    payload.awaitingDecision = payload.submission != nil && task.decision == nil && payload.gate?.isOpen != true
     return try RawJSON(encoding: payload)
   }
 

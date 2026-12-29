@@ -423,6 +423,7 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
   public enum Kind: String, Codable, Sendable {
     /// A task that a member gave has no decision.
     case task
+    case gate
     /// A member did not answer a question of a different member.
     case question
     /// A member did not read an item that needs an action.
@@ -465,6 +466,7 @@ public struct MissionOpenWorkItem: Codable, Sendable, Equatable {
     let owner = self.member
     let (member, id) = (owner ?? "a member", id ?? "")
     return switch kind {
+    case .gate: "the gate of task \(id) has not ended"
     case .task: submission.map { "submission \($0) of task \(id) has no decision" } ?? "task \(id) has no result"
     case .question: owner == nil ? "the question \(id) has no answer" : "\(member) did not answer the question \(id)"
     case .unread: "\(member) did not read the item \(id)"

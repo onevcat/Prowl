@@ -16,6 +16,7 @@ Current versions:
 
 ```bash
 prowl agents dispatch <pane> --prompt - [--serves <id>] [--on-draft refuse|replace|discard] [--json]
+prowl task gate <id> --assignment <n> --submission <s> --attempt <a> (--retry | --cancel) [--json]
 prowl task read <id> [--json]
 prowl task accept <id> --assignment <n> --submission <s> [--json]
 prowl task return <id> --assignment <n> --submission <s> --reason - [--json]
@@ -110,6 +111,19 @@ addressed work, `TASK_ID_REQUIRED` lists open IDs and assignments in
 `error.details.tasks`. With no work, the list is empty (`DISPATCH_NOT_FOUND`).
 A workflow step alone retains `WORKFLOW_DELIVERY_REQUIRED`. The launch environment
 never selects a receipt.
+
+## Submit gate attempts
+
+A successful submission can have a gate. Read the current assignment, submission and
+`gate.attempt` before acting. The gate names a workflow and, once started, its run UUID.
+While queued or running it blocks task decisions (`TASK_INVALID_DECISION`). Only the giver
+or a person can cancel the attempt or retry a finished attempt. This permission also applies
+to `workflow cancel`. A stale attempt returns `TASK_STALE_SUBMISSION`. A retry appends an
+attempt and keeps the previous record. A cancellation ends the attempt and leaves the answer
+for the giver. A gate command returns the same data as a task read.
+
+The completion notice reports the run outcome. Refusal, cancellation, failure, interruption
+and missing files give no verdict. Starting Prowl never repeats interrupted steps.
 
 ## Explicit abandonment
 

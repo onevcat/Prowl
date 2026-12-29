@@ -5,7 +5,7 @@ import ProwlCLIShared
 struct TaskCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "task", abstract: "Read, answer or adjudicate a task.",
-    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self])
+    subcommands: [Read.self, Done.self, Fail.self, Accept.self, Return.self, Cancel.self, Move.self, Gate.self])
 
   struct Read: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -53,6 +53,24 @@ struct TaskCommand: ParsableCommand {
     func send(_ action: TaskInput.Action, submission: Int?) throws {
       try TaskCommand.execute(
         TaskInput(action: action, id: id, assignment: assignment, submission: submission), options: options)
+    }
+  }
+
+  struct Gate: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "Retry or cancel the current submit gate.")
+
+    @OptionGroup var version: Version
+    @Option(help: "Submission number from task read.") var submission: Int
+    @Option(help: "Gate attempt number from task read.") var attempt: Int
+    @Flag(help: "Run the gate again.") var retry = false
+    @Flag(help: "Stop this gate without deciding the task.") var cancel = false
+
+    func run() throws {
+      try TaskCommand.execute(
+        TaskInput(
+          action: .gate, id: version.id, assignment: version.assignment, submission: submission,
+          gate: retry == cancel ? nil : (retry ? .retry : .cancel), attempt: attempt),
+        options: version.options)
     }
   }
 

@@ -72,6 +72,11 @@ extension CoordinationStore {
           OR NOT EXISTS (SELECT 1 FROM nudges WHERE record_id = inbox_items.id))
         AND (json_extract(header, '$.kind') != 'reminder'
           OR EXISTS (SELECT 1 FROM nudges WHERE item_id = inbox_items.id))
+        AND (\(forDelivery ? "0" : "1") OR json_extract(header, '$.kind') != 'submission'
+          OR inbox_items.id = COALESCE((
+            SELECT g.notice FROM gate_attempts g WHERE g.task = json_extract(inbox_items.header, '$.task.id')
+              AND g.submission = json_extract(inbox_items.header, '$.task.submission')
+            ORDER BY g.position DESC LIMIT 1), inbox_items.id))
         AND (json_extract(header, '$.kind') NOT IN \(checked)
           OR \(isCurrent("task")) AND \(isCurrent("undecided")))
       ORDER BY rowid
@@ -85,6 +90,14 @@ extension CoordinationStore {
     var body = [.withdrawal, .noAnswer, .resultVoid, .missionClosed].contains(item.kind) ? "" : try readBody(name)
     if item.historical == true {
       body = try historicalBody(item)
+    }
+    if item.kind == .submission, item.historical != true, let version = item.task,
+      let gate = try latestGate(version.id, submission: version.submission)
+    {
+      body =
+        gate.isOpen
+        ? gate.payload.description + " Wait for the gate to finish."
+        : gate.payload.description + "\n" + body.split(separator: "\n", maxSplits: 1).dropFirst().joined()
     }
     var current = item
     if item.kind == .question || item.kind == .reminder, let receipt = item.question {
