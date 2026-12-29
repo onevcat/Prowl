@@ -296,6 +296,9 @@ struct MissionSummaryTests {
     #expect(facts.wait(of: .lead) == .child(.lead, mission: .member("dev-2")))
     facts.tasks[2].state = .accepted
     #expect(facts.wait(of: .lead) == .gatePending("review") && facts.wait(of: dev) == .gatePending("review"))
+    // The roles of the gate are background work of the member.
+    facts.members[1].activity.hasBackgroundWork = true
+    #expect(facts.wait(of: dev) == .gatePending("review"))
     facts.questions = [.init(asker: .lead, receiver: .person)]
     #expect(facts.wait(of: .lead) == .answer(asker: .lead, receiver: .person))
     facts.questions = []

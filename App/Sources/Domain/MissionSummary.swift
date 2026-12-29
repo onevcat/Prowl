@@ -237,6 +237,8 @@ nonisolated extension MissionFacts {
       return .child(party, mission: task.holder)
     }
     if let held { return missing(held) }
+    // The roles of a gate are background work of the member, so the gate comes first.
+    if let task = tasks.first(where: { $0.holder == party && $0.gate != nil }) { return missing(task) }
     if members.first(where: { $0.party == party })?.activity.hasBackgroundWork == true { return .background([party]) }
     guard let task = tasks.first(where: { $0.holder == party && $0.result != nil }) else { return nil }
     return task.result.map { task.isBrief ? resultDecision(of: parent, $0) : missing(task) }
