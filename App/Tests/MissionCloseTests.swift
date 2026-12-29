@@ -96,6 +96,15 @@ struct MissionCloseTests {
     _ = try await team.fixture.start(from: team.root)
   }
 
+  @Test func aDismissedMemberStaysDismissed() async throws {
+    let team = try await Team()
+    try await team.finish()
+    #expect(await team.fixture.run(.dismiss(.init(member: "dev-1")), from: team.lead).error == nil)
+    let closed = try await team.close(from: team.root).get(MissionClosePayload.self)
+    #expect(closed.panes == [team.lead.uuidString])
+    #expect(try team.fixture.store.missionMembers(of: team.mission).map(\.state) == [.gone, .dismissed])
+  }
+
   @Test func onlyTheParentAndThePersonClose() async throws {
     let team = try await Team()
     try await team.finish()
