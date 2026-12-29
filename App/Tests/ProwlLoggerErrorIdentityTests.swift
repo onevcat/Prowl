@@ -13,7 +13,9 @@ struct ProwlLoggerErrorIdentityTests {
   @Test func swiftErrorShowsTypeAndCaseWithoutItsData() {
     let identity = ProwlLogger.errorIdentity(ErrorIdentitySampleError.failed(output: "token=PRIVATE"))
 
-    #expect(identity.hasPrefix("error_domain=ProwlTests.ErrorIdentitySampleError error_code="))
+    // The module is one of several test bundles, so do not write its name here.
+    let type = String(reflecting: ErrorIdentitySampleError.self)
+    #expect(identity.hasPrefix("error_domain=\(type) error_code="))
     #expect(!identity.contains("PRIVATE"))
   }
 }

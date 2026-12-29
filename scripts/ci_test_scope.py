@@ -72,9 +72,16 @@ def select_jobs(paths):
     return dict(checks=True, app=app, cli=cli, acceptance=acceptance(paths))
 
 
+def defer_acceptance(selected, draft):
+    # The pack is almost half of the Mac time. A draft waits for it until it is ready for review.
+    # "draft" is not "false": the acceptance check must show that the pack did not run.
+    return dict(selected, acceptance="draft") if draft and selected["acceptance"] else selected
+
+
 if __name__ == "__main__":
     paths = changed_paths(os.environ.get("PR_BASE", ""))
-    selected = select_jobs(paths)
+    # A push has no draft state, so main always runs the pack.
+    selected = defer_acceptance(select_jobs(paths), os.environ.get("PR_DRAFT") == "true")
     print(f"Compared {len(paths)} paths. Selected jobs: {selected}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for name, enabled in selected.items():
